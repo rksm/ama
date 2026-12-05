@@ -17,13 +17,22 @@
 // remembers the first three (Memory), also across a reload, and a reload of
 // new code keeps the scrolls (SavedView).
 //
-// A heading's name is its ID, as "id:<ID>", or else its title, as org's
-// search option "*<title>", with "::<n>" for the nth heading of that title.
-// A row's key is "d:<folder>", "f:<file>", or "h:<file>::<heading's name>".
+// The address names a heading by its name (notes-places.ts), as the
+// tree's rows do. An address with a heading "id:<ID>" and no file shows
+// the note's file, which the server names (GET /api/org/file?id=).
 //
-// lessismore: the document shows the file's text plain. Revisit when the
-// renderer (src/page/org.ts) lands: part 2 of step 3 renders it, with the
-// cursor of point.ts, the folds, and the edit.
+// The document (notes-document.ts) shows the file rendered, with a cursor
+// in its text. Its headings are the tree's rows: in the tree the document
+// follows the selected row, and in the document the tree follows the
+// cursor. A heading's commands act on that one selection, and the changes
+// go to the server (POST /api/org/note, /api/org/file). The page goes on
+// with the texts of each answer, since the stream brings them only later.
+// A link that the document follows gets a history entry of its own, so the
+// browser's Back comes back to the note that held it (D20).
+//
+// lessismore: the edit of the document (e, C-c ', D17 to D19, D42) comes in
+// the third part of step 3. Revisit then: notes-document.ts's anchor and
+// toAnchor carry the cursor's place and its line's height across a switch.
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -33,9 +42,18 @@ import {
   type Org,
   parseOrg,
 } from "../shared/org.ts";
-import type { OrgFileTextJson, OrgTreeJson } from "../view/org.ts";
+import { markdownLink, noteLink } from "../view/agent-links.ts";
+import type {
+  Name,
+  OrgChangeAnswer,
+  OrgFileTextJson,
+  OrgTreeJson,
+} from "../view/org.ts";
+import { AnswerError, getJson, postJson } from "./agent-panel.ts";
+import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
+  followLink,
   go,
   openAllNotes,
   openAllPins,
@@ -45,8 +63,30 @@ import {
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
-import { checkedCount, type Run, registerKeys } from "./keyboard.ts";
-import { NOTES, type PrefixArg } from "./keys.ts";
+import {
+  checkedCount,
+  copyToClipboard,
+  echo,
+  openLink,
+  type Run,
+  registerKeys,
+} from "./keyboard.ts";
+import { hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
+import { pickLabels } from "./labels.ts";
+import { showMenu } from "./menu.ts";
+import { createDocument } from "./notes-document.ts";
+import {
+  addressOf,
+  foldersOf,
+  headingNames,
+  lineOf,
+  linkPlace,
+  namedPlace,
+  type Place,
+  placeOfKey,
+  rowKey,
+} from "./notes-places.ts";
+import type { LinkKind } from "./org.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -77,12 +117,6 @@ const MARKUP = `
 
 /** A file that a view showed: its text as the server answered it, and its parse. */
 type File = OrgFileTextJson & { org: Org };
-
-/** Where a view's document stands: a file, and a heading's name in it or null for its top. */
-interface Place {
-  file: string;
-  heading: string | null;
-}
 
 /** A row of the tree. `depth` is its indent. */
 type Row = { key: string; depth: number } & (
@@ -118,42 +152,6 @@ interface SavedView {
   doc: number;
 }
 
-/** The names of a file's headings, in its order (see the header). */
-function headingNames(org: Org): string[] {
-  const seen = new Map<string, number>();
-  return org.headings.map((heading) => {
-    if (heading.id) return `id:${heading.id}`;
-    const n = (seen.get(heading.title) ?? 0) + 1;
-    seen.set(heading.title, n);
-    return n === 1 ? `*${heading.title}` : `*${heading.title}::${n}`;
-  });
-}
-
-const rowKey = ({ file, heading }: Place) =>
-  heading === null ? `f:${file}` : `h:${file}::${heading}`;
-
-/** The place that a row of a file or a heading names, or null for a folder. */
-function placeOfKey(key: string): Place | null {
-  if (key.startsWith("f:")) return { file: key.slice(2), heading: null };
-  if (!key.startsWith("h:")) return null;
-  const at = key.indexOf("::");
-  return { file: key.slice(2, at), heading: key.slice(at + 2) };
-}
-
-/** The address of the notes page at `place`. */
-function addressOf({ file, heading }: Place): string {
-  const hash = new URLSearchParams({ file });
-  if (heading !== null) hash.set("heading", heading);
-  return `/notes#${hash}`;
-}
-
-/** The folders that hold `path`, as "a", "a/b". */
-const foldersOf = (path: string) =>
-  path
-    .split("/")
-    .slice(0, -1)
-    .map((_, n, parts) => parts.slice(0, n + 1).join("/"));
-
 /** Opens the notes page's buffer (frame.ts, Open). Each view reads its place from its window's address. */
 export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
   // -------------------------------------------------------------------------
@@ -168,7 +166,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
   /** The count of each file's reads: an answer of an older read is dropped. */
   const reads = new Map<string, number>();
   let treeReads = 0;
-  /** The notice above the panes, such as a failed read of the tree. */
+  /** The notice above the panes, such as a failed read of the tree or a change that failed. */
   let notice = "";
 
   const views = new Set<{
@@ -181,21 +179,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
   const todo = () => store.config?.notes.todoWords ?? DEFAULT_TODO;
 
-  async function getJson<T>(path: string): Promise<T> {
-    const res = await fetch(path, { signal });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as {
-        error?: string;
-      } | null;
-      throw new Error(body?.error ?? `${res.status} ${res.statusText}`);
-    }
-    return (await res.json()) as T;
-  }
-
   async function readTree(): Promise<void> {
     const n = ++treeReads;
     try {
-      const answer = await getJson<OrgTreeJson>("/api/org/tree");
+      const answer = await getJson<OrgTreeJson>("/api/org/tree", signal);
       if (n !== treeReads) return;
       tree = answer;
       notice = "";
@@ -206,6 +193,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     update();
   }
 
+  /** Takes in the text of a file, which a read or a change answered. A read that started before drops its answer. */
+  function take(answer: OrgFileTextJson): void {
+    reads.set(answer.path, (reads.get(answer.path) ?? 0) + 1);
+    files.set(answer.path, { ...answer, org: parseOrg(answer.text, todo()) });
+    failed.delete(answer.path);
+  }
+
   /** Reads the file at `path`, also when a view shows it already. */
   async function readFile(path: string): Promise<void> {
     const n = (reads.get(path) ?? 0) + 1;
@@ -213,10 +207,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     try {
       const answer = await getJson<OrgFileTextJson>(
         `/api/org/file?path=${encodeURIComponent(path)}`,
+        signal,
       );
       if (reads.get(path) !== n) return;
-      files.set(path, { ...answer, org: parseOrg(answer.text, todo()) });
-      failed.delete(path);
+      take(answer);
     } catch (err) {
       if (signal.aborted || reads.get(path) !== n) return;
       files.delete(path);
@@ -228,6 +222,58 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
   /** Starts the read of a file that no view showed yet. */
   function want(path: string): void {
     if (!reads.has(path)) void readFile(path);
+  }
+
+  /** The path of the file that holds the note `id`: of the files read so far, or else as the server names it. */
+  async function fileOfId(id: string): Promise<string> {
+    for (const [path, file] of files)
+      if (file.org.headings.some((h) => h.id === id)) return path;
+    const answer = await getJson<OrgFileTextJson>(
+      `/api/org/file?id=${encodeURIComponent(id)}`,
+      signal,
+    );
+    take(answer);
+    update();
+    return answer.path;
+  }
+
+  /**
+   * Sends a change of the file `path` to the route `what` (OrgChangeAnswer),
+   * and goes on with the texts of its answer. A change that is not done
+   * says why in the notice, and the file reads again, so that the page
+   * shows it as it is. Returns the answer of a done change, or else the
+   * error.
+   */
+  async function change(
+    what: "note" | "file",
+    path: string,
+    body: object,
+  ): Promise<OrgChangeAnswer | string> {
+    let answer: OrgChangeAnswer | undefined;
+    let error = "";
+    try {
+      answer = await postJson<OrgChangeAnswer>(
+        `/api/org/${what}`,
+        body,
+        signal,
+      );
+    } catch (err) {
+      if (signal.aborted) return "";
+      const reply = err instanceof AnswerError ? err.reply : undefined;
+      if (reply && Array.isArray(reply.files))
+        answer = reply as unknown as OrgChangeAnswer;
+      else error = errorMessage(err);
+    }
+    for (const file of answer?.files ?? []) take(file);
+    if (answer?.kind === "done") {
+      update();
+      return answer;
+    }
+    error = answer && "error" in answer ? answer.error : error;
+    notice = `The change of ${path} failed: ${error}`;
+    void readFile(path);
+    update();
+    return error;
   }
 
   void readTree();
@@ -249,20 +295,29 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     const rowsEl = element("rows");
     const docEl = element("doc");
     const fileEl = element("file");
+    const say = (text: string) => echo(text, false, viewSignal);
 
     const memory = start.memory as Partial<Memory> | undefined;
     const asked = new URLSearchParams(start.address.hash.slice(1));
     const askedFile = asked.get("file");
+    const askedHeading = asked.get("heading");
     const kept = memory?.place;
+    /** The note whose file the server names first, for an address with its ID and no file. */
+    const lookup =
+      !askedFile && askedHeading?.startsWith("id:") ? askedHeading : null;
+    /** Why that lookup failed. */
+    let lookupError = "";
     /** The place of the document, which its window's address names. */
     let place: Place | null = askedFile
-      ? { file: askedFile, heading: asked.get("heading") }
-      : typeof kept?.file === "string"
-        ? {
-            file: kept.file,
-            heading: typeof kept.heading === "string" ? kept.heading : null,
-          }
-        : null;
+      ? { file: askedFile, heading: askedHeading }
+      : lookup
+        ? null
+        : typeof kept?.file === "string"
+          ? {
+              file: kept.file,
+              heading: typeof kept.heading === "string" ? kept.heading : null,
+            }
+          : null;
     if (place && !askedFile) setAddress(root, addressOf(place));
     /** The open folders and files, by their rows' keys, which the window remembers. */
     const open = new Set<string>(
@@ -271,25 +326,82 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         : [],
     );
     let pane: Pane = memory?.pane === "document" ? "document" : "tree";
-    if (place) {
-      for (const folder of foldersOf(place.file)) open.add(`d:${folder}`);
-      if (place.heading !== null) open.add(`f:${place.file}`);
-      want(place.file);
+    /** Opens the folders that hold the place's file in the tree, and the file for a heading's row. */
+    function openTo({ file, heading }: Place): void {
+      for (const folder of foldersOf(file)) open.add(`d:${folder}`);
+      if (heading !== null) open.add(`f:${file}`);
+      want(file);
     }
+    if (place) openTo(place);
     for (const key of open) if (key.startsWith("f:")) want(key.slice(2));
     const saved = start.saved as Partial<SavedView> | undefined;
-    /** The place that the document shows, and what of it: so that a render changes the document only when that changed. */
-    let shownPlace: string | null = null;
+    // The place that the frame kept holds when it is the address's place.
+    // Else it is another note's, as after a followed link or Back.
+    const placeKey = place && rowKey(place);
+    const startPlace =
+      start.place && (!placeKey || start.place.selected === placeKey)
+        ? start.place
+        : placeKey
+          ? { selected: placeKey, scrollY: 0 }
+          : undefined;
+    /** The file and the text that the document shows, or the message in place of one. */
     let shownState = "";
+    let shownFile: string | null = null;
     let rows: Row[] = [];
     /** Whether the tree showed its rows: from then on it shows them while a file reads. */
     let treeShown = false;
     /** Whether the document still has to scroll to its place, once it shows. */
-    let scrollPending = false;
+    let scrollPending = !!place;
+    /** The key of the selected row, also while the tree does not show it. */
+    let chosen = startPlace?.selected;
     let restore: (() => void) | undefined;
     const restored = new Promise<void>((done) => {
       restore = done;
     });
+
+    const doc = createDocument({
+      root,
+      docEl,
+      has: () => pane === "document",
+      // The tree follows the cursor: it opens to the heading's row.
+      select: (key) => {
+        const at = placeOfKey(key);
+        if (at && !rows.some((row) => row.key === key)) {
+          openTo(at);
+          rememberView();
+          render();
+        }
+        keys.select(key, true);
+      },
+      onLink: (target, kind) => {
+        setPane("document");
+        followTarget(target, kind);
+      },
+      onBox: (at) => tick(at),
+      onMenu: (anchor) => headingMenu(anchor),
+      saved: startPlace === start.place ? start.place?.text : undefined,
+      signal: viewSignal,
+    });
+
+    if (lookup)
+      fileOfId(lookup.slice(3)).then(
+        (file) => {
+          if (viewSignal.aborted) return;
+          place = { file, heading: lookup };
+          openTo(place);
+          setAddress(root, addressOf(place));
+          rememberView();
+          scrollPending = true;
+          keys.select(rowKey(place));
+          render();
+        },
+        (err) => {
+          if (viewSignal.aborted) return;
+          lookupError = `The note ${lookup.slice(3)}: ${errorMessage(err)}`;
+          restore?.();
+          render();
+        },
+      );
 
     function treeRows(): Row[] {
       if (!tree) return [];
@@ -401,6 +513,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         else restore?.();
         return;
       }
+      const named = place && namedPlace(place, files.get(place.file)?.org);
+      if (named) {
+        place = named;
+        setAddress(root, addressOf(named));
+        rememberView();
+        keys.select(rowKey(named));
+      }
       rows = treeRows();
       const folderProblem = tree?.problems.find((p) => !p.path);
       if (folderProblem) {
@@ -413,7 +532,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         : `<p class="empty">The notes folder holds no org file.</p>`;
       keys.updateSelection();
       renderDocument();
-      if (restore) {
+      if (restore && (place === null || files.has(place.file))) {
         if (typeof saved?.tree === "number") treeEl.scrollTop = saved.tree;
         if (typeof saved?.doc === "number") {
           scrollPending = false;
@@ -421,76 +540,80 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         }
         restore();
         restore = undefined;
+        if (pane === "document") doc.enter();
       }
     }
 
-    /**
-     * Shows the document's file, scrolled to its heading. A new text of the
-     * same place keeps the scroll.
-     */
+    /** Shows the document's file, or why it shows none, once its text or its file changed. */
     function renderDocument(): void {
       const file = place && files.get(place.file);
       const problem =
-        place && tree?.problems.find((p) => p.path === place?.file);
+        place && tree?.problems.find((p) => p.path === place?.file)?.problem;
       fileEl.textContent = place?.file ?? "";
-      const key = place ? rowKey(place) : "";
-      const state =
-        file?.version ??
-        failed.get(place?.file ?? "") ??
-        problem?.problem ??
-        "";
-      if (key === shownPlace && state === shownState) return;
-      if (key !== shownPlace) scrollPending = true;
-      shownPlace = key;
-      shownState = state;
-      if (!place) {
-        docEl.innerHTML = `<p class="empty">Pick a file in the tree.</p>`;
-        return;
+      const why = place ? (failed.get(place.file) ?? problem) : undefined;
+      const state = `${place?.file}\n${file?.version ?? why ?? lookupError}`;
+      if (state !== shownState) {
+        if (place?.file !== shownFile) scrollPending = true;
+        shownState = state;
+        shownFile = place?.file ?? null;
+        if (file) {
+          const names = headingNames(file.org);
+          doc.show({
+            path: file.path,
+            version: file.version,
+            org: file.org,
+            keys: names.map((heading) => rowKey({ file: file.path, heading })),
+            fileKey: rowKey({ file: file.path, heading: null }),
+          });
+        } else
+          doc.show(
+            null,
+            place
+              ? why
+                ? `${place.file}: ${why}`
+                : `Reading ${place.file}…`
+              : lookup
+                ? lookupError || "Finding the note…"
+                : "Pick a file in the tree.",
+          );
+        doc.select(chosen);
       }
-      if (!file) {
-        const why = failed.get(place.file) ?? problem?.problem;
-        docEl.innerHTML = `<p class="empty">${esc(why ? `${place.file}: ${why}` : `Reading ${place.file}…`)}</p>`;
-        return;
-      }
-      const names = headingNames(file.org);
-      const heading = file.org.headings[names.indexOf(place.heading ?? "")];
-      const at = heading?.start ?? 0;
-      const pre = document.createElement("pre");
-      pre.className = "org-text";
-      const mark = document.createElement("span");
-      mark.className = "at";
-      pre.append(file.text.slice(0, at), mark, file.text.slice(at));
-      const top = docEl.scrollTop;
-      docEl.replaceChildren(pre);
-      docEl.scrollTop = top;
       scrollToPlace();
     }
 
     /** Scrolls the document until its place stands at its top, once the document shows. */
     function scrollToPlace(): void {
-      const mark = docEl.querySelector(".at");
-      if (!scrollPending || !mark || !docEl.checkVisibility()) return;
+      if (!scrollPending || !place || !files.has(place.file)) return;
+      if (!docEl.checkVisibility()) return;
       scrollPending = false;
-      docEl.scrollTop +=
-        mark.getBoundingClientRect().top - docEl.getBoundingClientRect().top;
+      doc.scrollTo(rowKey(place));
     }
 
-    /** The document follows a selected row of a file or a heading, and the window's address names it. */
+    /**
+     * The selected row changed. The document marks its heading, and on a
+     * file's or a heading's row the window's address names it. From the
+     * tree, the document follows it there.
+     */
     function follow(key: string | undefined): void {
+      chosen = key;
+      doc.select(key);
       const next = key ? placeOfKey(key) : null;
       if (!next) return;
       place = next;
       want(next.file);
       setAddress(root, addressOf(next));
       rememberView();
+      if (pane === "tree") scrollPending = true;
       renderDocument();
     }
 
     function setPane(next: Pane): void {
+      if (next === pane) return;
       pane = next;
       root.classList.toggle("in-document", pane === "document");
       rememberView();
       scrollToPlace();
+      if (pane === "document") doc.enter();
     }
 
     const rememberView = () =>
@@ -529,21 +652,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       if (parent) keys.select(parent.key, true);
     }
 
-    /** n and p in the document: the next or the previous heading of its file. */
-    function stepHeading(step: 1 | -1, arg?: PrefixArg): void {
-      const count = checkedCount(arg);
-      const file = place && files.get(place.file);
-      if (!place || !file || !count) return;
-      const names = headingNames(file.org);
-      const at = place.heading === null ? -1 : names.indexOf(place.heading);
-      const next =
-        names[Math.min(Math.max(at + step * count, 0), names.length - 1)];
-      if (next === undefined || next === place.heading) return;
-      if (!open.has(`f:${place.file}`)) setOpen(`f:${place.file}`, true);
-      keys.select(rowKey({ file: place.file, heading: next }), true);
-    }
-
+    /** RET and s-f: the document takes the keys, with the tree opened to its row. */
     function intoDocument(): void {
+      if (place && !rows.some((row) => row.key === chosen)) {
+        openTo(place);
+        render();
+      }
       setPane("document");
     }
 
@@ -559,15 +673,240 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       if (n) el.scrollTop += step * n * el.clientHeight * 0.9;
     }
 
+    // -----------------------------------------------------------------------
+    // A heading's commands, on the selected row's heading: the one at the
+    // document's cursor, or the tree's.
+
+    /** The heading of the row `key`, with its file and its name for a change, or null. */
+    function headingOf(key: string | undefined) {
+      const at = key ? placeOfKey(key) : null;
+      const file = at && files.get(at.file);
+      if (!at?.heading || !file) return null;
+      const heading =
+        file.org.headings[headingNames(file.org).indexOf(at.heading)];
+      if (!heading) return null;
+      const name: Name = heading.id
+        ? { id: heading.id }
+        : { at: heading.start, version: file.version };
+      return { key: key as string, file, heading, name };
+    }
+
+    /** The heading that a heading's command acts on, or null, which the echo area says. */
+    function chosenHeading() {
+      const found = headingOf(chosen);
+      if (!found)
+        say(
+          pane === "document"
+            ? "The cursor is in no heading"
+            : "Select a heading's row",
+        );
+      return found;
+    }
+
+    /** A change of a heading, which the server finds again by its key's heading as the file is now. */
+    function changeHeading(
+      key: string,
+      body: object,
+    ): Promise<OrgChangeAnswer | string> {
+      const found = headingOf(key);
+      if (!found) return Promise.resolve("the heading is no longer there");
+      const { file, name } = found;
+      return change("note", file.path, {
+        file: file.path,
+        heading: name,
+        ...body,
+      });
+    }
+
+    function toggleDone(): void {
+      const found = chosenHeading();
+      if (found)
+        void changeHeading(found.key, {
+          action: found.heading.done ? "open" : "done",
+        });
+    }
+
+    function editTags(): void {
+      const found = chosenHeading();
+      if (!found) return;
+      const { key, heading } = found;
+      const inUse = [...files.values()].flatMap((file) =>
+        file.org.headings.flatMap((h) => h.tags),
+      );
+      pickLabels({
+        title: `Tags of ${heading.title}`,
+        has: heading.tags,
+        inUse: [...new Set(inUse)],
+        change: async (label, add) => {
+          const answer = await changeHeading(key, {
+            action: "tags",
+            add: add ? [label] : [],
+            remove: add ? [] : [label],
+          });
+          return typeof answer === "string" ? answer : undefined;
+        },
+        notice: say,
+        signal: viewSignal,
+      });
+    }
+
+    async function deleteHeading(): Promise<void> {
+      const found = chosenHeading();
+      if (!found) return;
+      const { key, file, heading } = found;
+      const below = file.org.headings.filter(
+        (h) => h.start > heading.start && h.start < heading.end,
+      ).length;
+      const yes = await askConfirm(
+        {
+          question: "Delete this heading?",
+          title: heading.title,
+          detail: `It moves from ${file.path} into trash.org${below ? `, with the ${below} ${below === 1 ? "heading" : "headings"} under it` : ""}.`,
+          yes: "Delete",
+        },
+        viewSignal,
+      );
+      if (yes) void changeHeading(key, { action: "delete" });
+    }
+
+    function toSource(): void {
+      const found = chosenHeading();
+      if (!found) return;
+      if (found.heading.tie) followLink(root, found.heading.tie.source);
+      else say("The heading has no tie to a conversation");
+    }
+
+    async function copyHeadingLink(): Promise<void> {
+      const found = chosenHeading();
+      if (!found) return;
+      let id = found.heading.id;
+      if (!id) {
+        const answer = await changeHeading(found.key, { action: "id" });
+        if (typeof answer === "string" || answer.kind !== "done") return;
+        id = answer.id ?? null;
+      }
+      if (!id) {
+        say("The server named no ID");
+        return;
+      }
+      const link = markdownLink(found.heading.title, noteLink(id));
+      try {
+        await copyToClipboard(link);
+        say(`Copied ${link}`);
+      } catch (err) {
+        say(`Copying failed: ${errorMessage(err)}`);
+      }
+    }
+
+    /** C-u C-c ': opens the file in Emacs at the cursor's line, or at the selected heading's (D34). */
+    async function openInEmacs(arg?: PrefixArg): Promise<void> {
+      if (!hasPrefixArg(arg)) {
+        say("C-u C-c ' opens the file in Emacs. The edit comes later");
+        return;
+      }
+      const file = place && files.get(place.file);
+      if (!file) {
+        say("Pick a file first");
+        return;
+      }
+      const heading = headingOf(chosen)?.heading;
+      const line =
+        (pane === "document" ? doc.cursorLine() : null) ??
+        (heading ? lineOf(file.text, heading.start) : 1);
+      try {
+        await postJson("/api/org/open", { path: file.path, line }, viewSignal);
+        say(`Opened ${file.path}:${line}`);
+      } catch (err) {
+        say(`Opening ${file.path} failed: ${errorMessage(err)}`);
+      }
+    }
+
+    /** The ⋯ of a heading's line: the heading's commands as a menu. */
+    function headingMenu(anchor: HTMLElement): void {
+      const found = chosenHeading();
+      if (!found) return;
+      const item = (label: string, command: string, run: () => unknown) => ({
+        label,
+        key: keys.keyOf(command),
+        run: () => void run(),
+      });
+      const emacs = keys.keyOf("open-in-emacs");
+      showMenu(anchor, [
+        item(
+          found.heading.done ? "Open again" : "Done",
+          "toggle-note-done",
+          toggleDone,
+        ),
+        item("Tags…", "note-labels", editTags),
+        item("Delete…", "delete-note", deleteHeading),
+        {
+          ...item("Go to its block", "note-source", toSource),
+          disabled: !found.heading.tie,
+        },
+        item("Copy its link", "copy-note-link", copyHeadingLink),
+        {
+          label: "Open in Emacs",
+          key: emacs && `C-u ${emacs}`,
+          run: () => void openInEmacs({ kind: "universal", value: 4 }),
+        },
+      ]);
+    }
+
+    /** C-c C-c or a click on a task's box: ticks it or clears it, as an accept of the one character (D33). */
+    function tick(at: number): void {
+      const file = place && files.get(place.file);
+      if (!file) return;
+      const mark = file.text[at + 1] === " " ? "X" : " ";
+      const edited = `${file.text.slice(0, at + 1)}${mark}${file.text.slice(at + 2)}`;
+      void change("file", file.path, {
+        path: file.path,
+        start: file.text,
+        edited,
+      });
+    }
+
+    /** Shows `next` as a followed link, which Back comes back from (D20). */
+    const goFollowed = (address: string) => go(root, address, true);
+
+    /** RET or a click on a link: follows it, where the page knows how. */
+    function followTarget(target: string, kind: LinkKind): void {
+      const id = /^id:(.+)$/i.exec(target)?.[1];
+      const inFolder =
+        place && tree && kind !== "url" && kind !== "agent"
+          ? linkPlace(
+              target,
+              place.file,
+              tree.files.map((f) => f.path),
+            )
+          : null;
+      if (id) {
+        const holder = [...files].find(([, f]) =>
+          f.org.headings.some((h) => h.id === id),
+        )?.[0];
+        const hash = new URLSearchParams(holder ? { file: holder } : {});
+        hash.set("heading", `id:${id}`);
+        goFollowed(`/notes#${hash}`);
+      } else if (kind === "note" || kind === "agent") followLink(root, target);
+      else if (kind === "url" && /^(?:https?|mailto):/i.test(target))
+        openLink(target);
+      else if (inFolder) goFollowed(addressOf(inFolder));
+      else say(`The notes page does not follow the link ${target}`);
+    }
+
+    // -----------------------------------------------------------------------
+    // The keys
+
+    /** The editing keys that move, in the tree: they move its rows. */
+    const TREE_MOVES: Record<string, (arg?: PrefixArg) => unknown> = {
+      "next-line": (arg) => keys.moveSelection("next-row", arg),
+      "previous-line": (arg) => keys.moveSelection("previous-row", arg),
+      "forward-char": openRow,
+      "backward-char": closeRow,
+    };
+
     const RUN: Run<typeof NOTES> = {
-      "next-row": (arg) =>
-        pane === "tree"
-          ? keys.moveSelection("next-row", arg)
-          : stepHeading(1, arg),
-      "previous-row": (arg) =>
-        pane === "tree"
-          ? keys.moveSelection("previous-row", arg)
-          : stepHeading(-1, arg),
+      "next-row": (arg) => keys.moveSelection("next-row", arg),
+      "previous-row": (arg) => keys.moveSelection("previous-row", arg),
       "first-row": () => {
         if (pane === "tree") keys.moveSelection("first-row");
         else docEl.scrollTop = 0;
@@ -576,16 +915,36 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         if (pane === "tree") keys.moveSelection("last-row");
         else docEl.scrollTop = docEl.scrollHeight;
       },
-      "open-row": () => {
-        if (pane === "tree") openRow();
-      },
-      "close-row": () => {
-        if (pane === "tree") closeRow();
-      },
+      "open-row": openRow,
+      "close-row": closeRow,
       "into-document": intoDocument,
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
       "page-up": (arg) => scrollScreen(-1, arg),
+      "next-heading": (arg) => doc.stepHeading(checkedCount(arg) ?? 0),
+      "previous-heading": (arg) => doc.stepHeading(-(checkedCount(arg) ?? 0)),
+      "fold-heading": () => doc.fold(),
+      "cycle-folds": () => doc.cycle(),
+      "follow-link": () => {
+        const link = doc.linkAtCursor();
+        if (!link) say("No link at the cursor");
+        else
+          followTarget(
+            link.dataset.target ?? "",
+            (link.dataset.kind ?? "other") as LinkKind,
+          );
+      },
+      "toggle-task": () => {
+        const box = doc.boxAtCursor();
+        if (box) tick(Number(box.dataset.at));
+        else say("The cursor's line has no task");
+      },
+      "toggle-note-done": toggleDone,
+      "note-labels": editTags,
+      "delete-note": () => void deleteHeading(),
+      "note-source": toSource,
+      "copy-note-link": () => void copyHeadingLink(),
+      "open-in-emacs": (arg) => void openInEmacs(arg),
       overview: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -595,12 +954,25 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       root,
       {
         table: NOTES,
-        place:
-          start.place ??
-          (place ? { selected: rowKey(place), scrollY: 0 } : undefined),
+        place: startPlace,
         run: RUN,
         items: "#rows .row",
         onSelect: follow,
+        // The document's cursor while it has the keys, and else the moves
+        // of the tree's rows. keyboard.ts reads the commands at each key.
+        point: {
+          get commands() {
+            return pane === "document" ? doc.point.commands : TREE_MOVES;
+          },
+          drop: () => pane === "document" && doc.point.drop(),
+          fromPanel: doc.point.fromPanel,
+        },
+        texts: () => (pane === "document" ? [doc.point.text()] : []),
+        // The keys of "In the document" come first while it has the keys.
+        // The edit's text field comes with the third part of step 3.
+        notes: { editor: ".doc textarea", has: () => pane === "document" },
+        placeState: () => ({ text: doc.point.save() }),
+        dialogKey: confirmDialogKey,
         // s-f from the tree goes into the document, and s-b back.
         stepPart: (direction) => {
           if (direction === "right" && pane === "tree") intoDocument();
@@ -615,21 +987,29 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     keys.showCommandKeys();
 
     // A click on a folder or a file opens or closes it, and the tree keeps
-    // the keys. A click on a heading goes into the document there.
+    // the keys. A click on a heading goes into the document there. A click
+    // in the document gives it the keys.
     rowsEl.addEventListener(
       "click",
       (event) => {
         const el = (event.target as Element).closest<HTMLElement>(".row");
         const row = rows.find((r) => r.key === el?.dataset.key);
         if (!row) return;
-        keys.select(row.key);
-        if (row.kind === "heading") return intoDocument();
+        // The keys' own click selected the row already, maybe while the
+        // document had the keys, which scrolls the document to the row's
+        // place only from the tree.
         setPane("tree");
+        keys.select(row.key);
+        if (placeOfKey(row.key)) {
+          scrollPending = true;
+          scrollToPlace();
+        }
+        if (row.kind === "heading") return intoDocument();
         if (row.kind !== "problem") setOpen(row.key, !open.has(row.key));
       },
       { signal: viewSignal },
     );
-    docEl.addEventListener("click", () => setPane("document"), {
+    docEl.addEventListener("pointerdown", () => setPane("document"), {
       signal: viewSignal,
     });
 

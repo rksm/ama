@@ -664,7 +664,7 @@ function opensOnDesktop(url: string): boolean {
 }
 
 /** Opens a web link in a new tab, or with the desktop's opener (see opensOnDesktop). */
-function openLink(url: string): void {
+export function openLink(url: string): void {
   if (!opensOnDesktop(url)) window.open(url, "_blank", "noopener");
   else
     void openOnServer(

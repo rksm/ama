@@ -4,6 +4,7 @@
    @scope keeps the rules here inside the page's root, and makes them win
    over style.css's at the same specificity. */
 @import "./style.css";
+@import "./org.css";
 
 @scope (.notes-page) {
   /* The page does not scroll: each part scrolls by itself. */
@@ -46,7 +47,6 @@
   .doc {
     flex: 1;
     min-width: 0;
-    padding: 18px 26px 60px;
   }
   .empty {
     margin: 4px 10px;
@@ -124,13 +124,50 @@
     font-size: 12px;
   }
 
-  /* The document, until part 2 of step 3 renders it: the file's text. */
-  .org-text {
-    margin: 0;
-    max-width: 860px;
-    font: 15px / 25px var(--mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  /* The document: the file rendered (org.css), which pads itself. The
+     cursor stands in it, so it scrolls with the text. */
+  .doc {
+    position: relative;
+    padding: 0;
+  }
+  .doc > .empty {
+    margin: 18px 26px;
+  }
+  /* The selected row's heading: the one at the cursor while the document
+     has the keys. Its ⋯ shows too. */
+  .org-section.current > .org-h::after {
+    content: "";
+    position: absolute;
+    left: -20px;
+    top: 2px;
+    bottom: 2px;
+    width: 3px;
+    background: var(--selected-bar);
+  }
+  .org-section.current > .org-h .org-actions {
+    opacity: 1;
+  }
+  /* The cursor of point.ts, which shows while the document has the keys.
+     With emacs-selection it is a block as wide as its character. */
+  .point {
+    position: absolute;
+    width: 2px;
+    background: var(--focus);
+    pointer-events: none;
+  }
+  :scope:not(.in-document) .point,
+  :scope.keys-elsewhere .point,
+  .window:not(.active) :scope .point {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .point {
+      display: none;
+    }
+  }
+  :root[data-emacs-selection] :scope .point {
+    width: max(var(--char), 0.5em);
+    opacity: 0.4;
   }
 
   /* While the document has the keys, the tree's bar turns gray, as in a
@@ -160,7 +197,7 @@
     :scope.in-document .mode-line h1 {
       display: none;
     }
-    .doc {
+    .org-file {
       padding: 12px 14px 48px;
     }
   }

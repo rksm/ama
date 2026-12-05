@@ -2793,36 +2793,82 @@ export const OLD_NOTES = [
  * The notes page's bindings (notes.ts; ORG-NOTES.org, "The notes page" and
  * "Keys"): the tree of the notes folder beside the document of one file.
  * Either the tree or the document has the keys. The selected item is a row
- * of the tree, which the document follows.
+ * of the tree: the row of the heading that holds the document's cursor. In
+ * the tree, the editing keys that move, such as the arrows and C-n, move
+ * the rows, and in the document the cursor. The document's own keys are in
+ * the context "note", which comes first while it has the keys.
  */
 export const NOTES = [
+  // Before the tree's section, so that its keys win in the document.
+  {
+    title: "In the document",
+    context: "note",
+    commands: [
+      { name: "next-heading", label: "Next heading", keys: ["n"] },
+      {
+        name: "previous-heading",
+        label: "Previous heading, or the line of the heading at the cursor",
+        keys: ["p"],
+      },
+      {
+        name: "fold-heading",
+        label:
+          "Fold the heading at the cursor, show its children, or all of it, in turn",
+        keys: ["TAB"],
+      },
+      {
+        name: "cycle-folds",
+        label:
+          "Show the file's top headings, all its headings, or all of it, in turn",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "follow-link",
+        label:
+          "Follow the link at the cursor. The browser's Back comes back here",
+        keys: ["RET"],
+      },
+      {
+        name: "toggle-task",
+        label: "Tick the box of the task at the cursor's line, or clear it",
+        keys: ["C-c C-c"],
+      },
+    ],
+  },
   {
     title: "The tree and the document",
     context: "list",
     commands: [
       {
         name: "next-row",
-        label: "Next row of the tree, or in the document the next heading",
-        keys: ["n", "↓"],
+        label: "Next row of the tree (also ↓ and C-n)",
+        keys: ["n"],
       },
       {
         name: "previous-row",
-        label:
-          "Previous row of the tree, or in the document the previous heading",
-        keys: ["p", "↑"],
+        label: "Previous row of the tree (also ↑ and C-p)",
+        keys: ["p"],
       },
-      { name: "first-row", label: "First row of the tree", keys: ["M-<"] },
-      { name: "last-row", label: "Last row of the tree", keys: ["M->"] },
+      {
+        name: "first-row",
+        label: "First row of the tree, or the document's top",
+        keys: ["M-<"],
+      },
+      {
+        name: "last-row",
+        label: "Last row of the tree, or the document's end",
+        keys: ["M->"],
+      },
       {
         name: "open-row",
-        label: "Open the folder or the file, to show what it holds",
-        keys: ["→", "TAB"],
+        label: "Open the folder or the file, to show what it holds (also →)",
+        keys: ["TAB"],
       },
       {
         name: "close-row",
         label:
-          "Close the folder or the file, or go to the one that holds the row",
-        keys: ["←"],
+          "Close the folder or the file, or go to the one that holds the row (← and C-b)",
+        keys: [],
       },
       {
         name: "into-document",
@@ -2837,6 +2883,49 @@ export const NOTES = [
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
     ],
+  },
+  {
+    title:
+      "On a heading: the one at the document's cursor, or the tree's selected row",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-note-done",
+        label: "Mark the heading done, or open again",
+        keys: ["x", "C-c C-t"],
+      },
+      {
+        name: "note-labels",
+        label: "Edit the heading's tags",
+        keys: ["l", "C-c C-q"],
+      },
+      {
+        name: "delete-note",
+        label: "Move the heading into trash.org, after a question",
+        keys: ["k", "C-c C-d"],
+      },
+      {
+        name: "note-source",
+        label: "Go to the block that the heading's tie names",
+        keys: ["M-."],
+      },
+      {
+        name: "copy-note-link",
+        label: "Copy the heading's link, as [its title](ama:note:ID)",
+        keys: ["w l"],
+      },
+      {
+        name: "open-in-emacs",
+        label: "With C-u: open the file in Emacs, at the cursor's line",
+        keys: ["C-c '"],
+      },
+    ],
+  },
+  {
+    title:
+      "The cursor in the document's text (also the arrows, Home, and End). In the tree, the moves move the rows",
+    context: "list",
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
   },
   {
     title: "The page",
