@@ -889,7 +889,7 @@ keys:
     first-row: [M-<, Home]
     last-row: [M->, End]
     open-log: [RET]
-    open-log-other-window: [o]
+    open-log-other-window: [M-RET]
     restart-component: [R]
     search: [/, C-s]
     toggle-closed-runners: [t c]
