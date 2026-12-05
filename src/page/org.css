@@ -218,11 +218,14 @@
   white-space: pre;
   overflow-wrap: normal;
 }
+/* The language of a source block, on a row of its own above the code, so
+   that it never covers a line, at any width. */
 .org-doc .org-lang {
-  position: absolute;
-  right: 8px;
-  top: 4px;
+  display: block;
+  margin: -6px -4px 2px 0;
+  text-align: right;
   font-size: 11px;
+  line-height: 14px;
   color: var(--dim);
 }
 .org-doc blockquote {
