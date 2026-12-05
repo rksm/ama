@@ -55,7 +55,7 @@ export interface AdapterOptions {
    * before the start is done, since the runner drops the exit meanwhile.
    */
   from:
-    | { conversation: Conversation; fork: boolean }
+    | { conversation: Conversation; fork: boolean; cut?: ForkCut }
     | { history: History }
     | null;
   model: string | null;
@@ -65,6 +65,17 @@ export interface AdapterOptions {
   onEvent: (event: AdapterEvent) => void;
   /** A line for the runner's log, such as the harness's stderr. */
   log: (line: string) => void;
+}
+
+/**
+ * Where a fork at a block ends (BRANCHES.org): the harness's IDs of the
+ * prompt of the last turn that the fork keeps, and of the next turn's
+ * prompt, the first that it drops. Each adapter takes the one that its
+ * harness forks or rewinds at.
+ */
+export interface ForkCut {
+  last: string;
+  next: string;
 }
 
 /**

@@ -2,7 +2,7 @@
 // a real harness. It speaks JSON lines over stdio, as Pi's RPC mode does, and
 // its adapter is fake.ts. Run it with Bun:
 //
-//   bun fake-harness.ts [--conversation <id> | --fork <id>]
+//   bun fake-harness.ts [--conversation <id> | --fork <id> [--before <prompt>]]
 //                       [--agent <harness> --config-dir <dir>]
 //
 // With --agent and --config-dir, its conversation names that harness and
@@ -35,8 +35,9 @@
 //
 // It writes no transcript: a check writes one and names it. So a rewind
 // only writes "rewound to: <prompt ID>" to stderr, and a fork starts a new
-// conversation. A rewind to the prompt "cut" goes on in a new conversation,
-// as Claude's cut for a rewind behind a compaction does. Asked for "info", it answers with its models and commands,
+// conversation, and writes "forked before: <prompt ID>" for a fork at a
+// block. A rewind to the prompt "cut" goes on in a new conversation, as
+// Claude's cut for a rewind behind a compaction does. Asked for "info", it answers with its models and commands,
 // as the server asks the real harnesses (src/server/programs.ts). Asked for
 // "state", it says whether a turn runs and which requests wait, as a new
 // logic asks a real harness at an attach.
@@ -48,6 +49,7 @@ const { values } = parseArgs({
   options: {
     conversation: { type: "string" },
     fork: { type: "string" },
+    before: { type: "string" },
     agent: { type: "string" },
     "config-dir": { type: "string" },
   },
@@ -74,6 +76,7 @@ const named = (type: string, conversation: string) => ({
   configDir: values["config-dir"] ?? "",
 });
 
+if (values.before) process.stderr.write(`forked before: ${values.before}\n`);
 send(named("ready", values.conversation ?? crypto.randomUUID()));
 
 async function runTurn(steps: string[]): Promise<void> {
