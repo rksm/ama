@@ -607,9 +607,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
       ...(way === "blocks" && { blocks: (values.block ?? []).map(Number) }),
       calls: !values["no-calls"],
     });
-    if (answer.ok && values["close-source"] && !source.closed)
-      printAnswer(await send(paths, sourceId, { type: "close" }));
-    return printAnswer(answer);
+    if (!answer.ok || !values["close-source"]) return printAnswer(answer);
+    const closed =
+      source.closed !== null ||
+      (await send(paths, sourceId, { type: "close" })).ok;
+    return printAnswer({ ...answer, sourceClosed: closed });
   },
 
   async "merge-plan"(args, env) {
