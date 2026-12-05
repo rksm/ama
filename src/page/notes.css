@@ -159,8 +159,10 @@
     position: relative;
     padding: 0;
   }
+  /* Under the edit, the document keeps its layout and scroll, and costs
+     no style, layout, or paint at a key. */
   .edit:not([hidden]) + .doc {
-    visibility: hidden;
+    content-visibility: hidden;
   }
   .doc > .empty {
     margin: 18px 26px;
