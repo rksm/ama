@@ -1312,8 +1312,24 @@ const NOTES = [
 let helpTable: Table = [];
 let helpAllNotes: string[] = [];
 
-/** Escapes `text` for HTML and marks each run matched by `query`. */
-function markHtml(text: string, query: string): string {
+/** Escapes `text` for HTML and marks each run matched by `query` (or exact `phrase`). */
+function markHtml(text: string, query: string, phrase?: string): string {
+  if (phrase) {
+    const lower = text.toLowerCase();
+    if (lower.length !== text.length) return esc(text);
+    let out = "";
+    let at = 0;
+    for (
+      let hit = lower.indexOf(phrase);
+      hit >= 0;
+      hit = lower.indexOf(phrase, at)
+    ) {
+      if (hit > at) out += esc(text.slice(at, hit));
+      out += `<mark>${esc(text.slice(hit, hit + phrase.length))}</mark>`;
+      at = hit + phrase.length;
+    }
+    return at === 0 ? esc(text) : out + esc(text.slice(at));
+  }
   if (!query.trim()) return esc(text);
   return matchRuns(text, query)
     .map(({ text: run, match }) =>
@@ -1324,18 +1340,22 @@ function markHtml(text: string, query: string): string {
 
 function renderHelp(): void {
   const query = helpFilter.value;
-  const { sections, notes } = filterHelp(helpTable, helpAllNotes, query);
+  const { sections, notes, keyPhrase } = filterHelp(
+    helpTable,
+    helpAllNotes,
+    query,
+  );
   helpSections.innerHTML = sections
     .map(({ title, commands }) => {
       const items = commands.map(
         ({ label, keys }) =>
-          `<dt>${keys.map((k) => `<kbd>${markHtml(k, query)}</kbd>`).join(" ")}</dt><dd>${markHtml(label, query)}</dd>`,
+          `<dt>${keys.map((k) => `<kbd>${markHtml(k, query, keyPhrase)}</kbd>`).join(" ")}</dt><dd>${markHtml(label, query, keyPhrase)}</dd>`,
       );
-      return `<section><h3>${markHtml(title, query)}</h3><dl>${items.join("")}</dl></section>`;
+      return `<section><h3>${markHtml(title, query, keyPhrase)}</h3><dl>${items.join("")}</dl></section>`;
     })
     .join("");
   helpNotes.innerHTML = notes
-    .map((n) => `<p class="muted">${markHtml(n, query)}</p>`)
+    .map((n) => `<p class="muted">${markHtml(n, query, keyPhrase)}</p>`)
     .join("");
   helpEmpty.hidden = sections.length > 0 || notes.length > 0;
 }

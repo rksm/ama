@@ -1103,11 +1103,19 @@ describe("filterHelp", () => {
     ]);
     expect(byWindow.notes).toEqual([]);
 
-    // Key binding match
+    // Key binding match (multi-key sequence matches exact key phrase, not stray letters)
     const byKey = filterHelp(sample, notes, "c-x 0");
     expect(
       byKey.sections.flatMap((s) => s.commands.map((c) => c.name)),
     ).toEqual(["delete-window"]);
+    expect(byKey.keyPhrase).toBe("c-x 0");
+
+    // Prefix key sequence such as "S u" matches only that binding, not other commands containing s and u
+    const bySeq = filterHelp(sample, notes, "s u");
+    expect(
+      bySeq.sections.flatMap((s) => s.commands.map((c) => c.name)),
+    ).toEqual(["mark-unread"]);
+    expect(bySeq.keyPhrase).toBe("s u");
 
     // Command name match (with hyphen not present in label)
     const byName = filterHelp(sample, notes, "mark-unread");

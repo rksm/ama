@@ -4062,16 +4062,57 @@ export function matchRuns(
 }
 
 /**
- * Narrows the help's sections and notes to those matching every word of
- * `typed`, ignoring case. A command matches against its section title, its
- * keys, its label, and its command name. Empty sections drop out.
+ * Whether `key` contains `phrase` (already lower-cased) starting at the start
+ * of `key` or after a space, such as `"c-x n"` in `"C-x n s"`.
+ */
+function matchesKeyPhrase(key: string, phrase: string): boolean {
+  const lower = key.toLowerCase();
+  for (
+    let at = lower.indexOf(phrase);
+    at >= 0;
+    at = lower.indexOf(phrase, at + 1)
+  )
+    if (at === 0 || lower[at - 1] === " ") return true;
+  return false;
+}
+
+/**
+ * Narrows the help's sections and notes to those matching `typed` (ignoring
+ * case). When a multi-word query matches a key sequence at a token boundary
+ * (such as `C-x n s` or `C-c n`), it filters by that key sequence so single-
+ * letter tokens do not match unrelated labels; otherwise every typed word must
+ * appear across the section title, keys, label, or command name. Empty
+ * sections drop out.
  */
 export function filterHelp(
   table: Table,
   notes: readonly string[],
   typed: string,
-): { sections: Table; notes: string[] } {
-  if (!typed.trim()) return { sections: table, notes: [...notes] };
+): { sections: Table; notes: string[]; keyPhrase?: string } {
+  const phrase = typed.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!phrase) return { sections: table, notes: [...notes] };
+  if (
+    phrase.includes(" ") &&
+    table.some((section) =>
+      section.commands.some((command) =>
+        command.keys.some((key) => matchesKeyPhrase(key, phrase)),
+      ),
+    )
+  ) {
+    const sections = table
+      .map((section) => ({
+        ...section,
+        commands: section.commands.filter((command) =>
+          command.keys.some((key) => matchesKeyPhrase(key, phrase)),
+        ),
+      }))
+      .filter((section) => section.commands.length > 0);
+    return {
+      sections,
+      notes: notes.filter((note) => note.toLowerCase().includes(phrase)),
+      keyPhrase: phrase,
+    };
+  }
   const sections = table
     .map((section) => ({
       ...section,
