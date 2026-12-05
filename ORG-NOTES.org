@@ -499,6 +499,7 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 
 | F49 | The merge of ~live~ into this branch on 2026-12-06, for the apply of step 3. Git put live's changes of the old =src/page/notes.ts= onto the new page of that name: they belong into =src/page/old-notes.ts=. =src/page/commands.ts= holds a name for =M-x= for each command of each page's table, and a unit test checks that, so a new command of a page needs a line there. That file knows the page ~old-notes~ now, with the overrides that ~live~ wrote for the old page. A check of ~live~ that reads a Markdown note with a log link loads =/old-notes= now (=test/keys-status.ts=). The new page hands each ~ama:~ link to the frame's ~followLink~, which follows live's new log links too. | The merge 10b3ccc3, 2026-12-06 |
 | F50 | What the edit of a notes file would send to Copilot. For a made-up file of 200 kB with the cursor in its middle, each pause sent 205 kB from the page to the server, the whole text to Copilot's language server, and 205 kB to llama-server: nothing bounded the draft. An org editor now sends at most 12,000 characters before the cursor and as many after it, cut at line starts, with the cursor's line whole, and without the prompt box's frame of the conversation (~draftWindow~ in =src/page/copilot.ts=). The window's start moves about once a typed line, so a local model's prompt cache helps less than in the prompt box. How much of the window GitHub's language server passes on is not measured, since no check may reach GitHub. | The worker org-fixes-1, with a stand-in for llama-server, 2026-12-06 |
+| F51 | The cards beside a conversation, as part 1 of step 4 built them. An ~AMA_RANGE~ counts characters in the text of the block's rendered Markdown, as today's notes did. A range that no longer fits its block's text marks nothing, and its card stands at the block's top. The page reads the notes again only after an event ~org~ that names every file, a file that holds one of the conversation's notes, or a new note tied to the conversation. A change route's answer reaches the cards with that event, about 100 ms later. | The worker org-cards-1, 2026-12-06 |
 
 * Open points
 
@@ -527,11 +528,12 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O21 | +The label picker of =l= takes lowercase labels only. So an org tag with an uppercase letter, such as ~:URGENT:~, shows on the page but does not come off through =l=. The route takes labels too (~tagOf~).+ D54: the fix comes now. |
 | O22 | =w l= on the new page copies ~[title](ama:note:ID)~, as today's notes do. Until step 5, such a link leads to today's notes at =/old-notes=, where no org note is. |
 | O23 | A tick changes the task's one character. A count such as ~[1/2]~ on the parent stays as it is until Emacs updates it. A tick also sends the file's whole text twice, the start and the edit, which is 4 MB for a file of 2 MB. |
-| O24 | A heading's =⋯= comes from the renderer, so a card of step 4 gets it too. Step 4 hides it there, or gives it the card's menu. |
+| O24 | +A heading's =⋯= comes from the renderer, so a card of step 4 gets it too. Step 4 hides it there, or gives it the card's menu.+ A card's renderer (~noteHtml~) makes no =⋯=: only a file's heading lines have one. The card's own menu comes with part 2 of step 4. |
 | O25 | What an open edit can still lose. The window keeps it at a pause, so the text of the last 300 ms before Back or a buffer switch is gone. An edit whose two texts together pass 1 MB is not kept at all, and the page says so at its start. The reload snapshot holds both texts too, which nears the limit of ~sessionStorage~ at 2 MB. |
 | O26 | +The browser's spell checker is on in the edit, as in the prompt box, and underlines names in org source. Robert says whether it stays.+ D53: it stays. |
 | O27 | Small gaps of the page. A page that loads at a file that the tree does not list yet selects the first row. The cursor's =C-n= skips a tie's chip line, which holds no text. |
 | O28 | Where a pause asks Copilot in a notes file. Robert's default, ~completion.copilot-inside-text: false~, asks only at the end of the text, which is almost never where he writes in a file. So an org editor counts the end of a paragraph as the end: only white space follows the cursor on its line, and the next line is blank, a heading, or missing. An edit in the middle of a paragraph or a list gets no suggestion, and =C-c q c= asks anywhere. The rule is the agent's pick. Robert was told and can overrule it. |
+| O29 | Small gaps of the cards after part 1 of step 4. A page that opens before the stream starts reads its notes twice. The row above the first block stands above the first loaded block, and =s-f= does not reach it: =n=, =p=, and =C-c n l= do. =C-c n b= hides the marks too, where a narrow window keeps them. In a narrow window nothing shows the notes on the whole conversation, besides the count in the mode line. |
 
 * Steps
 
@@ -583,12 +585,13 @@ How the work runs:
 - [X] On a heading: done, tags, delete into =trash.org=, go to its block, copy its link, and the =⋯= menu.
 - [X] =test/keys-notes.ts= for the new page, and its commands in =keys.ts= and =config.yaml=. Screenshots for Robert in both themes and at a phone's width.
 
-** DOING 4: Notes beside a conversation [0/7]
+** DOING 4: Notes beside a conversation [2/7]
 - Needs: 3
-- Who: workers of agent rustic-heron-6dr6b on Opus at the effort high, one part after the other on the branch ~org-cards~, from 2026-12-06. ~org-cards-1~ builds what shows and moves: the data, the marks, the cards, and the keys that move. A second worker builds the changes of a note and a card's edit, and a third the new note and the narrow window's boxes.
+- Who: workers of agent rustic-heron-6dr6b on Opus at the effort high, one part after the other on the branch ~org-cards~, from 2026-12-06. ~org-cards-1~ builds what shows and moves: the data, the marks, the cards, and the keys that move. A second worker, ~org-cards-2~, builds the changes of a note and a card's edit, and a third the new note and the narrow window's boxes.
+- Part 1, by ~org-cards-1~, 33e7ca55 to 7342f084 on ~org-cards~, not live: =src/page/tied-notes.ts= reads a conversation's notes once per change for all views, =src/page/card-places.ts= holds where the cards stand and where a range lies in a block's text, and =src/page/cards.ts= is the view, with the marks, the cards, the row above the first block, the cursor in a card, and the keys that move, =j= among them. =src/page/margin-notes.ts= is gone, and with it the checks of today's notes beside a conversation. A window under 1000 px shows the marks and "noted". ~just test~, ~just smoke~, and the key checks of the cards (12), the conversation, the notes, the old notes, and the widths pass (F51, O29).
 - Result:
-- [ ] The marks from ~AMA_RANGE~, and the cards in the margin at the height of their text, with the row above the first block (D23).
-- [ ] A card shows its title, TODO word, tags, and file's link, then about ten lines, and all of it while the keys are in it (D32).
+- [X] The marks from ~AMA_RANGE~, and the cards in the margin at the height of their text, with the row above the first block (D23).
+- [X] A card shows its title, TODO word, tags, and file's link, then about ten lines, and all of it while the keys are in it (D32).
 - [ ] A new note: =N= with the quote selected, the heading from the first line, the file's name with its picker, and =C-u N= (D7, D25 to D27). A quote's line that starts with stars needs a rule first (O12).
 - [ ] A card's edit of the title and the text (D41), with the keys of D42 and the merge of D33.
 - [ ] The keys of a note in a card ([[*Keys]]), with the quote into the prompt box as org (D8).
