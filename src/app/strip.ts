@@ -222,6 +222,10 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The tab's place, which M-1 to M-9 go to (select-tab-N). */
+.tab-title[data-number]::before {
+  content: attr(data-number) ": ";
+}
 
 .icon-svg {
   display: block;
@@ -448,6 +452,7 @@ html, body {
       const title = document.createElement("span");
       title.className = "tab-title strip-title";
       title.textContent = tab.title || "Ama";
+      if (index < 9) title.dataset.number = String(index + 1);
       el.appendChild(title);
 
       const close = document.createElement("button");
