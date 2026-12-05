@@ -17,7 +17,7 @@
 // It starts one fake agent, which an agent link and a tie name.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   cdp,
@@ -777,6 +777,45 @@ test("a link to another site goes to the server's opener, an agent link to the a
   expect(await echoText()).toBe(
     "The notes page does not follow the link elisp:(beep)",
   );
+});
+
+test("a log link opens the log's buffer at its address, and Back comes back to the note", async () => {
+  const path = join(FOLDER, "logs.org");
+  const key = "h:logs.org::*Runner logs";
+  await Bun.write(
+    path,
+    "#+TITLE: Logs\n\n* Runner logs\nSee [[ama:log:runner:local:alpha?source=unit][the unit log]].\n",
+  );
+  try {
+    // The tree lists the new file before the page loads at it.
+    await waitFor(async () => {
+      const res = await fetch(new URL("api/org/tree", base));
+      const tree = (await res.json()) as { files: { path: string }[] };
+      return tree.files.some((f) => f.path === "logs.org");
+    }, "logs.org in the tree");
+    await load(
+      new URL(
+        `/notes#${new URLSearchParams({ file: "logs.org", heading: "*Runner logs" })}`,
+        base,
+      ).href,
+    );
+    await untilShows(key, "Runner logs");
+    await press("RET");
+    await until(
+      `document.querySelector(".notes-page").classList.contains("in-document")`,
+    );
+    await followByKey("the unit log");
+    await until(`location.pathname === "/status/log/runner/local/alpha"`);
+    expect(await js<string>("location.search")).toBe("?source=unit");
+    await until(
+      `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+    );
+    await js("history.back()");
+    await untilPlace({ file: "logs.org", heading: "*Runner logs" });
+    await untilShows(key, "Runner logs");
+  } finally {
+    rmSync(path, { force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------
