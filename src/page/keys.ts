@@ -1464,12 +1464,13 @@ export const OVERVIEW = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Toggle fold of agent's branches, or of group",
+        label: "Toggle fold of group (on its header), or of agent's branches",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups (or unfold all if all folded)",
+        label:
+          "Fold all groups (on a header), or all branches of agent's group; unfold if all folded",
         keys: ["S-TAB"],
       },
       {
