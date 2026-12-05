@@ -4,6 +4,7 @@ import {
   cutOffText,
   dayGroups,
   parseClosedQuery,
+  weekGroups,
   workspaceGroups,
 } from "./closed.ts";
 
@@ -65,12 +66,36 @@ test("entries group by the day they closed", () => {
     { closedAt: new Date(2025, 10, 3, 12).toISOString() },
   ];
   expect(
-    dayGroups(entries, now).map((g) => [g.label, g.entries.length]),
+    dayGroups(entries, now).map((g) => [g.key, g.label, g.entries.length]),
   ).toEqual([
-    ["Today", 1],
-    ["Yesterday", 2],
-    ["Fri 30 Oct", 2],
-    ["Mon, 3 Nov 2025", 1],
+    ["day:2026-11-02", "Today", 1],
+    ["day:2026-11-01", "Yesterday", 2],
+    ["day:2026-10-30", "Fri 30 Oct", 2],
+    ["day:2025-11-03", "Mon, 3 Nov 2025", 1],
+  ]);
+});
+
+test("entries group by the Monday-Sunday week they closed", () => {
+  const now = new Date(2026, 11, 5, 12, 0).getTime(); // Sat 5 Dec 2026 (week of Mon 30 Nov)
+  const at = (year: number, month: number, day: number, hour = 12) => ({
+    closedAt: new Date(year, month, day, hour).toISOString(),
+  });
+  const entries = [
+    at(2026, 11, 5, 10), // Sat 5 Dec -> This week (Mon 30 Nov)
+    at(2026, 10, 30, 8), // Mon 30 Nov -> This week
+    at(2026, 10, 29, 23), // Sun 29 Nov -> Last week (Mon 23 Nov)
+    at(2026, 10, 23, 0), // Mon 23 Nov -> Last week
+    at(2026, 10, 22, 18), // Sun 22 Nov -> Week of 16 Nov
+    at(2026, 10, 16, 9), // Mon 16 Nov -> Week of 16 Nov
+    at(2025, 10, 5, 12), // Wed 5 Nov 2025 -> Week of 3 Nov 2025
+  ];
+  expect(
+    weekGroups(entries, now).map((g) => [g.key, g.label, g.entries.length]),
+  ).toEqual([
+    ["week:2026-11-30", "This week", 2],
+    ["week:2026-11-23", "Last week", 2],
+    ["week:2026-11-16", "Week of 16 Nov", 2],
+    ["week:2025-11-03", "Week of 3 Nov 2025", 1],
   ]);
 });
 

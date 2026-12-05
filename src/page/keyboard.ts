@@ -14,7 +14,12 @@ import type { Link } from "../ai/summary.ts";
 import type { AppCommand, AppCommands, TabInfo } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { webLinks } from "../view/view.ts";
-import { agentAddress, agentName } from "./agent-links.ts";
+import {
+  agentAddress,
+  agentName,
+  noteHref,
+  noteOfLink,
+} from "./agent-links.ts";
 import { appBridge } from "./app-bridge.ts";
 import {
   avyKey,
@@ -500,10 +505,11 @@ async function editSnippets(): Promise<void> {
  * with the desktop's default browser instead, and its copy-entry (M-w)
  * copies the links or the paths. `none` is the echo when there is none.
  * The list closes when the calling buffer's `signal` aborts. A page that
- * passes `openAgent` also lists the agent links among the links
- * (agent-links.ts): open shows the agent's page through it, "Open in
- * other ama window" through it with `otherWindow`, open-in-browser shows
- * that page in a tab of its own, and copy copies the agent's name.
+ * passes `follow` also lists the agent links and the note links among the
+ * links (agent-links.ts): open follows the link through it, "Open in other
+ * ama window" through it with `otherWindow`, open-in-browser shows the
+ * agent's page or the note on the notes page in a tab of its own, and copy
+ * copies the agent's name or the note link.
  */
 export function openLinks(
   links: Link[],
@@ -512,12 +518,24 @@ export function openLinks(
   machine: string,
   signal: AbortSignal,
   none = "The summary has no link or file",
-  openAgent?: (name: string, otherWindow?: boolean) => void,
+  follow?: (link: string, otherWindow?: boolean) => void,
 ): void {
   const agentEntries = (link: Link) => {
     const raw = agentName(link.url);
     const name = agentName(link.url, machine);
-    if (raw === null || name === null || !openAgent) return [];
+    const note = noteOfLink(link.url);
+    if (!follow) return [];
+    if (note !== null)
+      return [
+        {
+          label: `${link.label === link.url ? "" : `${link.label}: `}note ${note}`,
+          text: link.url,
+          open: () => follow(link.url),
+          openOther: () => follow(link.url, true),
+          browse: () => void window.open(noteHref(note), "_blank", "noopener"),
+        },
+      ];
+    if (raw === null || name === null) return [];
     // A link to a block opens there, and names and copies its agent alone.
     const agent = raw.split("#")[0] ?? raw;
     return [
@@ -527,8 +545,8 @@ export function openLinks(
           ? agent
           : `${link.label}: ${agent}`,
         text: agent,
-        open: () => openAgent(name),
-        openOther: () => openAgent(name, true),
+        open: () => follow(`ama:${name}`),
+        openOther: () => follow(`ama:${name}`, true),
         browse: () =>
           void agentAddress(name).then(
             (address) => window.open(address, "_blank", "noopener"),
@@ -613,7 +631,7 @@ export function openLinks(
       // The same links and files, also after the selection moved, as Helm resumes.
       {
         resume: () =>
-          openLinks(links, files, cwd, machine, signal, none, openAgent),
+          openLinks(links, files, cwd, machine, signal, none, follow),
         signal,
       },
     );
@@ -4071,13 +4089,23 @@ document
 
 const ARG_COMMAND_SET = new Set<string>(ARG_COMMANDS);
 
-/** M-x: every command of the active page's table once, then the page's own entries. */
+/**
+ * M-x: every command of the active page's table once, then the page's own
+ * entries. The sections that apply where the focus is come first, so words
+ * that fit commands of several places, as "copy as a quote" fits a block's
+ * and a note's, pick the one for here.
+ */
 function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
   const page = active();
   if (!page) return [];
+  const here = contexts();
+  const sections = [
+    ...page.table.filter((s) => here.includes(s.context)),
+    ...page.table.filter((s) => !here.includes(s.context)),
+  ];
   const entries: PaletteEntry[] = [];
   const listed = new Set<string>();
-  for (const { commands } of page.table) {
+  for (const { commands } of sections) {
     for (const { name, label, keys } of commands) {
       // Argument introducers construct input for a following key, not for M-x.
       // A command of the list and the panel, such as stop, shows once.

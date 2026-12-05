@@ -966,6 +966,17 @@ const NOTE = {
       label: "Go to the block that the note comes from",
       keys: ["M-."],
     },
+    {
+      name: "copy-note-link",
+      label: "Copy the note's link, as [its title](ama:note:ID)",
+      keys: ["w l"],
+    },
+    {
+      name: "copy-note-quote",
+      label:
+        "Copy the note's selected text, or else the note, as a quote with a link to the note",
+      keys: ["w <"],
+    },
     NOTE_IN_EDITOR,
   ],
 } as const;
@@ -1055,6 +1066,11 @@ export const WRITING = {
     INSERT_SNIPPET,
     NEW_SNIPPET,
     INSERT_DATE,
+    {
+      name: "insert-note-links",
+      label: "Insert links to notes, picked in the palette",
+      keys: ["C-c n i"],
+    },
     ...INDENT,
   ],
 } as const;
@@ -1781,6 +1797,12 @@ export const CONVERSATION = [
         label: "Show the note on the notes page",
         keys: ["j"],
       },
+      {
+        name: "note-quote-into-prompt",
+        label:
+          "Put the note's selected text, or else the note, as a quote with a link to the note into the prompt",
+        keys: ["w >"],
+      },
     ],
   },
   NOTE_EDITOR,
@@ -1997,7 +2019,7 @@ export const CONVERSATION = [
       {
         name: "agent-link-other-window",
         label:
-          "Show the agent of the agent link at the cursor in a block's text in the other window, or in a new one beside, and focus it",
+          "Show the agent of the agent link at the cursor in a block's text, or the note of a note link, in the other window, or in a new one beside, and focus it",
         keys: ["M-RET"],
       },
       {
@@ -2227,6 +2249,11 @@ export const CLOSED = [
         name: "conversation",
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
+      },
+      {
+        name: "conversation-other-window",
+        label: "Open the conversation in the other window, and focus it",
+        keys: ["M-RET"],
       },
       DISPLAY_OTHER_WINDOW,
       {

@@ -65,6 +65,8 @@ import { COPILOT, NOTES, type PrefixArg } from "./keys.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
+  copyNoteLink,
+  copyNoteQuote,
   createNote,
   deleteDialogKey,
   deleteNote,
@@ -83,6 +85,7 @@ import {
   placeChildren,
   pointAfterEdit,
   pointIn,
+  showBacklinks,
   showNote,
   shownPlace,
   toggleDone,
@@ -664,6 +667,7 @@ export function openNotes(
               entry.note = note;
             }
             entry.el.classList.toggle("is-done", note.done);
+            showBacklinks(entry.el, note);
             items.push(entry.el);
           }
         placeChildren(box, items);
@@ -1383,6 +1387,10 @@ export function openNotes(
       "note-labels": onNote((note) => editNoteLabels(note, signal)),
       "delete-note": onNote(removeNote),
       "note-source": onNote((note) => void goToSource(note)),
+      "copy-note-link": onNote((note) => void copyNoteLink(note)),
+      "copy-note-quote": onNote(
+        (note, el) => void copyNoteQuote(note, hostOf(el)),
+      ),
       "note-in-editor": onNote((note) => void openNoteFile(note, signal)),
       "leave-note": () => {
         const field = editor.current()?.field;
@@ -1495,6 +1503,7 @@ export function openNotes(
       "insert-snippet": () => void writing()?.insertSnippet(),
       "new-snippet": () => writing()?.newSnippet(),
       "insert-date": () => writing()?.insertDate(),
+      "insert-note-links": () => writing()?.insertNoteLinks(),
       indent: () => writing()?.shiftLines("in"),
       outdent: () => writing()?.shiftLines("out"),
     };

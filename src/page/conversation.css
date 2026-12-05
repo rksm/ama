@@ -383,6 +383,9 @@
     flex: 1;
   }
   /* A done note shows its first row, and all of it once the keys are in it. */
+  .mnote.is-done:not(.selected) .note-backlinks {
+    display: none;
+  }
   .mnote.is-done:not(.selected) .note-md {
     max-height: calc(var(--lh) + 6px);
     margin-bottom: 6px;

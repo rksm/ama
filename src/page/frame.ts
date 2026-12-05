@@ -73,7 +73,12 @@
 import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { agentAddress } from "./agent-links.ts";
+import {
+  agentAddress,
+  agentName,
+  noteHref,
+  noteOfLink,
+} from "./agent-links.ts";
 import { appBridge } from "./app-bridge.ts";
 import { openBufferMenu } from "./buffer-menu.ts";
 import {
@@ -350,28 +355,58 @@ export async function followAgent(
   focus = false,
 ): Promise<void> {
   try {
-    const address = await agentAddress(name);
-    const own = linkWindow(element);
-    const target = otherWindow ? otherWindowOf(own) : own;
-    const url = addressOf(new URL(address, location.href));
-    if (otherWindow && focus) {
-      // As C-x 4 b (switchToBufferOtherWindow): the other window becomes
-      // active before show() so history gets its entry and the newly mounted
-      // view knows it is in the active window.
-      if (!boxActive) leave();
-      boxActive = false;
-      active = target;
-      const focused = document.activeElement;
-      const from = focused instanceof HTMLElement && windowOf(focused);
-      if (from && from !== target) focused.blur();
-      show(target, url);
-      activate(target);
-    } else {
-      show(target, url);
-    }
+    showFrom(element, await agentAddress(name), otherWindow, focus);
   } catch (err) {
     echo(`Cannot open ${name}: ${errorMessage(err)}`);
   }
+}
+
+/**
+ * Follows an agent link (followAgent) or a note link, which shows the note
+ * on the notes page, as a click on the link does, or in the other window.
+ */
+export function followLink(
+  element: Element,
+  link: string,
+  otherWindow = false,
+  focus = false,
+): void {
+  const note = noteOfLink(link);
+  const agent = agentName(link);
+  if (note !== null) showFrom(element, noteHref(note), otherWindow, focus);
+  else if (agent !== null) void followAgent(element, agent, otherWindow, focus);
+}
+
+/** Shows `url` in `target`, making `target` the active window when `focus` is true. */
+function showInWindow(target: string, url: string, focus: boolean): void {
+  if (focus) {
+    // As C-x 4 b (switchToBufferOtherWindow): the other window becomes
+    // active before show() so history gets its entry and the newly mounted
+    // view knows it is in the active window.
+    if (!boxActive) leave();
+    boxActive = false;
+    active = target;
+    const focused = document.activeElement;
+    const from = focused instanceof HTMLElement && windowOf(focused);
+    if (from && from !== target) focused.blur();
+    show(target, url);
+    activate(target);
+  } else {
+    show(target, url);
+  }
+}
+
+/** Shows the page `address` where a link in `element` shows its page, or in the other window (followAgent). */
+function showFrom(
+  element: Element,
+  address: string,
+  otherWindow: boolean,
+  focus: boolean,
+): void {
+  const own = linkWindow(element);
+  const target = otherWindow ? otherWindowOf(own) : own;
+  const url = addressOf(new URL(address, location.href));
+  showInWindow(target, url, otherWindow && focus);
 }
 
 /** The buffer that the window `id` shows. */
@@ -946,12 +981,23 @@ function otherWindowOf(id: string): string {
 
 /**
  * Shows the buffer of `address` in the other window of the window of
- * `root`, a buffer's root, which stays active, as ibuffer's C-o does.
+ * `root`, a buffer's root. By default `root`'s window stays active, as
+ * ibuffer's C-o does; with `focus`, the other window becomes active.
  */
-export function displayOtherWindow(root: HTMLElement, address: string): void {
+export function displayOtherWindow(
+  root: HTMLElement,
+  address: string,
+  focus = false,
+): void {
   const own = windowOf(root);
   const id = own === BOX ? active : own;
-  if (id) show(otherWindowOf(id), addressOf(new URL(address, location.href)));
+  if (id) {
+    showInWindow(
+      otherWindowOf(id),
+      addressOf(new URL(address, location.href)),
+      focus,
+    );
+  }
 }
 
 /**

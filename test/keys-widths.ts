@@ -282,6 +282,11 @@ const PAGES: [string, () => string, string][] = [
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,
   ],
   [
+    "the closed agents by week",
+    () => "/closed?group=week",
+    `document.body.textContent.includes(${JSON.stringify(NAME)})`,
+  ],
+  [
     "the closed agents by workspace",
     () => "/closed?group=workspace",
     `document.body.textContent.includes(${JSON.stringify(NAME)})`,

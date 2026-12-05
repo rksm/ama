@@ -197,8 +197,11 @@ export function createPoint(options: {
   let pressed = false;
   /**
    * The last C-l on a match or the cursor: the scrolled box, the selection
-   * ends, the scroll position it left, and the step (0 center, 1 top, 2
-   * bottom). Any move or scroll in between starts the cycle at the center.
+   * ends, where it left the line in the view, and the step (0 center, 1 top,
+   * 2 bottom). Any move or scroll in between starts the cycle at the center.
+   * The line's place, not scrollTop, tells: blocks that render late, as the
+   * blocks passed by a jump do (content-visibility), change scrollTop through
+   * the browser's scroll anchoring but leave the line where it stands.
    */
   let recentered:
     | {
@@ -207,7 +210,7 @@ export function createPoint(options: {
         anchorOffset: number;
         focusNode: Node | null;
         focusOffset: number;
-        scrollTop: number;
+        lineTop: number;
         step: number;
       }
     | undefined;
@@ -460,7 +463,7 @@ export function createPoint(options: {
       last.anchorOffset === selection.anchorOffset &&
       last.focusNode === selection.focusNode &&
       last.focusOffset === selection.focusOffset &&
-      last.scrollTop === scroller.scrollTop;
+      Math.abs(last.lineTop - box.top) < 1;
     const step = same ? (last.step + 1) % 3 : 0;
     const margin = Math.min(
       MARGIN,
@@ -481,7 +484,7 @@ export function createPoint(options: {
       anchorOffset: selection.anchorOffset,
       focusNode: selection.focusNode,
       focusOffset: selection.focusOffset,
-      scrollTop: scroller.scrollTop,
+      lineTop: matchBox()?.top ?? box.top - delta,
       step,
     };
   }

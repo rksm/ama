@@ -55,6 +55,7 @@ import {
   type SentFile,
   withoutPlaceholder,
 } from "../view/attachments.ts";
+import { noteTitle } from "../view/notes.ts";
 import {
   expand,
   keyBefore,
@@ -62,7 +63,7 @@ import {
   snippetNameProblem,
 } from "../view/snippets.ts";
 import { age, findMachine } from "../view/view.ts";
-import { blockLink, markdownLink } from "./agent-links.ts";
+import { blockLink, markdownLink, noteLink } from "./agent-links.ts";
 import { pointLine } from "./avy-ui.ts";
 import {
   type AgentEntry,
@@ -755,6 +756,8 @@ export interface AgentPanel {
   newSnippet(): void;
   /** Inserts today's date at the cursor of the prompt box, as YYYY-MM-DD, in place of selected text. */
   insertDate(): void;
+  /** Inserts note links, picked in the palette, at the cursor of the prompt box. */
+  insertNoteLinks(): void;
   /**
    * Moves the lines of the cursor or the selection in the prompt box in or
    * out (indent.ts). Returns PASS outside the box, so that TAB and S-TAB
@@ -838,6 +841,8 @@ export interface TextEditor {
   newSnippet(): void;
   /** Inserts today's date at the cursor, as YYYY-MM-DD, in place of selected text. */
   insertDate(): void;
+  /** Lists the notes in the palette, and inserts the note links of the picked or marked ones at the cursor. */
+  insertNoteLinks(): void;
   /** Moves the lines of the cursor or the selection in or out (indent.ts). PASS outside the box. */
   shiftLines(direction: "in" | "out"): typeof PASS | undefined;
   /** Lists the words of the conversation that complete the word at the cursor. */
@@ -1116,6 +1121,56 @@ export function createTextEditor(options: {
     );
   }
 
+  /**
+   * C-c n i: lists the notes in the palette, the active ones first, each
+   * newest change first. The link of the picked note, or of the marked ones
+   * parted by commas, goes in at the cursor, as [its title](ama:note:ID).
+   */
+  function insertNoteLinks(): void {
+    const refusal = options.refusal();
+    if (refusal) {
+      echo(refusal, true);
+      return;
+    }
+    const notes = [...store.notes.values()].sort(
+      (a, b) =>
+        Number(a.done) - Number(b.done) || b.updated.localeCompare(a.updated),
+    );
+    if (!notes.length) {
+      echo("No notes yet");
+      return;
+    }
+    const owner = options.owner();
+    const now = Date.now();
+    openActions(
+      notes.map((note) => ({
+        label: noteTitle(note.body),
+        detail: note.section ?? note.sources[0]?.agent ?? undefined,
+        labels: note.labels.map((name) => ({ name, ai: false })),
+        aside: age(Date.parse(note.updated), now),
+        tag: note.done ? "done" : undefined,
+        id: note.id,
+      })),
+      "Insert links to notes",
+      [
+        {
+          label: "Insert",
+          run(chosen) {
+            if (options.owner() !== owner || options.refusal()) return;
+            const links = chosen.map((e) =>
+              markdownLink(e.label, noteLink(e.id)),
+            );
+            // insertText keeps the undo history and sends the input event
+            // that OverType redraws on.
+            box.focus();
+            document.execCommand("insertText", false, links.join(", "));
+          },
+        },
+      ],
+      { signal: ended.signal },
+    );
+  }
+
   async function insertSnippet(): Promise<void> {
     const refusal = options.refusal();
     if (refusal) return echo(refusal, true);
@@ -1172,6 +1227,7 @@ export function createTextEditor(options: {
       document.execCommand("insertText", false, "\n");
     },
     insertSnippet,
+    insertNoteLinks,
     newSnippet() {
       const text = box.value;
       openPalette([], "Name of the new snippet", {
@@ -2860,6 +2916,7 @@ export function createAgentPanel(options: {
     },
     insertSnippet: () => void text.insertSnippet(),
     insertDate: () => text.insertDate(),
+    insertNoteLinks: () => text.insertNoteLinks(),
     shiftLines: text.shiftLines,
     newSnippet: text.newSnippet,
     completeWord: text.completeWord,

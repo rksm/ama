@@ -26,6 +26,8 @@ import type { TextSelection } from "./buffers.ts";
 import type { PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
 import {
+  copyNoteLink,
+  copyNoteQuote,
   createNote,
   deleteNote,
   doneBox,
@@ -37,11 +39,13 @@ import {
   noteEditor,
   noteLabels,
   noteMenu,
+  noteQuote,
   onFontLoad,
   openNoteFile,
   placeChildren,
   pointAfterEdit,
   pointIn,
+  showBacklinks,
   showNote,
   shownPlace,
   toggleDone,
@@ -70,6 +74,9 @@ type Command =
   | "note-labels"
   | "delete-note"
   | "note-source"
+  | "copy-note-link"
+  | "copy-note-quote"
+  | "note-quote-into-prompt"
   | "note-in-editor"
   | "leave-note"
   | "leave-notes"
@@ -182,6 +189,8 @@ export function createMargin(options: {
   /** Shows another address in the view's window. */
   open: (address: string) => void;
   copy: (text: string) => void;
+  /** w > in a note: puts the note's quote into the agent's prompt box. */
+  quote: (text: string) => void;
   echo: (text: string, stay?: boolean) => void;
   /** The key of a command, as config.yaml binds it, for the ⋯ menu. */
   keyOf: (command: string) => string | undefined;
@@ -328,6 +337,7 @@ export function createMargin(options: {
         showNote(hostOf(el), note, known.note);
     }
     el.classList.toggle("is-done", note.done);
+    showBacklinks(el, note);
     shown.set(note.id, { el, note });
     return el;
   }
@@ -822,6 +832,14 @@ export function createMargin(options: {
     "delete-note": onNote(removeNote),
     // M-.: the keys go to the note's block, beside it, with the cursor at
     // the text that the note marks, and M-, comes back to this place.
+    "copy-note-link": onNote((note) => void copyNoteLink(note)),
+    "copy-note-quote": onNote(
+      (note, el) => void copyNoteQuote(note, hostOf(el)),
+    ),
+    "note-quote-into-prompt": onNote((note, el) => {
+      const quote = noteQuote(note, hostOf(el));
+      if (quote !== null) options.quote(quote);
+    }),
     "note-source": onNote((note) => {
       const place = point.save();
       const top = view.scrollTop;

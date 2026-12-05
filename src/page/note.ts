@@ -18,6 +18,7 @@ import {
   sourceAgent,
 } from "../view/notes.ts";
 import { age, splitName } from "../view/view.ts";
+import { markdownLink, noteLink } from "./agent-links.ts";
 import {
   AnswerError,
   createTextEditor,
@@ -27,11 +28,12 @@ import {
 } from "./agent-panel.ts";
 import { pointLine } from "./avy-ui.ts";
 import { esc, ICONS, labelChip } from "./html.ts";
-import { cancel, echo } from "./keyboard.ts";
+import { cancel, copyToClipboard, echo } from "./keyboard.ts";
 import { agentLabels, pickLabels } from "./labels.ts";
 import { inline } from "./markdown.ts";
 import type { MenuItem } from "./menu.ts";
 import { openPalette } from "./palette.ts";
+import { quoteText } from "./quote.ts";
 import { savedCompletion } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -153,6 +155,81 @@ function noteLines(body: string): Line[] {
     at += raw.length + 1;
   }
   return out;
+}
+
+/**
+ * The line under the note's text in its element `el` that links the notes
+ * whose text links it ("Linked from"). It stays while the note is edited,
+ * and the cursor moves through it as through the note's text.
+ */
+export function showBacklinks(el: HTMLElement, note: Note): void {
+  const links = (store.linkedFrom.get(note.id) ?? []).flatMap((id) => {
+    const from = store.notes.get(id);
+    return from ? [markdownLink(noteTitle(from.body), noteLink(id))] : [];
+  });
+  const text = links.join(", ");
+  let line = el.querySelector<HTMLElement>(":scope > .note-backlinks");
+  if (!text) {
+    line?.remove();
+    return;
+  }
+  if (line?.dataset.links === text) return;
+  if (!line) {
+    line = document.createElement("p");
+    line.className = "note-backlinks";
+    el.querySelector(":scope > .note-text")?.after(line);
+  }
+  line.dataset.links = text;
+  line.innerHTML = `Linked from ${inline(text)}`;
+}
+
+/** w l: copies the note's link as Markdown, [its title](ama:note:ID), for a prompt or another note. */
+export function copyNoteLink(note: Note): Promise<void> {
+  const link = markdownLink(noteTitle(note.body), noteLink(note.id));
+  return copied(link, `Copied ${link}`, "the note's link");
+}
+
+/**
+ * w < and w >: the text selected in the note's rendered text in `host`, or
+ * else the note's Markdown, as a quote with the note's link (quote.ts).
+ * Null once the echo area said why there is none.
+ */
+export function noteQuote(note: Note, host: HTMLElement): string | null {
+  const selection = document.getSelection();
+  const selected = selection && !selection.isCollapsed ? String(selection) : "";
+  if (
+    selected &&
+    !(
+      host.contains(selection?.anchorNode ?? null) &&
+      host.contains(selection?.focusNode ?? null)
+    )
+  ) {
+    echo("Select text inside the note to quote it");
+    return null;
+  }
+  return quoteText({
+    source: noteTitle(note.body),
+    link: noteLink(note.id),
+    text: selected || note.body.replace(/\n+$/, ""),
+  });
+}
+
+/** w <: copies the note's quote (noteQuote). */
+export function copyNoteQuote(note: Note, host: HTMLElement): Promise<void> {
+  const quote = noteQuote(note, host);
+  return quote === null
+    ? Promise.resolve()
+    : copied(quote, "Copied the quote", "the quote");
+}
+
+/** Copies `text`, and the echo area says `done`, or why `what` could not be copied. */
+async function copied(text: string, done: string, what: string): Promise<void> {
+  try {
+    await copyToClipboard(text);
+    echo(done);
+  } catch (err) {
+    echo(`Could not copy ${what}: ${errorMessage(err)}`);
+  }
 }
 
 /**
