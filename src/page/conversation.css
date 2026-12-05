@@ -614,6 +614,10 @@
     position: relative;
     display: flow-root;
   }
+  /* A block in a closed fold stays hidden, whatever display its kind sets. */
+  #entries > [hidden] {
+    display: none;
+  }
   .prompt > .head,
   .reply > .head,
   .artifact > .head {
