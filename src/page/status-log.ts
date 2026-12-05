@@ -1196,6 +1196,13 @@ export function openStatusLog(
         place: start.place,
         run: RUN,
         items: ".log-line",
+        stepPart: (direction) => {
+          if (viewer.isFilterFocused() && direction === "down") {
+            viewer.focus();
+            return true;
+          }
+          return false;
+        },
         scrollTarget: () => viewer.scrollElement(),
         closePanel: () => {
           if (viewer.isFilterFocused()) {

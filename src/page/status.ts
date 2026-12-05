@@ -1407,6 +1407,42 @@ export function openStatus(
       "list-notes": openAllNotes,
     };
 
+    function stepPart(direction: "up" | "down" | "left" | "right"): boolean {
+      const focus = document.activeElement;
+      if (focus === searchInput) {
+        if (direction === "down") {
+          searchInput.blur();
+          focusListPane();
+          return true;
+        }
+        return false;
+      }
+      if (viewer?.isFilterFocused()) {
+        if (direction === "down") {
+          focusLogPane();
+          return true;
+        }
+        if (direction === "up" || direction === "left") {
+          focusListPane();
+          return true;
+        }
+        return false;
+      }
+      if (!viewer) return false;
+      if (
+        focusPane === "list" &&
+        (direction === "down" || direction === "right")
+      ) {
+        focusLogPane();
+        return true;
+      }
+      if (focusPane === "log" && (direction === "up" || direction === "left")) {
+        focusListPane();
+        return true;
+      }
+      return false;
+    }
+
     const {
       bindKeys,
       moveSelection,
@@ -1422,6 +1458,7 @@ export function openStatus(
         place: start.place,
         run: RUN,
         items: "#status-sections .comp-row[data-key]",
+        stepPart,
         scrollTarget: () =>
           logFocused() ? (viewer?.scrollElement() ?? ledgerEl) : ledgerEl,
         closePanel: () => {

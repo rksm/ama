@@ -410,6 +410,33 @@ test("RET focuses inline log pane; arrow/M-</M-> move line selection while C-v/M
     ),
   ).toBe(true);
 
+  // s-n steps from component list into inline log pane; s-p steps back to component list.
+  await press("s-n");
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused") && document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+  await press("s-p");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").hidden && !document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+  // s-f and s-b also step side-by-side between component list and inline log pane.
+  await press("s-f");
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+  await press("s-b");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+
   // Same behavior on standalone /status/log/... buffer: C-v/M-v scroll only.
   await load(new URL("status/log/runner/local/alpha", base).href);
   await until(
