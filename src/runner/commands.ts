@@ -48,7 +48,27 @@ import {
 } from "./interrupted.ts";
 import { lines } from "./lines.ts";
 import {
+  checkLogCursor,
+  countUnitErrors,
+  DEFAULT_LOG_LINES,
+  followMergedRunnerLog,
+  followRunnerLog,
+  followServiceLog,
+  followUnitJournal,
+  formatLogEntry,
+  type LogChunk,
+  type LogEntry,
+  type LogSource,
+  MAX_LOG_LINES,
+  probeMachineStatus,
+  readMergedRunnerLog,
+  readRunnerLog,
+  readServiceLog,
+  readUnitJournal,
+} from "./logs.ts";
+import {
   agentDir,
+  agentFolder,
   checkName,
   configFile,
   type Env,
@@ -84,8 +104,12 @@ import {
 } from "./runner.ts";
 import {
   bootId,
+  checkUnitName,
+  DEFAULT_SERVICE_UNIT,
   journal,
   killUnit,
+  restartService,
+  restartServiceDetached,
   runnerLives,
   shownRecord,
   startUnit,
@@ -208,8 +232,26 @@ export const USAGE = `Usage:
       or recently closed records, mid-turn transcript cutoffs, killed
       background watches, held queues, missing working directories, runner.log
       errors, and bottom-up resume order. --format defaults to md.
-  ama agent log ID
-      Prints the end of the runner's log.
+  ama agent log ID [--lines N] [--before CURSOR] [--after CURSOR]
+                   [--source runner|unit|merged] [--follow] [--json] [--ansi]
+      Prints the end of the runner's log, or its OS unit journal, or both
+      merged chronologically. With --json, prints a LogChunk JSON object (or
+      NDJSON LogEntry lines with --follow). --ansi keeps ANSI SGR codes in
+      plain output (--json keeps them by default). --follow prints the recent
+      tail (unless --after is given) and streams new entries until stdin closes
+      or SIGINT/SIGTERM arrives.
+  ama agent machine-status [--unit UNIT]
+      Prints this machine's runtime probe as JSON: platform, load averages,
+      state-dir disk space, live pointers, dashboard service status, process
+      metrics, and runner unit journal error counts.
+  ama agent service-log [--unit UNIT] [--lines N] [--before CURSOR]
+                        [--after CURSOR] [--follow] [--json] [--ansi]
+      Prints or follows this machine's dashboard OS service log. --follow ends
+      when stdin closes or SIGINT/SIGTERM arrives.
+  ama agent service-restart [--unit UNIT] [--detach]
+      Restarts this machine's dashboard OS service. With --detach, schedules
+      the restart after a brief pause outside the dashboard's cgroup/process
+      group and returns once scheduled.
   ama agent artifact ID ARTIFACT
       Prints the page of an artifact that the agent showed with ama show.
   ama agent resume ID [--profile NAME|-] [--folder DIR]
@@ -833,14 +875,118 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async log(args, env) {
-    const { values, positionals } = parse(args, {});
-    const { paths } = sessionOf(values, env);
-    const file = join(agentDir(paths, oneId(positionals)), LOG);
-    const lines = (await readFile(file, "utf8")).split("\n");
-    // The text ends with a newline, so the last item is empty.
-    // Codex colors its stderr, and the pages show the log as text.
-    const tail = lines.slice(-LOG_LINES - 1).join("\n");
-    await Bun.write(Bun.stdout, stripVTControlCharacters(tail));
+    const { values, positionals } = parse(args, {
+      ...LOG_FLAGS,
+      source: { type: "string" },
+    });
+    const session = sessionName(
+      typeof values.session === "string" ? values.session : "",
+      env,
+    );
+    const id = oneId(positionals);
+    checkName("agent ID", id);
+    const source = parseLogSource(values.source);
+    const flags = validateLogFlags(values);
+    const file = join(agentFolder(session, id, env), LOG);
+
+    // Backwards-compatible default plain runner.log tail.
+    if (
+      !flags.follow &&
+      !flags.json &&
+      source === "runner" &&
+      flags.before === null
+    ) {
+      const text = await readFile(file, "utf8");
+      const tail = tailPlainLines(text, flags.lines ?? LOG_LINES);
+      await Bun.write(
+        Bun.stdout,
+        flags.ansi ? tail : stripVTControlCharacters(tail),
+      );
+      return 0;
+    }
+
+    const target: LogTarget =
+      source === "runner"
+        ? {
+            read: (o) => readRunnerLog(file, o),
+            follow: (o, onEntry, signal) =>
+              followRunnerLog(file, o, onEntry, signal),
+          }
+        : source === "unit"
+          ? {
+              read: (o) => readUnitJournal(session, id, env, o),
+              follow: (o, onEntry, signal) =>
+                followUnitJournal(session, id, env, o, onEntry, signal),
+            }
+          : {
+              read: (o) => readMergedRunnerLog(session, id, env, o),
+              follow: (o, onEntry, signal) =>
+                followMergedRunnerLog(session, id, env, o, onEntry, signal),
+            };
+
+    return await runLogCommand(flags, target, {
+      includeSource: source === "merged",
+      unitErrors:
+        flags.json && flags.before === null
+          ? () => countUnitErrors(session, id, env)
+          : undefined,
+    });
+  },
+
+  async "machine-status"(args, env) {
+    const { values, positionals } = parse(args, {
+      unit: { type: "string" },
+    });
+    noPositionals(positionals);
+    const unit = parseUnitFlag(values.unit);
+    const session = sessionName(
+      typeof values.session === "string" ? values.session : "",
+      env,
+    );
+    const probe = await probeMachineStatus(session, env, { unit });
+    await Bun.write(Bun.stdout, `${JSON.stringify(probe)}\n`);
+    return 0;
+  },
+
+  async "service-log"(args, env) {
+    const { values, positionals } = parse(args, {
+      ...LOG_FLAGS,
+      unit: { type: "string" },
+    });
+    noPositionals(positionals);
+    const unit =
+      parseUnitFlag(values.unit) ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT;
+    checkUnitName(unit);
+    const flags = validateLogFlags(values);
+    return await runLogCommand(
+      flags,
+      {
+        read: (o) => readServiceLog(unit, env, o),
+        follow: (o, onEntry, signal) =>
+          followServiceLog(unit, env, o, onEntry, signal),
+      },
+      { includeSource: false },
+    );
+  },
+
+  async "service-restart"(args, env) {
+    const { values, positionals } = parse(args, {
+      unit: { type: "string" },
+      detach: { type: "boolean" },
+    });
+    noPositionals(positionals);
+    const unit =
+      parseUnitFlag(values.unit) ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT;
+    checkUnitName(unit);
+    if (values.detach) {
+      const err = await restartServiceDetached(unit, env);
+      if (err) throw new Error(err);
+      console.log(JSON.stringify({ ok: true, unit, detached: true }));
+      return 0;
+    }
+    const err = await restartService(unit, env);
+    if (err) throw new Error(err);
+    console.log(JSON.stringify({ ok: true, unit }));
     return 0;
   },
 
@@ -1723,6 +1869,242 @@ function positiveNumber(flag: string, value: string): number {
   const n = Number(value);
   if (!(n > 0)) throw new UsageError(`${flag} takes a number above 0`);
   return n;
+}
+
+const LOG_FLAGS = {
+  lines: { type: "string" },
+  before: { type: "string" },
+  after: { type: "string" },
+  follow: { type: "boolean" },
+  json: { type: "boolean" },
+  ansi: { type: "boolean" },
+} as const;
+
+interface ParsedLogFlags {
+  lines: number | undefined;
+  before: string | null;
+  after: string | null;
+  follow: boolean;
+  json: boolean;
+  ansi: boolean;
+}
+
+interface LogTarget {
+  read(o: {
+    lines: number;
+    before: string | null;
+    ansi: boolean;
+  }): Promise<LogChunk>;
+  follow(
+    o: { after: string | null; ansi: boolean },
+    onEntry: (entry: LogEntry) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
+}
+
+function parseLineCount(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = positiveNumber("--lines", value);
+  if (!Number.isInteger(n) || n > MAX_LOG_LINES) {
+    throw new UsageError(
+      `--lines takes a whole number between 1 and ${MAX_LOG_LINES}`,
+    );
+  }
+  return n;
+}
+
+function parseUnitFlag(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return checkUnitName(value);
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+}
+
+function parseCursorFlag(
+  flag: string,
+  value: string | undefined,
+): string | null {
+  if (value === undefined) return null;
+  try {
+    return checkLogCursor(value);
+  } catch (err) {
+    throw new UsageError(`${flag}: ${errorMessage(err)}`);
+  }
+}
+
+function validateLogFlags(values: {
+  lines?: string;
+  before?: string;
+  after?: string;
+  follow?: boolean;
+  json?: boolean;
+  ansi?: boolean;
+}): ParsedLogFlags {
+  const lines = parseLineCount(values.lines);
+  const before = parseCursorFlag("--before", values.before);
+  const after = parseCursorFlag("--after", values.after);
+  const follow = values.follow === true;
+  if (follow && before !== null) {
+    throw new UsageError("--before and --follow do not go together");
+  }
+  if (!follow && after !== null) {
+    throw new UsageError("--after goes with --follow");
+  }
+  return {
+    lines,
+    before,
+    after,
+    follow,
+    json: values.json === true,
+    ansi: values.ansi === true,
+  };
+}
+
+function parseLogSource(value: string | undefined): LogSource {
+  const source = value ?? "runner";
+  if (source !== "runner" && source !== "unit" && source !== "merged") {
+    throw new UsageError("--source takes runner, unit, or merged");
+  }
+  return source;
+}
+
+function tailPlainLines(text: string, count: number): string {
+  if (!text) return "";
+  const trailing = text.endsWith("\n");
+  const all = (trailing ? text.slice(0, -1) : text).split("\n");
+  const tail = all.slice(-count).join("\n");
+  return trailing ? `${tail}\n` : tail;
+}
+
+/** Shared execution path for `ama agent log` and `ama agent service-log`. */
+async function runLogCommand(
+  flags: ParsedLogFlags,
+  target: LogTarget,
+  opts: {
+    includeSource: boolean;
+    unitErrors?: () => Promise<number>;
+  },
+): Promise<number> {
+  const ansi = flags.json ? true : flags.ansi;
+
+  if (flags.follow) {
+    return await streamLogCommand(
+      {
+        json: flags.json,
+        includeSource: opts.includeSource,
+        ansi,
+        after: flags.after,
+        initialLines:
+          flags.after === null ? (flags.lines ?? LOG_LINES) : undefined,
+      },
+      target,
+    );
+  }
+
+  const chunk = await target.read({
+    lines: flags.lines ?? (flags.json ? DEFAULT_LOG_LINES : LOG_LINES),
+    before: flags.before,
+    ansi,
+  });
+  if (flags.json) {
+    if (opts.unitErrors) {
+      chunk.unitErrors = await opts.unitErrors();
+    }
+    await Bun.write(Bun.stdout, `${JSON.stringify(chunk)}\n`);
+    return 0;
+  }
+  const output = chunk.entries
+    .map((entry) =>
+      formatLogEntry(entry, { includeSource: opts.includeSource }),
+    )
+    .join("\n");
+  if (output) await Bun.write(Bun.stdout, `${output}\n`);
+  if (chunk.note) console.error(chunk.note);
+  return 0;
+}
+
+/** Streams log entries until stdin closes or a termination signal arrives. */
+async function streamLogCommand(
+  opts: {
+    json: boolean;
+    includeSource: boolean;
+    ansi: boolean;
+    after: string | null;
+    initialLines: number | undefined;
+  },
+  target: LogTarget,
+): Promise<number> {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  process.on("SIGINT", abort);
+  process.on("SIGTERM", abort);
+
+  // Serialize writes via Bun.write so buffered stdout bytes are never cut when
+  // main.ts calls process.exit() immediately after streamLogCommand returns.
+  let writeQueue = Promise.resolve();
+  let writeErr: unknown = null;
+  const writeEntry = (entry: LogEntry) => {
+    if (writeErr) return;
+    const line = opts.json
+      ? JSON.stringify(entry)
+      : formatLogEntry(entry, { includeSource: opts.includeSource });
+    writeQueue = writeQueue
+      .then(() =>
+        writeErr
+          ? undefined
+          : Bun.write(Bun.stdout, `${line}\n`).then(() => {}),
+      )
+      .catch((err) => {
+        writeErr = err;
+        stop.abort();
+      });
+  };
+
+  try {
+    let after = opts.after;
+    // Emit the requested initial tail BEFORE watching stdin EOF so a closed
+    // stdin (e.g. `</dev/null`) still outputs the tail before exiting.
+    if (after === null && opts.initialLines !== undefined) {
+      const initial = await target.read({
+        lines: opts.initialLines,
+        before: null,
+        ansi: opts.ansi,
+      });
+      if (initial.entries.length > 0 && !stop.signal.aborted) {
+        const payload = `${initial.entries
+          .map((entry) =>
+            opts.json
+              ? JSON.stringify(entry)
+              : formatLogEntry(entry, { includeSource: opts.includeSource }),
+          )
+          .join("\n")}\n`;
+        await Bun.write(Bun.stdout, payload);
+      }
+      if (!opts.json && initial.note) console.error(initial.note);
+      after = initial.tailCursor;
+    }
+    if (stop.signal.aborted) return 0;
+
+    void (async () => {
+      try {
+        for await (const _ of Bun.stdin.stream());
+      } catch {
+        // A broken stdin ends the follow as EOF does.
+      }
+      stop.abort();
+    })();
+
+    await target.follow({ after, ansi: opts.ansi }, writeEntry, stop.signal);
+    await writeQueue;
+    if (writeErr) throw writeErr;
+    return 0;
+  } finally {
+    await writeQueue.catch(() => {});
+    process.off("SIGINT", abort);
+    process.off("SIGTERM", abort);
+  }
 }
 
 /** "2" or "1,3" picks options, counted from 1. Anything else is a text. */
