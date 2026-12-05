@@ -478,8 +478,10 @@ test("C-x 4 b shows the pick in the other window and goes there, and C-o shows a
 
   // C-o on the Recently closed page shows the closed agent in the other
   // window, the overview's.
-  await until(`${win("2")}.querySelectorAll("#rows tr[data-key]").length > 0`);
-  await press("n");
+  await until(
+    `${win("2")}.querySelectorAll("#rows tr.agent[data-key]").length > 0`,
+  );
+  await press("n n");
   await press("C-o");
   await showing("1", "/closed/local/recent");
   expect(await activeWindow()).toBe("2");

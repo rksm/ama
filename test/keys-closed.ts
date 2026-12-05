@@ -1225,7 +1225,7 @@ test("global pin and note shortcuts work on /closed, also from the search field"
     },
     body: JSON.stringify({ body: "# Closed view note\nBody text\n" }),
   });
-  expect(created.status).toBe(201);
+  expect(created.status).toBe(200);
   // Wait for the note to reach the page over SSE.
   await waitFor(async () => {
     await press("C-c n l");
