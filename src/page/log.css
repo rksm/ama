@@ -301,6 +301,13 @@
     background: none;
     border: 1px solid currentColor;
   }
+  /* An unread agent's dot (style.css), after its label and smaller here. */
+  .unread-dot {
+    width: 6px;
+    height: 6px;
+    margin: 0 7px 0 -3px;
+    vertical-align: 2px;
+  }
   .ref .more {
     color: var(--dim);
   }

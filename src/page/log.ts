@@ -33,9 +33,15 @@
 // again as the family changes, and the side chats from side.ts. The
 // labels' statuses follow the store.
 
-import type { Change } from "../server/state.ts";
+import type { AgentView, Change } from "../server/state.ts";
 import type { FamilyJson } from "../view/branches.ts";
-import { findMachine, STATUS, type Status, statusOf } from "../view/view.ts";
+import {
+  findMachine,
+  isUnread,
+  STATUS,
+  type Status,
+  statusOf,
+} from "../view/view.ts";
 import {
   type BranchAt,
   closeBranch,
@@ -58,7 +64,7 @@ import {
   setAddress,
   type ViewStart,
 } from "./frame.ts";
-import { bindReferences, esc } from "./html.ts";
+import { bindReferences, esc, UNREAD_TITLE } from "./html.ts";
 import {
   type Run,
   registerKeys,
@@ -247,16 +253,28 @@ export function openLog(
   });
   watchSides(signal, update);
 
-  /** The status of a lane's agent: the store's while it is open, or else the family's. */
-  function statusOfLane(lane: Lane): Status | "closed" | null {
+  /** A lane's agent in the store, while it is open. */
+  function agentOfLane(lane: Lane): AgentView | null {
     if (!lane.agent) return null;
     for (const { info, agents } of store.targets.values()) {
       if (info.label !== family.family?.machine && info.id !== machine)
         continue;
       const agent = agents.get(lane.id);
-      if (agent) return statusOf(agent);
+      if (agent) return agent;
     }
-    return lane.agent.status;
+    return null;
+  }
+
+  /** The status of a lane's agent: the store's while it is open, or else the family's. */
+  function statusOfLane(lane: Lane): Status | "closed" | null {
+    const agent = agentOfLane(lane);
+    return agent ? statusOf(agent) : (lane.agent?.status ?? null);
+  }
+
+  /** The lane's agent finished a turn that nobody has read since. */
+  function isUnreadLane(lane: Lane): boolean {
+    const agent = agentOfLane(lane);
+    return !!agent && isUnread(agent);
   }
 
   // -------------------------------------------------------------------------
@@ -334,7 +352,11 @@ export function openLog(
           ? `<span class="more">+${lane.turns - 1}</span>`
           : "";
       const isCurrent = lane.agent && lane.id === current;
-      return `<span class="ref k-${lane.kind}${isCurrent ? " current" : ""}${status === "closed" ? " closed" : ""}" style="--c:var(--lane-${lane.color})" title="${esc(title)}">${square}${esc(lane.name)}${more}</span>`;
+      // An unread agent's blue dot, as before its name on the overview.
+      const mark = isUnreadLane(lane)
+        ? `<span class="unread-dot" role="img" aria-label="Unread" title="${esc(UNREAD_TITLE)}"></span>`
+        : "";
+      return `<span class="ref k-${lane.kind}${isCurrent ? " current" : ""}${status === "closed" ? " closed" : ""}" style="--c:var(--lane-${lane.color})" title="${esc(title)}">${square}${esc(lane.name)}${more}</span>${mark}`;
     }
 
     function textHtml(row: Row): string {
@@ -373,10 +395,12 @@ export function openLog(
           : "Reading the branches…";
     }
 
-    /** The lanes' statuses at the last render, which only the store changes. */
+    /** The lanes' statuses, and which are unread, at the last render, which only the store changes. */
     let statuses = "";
     const statusesNow = () =>
-      graph?.lanes.map((lane) => statusOfLane(lane)).join(" ") ?? "";
+      graph?.lanes
+        .map((lane) => `${statusOfLane(lane)}.${isUnreadLane(lane)}`)
+        .join(" ") ?? "";
 
     function render(): void {
       statuses = statusesNow();

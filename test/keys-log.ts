@@ -690,6 +690,24 @@ test("after a rewind, the log asks for the family again, though the agent's reco
   await waitFor(logShows, "the new turn in the log");
 });
 
+test("a blue dot after a branch's label says that its agent is unread, and goes once it is read", async () => {
+  await openLog();
+  const unread = () =>
+    js<string[]>(
+      `[...${LOG}.querySelectorAll(".unread-dot")].map((m) => m.previousElementSibling.textContent)`,
+    );
+  expect(await unread()).toEqual([]);
+  // c ends a turn while b's conversation shows beside the log.
+  await session.prompt(c, "work 100");
+  await waitFor(
+    async () => (await unread()).join() === "stateless token",
+    "c's dot",
+  );
+  // An idle report marks the agent read.
+  await session.reportAgent(c, "", "idle");
+  await waitFor(async () => (await unread()).length === 0, "no dot");
+});
+
 test("k closes the row's branch after the Close dialog, and C-u k also forgets it, so it leaves the log", async () => {
   await openLog();
   const row = `${LOG}.querySelector('.log-row[data-key="${await rowKey(c, "prompt", String(C4[0]))}"]')`;
