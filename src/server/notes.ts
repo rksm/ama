@@ -39,7 +39,7 @@ import {
   type TextRange,
 } from "../view/notes.ts";
 import { labelError, splitName } from "../view/view.ts";
-import type { Located } from "./actions.ts";
+import type { Locate } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
 
@@ -483,9 +483,6 @@ function changed(
       return { ...fields, done: change.done };
   }
 }
-
-/** Finds an agent by its ID, its machine first when given (locateAgent in actions.ts). */
-export type Locate = (id: string, machine?: string) => Located | undefined;
 
 /**
  * The sources that a request names, with the agents' names, and each link

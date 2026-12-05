@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_TODO, parseOrg, type TodoWords } from "../shared/org.ts";
+import type { Name } from "../view/org.ts";
 import {
   acceptFile,
   addNote,
@@ -19,7 +20,6 @@ import {
   markDone,
   markOpen,
   moveNote,
-  type Name,
   tagNote,
   textVersion,
 } from "./changes.ts";
@@ -257,6 +257,21 @@ describe("a heading's name", () => {
     expect(text("journal.org")).toBe(NOTES.replace("* Replay", "* Replays"));
   });
 
+  test("a place where no heading starts, in the text that the caller read, is refused", async () => {
+    putOld("journal.org", NOTES);
+    const result = await markDone(
+      folder,
+      "journal.org",
+      { at: 1, version: textVersion(NOTES) },
+      TIME,
+    );
+    expect(result).toEqual({
+      kind: "refused",
+      message: "no heading starts at 1",
+      texts: {},
+    });
+  });
+
   test("among headings with the same line, a place names one of them", async () => {
     const twins = "* Notes\nmonday\n* Notes\ntuesday\n";
     putOld("twins.org", twins);
@@ -341,15 +356,32 @@ describe("done, open again, and tags", () => {
   test("the heading's own tags, and a tag that org refuses", async () => {
     putOld("journal.org", NOTES);
     const replay = placeOf("journal.org", "Replay");
-    expect((await tagNote(folder, "journal.org", replay, ["clock"])).kind).toBe(
-      "done",
-    );
+    const tag = (add: string[], remove: string[] = []) =>
+      tagNote(folder, "journal.org", { id: "replay-tags" }, { add, remove });
+    expect(
+      (
+        await tagNote(folder, "journal.org", replay, {
+          add: ["clock"],
+          remove: [],
+        })
+      ).kind,
+    ).toBe("done");
     expect(text("journal.org")).toContain(`* Replay${" ".repeat(62)}:clock:\n`);
+    // An add and a remove keep the other tags, also those that came since.
+    putOld(
+      "journal.org",
+      text("journal.org").replace(
+        ":clock:\n",
+        ":clock:gaps:\n:PROPERTIES:\n:ID:       replay-tags\n:END:\n",
+      ),
+    );
+    expect((await tag(["speed", "gaps"], ["clock"])).kind).toBe("done");
+    expect(text("journal.org")).toContain(":gaps:speed:\n");
     const refused = await tagNote(
       folder,
       "journal.org",
       { id: "eviction-k3p9x" },
-      ["read-path"],
+      { add: ["read-path"], remove: [] },
     );
     expect(refused.kind).toBe("refused");
     expect("message" in refused && refused.message).toContain(

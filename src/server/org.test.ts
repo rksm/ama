@@ -2,17 +2,26 @@
 // each test's own. A test waits for the cache's events, never for a time.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { textVersion } from "../notes/changes.ts";
 import { DEFAULT_TODO } from "../shared/org.ts";
 import type {
+  OrgChangeAnswer,
   OrgChangeJson,
   OrgFileTextJson,
   OrgNotesJson,
   OrgTreeJson,
 } from "../view/org.ts";
+import type { Locate } from "./actions.ts";
 import { notesFolder, OrgNotes, orgRoute } from "./org.ts";
 
 // Under load the watch's report can take long, so these tests get more than
@@ -84,7 +93,7 @@ test(
     expect(first).toMatchObject({ files: [], problems: [], full: true });
     expect(first.heads).toEqual([
       {
-        index: 0,
+        start: 0,
         level: 1,
         todo: "TODO",
         done: false,
@@ -252,12 +261,41 @@ test("notes-dir names the folder, and null the state folder's notes", () => {
   );
 });
 
+/** The agents that the routes know: fox on storm, and closed or open makes no difference here. */
+const locate: Locate = (id, machine) =>
+  id === "fox-k7m2x" && (machine === undefined || machine === "storm")
+    ? {
+        target: { id: "local", label: "storm", ssh: null },
+        address: "/agents/storm/fox-k7m2x",
+        name: "fox",
+        workspace: "alpha",
+      }
+    : undefined;
+
 /** GET /api/org/<what> with the query, as its JSON. */
 async function get<T>(what: string, query = ""): Promise<[number, T]> {
-  const res = orgRoute(
+  const res = await orgRoute(
     new Request(`http://127.0.0.1/api/org/${what}?${query}`),
     what,
     org,
+    locate,
+  );
+  return [res.status, (await res.json()) as T];
+}
+
+/** POST /api/org/<what> with the body, as its JSON. */
+async function post<T = OrgChangeAnswer>(
+  what: string,
+  body: unknown,
+): Promise<[number, T]> {
+  const res = await orgRoute(
+    new Request(`http://127.0.0.1/api/org/${what}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+    what,
+    org,
+    locate,
   );
   return [res.status, (await res.json()) as T];
 }
@@ -321,7 +359,7 @@ test(
     const [status, tree] = await get<OrgTreeJson>("tree", "search=gaps");
     expect(status).toBe(200);
     expect(tree.files[0]?.matches?.[1]).toEqual({
-      index: 2,
+      start: expect.any(Number),
       level: 2,
       todo: null,
       done: false,
@@ -355,7 +393,7 @@ test(
     expect(file).toEqual({
       path: "projects/tide.org",
       text,
-      rev: Bun.hash(text).toString(36),
+      version: textVersion(text),
     });
     expect(await get("file", "path=gone.org")).toEqual([
       404,
@@ -366,12 +404,14 @@ test(
       { error: "bad.org is no UTF-8 text" },
     ]);
     expect((await get("file"))[0]).toBe(400);
-    const post = orgRoute(
-      new Request("http://127.0.0.1/api/org/file", { method: "POST" }),
+    const put = await orgRoute(
+      new Request("http://127.0.0.1/api/org/file", { method: "PUT" }),
       "file",
       org,
+      locate,
     );
-    expect(post.status).toBe(405);
+    expect(put.status).toBe(405);
+    expect((await post("tree", {}))[0]).toBe(405);
     expect((await get("other"))[0]).toBe(404);
   },
   SLOW,
@@ -394,19 +434,20 @@ test(
     );
     expect(status).toBe(200);
     const byFile = json.notes.sort((a, b) => (a.file < b.file ? -1 : 1));
+    // The title on the first line and the text under it, as a card edits it.
     expect(byFile.map((n) => [n.file, n.title, n.text])).toEqual([
-      ["b.org", "Whole", ""],
-      ["inbox.org", "Speed", text],
+      ["b.org", "Whole", "Whole"],
+      ["inbox.org", "Speed", `Speed\n${text.replace(/\n$/, "")}`],
     ]);
     expect(byFile[1]).toMatchObject({
-      index: 0,
+      start: 0,
       id: "speed",
       tie: { source: SOURCE, range: [3, 9] },
-      rev: Bun.hash(inbox).toString(36),
+      version: textVersion(inbox),
     });
     expect(
       (await get<OrgNotesJson>("notes", "agent=storm:owl-k7m2x"))[1],
-    ).toEqual({ notes: [] });
+    ).toEqual({ notes: [], defaultFile: "inbox.org" });
     for (const bad of [
       "",
       "agent=fox-k7m2x",
@@ -414,6 +455,317 @@ test(
       "agent=storm:fox-k7m2x%231.0.abc",
     ])
       expect((await get("notes", bad))[0]).toBe(400);
+  },
+  SLOW,
+);
+
+const read = (path: string) => readFileSync(join(dir, path), "utf8");
+
+/** The answer's files as the folder holds them now, with their versions. */
+const written = (...paths: string[]) =>
+  paths.map((path) => ({
+    path,
+    text: read(path),
+    version: textVersion(read(path)),
+  }));
+
+test(
+  "a new note gets its tie with the agent's names, and goes into its conversation's default file",
+  async () => {
+    putOld("bad.org", new Uint8Array([0xff]));
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    const tie = {
+      source: "ama:fox-k7m2x#52040.0.mx7l3b2c",
+      range: [3, 9],
+      what: "reply at 14:12",
+    };
+    // The conversation's first note goes into inbox.org, which ama makes.
+    const [status, made] = await post("notes", {
+      title: "How does it pick its speed?",
+      text: "Does it sleep?",
+      todo: "TODO",
+      labels: ["read-path"],
+      tie,
+    });
+    expect(status).toBe(200);
+    expect(made).toEqual({
+      kind: "done",
+      id: expect.stringMatching(/^how-does-it-pick-its-speed-[a-z0-9]+$/),
+      files: written("inbox.org"),
+    });
+    const id = (made as { id: string }).id;
+    expect(read("inbox.org")).toBe(
+      [
+        `* TODO How does it pick its speed?${" ".repeat(32)}:read_path:`,
+        ":PROPERTIES:",
+        `:ID:       ${id}`,
+        ":AMA_SOURCE: ama:storm:fox-k7m2x#52040.0.mx7l3b2c",
+        ":AMA_RANGE: 3-9",
+        ":AMA_FROM: reply at 14:12 · fox",
+        ":END:",
+        "Does it sleep?",
+        "",
+      ].join("\n"),
+    );
+    // The cache takes the write in with the watch's report (rule 1).
+    expect(titles(await next())).toEqual(["How does it pick its speed?"]);
+
+    // A file with a note on the conversation that was written later is the
+    // default file now.
+    putOld("projects/fox.org", tied("Whole", "", "ama:storm:fox-k7m2x"));
+    const before = Date.now() / 1000 - 7200;
+    utimesSync(join(dir, "inbox.org"), before, before);
+    // One report or two take both changes in.
+    const defaultFile = async () =>
+      (await get<OrgNotesJson>("notes", "agent=storm:fox-k7m2x"))[1]
+        .defaultFile;
+    while ((await defaultFile()) !== "projects/fox.org") await next();
+    const [, second] = await post("notes", { title: "Later", tie });
+    expect(second.files.map((f) => f.path)).toEqual(["projects/fox.org"]);
+
+    // A file that the request names, under a heading, and a note without a tie.
+    const [, under] = await post("notes", {
+      title: "Plain",
+      to: { file: "projects/fox.org", under: { id: "whole" } },
+    });
+    expect(read("projects/fox.org")).toContain("** Plain");
+    expect(under.kind).toBe("done");
+    const [, untied] = await post("notes", { title: "Loose" });
+    expect(untied.files.map((f) => f.path)).toEqual(["inbox.org"]);
+
+    // The checks, and nothing written for any of them.
+    const files = () => [read("inbox.org"), read("projects/fox.org")];
+    const kept = files();
+    expect(
+      await post<unknown>("notes", {
+        title: "x",
+        tie: { ...tie, source: "ama:storm:owl-k7m2x" },
+      }),
+    ).toEqual([400, { error: "no agent storm:owl-k7m2x on any machine" }]);
+    expect(
+      await post<unknown>("notes", { title: "x", tie: { source: "x" } }),
+    ).toEqual([
+      400,
+      {
+        error: expect.stringContaining("tie.source is an agent link"),
+      },
+    ]);
+    expect((await post("notes", { text: "no title" }))[0]).toBe(400);
+    expect((await post("notes", { title: "x", labels: ["Bad"] }))[0]).toBe(400);
+    for (const file of [
+      "../x.org",
+      ".hidden/x.org",
+      "x.md",
+      "inbox.sync-conflict-20261205-174012-ABCDEFG.org",
+    ])
+      expect(
+        (await post("notes", { title: "x", to: { file, under: null } }))[0],
+      ).toBe(400);
+    expect(
+      await post<unknown>("notes", {
+        title: "x",
+        to: { file: "bad.org", under: null },
+      }),
+    ).toEqual([409, { error: "bad.org is no UTF-8 text" }]);
+    expect(
+      await post("notes", { title: "x", to: { file: "new.org", under: null } }),
+    ).toEqual([
+      409,
+      { kind: "changed", error: "new.org is not there", files: [] },
+    ]);
+    expect(
+      await post("notes", { title: "TODO", to: { file: "inbox.org" } }),
+    ).toEqual([400, expect.objectContaining({ kind: "refused" })]);
+    expect(files()).toEqual(kept);
+  },
+  SLOW,
+);
+
+test(
+  "a note's changes: done, open, tags, a card's edit, a move, and a delete, with each kind of answer",
+  async () => {
+    const journal =
+      "* TODO Eviction\n:PROPERTIES:\n:ID:       eviction-k3p9x\n:END:\nEvict on the read path.\n* Replay\nIt sleeps.\n";
+    putOld("journal.org", journal);
+    putOld("other.org", "* Inbox\n");
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    const eviction = { file: "journal.org", heading: { id: "eviction-k3p9x" } };
+
+    expect(await post("note", { ...eviction, action: "done" })).toEqual([
+      200,
+      { kind: "done", files: written("journal.org") },
+    ]);
+    expect(read("journal.org")).toMatch(
+      /^\* DONE Eviction\nCLOSED: \[\d{4}-\d\d-\d\d [A-Z][a-z]{2} \d\d:\d\d\]\n/,
+    );
+    await post("note", { ...eviction, action: "open" });
+    expect(read("journal.org")).toBe(journal);
+    await post("note", {
+      ...eviction,
+      action: "tags",
+      add: ["read-path", "cache"],
+      remove: [],
+    });
+    expect(read("journal.org")).toContain(":read_path:cache:\n");
+    await post("note", {
+      ...eviction,
+      action: "tags",
+      add: [],
+      remove: ["read-path"],
+    });
+    expect(read("journal.org")).toContain(" :cache:\n");
+
+    // A card's edit of a heading without an ID: by its place in the text
+    // that the page read, and that text's version.
+    const now = read("journal.org");
+    const replay = {
+      file: "journal.org",
+      heading: { at: now.indexOf("* Replay"), version: textVersion(now) },
+    };
+    const [status, edited] = await post("note", {
+      ...replay,
+      action: "edit",
+      start: "Replay\nIt sleeps.",
+      edited: "Replay\nIt sleeps through the gaps.",
+    });
+    expect([status, edited]).toEqual([
+      200,
+      { kind: "done", files: written("journal.org") },
+    ]);
+    expect(read("journal.org")).toEndWith(
+      "* Replay\nIt sleeps through the gaps.\n",
+    );
+    // The same place in a text that changed since: the page reads again.
+    expect(await post("note", { ...replay, action: "done" })).toEqual([
+      409,
+      {
+        kind: "changed",
+        error: "the file changed since it was read",
+        files: [],
+      },
+    ]);
+    // An edit of lines that the file changed too: nothing is written.
+    const kept = read("journal.org");
+    expect(
+      await post("note", {
+        file: "journal.org",
+        heading: { id: "eviction-k3p9x" },
+        action: "edit",
+        start: "Eviction\nEvict on the write path.",
+        edited: "Eviction\nEvict on the write path, within 2 percent.",
+      }),
+    ).toEqual([
+      409,
+      {
+        kind: "overlap",
+        error: expect.stringContaining("the same lines"),
+        text: expect.stringContaining("<<<<<<< yours"),
+        base: "Eviction\nEvict on the read path.",
+        files: [],
+      },
+    ]);
+    // An edit that org refuses.
+    expect(
+      await post("note", {
+        ...eviction,
+        action: "edit",
+        start: "Eviction\nEvict on the read path.",
+        edited: "Eviction\n* Not a note's text",
+      }),
+    ).toEqual([400, expect.objectContaining({ kind: "refused" })]);
+    expect(read("journal.org")).toBe(kept);
+
+    // A move into another file, and a delete into the trash: two files each.
+    const [, moved] = await post("note", {
+      ...eviction,
+      action: "move",
+      to: { file: "other.org", under: null },
+    });
+    expect(moved).toEqual({
+      kind: "done",
+      files: written("other.org", "journal.org"),
+    });
+    expect(read("other.org")).toContain("* TODO Eviction");
+    const [, deleted] = await post("note", {
+      file: "other.org",
+      heading: { id: "eviction-k3p9x" },
+      action: "delete",
+    });
+    expect(deleted.files.map((f) => f.path)).toEqual([
+      "trash.org",
+      "other.org",
+    ]);
+    expect(read("trash.org")).toContain(":AMA_DELETED_FROM: other.org [");
+    expect(
+      await post("note", { ...eviction, file: "other.org", action: "done" }),
+    ).toEqual([
+      409,
+      {
+        kind: "changed",
+        error: "no heading has the ID eviction-k3p9x",
+        files: [],
+      },
+    ]);
+
+    // The checks.
+    for (const body of [
+      { ...eviction, action: "dance" },
+      { file: "journal.org", action: "done" },
+      {
+        file: "journal.org",
+        heading: { at: -1, version: "x" },
+        action: "done",
+      },
+      { heading: { id: "x" }, action: "done" },
+      { ...eviction, action: "edit", start: "x" },
+      { ...eviction, action: "move", to: { file: "" } },
+      { ...eviction, action: "tags", add: ["No"] },
+      { ...eviction, file: "x.txt", action: "done" },
+      { ...eviction, action: "move", to: { file: "../x.org", under: null } },
+    ])
+      expect([body, (await post("note", body))[0]]).toEqual([body, 400]);
+  },
+  SLOW,
+);
+
+test(
+  "the accept of a whole file merges, or answers the overlap",
+  async () => {
+    const text = "#+TITLE: Tide\n* One\nfirst\n* Two\nsecond\n";
+    putOld("tide.org", text);
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    // The file changed in another place since the edit started: both stay.
+    putOld("tide.org", text.replace("second", "second, by hand"));
+    const [status, done] = await post("file", {
+      path: "tide.org",
+      start: text,
+      edited: text.replace("first", "first, edited"),
+    });
+    expect([status, done]).toEqual([
+      200,
+      { kind: "done", files: written("tide.org") },
+    ]);
+    expect(read("tide.org")).toBe(
+      "#+TITLE: Tide\n* One\nfirst, edited\n* Two\nsecond, by hand\n",
+    );
+    const now = read("tide.org");
+    const [overlap, json] = await post("file", {
+      path: "tide.org",
+      start: text,
+      edited: text.replace("second", "second, edited"),
+    });
+    expect(overlap).toBe(409);
+    expect(json).toMatchObject({ kind: "overlap", base: now, files: [] });
+    expect(read("tide.org")).toBe(now);
+    expect((await post("file", { path: "tide.org", start: text }))[0]).toBe(
+      400,
+    );
+    expect(
+      (await post("file", { path: "gone.org", start: "", edited: "x" }))[1],
+    ).toEqual({ kind: "changed", error: "gone.org is not there", files: [] });
   },
   SLOW,
 );

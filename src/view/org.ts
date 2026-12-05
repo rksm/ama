@@ -2,23 +2,18 @@
 // them. The server keeps every org file of the notes folder parsed in memory
 // (src/server/org.ts) and answers under /api/org. A page gets a file's text
 // and parses it itself (src/shared/org.ts). This module holds the JSON of
-// the routes and of the stream's event "org", the tree's filters with their
-// checks, and the match of a heading against them. It uses no Bun or DOM
-// APIs.
+// the routes and of the stream's event "org", the checks of a request, the
+// tree's filters, and the match of a heading against them. It uses no Bun or
+// DOM APIs.
 
 import type { Heading, Tie } from "../shared/org.ts";
 import { agentName } from "./agent-links.ts";
+import { labelError } from "./view.ts";
 
-/**
- * The file that a delete moves a note into (D31). Its notes show beside no
- * conversation, so the stream and the notes of a conversation leave it out.
- */
-export const TRASH = "trash.org";
-
-/** A heading as the routes and the stream name it. */
+/** A heading as the routes name it. `start` is where its line starts in its file's text. */
 export type OrgHeading = Pick<
   Heading,
-  | "index"
+  | "start"
   | "level"
   | "todo"
   | "done"
@@ -66,24 +61,29 @@ export interface OrgTreeJson {
 }
 
 /**
- * GET /api/org/file: one file's whole text. `rev` names that text: a hash of
- * it, which a later change can send in place of the text it read.
+ * A file's whole text, as GET /api/org/file and each change answer it.
+ * `version` names that text: a change names a heading without an ID by its
+ * place in this text and this version (Name).
  */
 export interface OrgFileTextJson {
   path: string;
   text: string;
-  rev: string;
+  version: string;
 }
 
-/** A note of a conversation: its head, the text of its subtree under its heading's drawer, and its file's `rev`. */
+/** A note of a conversation: its head, its title and text in the form of a card's edit (noteText, D41), and its file's version. */
 export interface OrgNoteJson extends OrgHead {
   text: string;
-  rev: string;
+  version: string;
 }
 
-/** GET /api/org/notes: each note whose tie names one agent. */
+/**
+ * GET /api/org/notes: each note whose tie names one agent, and the file
+ * that a new note on the agent goes into by default (D7, D27).
+ */
 export interface OrgNotesJson {
   notes: OrgNoteJson[];
+  defaultFile: string;
 }
 
 /**
@@ -100,6 +100,78 @@ export interface OrgChangeJson {
   problems: OrgProblem[];
   full?: true;
 }
+
+/**
+ * A heading of a file: by its ID, or by where its line starts in the text
+ * that the caller read there, and that text's version (OrgFileTextJson).
+ */
+export type Name = { id: string } | { at: number; version: string };
+
+/** Where a note goes: under a heading of the file, or with null at its end, at the first level. */
+export interface Place {
+  file: string;
+  under: Name | null;
+}
+
+/** What the caller started an edit with, and the text as edited. */
+export interface Edit {
+  start: string;
+  edited: string;
+}
+
+/**
+ * A new note's tie as a request names it: an agent link, to a block or to
+ * a conversation, the range of the marked text, and what the block is, such
+ * as "reply at 14:12". The server adds the agent's name (AMA_FROM).
+ */
+export type TieRequest = Pick<Tie, "source" | "range"> & {
+  what: string | null;
+};
+
+/** POST /api/org/notes: a new note (D7, D25, D26). */
+export interface NewNoteRequest {
+  title: string;
+  text: string;
+  todo: string | null;
+  /** ama's labels, which become the heading's tags. */
+  labels: string[];
+  /** Where it goes, or null for the default file of its tie's conversation, at its end (D7). */
+  to: Place | null;
+  tie: TieRequest | null;
+}
+
+/** POST /api/org/note: a change of one note, which `heading` names in `file`. Tags change by ama's labels. */
+export type NoteChangeRequest = { file: string; heading: Name } & (
+  | ({ action: "edit" } & Edit)
+  | { action: "done" | "open" | "delete" }
+  | { action: "tags"; add: string[]; remove: string[] }
+  | { action: "move"; to: Place }
+);
+
+/** POST /api/org/file: the accept of an edit of a whole file (D33). */
+export interface AcceptRequest extends Edit {
+  path: string;
+}
+
+/**
+ * The answer of each change route. `files` holds the text of each file
+ * that the change wrote. The cache and the stream get it only with the
+ * watch's next report, so a page goes on with these texts.
+ *
+ * - done (200): the change is made. A new note has its `id`.
+ * - overlap (409): the edit and the file changed the same lines. Nothing
+ *   is written. `text` is the merge with its marks, and `base` the text
+ *   that the next accept starts from.
+ * - changed (409): the file changed in every try, or the heading is no
+ *   longer there for sure. The page reads the file again.
+ * - refused (400): org or the folder does not take the change, for the
+ *   reason of `error`.
+ */
+export type OrgChangeAnswer = { files: OrgFileTextJson[] } & (
+  | { kind: "done"; id?: string }
+  | { kind: "overlap"; error: string; text: string; base: string }
+  | { kind: "changed" | "refused"; error: string }
+);
 
 export const ORG_STATES = ["open", "done"] as const;
 export type OrgState = (typeof ORG_STATES)[number];
@@ -158,11 +230,157 @@ export function orgMatcher(
 
 /** The heading as the routes name it. */
 export function orgHeading(heading: Heading): OrgHeading {
-  const { index, level, todo, done, title, tags, inheritedTags, id, tie } =
+  const { start, level, todo, done, title, tags, inheritedTags, id, tie } =
     heading;
-  return { index, level, todo, done, title, tags, inheritedTags, id, tie };
+  return { start, level, todo, done, title, tags, inheritedTags, id, tie };
 }
 
 /** Whether the tie names the conversation of `agent`, "<machine>:<agent ID>", or a block of it. */
 export const tiedTo = (tie: Tie, agent: string): boolean =>
   agentName(tie.source)?.split("#")[0] === agent;
+
+/** Why `value` is no text, or null. */
+const textError = (value: unknown, key: string): string | null =>
+  typeof value === "string" ? null : `${key} is text`;
+
+/** The heading that `value` names, or why it names none. */
+function readName(value: unknown, key: string): Name | string {
+  const v = (value ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof v.id === "string" && v.id) return { id: v.id };
+  if (
+    Number.isSafeInteger(v.at) &&
+    (v.at as number) >= 0 &&
+    typeof v.version === "string" &&
+    v.version
+  )
+    return { at: v.at as number, version: v.version };
+  return `${key} names a heading by {id}, or by {at, version}: its place in the text that you read, and that text's version`;
+}
+
+/** The place that `value` names, or why it names none. */
+function readPlace(value: unknown, key: string): Place | string {
+  const v = (value ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof v.file !== "string" || !v.file)
+    return `${key}.file is the path of a notes file`;
+  if (v.under === undefined || v.under === null)
+    return { file: v.file, under: null };
+  const under = readName(v.under, `${key}.under`);
+  return typeof under === "string" ? under : { file: v.file, under };
+}
+
+/** The labels of `value`, which may be missing, or why it holds none. */
+function readLabels(value: unknown, key: string): string[] | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return `${key} is a list of labels`;
+  return value.map(labelError).find((e) => e !== null) ?? [...new Set(value)];
+}
+
+const WHAT_MAX = 200;
+
+function readTie(value: unknown): TieRequest | null | string {
+  if (value === undefined || value === null) return null;
+  const v = value as Partial<Record<string, unknown>>;
+  if (typeof v.source !== "string" || agentName(v.source) === null)
+    return `tie.source is an agent link, as ama:storm:quiet-otter-k7m2x#52040.0.mx7l3b2c, not ${JSON.stringify(v.source)}`;
+  const range = v.range ?? null;
+  if (
+    range !== null &&
+    !(
+      Array.isArray(range) &&
+      range.length === 2 &&
+      range.every(Number.isSafeInteger) &&
+      0 <= range[0] &&
+      range[0] < range[1]
+    )
+  )
+    return `tie.range is [start, end], two whole numbers with 0 <= start < end, or null, not ${JSON.stringify(range)}`;
+  const what = v.what ?? null;
+  if (
+    what !== null &&
+    (typeof what !== "string" || what.length > WHAT_MAX || /[\n\r]/.test(what))
+  )
+    return `tie.what is one line of at most ${WHAT_MAX} characters, or null`;
+  return {
+    source: v.source,
+    range: range as [number, number] | null,
+    what: what as string | null,
+  };
+}
+
+/** The new note that a request's body asks for, or why it asks for none. */
+export function readNewNote(body: unknown): NewNoteRequest | string {
+  const b = (body ?? {}) as Partial<Record<string, unknown>>;
+  const bad = textError(b.title, "title") ?? textError(b.text ?? "", "text");
+  if (bad) return bad;
+  const todo = b.todo ?? null;
+  if (todo !== null && (typeof todo !== "string" || !todo))
+    return "todo is a TODO word of the file, or null";
+  const labels = readLabels(b.labels, "labels");
+  if (typeof labels === "string") return labels;
+  const to = b.to === undefined || b.to === null ? null : readPlace(b.to, "to");
+  if (typeof to === "string") return to;
+  const tie = readTie(b.tie);
+  if (typeof tie === "string") return tie;
+  return {
+    title: b.title as string,
+    text: (b.text ?? "") as string,
+    todo: todo as string | null,
+    labels,
+    to,
+    tie,
+  };
+}
+
+/** The change of a note that a request's body asks for, or why it asks for none. */
+export function readNoteChange(body: unknown): NoteChangeRequest | string {
+  const b = (body ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof b.file !== "string" || !b.file)
+    return "file is the path of a notes file";
+  const heading = readName(b.heading, "heading");
+  if (typeof heading === "string") return heading;
+  const named = { file: b.file, heading };
+  switch (b.action) {
+    case "edit":
+      return (
+        textError(b.start, "start") ??
+        textError(b.edited, "edited") ?? {
+          ...named,
+          action: "edit",
+          start: b.start as string,
+          edited: b.edited as string,
+        }
+      );
+    case "done":
+    case "open":
+    case "delete":
+      return { ...named, action: b.action };
+    case "tags": {
+      const add = readLabels(b.add, "add");
+      if (typeof add === "string") return add;
+      const remove = readLabels(b.remove, "remove");
+      if (typeof remove === "string") return remove;
+      return { ...named, action: "tags", add, remove };
+    }
+    case "move": {
+      const to = readPlace(b.to, "to");
+      return typeof to === "string" ? to : { ...named, action: "move", to };
+    }
+    default:
+      return 'the action is "edit", "done", "open", "tags", "move", or "delete"';
+  }
+}
+
+/** The accept of a whole file that a request's body asks for, or why it asks for none. */
+export function readAccept(body: unknown): AcceptRequest | string {
+  const b = (body ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof b.path !== "string" || !b.path)
+    return "path is the path of a notes file";
+  return (
+    textError(b.start, "start") ??
+    textError(b.edited, "edited") ?? {
+      path: b.path,
+      start: b.start as string,
+      edited: b.edited as string,
+    }
+  );
+}

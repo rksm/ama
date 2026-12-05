@@ -812,8 +812,9 @@ export function serve(options: ServeOptions): Server<undefined> {
           : errorResponse(404, "Not found")),
       "/api/org/:what": (req, server) =>
         checkHost(req, server.port, tailnet) ??
+        (req.method === "GET" ? undefined : checkAction(req)) ??
         (org
-          ? orgRoute(req, req.params.what, org)
+          ? orgRoute(req, req.params.what, org, locate)
           : errorResponse(404, "Not found")),
       "/api/sections/rename": (req, server) =>
         checkHost(req, server.port, tailnet) ??

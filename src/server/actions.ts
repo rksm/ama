@@ -57,6 +57,9 @@ export interface Located {
   workspace: string | null;
 }
 
+/** Finds an agent by its ID, its machine first when given (locateAgent). */
+export type Locate = (id: string, machine?: string) => Located | undefined;
+
 /**
  * The agent with ID `id`, while its machine lists it, also while the store
  * hides it, or else as a closed agent. The machine that `machine` names

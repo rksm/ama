@@ -36,6 +36,7 @@ import {
   tieProperties,
   timestamp,
 } from "../shared/org-edit.ts";
+import type { Edit, Name, Place } from "../view/org.ts";
 import { readText, writeText } from "./files.ts";
 import { mergeTexts } from "./merge.ts";
 
@@ -45,26 +46,8 @@ export interface Folder {
   todo: TodoWords;
 }
 
-/**
- * A heading of a file: by its ID, or by where its line starts in the text
- * that the caller read there, and that text's version (textVersion).
- */
-export type Name = { id: string } | { at: number; version: string };
-
-/** Where a note goes: under a heading of the file, or with null at its end, at the first level. */
-export interface Place {
-  file: string;
-  under: Name | null;
-}
-
 /** A new note (D25, D26): the caller makes its title and its text. */
 export type Note = Omit<NewNote, "properties"> & { tie?: Tie | null };
-
-/** What the caller started an edit with, and the text as edited. */
-export interface Edit {
-  start: string;
-  edited: string;
-}
 
 /**
  * The result of a change. `texts` holds the text of each file that it wrote,
@@ -89,9 +72,9 @@ export type Result = { texts: Record<string, string> } & (
 /** How often a change reads and writes before it gives up on a file that keeps changing. */
 const TRIES = 5;
 
-/** The files that ama makes when a note first goes there (D30, D31). */
-const INBOX = "inbox.org";
-const TRASH = "trash.org";
+/** The files that ama makes when a note first goes there (D7, D30, D31). */
+export const INBOX = "inbox.org";
+export const TRASH = "trash.org";
 
 /** A version of a text, which a caller passes back to name a heading without an ID. */
 export const textVersion = (text: string): string =>
@@ -176,16 +159,22 @@ export function markOpen(
   );
 }
 
-/** The heading's own tags (D50). */
+/**
+ * The heading's own tags with `add` and without `remove` (D50). Its tags as
+ * they are at the write count, so a change of the tags in between stays.
+ */
 export function tagNote(
   folder: Folder,
   file: string,
   name: Name,
-  tags: string[],
+  { add, remove }: { add: string[]; remove: string[] },
 ): Promise<Result> {
-  return changeFile(folder, file, false, (org) =>
-    setTags(org, find(org, name), tags),
-  );
+  return changeFile(folder, file, false, (org) => {
+    const heading = find(org, name);
+    const kept = heading.tags.filter((tag) => !remove.includes(tag));
+    const added = add.filter((tag) => !kept.includes(tag));
+    return setTags(org, heading, [...kept, ...added]);
+  });
 }
 
 /** The note's subtree under another heading, or at the end of a file, of this file or of another one (D30). */
@@ -344,7 +333,8 @@ function find(org: Org, name: Name): Heading {
   if (textVersion(org.text) !== name.version)
     throw new Gone("the file changed since it was read");
   const heading = org.headings.find((h) => h.start === name.at);
-  if (!heading) throw new Error(`no heading starts at ${name.at}`);
+  // The text is the one that the caller read, so the caller named no heading.
+  if (!heading) throw new OrgEditError(`no heading starts at ${name.at}`);
   return heading;
 }
 

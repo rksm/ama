@@ -8,23 +8,48 @@
 // The cache also holds the folder's problems: Syncthing's conflict copies,
 // and each file that does not read. Such a file holds no notes. Each change
 // goes to the pages as the stream's event "org" (rule 6), with the tied
-// notes of the files that changed only. The read routes of /api/org are at
-// the end.
+// notes of the files that changed only. The routes of /api/org are at the
+// end: they read the cache, and change the files with src/notes/changes.ts.
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type FolderChange, readText, watchFolder } from "../notes/files.ts";
+import {
+  acceptFile,
+  addNote,
+  deleteNote,
+  editNote,
+  type Folder,
+  INBOX,
+  markDone,
+  markOpen,
+  moveNote,
+  type Result,
+  TRASH,
+  tagNote,
+  textVersion,
+} from "../notes/changes.ts";
+import {
+  type FolderChange,
+  isNotesFile,
+  readText,
+  type Stamp,
+  watchFolder,
+} from "../notes/files.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   DEFAULT_TODO,
   type Heading,
   type Org,
   parseOrg,
+  type Tie,
   type TodoWords,
+  tagOf,
 } from "../shared/org.ts";
-import { agentName } from "../view/agent-links.ts";
+import { noteText } from "../shared/org-edit.ts";
+import { agentName, blockLink } from "../view/agent-links.ts";
 import {
   noOrgFilter,
+  type OrgChangeAnswer,
   type OrgChangeJson,
   type OrgFileJson,
   type OrgFileTextJson,
@@ -34,10 +59,14 @@ import {
   type OrgTreeJson,
   orgHeading,
   orgMatcher,
+  readAccept,
+  readNewNote,
+  readNoteChange,
   readOrgFilters,
-  TRASH,
   tiedTo,
 } from "../view/org.ts";
+import { splitName } from "../view/view.ts";
+import type { Locate } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
 
 /** config.yaml's notes-dir as a path, with "~/" from the home folder, or the state folder's "notes" for null. */
@@ -48,23 +77,35 @@ export function notesFolder(notesDir: string | null, stateDir: string): string {
     : notesDir;
 }
 
-/** A file that reads, parsed, with the hash of its text and its tied notes. */
+/** A file that reads, parsed, with its text's version, its time of change, and its tied notes. */
 interface Parsed {
   org: Org;
-  rev: string;
-  heads: OrgHead[];
+  version: string;
+  mtimeMs: number;
+  tied: Heading[];
 }
 
-function parse(path: string, text: string, todo: TodoWords): Parsed {
+function parse(
+  path: string,
+  text: string,
+  todo: TodoWords,
+  mtimeMs: number,
+): Parsed {
   const org = parseOrg(text, todo);
-  const heads: OrgHead[] = [];
-  // The trash's notes show beside no conversation (D31).
-  if (path !== TRASH)
-    for (const heading of org.headings)
-      if (heading.tie)
-        heads.push({ ...orgHeading(heading), tie: heading.tie, file: path });
-  return { org, rev: Bun.hash(text).toString(36), heads };
+  return {
+    org,
+    version: textVersion(text),
+    mtimeMs,
+    // The trash's notes show beside no conversation (D31).
+    tied: path === TRASH ? [] : org.headings.filter((h) => h.tie),
+  };
 }
+
+const headOf = (path: string, heading: Heading): OrgHead => ({
+  ...orgHeading(heading),
+  tie: heading.tie as Tie,
+  file: path,
+});
 
 const CONFLICT_PROBLEM =
   "a conflict copy of Syncthing: merge it into its file by hand, and delete it";
@@ -96,7 +137,7 @@ export class OrgNotes {
       if (JSON.stringify(todo) !== JSON.stringify(this.todo)) {
         this.todo = todo;
         for (const [path, file] of this.files)
-          this.files.set(path, parse(path, file.org.text, todo));
+          this.files.set(path, parse(path, file.org.text, todo, file.mtimeMs));
         this.emit(this.snapshot());
       }
       return this.started;
@@ -130,10 +171,17 @@ export class OrgNotes {
     this.watch.abort();
   }
 
+  /** The folder that the changes write into, or null before the first follow. */
+  folder(): Folder | null {
+    return this.dir === null ? null : { dir: this.dir, todo: this.todo };
+  }
+
   /** All tied notes and the problems, as a stream starts with. */
   snapshot(): OrgChangeJson {
     return {
-      heads: [...this.files.values()].flatMap((file) => file.heads),
+      heads: [...this.files].flatMap(([path, file]) =>
+        file.tied.map((h) => headOf(path, h)),
+      ),
       files: [],
       problems: this.problems(),
       full: true,
@@ -143,7 +191,7 @@ export class OrgNotes {
   /** Takes in a report of the watch and the files' texts that it read. */
   private apply(
     change: FolderChange,
-    read: Map<string, string | { text: string } | null>,
+    read: Map<string, Read>,
     first: boolean,
   ): void {
     for (const path of change.gone) {
@@ -156,7 +204,10 @@ export class OrgNotes {
       // Null for a file that went since the walk: the next walk names it.
       if (typeof result === "string") this.unread.set(path, result);
       else if (result)
-        this.files.set(path, parse(path, result.text, this.todo));
+        this.files.set(
+          path,
+          parse(path, result.text, this.todo, result.stamp.mtimeMs),
+        );
     }
     this.conflicts = change.conflicts;
     if (first) {
@@ -165,7 +216,9 @@ export class OrgNotes {
     }
     const files = [...change.gone, ...read.keys()];
     this.emit({
-      heads: files.flatMap((path) => this.files.get(path)?.heads ?? []),
+      heads: files.flatMap((path) =>
+        (this.files.get(path)?.tied ?? []).map((h) => headOf(path, h)),
+      ),
       files,
       problems: this.problems(),
     });
@@ -179,6 +232,14 @@ export class OrgNotes {
       ...this.conflicts.map((path) => ({ path, problem: CONFLICT_PROBLEM })),
       ...[...this.unread].map(([path, problem]) => ({ path, problem })),
     ].sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /** Why the file `path` holds no notes, or undefined. */
+  problemOf(path: string): string | undefined {
+    return (
+      this.unread.get(path) ??
+      (this.conflicts.includes(path) ? CONFLICT_PROBLEM : undefined)
+    );
   }
 
   /** The tree: every file that reads, or with a filter those with a heading that matches, and the problems. */
@@ -209,33 +270,49 @@ export class OrgNotes {
   /** The text of the file `path`, or why there is none. */
   file(path: string): OrgFileTextJson | { status: number; error: string } {
     const file = this.files.get(path);
-    if (file) return { path, text: file.org.text, rev: file.rev };
-    const problem =
-      this.unread.get(path) ??
-      (this.conflicts.includes(path) ? CONFLICT_PROBLEM : undefined);
+    if (file) return { path, text: file.org.text, version: file.version };
+    const problem = this.problemOf(path);
     return problem
       ? { status: 409, error: problem }
       : { status: 404, error: `there is no notes file ${path}` };
   }
 
-  /** The notes whose tie names `agent`, "<machine>:<agent ID>", with their text. */
+  /** The notes whose tie names `agent`, "<machine>:<agent ID>", in the form of a card's edit. */
   notesOf(agent: string): OrgNoteJson[] {
     const notes: OrgNoteJson[] = [];
-    for (const { org, rev, heads } of this.files.values())
-      for (const head of heads) {
-        if (!tiedTo(head.tie, agent)) continue;
-        const { textStart, end } = org.headings[head.index] as Heading;
-        notes.push({ ...head, text: org.text.slice(textStart, end), rev });
-      }
+    for (const [path, { org, version, tied }] of this.files)
+      for (const heading of tied)
+        if (tiedTo(heading.tie as Tie, agent))
+          notes.push({
+            ...headOf(path, heading),
+            text: noteText(org, heading),
+            version,
+          });
     return notes;
+  }
+
+  /**
+   * The file that a new note on `agent` goes into without one (D7): of the
+   * files that hold a note tied to the agent, the one written last, or else
+   * inbox.org.
+   */
+  defaultFile(agent: string): string {
+    let newest: [string, number] = [INBOX, Number.NEGATIVE_INFINITY];
+    for (const [path, { mtimeMs, tied }] of this.files)
+      if (mtimeMs > newest[1] && tied.some((h) => tiedTo(h.tie as Tie, agent)))
+        newest = [path, mtimeMs];
+    return newest[0];
   }
 }
 
-/** Reads each new or changed file of a report: its text, or why it does not read, or null when it went. */
+/** A file's text with the stamp that names it, or why it does not read, or null when it went. */
+type Read = { text: string; stamp: Stamp } | string | null;
+
+/** Reads each new or changed file of a report. */
 async function readFiles(
   dir: string,
   change: FolderChange,
-): Promise<Map<string, string | { text: string } | null>> {
+): Promise<Map<string, Read>> {
   const paths = [...change.changed.keys()];
   const texts = await Promise.all(
     paths.map((path) =>
@@ -246,12 +323,27 @@ async function readFiles(
 }
 
 /**
- * GET /api/org/<what>: `tree` with the filters of OrgFilters as its query,
- * `file?path=<path>` one file's text, and `notes?agent=<machine>:<agent ID>`
- * the notes of one conversation.
+ * The routes of /api/org (OrgChangeAnswer and the requests in
+ * src/view/org.ts). GET reads the cache: `tree` with the filters of
+ * OrgFilters as its query, `file?path=<path>` one file's text, and
+ * `notes?agent=<machine>:<agent ID>` the notes of one conversation. POST
+ * changes the files: `notes` makes a note, `note` changes one, and `file`
+ * accepts the edit of a whole file.
  */
-export function orgRoute(req: Request, what: string, org: OrgNotes): Response {
-  if (req.method !== "GET") return errorResponse(405, "use GET");
+export async function orgRoute(
+  req: Request,
+  what: string,
+  org: OrgNotes,
+  locate: Locate,
+): Promise<Response> {
+  if (req.method === "POST") {
+    if (!["notes", "note", "file"].includes(what))
+      return errorResponse(405, "use GET");
+    const folder = org.folder();
+    if (!folder) return errorResponse(409, "the notes folder is not read yet");
+    return changeRoute(req, what, org, folder, locate);
+  }
+  if (req.method !== "GET") return errorResponse(405, "use GET or POST");
   const params = new URL(req.url).searchParams;
   if (what === "tree") {
     const tree = org.tree(params);
@@ -276,7 +368,132 @@ export function orgRoute(req: Request, what: string, org: OrgNotes): Response {
         400,
         `agent names <machine>:<agent ID>, not ${JSON.stringify(agent)}`,
       );
-    return Response.json({ notes: org.notesOf(agent) });
+    return Response.json({
+      notes: org.notesOf(agent),
+      defaultFile: org.defaultFile(agent),
+    });
   }
   return errorResponse(404, `there is no route /api/org/${what}`);
+}
+
+/** POST /api/org/notes, /api/org/note, and /api/org/file: a change of the files. */
+async function changeRoute(
+  req: Request,
+  what: string,
+  org: OrgNotes,
+  folder: Folder,
+  locate: Locate,
+): Promise<Response> {
+  const body = await req.json().catch(() => undefined);
+  /** Why the change cannot go to the file `path`, as an answer, or undefined. */
+  const badFile = (path: string): Response | undefined => {
+    if (!isNotesFile(path))
+      return errorResponse(
+        400,
+        `${path} is no notes file: a path under the notes folder that ends in .org, outside the folders that start with a dot`,
+      );
+    const problem = org.problemOf(path);
+    return problem ? errorResponse(409, problem) : undefined;
+  };
+
+  if (what === "file") {
+    const accept = readAccept(body);
+    if (typeof accept === "string") return errorResponse(400, accept);
+    return (
+      badFile(accept.path) ??
+      answer(await acceptFile(folder, accept.path, accept))
+    );
+  }
+
+  if (what === "notes") {
+    const draft = readNewNote(body);
+    if (typeof draft === "string") return errorResponse(400, draft);
+    let tie: Tie | null = null;
+    let to = draft.to;
+    if (draft.tie) {
+      // The link with the machine's label, and the names as they are now.
+      const [agent = "", block] = (agentName(draft.tie.source) ?? "").split(
+        "#",
+      );
+      const [machine, id] = splitName(agent) ?? [undefined, agent];
+      const found = locate(id, machine);
+      if (!found) return errorResponse(400, `no agent ${agent} on any machine`);
+      const conversation = `${found.target.label}:${id}`;
+      tie = {
+        source: blockLink(conversation, block),
+        range: draft.tie.range,
+        from: [draft.tie.what, found.name ?? id].filter(Boolean).join(" · "),
+      };
+      to ??= { file: org.defaultFile(conversation), under: null };
+    }
+    to ??= { file: INBOX, under: null };
+    return (
+      badFile(to.file) ??
+      answer(
+        await addNote(folder, to, {
+          title: draft.title,
+          text: draft.text,
+          todo: draft.todo,
+          tags: draft.labels.map(tagOf),
+          tie,
+        }),
+      )
+    );
+  }
+
+  const change = readNoteChange(body);
+  if (typeof change === "string") return errorResponse(400, change);
+  const { file, heading } = change;
+  const bad =
+    badFile(file) ??
+    (change.action === "move" ? badFile(change.to.file) : undefined);
+  if (bad) return bad;
+  switch (change.action) {
+    case "edit":
+      return answer(await editNote(folder, file, heading, change));
+    case "done":
+      return answer(await markDone(folder, file, heading, new Date()));
+    case "open":
+      return answer(await markOpen(folder, file, heading));
+    case "tags":
+      return answer(
+        await tagNote(folder, file, heading, {
+          add: change.add.map(tagOf),
+          remove: change.remove.map(tagOf),
+        }),
+      );
+    case "move":
+      return answer(await moveNote(folder, file, heading, change.to));
+    case "delete":
+      return answer(await deleteNote(folder, file, heading, new Date()));
+  }
+}
+
+/** The answer of a change (OrgChangeAnswer), with its status. */
+function answer(result: Result): Response {
+  const files = Object.entries(result.texts).map(([path, text]) => ({
+    path,
+    text,
+    version: textVersion(text),
+  }));
+  let json: OrgChangeAnswer;
+  let status: number;
+  if (result.kind === "done") {
+    json = { kind: "done", files, ...(result.id && { id: result.id }) };
+    status = 200;
+  } else if (result.kind === "overlap") {
+    json = {
+      kind: "overlap",
+      error:
+        "the file changed the same lines as the edit: the edit holds both versions, marked",
+      text: result.text,
+      base: result.base,
+      files,
+    };
+    status = 409;
+  } else {
+    json = { kind: result.kind, error: result.message, files };
+    status = result.kind === "changed" ? 409 : 400;
+  }
+  return Response.json(json, { status });
 }

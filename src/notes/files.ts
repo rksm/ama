@@ -87,10 +87,14 @@ function isOrgFile(path: string): boolean {
   );
 }
 
+/** Whether `path` names a notes file of the folder: one that the walk lists. */
+export function isNotesFile(path: string): boolean {
+  return isOrgFile(path) && !path.includes(CONFLICT);
+}
+
 /** The notes file `path` of the folder as a file name. Throws for a path that the walk would not list, so ama reads and writes only what it also follows. */
 function fileOf(dir: string, path: string): string {
-  if (!isOrgFile(path) || path.includes(CONFLICT))
-    throw new Error(`${path} is no notes file`);
+  if (!isNotesFile(path)) throw new Error(`${path} is no notes file`);
   return join(dir, path);
 }
 
