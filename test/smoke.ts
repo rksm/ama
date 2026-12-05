@@ -476,6 +476,10 @@ test("an org note that a route writes, and its change by hand, reach the SSE str
   expect(inbox?.path).toBe("inbox.org");
   const file = join(STATE_DIR, "notes", "inbox.org");
   expect(readFileSync(file, "utf8")).toBe(inbox?.text ?? "");
+  // With the date of its making (D51).
+  expect(inbox?.text).toMatch(
+    /\n:CREATED: {2}\[\d{4}-\d\d-\d\d [A-Z][a-z]{2} \d\d:\d\d\]\n/,
+  );
   const head = (title: string) => seen.org.find((h) => h.title === title);
   await waitFor(() => head("Smoke org note") !== undefined, "the org note");
   expect(head("Smoke org note")?.tie).toEqual({

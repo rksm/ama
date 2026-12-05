@@ -32,7 +32,6 @@ import {
   type FolderChange,
   isNotesFile,
   readText,
-  type Stamp,
   watchFolder,
 } from "../notes/files.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -77,25 +76,18 @@ export function notesFolder(notesDir: string | null, stateDir: string): string {
     : notesDir;
 }
 
-/** A file that reads, parsed, with its text's version, its time of change, and its tied notes. */
+/** A file that reads, parsed, with its text's version and its tied notes. */
 interface Parsed {
   org: Org;
   version: string;
-  mtimeMs: number;
   tied: Heading[];
 }
 
-function parse(
-  path: string,
-  text: string,
-  todo: TodoWords,
-  mtimeMs: number,
-): Parsed {
+function parse(path: string, text: string, todo: TodoWords): Parsed {
   const org = parseOrg(text, todo);
   return {
     org,
     version: textVersion(text),
-    mtimeMs,
     // The trash's notes show beside no conversation (D31).
     tied: path === TRASH ? [] : org.headings.filter((h) => h.tie),
   };
@@ -137,7 +129,7 @@ export class OrgNotes {
       if (JSON.stringify(todo) !== JSON.stringify(this.todo)) {
         this.todo = todo;
         for (const [path, file] of this.files)
-          this.files.set(path, parse(path, file.org.text, todo, file.mtimeMs));
+          this.files.set(path, parse(path, file.org.text, todo));
         this.emit(this.snapshot());
       }
       return this.started;
@@ -204,10 +196,7 @@ export class OrgNotes {
       // Null for a file that went since the walk: the next walk names it.
       if (typeof result === "string") this.unread.set(path, result);
       else if (result)
-        this.files.set(
-          path,
-          parse(path, result.text, this.todo, result.stamp.mtimeMs),
-        );
+        this.files.set(path, parse(path, result.text, this.todo));
     }
     this.conflicts = change.conflicts;
     if (first) {
@@ -292,21 +281,43 @@ export class OrgNotes {
   }
 
   /**
-   * The file that a new note on `agent` goes into without one (D7): of the
-   * files that hold a note tied to the agent, the one written last, or else
-   * inbox.org.
+   * The file that a new note on `agent` goes into without one (D7): the file
+   * of the agent's note with the newest CREATED (D51), where a note without
+   * one is older than each note with one, or else inbox.org.
    */
   defaultFile(agent: string): string {
-    let newest: [string, number] = [INBOX, Number.NEGATIVE_INFINITY];
-    for (const [path, { mtimeMs, tied }] of this.files)
-      if (mtimeMs > newest[1] && tied.some((h) => tiedTo(h.tie as Tie, agent)))
-        newest = [path, mtimeMs];
-    return newest[0];
+    let newest: { path: string; at: number } | null = null;
+    for (const [path, { tied }] of this.files)
+      for (const heading of tied) {
+        const at = createdAt(heading);
+        if (tiedTo(heading.tie as Tie, agent) && (!newest || at > newest.at))
+          newest = { path, at };
+      }
+    return newest?.path ?? INBOX;
   }
 }
 
-/** A file's text with the stamp that names it, or why it does not read, or null when it went. */
-type Read = { text: string; stamp: Stamp } | string | null;
+/**
+ * The time of a note's CREATED date (D51), or -Infinity without one. By the
+ * date and the clock alone: Emacs can write another day's name, such as Sa.
+ */
+function createdAt(heading: Heading): number {
+  const m = /^\[(\d{4})-(\d\d)-(\d\d)[^\]\d]*(?:(\d\d?):(\d\d))?/.exec(
+    heading.properties.CREATED ?? "",
+  );
+  if (!m) return Number.NEGATIVE_INFINITY;
+  const [, year, month, day, hour = "0", minute = "0"] = m;
+  return new Date(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour),
+    Number(minute),
+  ).getTime();
+}
+
+/** A file's text, or why it does not read, or null when it went. */
+type Read = { text: string } | string | null;
 
 /** Reads each new or changed file of a report. */
 async function readFiles(
@@ -430,13 +441,18 @@ async function changeRoute(
     return (
       badFile(to.file) ??
       answer(
-        await addNote(folder, to, {
-          title: draft.title,
-          text: draft.text,
-          todo: draft.todo,
-          tags: draft.labels.map(tagOf),
-          tie,
-        }),
+        await addNote(
+          folder,
+          to,
+          {
+            title: draft.title,
+            text: draft.text,
+            todo: draft.todo,
+            tags: draft.labels.map(tagOf),
+            tie,
+          },
+          new Date(),
+        ),
       )
     );
   }

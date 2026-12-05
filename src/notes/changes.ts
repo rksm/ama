@@ -80,15 +80,23 @@ export const TRASH = "trash.org";
 export const textVersion = (text: string): string =>
   Bun.hash(text).toString(36);
 
-/** A new note in a file (D7, D25, D26), with an ID made from its title (D6). */
+/**
+ * A new note in a file (D7, D25, D26), made at `time` (D51), with an ID made
+ * from its title (D6).
+ */
 export async function addNote(
   folder: Folder,
   { file, under }: Place,
   { tie, ...note }: Note,
+  time: Date,
 ): Promise<Result> {
   // Once, so that each try writes the same ID.
   const id = agentId(note.title);
-  const properties = { ID: id, ...(tie && tieProperties(tie)) };
+  const properties = {
+    ID: id,
+    CREATED: timestamp(time),
+    ...(tie && tieProperties(tie)),
+  };
   const result = await changeFile(folder, file, true, (org) =>
     addHeading(org, under && find(org, under), { ...note, properties }),
   );

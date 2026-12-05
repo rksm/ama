@@ -107,6 +107,7 @@ describe("a new note", () => {
           from: "reply at 14:12 · cache eviction",
         },
       },
+      TIME,
     );
     if (result.kind !== "done") throw new Error(JSON.stringify(result));
     expect(result.id).toMatch(/^how-does-it-pick-its-speed-[a-z2-9]{5}$/);
@@ -116,6 +117,7 @@ describe("a new note", () => {
       "* TODO How does it pick its speed?                                   :replay:",
       ":PROPERTIES:",
       `:ID:       ${result.id}`,
+      ":CREATED:  [2026-12-05 Sat 17:40]",
       ":AMA_SOURCE: ama:storm:cache-eviction-k3p9x#52040.0.mx7l3b2c",
       ":AMA_RANGE: 114-188",
       ":AMA_FROM: reply at 14:12 · cache eviction",
@@ -136,12 +138,14 @@ describe("a new note", () => {
       folder,
       { file: "journal.org", under: { id: "eviction-k3p9x" } },
       { title: "On the write path" },
+      TIME,
     );
     expect(byId.kind).toBe("done");
     const byPlace = await addNote(
       folder,
       { file: "journal.org", under: placeOf("journal.org", "Replay") },
       { title: "Its clock" },
+      TIME,
     );
     expect(byPlace.kind).toBe("done");
     const headings = parseOrg(text("journal.org")).headings.map(
@@ -160,16 +164,18 @@ describe("a new note", () => {
       folder,
       { file: "inbox.org", under: null },
       { title: "Ask about the clock" },
+      TIME,
     );
     if (result.kind !== "done") throw new Error(JSON.stringify(result));
     expect(text("inbox.org")).toBe(
-      `* Ask about the clock\n:PROPERTIES:\n:ID:       ${result.id}\n:END:\n`,
+      `* Ask about the clock\n:PROPERTIES:\n:ID:       ${result.id}\n:CREATED:  [2026-12-05 Sat 17:40]\n:END:\n`,
     );
     expect(
       await addNote(
         folder,
         { file: "projects/tidepool.org", under: null },
         { title: "Lost" },
+        TIME,
       ),
     ).toEqual({
       kind: "refused",
@@ -186,6 +192,7 @@ describe("a new note", () => {
       folder,
       { file: "journal.org", under: null },
       { todo: "WAIT", title: "Later" },
+      TIME,
     );
     expect(result.kind).toBe("refused");
     expect("message" in result && result.message).toContain(
@@ -200,10 +207,12 @@ describe("a new note", () => {
     folder.todo = { open: ["NEXT"], done: ["DONE"] };
     const note = { todo: "WAIT", title: "Own" };
     expect(
-      (await addNote(folder, { file: "own.org", under: null }, note)).kind,
+      (await addNote(folder, { file: "own.org", under: null }, note, TIME))
+        .kind,
     ).toBe("done");
     expect(
-      (await addNote(folder, { file: "plain.org", under: null }, note)).kind,
+      (await addNote(folder, { file: "plain.org", under: null }, note, TIME))
+        .kind,
     ).toBe("refused");
     expect(
       (
@@ -211,6 +220,7 @@ describe("a new note", () => {
           folder,
           { file: "plain.org", under: null },
           { todo: "NEXT", title: "Caller's" },
+          TIME,
         )
       ).kind,
     ).toBe("done");

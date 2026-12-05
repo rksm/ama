@@ -76,9 +76,9 @@ function putOld(path: string, text: string | Uint8Array, folder = dir): void {
 
 const SOURCE = "ama:storm:fox-k7m2x#52040.0.mx7l3b2c";
 
-/** A note with a tie to the agent fox on storm. */
-const tied = (title: string, text = "", source = SOURCE) =>
-  `* TODO ${title}\n:PROPERTIES:\n:ID:       ${title.toLowerCase()}\n:AMA_SOURCE: ${source}\n:AMA_RANGE: 3-9\n:AMA_FROM: reply at 14:12 · fox\n:END:\n${text}`;
+/** A note with a tie to the agent fox on storm, and the CREATED date `created` when given. */
+const tied = (title: string, text = "", source = SOURCE, created = "") =>
+  `* TODO ${title}\n:PROPERTIES:\n:ID:       ${title.toLowerCase()}\n${created && `:CREATED:  ${created}\n`}:AMA_SOURCE: ${source}\n:AMA_RANGE: 3-9\n:AMA_FROM: reply at 14:12 · fox\n:END:\n${text}`;
 
 const titles = (change: OrgChangeJson) => change.heads.map((h) => h.title);
 
@@ -459,6 +459,33 @@ test(
   SLOW,
 );
 
+test(
+  "the default file holds the conversation's note with the newest CREATED, by its date and clock",
+  async () => {
+    putOld("a.org", tied("Morning", "", SOURCE, "[2026-12-05 Sat 09:00]"));
+    // As text, "Sa " sorts before "Sat", as Emacs in German writes it.
+    putOld("b.org", tied("Afternoon", "", SOURCE, "[2026-12-05 Sa 14:20]"));
+    putOld("c.org", tied("Undated"));
+    const later = "[2027-01-01 Fri 00:00]";
+    putOld("d.org", tied("Elsewhere", "", "ama:agent-1:fox-k7m2x", later));
+    putOld("trash.org", tied("Deleted", "", SOURCE, later));
+    // Notes on owl: one without CREATED, and one with a date and no clock.
+    const owl = "ama:storm:owl-k7m2x";
+    putOld("e.org", tied("Owl", "", owl));
+    putOld("f.org", tied("Day", "", owl, "[2026-12-06 Sun]"));
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    expect(org.defaultFile("storm:fox-k7m2x")).toBe("b.org");
+    expect(org.defaultFile("storm:owl-k7m2x")).toBe("f.org");
+    rmSync(join(dir, "f.org"));
+    await next((change) => change.files.includes("f.org"));
+    // A note without CREATED still names its file.
+    expect(org.defaultFile("storm:owl-k7m2x")).toBe("e.org");
+    expect(org.defaultFile("storm:eel-k7m2x")).toBe("inbox.org");
+  },
+  SLOW,
+);
+
 const read = (path: string) => readFileSync(join(dir, path), "utf8");
 
 /** The answer's files as the folder holds them now, with their versions. */
@@ -495,11 +522,15 @@ test(
       files: written("inbox.org"),
     });
     const id = (made as { id: string }).id;
+    // Made now (D51).
+    const created = /^:CREATED: {2}(.*)$/m.exec(read("inbox.org"))?.[1];
+    expect(created).toMatch(/^\[\d{4}-\d\d-\d\d [A-Z][a-z]{2} \d\d:\d\d\]$/);
     expect(read("inbox.org")).toBe(
       [
         `* TODO How does it pick its speed?${" ".repeat(32)}:read_path:`,
         ":PROPERTIES:",
         `:ID:       ${id}`,
+        `:CREATED:  ${created}`,
         ":AMA_SOURCE: ama:storm:fox-k7m2x#52040.0.mx7l3b2c",
         ":AMA_RANGE: 3-9",
         ":AMA_FROM: reply at 14:12 · fox",
@@ -511,12 +542,11 @@ test(
     // The cache takes the write in with the watch's report (rule 1).
     expect(titles(await next())).toEqual(["How does it pick its speed?"]);
 
-    // A file with a note on the conversation that was written later is the
-    // default file now.
-    putOld("projects/fox.org", tied("Whole", "", "ama:storm:fox-k7m2x"));
-    const before = Date.now() / 1000 - 7200;
-    utimesSync(join(dir, "inbox.org"), before, before);
-    // One report or two take both changes in.
+    // A file with a newer note on the conversation is the default file now.
+    putOld(
+      "projects/fox.org",
+      tied("Whole", "", "ama:storm:fox-k7m2x", "[2099-01-01 Thu 00:00]"),
+    );
     const defaultFile = async () =>
       (await get<OrgNotesJson>("notes", "agent=storm:fox-k7m2x"))[1]
         .defaultFile;
