@@ -21,6 +21,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   cdp,
+  FITS,
   js,
   load,
   press,
@@ -957,6 +958,423 @@ test("a change that fails shows its message, and the document shows the file as 
 });
 
 // ---------------------------------------------------------------------------
+// The edit of the document's org source
+
+const EDIT = `#+TITLE: Edit
+
+Words before the first heading.
+* Preface
+${filler(50)}
+* TODO Kiln log                                                        :kiln:
+The kiln reached its cone at noon, and cooled overnight.
+- [ ] Note the cone
+| cone | time  |
+|------+-------|
+|    6 | 12:00 |
+#+begin_src sh
+kiln --log
+#+end_src
+#+begin_quote
+Slow cooling keeps the glaze.
+#+end_quote
+** The relay
+It clicks twice.
+* Glaze tests
+${filler(80)}
+* Last heading
+The end of the file.
+`;
+const FIELD = `document.querySelector(".edit textarea")`;
+const editing = () => js<boolean>(`!!${FIELD}`);
+const untilEditing = (on: boolean) =>
+  until(
+    `${on ? "!!" : "!"}${FIELD} && !document.querySelector("dialog.confirm[open]")`,
+  );
+/** The edit's text and its cursor. */
+const fieldValue = () => js<string>(`${FIELD}.value`);
+const fieldCursor = () => js<number>(`${FIELD}.selectionStart`);
+const modeLine = () =>
+  js<string>(
+    `(() => { const s = document.querySelector("#editing"); return s.hidden ? "" : s.textContent; })()`,
+  );
+/** The top of the document's cursor's character, from the document's top. */
+const docTop = () =>
+  js<number>(`(() => {
+    const s = getSelection();
+    const r = document.createRange();
+    r.setStart(s.focusNode, s.focusOffset);
+    r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+    return r.getClientRects()[0].top - document.querySelector("#doc").getBoundingClientRect().top;
+  })()`);
+/** The top of the edit's cursor's character in its copy, from the document's top. */
+const fieldTop = () =>
+  js<number>(`(() => {
+    const f = ${FIELD};
+    const rows = [...document.querySelectorAll(".edit .overtype-preview .org-group > div")];
+    const at = f.selectionStart;
+    const before = f.value.slice(0, at);
+    const row = rows[before.split("\\n").length - 1];
+    const top = document.querySelector("#doc").getBoundingClientRect().top;
+    let c = at - (before.lastIndexOf("\\n") + 1);
+    const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      if (c < n.data.length) {
+        const r = document.createRange();
+        r.setStart(n, c);
+        r.setEnd(n, c + 1);
+        return r.getBoundingClientRect().top - top;
+      }
+      c -= n.data.length;
+    }
+    return row.getBoundingClientRect().top - top;
+  })()`);
+const docScroll = () => js<number>(`document.querySelector("#doc").scrollTop`);
+/** Inserts text at the edit's cursor, as typing does, also characters that press() does not know. */
+const insert = (text: string) =>
+  js(`document.execCommand("insertText", false, ${JSON.stringify(text)})`);
+/** Puts the document's cursor `offset` characters into `part`, with its line in the middle of the window. */
+async function placeCursor(part: string, offset = 0) {
+  await putCursor(part, offset);
+  await js(
+    `getSelection().focusNode.parentElement.scrollIntoView({ block: "center" })`,
+  );
+}
+const EDIT_KEY = "h:edit.org::*Kiln log";
+
+/** Opens edit.org in the document at the Kiln log, with the document's keys. */
+async function openEdit() {
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "edit.org", heading: "*Kiln log" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(EDIT_KEY)}`);
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+}
+
+test("e switches to the org source with the cursor on its character and its line at its height, and ESC comes back as it was", async () => {
+  await Bun.write(join(FOLDER, "edit.org"), EDIT);
+  await openEdit();
+  const places: [string, number][] = [
+    ["Kiln log", 2],
+    ["cone at noon", 3],
+    ["Note the cone", 5],
+    ["12:00", 1],
+    ["kiln --log", 4],
+    ["Slow cooling", 2],
+    ["It clicks", 3],
+    ["Line 40 of the notes.", 6],
+  ];
+  for (const [part, offset] of places) {
+    await placeCursor(part, offset);
+    const pos = await cursor();
+    const y = await docTop();
+    const scroll = await docScroll();
+    await press("e");
+    await untilEditing(true);
+    expect(await modeLine()).toBe("Editing");
+    expect(await fieldCursor()).toBe(pos as number);
+    expect(
+      (await fieldValue()).slice(pos as number).startsWith(part.slice(offset)),
+    ).toBe(true);
+    expect(Math.abs((await fieldTop()) - y)).toBeLessThan(4);
+    await press("ESC");
+    await untilEditing(false);
+    expect(await modeLine()).toBe("");
+    expect(await cursor()).toBe(pos);
+    expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  }
+  // C-c ' goes into the edit too, and in the edit it accepts: with no
+  // change, the document comes back at the edit's cursor, moved there.
+  await placeCursor("cone at noon", 3);
+  await press("C-c '");
+  await untilEditing(true);
+  await press("C-n C-e C-b");
+  const moved = await fieldCursor();
+  expect(
+    (await fieldValue()).slice(0, moved).endsWith("- [ ] Note the con"),
+  ).toBe(true);
+  const y = await fieldTop();
+  await press("C-c '");
+  await untilEditing(false);
+  expect(await echoText()).toBe("Nothing changed");
+  await untilCursor(moved);
+  expect(Math.abs((await docTop()) - y)).toBeLessThan(4);
+});
+
+test("C-c C-c writes the edit, the mode line marks the changed text, and the document shows the file at the edit's cursor", async () => {
+  await placeCursor("It clicks twice.", 16);
+  await press("e");
+  await untilEditing(true);
+  await type(" Then it stops");
+  expect(await modeLine()).toBe("Editing *");
+  const at = await fieldCursor();
+  const y = await fieldTop();
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () =>
+      (await disk("edit.org")).includes("It clicks twice. Then it stops\n"),
+    "the edit on disk",
+  );
+  expect(await echoText()).toBe("Wrote edit.org");
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("Then it stops")`,
+  );
+  await untilCursor(at);
+  expect(Math.abs((await docTop()) - y)).toBeLessThan(4);
+  expect(await selected()).toEqual(["h:edit.org::*The relay"]);
+});
+
+test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("Slow cooling", 4);
+  const pos = await cursor();
+  const scroll = await docScroll();
+  await press("e");
+  await untilEditing(true);
+  await type("xy");
+  await press("ESC");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] .close-work")).toBe("edit.org");
+  await press("n");
+  await until(`!document.querySelector("dialog.confirm[open]")`);
+  expect(await editing()).toBe(true);
+  // The edit keeps the keys, and the typing goes on.
+  await type("z");
+  expect(await fieldValue()).toContain("Slowxyz cooling");
+  await press("C-g");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("y");
+  await untilEditing(false);
+  expect(await echoText()).toBe("Dropped the edit");
+  expect(await disk("edit.org")).toBe(before);
+  // The document as it was before the edit.
+  expect(await cursor()).toBe(pos);
+  expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  // Selected text goes first, and then ESC asks.
+  await press("e");
+  await untilEditing(true);
+  await type("q");
+  await js(`${FIELD}.setSelectionRange(10, 20)`);
+  await press("ESC");
+  expect(
+    await js<number>(`${FIELD}.selectionEnd - ${FIELD}.selectionStart`),
+  ).toBe(0);
+  expect(await editing()).toBe(true);
+  expect(
+    await js<boolean>(`!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(true);
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await disk("edit.org")).toBe(before);
+});
+
+test("an overlap keeps the edit open with both versions marked, C-c C-c refuses while a mark is left, and accepts once they are out", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("cone at noon", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-a C-k");
+  await insert("The kiln reached its cone at one.");
+  // The same line changes on disk, as in Emacs.
+  const theirs = before.replace(
+    "The kiln reached its cone at noon, and cooled overnight.",
+    "The kiln reached its cone at noon, and cooled for a day.",
+  );
+  await Bun.write(join(FOLDER, "edit.org"), theirs);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("cooled for a day")`,
+  );
+  // The edit keeps its text.
+  expect(await fieldValue()).toContain("The kiln reached its cone at one.\n");
+  await press("C-c C-c");
+  await until(`${FIELD}.value.includes("<<<<<<< yours")`);
+  expect(await editing()).toBe(true);
+  expect(await disk("edit.org")).toBe(theirs);
+  const value = await fieldValue();
+  expect(value).toContain(
+    "<<<<<<< yours\nThe kiln reached its cone at one.\n=======\nThe kiln reached its cone at noon, and cooled for a day.\n>>>>>>> the file\n",
+  );
+  const line = value.split("\n").indexOf("<<<<<<< yours") + 1;
+  expect(await echoText()).toContain(`marks from line ${line}`);
+  expect(await fieldCursor()).toBe(value.indexOf("<<<<<<< yours"));
+  expect(await modeLine()).toBe("Editing *");
+  // A mark left: nothing goes out.
+  await press("C-c C-c");
+  expect(await echoText()).toContain(`Line ${line} holds a conflict mark`);
+  expect(await editing()).toBe(true);
+  expect(await disk("edit.org")).toBe(theirs);
+  // Robert keeps both lines, and a line of equal signs, which is no mark.
+  const resolved = value.replace(
+    "<<<<<<< yours\nThe kiln reached its cone at one.\n=======\nThe kiln reached its cone at noon, and cooled for a day.\n>>>>>>> the file\n",
+    "The kiln reached its cone at one.\n=======\nIt cooled for a day.\n",
+  );
+  await js(`${FIELD}.select()`);
+  await insert(resolved);
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("edit.org")) === resolved,
+    "the resolved text on disk",
+  );
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("cooled overnight")`,
+  );
+});
+
+test("a change on disk during an edit stays out of the edit, and the accept merges both", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("It clicks twice.", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-e");
+  await type(" Loud");
+  const edited = await fieldValue();
+  await Bun.write(
+    join(FOLDER, "edit.org"),
+    before.replace("The end of the file.", "The end of the file, from Emacs."),
+  );
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("from Emacs")`,
+  );
+  expect(await fieldValue()).toBe(edited);
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(async () => {
+    const now = await disk("edit.org");
+    return (
+      now.includes("It clicks twice. Then it stops Loud\n") &&
+      now.includes("from Emacs.")
+    );
+  }, "both changes on disk");
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `!document.querySelector("#doc .org-file").textContent.includes("from Emacs")`,
+  );
+});
+
+test("during an edit the tree shows the edit's headings, a row of the file moves the cursor, another file and a heading's command wait for the edit's end", async () => {
+  await placeCursor("Words before", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-e");
+  await insert("\n* A new heading\nIts text.");
+  // At a pause, the tree shows the new heading, at the cursor.
+  await waitFor(
+    async () => (await selected())[0] === "h:edit.org::*A new heading",
+    "the new heading in the tree",
+  );
+  expect(await rows()).toContain("h:edit.org::*Preface");
+  expect(await place()).toEqual({
+    file: "edit.org",
+    heading: "*A new heading",
+  });
+  // The tree takes the keys, and its moves move the edit's cursor.
+  await press("s-b");
+  expect(await inDocument()).toBe(false);
+  await press("n");
+  expect(await selected()).toEqual(["h:edit.org::*Preface"]);
+  await waitFor(
+    async () =>
+      (await fieldCursor()) === (await fieldValue()).indexOf("* Preface"),
+    "the cursor at Preface",
+  );
+  await press("x");
+  expect(await echoText()).toBe(
+    "Finish the edit of edit.org first: C-c C-c accepts it, C-c C-k drops it",
+  );
+  await clickRow("f:inbox.org");
+  expect(await echoText()).toBe(
+    "Finish the edit of edit.org first: C-c C-c accepts it, C-c C-k drops it",
+  );
+  expect((await place()).file).toBe("edit.org");
+  // RET goes back into the edit.
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await editing()).toBe(true);
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await rows()).not.toContain("h:edit.org::*A new heading");
+});
+
+test("new code during an edit comes back into the edit, with its text, its start, its cursor, and its scroll", async () => {
+  await placeCursor("Line 70 of the notes.", 5);
+  await press("e");
+  await untilEditing(true);
+  await type("seventy ");
+  // A change on disk after the edit's start, which the accept merges.
+  const before = await disk("edit.org");
+  const theirs = before.replace("The end of the file.", "The end, from disk.");
+  await Bun.write(join(FOLDER, "edit.org"), theirs);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("from disk")`,
+  );
+  await press("C-n");
+  const value = await fieldValue();
+  const at = await fieldCursor();
+  const scroll = await js<number>(`${FIELD}.scrollTop`);
+  // The frame hears of new code, as at an apply, and reloads at a pause.
+  const pages = dashboard?.pages as unknown as {
+    open: Set<{ page: string; write(text: string): void }>;
+  };
+  await js("window.old = true");
+  for (const entry of pages.open)
+    if (entry.page === "frame")
+      entry.write(
+        `event: code\ndata: ${JSON.stringify({ script: "new", style: "new", styleUrl: "/new.css" })}\n\n`,
+      );
+  await until(`!window.old && !!${FIELD}`);
+  expect(await fieldValue()).toBe(value);
+  expect(await fieldCursor()).toBe(at);
+  expect(
+    Math.abs((await js<number>(`${FIELD}.scrollTop`)) - scroll),
+  ).toBeLessThan(2);
+  expect(await modeLine()).toBe("Editing *");
+  await until(`document.activeElement === ${FIELD}`);
+  // The start stayed the text before the change on disk, so both stay.
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(async () => {
+    const now = await disk("edit.org");
+    return (
+      now.includes("Line seventy 70 of the notes.") && now.includes("from disk")
+    );
+  }, "both changes on disk");
+});
+
+test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
+  await setWidth(390);
+  try {
+    await placeCursor("It clicks", 0);
+    await press("e");
+    await untilEditing(true);
+    expect(await shows(".edit")).toBe(true);
+    expect(await shows(".tree")).toBe(false);
+    expect(
+      await js<boolean>(`document.querySelector(".to-tree").checkVisibility()`),
+    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
+    await press("s-b");
+    expect(await shows(".tree")).toBe(true);
+    expect(await shows(".edit")).toBe(false);
+    await press("RET");
+    await until(`document.activeElement === ${FIELD}`);
+    expect(await shows(".edit")).toBe(true);
+    await press("C-c C-k");
+    await untilEditing(false);
+    expect(await shows(".doc")).toBe(true);
+  } finally {
+    await setWidth(1400);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // A long file
 
 const LONG_COUNT = 1500;
@@ -1097,4 +1515,42 @@ test("a change of the long file on disk below the window shows, and the window k
   );
   console.log(`The change showed ${Date.now() - asked} ms after the write.`);
   expect(await scroll()).toBe(before);
+});
+
+test("into the edit and back far down the long file keeps the cursor's character and its line's height", async () => {
+  await openLong();
+  await press("C-s");
+  await type("Line 3 of section 1200,");
+  await press("RET");
+  const pos = await sourceAt("long.org", "Line 3 of section 1200,", 23);
+  await untilCursor(pos);
+  await js(
+    `getSelection().focusNode.parentElement.scrollIntoView({ block: "center" })`,
+  );
+  const y = await docTop();
+  const scroll = await docScroll();
+  let asked = Date.now();
+  await press("e");
+  await waitFor(
+    async () => (await editing()) && (await fieldCursor()) === pos,
+    "the edit at the cursor",
+  );
+  console.log(`The switch into the edit took ${Date.now() - asked} ms.`);
+  expect(Math.abs((await fieldTop()) - y)).toBeLessThan(4);
+  asked = Date.now();
+  await press("C-c C-k");
+  await untilEditing(false);
+  await untilCursor(pos);
+  console.log(`The switch back took ${Date.now() - asked} ms.`);
+  expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  // Out of the edit at another place: the cursor's line keeps its height.
+  await press("e");
+  await untilEditing(true);
+  await press("C-u 3 0 C-n C-a C-f C-f C-f");
+  const moved = await fieldCursor();
+  const top = await fieldTop();
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilCursor(moved);
+  expect(Math.abs((await docTop()) - top)).toBeLessThan(4);
 });

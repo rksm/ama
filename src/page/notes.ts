@@ -30,9 +30,14 @@
 // A link that the document follows gets a history entry of its own, so the
 // browser's Back comes back to the note that held it (D20).
 //
-// lessismore: the edit of the document (e, C-c ', D17 to D19, D42) comes in
-// the third part of step 3. Revisit then: notes-document.ts's anchor and
-// toAnchor carry the cursor's place and its line's height across a switch.
+// The edit (notes-edit.ts, e and C-c ') shows the file's org source in the
+// place of the document, which stays as it was underneath, and is the
+// document part while it is open (D17). The cursor's place and its line's
+// height cross the switch both ways (D19). At a pause in the typing, the
+// tree shows the edit's headings and selects the one at the cursor. During
+// an edit the tree still moves, but the edit holds the view to its file: a
+// row of that file moves the edit's cursor to its heading, a row of another
+// file only says so, and a heading's commands wait for the edit's end.
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -55,6 +60,7 @@ import {
   type BufferHandle,
   followLink,
   go,
+  inActiveWindow,
   openAllNotes,
   openAllPins,
   remember,
@@ -75,12 +81,14 @@ import { hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
 import { pickLabels } from "./labels.ts";
 import { showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
+import { createEdit, type SavedEdit } from "./notes-edit.ts";
 import {
   addressOf,
   foldersOf,
   headingNames,
   lineOf,
   linkPlace,
+  movePlace,
   namedPlace,
   type Place,
   placeOfKey,
@@ -101,6 +109,7 @@ const MARKUP = `
       <h1 class="segment title">Notes</h1>
       <button type="button" class="segment to-tree" data-command="to-tree" title="Back to the tree">◀ Tree <kbd data-key="to-tree"></kbd></button>
       <button type="button" class="segment file" id="file" data-command="into-document" title="Go into the document"></button>
+      <span class="segment editing" id="editing" hidden></span>
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
@@ -112,8 +121,14 @@ const MARKUP = `
 <p id="notice" class="notice" role="status" hidden></p>
 <div class="panes">
   <nav class="tree" id="tree" aria-label="The notes folder"><div id="rows"></div></nav>
-  <article class="doc" id="doc" aria-label="The document"></article>
+  <div class="main">
+    <div class="edit text-editor" id="edit" hidden></div>
+    <article class="doc" id="doc" aria-label="The document"></article>
+  </div>
 </div>`;
+
+/** The answers of a change that the page takes: a done change, and an overlap, which the edit shows. */
+export type Taken = Extract<OrgChangeAnswer, { kind: "done" | "overlap" }>;
 
 /** A file that a view showed: its text as the server answered it, and its parse. */
 type File = OrgFileTextJson & { org: Org };
@@ -146,10 +161,11 @@ interface Memory {
   pane: Pane;
 }
 
-/** What a reload of new code keeps of a view besides: the scroll of each part. */
+/** What a reload of new code keeps of a view besides: the scroll of each part, and an open edit. */
 interface SavedView {
   tree: number;
   doc: number;
+  edit: SavedEdit | null;
 }
 
 /** Opens the notes page's buffer (frame.ts, Open). Each view reads its place from its window's address. */
@@ -241,14 +257,14 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
    * Sends a change of the file `path` to the route `what` (OrgChangeAnswer),
    * and goes on with the texts of its answer. A change that is not done
    * says why in the notice, and the file reads again, so that the page
-   * shows it as it is. Returns the answer of a done change, or else the
-   * error.
+   * shows it as it is. Returns the answer of a done change, and of an
+   * overlap, which the edit shows itself, or else the error.
    */
   async function change(
     what: "note" | "file",
     path: string,
     body: object,
-  ): Promise<OrgChangeAnswer | string> {
+  ): Promise<Taken | string> {
     let answer: OrgChangeAnswer | undefined;
     let error = "";
     try {
@@ -265,7 +281,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       else error = errorMessage(err);
     }
     for (const file of answer?.files ?? []) take(file);
-    if (answer?.kind === "done") {
+    if (answer?.kind === "done" || answer?.kind === "overlap") {
       update();
       return answer;
     }
@@ -294,6 +310,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     const treeEl = element("tree");
     const rowsEl = element("rows");
     const docEl = element("doc");
+    const editEl = element("edit");
     const fileEl = element("file");
     const say = (text: string) => echo(text, false, viewSignal);
 
@@ -359,20 +376,53 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       restore = done;
     });
 
+    const edit = createEdit({
+      host: editEl,
+      docEl,
+      state: element("editing"),
+      todo,
+      change: (body) => change("file", body.path, body),
+      // The tree shows the edit's headings, and the one at the cursor.
+      onPause: (index, parsed) => {
+        const path = edit.path();
+        const org = edit.org();
+        if (path === null || !org) return;
+        if (parsed) render();
+        const heading = index < 0 ? null : (headingNames(org)[index] ?? null);
+        selectRow(rowKey({ file: path, heading }));
+      },
+      // The document comes back at the edit's places, moved into the file
+      // as it is now: the accept's merge, or a change on disk.
+      onEnd: ({ text, cursor, anchor }) => {
+        const file = place && files.get(place.file);
+        const moved = file ? movePlace(text, file.text) : (pos: number) => pos;
+        render();
+        doc.putAt(
+          cursor === null ? null : moved(cursor),
+          anchor && { pos: moved(anchor.pos), y: anchor.y },
+        );
+      },
+      mayFocus: () => inActiveWindow(root),
+      signal: viewSignal,
+    });
+
+    /** Selects the row of `key`, and first opens the tree to it. */
+    function selectRow(key: string): void {
+      const at = placeOfKey(key);
+      if (at && !rows.some((row) => row.key === key)) {
+        openTo(at);
+        rememberView();
+        render();
+      }
+      keys.select(key, true);
+    }
+
     const doc = createDocument({
       root,
       docEl,
-      has: () => pane === "document",
-      // The tree follows the cursor: it opens to the heading's row.
-      select: (key) => {
-        const at = placeOfKey(key);
-        if (at && !rows.some((row) => row.key === key)) {
-          openTo(at);
-          rememberView();
-          render();
-        }
-        keys.select(key, true);
-      },
+      has: () => pane === "document" && edit.path() === null,
+      // The tree follows the cursor.
+      select: selectRow,
       onLink: (target, kind) => {
         setPane("document");
         followTarget(target, kind);
@@ -439,7 +489,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           }
           const { path, title, notes, ties } = e.file;
           out.push({ kind: "file", key, depth, path, title, notes, ties });
-          const org = open.has(key) ? files.get(path)?.org : undefined;
+          const org = !open.has(key)
+            ? undefined
+            : path === edit.path()
+              ? (edit.org() ?? undefined)
+              : files.get(path)?.org;
           if (!org) continue;
           const names = headingNames(org);
           for (const [n, heading] of org.headings.entries())
@@ -513,7 +567,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         else restore?.();
         return;
       }
-      const named = place && namedPlace(place, files.get(place.file)?.org);
+      // An edit's place is a heading of the edit's text.
+      const named =
+        place &&
+        edit.path() === null &&
+        namedPlace(place, files.get(place.file)?.org);
       if (named) {
         place = named;
         setAddress(root, addressOf(named));
@@ -540,7 +598,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         }
         restore();
         restore = undefined;
-        if (pane === "document") doc.enter();
+        const kept = saved?.edit;
+        if (kept && kept.path === place?.file) edit.restore(kept);
+        else if (pane === "document") doc.enter();
       }
     }
 
@@ -596,15 +656,37 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      */
     function follow(key: string | undefined): void {
       chosen = key;
-      doc.select(key);
       const next = key ? placeOfKey(key) : null;
+      const editing = edit.path();
+      if (editing === null) doc.select(key);
+      else if (next && next.file !== editing) {
+        finishFirst();
+        return;
+      } else if (next) {
+        // The edit's cursor goes to the row's heading.
+        const org = edit.org();
+        const index =
+          next.heading === null || !org
+            ? -1
+            : headingNames(org).indexOf(next.heading);
+        if (next.heading === null || index >= 0) edit.goTo(index);
+      }
       if (!next) return;
       place = next;
       want(next.file);
       setAddress(root, addressOf(next));
       rememberView();
+      if (editing !== null) return;
       if (pane === "tree") scrollPending = true;
       renderDocument();
+    }
+
+    /** Says that the edit holds the view to its file, and which keys end it. */
+    function finishFirst(): void {
+      const key = (command: string) => keys.keyOf(command) ?? `M-x ${command}`;
+      say(
+        `Finish the edit of ${edit.path()} first: ${key("accept-edit")} accepts it, ${key("drop-edit")} drops it`,
+      );
     }
 
     function setPane(next: Pane): void {
@@ -612,8 +694,39 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       pane = next;
       root.classList.toggle("in-document", pane === "document");
       rememberView();
+      if (edit.path() !== null) {
+        // The edit's text field has the keys in the document part, and
+        // gives them up for the tree.
+        if (pane === "document") edit.focus();
+        else if (editEl.contains(document.activeElement))
+          (document.activeElement as HTMLElement).blur();
+        return;
+      }
       scrollToPlace();
       if (pane === "document") doc.enter();
+    }
+
+    /**
+     * e and C-c ': the document's org source in the edit, with the cursor
+     * on its character and its line at its height (D19). From the tree, the
+     * document first takes the keys at the selected row, as RET does.
+     */
+    function startEdit(): void {
+      if (edit.path() !== null) {
+        edit.focus();
+        return;
+      }
+      const file = place && files.get(place.file);
+      if (!file) {
+        say("Pick a file first");
+        return;
+      }
+      if (pane === "tree") intoDocument();
+      edit.start(file.path, {
+        text: file.text,
+        cursor: doc.cursorPos(),
+        anchor: doc.anchor(),
+      });
     }
 
     const rememberView = () =>
@@ -693,6 +806,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** The heading that a heading's command acts on, or null, which the echo area says. */
     function chosenHeading() {
+      if (edit.path() !== null) {
+        finishFirst();
+        return null;
+      }
       const found = headingOf(chosen);
       if (!found)
         say(
@@ -704,10 +821,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     }
 
     /** A change of a heading, which the server finds again by its key's heading as the file is now. */
-    function changeHeading(
-      key: string,
-      body: object,
-    ): Promise<OrgChangeAnswer | string> {
+    function changeHeading(key: string, body: object): Promise<Taken | string> {
       const found = headingOf(key);
       if (!found) return Promise.resolve("the heading is no longer there");
       const { file, name } = found;
@@ -800,10 +914,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** C-u C-c ': opens the file in Emacs at the cursor's line, or at the selected heading's (D34). */
     async function openInEmacs(arg?: PrefixArg): Promise<void> {
-      if (!hasPrefixArg(arg)) {
-        say("C-u C-c ' opens the file in Emacs. The edit comes later");
-        return;
-      }
+      if (!hasPrefixArg(arg)) return startEdit();
       const file = place && files.get(place.file);
       if (!file) {
         say("Pick a file first");
@@ -945,6 +1056,17 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "note-source": toSource,
       "copy-note-link": () => void copyHeadingLink(),
       "open-in-emacs": (arg) => void openInEmacs(arg),
+      "edit-document": startEdit,
+      "accept-edit": () => void edit.accept(),
+      "reject-edit": () => void edit.reject(true),
+      "drop-edit": () => void edit.reject(false),
+      // The writing aids, in the edit's text field.
+      newline: (arg) => edit.text()?.newline(arg),
+      "complete-word": () => edit.text()?.completeWord(),
+      "insert-snippet": () => void edit.text()?.insertSnippet(),
+      "insert-date": () => edit.text()?.insertDate(),
+      indent: () => edit.text()?.shiftLines("in"),
+      outdent: () => edit.text()?.shiftLines("out"),
       overview: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -962,15 +1084,21 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         // of the tree's rows. keyboard.ts reads the commands at each key.
         point: {
           get commands() {
-            return pane === "document" ? doc.point.commands : TREE_MOVES;
+            return pane === "document" && edit.path() === null
+              ? doc.point.commands
+              : TREE_MOVES;
           },
           drop: () => pane === "document" && doc.point.drop(),
           fromPanel: doc.point.fromPanel,
         },
-        texts: () => (pane === "document" ? [doc.point.text()] : []),
-        // The keys of "In the document" come first while it has the keys.
-        // The edit's text field comes with the third part of step 3.
-        notes: { editor: ".doc textarea", has: () => pane === "document" },
+        texts: () =>
+          pane === "document" && edit.path() === null ? [doc.point.text()] : [],
+        // The keys of "In the document" come first while it has the keys,
+        // and the edit's while its text field has the focus.
+        notes: {
+          editor: ".edit textarea",
+          has: () => pane === "document" && edit.path() === null,
+        },
         placeState: () => ({ text: doc.point.save() }),
         dialogKey: confirmDialogKey,
         // s-f from the tree goes into the document, and s-b back.
@@ -1000,7 +1128,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         // place only from the tree.
         setPane("tree");
         keys.select(row.key);
-        if (placeOfKey(row.key)) {
+        if (placeOfKey(row.key) && edit.path() === null) {
           scrollPending = true;
           scrollToPlace();
         }
@@ -1009,9 +1137,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       },
       { signal: viewSignal },
     );
-    docEl.addEventListener("pointerdown", () => setPane("document"), {
-      signal: viewSignal,
-    });
+    for (const part of [docEl, editEl])
+      part.addEventListener("pointerdown", () => setPane("document"), {
+        signal: viewSignal,
+      });
 
     const hooks = {
       render,
@@ -1028,6 +1157,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       snapshot: (): SavedView => ({
         tree: treeEl.scrollTop,
         doc: docEl.scrollTop,
+        edit: edit.snapshot(),
       }),
       restored,
     };

@@ -25,6 +25,10 @@
   .mode-line .file:empty {
     display: none;
   }
+  .mode-line .editing {
+    color: var(--focus);
+    font-weight: 600;
+  }
   .notice {
     margin: 8px 2ch 0;
   }
@@ -44,9 +48,34 @@
     border-right: 1px solid var(--hdr-sep);
     user-select: none;
   }
-  .doc {
+  /* The document's part: the rendered document, and over it the edit of
+     its source (notes-edit.ts). The document stays as it was underneath,
+     with its scroll, its folds, and its cursor. */
+  .main {
     flex: 1;
     min-width: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .main > * {
+    grid-area: 1 / 1;
+  }
+  /* The editor is as high as its part, and scrolls its own text. Its frame
+     is the part's, so it has no border of its own. */
+  .edit {
+    position: relative;
+    overflow: hidden;
+  }
+  .edit .prompt-box {
+    border: 0;
+    border-radius: 0;
+  }
+  .edit .completion {
+    position: absolute;
+    z-index: 1;
+    left: 26px;
+    right: 26px;
+    bottom: 12px;
   }
   .empty {
     margin: 4px 10px;
@@ -130,6 +159,9 @@
     position: relative;
     padding: 0;
   }
+  .edit:not([hidden]) + .doc {
+    visibility: hidden;
+  }
   .doc > .empty {
     margin: 18px 26px;
   }
@@ -187,7 +219,7 @@
       border-right: 0;
     }
     :scope.in-document .tree,
-    :scope:not(.in-document) .doc {
+    :scope:not(.in-document) .main {
       display: none;
     }
     :scope.in-document .to-tree {

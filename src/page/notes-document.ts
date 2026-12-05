@@ -78,10 +78,18 @@ export interface NotesDocument {
   boxAtCursor(): HTMLElement | null;
   /** The cursor's line in the source, from 1, or null while it is elsewhere. */
   cursorLine(): number | null;
+  /** The cursor's place in the source, or null while it is elsewhere. */
+  cursorPos(): number | null;
   /** The cursor's place in the source and its line's height (D19), or else the line at the top. */
   anchor(): Anchor | null;
   /** Scrolls until the place of `anchor` stands at its height again. */
   toAnchor(anchor: Anchor): void;
+  /**
+   * The end of an edit (D19): puts the cursor at the place `cursor` of the
+   * source, where the tree's selection follows it, and then scrolls until
+   * the place of `anchor` stands at its height.
+   */
+  putAt(cursor: number | null, anchor: Anchor | null): void;
 }
 
 export function createDocument(options: {
@@ -447,7 +455,17 @@ export function createDocument(options: {
         ?.node.parentElement?.closest(".org-li")
         ?.querySelector<HTMLElement>(":scope > .org-box") ?? null,
     cursorLine,
+    cursorPos,
     anchor,
     toAnchor,
+    putAt(cursor, at) {
+      const caret =
+        cursor === null ? null : rendered && caretOf(rendered, cursor);
+      if (caret) {
+        reveal(caret.node);
+        point.put([caret.node, caret.offset]);
+      }
+      if (at) toAnchor(at);
+    },
   };
 }

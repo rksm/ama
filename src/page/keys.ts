@@ -1063,15 +1063,17 @@ export const QUESTION = {
  * (createTextEditor in agent-panel.ts). The page runs them on the box that
  * has the focus.
  */
+const NEWLINE = {
+  name: "newline",
+  label: "Start a new line, or the next item of a list",
+  keys: ["C-j", "S-RET"],
+} as const;
+
 export const WRITING = {
   title: "Writing text",
   context: "writing",
   commands: [
-    {
-      name: "newline",
-      label: "Start a new line, or the next item of a list",
-      keys: ["C-j", "S-RET"],
-    },
+    NEWLINE,
     {
       name: "edit",
       label: "Edit the text in $EDITOR, on the server's machine",
@@ -2796,9 +2798,43 @@ export const OLD_NOTES = [
  * of the tree: the row of the heading that holds the document's cursor. In
  * the tree, the editing keys that move, such as the arrows and C-n, move
  * the rows, and in the document the cursor. The document's own keys are in
- * the context "note", which comes first while it has the keys.
+ * the context "note", which comes first while it has the keys. While the
+ * edit's text field has the focus, the keys of "note-editor" and the
+ * writing aids apply there, without Copilot, which would send the whole
+ * file, and without the aids that need an agent.
  */
 export const NOTES = [
+  // The edit's keys come first, while its text field has the focus.
+  {
+    title: "In the edit of the document's org source",
+    context: "note-editor",
+    commands: [
+      {
+        name: "accept-edit",
+        label:
+          "Accept the edit: write the file, merged by lines with its changes since the edit began",
+        keys: ["C-c C-c", "C-c '"],
+      },
+      {
+        name: "reject-edit",
+        label:
+          "Reject the edit, after a question when the text changed. With selected text: drop the selection",
+        keys: ["ESC", "C-g"],
+      },
+      {
+        name: "drop-edit",
+        label: "Reject the edit without a question",
+        keys: ["C-c C-k"],
+      },
+    ],
+  },
+  {
+    title: "Writing in the edit",
+    context: "writing",
+    commands: [NEWLINE, COMPLETE_WORD, INSERT_SNIPPET, INSERT_DATE, ...INDENT],
+  },
+  MULTIPLE_CURSORS,
+  LINES,
   // Before the tree's section, so that its keys win in the document.
   {
     title: "In the document",
@@ -2880,6 +2916,12 @@ export const NOTES = [
         label: "Go from the document back to the tree, at the document's row",
         keys: ["u"],
       },
+      {
+        name: "edit-document",
+        label:
+          "Edit the document's org source, at the cursor or at the selected row",
+        keys: ["e"],
+      },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
     ],
@@ -2916,7 +2958,8 @@ export const NOTES = [
       },
       {
         name: "open-in-emacs",
-        label: "With C-u: open the file in Emacs, at the cursor's line",
+        label:
+          "Edit the document's org source. With C-u: open the file in Emacs, at the cursor's line",
         keys: ["C-c '"],
       },
     ],

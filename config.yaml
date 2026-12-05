@@ -848,6 +848,9 @@ keys:
     reset-search: [s-k]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
+    accept-edit: [C-c C-c, C-c ']
+    reject-edit: [ESC, C-g]
+    drop-edit: [C-c C-k]
     next-row: [n]
     previous-row: [p]
     first-row: [M-<]
@@ -856,6 +859,7 @@ keys:
     close-row: []
     into-document: [RET]
     to-tree: [u]
+    edit-document: [e]
     next-heading: [n]
     previous-heading: [p]
     fold-heading: [TAB]
