@@ -690,6 +690,8 @@ keys:
     set-mark-command: [C-SPC, C-@]
     pop-to-mark-command: []
     exchange-point-and-mark: [C-x C-x]
+    upcase-region: [C-x C-u]
+    downcase-region: [C-x C-l]
     undo: [C-z, s-z]
     open-note: [RET]
     edit-note: [e]
