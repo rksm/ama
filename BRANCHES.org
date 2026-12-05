@@ -166,6 +166,22 @@ The entries (=src/conversation/entries.ts=):
 
 *** D: the commands that the log calls
 
+The module is =src/page/branch-commands.ts=. The log calls the three menus with the row's branch and block:
+
+- ~openBranchMenu(at: BranchAt)~ :: new branch after the block (the branch dialog), rename, close.
+- ~openMergeMenu(at: BranchAt)~ :: the branch at point into the current one as a message, as picked blocks, or as all its turns; the current one into another branch, picked in the palette; the switch =-k= that closes the source afterwards. When the branch at point is the current one, the palette asks for the source. A merge opens the merge box on the target's page, through ~show~.
+- ~openSideMenu(at: BranchAt)~ :: ask a side question at the block, keep the side chat as a branch that leaves at the block where the side chat was asked, drop the side chat.
+- ~BranchAt~ :: ~{ family, branch, block, current, anchor, show, notice, signal }~:
+  - ~family~: the ~FamilyJson~ that the caller holds.
+  - ~branch~: the key of the branch at point, in ~family.branches~.
+  - ~block~: the block at point as an ~EntryRef~, in the offsets of the page of that branch's ~conversation~, or null for the branch's newest block.
+  - ~current~: the key of the current branch.
+  - ~anchor~: the element that the menu hangs from, such as the log's row. On a phone the menu is a bottom sheet, as every menu.
+  - ~show(address)~: shows a page where the caller wants it: a new branch, the merge's target, or the agent of a side chat. The log shows it in the conversation's window, the conversation page in its own.
+  - ~notice~ and ~signal~: the calling buffer's, as every command of a page takes them.
+
+The menus' own keys are tables of =keys.ts= (=BRANCH_MENU=, =MERGE_MENU=, =SIDE_MENU=, sections =branch-menu=, =merge-menu=, =side-menu= of =config.yaml='s keys), so a config rebinds them. The conversation page opens them with =C-c g b=, =C-c g m=, and =C-c g z=, and the log with its =b=, =m=, and =z=.
+
 ** Design notes
 
 Each chunk writes its design here while it works: what it built, where, and why, in the form that folds into =BRIEF.org=.
