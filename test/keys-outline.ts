@@ -251,9 +251,18 @@ test("→ and ← move down and up the tree, ^ selects the parent, and M-N and M
 
 test("TAB folds the rows under an agent into a summary, a click on it unfolds them, and TAB on a plain row does nothing", async () => {
   await overview("?sort=age-desc");
+  // The line of the rows under a row starts in that row, while they show.
+  const stem = (id: string) =>
+    js<number>(
+      `${row(id)}.querySelector(".stem")?.getBoundingClientRect().height ?? 0`,
+    );
+  expect(await stem("relay")).toBeGreaterThan(0);
+  expect(await stem(b)).toBeGreaterThan(0);
+  expect(await stem(header)).toBe(0);
   await select(b);
   await press("TAB");
   expect(await rows()).toEqual(["relay 0", `${b} 1`, "docs 0"]);
+  expect(await stem(b)).toBe(0);
   expect(await selected()).toEqual([`agent local/${b}`]);
   const summary = `${row(b)}.querySelector("td.pane .fold-sum")`;
   expect(await js<string>(`${summary}.textContent.trim()`)).toBe("⑂ 2 ▸");

@@ -729,6 +729,11 @@ export function openOverview(
       const depth = at?.guides.length
         ? ` style="--depth: ${at.guides.length}"`
         : "";
+      // Where the line of the rows under this one starts: in its own row.
+      const stem =
+        at?.node.children.length && !at.folded
+          ? `<i class="stem" aria-hidden="true"></i>`
+          : "";
       const folded = at?.folded ? foldSummary(row, at.node) : "";
       const foldedInLink = at?.folded ? foldSummary(row, at.node, true) : "";
       // The closed branches that have no row of their own under this one.
@@ -855,7 +860,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -876,7 +881,7 @@ export function openOverview(
         return `<tr class="${classes} slim" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}>
       <td data-label="Status" class="status"><span class="badge s-${closed ? "closed" : row.status}">${closed ? "Closed" : status}</span></td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}</td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${goneTag}${folded}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${goneTag}${folded}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
       <td data-label="State and next step" class="note">${unlisted}</td>
       <td class="text">${workLink(conversationUrl(row), `${foldedInLink}${unlisted}`, `data-act="conversation" data-id="${esc(id)}"`)}</td>
@@ -904,7 +909,7 @@ export function openOverview(
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
