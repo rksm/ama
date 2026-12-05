@@ -1,13 +1,15 @@
 // Persistent state and CLIProxyAPI patch runner for the quota routing policy.
 // Stores the per-pool enabled and resetPending flags, when each pool was
-// turned on, and the excluded_models that ama wrote (managedExclusions) in
-// quota-policy.json inside --state-dir; the proxy's own current priorities
+// turned on, the excluded_models that ama wrote (managedExclusions), and
+// Robert's overrides of single accounts in quota-policy.json inside
+// --state-dir; the proxy's own current priorities
 // serve as hysteresis memory for +1/+2.
 
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import {
   evaluateQuotaPolicy,
+  type PolicyOverride,
   type PoolPolicyRuntime,
   type QuotaPolicyView,
 } from "../view/quota-policy.ts";
@@ -26,6 +28,8 @@ export interface SavedQuotaPolicy {
   managedExclusions: Record<string, string[]>;
   /** When each enabled pool was turned on, in ms. A pool turned on before ama recorded it has none. */
   enabledSince?: Record<string, number>;
+  /** Robert's overrides, by account id. An apply drops each whose time ended. */
+  overrides?: Record<string, PolicyOverride>;
 }
 
 export function quotaPolicyFile(stateDir: string): string {
@@ -40,7 +44,12 @@ const empty = (): SavedQuotaPolicy => ({
   resetPending: {},
   managedExclusions: {},
   enabledSince: {},
+  overrides: {},
 });
+
+/** The priorities that an override may set: the tiers', from -2 to +2. */
+export const isOverridePriority = (v: unknown): v is number =>
+  Number.isInteger(v) && Math.abs(v as number) <= 2;
 
 /** Loads saved quota policy toggles, ignoring malformed entries. */
 export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
@@ -70,11 +79,24 @@ export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
           enabledSince[k] = v;
       }
     }
+    const overrides: Record<string, PolicyOverride> = {};
+    if (isObject(data.overrides)) {
+      for (const [k, v] of Object.entries(data.overrides)) {
+        if (
+          k &&
+          isObject(v) &&
+          isOverridePriority(v.priority) &&
+          (v.until === null || (typeof v.until === "number" && v.until > 0))
+        )
+          overrides[k] = { priority: v.priority, until: v.until };
+      }
+    }
     return {
       enabled: boolMap(data.enabled),
       resetPending: boolMap(data.resetPending),
       managedExclusions,
       enabledSince,
+      overrides,
     };
   });
 }
@@ -96,6 +118,7 @@ export class QuotaPolicyManager {
   private readonly resetPending: Record<string, boolean>;
   private readonly managedExclusions: Record<string, string[]>;
   private readonly enabledSince: Record<string, number>;
+  private readonly overrides: Record<string, PolicyOverride>;
   /** A pool that this run never applied counts as stale from here or from its enabledSince, whichever is later. */
   private readonly startedAt = Date.now();
   /** The accounts whose exclusion this run wrote. An owned one that it did not write, as after a restart or a failed write, goes out again once. */
@@ -114,6 +137,7 @@ export class QuotaPolicyManager {
     this.resetPending = { ...initial.resetPending };
     this.managedExclusions = { ...initial.managedExclusions };
     this.enabledSince = { ...initial.enabledSince };
+    this.overrides = { ...initial.overrides };
   }
 
   saved(): SavedQuotaPolicy {
@@ -122,6 +146,7 @@ export class QuotaPolicyManager {
       resetPending: { ...this.resetPending },
       managedExclusions: { ...this.managedExclusions },
       enabledSince: { ...this.enabledSince },
+      overrides: { ...this.overrides },
     };
   }
 
@@ -153,6 +178,13 @@ export class QuotaPolicyManager {
     }
     this.lastError.delete(provider);
     this.accountErrors.delete(provider);
+    this.onSave();
+  }
+
+  /** Sets an account's override, or removes it with null, and persists the change. */
+  setOverride(accountId: string, override: PolicyOverride | null): void {
+    if (override) this.overrides[accountId] = override;
+    else delete this.overrides[accountId];
     this.onSave();
   }
 
@@ -190,6 +222,7 @@ export class QuotaPolicyManager {
         accountErrors: this.accountErrors.get(provider),
         managedExclusions: this.managedExclusions,
         enabledSince,
+        overrides: this.overrides,
         staleAt: failing ? since : (lastAppliedAt ?? since) + staleAfterMs,
         ...(events && {
           events: events.byProvider[provider] ?? emptyEventSummary(),
@@ -216,9 +249,14 @@ export class QuotaPolicyManager {
     staleAfterMs = DEFAULT_STALE_MS,
   ): Promise<QuotaPolicyView> {
     this.events?.observe(accounts, now);
+    let dirty = false;
+    for (const [id, override] of Object.entries(this.overrides))
+      if (override.until !== null && override.until <= now) {
+        delete this.overrides[id];
+        dirty = true;
+      }
     const initial = this.evaluate(accounts, now, staleAfterMs);
     const byId = new Map(accounts.map((a) => [a.id, a]));
-    let dirty = false;
 
     for (const pool of initial.pools) {
       let poolError: string | null = null;
@@ -264,7 +302,9 @@ export class QuotaPolicyManager {
             reason:
               decision.action === "reset"
                 ? "Routing turned off: back to priority 0"
-                : decision.reason,
+                : decision.override
+                  ? "Manual override"
+                  : decision.reason,
           });
           const acct = byId.get(decision.id);
           if (fields.priority !== undefined && acct)

@@ -482,6 +482,67 @@ test("an open account names the sessions that the proxy served from it last", as
   ).toBe("/agents/local/fable");
 });
 
+test("an open account's override sets its priority until its week resets, and Remove lets the policy decide again", async () => {
+  await quotaPage();
+  const toggle = `document.querySelector('#routing [data-toggle="claude"]')`;
+  const routing = (on: boolean) =>
+    until(`${toggle}?.getAttribute("aria-pressed") === "${on}"`);
+  await until(toggle);
+  // Overrides need the pool's routing on; the check leaves it as it was.
+  const wasOn =
+    (await js<string>(`${toggle}.getAttribute("aria-pressed")`)) === "true";
+  if (!wasOn) {
+    await js(`${toggle}.click()`);
+    await routing(true);
+  }
+  const row = `#routing .crow[data-id="claude-3.json"]`;
+  await js(`(() => {
+    const row = document.querySelector('${row}');
+    if (!row.classList.contains("sel")) row.click();
+  })()`);
+  await until(`document.querySelector("#routing .readout .override")`);
+  expect(await text("#routing .readout .override")).toStartWith(
+    "Override the policy until the week resets:",
+  );
+  await js(
+    `document.querySelector('#routing .readout .override [data-override="2"]').click()`,
+  );
+  await until(
+    `document.querySelector('#routing .readout .override [data-override="2"]')?.getAttribute("aria-pressed") === "true"`,
+  );
+  expect(await text("#routing .readout .override")).toMatch(
+    /^Manual \+2 until .+\. The policy says 0\./,
+  );
+  const policy = (await answer()).policy?.pools.find(
+    (p) => p.provider === "claude",
+  );
+  const decision = policy?.accounts.find((a) => a.id === "claude-3.json");
+  expect([decision?.currentPriority, decision?.override?.priority]).toEqual([
+    2, 2,
+  ]);
+  // A closed row names the override in its note.
+  await js(`document.querySelector('${row}').click()`);
+  await until(`document.querySelector('${row} .note.manual')`);
+  expect(await text(`${row} .note.manual`)).toStartWith("Manual +2 until ");
+  await js(`document.querySelector('${row}').click()`);
+  await until(`document.querySelector("#routing .readout .override")`);
+  await js(
+    `document.querySelector('#routing .readout .override [data-override="remove"]').click()`,
+  );
+  await until(
+    `document.querySelector("#routing .readout .override")?.textContent.startsWith("Override the policy")`,
+  );
+  expect(
+    (await answer()).policy?.pools
+      .find((p) => p.provider === "claude")
+      ?.accounts.find((a) => a.id === "claude-3.json")?.override,
+  ).toBeNull();
+  if (!wasOn) {
+    await js(`${toggle}.click()`);
+    await routing(false);
+  }
+});
+
 test("Past weeks mark the weeks since a pool's routing went on, and a pool that stopped applying raises the alarm", async () => {
   await quotaPage();
   // Of codex-5's two past weeks, only the last ended after its routing went

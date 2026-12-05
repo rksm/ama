@@ -92,6 +92,7 @@ describe("loadQuotaPolicy", () => {
         resetPending: {},
         managedExclusions: {},
         enabledSince: {},
+        overrides: {},
       });
       await writeFile(
         file,
@@ -104,6 +105,12 @@ describe("loadQuotaPolicy", () => {
             "claude-3.json": "claude-fable-*",
           },
           enabledSince: { claude: NOW, codex: "yesterday", xai: -1 },
+          overrides: {
+            "claude-1.json": { priority: 2, until: NOW },
+            "claude-2.json": { priority: -1, until: null },
+            "claude-3.json": { priority: 3, until: NOW },
+            "claude-4.json": { priority: 1 },
+          },
         }),
       );
       expect(await loadQuotaPolicy(file)).toEqual({
@@ -111,6 +118,10 @@ describe("loadQuotaPolicy", () => {
         resetPending: { codex: true },
         managedExclusions: { "claude-1.json": ["claude-fable-*"] },
         enabledSince: { claude: NOW },
+        overrides: {
+          "claude-1.json": { priority: 2, until: NOW },
+          "claude-2.json": { priority: -1, until: null },
+        },
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -164,6 +175,35 @@ describe("QuotaPolicyManager", () => {
     expect(accounts.map((a) => a.priority)).toEqual([0, 0]);
     expect(manager.saved().resetPending).toEqual({});
     expect(resetView.pools[0]?.resetPending).toBe(false);
+  });
+
+  test("patches an override's priority, and drops the override at its time", async () => {
+    let saves = 0;
+    const manager = new QuotaPolicyManager(undefined, () => {
+      saves++;
+    });
+    const patches: [string, number | undefined][] = [];
+    const patch = async (name: string, fields: AuthFileFields) => {
+      patches.push([name, fields.priority]);
+    };
+    manager.setEnabled("codex", true);
+    manager.setOverride("codex-a.json", { priority: 1, until: NOW + HOUR });
+    expect(saves).toBe(2);
+    const accounts = codexAccounts();
+    const view = await manager.apply(accounts, patch, NOW);
+    expect(patches).toEqual([
+      ["codex-b.json", 2],
+      ["codex-a.json", 1],
+    ]);
+    expect(
+      view.pools[0]?.accounts.find((a) => a.id === "codex-a.json")?.override,
+    ).toEqual({ priority: 1, until: NOW + HOUR });
+
+    patches.length = 0;
+    await manager.apply(accounts, patch, NOW + HOUR);
+    expect(patches).toEqual([["codex-a.json", -2]]);
+    expect(manager.saved().overrides).toEqual({});
+    expect(saves).toBe(3);
   });
 
   test("keeps resetPending and records lastError when a reset patch fails", async () => {
@@ -465,6 +505,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       resetPending: {},
       managedExclusions: {},
       enabledSince: {},
+      overrides: {},
     });
   });
 
@@ -480,6 +521,7 @@ describe("QuotaPolicyManager and Fable's exclusion", () => {
       resetPending: {},
       managedExclusions: { gone: ["claude-fable-*"] },
       enabledSince: {},
+      overrides: {},
     });
     expect(manager.hasActiveWork()).toBe(false);
   });
@@ -655,5 +697,59 @@ describe("Quota /api/quota/policy", () => {
       seenPatches.some((p) => p.name === "claude-1.json" && p.priority === 0),
     ).toBe(true);
     expect(published.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("sets an account's override until its week resets, and removes it", async () => {
+    const manager = new QuotaPolicyManager();
+    const proxy = cannedProxy();
+    const seenPatches: { name: string; priority?: number }[] = [];
+    const spyProxy: AskProxy = (cfg, target, req) => {
+      if (req.path === "auth-files/fields") seenPatches.push(req.body);
+      return proxy(cfg, target, req);
+    };
+    const quota = new Quota(
+      config("/key"),
+      [here],
+      () => {},
+      spyProxy,
+      undefined,
+      manager,
+    );
+    const post = (body: unknown) =>
+      quota.respondPolicy(
+        new Request("http://127.0.0.1:4791/api/quota/policy", {
+          method: "POST",
+          headers: {
+            Host: "127.0.0.1:4791",
+            "Content-Type": "application/json",
+            Origin: "http://127.0.0.1:4791",
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    expect((await post({ provider: "claude", enabled: true })).status).toBe(
+      200,
+    );
+    // claude-1.json is in cooldown, so the policy keeps it at -2.
+    seenPatches.length = 0;
+    const set = await post({ account: "claude-1.json", priority: 2 });
+    expect(set.status).toBe(200);
+    expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: 2 });
+    const until = manager.saved().overrides?.["claude-1.json"]?.until;
+    expect(until).toBeGreaterThan(Date.now());
+
+    seenPatches.length = 0;
+    expect(
+      (await post({ account: "claude-1.json", priority: null })).status,
+    ).toBe(200);
+    expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: -2 });
+    expect(manager.saved().overrides).toEqual({});
+
+    expect((await post({ account: "claude-1.json", priority: 3 })).status).toBe(
+      400,
+    );
+    expect((await post({ account: "nobody.json", priority: 1 })).status).toBe(
+      404,
+    );
   });
 });

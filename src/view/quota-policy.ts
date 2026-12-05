@@ -201,6 +201,33 @@ export interface ShortWindowSummary {
   timeLeftMs: number | null;
 }
 
+/**
+ * Robert's own priority for one account, which replaces the policy's while
+ * the pool's routing is on, until the account's week resets or he removes
+ * it (BRIEF.org, "Manual overrides").
+ */
+export interface PolicyOverride {
+  /** One of the tiers' priorities, from -2 to +2. */
+  priority: number;
+  /** The account's weekly reset when he set it, in ms, or null for an account without one: then it lasts until he removes it. */
+  until: number | null;
+}
+
+/** The override, if it still holds at `now`. */
+export const liveOverride = (
+  override: PolicyOverride | undefined,
+  now: number,
+): PolicyOverride | null =>
+  override && (override.until === null || now < override.until)
+    ? override
+    : null;
+
+/** What POST /api/quota/policy takes: a pool's switch, an apply now, or an account's override, which a null priority removes. */
+export type QuotaPolicyRequest =
+  | { provider: string; enabled: boolean }
+  | { action: "apply" }
+  | { account: string; priority: number | null };
+
 export interface AccountPolicyDecision {
   id: string;
   label: string;
@@ -229,6 +256,8 @@ export interface AccountPolicyDecision {
   targetExcludedModels: string[] | null;
   /** Error from the last patch attempt for this account, or null. */
   lastError?: string | null;
+  /** Robert's override that holds now, or null. While the pool's routing is on, it decides targetPriority; recommendedPriority stays the policy's. */
+  override: PolicyOverride | null;
 }
 
 export interface PoolPolicyRuntime {
@@ -246,6 +275,8 @@ export interface PoolPolicyRuntime {
   staleAt?: number | null;
   /** The pool's routing events of the last 7 days. */
   events?: PoolEventSummary;
+  /** Robert's overrides, by account id. */
+  overrides?: Record<string, PolicyOverride>;
 }
 
 export interface PoolPolicyView {
@@ -604,7 +635,11 @@ export function computePoolContext(
 
 type BaseDecision = Omit<
   AccountPolicyDecision,
-  "targetPriority" | "action" | "managedExcludedModels" | "targetExcludedModels"
+  | "targetPriority"
+  | "action"
+  | "managedExcludedModels"
+  | "targetExcludedModels"
+  | "override"
 >;
 
 /**
@@ -987,6 +1022,7 @@ export function evaluateQuotaPolicy(
         : managedExcludedModels
           ? []
           : null;
+      const override = liveOverride(rt.overrides?.[base.id], now);
       const next = (
         targetPriority: number | null,
         action: PolicyAction,
@@ -997,9 +1033,16 @@ export function evaluateQuotaPolicy(
         managedExcludedModels,
         targetExcludedModels,
         lastError,
+        override,
       });
       if (base.disabled) return next(null, "skip");
       if (live) {
+        // Robert's word wins over the policy, also over a hold.
+        if (override)
+          return next(
+            override.priority,
+            override.priority === base.currentPriority ? "keep" : "set",
+          );
         if (base.tier === "hold") return next(base.currentPriority, "hold");
         const target = base.recommendedPriority ?? 0;
         return next(target, target === base.currentPriority ? "keep" : "set");
@@ -1022,8 +1065,8 @@ export function evaluateQuotaPolicy(
     // Sort: enabled first, then highest recommended priority, then soonest weekly reset, then label/id.
     decisions.sort((a, b) => {
       if (a.disabled !== b.disabled) return a.disabled ? 1 : -1;
-      const pa = a.recommendedPriority ?? -999;
-      const pb = b.recommendedPriority ?? -999;
+      const pa = a.override?.priority ?? a.recommendedPriority ?? -999;
+      const pb = b.override?.priority ?? b.recommendedPriority ?? -999;
       if (pa !== pb) return pb - pa;
       const ra = a.weekly?.resetAt ?? Number.POSITIVE_INFINITY;
       const rb = b.weekly?.resetAt ?? Number.POSITIVE_INFINITY;

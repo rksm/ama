@@ -26,12 +26,19 @@ import {
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
-import type { ProxyRoutingConfig } from "../view/quota-policy.ts";
+import {
+  accountPolicyWindows,
+  type ProxyRoutingConfig,
+} from "../view/quota-policy.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
-import { type AuthFileFields, QuotaPolicyManager } from "./quota-policy.ts";
+import {
+  type AuthFileFields,
+  isOverridePriority,
+  QuotaPolicyManager,
+} from "./quota-policy.ts";
 import type { ProxySessions } from "./quota-sessions.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
@@ -455,10 +462,29 @@ export class Quota {
       const provider = body.provider.trim();
       if (!provider) return errorResponse(400, "provider must be non-empty");
       this.policy.setEnabled(provider, body.enabled);
+    } else if (
+      typeof body.account === "string" &&
+      (body.priority === null || isOverridePriority(body.priority))
+    ) {
+      const now = Date.now();
+      const account = this.last?.accounts.find((a) => a.id === body.account);
+      if (!account)
+        return errorResponse(404, `No account ${body.account} in the quota`);
+      // The override lasts until the account's week resets, as the
+      // policy sees the week now.
+      this.policy.setOverride(
+        account.id,
+        body.priority === null
+          ? null
+          : {
+              priority: body.priority,
+              until: accountPolicyWindows(account, now).weekly?.resetAt ?? null,
+            },
+      );
     } else if (body.action !== "apply") {
       return errorResponse(
         400,
-        'Expected { "provider": string, "enabled": boolean } or { "action": "apply" }',
+        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -2 to 2 or null }, or { "action": "apply" }',
       );
     }
     try {

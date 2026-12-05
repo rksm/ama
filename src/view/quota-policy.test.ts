@@ -870,3 +870,57 @@ describe("simulateQuotaPolicy", () => {
     expect(sim.trails.a?.length).toBe(2);
   });
 });
+
+describe("manual overrides", () => {
+  const accounts = [
+    acct("codex-a", [win("7d", 1, 16 * HOUR)], {
+      provider: "codex",
+      credits: { balance: 75000, unlimited: false },
+    }),
+    acct("codex-b", [win("7d", 0.1, 38 * HOUR)], { provider: "codex" }),
+  ];
+  const runtime = (enabled: boolean): Record<string, PoolPolicyRuntime> => ({
+    codex: {
+      enabled,
+      resetPending: false,
+      lastAppliedAt: null,
+      lastError: null,
+      overrides: { "codex-a": { priority: 2, until: NOW + 16 * HOUR } },
+    },
+  });
+  const decisions = (view: ReturnType<typeof evaluateQuotaPolicy>) =>
+    view.pools[0]?.accounts.map((a) => [
+      a.id,
+      a.recommendedPriority,
+      a.targetPriority,
+      a.action,
+      a.override?.priority ?? null,
+    ]);
+
+  test("set the account's priority while routing is on, and keep the policy's own", () => {
+    expect(
+      decisions(evaluateQuotaPolicy(accounts, runtime(true), NOW)),
+    ).toEqual([
+      ["codex-a", -2, 2, "set", 2],
+      ["codex-b", 2, 2, "set", null],
+    ]);
+  });
+
+  test("end at the account's weekly reset", () => {
+    const later = NOW + 16 * HOUR;
+    expect(
+      decisions(evaluateQuotaPolicy(accounts, runtime(true), later))?.find(
+        (d) => d[0] === "codex-a",
+      )?.[4],
+    ).toBeNull();
+  });
+
+  test("wait while the pool's routing is off", () => {
+    expect(
+      decisions(evaluateQuotaPolicy(accounts, runtime(false), NOW)),
+    ).toEqual([
+      ["codex-a", -2, null, "would-set", 2],
+      ["codex-b", 2, null, "would-set", null],
+    ]);
+  });
+});
