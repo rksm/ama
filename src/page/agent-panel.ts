@@ -46,6 +46,7 @@ import type { AgentStatus, RunnerFields } from "../server/records.ts";
 import type { OtherMessages } from "../server/words.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { TodoWords } from "../shared/org.ts";
+import type { StatusSnapshot } from "../shared/status.ts";
 import {
   type Attachment,
   type Mark,
@@ -64,7 +65,7 @@ import {
   snippetNameProblem,
 } from "../view/snippets.ts";
 import { age, findMachine } from "../view/view.ts";
-import { blockLink, markdownLink, noteLink } from "./agent-links.ts";
+import { blockLink, logOfLink, markdownLink, noteLink } from "./agent-links.ts";
 import { pointLine } from "./avy-ui.ts";
 import {
   type AgentEntry,
@@ -110,6 +111,7 @@ import {
   askSide,
   closeSide,
   createSideBox,
+  type SideAt,
   sideAsking,
   sideForkPrompt,
   sideOpen,
@@ -809,11 +811,15 @@ export interface AgentPanel {
   /** Ends the agent's side chat. */
   closeSide(): void;
   /**
-   * The first prompt of a fork that keeps the agent's open side chat, and
-   * the end of the chat once the fork took it, or null when the side chat is
-   * not open or holds no answer.
+   * The first prompt of a branch that keeps the agent's open side chat, the
+   * block where the chat was asked, and the end of the chat once the branch
+   * took it, or null when the side chat is not open or holds no answer.
    */
-  sideFork(): { prompt: string; close: () => void } | null;
+  sideFork(): {
+    prompt: string;
+    close: () => void;
+    at: SideAt | null;
+  } | null;
 }
 
 /**
@@ -1079,6 +1085,7 @@ export function createTextEditor(options: {
     },
     on: () => options.completion().copilot,
     delay: () => options.completion().copilotIdleDelay,
+    insideText: () => options.completion().copilotInsideText,
     // The completion's list and a snippet's fields have the box's keys.
     busy: () => !completion.node.hidden || fields.active(),
     maxHeight: options.maxHeight,
@@ -1424,7 +1431,7 @@ export function createAgentPanel(options: {
    * above it, whose open chat the box asks (side.ts).
    */
   side?: boolean;
-  /** Forks the agent, as the page's F does, for the side chat's Keep as fork. */
+  /** Starts a branch, as the page's F does, for the side chat's Keep as a branch. */
   forkSide?: () => void;
   /** Learns of each render of the side chat's box, whose blocks the page selects. */
   sideRendered?: () => void;
@@ -2908,18 +2915,34 @@ export function createAgentPanel(options: {
         return echo("The agent takes no prompt now");
       const key = agentKey();
       if (editing.has(key)) return echo(EDITING, true);
-      // The entries of the buffer menu (buffer-menu.ts), so both lists show
-      // an agent alike.
+      // The entries of the buffer menu (buffer-menu.ts), plus log links from
+      // /api/status loaded lazily, so Robert can insert agent or log links.
       const now = Date.now();
-      const entry = (section: string, { name, entry }: AgentEntry) => ({
+      type InsertItem = {
+        label: string;
+        section: string;
+        url: string;
+        chip?: { text: string; status?: string };
+        unread?: boolean;
+        labels?: { name: string; ai: boolean }[];
+        aside?: string;
+        detail?: string;
+      };
+      const agentItem = (
+        section: string,
+        { name, entry }: AgentEntry,
+      ): InsertItem => ({
         ...entry,
         section,
-        name,
+        url: blockLink(name),
       });
-      const open = openAgentEntries(now).map((a) => entry("Agents", a));
+      const open = openAgentEntries(now).map((a) => agentItem("Agents", a));
+      let closedItems: InsertItem[] = [];
+      let logItems: InsertItem[] = [];
+      const allItems = () => [...open, ...closedItems, ...logItems];
       const menu = openActions(
         open,
-        "Insert agent links",
+        "Insert agent or log links",
         [
           {
             label: "Insert into prompt",
@@ -2928,7 +2951,7 @@ export function createAgentPanel(options: {
                 return;
               promptBox.focus();
               const links = chosen.map((item) =>
-                markdownLink(item.label, blockLink(item.name)),
+                markdownLink(item.label, item.url),
               );
               document.execCommand("insertText", false, links.join(", "));
             },
@@ -2937,16 +2960,87 @@ export function createAgentPanel(options: {
         { signal: options.signal },
       );
       closedAgentEntries(now, false).then(
-        (closed) =>
-          updatePalette(menu, [
-            ...open,
-            ...closed.map((a) => entry("Closed", a)),
-          ]),
+        (closed) => {
+          closedItems = closed.map((a) => agentItem("Closed", a));
+          updatePalette(menu, allItems());
+        },
         (err) => {
           if (updatePalette(menu))
             echo(`Could not list the closed agents: ${errorMessage(err)}`);
         },
       );
+      fetch("/api/status", { signal: options.signal })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const snap = (await res.json().catch(() => undefined)) as
+            | StatusSnapshot
+            | undefined;
+          if (!snap) return;
+          const logs: InsertItem[] = [];
+          const pushLog = (
+            label: string,
+            rawUrl: string,
+            chipText: string,
+            aside?: string,
+            detail?: string,
+          ) => {
+            if (!logOfLink(rawUrl)) return;
+            logs.push({
+              label,
+              section: "Logs",
+              url: rawUrl,
+              chip: { text: chipText },
+              aside,
+              detail,
+            });
+          };
+          for (const srv of snap.servers) {
+            pushLog(
+              `${srv.machine} dashboard server`,
+              srv.logLink,
+              "Server",
+              srv.local ? "local" : "remote",
+              srv.unit ?? undefined,
+            );
+          }
+          for (const m of snap.machines) {
+            if (!m.local)
+              pushLog(`${m.label} SSH watch`, m.watchLogLink, "Watch", m.label);
+            pushLog(`${m.label} live history`, m.liveLogLink, "Live", m.label);
+          }
+          for (const c of snap.clients) {
+            pushLog(
+              c.kind === "app" ? `Ama app ${c.id}` : `Browser page ${c.id}`,
+              c.logLink,
+              c.kind === "app" ? "App" : "Page",
+              c.connected ? "connected" : "disconnected",
+              c.path ?? undefined,
+            );
+          }
+          for (const sub of snap.subsystems) {
+            pushLog(
+              `${sub.label} subsystem`,
+              sub.logLink,
+              "Subsystem",
+              sub.state,
+              sub.detail,
+            );
+          }
+          for (const r of snap.runners) {
+            pushLog(
+              `${r.name || r.id} · runner log`,
+              r.logLink,
+              "Runner",
+              r.machineLabel,
+              r.workspace ?? undefined,
+            );
+          }
+          logItems = logs;
+          updatePalette(menu, allItems());
+        })
+        .catch(() => {
+          // Optional: older servers or aborted fetches stay quiet.
+        });
     },
     quote(quoted) {
       if (!agent) return;
@@ -3051,8 +3145,8 @@ export function createAgentPanel(options: {
     sideFork() {
       if (!sideBox || !agent) return null;
       const key = agentKey();
-      const prompt = sideForkPrompt(key);
-      return prompt === null ? null : { prompt, close: () => closeSide(key) };
+      const kept = sideOpen(key) ? sideForkPrompt(key) : null;
+      return kept && { ...kept, close: () => closeSide(key) };
     },
   };
 }

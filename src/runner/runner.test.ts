@@ -15,8 +15,13 @@ import {
 import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { activeEntries } from "../conversation/chain.ts";
-import { MARKER_ID } from "../conversation/marker.ts";
+import { activeEntries, branchEntries } from "../conversation/chain.ts";
+import {
+  MARKER_ID,
+  MERGE_ID,
+  mergeMarkerText,
+  newMergeId,
+} from "../conversation/marker.ts";
 import { nextReply, type Streamed } from "../page/streamed.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import {
@@ -126,7 +131,7 @@ async function run(agent: TestAgent): Promise<Runner> {
   return runner;
 }
 
-type Reply = {
+type Reply = Record<string, unknown> & {
   ok: boolean;
   error?: string;
   record?: AgentRecord;
@@ -665,6 +670,37 @@ test("SIGTERM closes with shutdown while systemd stops, else with signal", async
     await rm(join(root, "bin"), { recursive: true });
     expect((await readRecord(agent.dir))?.closed?.by).toBe(shown);
   }
+});
+
+test("a harness exit while systemd stops counts as shutdown, not exit", async () => {
+  for (const [systemState, by] of [
+    ["stopping", "shutdown"],
+    ["running", "exit"],
+    [undefined, "exit"],
+  ] as const) {
+    const { agent, runner } = await idleAgent({}, { systemState });
+    await call(agent, { type: "prompt", text: "exit 0" });
+    const closed = await runner.done;
+    // On macOS, shuttingDown only sees kern.willshutdown=1, not fake systemctl.
+    const shown = process.platform === "darwin" ? "exit" : by;
+    expect(closed.by).toBe(shown);
+    if (shown === "shutdown") {
+      expect(closed.reason).toContain("the harness exited with code 0");
+      expect(closed.reason).toContain("stopping");
+    }
+    await rm(join(root, "bin"), { recursive: true });
+    expect((await readRecord(agent.dir))?.closed?.by).toBe(shown);
+  }
+});
+
+test("SIGTERM claims close before a racing harness exit", async () => {
+  const { agent, runner } = await idleAgent({}, { systemState: "stopping" });
+  runner.terminate();
+  void call(agent, { type: "prompt", text: "exit 0" }).catch(() => {});
+  const closed = await runner.done;
+  expect(closed.by).toBe("shutdown");
+  await rm(join(root, "bin"), { recursive: true });
+  expect((await readRecord(agent.dir))?.closed?.by).toBe("shutdown");
 });
 
 test("a resume reopens the record on the same conversation", async () => {
@@ -2449,4 +2485,306 @@ test("the MCP requests ask the harness, keep its servers' issues in the record, 
   expect(
     await call(agent, { type: "mcp-toggle", name: "nope", enabled: true }),
   ).toMatchObject({ ok: false, error: "failed" });
+});
+
+// Merges (BRIEF.org, "Merges"), from a source's Claude Code transcript
+// into a fake agent on one of its own, which the fake appends to.
+
+test("a merge of turns appends the source's new turns as history, and starts no turn", async () => {
+  const { agent, record } = await switchable();
+  const sourceId = crypto.randomUUID();
+  await claudeTranscript(root, "fake-src", sourceId);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const merge = { type: "merge", source, from: 0, way: "turns" };
+  const preview = await call(agent, { ...merge, preview: true });
+  expect(preview).toMatchObject({
+    ok: true,
+    from: 0,
+    blocks: [
+      { kind: "prompt", text: "Name a color." },
+      { kind: "reply", text: "Teal." },
+    ],
+    turns: { prompts: 1, replies: 1, calls: 0, tokens: 6 },
+    as: "history",
+  });
+  const upto = preview.upto as number;
+  expect(upto).toBeGreaterThan(0);
+  // A source without a turn after where its line left brings nothing.
+  expect(
+    await call(agent, { ...merge, from: null, preview: true }),
+  ).toMatchObject({ ok: true, from: upto, upto, blocks: [] });
+  expect(await call(agent, { ...merge, from: null })).toMatchObject({
+    ok: false,
+    error: "nothing_new",
+  });
+
+  const merged = await call(agent, merge);
+  expect(merged).toMatchObject({ ok: true, as: "history", queued: false });
+  expect(merged.merge).toMatch(MERGE_ID);
+  const after = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(after).toMatchObject({
+    seq: record.seq + 1,
+    turns: record.turns,
+    activity: "idle",
+    queue: [],
+    conversation: record.conversation,
+    merges: [{ source: "source-agent", name: "the source", turns: null }],
+  });
+  // The target reads the merge's divider, the merged turns, and its end.
+  const conversation = after.conversation as Conversation;
+  const [stint] = await activeEntries(conversation, null, null);
+  const read = await branchEntries(conversation, null, 0, null);
+  const shown = (await Promise.resolve(stint?.entries ?? [])).map((e) => [
+    e.kind,
+    e.kind === "divider" ? e.label : "",
+  ]);
+  expect(shown).toEqual([
+    ["prompt", ""],
+    ["reply", ""],
+    ["divider", "Merged from the source"],
+    ["prompt", ""],
+    ["reply", ""],
+    ["divider", "End of the merge from the source"],
+  ]);
+  // A merge from the target leaves out what the target got by a merge.
+  expect(read.stints.flatMap((s) => s.entries).map((e) => e.kind)).toEqual([
+    "prompt",
+    "reply",
+  ]);
+  // The next merge starts after the first one's upto.
+  expect(await call(agent, merge)).toMatchObject({
+    ok: false,
+    error: "nothing_new",
+  });
+  await nextTurnIsOurs(agent, record.turns);
+});
+
+test("a merge from a source that got a merge as a prompt brings its reply, not that merge", async () => {
+  const { agent } = await switchable();
+  const sourceId = crypto.randomUUID();
+  const got = mergeMarkerText({
+    id: newMergeId(),
+    way: "message",
+    source: { agent: "third", name: "a third", harness: "pi", model: null },
+    upto: 5,
+  });
+  await claudeTranscript(root, "fake-src", sourceId, [
+    ["Name a color.", "Teal."],
+    [`${got}\n\nThe third found the leak.`, "Noted: the leak."],
+  ]);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const plan = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "turns",
+    preview: true,
+  });
+  expect(
+    (plan.blocks as { kind: string; text: string }[]).map((b) => b.text),
+  ).toEqual(["Name a color.", "Teal.", "Noted: the leak."]);
+});
+
+test("a merge of turns that stopped before its end counts as none", async () => {
+  const { agent, transcript } = await switchable();
+  const sourceId = crypto.randomUUID();
+  await claudeTranscript(root, "fake-src", sourceId);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  // The opening marker of a merge from the source, up to far beyond its
+  // end, without the end marker: the harness took none of its turns.
+  const lines = readFileSync(transcript, "utf8").trim().split("\n");
+  const last = JSON.parse(lines.at(-1) ?? "{}");
+  const { conversation: _, ...named } = source;
+  const opening = mergeMarkerText({
+    id: newMergeId(),
+    way: "turns",
+    source: named,
+    upto: 1_000_000,
+  });
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({
+      type: "user",
+      uuid: crypto.randomUUID(),
+      parentUuid: last.uuid,
+      sessionId: last.sessionId,
+      timestamp: "2026-11-25T10:01:00.000Z",
+      message: { role: "user", content: opening },
+    })}\n`,
+    { flag: "a" },
+  );
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "turns",
+      preview: true,
+    }),
+  ).toMatchObject({ ok: true, from: 0, turns: { prompts: 1, replies: 1 } });
+});
+
+test("a merge of turns waits for the turn's end, ahead of the queued prompts", async () => {
+  const { agent } = await switchable();
+  const sourceId = crypto.randomUUID();
+  await claudeTranscript(root, "fake-src", sourceId);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const hold = join(root, "release-merge");
+  await call(agent, { type: "prompt", text: `hold ${hold}` });
+  await until(agent, (r) => r.activity === "working");
+  await call(agent, { type: "prompt", text: "after" });
+  const merged = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "turns",
+  });
+  expect(merged).toMatchObject({ ok: true, as: "history", queued: true });
+  const queued = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(queued.queue.map((p) => [p.text, p.merge?.id])).toEqual([
+    ["Merge of the turns of the source", merged.merge as string],
+    ["after", undefined],
+  ]);
+  // A steer of the queue takes the prompts, and leaves a merge as a prompt
+  // for after the turn.
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "message",
+      text: "We found the leak.",
+    }),
+  ).toMatchObject({ ok: true, as: "prompt" });
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: true,
+  });
+  const steered = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(
+    steered.queue.map((p) => p.merge?.id ?? p.text.split("\n\n").at(-1)),
+  ).toEqual([merged.merge as string, "We found the leak."]);
+  writeFileSync(hold, "");
+  // "after" went into the held turn, and the merge as a prompt runs after
+  // the merge of turns.
+  const done = await until(
+    agent,
+    (r) => r.queue.length === 0 && r.turns >= 2 && r.activity === "idle",
+  );
+  expect(done.activity).not.toBe("closed");
+  const [stint] = await activeEntries(
+    done.conversation as Conversation,
+    null,
+    null,
+  );
+  expect(
+    stint?.entries.filter((e) => e.kind === "divider").map((e) => e.label),
+  ).toEqual(["Merged from the source", "End of the merge from the source"]);
+});
+
+test("a merge by message or by blocks is a prompt with the merge's marker", async () => {
+  const { agent } = await switchable();
+  const sourceId = crypto.randomUUID();
+  await claudeTranscript(root, "fake-src", sourceId);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const message = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "message",
+    text: "We found the leak.",
+  });
+  expect(message).toMatchObject({ ok: true, as: "prompt" });
+  const { blocks } = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "blocks",
+    preview: true,
+  });
+  const reply = (blocks as { at: number; kind: string }[]).find(
+    (b) => b.kind === "reply",
+  );
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "blocks",
+      blocks: [reply?.at],
+    }),
+  ).toMatchObject({ ok: true, as: "prompt" });
+  // The fake got both as prompts, one after the other.
+  const done = await until(
+    agent,
+    (r) => r.turns === 2 && r.activity === "idle",
+  );
+  // The record notes the newest merge of the source, for the overview's
+  // marks. The source has no record here, so its turns are unknown.
+  expect(done.merges).toEqual([
+    {
+      source: "source-agent",
+      name: "the source",
+      at: expect.any(Number),
+      turns: null,
+    },
+  ]);
+  const log = readFileSync(join(agent.dir, "runner.log"), "utf8");
+  expect(log).toContain("We found the leak.");
+  expect(log).toContain("--- Claude Code · opus");
+  expect(log).toContain("Teal.");
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "blocks",
+      blocks: [reply?.at, 1],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: "bad_request",
+    message: expect.stringContaining("the blocks at 1 are none"),
+  });
+  expect(
+    await call(agent, { type: "merge", source, from: 0, way: "message" }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "blocks",
+      blocks: [],
+    }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
 });

@@ -13,11 +13,12 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import type { OrgChangeJson } from "../view/org.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
-import type { QuotaJson } from "../view/quota.ts";
+import type { QuotaJson, QuotaSession } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
-import { labelsOf } from "../view/view.ts";
+import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
@@ -276,6 +277,7 @@ export interface State extends Settings {
   staleDays: number;
   targets: TargetView[];
   clippy: Clippy | null;
+  statusIssues?: HealthIssue[];
 }
 
 /** A message on the SSE stream. */
@@ -449,11 +451,21 @@ export class Store {
     );
   }
 
+  /** The open agents of the machine, also those that the store hides as sub-agents. */
+  records(targetId: string): RecordView[] {
+    return this.targets.get(targetId)?.polled ?? [];
+  }
+
   /** The open agents that the agent started, also while the store hides them as sub-agents. */
   workers(targetId: string, agentId: string): RecordView[] {
     return this.entry(targetId).polled.filter(
       (a) => a.runner.parent === agentId,
     );
+  }
+
+  /** All open agents of the machine, hidden sub-agents included, for /status. */
+  openRecords(targetId: string): RecordView[] {
+    return this.targets.get(targetId)?.polled ?? [];
   }
 
   /** Whether any open agent on any online machine is actively working (including hidden sub-agents). */
@@ -1212,6 +1224,41 @@ export class Store {
     if (Bun.deepEquals(info, target.info)) return;
     target.info = info;
     this.emit({ type: "target", target: info });
+  }
+
+  /**
+   * The open or closed agent, workers included, whose conversation is the
+   * harness session `session`, for the sessions of a quota account. A Pi
+   * conversation is its session file, whose path holds the session's ID.
+   */
+  agentOfSession(session: string): QuotaSession["agent"] {
+    const holds = (r: RecordView) =>
+      r.conversation !== undefined &&
+      (r.conversation.value === session ||
+        (r.conversation.kind === "path" &&
+          r.conversation.value.includes(session)));
+    const name = (workspace: string | null | undefined, r: RecordView) =>
+      [workspace, r.name || r.id].filter(Boolean).join(" · ");
+    for (const { info, polled } of this.targets.values()) {
+      const r = polled.find(holds);
+      if (r)
+        return {
+          name: name(
+            info.workspaces.find((w) => w.id === r.workspaceId)?.label,
+            r,
+          ),
+          address: conversationAddress(info.label, r.id),
+          closed: false,
+        };
+    }
+    const e = this.closed?.saved().find((e) => holds(e.record));
+    return e
+      ? {
+          name: name(e.workspaceLabel, e.record),
+          address: closedAddress(e.machine, e.record.id),
+          closed: true,
+        }
+      : null;
   }
 
   private entry(id: string): TargetEntry {

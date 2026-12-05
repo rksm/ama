@@ -183,8 +183,11 @@ afterAll(
 
 /** Reads screen-space click targets for the strip's tabs, close buttons, +, and empty area. */
 function stripGeometry(): Promise<StripGeometry> {
-  return appEval<StripGeometry>(`export default async (host) => {
+  return appEval<StripGeometry>(`import { screen } from "electron";
+  export default async (host) => {
     const bounds = host.window.getContentBounds();
+    // Electron's coordinates are DIPs; xdotool's are the screen's pixels.
+    const scale = screen.getDisplayMatching(bounds).scaleFactor;
     const raw = await host.strip.webContents.executeJavaScript(\`(() => {
       const mid = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
       const tabs = [...document.querySelectorAll(".strip-tab")].map((el) => {
@@ -210,7 +213,10 @@ function stripGeometry(): Promise<StripGeometry> {
         noticeText: nr && nr.width > 0 && nr.height > 0 ? mid(nr) : null,
       };
     })()\`);
-    const shift = (p) => ({ x: Math.round(bounds.x + p.x), y: Math.round(bounds.y + p.y) });
+    const shift = (p) => ({
+      x: Math.round((bounds.x + p.x) * scale),
+      y: Math.round((bounds.y + p.y) * scale),
+    });
     return {
       tabs: raw.tabs.map((t) => ({ ...t, center: shift(t.center), close: shift(t.close) })),
       newTab: shift(raw.newTab),

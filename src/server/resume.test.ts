@@ -9,7 +9,7 @@ import { Store } from "./state.ts";
 
 const local: Target = { id: "local", label: "box", ssh: null, session: "s1" };
 
-test("forkRunner forks an Antigravity agent passing its full conversation (with configDir)", async () => {
+test("forkRunner starts a branch of the agent at a block, which the machine forks", async () => {
   const store = new Store([local]);
   store.setConfig(DEFAULT_CONFIG, null);
   const conv: Conversation = {
@@ -83,6 +83,7 @@ test("forkRunner forks an Antigravity agent passing its full conversation (with 
   const res = await forkRunner(
     agent,
     "source fork",
+    1234,
     local,
     machine,
     store,
@@ -99,7 +100,8 @@ test("forkRunner forks an Antigravity agent passing its full conversation (with 
   expect(runs[0]?.stdin).toMatchObject({
     id: forkedId,
     name: "source fork",
-    fork: conv,
+    "branch-of": agent.id,
+    at: "1234",
     model: "gemini-3.8-flash",
     effort: "high",
   });

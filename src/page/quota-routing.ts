@@ -9,6 +9,7 @@ import {
   proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
+  type QuotaSession,
   quotaTime,
 } from "../view/quota.ts";
 import {
@@ -18,6 +19,7 @@ import {
   POLICY_RULES,
   POLICY_TIERS,
   type PolicyLookaheadPace,
+  type PolicyOverride,
   type PolicySimulation,
   type PolicyTrailPoint,
   type PoolEventSummary,
@@ -25,6 +27,7 @@ import {
   type PoolPolicyView,
   paceAvailable,
   type QuotaPolicyEvent,
+  type QuotaPolicyRequest,
   type QuotaPolicyView,
   routingDrift,
   simulateQuotaPolicy,
@@ -104,6 +107,52 @@ function dur(ms: number): string {
 function ago(ms: number, now: number): string {
   const d = Math.max(0, now - ms);
   return d < 45_000 ? "just now" : `${dur(d)} ago`;
+}
+
+/** What an override says in a row and in its open readout, such as "Manual +2 until Fri 01:00". */
+function overrideText(
+  o: PolicyOverride,
+  p: PoolPolicyView,
+  now: number,
+): string {
+  const until =
+    o.until === null ? "until removed" : `until ${quotaTime(o.until, now)}`;
+  const waits = p.enabled && p.eligible ? "" : ", waits for routing on";
+  return `Manual ${sign(o.priority)} ${until}${waits}`;
+}
+
+/**
+ * The sessions that the proxy last served from `account`, as the server
+ * matched them to agents: each open agent's as a link to its page, with its
+ * model and its last request, then each closed agent's, marked so, and the
+ * sessions without an agent, such as a harness that an agent ran itself, as
+ * a count whose title names their models.
+ */
+function sessionsLine(
+  account: string,
+  sessions: readonly QuotaSession[],
+  now: number,
+): string {
+  const served = sessions.filter((s) => s.account === account);
+  if (!served.length) return "";
+  const linked = (closed: boolean) =>
+    served.flatMap(({ agent, model, at }) =>
+      agent?.closed === closed
+        ? [
+            `<a href="${esc(agent.address)}">${esc(agent.name)}</a> <span class="dim">(${closed ? "closed, " : ""}${esc(model)}, ${esc(ago(at, now))})</span>`,
+          ]
+        : [],
+    );
+  const loose = served.filter((s) => !s.agent);
+  const title = loose.map((s) => `${s.model}, ${ago(s.at, now)}`).join("\n");
+  const shown = [
+    ...linked(false),
+    ...linked(true),
+    ...(loose.length
+      ? [`<span title="${esc(title)}">${loose.length} without an agent</span>`]
+      : []),
+  ];
+  return `<p class="sessions">Sessions: ${shown.join(", ")}.</p>`;
 }
 
 const plural = (n: number, word: string, words = `${word}s`) =>
@@ -194,6 +243,8 @@ function eventWhat(e: QuotaPolicyEvent, now: number): string {
           : `clears ${was || "exclusions"}`;
     return [priority, excluded].filter(Boolean).join(", ") || "patch";
   }
+  if (e.kind === "held")
+    return `policy ${sign(e.fromPriority)} → ${sign(e.toPriority)}, held at ${sign(e.override)} by the override`;
   if (e.kind === "cooldown")
     return `${e.scope === "model" ? `${e.model ?? "model"} cooldown` : "cooldown"} until ${quotaTime(e.retryAt, now)}`;
   if (e.unlimited) return "credits unlimited";
@@ -653,10 +704,12 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
   for (const p of json.policy?.pools ?? []) {
     const accountErrors: Record<string, string> = {};
     const managedExclusions: Record<string, string[]> = {};
+    const overrides: Record<string, PolicyOverride> = {};
     for (const d of p.accounts) {
       if (d.lastError) accountErrors[d.id] = d.lastError;
       if (d.managedExcludedModels)
         managedExclusions[d.id] = d.managedExcludedModels;
+      if (d.override) overrides[d.id] = d.override;
     }
     runtime[p.provider] = {
       enabled: p.enabled,
@@ -665,6 +718,7 @@ function runtimeFrom(json: QuotaJson): Record<string, PoolPolicyRuntime> {
       lastError: p.lastError,
       accountErrors,
       managedExclusions,
+      overrides,
     };
   }
   return runtime;
@@ -690,9 +744,9 @@ function simulateAt(
   return simulateQuotaPolicy(json, runtimeFrom(json), now, aheadMs, pace);
 }
 
-/** Sends a toggle or apply action to POST /api/quota/policy. */
+/** Sends a toggle, an apply, or an account's override to POST /api/quota/policy. */
 export async function postQuotaPolicy(
-  body: { provider: string; enabled: boolean } | { action: "apply" },
+  body: QuotaPolicyRequest,
   signal: AbortSignal,
 ): Promise<QuotaPolicyView> {
   const res = await fetch("/api/quota/policy", {
@@ -1247,6 +1301,7 @@ export function mountRoutingSection(
     byId: Map<string, QuotaAccount>,
     now: number,
   ): string {
+    // The tier stays the policy's; the priority column shows what applies.
     const t = d.tier === "hold" ? null : tierOf(d.recommendedPriority);
     const next = nextPriority(d);
     const failed = Boolean(d.lastError);
@@ -1277,12 +1332,15 @@ export function mountRoutingSection(
       : "";
     const sel = d.id === selectedId;
     const acc = byId.get(d.id);
-    const note =
-      d.warnings.length && !sel
-        ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
-        : "";
+    const note = sel
+      ? ""
+      : d.override
+        ? `<span class="note manual">${esc(overrideText(d.override, p, now + ahead))}</span>`
+        : d.warnings.length
+          ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
+          : "";
 
-    const row = `<li class="crow t-${d.tier} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
+    const row = `<li class="crow t-${d.tier} ${d.override ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
       <span class="g">${t ? sign(t.priority) : "="}</span>
       <span class="nm"><span class="dot"></span>${esc(d.label)}</span>
       <span class="pv">${pv}</span>
@@ -1306,8 +1364,35 @@ export function mountRoutingSection(
       <p>${esc(d.reason)}.${d.weekly?.resetAt && d.weekly.timeLeftMs !== null ? ` <span class="dim">Week resets ${esc(quotaTime(d.weekly.resetAt, now + ahead))}, in ${esc(dur(d.weekly.timeLeftMs))}.</span>` : ""}</p>
       ${d.lastError ? `<p class="err">Last patch failed: ${esc(d.lastError)}</p>` : ""}
       ${d.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+      ${sessionsLine(d.id, latest?.sessions ?? [], now)}
+      ${overrideLine(d, p, now)}
       <ol class="trace">${steps.map((s) => `<li class="${s.hit ? "hit" : ""}"><span class="mk"></span><span>${esc(s.text)}</span><span class="res">${esc(s.result ?? "")}</span></li>`).join("")}</ol>
     </li>`;
+  }
+
+  /**
+   * The open account's override: a button per tier's priority, the one that
+   * holds pressed, and Remove. It sets a priority only while the pool's
+   * routing is on, so a pool that is off shows only an override that waits.
+   */
+  function overrideLine(
+    d: AccountPolicyDecision,
+    p: PoolPolicyView,
+    now: number,
+  ): string {
+    if (d.disabled || !(d.override || (p.enabled && p.eligible))) return "";
+    const pending = busy === `override-${d.id}`;
+    const buttons = POLICY_TIERS.map(
+      (t) =>
+        `<button type="button" class="tool" data-override="${t.priority}" data-focus="o-${esc(d.id)}-${t.priority}" aria-pressed="${d.override?.priority === t.priority}" ${busy ? "disabled" : ""} title="${esc(`${t.label}: keep this account at ${sign(t.priority)} until its week resets`)}">${sign(t.priority)}</button>`,
+    ).join("");
+    const remove = d.override
+      ? `<button type="button" class="tool" data-override="remove" data-focus="o-${esc(d.id)}-remove" ${busy ? "disabled" : ""} title="Let the policy decide again">Remove</button>`
+      : "";
+    const what = d.override
+      ? `${overrideText(d.override, p, now)}. The policy says ${sign(d.recommendedPriority)}.`
+      : "Override the policy until the week resets:";
+    return `<p class="override" data-account="${esc(d.id)}">${pending ? `<span class="spin"></span> ` : ""}${esc(what)} <span class="tools">${buttons}${remove}</span></p>`;
   }
 
   function pick(id: string, fromMap: boolean): void {
@@ -1322,7 +1407,7 @@ export function mountRoutingSection(
 
   async function mutate(
     which: string,
-    body: { provider: string; enabled: boolean } | { action: "apply" },
+    body: QuotaPolicyRequest,
     label: string,
   ): Promise<void> {
     if (busy) return;
@@ -1361,6 +1446,20 @@ export function mountRoutingSection(
           provider,
           { provider, enabled: next },
           `${poolName(provider)} routing ${next ? "enabled" : "disabled (priorities reset to 0)"}`,
+        );
+        return;
+      }
+      if (el.dataset.override && el.closest<HTMLElement>("[data-account]")) {
+        const account =
+          el.closest<HTMLElement>("[data-account]")?.dataset.account ?? "";
+        const priority =
+          el.dataset.override === "remove" ? null : Number(el.dataset.override);
+        void mutate(
+          `override-${account}`,
+          { account, priority },
+          priority === null
+            ? "Override removed: the policy decides again"
+            : `Override set: ${sign(priority)} until the week resets`,
         );
         return;
       }

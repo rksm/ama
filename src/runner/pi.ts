@@ -3,11 +3,21 @@
 // "The Pi adapter" and "Pi's RPC mode", hold the spec and protocol facts.
 
 import { existsSync } from "node:fs";
-import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { piMessageId } from "../conversation/pi.ts";
-import { piSessionLines } from "../conversation/pi-writer.ts";
+import { piMergeLines, piSessionLines } from "../conversation/pi-writer.ts";
 import type { Answer } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -15,13 +25,16 @@ import {
   type LiveMcpServer,
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
-import type {
-  Adapter,
-  AdapterOptions,
-  HarnessRequest,
-  History,
-  Prompt,
-  Settings,
+import {
+  type Adapter,
+  type AdapterOptions,
+  type HarnessRequest,
+  type History,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
+  type Settings,
 } from "./adapter.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
@@ -126,7 +139,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const written =
     from && "history" in from
       ? await writeHistory(from.history, options, configDir)
-      : null;
+      : from?.fork && from.cut && !options.attach
+        ? await writeCut(from.conversation.value, from.cut.next)
+        : null;
   const child = options.spawn({
     argv: [...fixed, ...piArgs(options, written)],
     cwd: options.cwd,
@@ -659,7 +674,64 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     await call("abort");
   }
 
+  /**
+   * Appends a merge's turns to the live session file, and has Pi load the
+   * same file again with switch_session (BRIEF.org, "Merges"). The file
+   * only grows and keeps its ID, and the process stays, but the session's
+   * extensions start again. During a turn, the switch would end it, so the
+   * runner calls it only between turns.
+   * lessismore: the entries hang off the file's last line, which is Pi's
+   * leaf, or the label line of an ama rewind that no turn followed yet,
+   * which hangs off it. Revisit when a merge lands on a dropped branch.
+   */
+  async function merge(history: MergeHistory): Promise<void> {
+    if (running) throw new Error("Pi works on a turn");
+    const state = await inTime(
+      call("get_state"),
+      MERGE_STEP_MS,
+      "Pi did not answer get_state",
+    );
+    const file = String(state.sessionFile);
+    const model = state.model as Line | undefined;
+    const text = existsSync(file) ? await Bun.file(file).text() : "";
+    const last = text.trimEnd().split("\n").at(-1);
+    const lines = piMergeLines(history, {
+      parent: last ? (JSON.parse(last).id ?? null) : null,
+      time: Date.now(),
+      model: model ? `${model.provider}/${model.id}` : null,
+    });
+    const gap = text === "" || text.endsWith("\n") ? "" : "\n";
+    const appended = `${gap}${lines.join("\n")}\n`;
+    await appendFile(file, appended);
+    // Pi did not load a merge whose switch failed or was cancelled, so the
+    // file must not hold it either, also when Pi answers after the limit,
+    // but only while the merge's lines still end the file: after the limit,
+    // the next prompt may have run, and its entries stay.
+    // lessismore: after the limit without an answer, or after entries that
+    // followed the merge, the file keeps the merge. Revisit when a switch
+    // hangs in use.
+    const before = Buffer.byteLength(text);
+    const undo = async () => {
+      if ((await stat(file)).size === before + Buffer.byteLength(appended))
+        await truncate(file, before);
+    };
+    const switching = call("switch_session", { sessionPath: file }).then(
+      async (switched) => {
+        if (switched.cancelled !== true) return;
+        await undo();
+        throw new Error("an extension of Pi cancelled the merge's reload");
+      },
+      async (err) => {
+        await undo();
+        throw err;
+      },
+    );
+    await inTime(switching, MERGE_STEP_MS, "Pi did not load the merge");
+    void readContext();
+  }
+
   return {
+    merge,
     prompt: (prompt) => sendPrompt(prompt, "followUp"),
     steer: (prompt) => sendPrompt(prompt, "steer"),
     interrupt,
@@ -894,6 +966,49 @@ async function writeHistory(
     await rm(temporary, { force: true });
     throw err;
   }
+  return file;
+}
+
+/**
+ * Writes the fork of the session file `source` that ends before the prompt
+ * entry `next`, as Pi's own /fork does: a new file next to it, with a new
+ * header that names it as the parent, and the entries of the path from the
+ * session's start to the prompt's parent. Returns its path.
+ */
+async function writeCut(source: string, next: string): Promise<string> {
+  const lines = (await readFile(source, "utf8"))
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const byId = new Map(
+    lines.flatMap((l) => (typeof l.id === "string" ? [[l.id, l]] : [])),
+  );
+  const prompt = byId.get(next);
+  if (!prompt) throw new Error(`the Pi session ${source} has no entry ${next}`);
+  const path: Record<string, unknown>[] = [];
+  for (
+    let line = byId.get(prompt.parentId as string);
+    line && !path.includes(line);
+    line = byId.get(line.parentId as string)
+  )
+    path.unshift(line);
+  const header = lines.find((l) => l.type === "session") ?? {};
+  const id = Bun.randomUUIDv7();
+  const time = new Date().toISOString();
+  const file = join(
+    dirname(source),
+    `${time.replace(/[:.]/g, "-")}_${id}.jsonl`,
+  );
+  const text = [
+    { ...header, id, timestamp: time, parentSession: source },
+    ...path,
+  ]
+    .map((line) => JSON.stringify(line))
+    .join("\n");
+  // Pi lists the folder's .jsonl files, so a half-written file must not end
+  // in .jsonl.
+  await writeFile(`${file}.tmp`, `${text}\n`, { mode: 0o600 });
+  await rename(`${file}.tmp`, file);
   return file;
 }
 

@@ -17,6 +17,9 @@ import { webLinks } from "../view/view.ts";
 import {
   agentAddress,
   agentName,
+  logHref,
+  logOfLink,
+  logTargetLabel,
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
@@ -31,6 +34,7 @@ import {
 } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
+import { buildMxEntries, pageTableName } from "./commands.ts";
 import {
   type Caret,
   type Carets,
@@ -53,6 +57,7 @@ import {
   chordCommand,
   type EDITING,
   EMPTY_KEY_STATE,
+  filterHelp,
   hasPendingKeys,
   hasPrefixArg,
   inChord,
@@ -65,6 +70,7 @@ import {
   MAX_PREFIX_COUNT,
   type Move,
   type MULTIPLE_CURSORS,
+  matchRuns,
   move,
   type PrefixArg,
   prefixNumericValue,
@@ -72,6 +78,7 @@ import {
   type ShownRow,
   type Table,
   typedChar,
+  typesText,
   WINDOWS,
   type WindowCommand,
   withKeys,
@@ -211,6 +218,8 @@ export interface KeyPage<T extends Table> {
   stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /** The selector of the page's merge box (merge-box.ts). While the focus is in it, the "merge" bindings apply. */
+  merge?: string;
   /**
    * The page's notes (note.ts): while the focus is in a note's text field,
    * which `editor` selects, the "note-editor" bindings apply, and then the
@@ -244,6 +253,8 @@ export interface KeyPage<T extends Table> {
   texts?: () => CursorText[];
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
+  /** The inner scroller for unbound scroll keys (SPC, S-SPC, etc.), when the page scrolls an inner pane instead of `root`. */
+  scrollTarget?: () => HTMLElement | null;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
   dialogKey?: (name: string) => boolean;
   /** Palette entries after the commands, such as the settings without keys of their own. */
@@ -524,7 +535,18 @@ export function openLinks(
     const raw = agentName(link.url);
     const name = agentName(link.url, machine);
     const note = noteOfLink(link.url);
+    const log = logOfLink(link.url);
     if (!follow) return [];
+    if (log !== null)
+      return [
+        {
+          label: `${link.label === link.url ? "" : `${link.label}: `}log ${logTargetLabel(log)}`,
+          text: link.url,
+          open: () => follow(link.url),
+          openOther: () => follow(link.url, true),
+          browse: () => void window.open(logHref(log), "_blank", "noopener"),
+        },
+      ];
     if (note !== null)
       return [
         {
@@ -1006,7 +1028,8 @@ export function registerKeys<T extends Table>(
       return bottom > view.top && top < view.bottom;
     }).length;
     select(move(shown, selected, how, Math.max(1, inView - 1), count), true);
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (root.contains(document.activeElement))
+      (document.activeElement as HTMLElement | null)?.blur();
   }
 
   /** Where C-l puts the selected item, one after the other. */
@@ -1265,7 +1288,23 @@ const help = document.createElement("dialog");
 help.id = "help";
 help.className = "modal help";
 help.setAttribute("aria-labelledby", "help-title");
+help.innerHTML = `
+  <form method="dialog" class="panel-head">
+    <strong id="help-title">Keys</strong>
+    <button type="submit" aria-label="Close">✕</button>
+  </form>
+  <input id="help-filter" type="search" placeholder="Filter keys, commands, sections…" aria-label="Filter keys" spellcheck="false" autocomplete="off" autofocus />
+  <div id="help-body" tabindex="-1">
+    <div id="help-sections"></div>
+    <p id="help-empty" class="muted" hidden>No matching keys.</p>
+    <div id="help-notes"></div>
+  </div>`;
 document.body.append(help);
+const helpFilter = help.querySelector("#help-filter") as HTMLInputElement;
+const helpBody = help.querySelector("#help-body") as HTMLDivElement;
+const helpSections = help.querySelector("#help-sections") as HTMLDivElement;
+const helpEmpty = help.querySelector("#help-empty") as HTMLParagraphElement;
+const helpNotes = help.querySelector("#help-notes") as HTMLDivElement;
 
 const NOTES = [
   "Prefix arguments: C-u (4, C-u C-u 16), C-1 to C-9, or M--. While entering an argument, plain digits 0-9 and - after C-u extend it; C-u after digits finishes entry (e.g. C-3 C-u 5 inserts 555); C-g or ESC cancels.",
@@ -1274,23 +1313,97 @@ const NOTES = [
   "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
 ];
 
+let helpTable: Table = [];
+let helpAllNotes: string[] = [];
+
+/** Escapes `text` for HTML and marks each run matched by `query` (or exact `phrase`). */
+function markHtml(text: string, query: string, phrase?: string): string {
+  if (phrase) {
+    const lower = text.toLowerCase();
+    if (lower.length !== text.length) return esc(text);
+    let out = "";
+    let at = 0;
+    for (
+      let hit = lower.indexOf(phrase);
+      hit >= 0;
+      hit = lower.indexOf(phrase, at)
+    ) {
+      if (hit > at) out += esc(text.slice(at, hit));
+      out += `<mark>${esc(text.slice(hit, hit + phrase.length))}</mark>`;
+      at = hit + phrase.length;
+    }
+    return at === 0 ? esc(text) : out + esc(text.slice(at));
+  }
+  if (!query.trim()) return esc(text);
+  return matchRuns(text, query)
+    .map(({ text: run, match }) =>
+      match ? `<mark>${esc(run)}</mark>` : esc(run),
+    )
+    .join("");
+}
+
+function renderHelp(): void {
+  const query = helpFilter.value;
+  const { sections, notes, keyPhrase } = filterHelp(
+    helpTable,
+    helpAllNotes,
+    query,
+  );
+  helpSections.innerHTML = sections
+    .map(({ title, commands }) => {
+      const items = commands.map(
+        ({ label, keys }) =>
+          `<dt>${keys.map((k) => `<kbd>${markHtml(k, query, keyPhrase)}</kbd>`).join(" ")}</dt><dd>${markHtml(label, query, keyPhrase)}</dd>`,
+      );
+      return `<section><h3>${markHtml(title, query, keyPhrase)}</h3><dl>${items.join("")}</dl></section>`;
+    })
+    .join("");
+  helpNotes.innerHTML = notes
+    .map((n) => `<p class="muted">${markHtml(n, query, keyPhrase)}</p>`)
+    .join("");
+  helpEmpty.hidden = sections.length > 0 || notes.length > 0;
+}
+
+helpFilter.addEventListener("input", () => {
+  renderHelp();
+  helpBody.scrollTop = 0;
+});
+
 function showHelp(table: Table, note: string | undefined): void {
-  const sections = table.map(({ title, commands }) => {
-    const items = commands.map(
-      ({ label, keys }) =>
-        `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</dt><dd>${esc(label)}</dd>`,
-    );
-    return `<section><h3>${esc(title)}</h3><dl>${items.join("")}</dl></section>`;
-  });
-  const notes = [note, ...NOTES].filter(Boolean);
-  help.innerHTML = `
-    <form method="dialog" class="panel-head">
-      <strong id="help-title">Keys</strong>
-      <button type="submit" aria-label="Close">✕</button>
-    </form>
-    <div id="help-sections">${sections.join("")}</div>
-    ${notes.map((n) => `<p class="muted">${esc(n)}</p>`).join("")}`;
+  helpTable = table;
+  helpAllNotes = [note, ...NOTES].filter((n): n is string => Boolean(n));
+  helpFilter.value = "";
+  renderHelp();
   help.showModal();
+  helpBody.scrollTop = 0;
+  helpFilter.focus();
+}
+
+/** Handles keys while the help modal is open. Returns whether it took the key. */
+function helpKey(name: string): boolean {
+  const inFilter = document.activeElement === helpFilter;
+  // The keys of cancel always close the help, also a cancel key that the list
+  // binds to a command of its own, as a config may bind C-g there. The key of
+  // help (such as ?) closes it unless it types into a non-empty filter.
+  const helpToggle =
+    commandOf(name, ["list"]) === "help" &&
+    (!inFilter || !helpFilter.value || !typesText(name));
+  if (helpToggle || quits(name)) {
+    help.close();
+    return true;
+  }
+  if (name === "PgDn" || name === "PgUp") {
+    helpBody.scrollBy({
+      top: (name === "PgDn" ? 1 : -1) * helpBody.clientHeight * 0.85,
+    });
+    return true;
+  }
+  if (!inFilter && (name === "/" || name === "C-s")) {
+    helpFilter.focus();
+    helpFilter.select();
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3235,8 +3348,26 @@ const editing: Record<
     marks.active = true;
     setPoint(at.field, mark);
   }),
+  "upcase-region": caseRegion((text) => text.toUpperCase()),
+  "downcase-region": caseRegion((text) => text.toLowerCase()),
   undo: onCursor(() => document.execCommand("undo")),
 };
+
+/** Converts the selected text's case, keeping point's end and dropping the selection. */
+function caseRegion(convert: (text: string) => string) {
+  return onCursor((at) => {
+    if (at.start === at.end || at.field.readOnly || at.field.disabled) return;
+    const selected = at.value.slice(at.start, at.end);
+    const next = convert(selected);
+    if (next === selected) {
+      dropSelection(at.field);
+      return;
+    }
+    const backward = at.field.selectionDirection === "backward";
+    document.execCommand("insertText", false, next);
+    if (backward) at.field.setSelectionRange(at.start, at.start);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Multiple cursors, as Emacs's multiple-cursors, in the prompt box and the
@@ -3838,11 +3969,30 @@ export function resetPendingKeys(): void {
 showTitle();
 
 /** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
-let windowCommand: (command: WindowCommand) => void = () => {};
+let windowCommand: (command: WindowCommand, arg?: PrefixArg) => void = () => {};
 
 /** Gives the window commands to the frame, which runs them. */
-export function setWindowCommand(run: (command: WindowCommand) => void): void {
+export function setWindowCommand(
+  run: (command: WindowCommand, arg?: PrefixArg) => void,
+): void {
   windowCommand = run;
+}
+
+/**
+ * Runs a registered command of the page in `root` (such as `page-down` or
+ * `page-up` for `scroll-other-window`) without moving focus or changing the
+ * active window.
+ */
+export function runPageCommand(
+  root: HTMLElement,
+  command: string,
+  arg?: PrefixArg,
+): boolean {
+  const page = pages.find((p) => p.root === root || root.contains(p.root));
+  const act = page?.commands[command];
+  if (!act) return false;
+  act(arg);
+  return true;
 }
 
 // Resumed, M-x lists the commands and settings anew, with their state now,
@@ -4034,8 +4184,11 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   "edit-snippet": () => void editSnippets(),
   "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
-    WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
-  ) as Record<WindowCommand, () => void>),
+    WINDOWS.commands.map(({ name }) => [
+      name,
+      (arg?: PrefixArg) => windowCommand(name, arg),
+    ]),
+  ) as Record<WindowCommand, (arg?: PrefixArg) => void>),
   // s-f and s-b step between a page's parts side by side first, as from a
   // conversation's block into the note beside it.
   "windmove-right": () => {
@@ -4087,46 +4240,32 @@ document
   .getElementById("palette-button")
   ?.addEventListener("click", () => sharedCommands.palette());
 
-const ARG_COMMAND_SET = new Set<string>(ARG_COMMANDS);
-
 /**
- * M-x: every command of the active page's table once, then the page's own
- * entries. The sections that apply where the focus is come first, so words
- * that fit commands of several places, as "copy as a quote" fits a block's
- * and a note's, pick the one for here.
+ * M-x: every command of the active page's table once, with its Emacs-style
+ * prefixed name, Marginalia description, and domain section, merged with the
+ * page's own dynamic entries. Focus-local sections float to the top so words
+ * that fit several contexts pick the local command first.
  */
 function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
   const page = active();
   if (!page) return [];
-  const here = contexts();
-  const sections = [
-    ...page.table.filter((s) => here.includes(s.context)),
-    ...page.table.filter((s) => !here.includes(s.context)),
-  ];
-  const entries: PaletteEntry[] = [];
-  const listed = new Set<string>();
-  for (const { commands } of sections) {
-    for (const { name, label, keys } of commands) {
-      // Argument introducers construct input for a following key, not for M-x.
-      // A command of the list and the panel, such as stop, shows once.
-      if (ARG_COMMAND_SET.has(name) || listed.has(name)) continue;
-      listed.add(name);
-      entries.push({
-        label,
-        keys: keys.join(", "),
-        run: () => run(page, name, arg),
-      });
-    }
-  }
-  return [...entries, ...(page.page.paletteEntries?.() ?? [])];
+  return buildMxEntries({
+    table: page.table,
+    page: pageTableName(page.page.table),
+    contexts: contexts(),
+    run: (name) => () => run(page, name, arg),
+    extra: page.page.paletteEntries?.(),
+  });
 }
 
 /** The contexts of the bindings that apply where the focus is (see Context). */
 function contexts(): Context[] {
   const focus = document.activeElement;
-  const { panel, editor, notes } = active()?.page ?? {};
+  const { panel, editor, merge, notes } = active()?.page ?? {};
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
+  // The merge box sits in the conversation's dock, its panel.
+  if (merge && focus?.closest(merge)) return ["merge", "text", "everywhere"];
   if (panel?.contains(focus) && focus?.closest(".question-page"))
     return ["question", "panel", "writing", "text", "everywhere"];
   if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
@@ -4181,11 +4320,7 @@ function modalKey(dialog: Element, name: string): boolean {
   if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
   if (dialog !== help)
     return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
-  // The keys of help and of cancel close the help, also a cancel key that
-  // the list binds to a command of its own, as a config may bind C-g there.
-  const closes = commandOf(name, ["list"]) === "help" || quits(name);
-  if (closes) help.close();
-  return closes;
+  return helpKey(name) || editingKey(name);
 }
 
 /** Runs editing keys and prefix arguments in a modal dialog's text field. Returns whether it took the key. */
@@ -4409,7 +4544,10 @@ function handleUnbound(
     if (!moveOnly) {
       const scroll = SCROLL_KEYS[name];
       if (scroll) {
-        scroll(page.root, hadPrefix ? arg : undefined);
+        scroll(
+          page.page.scrollTarget?.() ?? page.root,
+          hadPrefix ? arg : undefined,
+        );
         return true;
       }
     }

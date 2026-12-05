@@ -4,12 +4,17 @@
 // takes a reload of the runner's logic and a close and a resume before its
 // first prompt. Claude Code, Codex, and Pi run a reply and its transcript,
 // a side question that stays out of it, a permission request (Claude Code
-// and Codex), a stop, a resume that keeps the conversation, and a harness
+// and Codex), a stop, a resume that keeps the conversation, a branch at the
+// first reply that keeps only the first turn, and a harness
 // switch onto the next harness and back. After the switch, the next model
 // names a word from before it, runs a command, and names a reply from
 // before it after a resume. Then a clear goes on in a new conversation.
+// Each of the three also takes a merge of turns with a tool call from a
+// fork of its own, whose word the next prompt and a resume name, and a
+// merge as a prompt, and branches before and after both. Antigravity takes
+// the merge as a prompt and its branches too.
 // Antigravity runs a reply and its transcript, a side question, a stop, a
-// resume, a fork and a clear of it, a rewind, an edit, and a switch away onto Claude Code; it
+// resume, a fork and a clear of it, a branch at the first reply, a rewind, an edit, and a switch away onto Claude Code; it
 // runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
@@ -36,7 +41,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
 import { chainPage } from "../src/conversation/chain.ts";
+import { markMerged } from "../src/conversation/entries.ts";
 import { newestPage } from "../src/conversation/read.ts";
+import {
+  foldTurns,
+  readWhole,
+  splitRewinds,
+} from "../src/conversation/turns.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
 import { killUnit, runnerLives, SELF } from "../src/runner/units.ts";
 import { agentOf } from "../src/server/records.ts";
@@ -383,6 +394,146 @@ async function checkClear(id: string): Promise<void> {
   expect(excerpt).not.toContain(WORD);
 }
 
+/**
+ * Starts a branch of the agent at its first reply, which keeps only the
+ * first turn (BRIEF.org, "Branches"): the branch's model names WORD, and its
+ * conversation holds the first prompt and its own, and no later prompt of
+ * the agent's.
+ */
+async function checkBranch(id: string, branchId: string) {
+  const parent = await record(id);
+  const whole = await readWhole((before) =>
+    chainPage(agentOf(parent), null, before),
+  );
+  const reply = whole?.entries.find((e) => e.kind === "reply");
+  expect(reply).toBeDefined();
+  started.push(branchId);
+  await ama([
+    "agent",
+    "start",
+    "--id",
+    branchId,
+    "--workspace",
+    "w1",
+    "--branch-of",
+    id,
+    "--at",
+    String(reply?.at),
+  ]);
+  const branched = await record(branchId);
+  expect(branched.branch).toEqual({ parent: id, turns: 1 });
+  expect(branched.conversation?.value).not.toBe(parent.conversation?.value);
+  await ama(
+    ["agent", "prompt", branchId],
+    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+  );
+  const now = await settle(branchId);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", branchId])).toLowerCase()).toContain(
+    WORD,
+  );
+  const own = await readWhole((before) =>
+    chainPage(agentOf(now), null, before),
+  );
+  const prompts = (own?.entries ?? []).flatMap((e) =>
+    e.kind === "prompt" && !e.absorbed ? [e.text] : [],
+  );
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toContain(WORD);
+  expect(prompts[1]).toContain("which made-up codeword");
+  await ama(["agent", "close", branchId]);
+}
+
+/** The turns and merges of the agent's conversation, as the family reads them. */
+async function turnsOf(id: string) {
+  const now = await record(id);
+  const whole = await readWhole((before) =>
+    chainPage(agentOf(now), null, before),
+  );
+  const { active } = splitRewinds(
+    whole ?? { entries: [], usage: [] },
+    now.conversation?.rewind?.prompt,
+  );
+  return foldTurns(active.entries);
+}
+
+/**
+ * Starts a branch of the agent at the last reply of its turn `turn`, and
+ * prompts it. Answers the branch's turns and merges, and its reply.
+ */
+async function branchAfter(
+  id: string,
+  branchId: string,
+  turn: number,
+  prompt = "Reply with exactly one word: ok",
+) {
+  const reply = (await turnsOf(id)).turns[turn - 1]?.replies.at(-1);
+  expect(reply).toBeDefined();
+  started.push(branchId);
+  await ama([
+    "agent",
+    "start",
+    "--id",
+    branchId,
+    "--workspace",
+    "w1",
+    "--branch-of",
+    id,
+    "--at",
+    String(reply?.at),
+  ]);
+  expect((await record(branchId)).branch).toEqual({ parent: id, turns: turn });
+  await ama(["agent", "prompt", branchId], prompt);
+  expect((await settle(branchId)).activity).toBe("idle");
+  const read = (await ama(["agent", "read", branchId])).toLowerCase();
+  const { turns, merges } = await turnsOf(branchId);
+  await ama(["agent", "close", branchId]);
+  return { turns, merges: merges.map((m) => m.entry.merge.id), read };
+}
+
+/**
+ * Merges a message from `source` into the agent, a merge as a prompt and so
+ * a turn of its own (BRIEF.org, "Branches"), and one more turn after it. A
+ * branch that leaves before the merge holds no merge, and one that leaves
+ * after it holds the merge and no later turn.
+ */
+async function checkMergeAsPrompt(id: string, source: string) {
+  const merged = JSON.parse(
+    await ama([
+      "agent",
+      "merge",
+      id,
+      source,
+      "--from",
+      "0",
+      "--way",
+      "message",
+      "--text",
+      "Nothing new here. Reply with exactly one word: noted",
+    ]),
+  );
+  expect(merged).toMatchObject({ ok: true, as: "prompt" });
+  expect((await settle(id)).activity).toBe("idle");
+  await ama(["agent", "prompt", id], "Reply with exactly one word: done");
+  expect((await settle(id)).activity).toBe("idle");
+  const { turns } = await turnsOf(id);
+  const m =
+    turns.findIndex(
+      (t) => t.prompt.kind === "divider" && t.prompt.merge.id === merged.merge,
+    ) + 1;
+  expect(m).toBeGreaterThan(1);
+  expect(turns).toHaveLength(m + 1);
+
+  const before = await branchAfter(id, `${id}-m1`, m - 1);
+  expect(before.turns).toHaveLength(m);
+  expect(before.merges).not.toContain(merged.merge);
+  const after = await branchAfter(id, `${id}-m2`, m);
+  expect(after.turns).toHaveLength(m + 1);
+  expect(after.turns[m - 1]?.prompt.kind).toBe("divider");
+  expect(after.merges).toContain(merged.merge);
+  expect(after.turns.some((t) => t.prompt.text.includes("done"))).toBe(false);
+}
+
 /** Answers the agent's oldest request with its option that allows. */
 async function allow(id: string, request: AgentRecord["requests"][number]) {
   const options = request.question.questions[0]?.options ?? [];
@@ -393,7 +544,7 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
   const next = NEXT[harness];
-  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, a switch onto ${next} and back, and a clear`, async () => {
+  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, a branch at the first reply, a switch onto ${next} and back, and a clear`, async () => {
     const id = `live-${harness}`;
     const folder = join(root, harness, "folder");
     await mkdir(folder);
@@ -480,6 +631,8 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
 
+    await checkBranch(id, `${id}-b`);
+
     // A harness switch: the next harness starts from a history that the
     // switch writes in its format. A broken history starts without an
     // error, so only the next model can tell, by the word.
@@ -538,6 +691,154 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
 
     // A clear goes on in a new conversation.
     await checkClear(id);
+    await ama(["agent", "close", id]);
+  }, 600_000);
+}
+
+/** A made-up word that only the merged turns hold (BRIEF.org, "Merges"). */
+const MERGE_WORD = "sorrelgate";
+
+for (const harness of Object.keys(HARNESSES) as Harness[]) {
+  test.concurrent(`${harness}: a merge of turns with a tool call from a fork, which the next prompt and a resume read`, async () => {
+    const id = `live-merge-${harness}`;
+    const branch = `${id}-b`;
+    const folder = join(root, harness, "merge");
+    await mkdir(folder);
+    const { model } = HARNESSES[harness];
+    started.push(id, branch);
+    await ama(
+      [
+        "agent",
+        "start",
+        "--id",
+        id,
+        "--profile",
+        "-",
+        "--folder",
+        folder,
+        "--workspace",
+        "w1",
+        ...model,
+      ],
+      JSON.stringify(profiles[harness]),
+    );
+    await ama(["agent", "prompt", id], "Reply with exactly one word: pong");
+    let now = await settle(id);
+    expect(now.activity).toBe("idle");
+
+    // A branch reads a word from a file, which then goes, so that only the
+    // branch's turns hold it.
+    await ama(
+      ["agent", "start", "--json"],
+      JSON.stringify({
+        id: branch,
+        profile: profiles[harness],
+        folder,
+        workspace: "w1",
+        fork: now.conversation,
+        // The cheap model, as --model and --effort give it to the target.
+        ...Object.fromEntries(
+          model.flatMap((word, i) =>
+            word.startsWith("--") ? [[word.slice(2), model[i + 1]]] : [],
+          ),
+        ),
+      }),
+    );
+    expect((await settle(branch)).activity).toBe("idle");
+    // Claude Code writes a fork's transcript only at its first prompt, so
+    // the plan names the branch's end after a turn of its own.
+    await ama(["agent", "prompt", branch], "Reply with exactly one word: ping");
+    expect((await settle(branch)).activity).toBe("idle");
+    const before = JSON.parse(
+      await ama(["agent", "merge-plan", id, branch, "--from", "0"]),
+    );
+    await writeFile(join(folder, "merge-check.txt"), `${MERGE_WORD}\n`);
+    await ama(
+      ["agent", "prompt", branch],
+      "Run the shell command `cat merge-check.txt` in the current folder with your shell tool, and reply with the word that it prints only.",
+    );
+    expect((await settle(branch)).activity).toBe("idle");
+    expect((await ama(["agent", "read", branch])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
+    await rm(join(folder, "merge-check.txt"));
+
+    // The merge brings the branch's turn since the plan above, with its
+    // tool call, and starts no turn.
+    const plan = JSON.parse(
+      await ama([
+        "agent",
+        "merge-plan",
+        id,
+        branch,
+        "--from",
+        String(before.upto),
+      ]),
+    );
+    expect(plan.turns.prompts).toBe(1);
+    expect(plan.turns.calls).toBeGreaterThan(0);
+    expect(plan.as).toBe("history");
+    const merged = JSON.parse(
+      await ama([
+        "agent",
+        "merge",
+        id,
+        branch,
+        "--way",
+        "turns",
+        "--from",
+        String(before.upto),
+        "--close-source",
+      ]),
+    );
+    expect(merged).toMatchObject({ ok: true, as: "history", queued: false });
+    now = await record(id);
+    expect(now.turns).toBe(1);
+    const page = await chainPage(agentOf(now), null, null);
+    const entries = markMerged(page?.entries ?? []);
+    const opening = entries.findIndex(
+      (e) => e.kind === "divider" && e.merge?.id === merged.merge,
+    );
+    expect(opening).toBeGreaterThanOrEqual(0);
+    const inside = entries.filter((e) => e.merged === merged.merge);
+    expect(inside.map((e) => e.kind)).toContain("prompt");
+    expect(inside.map((e) => e.kind)).toContain("call");
+    expect(
+      inside.some(
+        (e) => e.kind === "reply" && e.text.toLowerCase().includes(MERGE_WORD),
+      ),
+    ).toBe(true);
+
+    const ask =
+      "Without running any tool: which made-up word did the merged branch read from a file? Reply with that word only.";
+    await ama(["agent", "prompt", id], ask);
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
+
+    // A resume keeps the merged turns.
+    await closeAndResume(id);
+    await ama(["agent", "prompt", id], ask);
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
+
+    // A branch leaves before or after a merge as a prompt, and a branch at
+    // the turn before the merge of turns keeps it with that turn, except in
+    // Codex, whose fork ends with the kept turn's own items.
+    await checkMergeAsPrompt(id, branch);
+    const kept = await branchAfter(id, `${id}-h`, 1, ask);
+    if (harness === "codex") {
+      expect(kept.merges).not.toContain(merged.merge);
+      expect(kept.read).not.toContain(MERGE_WORD);
+    } else {
+      expect(kept.merges).toContain(merged.merge);
+      expect(kept.read).toContain(MERGE_WORD);
+    }
     await ama(["agent", "close", id]);
   }, 600_000);
 }
@@ -641,6 +942,8 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   // below needs the agent's own.
   await checkClear(forkId);
   await ama(["agent", "close", forkId]);
+  await checkBranch(id, "live-agy-b");
+  await checkMergeAsPrompt(id, "live-agy-b");
 
   // An edit copies the conversation, rewrites prompt 0 in SQLite and the
   // transcript, and switches the agent onto the copy. It keeps every later

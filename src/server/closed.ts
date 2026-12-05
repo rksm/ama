@@ -95,10 +95,30 @@ const CHECK_MS = 5_000;
  * Each change calls `save`.
  */
 export class ClosedList {
+  private readonly listeners = new Set<() => void>();
+
   constructor(
     private entries: ClosedEntry[],
     private readonly save: () => void = () => {},
   ) {}
+
+  /** Calls `listener` whenever entries are added, reopened, or forgotten. */
+  listen(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // Isolate listener failures.
+      }
+    }
+  }
 
   /** What closed.json holds. */
   saved(): ClosedEntry[] {
@@ -128,6 +148,7 @@ export class ClosedList {
     this.entries = this.entries.filter((e) => !same(e));
     this.entries.push(entry);
     this.save();
+    this.notify();
   }
 
   /** Drops the entries of the agents that the machine lists open again, as after a resume. */
@@ -139,6 +160,7 @@ export class ClosedList {
     if (kept.length === this.entries.length) return;
     this.entries = kept;
     this.save();
+    this.notify();
   }
 
   /** The entries of the machine's agents. */
@@ -210,6 +232,7 @@ export class ClosedList {
     if (kept.length === this.entries.length) return false;
     this.entries = kept;
     this.save();
+    this.notify();
     return true;
   }
 

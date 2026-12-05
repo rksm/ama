@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { StintEntries } from "./chain.ts";
 import { type Entry, image } from "./entries.ts";
+import { mergeEndText, mergeMarkerText } from "./marker.ts";
 import {
   estimateTokens,
   IMAGE_LEFT_OUT,
@@ -336,4 +337,45 @@ test("the preview's estimate adds the next harness's own system prompt and tools
   expect(switchEstimate(counts, "codex")).toBe(22_000);
   expect(switchEstimate(counts, "claude")).toBe(31_000);
   expect(switchEstimate(counts, "fake")).toBe(1_000);
+});
+
+test("a merge goes on as the next model's prompt, or as notes around its turns", () => {
+  const merge = {
+    id: "bm-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
+    way: "message" as const,
+    source: { agent: "a", name: "b", harness: "pi", model: null },
+    upto: 9,
+  };
+  const label = "Merged from b";
+  const { items } = receivedConversation([
+    {
+      harness: "claude",
+      model: "opus",
+      entries: entries(
+        {
+          kind: "divider",
+          label,
+          text: "We found it.",
+          merge: { ...merge, as: "prompt" },
+        },
+        {
+          kind: "divider",
+          label,
+          text: "",
+          merge: { ...merge, way: "turns", as: "history" },
+        },
+        {
+          kind: "divider",
+          label: "End of the merge from b",
+          text: "",
+          mergeEnd: merge.id,
+        },
+      ),
+    },
+  ]);
+  expect(items.map((i) => [i.kind, "text" in i ? i.text : ""])).toEqual([
+    ["prompt", `${mergeMarkerText(merge)}\n\nWe found it.`],
+    ["note", mergeMarkerText({ ...merge, way: "turns" })],
+    ["note", mergeEndText(merge.id, "b")],
+  ]);
 });

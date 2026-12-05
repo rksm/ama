@@ -183,6 +183,30 @@ describe("QuotaEventLog", () => {
     });
   });
 
+  test("keeps a change that an override held off across a restart", async () => {
+    await withDir(async (dir) => {
+      const file = quotaPolicyEventsFile(dir);
+      const first = await QuotaEventLog.load(file, NOW);
+      const held = {
+        at: NOW,
+        provider: "claude",
+        accountId: "claude-1.json",
+        label: "a@example.com",
+        tier: "near" as const,
+        fromPriority: 0,
+        toPriority: -1,
+        override: 2,
+        reason: "Weekly 96% used",
+      };
+      first.held(held);
+      await first.flushed();
+      const second = await QuotaEventLog.load(file, NOW + MINUTE);
+      expect(second.summary(NOW + MINUTE).recent).toEqual([
+        { kind: "held", ...held },
+      ]);
+    });
+  });
+
   test("drops events older than 35 days at the load, also from the file", async () => {
     await withDir(async (dir) => {
       const file = quotaPolicyEventsFile(dir);

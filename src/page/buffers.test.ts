@@ -34,10 +34,24 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/search")).toBe("search");
   expect(bufferKind("/notes")).toBe("notes");
   expect(bufferKind("/old-notes")).toBe("old-notes");
+  expect(bufferKind("/status")).toBe("status");
+  expect(bufferKind("/status/log/runner/storm/a-1")).toBe("status-log");
+  expect(bufferKind("/status/log/server/storm")).toBe("status-log");
+  expect(bufferKind("/status/log/subsystem/copilot")).toBe("status-log");
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
   expect(bufferKind("/closed/storm/a")).toBe("closed-agent");
-  for (const address of ["", "/?q=1", "/agents/storm", "/closed/a", "x"]) {
+  expect(bufferKind("/branches/storm/a")).toBe("log");
+  for (const address of [
+    "",
+    "/?q=1",
+    "/agents/storm",
+    "/closed/a",
+    "/status/log/",
+    "/status/log/nope/storm",
+    "/status/log/runner/storm/a-1?source=unit",
+    "x",
+  ]) {
     expect(bufferKind(address)).toBeUndefined();
   }
 });
@@ -381,6 +395,7 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
     "/search",
     "/notes",
     "/old-notes",
+    "/status",
     A,
     B,
     "/closed/storm/new",
@@ -419,6 +434,7 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
     "/search",
     "/notes",
     "/old-notes",
+    "/status",
     "/agents/storm/c",
     B,
     A,
@@ -550,22 +566,25 @@ describe("tabMarks", () => {
           ["s", agent("s", { status: "blocked", silenced: true })],
           ["m", agent("m", { status: "blocked", manualStatus: "done" })],
           ["i", agent("i", { status: "idle" })],
+          ["w", agent("w", { status: "working" })],
         ]),
       },
     ],
   ]);
 
-  test("counts distinct unread and blocked agents among the shown buffers", () => {
+  test("counts distinct unread, blocked, and working agents among the shown buffers", () => {
     expect(
       tabMarks(
         ["/", "/closed", "/stats", "/quota", "/closed/storm/c1"],
         targets,
       ),
-    ).toEqual({ unread: 0, blocked: 0 });
-    expect(tabMarks(["/agents/storm/u", "/agents/storm/b"], targets)).toEqual({
-      unread: 1,
-      blocked: 1,
-    });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
+    expect(
+      tabMarks(
+        ["/agents/storm/u", "/agents/storm/b", "/agents/storm/w"],
+        targets,
+      ),
+    ).toEqual({ unread: 1, blocked: 1, working: 1 });
     // Two splits on the same agent, by label and ID, or with its subagent, count once.
     expect(
       tabMarks(
@@ -578,7 +597,7 @@ describe("tabMarks", () => {
         ],
         targets,
       ),
-    ).toEqual({ unread: 1, blocked: 1 });
+    ).toEqual({ unread: 1, blocked: 1, working: 0 });
   });
 
   test("follows the overview's status rules: silenced and manual status override blocked", () => {
@@ -587,9 +606,9 @@ describe("tabMarks", () => {
         ["/agents/storm/s", "/agents/storm/m", "/agents/storm/i"],
         targets,
       ),
-    ).toEqual({ unread: 0, blocked: 0 });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
       tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
-    ).toEqual({ unread: 0, blocked: 0 });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
   });
 });

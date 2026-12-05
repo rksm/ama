@@ -42,65 +42,50 @@ export function claudeProject(cwd: string): string | null {
 }
 
 /**
- * The transcript's lines, as JSON texts, for the session `sessionId` in the
- * folder `cwd`: one line per item, and one more for a call's result, and the
- * marker's line last. A prompt or a reply without content has no line. A line takes its item's time, or else the line's before
- * it. The marker, and a first line without a time, take `time`, the time of
- * the switch.
+ * A message of the received conversation as Claude Code takes it: a user
+ * or an assistant message, with its item's time. Each becomes a transcript
+ * line (claudeLines), or a frame on a running Claude's input (a merge in
+ * src/runner/claude.ts).
  */
-export function claudeLines(conversation: {
-  items: readonly Received[];
-  /** The marker's text (markerText in marker.ts). */
-  marker: string;
-  sessionId: string;
-  cwd: string;
-  time: string;
-}): string[] {
-  const { items, marker, sessionId, cwd, time } = conversation;
-  const lines: string[] = [];
-  let parent: string | null = null;
-  let previous = time;
+export type ClaudeMessage = {
+  type: "user" | "assistant";
+  message: { role: "user" | "assistant"; content: string | Block[] } & Record<
+    string,
+    unknown
+  >;
+  time: string | null;
+  /** Only for a marker, which the parser reads as such (marker.ts). */
+  isMeta?: true;
+};
+
+/**
+ * The received conversation as Claude Code's messages: one per item, and
+ * one more for a call's result. A prompt or a reply without content has
+ * none.
+ */
+export function claudeMessages(items: readonly Received[]): ClaudeMessage[] {
+  const messages: ClaudeMessage[] = [];
   const ids = new Set<string>();
-  const line = (fields: Record<string, unknown>, at: string | null) => {
-    const uuid = crypto.randomUUID();
-    previous = at ?? previous;
-    lines.push(
-      JSON.stringify({
-        ...fields,
-        uuid,
-        parentUuid: parent,
-        isSidechain: false,
-        sessionId,
-        timestamp: previous,
-        cwd,
-        userType: "external",
-        version: VERSION,
-      }),
-    );
-    parent = uuid;
-  };
-  const user = (content: string | Block[], at: string | null) =>
-    line({ type: "user", message: { role: "user", content } }, at);
+  const user = (content: string | Block[], time: string | null) =>
+    messages.push({ type: "user", message: { role: "user", content }, time });
   const assistant = (item: Received, content: Block[], toolUse: boolean) =>
-    line(
-      {
-        type: "assistant",
-        message: {
-          role: "assistant",
-          content,
-          // Each message gets an ID of its own: Claude Code joins the lines
-          // of one message ID into one message, and the parser takes the ID
-          // as the reply's.
-          id: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
-          type: "message",
-          model: item.model ?? item.harness,
-          // The parser shows a text in a message that calls a tool as a
-          // progress note.
-          stop_reason: toolUse ? "tool_use" : "end_turn",
-        },
+    messages.push({
+      type: "assistant",
+      message: {
+        role: "assistant",
+        content,
+        // Each message gets an ID of its own: Claude Code joins the lines
+        // of one message ID into one message, and the parser takes the ID
+        // as the reply's.
+        id: `msg_${crypto.randomUUID().replaceAll("-", "")}`,
+        type: "message",
+        model: item.model ?? item.harness,
+        // The parser shows a text in a message that calls a tool as a
+        // progress note.
+        stop_reason: toolUse ? "tool_use" : "end_turn",
       },
-      item.time,
-    );
+      time: item.time,
+    });
   for (const item of items) {
     switch (item.kind) {
       case "summary":
@@ -165,11 +150,75 @@ export function claudeLines(conversation: {
         break;
     }
   }
-  line(
-    { type: "user", message: { role: "user", content: marker }, isMeta: true },
+  return messages;
+}
+
+/** A marker as Claude Code's message: a user line that the parser reads as the marker. */
+export function markerMessage(
+  text: string,
+  time: string | null,
+): ClaudeMessage {
+  return {
+    type: "user",
+    message: { role: "user", content: text },
     time,
-  );
-  return lines;
+    isMeta: true,
+  };
+}
+
+/**
+ * The transcript's lines, as JSON texts, for the session `sessionId` in the
+ * folder `cwd`: one line per message, chained after the line `parent`, or
+ * as the transcript's first line without it. A line takes its message's
+ * time, or else the line's before it. A first line without a time takes
+ * `time`.
+ */
+export function transcriptLines(conversation: {
+  messages: readonly ClaudeMessage[];
+  sessionId: string;
+  cwd: string;
+  time: string;
+  parent?: string | null;
+}): string[] {
+  const { messages, sessionId, cwd, time } = conversation;
+  let parent = conversation.parent ?? null;
+  let previous = time;
+  return messages.map(({ time: at, ...fields }) => {
+    const uuid = crypto.randomUUID();
+    previous = at ?? previous;
+    const line = JSON.stringify({
+      ...fields,
+      uuid,
+      parentUuid: parent,
+      isSidechain: false,
+      sessionId,
+      timestamp: previous,
+      cwd,
+      userType: "external",
+      version: VERSION,
+    });
+    parent = uuid;
+    return line;
+  });
+}
+
+/**
+ * The lines of a harness switch's transcript: the received conversation's
+ * messages, and the marker's line last, at `time`, the time of the switch.
+ */
+export function claudeLines(conversation: {
+  items: readonly Received[];
+  /** The marker's text (markerText in marker.ts). */
+  marker: string;
+  sessionId: string;
+  cwd: string;
+  time: string;
+}): string[] {
+  const { items, marker, time } = conversation;
+  return transcriptLines({
+    ...conversation,
+    messages: [...claudeMessages(items), markerMessage(marker, time)],
+  });
 }
 
 /** The API refuses a text block without text, also one of only whitespace. */

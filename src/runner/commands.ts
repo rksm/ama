@@ -28,18 +28,28 @@ import {
   removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
+import { chainPage } from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
+import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
+import { draftQuestion } from "../conversation/merge.ts";
 import type { Answer } from "../conversation/question.ts";
 import {
   SearchQueryError,
   type SearchRecord,
   searchSessions,
 } from "../conversation/search.ts";
+import {
+  foldTurns,
+  readWhole,
+  splitRewinds,
+  turnAt,
+} from "../conversation/turns.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
+import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import {
@@ -48,7 +58,27 @@ import {
 } from "./interrupted.ts";
 import { lines } from "./lines.ts";
 import {
+  checkLogCursor,
+  countUnitErrors,
+  DEFAULT_LOG_LINES,
+  followMergedRunnerLog,
+  followRunnerLog,
+  followServiceLog,
+  followUnitJournal,
+  formatLogEntry,
+  type LogChunk,
+  type LogEntry,
+  type LogSource,
+  MAX_LOG_LINES,
+  probeMachineStatus,
+  readMergedRunnerLog,
+  readRunnerLog,
+  readServiceLog,
+  readUnitJournal,
+} from "./logs.ts";
+import {
   agentDir,
+  agentFolder,
   checkName,
   configFile,
   type Env,
@@ -60,6 +90,7 @@ import {
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
+  type BranchLink,
   type Conversation,
   HARNESSES,
   type Harness,
@@ -67,6 +98,7 @@ import {
   isObject,
   isProfile,
   type Profile,
+  type QueuedMerge,
   readRecord,
   readWorkspaces,
   shareable,
@@ -84,8 +116,12 @@ import {
 } from "./runner.ts";
 import {
   bootId,
+  checkUnitName,
+  DEFAULT_SERVICE_UNIT,
   journal,
   killUnit,
+  restartService,
+  restartServiceDetached,
   runnerLives,
   shownRecord,
   startUnit,
@@ -99,7 +135,8 @@ export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
                   [--effort E] [--permission-mode MODE]
-                  [--continue CONVERSATION | --fork CONVERSATION]
+                  [--continue CONVERSATION | --fork CONVERSATION |
+                   --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
       or on macOS a launchd job. It waits until its harness runs, and prints
       its record. Without --id, the ID is the name's words with random
@@ -121,6 +158,12 @@ export const USAGE = `Usage:
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
+      --branch-of starts a branch of the agent ID, open or closed: a fork of
+      its conversation whose record names ID as its parent. It runs with
+      the agent's profile, folder, model, and effort, unless the start names
+      them. With --at, the byte offset of an entry of the agent's
+      conversation as its page names it, the branch keeps the conversation
+      up to the end of that entry's turn.
 
   ama agent call ID
       Sends the request on stdin to the agent's runner, and prints its answer.
@@ -149,6 +192,21 @@ export const USAGE = `Usage:
       JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
+  ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
+      [--text TEXT] [--block AT]... [--no-calls] [--close-source]
+      Brings what the agent SOURCE, open or closed, did from the byte FROM
+      of its transcript on, or since the last merge from it, into TARGET's
+      conversation: a message, TEXT or stdin without it; the prompts and
+      replies at the byte offsets AT of SOURCE's transcript, word for word;
+      or all its turns as TARGET's history, which starts no turn and waits
+      for the end of a running one. FROM is where SOURCE's first turn after
+      its line left TARGET's starts: the dashboard reads it from the family.
+      With --close-source, SOURCE closes afterwards.
+  ama agent merge-plan TARGET SOURCE --from FROM [--draft]
+      Prints what a merge from SOURCE into TARGET would bring, as JSON: the
+      prompts and replies with their offsets, the turns' counts, and the
+      tokens. With --draft, prints a draft of the message instead: SOURCE's
+      answer to a side question, or a closed SOURCE's last reply.
   ama agent harness ID --profile NAME|- [--model M] [--effort E] [--preview]
       Switches the agent to another profile, and so to another harness or
       account, with the model and the effort, or else the harness's own,
@@ -208,8 +266,26 @@ export const USAGE = `Usage:
       or recently closed records, mid-turn transcript cutoffs, killed
       background watches, held queues, missing working directories, runner.log
       errors, and bottom-up resume order. --format defaults to md.
-  ama agent log ID
-      Prints the end of the runner's log.
+  ama agent log ID [--lines N] [--before CURSOR] [--after CURSOR]
+                   [--source runner|unit|merged] [--follow] [--json] [--ansi]
+      Prints the end of the runner's log, or its OS unit journal, or both
+      merged chronologically. With --json, prints a LogChunk JSON object (or
+      NDJSON LogEntry lines with --follow). --ansi keeps ANSI SGR codes in
+      plain output (--json keeps them by default). --follow prints the recent
+      tail (unless --after is given) and streams new entries until stdin closes
+      or SIGINT/SIGTERM arrives.
+  ama agent machine-status [--unit UNIT]
+      Prints this machine's runtime probe as JSON: platform, load averages,
+      state-dir disk space, live pointers, dashboard service status, process
+      metrics, and runner unit journal error counts.
+  ama agent service-log [--unit UNIT] [--lines N] [--before CURSOR]
+                        [--after CURSOR] [--follow] [--json] [--ansi]
+      Prints or follows this machine's dashboard OS service log. --follow ends
+      when stdin closes or SIGINT/SIGTERM arrives.
+  ama agent service-restart [--unit UNIT] [--detach]
+      Restarts this machine's dashboard OS service. With --detach, schedules
+      the restart after a brief pause outside the dashboard's cgroup/process
+      group and returns once scheduled.
   ama agent artifact ID ARTIFACT
       Prints the page of an artifact that the agent showed with ama show.
   ama agent resume ID [--profile NAME|-] [--folder DIR]
@@ -340,6 +416,8 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "permission-mode": { type: "string" },
       continue: { type: "string" },
       fork: { type: "string" },
+      "branch-of": { type: "string" },
+      at: { type: "string" },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
@@ -560,6 +638,75 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const answer = await send(paths, id, { type: "side", question, history });
     if (!answer.ok) return printAnswer(answer);
     console.log(answer.answer);
+    return 0;
+  },
+
+  async merge(args, env) {
+    const { values, positionals } = parse(args, {
+      way: { type: "string" },
+      text: { type: "string" },
+      block: { type: "string", multiple: true },
+      "no-calls": { type: "boolean" },
+      from: { type: "string" },
+      "close-source": { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const way = values.way;
+    if (!MERGE_WAYS.includes(way as MergeWay))
+      throw new UsageError(`--way is one of ${MERGE_WAYS.join(", ")}`);
+    const source = await recordOf(paths, sourceId);
+    const answer = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: fromFlag(values.from),
+      way,
+      ...(way === "message" && {
+        text: values.text ?? (await Bun.stdin.text()),
+      }),
+      ...(way === "blocks" && { blocks: (values.block ?? []).map(Number) }),
+      calls: !values["no-calls"],
+    });
+    if (!answer.ok || !values["close-source"]) return printAnswer(answer);
+    const closed =
+      source.closed !== null ||
+      (await send(paths, sourceId, { type: "close" })).ok;
+    return printAnswer({ ...answer, sourceClosed: closed });
+  },
+
+  async "merge-plan"(args, env) {
+    const { values, positionals } = parse(args, {
+      from: { type: "string" },
+      draft: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const source = await recordOf(paths, sourceId);
+    if (values.draft && !source.closed) {
+      const name = (await recordOf(paths, target)).name;
+      const answer = await send(paths, sourceId, {
+        type: "side",
+        question: draftQuestion(name),
+        history: [],
+      });
+      if (!answer.ok) return printAnswer(answer);
+      console.log(answer.answer);
+      return 0;
+    }
+    const plan = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: fromFlag(values.from),
+      way: "turns",
+      preview: true,
+    });
+    if (!values.draft || !plan.ok) return printAnswer(plan);
+    const blocks = plan.blocks as { kind: string; text: string }[];
+    const last = blocks.findLast((b) => b.kind === "reply");
+    if (!last) throw new Error(`${source.name} has no reply to merge`);
+    console.log(last.text);
     return 0;
   },
 
@@ -833,14 +980,118 @@ const AGENT_COMMANDS: Record<string, Command> = {
   },
 
   async log(args, env) {
-    const { values, positionals } = parse(args, {});
-    const { paths } = sessionOf(values, env);
-    const file = join(agentDir(paths, oneId(positionals)), LOG);
-    const lines = (await readFile(file, "utf8")).split("\n");
-    // The text ends with a newline, so the last item is empty.
-    // Codex colors its stderr, and the pages show the log as text.
-    const tail = lines.slice(-LOG_LINES - 1).join("\n");
-    await Bun.write(Bun.stdout, stripVTControlCharacters(tail));
+    const { values, positionals } = parse(args, {
+      ...LOG_FLAGS,
+      source: { type: "string" },
+    });
+    const session = sessionName(
+      typeof values.session === "string" ? values.session : "",
+      env,
+    );
+    const id = oneId(positionals);
+    checkName("agent ID", id);
+    const source = parseLogSource(values.source);
+    const flags = validateLogFlags(values);
+    const file = join(agentFolder(session, id, env), LOG);
+
+    // Backwards-compatible default plain runner.log tail.
+    if (
+      !flags.follow &&
+      !flags.json &&
+      source === "runner" &&
+      flags.before === null
+    ) {
+      const text = await readFile(file, "utf8");
+      const tail = tailPlainLines(text, flags.lines ?? LOG_LINES);
+      await Bun.write(
+        Bun.stdout,
+        flags.ansi ? tail : stripVTControlCharacters(tail),
+      );
+      return 0;
+    }
+
+    const target: LogTarget =
+      source === "runner"
+        ? {
+            read: (o) => readRunnerLog(file, o),
+            follow: (o, onEntry, signal) =>
+              followRunnerLog(file, o, onEntry, signal),
+          }
+        : source === "unit"
+          ? {
+              read: (o) => readUnitJournal(session, id, env, o),
+              follow: (o, onEntry, signal) =>
+                followUnitJournal(session, id, env, o, onEntry, signal),
+            }
+          : {
+              read: (o) => readMergedRunnerLog(session, id, env, o),
+              follow: (o, onEntry, signal) =>
+                followMergedRunnerLog(session, id, env, o, onEntry, signal),
+            };
+
+    return await runLogCommand(flags, target, {
+      includeSource: source === "merged",
+      unitErrors:
+        flags.json && flags.before === null
+          ? () => countUnitErrors(session, id, env)
+          : undefined,
+    });
+  },
+
+  async "machine-status"(args, env) {
+    const { values, positionals } = parse(args, {
+      unit: { type: "string" },
+    });
+    noPositionals(positionals);
+    const unit = parseUnitFlag(values.unit);
+    const session = sessionName(
+      typeof values.session === "string" ? values.session : "",
+      env,
+    );
+    const probe = await probeMachineStatus(session, env, { unit });
+    await Bun.write(Bun.stdout, `${JSON.stringify(probe)}\n`);
+    return 0;
+  },
+
+  async "service-log"(args, env) {
+    const { values, positionals } = parse(args, {
+      ...LOG_FLAGS,
+      unit: { type: "string" },
+    });
+    noPositionals(positionals);
+    const unit =
+      parseUnitFlag(values.unit) ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT;
+    checkUnitName(unit);
+    const flags = validateLogFlags(values);
+    return await runLogCommand(
+      flags,
+      {
+        read: (o) => readServiceLog(unit, env, o),
+        follow: (o, onEntry, signal) =>
+          followServiceLog(unit, env, o, onEntry, signal),
+      },
+      { includeSource: false },
+    );
+  },
+
+  async "service-restart"(args, env) {
+    const { values, positionals } = parse(args, {
+      unit: { type: "string" },
+      detach: { type: "boolean" },
+    });
+    noPositionals(positionals);
+    const unit =
+      parseUnitFlag(values.unit) ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT;
+    checkUnitName(unit);
+    if (values.detach) {
+      const err = await restartServiceDetached(unit, env);
+      if (err) throw new Error(err);
+      console.log(JSON.stringify({ ok: true, unit, detached: true }));
+      return 0;
+    }
+    const err = await restartService(unit, env);
+    if (err) throw new Error(err);
+    console.log(JSON.stringify({ ok: true, unit }));
     return 0;
   },
 
@@ -1261,10 +1512,21 @@ async function startParams(
 ): Promise<StartParams> {
   const profileValue = objects.profile ?? values.profile;
   const continued = objects.continue ?? values.continue;
-  const fork = objects.fork ?? values.fork;
-  if (continued !== undefined && fork !== undefined) {
-    throw new UsageError("give --continue or --fork, not both");
+  const branchOf = values["branch-of"];
+  if (
+    [continued, objects.fork ?? values.fork, branchOf].filter(
+      (v) => v !== undefined,
+    ).length > 1
+  ) {
+    throw new UsageError("give one of --continue, --fork, and --branch-of");
   }
+  if (values.at !== undefined && !branchOf) {
+    throw new UsageError("--at needs --branch-of");
+  }
+  const branched = branchOf
+    ? await branchFrom(paths, branchOf, values.at)
+    : null;
+  const fork = branched?.record.conversation ?? objects.fork ?? values.fork;
   const from = continued ?? fork;
   // An agent that starts another passes itself on, without an argument: as
   // the parent, and for what the start leaves out. Without a profile, the
@@ -1275,14 +1537,23 @@ async function startParams(
   // caller, and names no parent.
   const callerId = values.parent || env.AMA_AGENT || null;
   const caller = callerId ? await readRecord(agentDir(paths, callerId)) : null;
-  const twin = profileValue ? null : caller;
+  // A branch runs as its parent does, unless the start names a profile.
+  const twin = profileValue ? null : (branched?.record ?? caller);
   if (!profileValue && !twin) throw new UsageError("start needs --profile");
-  const folderOf = values.folder ?? caller?.cwd;
+  const folderOf = values.folder ?? branched?.record.cwd ?? caller?.cwd;
   if (!folderOf) throw new UsageError("start needs --folder");
   const { harness, profile, permissionMode } = twin
     ? twin
     : await readProfile(profileValue, env);
-  const own = twin && from === undefined && values.model === undefined;
+  if (branched && harness !== branched.record.harness) {
+    throw new UsageError(
+      `the branch needs the harness ${branched.record.harness} of its parent`,
+    );
+  }
+  // A branch keeps its parent's model and effort, as the start of a worker
+  // without a conversation keeps its caller's.
+  const own =
+    twin && values.model === undefined && (from === undefined || branched);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -1309,8 +1580,73 @@ async function startParams(
         : {
             conversation: conversationOf(harness, from),
             fork: fork !== undefined,
+            ...(branched?.cut && { cut: branched.cut }),
           },
+    ...(branched && { branch: branched.branch }),
   };
+}
+
+/**
+ * The parent's record, the branch's link, and the fork's cut, for a branch
+ * of the agent `parent` (BRIEF.org, "Branches"). With `at`, the byte offset
+ * of an entry of the parent's conversation as its page names it, the branch
+ * keeps the parent's turns up to and with the one that holds the entry; else
+ * all of them.
+ */
+async function branchFrom(
+  paths: SessionPaths,
+  parent: string,
+  at: string | undefined,
+): Promise<{ record: AgentRecord; branch: BranchLink; cut: ForkCut | null }> {
+  const record = await readRecord(agentDir(paths, parent));
+  if (!record) throw new UsageError(`no agent ${parent}`);
+  const { conversation } = record;
+  if (!conversation) {
+    throw new UsageError(`the agent ${parent} names no conversation yet`);
+  }
+  const offset = at === undefined ? null : Number(at);
+  if (at !== undefined && !(/^\d+$/.test(at) && Number.isSafeInteger(offset))) {
+    throw new UsageError("--at must be a byte offset");
+  }
+  // lessismore: a fork reads the parent's whole conversation, also without
+  // --at, to count the turns of its link. Revisit when a fork of a long
+  // conversation runs into the start's time limit.
+  const agent = { conversation, runner: { model: record.model } };
+  let newestStint = 0;
+  const whole = await readWhole(async (before) => {
+    const page = await chainPage(agent, null, before);
+    if (before === null) newestStint = page?.stints?.at(-1)?.at ?? 0;
+    return page;
+  });
+  const { active } = splitRewinds(
+    whole ?? { entries: [], usage: [] },
+    conversation.rewind?.prompt,
+  );
+  const { turns } = foldTurns(active.entries);
+  const kept =
+    offset === null ? turns.length : turnAt(active.entries, turns, offset);
+  if (kept === null) {
+    throw new UsageError(
+      `no turn of the agent ${parent}'s conversation holds an entry at ${offset}`,
+    );
+  }
+  const branch = { parent, turns: kept };
+  if (kept === turns.length) return { record, branch, cut: null };
+  const last = turns[kept - 1]?.prompt;
+  const next = turns[kept]?.prompt;
+  if (!last?.id || !next?.id) {
+    throw new UsageError(
+      `${record.harness} names no prompt to fork at, so the branch can only keep the whole conversation`,
+    );
+  }
+  // The harness knows only the prompts of its own stint: the earlier ones
+  // keep the IDs of the harness that wrote them.
+  if (last.at < newestStint) {
+    throw new UsageError(
+      "a branch can start at a block only after the agent's last harness switch",
+    );
+  }
+  return { record, branch, cut: { last: last.id, next: next.id } };
 }
 
 /**
@@ -1587,6 +1923,14 @@ function printWorkspace(workspace: Workspace): number {
 
 type RunnerAnswer = { ok: boolean } & Record<string, unknown>;
 
+/** A merge's --from: a byte offset, which only the dashboard's family knows. */
+function fromFlag(value: string | undefined): number {
+  const from = Number(value);
+  if (value === undefined || !Number.isInteger(from) || from < 0)
+    throw new UsageError("a merge needs --from FROM, a byte offset");
+  return from;
+}
+
 function printAnswer(answer: RunnerAnswer): number {
   console.log(JSON.stringify(answer, null, 1));
   return answer.ok ? 0 : 1;
@@ -1706,6 +2050,19 @@ function firstAnswer(line: string): RunnerAnswer {
   }
 }
 
+/** An agent's record as the source of the runner's request merge. */
+function mergeSourceOf(record: AgentRecord): QueuedMerge["source"] {
+  if (!record.conversation)
+    throw new Error(`${record.id} names no conversation`);
+  return {
+    agent: record.id,
+    name: record.name,
+    harness: record.harness,
+    model: record.model,
+    conversation: record.conversation,
+  };
+}
+
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
   const record = await readRecord(agentDir(paths, id));
   if (!record) throw new Error(`no agent ${id}`);
@@ -1723,6 +2080,242 @@ function positiveNumber(flag: string, value: string): number {
   const n = Number(value);
   if (!(n > 0)) throw new UsageError(`${flag} takes a number above 0`);
   return n;
+}
+
+const LOG_FLAGS = {
+  lines: { type: "string" },
+  before: { type: "string" },
+  after: { type: "string" },
+  follow: { type: "boolean" },
+  json: { type: "boolean" },
+  ansi: { type: "boolean" },
+} as const;
+
+interface ParsedLogFlags {
+  lines: number | undefined;
+  before: string | null;
+  after: string | null;
+  follow: boolean;
+  json: boolean;
+  ansi: boolean;
+}
+
+interface LogTarget {
+  read(o: {
+    lines: number;
+    before: string | null;
+    ansi: boolean;
+  }): Promise<LogChunk>;
+  follow(
+    o: { after: string | null; ansi: boolean },
+    onEntry: (entry: LogEntry) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
+}
+
+function parseLineCount(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = positiveNumber("--lines", value);
+  if (!Number.isInteger(n) || n > MAX_LOG_LINES) {
+    throw new UsageError(
+      `--lines takes a whole number between 1 and ${MAX_LOG_LINES}`,
+    );
+  }
+  return n;
+}
+
+function parseUnitFlag(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return checkUnitName(value);
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+}
+
+function parseCursorFlag(
+  flag: string,
+  value: string | undefined,
+): string | null {
+  if (value === undefined) return null;
+  try {
+    return checkLogCursor(value);
+  } catch (err) {
+    throw new UsageError(`${flag}: ${errorMessage(err)}`);
+  }
+}
+
+function validateLogFlags(values: {
+  lines?: string;
+  before?: string;
+  after?: string;
+  follow?: boolean;
+  json?: boolean;
+  ansi?: boolean;
+}): ParsedLogFlags {
+  const lines = parseLineCount(values.lines);
+  const before = parseCursorFlag("--before", values.before);
+  const after = parseCursorFlag("--after", values.after);
+  const follow = values.follow === true;
+  if (follow && before !== null) {
+    throw new UsageError("--before and --follow do not go together");
+  }
+  if (!follow && after !== null) {
+    throw new UsageError("--after goes with --follow");
+  }
+  return {
+    lines,
+    before,
+    after,
+    follow,
+    json: values.json === true,
+    ansi: values.ansi === true,
+  };
+}
+
+function parseLogSource(value: string | undefined): LogSource {
+  const source = value ?? "runner";
+  if (source !== "runner" && source !== "unit" && source !== "merged") {
+    throw new UsageError("--source takes runner, unit, or merged");
+  }
+  return source;
+}
+
+function tailPlainLines(text: string, count: number): string {
+  if (!text) return "";
+  const trailing = text.endsWith("\n");
+  const all = (trailing ? text.slice(0, -1) : text).split("\n");
+  const tail = all.slice(-count).join("\n");
+  return trailing ? `${tail}\n` : tail;
+}
+
+/** Shared execution path for `ama agent log` and `ama agent service-log`. */
+async function runLogCommand(
+  flags: ParsedLogFlags,
+  target: LogTarget,
+  opts: {
+    includeSource: boolean;
+    unitErrors?: () => Promise<number>;
+  },
+): Promise<number> {
+  const ansi = flags.json ? true : flags.ansi;
+
+  if (flags.follow) {
+    return await streamLogCommand(
+      {
+        json: flags.json,
+        includeSource: opts.includeSource,
+        ansi,
+        after: flags.after,
+        initialLines:
+          flags.after === null ? (flags.lines ?? LOG_LINES) : undefined,
+      },
+      target,
+    );
+  }
+
+  const chunk = await target.read({
+    lines: flags.lines ?? (flags.json ? DEFAULT_LOG_LINES : LOG_LINES),
+    before: flags.before,
+    ansi,
+  });
+  if (flags.json) {
+    if (opts.unitErrors) {
+      chunk.unitErrors = await opts.unitErrors();
+    }
+    await Bun.write(Bun.stdout, `${JSON.stringify(chunk)}\n`);
+    return 0;
+  }
+  const output = chunk.entries
+    .map((entry) =>
+      formatLogEntry(entry, { includeSource: opts.includeSource }),
+    )
+    .join("\n");
+  if (output) await Bun.write(Bun.stdout, `${output}\n`);
+  if (chunk.note) console.error(chunk.note);
+  return 0;
+}
+
+/** Streams log entries until stdin closes or a termination signal arrives. */
+async function streamLogCommand(
+  opts: {
+    json: boolean;
+    includeSource: boolean;
+    ansi: boolean;
+    after: string | null;
+    initialLines: number | undefined;
+  },
+  target: LogTarget,
+): Promise<number> {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  process.on("SIGINT", abort);
+  process.on("SIGTERM", abort);
+
+  // Serialize writes via Bun.write so buffered stdout bytes are never cut when
+  // main.ts calls process.exit() immediately after streamLogCommand returns.
+  let writeQueue = Promise.resolve();
+  let writeErr: unknown = null;
+  const writeEntry = (entry: LogEntry) => {
+    if (writeErr) return;
+    const line = opts.json
+      ? JSON.stringify(entry)
+      : formatLogEntry(entry, { includeSource: opts.includeSource });
+    writeQueue = writeQueue
+      .then(() =>
+        writeErr
+          ? undefined
+          : Bun.write(Bun.stdout, `${line}\n`).then(() => {}),
+      )
+      .catch((err) => {
+        writeErr = err;
+        stop.abort();
+      });
+  };
+
+  try {
+    let after = opts.after;
+    // Emit the requested initial tail BEFORE watching stdin EOF so a closed
+    // stdin (e.g. `</dev/null`) still outputs the tail before exiting.
+    if (after === null && opts.initialLines !== undefined) {
+      const initial = await target.read({
+        lines: opts.initialLines,
+        before: null,
+        ansi: opts.ansi,
+      });
+      if (initial.entries.length > 0 && !stop.signal.aborted) {
+        const payload = `${initial.entries
+          .map((entry) =>
+            opts.json
+              ? JSON.stringify(entry)
+              : formatLogEntry(entry, { includeSource: opts.includeSource }),
+          )
+          .join("\n")}\n`;
+        await Bun.write(Bun.stdout, payload);
+      }
+      if (!opts.json && initial.note) console.error(initial.note);
+      after = initial.tailCursor;
+    }
+    if (stop.signal.aborted) return 0;
+
+    void (async () => {
+      try {
+        for await (const _ of Bun.stdin.stream());
+      } catch {
+        // A broken stdin ends the follow as EOF does.
+      }
+      stop.abort();
+    })();
+
+    await target.follow({ after, ansi: opts.ansi }, writeEntry, stop.signal);
+    await writeQueue;
+    if (writeErr) throw writeErr;
+    return 0;
+  } finally {
+    await writeQueue.catch(() => {});
+    process.off("SIGINT", abort);
+    process.off("SIGTERM", abort);
+  }
 }
 
 /** "2" or "1,3" picks options, counted from 1. Anything else is a text. */

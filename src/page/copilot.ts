@@ -112,6 +112,19 @@ export function follow(
   };
 }
 
+/**
+ * Whether a pause in the typing asks for a suggestion: never in an empty
+ * box, and unless `insideText` (config.yaml's completion.copilot-inside-text)
+ * holds, only with nothing but white space after the cursor.
+ */
+export function pauseAsks(
+  value: string,
+  cursor: number,
+  insideText: boolean,
+): boolean {
+  return value !== "" && (insideText || value.slice(cursor).trim() === "");
+}
+
 export interface Copilot {
   /** Draws the suggestion into OverType's copy of the text, after OverType redrew it, or drops it. */
   draw(): void;
@@ -164,6 +177,7 @@ export function copyLines(
  * of the box's text. `ask` asks the server for the texts to insert at the
  * cursor, with the box's text and the cursor's place. `on` says whether
  * config.yaml turns Copilot on, `delay` gives its pause in milliseconds,
+ * `insideText` says whether a pause asks with text after the cursor,
  * `busy` says whether the box shows something else at the cursor, such as
  * the completion's list, `maxHeight` is the tallest the box grows, in
  * pixels, `echo` shows a message in the page's echo area, `mark` sets the
@@ -182,6 +196,7 @@ export function createCopilot(options: {
   ) => Promise<string[]>;
   on: () => boolean;
   delay: () => number;
+  insideText: () => boolean;
   busy: () => boolean;
   maxHeight: () => number;
   echo: (text: string) => void;
@@ -336,7 +351,12 @@ export function createCopilot(options: {
     pause = setTimeout(() => {
       // A suggestion that Robert types on stays, so nothing is asked. An
       // empty box, also one that a send emptied meanwhile, asks only by hand.
-      if (!shown && box.value) void ask(false, false);
+      const asks = pauseAsks(
+        box.value,
+        box.selectionStart,
+        options.insideText(),
+      );
+      if (!shown && asks) void ask(false, false);
     }, options.delay());
   });
   box.addEventListener("blur", () => {

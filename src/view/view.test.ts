@@ -566,6 +566,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     context: null,
     tasks: null,
     unread: false,
+    branch: null,
     session: null,
     cwd: null,
     work: "Some work",

@@ -30,6 +30,7 @@ import {
 import { readTranscript, type Transcript } from "../ai/transcript.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { buildView, DEFAULT_FILTERS, type Filters } from "../view/view.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import type { Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import {
@@ -96,6 +97,8 @@ export interface RefreshOptions {
   concurrency: number;
   /** Saves the store's summaries. */
   save: () => void;
+  /** Optional log buffer for summary job starts, finishes, and errors. */
+  log?: LogBuffer | null;
 }
 
 export class Refresher {
@@ -189,6 +192,10 @@ export class Refresher {
       const lastActivity = transcript.lastActivity
         ? Date.parse(transcript.lastActivity)
         : null;
+      this.options.log?.info(
+        "refresh",
+        `Summarizing closed agent ${target.id}:${agent.id}`,
+      );
       const summary = await client.summarizeAgent(
         {
           agent,
@@ -204,6 +211,11 @@ export class Refresher {
         codex,
         signal,
       );
+      const runMs = Math.round(performance.now() - start);
+      this.options.log?.info(
+        "refresh",
+        `Summarized closed agent ${target.id}:${agent.id} in ${runMs} ms (${summary.status})`,
+      );
       return {
         summary: {
           summary,
@@ -212,13 +224,36 @@ export class Refresher {
           conversation: agent.conversation?.value ?? null,
           stateChangeSeq: agent.seq,
           effort: codex.effort,
-          runMs: Math.round(performance.now() - start),
+          runMs,
         },
         lastActivity,
       };
+    } catch (err) {
+      if (!signal.aborted) {
+        this.options.log?.error(
+          "refresh",
+          `Closed summary failed for ${target.id}:${agent.id}: ${errorMessage(err)}`,
+        );
+      }
+      throw err;
     } finally {
       free();
     }
+  }
+
+  /** Running and queued summary job counts, for /status. */
+  counts(): {
+    running: number;
+    queued: number;
+    agents: number;
+    lines: number;
+  } {
+    return {
+      running: this.running,
+      queued: this.waiting.length,
+      agents: this.agentJobs.size,
+      lines: this.lineJobs.size,
+    };
   }
 
   /** Aborts the running Codex calls and ends the refreshes. */
@@ -307,6 +342,10 @@ export class Refresher {
       const codex = this.codex();
       if (!view || !codex) return;
       const agent = view.record;
+      this.options.log?.info(
+        "refresh",
+        `Summarizing agent ${target.id}:${paneId}`,
+      );
       const summary = await client.summarizeAgent(
         {
           agent,
@@ -336,6 +375,7 @@ export class Refresher {
       // a choice.
       const choices = store.labelChoices(key);
       const labels = (summary.labels ?? []).filter((l) => choices.includes(l));
+      const runMs = Math.round(performance.now() - start);
       store.setSummary(key, {
         summary: { ...summary, labels },
         ranAt: Date.now(),
@@ -346,11 +386,22 @@ export class Refresher {
         // change during the read, so such a change leaves the summary outdated.
         stateChangeSeq: first.record.seq,
         effort: codex.effort,
-        runMs: Math.round(performance.now() - start),
+        runMs,
       });
       this.options.save();
+      this.options.log?.info(
+        "refresh",
+        `Summarized agent ${target.id}:${paneId} in ${runMs} ms (${summary.status})`,
+      );
     } catch (err) {
-      if (!signal.aborted) store.setError(key, errorMessage(err));
+      if (!signal.aborted) {
+        const msg = errorMessage(err);
+        store.setError(key, msg);
+        this.options.log?.error(
+          "refresh",
+          `Summary failed for ${target.id}:${paneId}: ${msg}`,
+        );
+      }
     } finally {
       free();
       this.agentJobs.delete(key);
@@ -447,21 +498,37 @@ export class Refresher {
       }
       store.setProgress(key, "running");
       const start = performance.now();
+      this.options.log?.info(
+        "refresh",
+        `Summarizing workspace ${target.id}:${workspaceId}`,
+      );
       const text = await client.summarizeWorkspace(
         this.workspaceLabel(target.id, workspaceId),
         summaries.map((s): AgentSummary => s.summary),
         codex,
         signal,
       );
+      const runMs = Math.round(performance.now() - start);
       store.setLine(key, {
         line: text,
         ranAt: collectedAt,
         effort: codex.effort,
-        runMs: Math.round(performance.now() - start),
+        runMs,
       });
       this.options.save();
+      this.options.log?.info(
+        "refresh",
+        `Summarized workspace ${target.id}:${workspaceId} in ${runMs} ms`,
+      );
     } catch (err) {
-      if (!signal.aborted) store.setError(key, errorMessage(err));
+      if (!signal.aborted) {
+        const msg = errorMessage(err);
+        store.setError(key, msg);
+        this.options.log?.error(
+          "refresh",
+          `Workspace line failed for ${target.id}:${workspaceId}: ${msg}`,
+        );
+      }
     } finally {
       free();
     }

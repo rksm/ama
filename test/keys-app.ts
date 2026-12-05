@@ -13,7 +13,7 @@ import type { ClosedEntry } from "../src/server/closed.ts";
 import { record } from "../src/server/fixtures/record.ts";
 import type { Target } from "../src/server/machine.ts";
 import { agentOf } from "../src/server/records.ts";
-import { RESTORED_KEY } from "../src/shared/app.ts";
+import { RESTORED_KEY, type TabMarks } from "../src/shared/app.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -369,13 +369,13 @@ test("without the bridge, app-only keys stay with the browser and the palette sa
   // Running an app-only command from the palette says it needs the Ama app.
   await press("M-x");
   await until(`document.getElementById("palette")?.open`);
-  await type("Go to the next tab");
+  await type("tab-next");
   await press("RET");
   expect(await text("#echo")).toBe("This command needs the Ama app");
 
   await press("M-x");
   await until(`document.getElementById("palette")?.open`);
-  await type("Go back in the tab's history");
+  await type("tab-history-back");
   await press("RET");
   expect(await text("#echo")).toBe("This command needs the Ama app");
 });
@@ -391,7 +391,7 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   const countSaved = () =>
     js<number>(`window.__appCalls.filter((c) => c.command === "saved").length`);
   const marksHistory = () =>
-    js<{ unread: number; blocked: number }[]>(
+    js<TabMarks[]>(
       `window.__appCalls.filter((c) => c.command === "marks").map((c) => c.args)`,
     );
 
@@ -403,14 +403,18 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   await until(`document.querySelectorAll(".windows > .window").length === 2`);
   expect(await countSaved()).toBeGreaterThan(savedBefore);
 
-  // Showing the blocked agent updates marks to { unread: 0, blocked: 1 }.
+  // Showing the blocked agent updates marks to { unread: 0, blocked: 1, working: 0 }.
   await js(
     `document.querySelector('a[href="${agentAddress(agents.blocked)}"]').click()`,
   );
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.blocked === 1`,
   );
-  expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 1 });
+  expect((await marksHistory()).at(-1)).toEqual({
+    unread: 0,
+    blocked: 1,
+    working: 0,
+  });
 
   // Splitting again onto the same blocked agent does not double-count or resend marks.
   // Leave the question form first so its 1-9 option picker does not take "3".
@@ -432,16 +436,20 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   );
   const marksBeforeFail = (await marksHistory()).length;
   await press("C-x 1");
-  // That C-x 1 attempted { unread: 0, blocked: 0 }, which failed and cleared lastMarks.
+  // That C-x 1 attempted { unread: 0, blocked: 0, working: 0 }, which failed and cleared lastMarks.
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").length === ${marksBeforeFail + 1}`,
   );
-  // A subsequent render with the same { unread: 0, blocked: 0 } retries and succeeds.
+  // A subsequent render with the same { unread: 0, blocked: 0, working: 0 } retries and succeeds.
   await press("C-x 3");
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").length === ${marksBeforeFail + 2}`,
   );
-  expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 0 });
+  expect((await marksHistory()).at(-1)).toEqual({
+    unread: 0,
+    blocked: 0,
+    working: 0,
+  });
   await press("C-x 1");
   await until(`document.querySelectorAll(".windows > .window").length === 1`);
 
@@ -474,14 +482,22 @@ test("the frame sends saved after saveLayout, marks when counts change, and writ
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.unread === 1`,
   );
-  expect((await marksHistory()).at(-1)).toEqual({ unread: 1, blocked: 0 });
+  expect((await marksHistory()).at(-1)).toEqual({
+    unread: 1,
+    blocked: 0,
+    working: 0,
+  });
 
   // Focusing the unread conversation window marks it read: unread returns to 0.
   await press("C-x o");
   await until(
     `window.__appCalls.filter((c) => c.command === "marks").at(-1)?.args.unread === 0`,
   );
-  expect((await marksHistory()).at(-1)).toEqual({ unread: 0, blocked: 0 });
+  expect((await marksHistory()).at(-1)).toEqual({
+    unread: 0,
+    blocked: 0,
+    working: 0,
+  });
 });
 
 test("windows opened on a closed agent move to /closed/<machine>/<id> in place and keep open and offline windows", async () => {

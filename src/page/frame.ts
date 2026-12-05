@@ -73,9 +73,12 @@
 import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import {
   agentAddress,
   agentName,
+  logHref,
+  logOfLink,
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
@@ -104,6 +107,7 @@ import {
 import { BOX, clippyCommand, startClippy, syncClippy } from "./clippy.ts";
 import { openClosed } from "./closed.ts";
 import { openConversation } from "./conversation.ts";
+import { familiesChanged } from "./family.ts";
 import {
   echo,
   focusPanelOf,
@@ -111,6 +115,7 @@ import {
   placeEcho,
   placeOf,
   resetPendingKeys,
+  runPageCommand,
   runRenameTab,
   setWindowCommand,
   showTitle,
@@ -130,17 +135,20 @@ import {
   readLayout,
   replaceWindow,
   resize,
+  splitBefore,
   splitWindow,
   type Window,
   windmove,
   windows,
 } from "./layout.ts";
+import { openLog } from "./log.ts";
 import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openNoteList } from "./note-list.ts";
 import { openNotes } from "./notes.ts";
 import { openOldNotes } from "./old-notes.ts";
+import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
@@ -153,7 +161,9 @@ import {
   showTheme,
 } from "./start.ts";
 import { openStats } from "./stats.ts";
-import { apply, store } from "./store.ts";
+import { openStatus } from "./status.ts";
+import { openStatusLog } from "./status-log.ts";
+import { apply, setStatusIssues, store } from "./store.ts";
 import { openStream, pageId } from "./stream.ts";
 
 /** What a buffer tells the frame (see the contract above). */
@@ -223,9 +233,12 @@ const OPENS: Record<BufferKind, Open> = {
   search: openSearch,
   notes: openNotes,
   "old-notes": openOldNotes,
+  status: openStatus,
+  "status-log": openStatusLog,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
+  log: openLog,
 };
 
 /** The page module of an address, or undefined for an address that is no buffer. */
@@ -369,8 +382,9 @@ export async function followAgent(
 }
 
 /**
- * Follows an agent link (followAgent) or a note link, which shows the note
- * on the notes page, as a click on the link does, or in the other window.
+ * Follows an agent link (followAgent), a note link (notes page), or a log
+ * link (standalone /status/log/... buffer), as a click on the link does, or
+ * in the other window.
  */
 export function followLink(
   element: Element,
@@ -378,10 +392,29 @@ export function followLink(
   otherWindow = false,
   focus = false,
 ): void {
+  const log = logOfLink(link);
+  if (log !== null) {
+    showFrom(element, logHref(log), otherWindow, focus);
+    return;
+  }
   const note = noteOfLink(link);
   const agent = agentName(link);
   if (note !== null) showFrom(element, noteHref(note), otherWindow, focus);
   else if (agent !== null) void followAgent(element, agent, otherWindow, focus);
+}
+
+/**
+ * Updates the tab's copy of active ambient health issues and notifies every
+ * open buffer (so e.g. an Ack on /status clears the overview badge in another
+ * window right away).
+ */
+export function updateStatusIssues(issues: HealthIssue[]): void {
+  const unchanged =
+    store.statusIssues.length === issues.length &&
+    JSON.stringify(store.statusIssues) === JSON.stringify(issues);
+  setStatusIssues(issues);
+  if (unchanged) return;
+  for (const { buffer } of opened.values()) buffer.changed?.();
 }
 
 /** Shows `url` in `target`, making `target` the active window when `focus` is true. */
@@ -667,7 +700,7 @@ const NO_WINDOW = {
 /** The last marks sent to the Ama app, so unchanged counts send nothing. */
 let lastMarks: TabMarks | undefined;
 
-/** Sends the tab's unread and blocked agent counts to the Ama app when they change. */
+/** Sends the tab's unread, blocked, and working agent counts to the Ama app when they change. */
 function sendMarks(): void {
   const bridge = appBridge();
   if (!bridge || !store.loaded) return;
@@ -678,7 +711,8 @@ function sendMarks(): void {
   if (
     lastMarks &&
     lastMarks.unread === next.unread &&
-    lastMarks.blocked === next.blocked
+    lastMarks.blocked === next.blocked &&
+    lastMarks.working === next.working
   )
     return;
   lastMarks = next;
@@ -1013,6 +1047,106 @@ export function displayOtherWindow(
   }
 }
 
+/** The address that the other window of `root`'s window shows, the one after it in the order of C-x o, or null in the only window. */
+export function addressBeside(root: HTMLElement): string | null {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id || windows(layout).length === 1) return null;
+  return windowById(otherWindow(layout, id))?.address ?? null;
+}
+
+/**
+ * Shows `address` beside the window of `root`, as C-x g shows a
+ * conversation's log (log.ts): in the window before root's that shows its
+ * buffer already, or else in a new window on the left of root's, which
+ * takes 40% of its width. That window becomes the active one.
+ */
+export function showBeside(root: HTMLElement, address: string): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (id) showBesideWindow(id, address);
+}
+
+/**
+ * Shows `address` in the window of `root`, as go does, and `beside` beside
+ * it, as the overview's C-x g shows a conversation with its log.
+ */
+export function goBeside(
+  root: HTMLElement,
+  address: string,
+  beside: string,
+): void {
+  const id = windowOf(root);
+  if (!id || id === BOX) return;
+  go(root, address);
+  showBesideWindow(id, beside);
+}
+
+function showBesideWindow(id: string, address: string): void {
+  const url = addressOf(new URL(address, location.href));
+  // The log's window takes the address again only when root's window is
+  // the window after it, where its cursor shows the conversation.
+  const there = windows(layout).find(
+    (window) =>
+      bufferOf(window.address) === bufferOf(url) &&
+      otherWindow(layout, window.id) === id,
+  );
+  if (there) {
+    setWindows([showBuffer(there, url)]);
+    enter(there.id);
+    return;
+  }
+  const before = new Set(windows(layout).map((window) => window.id));
+  const next = splitBefore(layout, id, url, 0.4);
+  const made = windows(next).find((window) => !before.has(window.id));
+  setLayout(next);
+  if (made) enter(made.id);
+}
+
+/**
+ * Shows `address` in the other window of the window of `root` in place of
+ * what it shows, without a change of its lists, as the log's cursor moves
+ * the conversation beside it (log.ts). With `focus`, that window becomes
+ * the active one, as the log's RET does.
+ */
+export function followInOtherWindow(
+  root: HTMLElement,
+  address: string,
+  focus = false,
+): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id) return;
+  const target = otherWindowOf(id);
+  const window = windowById(target);
+  if (!window) return;
+  const url = addressOf(new URL(address, location.href));
+  if (window.address !== url) setWindows([replaceBuffer(window, url)]);
+  if (focus) enter(target);
+}
+
+/**
+ * The log's q, as Emacs's quit-window: the window of `root` shows its
+ * previous buffer, or else closes, unless it is the only window, and the
+ * window after it in the order of C-x o takes the keys and, as the window
+ * that showBeside split, the closed window's space.
+ */
+export function quitWindow(root: HTMLElement): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (!id || !window) return;
+  const next = otherWindow(layout, id);
+  // The window after it, which the log was split off, gets its width back.
+  const rest = deleteWindow(layout, id, next);
+  if (window.back.length || !rest) {
+    if (window.back.length) setWindows([previousBuffer(window)]);
+    else echo("This is the only window");
+    return;
+  }
+  layout = rest;
+  enter(next);
+}
+
 /**
  * Where a pick of the buffer menu shows the buffer `name` in the window
  * `id`: at the address that the window's lists hold for it, with its
@@ -1030,12 +1164,10 @@ function pickedAddress(id: string, name: string): string {
 
 /** C-x b: the buffer menu, whose pick the active window shows. */
 function switchToBuffer(): void {
-  const window = activeWindow();
   openBufferMenu(
     "Switch to buffer",
     tab.recent,
     shownBuffers(),
-    window && bufferOf(window.address),
     (name) => show(active, pickedAddress(active, name)),
     switchToBuffer,
   );
@@ -1043,12 +1175,10 @@ function switchToBuffer(): void {
 
 /** C-x 4 b: the buffer menu, whose pick the other window shows. */
 function switchToBufferOtherWindow(): void {
-  const window = activeWindow();
   openBufferMenu(
     "Switch to buffer in the other window",
     tab.recent,
     shownBuffers(),
-    window && bufferOf(window.address),
     (name) => {
       // The show adds the history entry of the window that becomes active.
       leave();
@@ -1154,6 +1284,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
+  status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
@@ -1200,8 +1331,29 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
 const shownBuffers = () =>
   new Set(windows(layout).map((window) => bufferOf(window.address)));
 
-setWindowCommand((command) => {
+setWindowCommand((command, arg) => {
   if (command.startsWith("clippy")) return clippyCommand(command);
+  if (
+    command === "scroll-other-window" ||
+    command === "scroll-other-window-down"
+  ) {
+    const scrollCmd =
+      command === "scroll-other-window" ? "page-down" : "page-up";
+    const boxRoot = shown.get(BOX)?.root;
+    const visibleBox =
+      boxRoot && !boxRoot.closest("[hidden]") ? boxRoot : undefined;
+    const targetRoot = boxActive
+      ? shown.get(active)?.root
+      : windows(layout).length > 1
+        ? shown.get(otherWindow(layout, active))?.root
+        : visibleBox;
+    if (!targetRoot) {
+      echo("There is no other window");
+      return;
+    }
+    runPageCommand(targetRoot, scrollCmd, arg);
+    return;
+  }
   // From the box, a move between windows goes back to the layout, and the
   // other commands act on the layout's active window, which takes the keys.
   if (boxActive) {
@@ -1393,6 +1545,7 @@ document.addEventListener("click", (e) => {
     return;
   e.preventDefault();
   if (link.dataset.agent) void followAgent(link, link.dataset.agent);
+  else if (link.dataset.amaLog) followLink(link, link.dataset.amaLog);
   else show(linkWindow(link), addressOf(new URL(link.href)));
 });
 
@@ -1533,6 +1686,12 @@ queueMicrotask(() => {
   );
   bridge?.on("rename", runRenameTab);
 
+  // Capture browser errors/warnings and upload batched entries to the server.
+  installPageLogCapture({
+    pageId,
+    getPath: () => activeWindow()?.address ?? location.pathname,
+  });
+
   // The stream of the store. It comes back by itself, and the server then
   // sends the full state again. It also names the frame's code, for the
   // live reload, and takes ama live eval page/<id> for the active window's
@@ -1548,6 +1707,7 @@ queueMicrotask(() => {
       );
       apply(change);
       for (const address of closed) dropClosed(address);
+      familiesChanged();
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
       sendMarks();
@@ -1563,6 +1723,9 @@ queueMicrotask(() => {
       store.down = !up;
       for (const { buffer } of opened.values()) buffer.changed?.();
       syncClippy();
+    },
+    statusIssues: (issues) => {
+      updateStatusIssues(issues);
     },
     live: () => bufferIn(keysWindow())?.live(),
   });

@@ -338,6 +338,16 @@ const PAGES: [string, () => string, string][] = [
     () => `/closed/local/${CLOSED.record.id}`,
     `document.getElementById("title").textContent === ${JSON.stringify(NAME)}`,
   ],
+  [
+    "the status page",
+    () => "/status",
+    `document.querySelectorAll("#status-sections .comp-row").length > 0`,
+  ],
+  [
+    "a standalone status log page",
+    () => `/status/log/runner/local/${pane}`,
+    `document.querySelector(".status-log-page .log-viewer") !== null`,
+  ],
 ];
 
 for (const [name, path, loaded] of PAGES) {

@@ -36,6 +36,9 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =src/runner/codex.test.ts=, in ~just test~.
 - Seen :: [2026-12-05 Sat], once: in a full ~just test~ on the branch ~org-notes~ at a load of 3.2, the first expectation after ~adapter.prompt~ failed, the one on the last message that the adapter sent (line 359). The file passed alone right after, and the next full run passed. The branch changes nothing in =src/runner/=.
+** "a row that the cursor reaches shows between the head and the hint, also the first and the last"
+
+- Seen :: [2026-12-06 Sun], once, in =test/keys-log.ts= when it ran in one ~just keys~ process after =test/keys-outline.ts=: "timed out waiting for the row after M->, clear of the head and the hint". Load average 1.6. The check passed alone and in a run of its whole file. In the usual order, =keys-log.ts= runs before =keys-outline.ts=.
 
 * Failing every run, not flaky
 

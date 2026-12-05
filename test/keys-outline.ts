@@ -1,0 +1,341 @@
+// Keyboard check of the overview's outline in headless Chrome: branches
+// under the agent that they were forked from, a worker under the agent
+// that started it (src/view/outline.ts, BRIEF.org, "Branches on the
+// overview"). `just keys` runs it with the other key checks.
+//
+// The family is real, as in keys-log.ts: a fake agent on a Claude Code
+// transcript that the check writes, and branches that the fork route
+// starts at its blocks.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { OlderPage } from "../src/server/conversation.ts";
+import type { AgentsJson } from "../src/view/view.ts";
+import {
+  js,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  until,
+} from "./browser.ts";
+import {
+  CHECK_MS,
+  fakeConfigProfile,
+  fakeSession,
+  waitFor,
+} from "./fake-session.ts";
+
+const session = fakeSession("outline");
+const CLAUDE_DIR = join(session.dir, "claude");
+const PROJECT = join(CLAUDE_DIR, "projects", "-tmp");
+const TRANSCRIPT = { agent: "claude", configDir: CLAUDE_DIR };
+
+setDefaultTimeout(CHECK_MS);
+
+/** The family's turns: their prompts and their minutes before now. */
+const R1 = ["Calls drop for good when the relay restarts. Find out why.", 60];
+const R2 = ["What does B need on the relay's side?", 53];
+const R3 = ["Start with A. Keep the patch small.", 47];
+const B3 = ["Build B instead of A: the going-away frame.", 46];
+const H3 = ["Try the resume token in a header.", 20];
+type Turn = typeof R1;
+
+/** A Claude Code transcript of the turns, each a prompt and a reply a minute later. */
+function transcript(sessionId: string, turns: Turn[]): string {
+  let parent: string | null = null;
+  const line = (minutes: number, record: object) => {
+    const uuid = crypto.randomUUID();
+    const text = `${JSON.stringify({
+      ...record,
+      uuid,
+      parentUuid: parent,
+      sessionId,
+      cwd: "/tmp",
+      timestamp: new Date(Date.now() - minutes * 60_000).toISOString(),
+    })}\n`;
+    parent = uuid;
+    return text;
+  };
+  return turns
+    .map(
+      ([prompt, minutes]) =>
+        line(Number(minutes), {
+          type: "user",
+          message: { role: "user", content: String(prompt) },
+        }) +
+        line(Number(minutes) - 1, {
+          type: "assistant",
+          message: {
+            role: "assistant",
+            model: "claude-opus-5-5",
+            content: [{ type: "text", text: `Done: ${prompt}` }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 20_000, output_tokens: 500 },
+          },
+        }),
+    )
+    .join("");
+}
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
+let base = "";
+/** The branch of the root after its turn 2. */
+let b = "";
+/** The branch of `b` at turn 2, which `b` shares with the root. */
+let header = "";
+
+const post = (path: string, body: object) =>
+  fetch(new URL(path, base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base.slice(0, -1) },
+    body: JSON.stringify(body),
+  });
+
+async function agentView(id: string) {
+  const res = await fetch(new URL("api/agents", base));
+  const view = (await res.json()) as AgentsJson;
+  return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === id);
+}
+
+/** Forks `source` after the turn of `turn`, names the branch, and writes its transcript of `turns`. Returns its ID. */
+async function branch(
+  source: string,
+  name: string,
+  turn: Turn,
+  turns: Turn[],
+): Promise<string> {
+  const res = await fetch(
+    new URL(`api/agents/local/${source}/conversation`, base),
+  );
+  const { entries } = (await res.json()) as OlderPage;
+  const reply = entries.find(
+    (e) => e.kind === "reply" && "text" in e && e.text === `Done: ${turn[0]}`,
+  );
+  if (!reply) throw new Error(`no reply to "${turn[0]}" in ${source}`);
+  const forked = await post(`api/agents/local/${source}/fork`, {
+    name,
+    id: crypto.randomUUID(),
+    at: reply.at,
+  });
+  if (!forked.ok) throw new Error(`fork: ${await forked.text()}`);
+  const { agentId } = (await forked.json()) as { agentId: string };
+  await waitFor(
+    async () => !!(await agentView(agentId))?.session?.value,
+    "the branch's conversation",
+  );
+  const own = (await agentView(agentId))?.session?.value ?? "";
+  await Bun.write(join(PROJECT, `${own}.jsonl`), transcript(own, turns));
+  return agentId;
+}
+
+const ROWS = `[...document.querySelectorAll(".buffer.overview #rows tr.agent")]`;
+/** Each agent row: its agent's ID, its depth in the outline, and "slim" for a row that the filters hide. */
+const rows = () =>
+  js<string[]>(
+    `${ROWS}.map((tr) => [tr.dataset.key.split("/")[1], tr.style.getPropertyValue("--depth").trim() || "0", ...(tr.classList.contains("slim") ? ["slim"] : [])].join(" "))`,
+  );
+const row = (id: string) =>
+  `document.querySelector('.buffer.overview tr.agent[data-key="agent local/${id}"]')`;
+const select = async (id: string) => {
+  await js(`${row(id)}.querySelector("td.when").click()`);
+  await until(`${row(id)}.classList.contains("selected")`);
+};
+const echo = () =>
+  js<string>(`document.querySelector("#echo")?.textContent ?? ""`);
+
+async function overview(query = ""): Promise<void> {
+  await load(new URL(query, base).href);
+  await until(`${ROWS}.length > 0`);
+}
+
+beforeAll(async () => {
+  session.start();
+  mkdirSync(PROJECT, { recursive: true });
+  const conversation = crypto.randomUUID();
+  await Bun.write(
+    join(PROJECT, `${conversation}.jsonl`),
+    transcript(conversation, [R1, R2, R3]),
+  );
+  const workspace = await session.workspace("relay", "relay", "/tmp");
+  await session.agent("relay", workspace, {
+    name: "relay reconnect",
+    folder: "/tmp",
+    continue: conversation,
+    transcript: TRANSCRIPT,
+  });
+  await session.agent("docs", workspace, {
+    name: "relay docs",
+    folder: "/tmp",
+  });
+  // A fork runs the agent's profile as config.yaml names it.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `profiles:\n  fake: ${fakeConfigProfile(TRANSCRIPT)}\n`,
+  );
+  dashboard = await startTestDashboard(session);
+  base = dashboard.url.href;
+  await waitFor(
+    async () => (await agentView("relay"))?.session?.agent === "claude",
+    "the root's session",
+  );
+  await post("api/settings", { showSubAgents: true });
+  b = await branch("relay", "reconnect B", R2, [R1, R2, B3]);
+  header = await branch(b, "token in header", R2, [R1, R2, H3]);
+  await session.agent("review", workspace, {
+    name: "review B diff",
+    folder: "/tmp",
+    parent: b,
+  });
+  await session.reportAgent(header, "claude", "working");
+  await waitFor(
+    async () => (await agentView(header))?.status === "working",
+    "the working branch",
+  );
+  await startChrome(join(session.dir, "chrome"), base);
+}, 120_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+});
+
+test("a branch nests under the agent that it was forked from, and a worker under its starter, before the branches", async () => {
+  await overview("?sort=age-desc");
+  expect(await rows()).toEqual([
+    "relay 0",
+    `${b} 1`,
+    "review 2",
+    `${header} 2`,
+    "docs 0",
+  ]);
+  // The branch names the turn that it left at, and the line's agent where
+  // the log draws it from another one than its parent.
+  const lineage = (id: string) =>
+    js<string>(`${row(id)}.querySelector(".lineage").textContent`);
+  expect(await lineage(b)).toBe("⑂ turn 2");
+  expect(await lineage(header)).toBe("⑂ turn 2 of relay reconnect");
+  expect(
+    await js<number>(`${row(header)}.querySelectorAll(".guides i").length`),
+  ).toBeGreaterThan(0);
+});
+
+test("→ and ← move down and up the tree, ^ selects the parent, and M-N and M-P step through the family's branches", async () => {
+  await overview("?sort=age-desc");
+  await select("relay");
+  await press("<right>");
+  expect(await selected()).toEqual([`agent local/${b}`]);
+  await press("<right>");
+  expect(await selected()).toEqual(["agent local/review"]);
+  await press("^");
+  expect(await selected()).toEqual([`agent local/${b}`]);
+  // The worker is no branch.
+  await press("M-N");
+  expect(await selected()).toEqual([`agent local/${header}`]);
+  await press("M-N");
+  expect(await echo()).toBe("The family's last branch");
+  await press("M-P");
+  await press("M-P");
+  expect(await selected()).toEqual(["agent local/relay"]);
+  await press("^");
+  expect(await echo()).toBe("Not a branch or a worker");
+  await select(header);
+  await press("<left>");
+  await press("<left>");
+  expect(await selected()).toEqual(["agent local/relay"]);
+});
+
+test("TAB folds the rows under an agent into a summary, a click on it unfolds them, and TAB on a plain row folds its group", async () => {
+  await overview("?sort=age-desc");
+  await select(b);
+  await press("TAB");
+  expect(await rows()).toEqual(["relay 0", `${b} 1`, "docs 0"]);
+  expect(await selected()).toEqual([`agent local/${b}`]);
+  const summary = `${row(b)}.querySelector("td.pane .fold-sum")`;
+  expect(await js<string>(`${summary}.textContent.trim()`)).toBe("⑂ 2 ▸");
+  expect(
+    await js<string[]>(
+      `[...${summary}.querySelectorAll(".square")].map((s) => s.className)`,
+    ),
+  ).toEqual(["square s-unsummarized", "square s-working"]);
+  // The view saves the fold with the folded groups.
+  expect(
+    await js<string[]>(
+      `JSON.parse(localStorage.getItem("herdr-dashboard-view")).collapsed`,
+    ),
+  ).toEqual([`agent local/${b}`]);
+  await js(`${summary}.click()`);
+  await until(`${ROWS}.length === 5`);
+  await select(b);
+  await press("TAB");
+  await until(`${ROWS}.length === 3`);
+  await press("<right>");
+  await until(`${ROWS}.length === 5`);
+  await select("docs");
+  await press("TAB");
+  await until(`${ROWS}.length === 0`);
+  await press("TAB");
+  await until(`${ROWS}.length === 5`);
+});
+
+test("a parent that the filters hide stays as a slim row, so the tree keeps its shape", async () => {
+  await overview("?status=working");
+  expect(await rows()).toEqual(["relay 0 slim", `${b} 1 slim`, `${header} 2`]);
+  expect(
+    await js<string>(`${row(b)}.querySelector("td.note").textContent`),
+  ).toBe("hidden by the filters");
+  // A slim row is its agent's row: the keys reach it.
+  await select(header);
+  await press("^");
+  expect(await selected()).toEqual([`agent local/${b}`]);
+});
+
+test("grouped by status, the rows stand flat, and a branch names its line of parents", async () => {
+  await overview("?group=status");
+  expect((await rows()).every((line) => line.endsWith(" 0"))).toBe(true);
+  expect(
+    await js<string>(`${row(header)}.querySelector(".lineage").textContent`),
+  ).toBe("⑂ relay reconnect › reconnect B");
+  expect(
+    await js<string>(`${row("review")}.querySelector(".lineage").textContent`),
+  ).toBe("↳ relay reconnect › reconnect B");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".buffer.overview .guides").length`,
+    ),
+  ).toBe(0);
+});
+
+test("C-x g shows the selected agent's conversation with the log of its branches beside it", async () => {
+  await overview();
+  await select(header);
+  await press("C-x g");
+  await until(`!!document.querySelector(".buffer.log .log-row")`);
+  await until(`!!document.querySelector(".buffer.conversation")`);
+  expect(
+    await js<string>(
+      `document.querySelector(".buffer.log .ref.current")?.textContent ?? ""`,
+    ),
+  ).toContain("token in header");
+});
+
+test("a merge marks its source's row and its target's row", async () => {
+  const merged = await post("api/agents/local/relay/merge", {
+    source: b,
+    way: "message",
+    text: "B works: the going-away frame is in.",
+  });
+  expect(merged.ok).toBe(true);
+  await overview("?sort=age-desc");
+  const lines = (id: string) =>
+    js<string[]>(
+      `[...${row(id)}.querySelectorAll(".lineage")].map((line) => line.textContent)`,
+    );
+  await until(`!!${row(b)}.querySelector("td.pane .merged-tag")`);
+  expect(await lines(b)).toEqual(["⑂ turn 2", "⇢ relay reconnect just now"]);
+  expect(await lines("relay")).toEqual(["⇠ merged reconnect B just now"]);
+});

@@ -39,7 +39,9 @@ export function agentStartEntries(
     });
   const metas = metaProfileNames(config);
   const meta: PaletteEntry = {
-    label: "Start meta agent",
+    label: "agent-start-meta",
+    doc: "Start meta agent",
+    section: "Agents",
     run: () => {
       if (metas.length <= 1) {
         startMeta(metas[0] ?? META_PROFILE);
@@ -72,7 +74,9 @@ export function agentStartEntries(
       { signal },
     );
   const scratch: PaletteEntry = {
-    label: "Start scratch agent",
+    label: "agent-start-scratch",
+    doc: "Start scratch agent",
+    section: "Agents",
     run: () => {
       const machines = [...store.targets.values()].map((t) => t.info);
       if (machines.length <= 1) {

@@ -12,6 +12,8 @@ import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
+import { dashboardStateDir, type Env } from "../runner/paths.ts";
+import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -34,6 +36,7 @@ import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
+import { answerBranches } from "./branches.ts";
 import {
   checkAction,
   checkHost,
@@ -59,6 +62,7 @@ import {
   handleSubagentRequest,
 } from "./conversation.ts";
 import {
+  addCopilotLog,
   askSuggestions,
   type CopilotAsker,
   restart,
@@ -76,6 +80,7 @@ import {
 import { Switcher } from "./harness.ts";
 import iconSvg from "./icon.svg" with { type: "text" };
 import { openLink } from "./links.ts";
+import { installConsoleCapture, StatusLogs } from "./log-buffer.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
@@ -104,6 +109,11 @@ import {
   quotaPolicyFile,
 } from "./quota-policy.ts";
 import { type ReadCalls, readSpends } from "./quota-seed.ts";
+import {
+  ProxySessions,
+  type WatchUsage,
+  watchUsage,
+} from "./quota-sessions.ts";
 import { resumeAllRoute } from "./reboot.ts";
 import { followMachine } from "./records.ts";
 import {
@@ -139,6 +149,15 @@ import {
   summaryKey,
 } from "./state.ts";
 import { loadStats, Stats, statsFile } from "./stats.ts";
+import {
+  type LiveUndo,
+  loadStatusIssues,
+  type ProbeLocal,
+  type RestartDashboard,
+  StatusService,
+  type SyncMachine,
+  statusIssuesFile,
+} from "./status.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
 
@@ -184,15 +203,58 @@ export interface DashboardOptions {
   fetchPrices?: () => Promise<unknown>;
   /** Asks CLIProxyAPI for the quota (quota.ts). Tests pass a stand-in, so no check reaches the proxy. */
   askQuota?: AskProxy;
+  /** Subscribes to CLIProxyAPI's usage stream, for the sessions of each account (quota-sessions.ts). Tests pass a stand-in, so no check reaches the proxy. */
+  watchUsage?: WatchUsage;
   /** Reads a machine's model calls for the seed of the quota's history (quota-seed.ts). Tests pass a stand-in, so no check reads Robert's transcripts. */
   readCalls?: ReadCalls;
   /** Searches the sessions' transcripts on the machines for GET /api/search (search.ts). Tests pass a stand-in, so no check scans Robert's transcripts. */
   searchSessions?: SearchSessions;
   /** Runs `ama mcp`, its sign-ins, and their SSH tunnels on the machines (mcp.ts): realMcpBackend. Tests pass a stand-in (fixtures/mcp.ts), so no check reads or writes Robert's config files or signs in. */
   mcp: McpBackend;
+  /** Optional shared status log buffers; created per dashboard instance when omitted. */
+  statusLogs?: StatusLogs;
+  /** Captures console.log/warn/error into `statusLogs.server` (true for `ama serve`, false by default in tests). */
+  captureConsole?: boolean;
+  /** Stand-in for local OS metrics probing in tests. */
+  probeLocal?: ProbeLocal;
+  /** OS metrics poll interval while /api/status/events has subscribers. */
+  probeIntervalMs?: number;
+  /** Stand-in for restarting local or remote dashboard services in tests. */
+  restartDashboard?: RestartDashboard;
+  /** Stand-in for `POST /api/status/live/undo` in tests. */
+  liveUndo?: LiveUndo;
+  /** Stand-in for `POST /api/status/machines/:machine/sync` in tests. */
+  syncMachine?: SyncMachine;
+  /** Optional environment override for status/log helpers (defaults to process.env). */
+  env?: Env;
 }
 
 export async function startDashboard(options: DashboardOptions) {
+  const statusLogs = options.statusLogs ?? new StatusLogs();
+  const restoreConsole = options.captureConsole
+    ? installConsoleCapture(statusLogs.server, "server", LAUNCHD)
+    : () => {};
+  const removeCopilotLog = addCopilotLog(statusLogs.subsystems.copilot);
+  try {
+    return await startDashboardWithLogs(
+      options,
+      statusLogs,
+      restoreConsole,
+      removeCopilotLog,
+    );
+  } catch (err) {
+    restoreConsole();
+    removeCopilotLog();
+    throw err;
+  }
+}
+
+async function startDashboardWithLogs(
+  options: DashboardOptions,
+  statusLogs: StatusLogs,
+  restoreConsole: () => void,
+  removeCopilotLog: () => void,
+) {
   const { targets, port, concurrency } = options;
   const file = savedFile(options.stateDir);
   const closedPath = closedFile(options.stateDir);
@@ -269,12 +331,20 @@ export async function startDashboard(options: DashboardOptions) {
     client: realClient,
     concurrency,
     save,
+    log: statusLogs.subsystems.auto,
   });
   // Listens before the first snapshot too, so it knows each agent's status.
-  const stopAuto = startAutoSummaries(store, refresher);
+  const stopAuto = startAutoSummaries(
+    store,
+    refresher,
+    statusLogs.subsystems.auto,
+  );
   // The agent routes send their requests to the runners through these (requests.ts).
   const follow = (target: Target) =>
-    followMachine(target, store, closed, { retryMs: 1_000 });
+    followMachine(target, store, closed, {
+      retryMs: 1_000,
+      log: statusLogs.watch(target.id),
+    });
   const machines = new Map(
     targets.map((target) => [target.id, follow(target)]),
   );
@@ -314,22 +384,44 @@ export async function startDashboard(options: DashboardOptions) {
   const cleaner = new Cleaner(store, options.cleanup, machines, save);
   cleaner.restore(saved.cleanups ?? [], targets);
   const switcher = new Switcher(store, machines);
-  const mcp = new McpManager(store, targets, machines, options.mcp);
-  const pages = new PageStreams();
+  const mcp = new McpManager(
+    store,
+    targets,
+    machines,
+    options.mcp,
+    undefined,
+    statusLogs.subsystems.mcp,
+  );
+  const pages = new PageStreams({ logs: statusLogs });
   const app = new AppLogic();
   const quotaHistoryPath = quotaHistoryFile(options.stateDir);
   const quotaHistorySaver = saver(quotaHistoryPath, () => quotaHistory.saved());
   const quotaHistory = new QuotaHistory(
     await loadQuotaHistory(quotaHistoryPath),
     quotaHistorySaver.save,
-    () => readSpends(stats, targets, options.readCalls),
+    // A machine that still connects gets a read; one known offline does not.
+    () =>
+      readSpends(
+        stats,
+        targets,
+        options.readCalls,
+        new Set(
+          store
+            .state()
+            .targets.filter((t) => t.status === "offline")
+            .map((t) => t.id),
+        ),
+      ),
   );
   const quotaPolicyPath = quotaPolicyFile(options.stateDir);
   const quotaPolicySaver = saver(quotaPolicyPath, () => quotaPolicy.saved());
+  const quotaEvents = await QuotaEventLog.load(
+    quotaPolicyEventsFile(options.stateDir),
+  );
   const quotaPolicy = new QuotaPolicyManager(
     await loadQuotaPolicy(quotaPolicyPath),
     quotaPolicySaver.save,
-    await QuotaEventLog.load(quotaPolicyEventsFile(options.stateDir)),
+    quotaEvents,
   );
   const quotaPusher = new QuotaPusher();
   const onlineTargets = () => {
@@ -378,7 +470,47 @@ export async function startDashboard(options: DashboardOptions) {
     options.askQuota,
     quotaHistory,
     quotaPolicy,
+    new ProxySessions(
+      options.watchUsage ?? watchUsage,
+      (session) => store.agentOfSession(session),
+      statusLogs.subsystems.quota,
+    ),
+    statusLogs.subsystems.quota,
   );
+  // Isolate AMA_STATE_DIR only when a caller overrides --state-dir and
+  // AMA_STATE_DIR is unset, so test/dev servers never read Robert's real
+  // code/log.jsonl while test harnesses that explicitly set AMA_STATE_DIR
+  // (such as test/fake-session.ts + test/browser.ts) keep their runner root.
+  const statusEnv: Env =
+    options.env ??
+    (!process.env.AMA_STATE_DIR &&
+    options.stateDir !== dashboardStateDir(process.env)
+      ? { ...process.env, AMA_STATE_DIR: options.stateDir }
+      : process.env);
+  const statusIssuesPath = statusIssuesFile(options.stateDir);
+  const savedStatusIssues = await loadStatusIssues(statusIssuesPath);
+  const statusIssuesSaver = saver(statusIssuesPath, () => status.savedIssues());
+  const status = new StatusService({
+    store,
+    closed,
+    targets,
+    machines,
+    logs: statusLogs,
+    pages,
+    refresher,
+    quota,
+    quotaEvents,
+    mcp,
+    editor: options.editor,
+    env: statusEnv,
+    probeLocal: options.probeLocal,
+    probeIntervalMs: options.probeIntervalMs,
+    restartDashboard: options.restartDashboard,
+    liveUndo: options.liveUndo,
+    syncMachine: options.syncMachine,
+    savedIssues: savedStatusIssues,
+    saveIssues: statusIssuesSaver.save,
+  });
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
@@ -422,6 +554,7 @@ export async function startDashboard(options: DashboardOptions) {
     app,
     clippyFolder: join(options.stateDir, "clippy"),
     mcp,
+    status,
   });
   // Build the desktop app's logic in the background so startup stays fast
   // (BRIEF.org L5, "The backend's side").
@@ -446,12 +579,17 @@ export async function startDashboard(options: DashboardOptions) {
     server,
     pages,
     app,
+    status,
+    statusLogs,
     /** config.yaml's settings now. */
     get config() {
       return store.getConfig();
     },
     /** Stops everything and waits for the files that are being saved. */
     async stop() {
+      status.stop();
+      restoreConsole();
+      removeCopilotLog();
       for (const machine of machines.values()) machine.stop();
       stopAuto();
       stopQuotaSync();
@@ -476,6 +614,7 @@ export async function startDashboard(options: DashboardOptions) {
         quotaHistorySaver.flushed(),
         quotaPolicySaver.flushed(),
         quotaPusher.flushed(),
+        statusIssuesSaver.flushed(),
       ]);
     },
   };
@@ -550,6 +689,8 @@ export interface ServeOptions {
   clippyFolder?: string;
   /** The MCP routes and sign-ins (mcp.ts). Without it, these routes answer 404. */
   mcp?: McpManager;
+  /** Internal status aggregator, log streams, and operational controls (status.ts). */
+  status?: StatusService;
 }
 
 /**
@@ -576,6 +717,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     app,
     notes,
     org,
+    status,
   } = options;
   const locate = (id: string, machine?: string) =>
     locateAgent(id, machine, store, closed, targets);
@@ -603,6 +745,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       switcher,
       save,
       conversations,
+      closed,
       list,
       ask,
     );
@@ -641,6 +784,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   return Bun.serve({
     hostname: "127.0.0.1",
     port: options.port,
+    // Bun's default 10 s idle timeout is shorter than remote SSH calls such as
+    // log reads (15 s) and transcript reads (30 s), which otherwise drop the
+    // HTTP socket before the server can return an error or chunk.
+    idleTimeout: 60,
     // Bun lets this server share a taken port by default, and then a stray
     // second server takes some of the first one's requests. So a second one
     // fails instead.
@@ -660,11 +807,14 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         new Response(null, { status: 302, headers: { location: "/closed" } }),
       "/closed/:machine/:pane": framePage,
+      "/branches/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
       "/search": framePage,
       "/notes": framePage,
       "/old-notes": framePage,
+      "/status": framePage,
+      "/status/log/*": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
       // Chrome ignores an SVG data: URL in a manifest and takes a changed icon
       // only from a new URL, so a change to icon.svg needs a new `v` there.
@@ -673,13 +823,17 @@ export function serve(options: ServeOptions): Server<undefined> {
       }),
       "/api/state": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        // The code that this server runs, for ama live.
-        Response.json({ ...store.state(), code: runningCode }),
+        // The code that this server runs, for ama live, plus ambient health issues.
+        Response.json({
+          ...store.state(),
+          code: runningCode,
+          statusIssues: status?.issues() ?? [],
+        }),
       "/api/agents": (req, server) =>
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, notes, org, pages),
+        eventStream(req, server, store, notes, org, pages, status),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -688,6 +842,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         errorResponse(404, "Not found"),
       "/api/pages": (req, server) =>
         checkHost(req, server.port, tailnet) ?? Response.json(pages?.list()),
+      "/api/pages/:id/logs": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.ingestClientLogsRoute(req, "page", req.params.id) ??
+        errorResponse(404, "Not found"),
       // Ama desktop app logic bundle and SSE stream (app.ts; BRIEF.org,
       // "The backend's side").
       [APP_ROUTES.logic]: (req, server) =>
@@ -697,6 +856,58 @@ export function serve(options: ServeOptions): Server<undefined> {
       [APP_ROUTES.events]: (req, server) =>
         checkHost(req, server.port, tailnet) ??
         (app && pages ? app.eventStream(req, server, pages) : undefined) ??
+        errorResponse(404, "Not found"),
+      "/api/app/:id/logs": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.ingestClientLogsRoute(req, "app", req.params.id) ??
+        errorResponse(404, "Not found"),
+      // Internal status, OS metrics, log reading/streaming, and operational controls (status.ts).
+      "/api/status": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.statusRoute(req) ??
+        errorResponse(404, "Not found"),
+      "/api/status/runners": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.runnersRoute(req) ??
+        errorResponse(404, "Not found"),
+      "/api/status/events": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.eventsRoute(req, server) ??
+        errorResponse(404, "Not found"),
+      "/api/status/issues/ack": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.ackRoute(req) ??
+        errorResponse(404, "Not found"),
+      "/api/status/logs/*": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        status?.logsRoute(req, server) ??
+        errorResponse(404, "Not found"),
+      "/api/status/runners/:machine/:id/reload": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.reloadRunnerRoute(req, req.params) ??
+        errorResponse(404, "Not found"),
+      "/api/status/machines/:machine/reconnect": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.reconnectMachineRoute(req.params.machine) ??
+        errorResponse(404, "Not found"),
+      "/api/status/machines/:machine/sync": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.syncMachineRoute(req, server, req.params.machine) ??
+        errorResponse(404, "Not found"),
+      "/api/status/servers/:machine/restart": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.restartServerRoute(req.params.machine) ??
+        errorResponse(404, "Not found"),
+      "/api/status/live/undo": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        status?.liveUndoRoute(server) ??
         errorResponse(404, "Not found"),
       // A module that ama live eval sent to a page or app, and its answer.
       "/api/eval/:token": (req, server) =>
@@ -922,6 +1133,14 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/branches": (req, server) => {
+        // A family of long conversations takes a while to read.
+        server.timeout(req, 0);
+        return (
+          checkHost(req, server.port, tailnet) ??
+          answerBranches(req, { store, closed, reader: conversations }, targets)
+        );
+      },
       "/api/search": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerSearch(
@@ -1345,6 +1564,7 @@ function eventStream(
   notes: Notes | undefined,
   org: OrgNotes | undefined,
   pages: PageStreams | undefined,
+  status: StatusService | undefined,
 ): Response {
   // Changes can be minutes apart, so the connection must not time out while idle.
   server.timeout(req, 0);
@@ -1362,15 +1582,25 @@ function eventStream(
       const send = (change: Change) =>
         write(`data: ${JSON.stringify(change)}\n\n`);
       const page = pages?.start("frame", req, write);
-      send({ type: "state", state: store.state() });
+      send({
+        type: "state",
+        state: {
+          ...store.state(),
+          ...(status ? { statusIssues: status.issues() } : {}),
+        },
+      });
       send(store.configChange());
       send(store.snippetsChange());
       send(store.quotaChange());
       if (notes) send({ type: "notes", ...notes.snapshot() });
       if (org) send({ type: "org", ...org.snapshot() });
       const stop = store.listen(send);
+      const stopIssues = status?.listenIssues((issues) =>
+        write(`event: status-issues\ndata: ${JSON.stringify(issues)}\n\n`),
+      );
       unlisten = () => {
         stop();
+        stopIssues?.();
         page?.end();
       };
     },

@@ -259,6 +259,10 @@ completion:
   # For how many milliseconds your typing pauses before a suggestion is
   # asked for.
   copilot-idle-delay: 300
+  # Whether a pause asks for a suggestion with the cursor inside the text.
+  # With false, a pause asks only when nothing but white space follows the
+  # cursor. copilot-complete asks anywhere.
+  copilot-inside-text: false
   # The command of GitHub's Copilot language server, for copilot-model
   # github, as a list of words. The server runs it on its own machine and
   # finds it on its PATH, as it does codex.
@@ -504,6 +508,7 @@ keys:
     toggle-fold-all: [S-TAB]
     fold: [←]
     unfold: [→]
+    branch-log: [C-x g]
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
@@ -511,7 +516,7 @@ keys:
     close-and-cleanup: [K]
     stop: [C-c C-k]
     resume: [R]
-    fork: [F, C-c f]
+    new-branch: [F, C-c f]
     restart: []
     manage-mcp: []
     new-conversation: [s-k]
@@ -529,12 +534,27 @@ keys:
     recently-closed: []
     stats: []
     quota: []
+    status: []
+    toggle-follow: [f]
+    toggle-wrap: [t w, W]
+    scroll-left: [←, C-b]
+    scroll-right: [→, C-f]
+    cycle-source: [s]
+    cycle-level: [l]
+    load-earlier: ["["]
+    open-in-editor: ["C-c '"]
+    copy-log-link: [w I]
+    copy-log-text: [w w]
+    toggle-line-selection: [C-SPC, C-@]
+    select-all-log-lines: []
     notes: [C-c n a]
     new-note: [C-c n s]
     old-notes: []
     jump: [M-j]
     backward-block: [C-c C-p]
     forward-block: [C-c C-n]
+    branch-point: ["^"]
+    reset-branch: [x]
     manage-global-mcp: []
     reset-filters: []
     reload: [g]
@@ -575,6 +595,8 @@ keys:
     delete-other-windows: [C-x 1]
     balance-windows: [C-x +]
     other-window: [C-x o]
+    scroll-other-window: [C-M-v]
+    scroll-other-window-down: [C-M-V]
     windmove-right: [s-f, M-s-→]
     windmove-left: [s-b, M-s-←]
     windmove-up: [s-p, M-s-↑]
@@ -681,6 +703,8 @@ keys:
     set-mark-command: [C-SPC, C-@]
     pop-to-mark-command: []
     exchange-point-and-mark: [C-x C-x]
+    upcase-region: [C-x C-u]
+    downcase-region: [C-x C-l]
     undo: [C-z, s-z]
     open-note: [RET]
     edit-note: [e]
@@ -744,6 +768,9 @@ keys:
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]
+    branch-parent: [^]
+    next-branch: [M-N]
+    previous-branch: [M-P]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     leave-notes: [ESC]
@@ -763,6 +790,7 @@ keys:
     quote-into-prompt: [w >]
     copy-quote: [w <]
     view-block: ["C-c '"]
+    show-runner-log: []
     show-summary: [t s]
     show-context: [t c]
     show-tools: [t t]
@@ -780,6 +808,12 @@ keys:
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]
+    branch-menu: [C-c g b]
+    merge-menu: [C-c g m]
+    side-menu: [C-c g z]
+    merge: [C-c C-c]
+    cancel-merge: [C-c C-k]
+    next-merge-way: [C-c C-t]
     pin-block: [C-x r m]
     pin-box: [C-x r b]
     next-pin: [C-x r n]
@@ -792,6 +826,8 @@ keys:
     cancel-edit: [ESC, C-c k, C-c C-k]
     fetch-quota: []
     quota-window: []
+    next-branch: [M-N]
+    previous-branch: [M-P]
   # The Recently closed page at /closed.
   closed:
     next-row: [n, C-n, ↓]
@@ -881,6 +917,46 @@ keys:
     rename-section: [RET, e]
     show-state: [t d]
     sort-by: [t s]
+  # The internal status and logs page at /status.
+  status:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-log: [RET]
+    open-log-other-window: [M-RET]
+    restart-component: [R]
+    search: [/, C-s]
+    toggle-closed-runners: [t c]
+    ack-issues: [a]
+    close-log: [q]
+  # The standalone log viewer buffer at /status/log/....
+  status-log:
+    next-row: [↓, C-n, n]
+    previous-row: [↑, C-p, p]
+    first-line: [M-<, Home]
+    last-line: [M->, End]
+    search: [/, C-s]
+    open-status: [o]
+    back-to-status: [q]
+  # The log of a conversation's branches at /branches/<machine>/<agent>.
+  log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    next-branch: [M-n]
+    previous-branch: [M-p]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    select-branch: [RET]
+    visit: [M-RET]
+    show-row: [SPC]
+    branch-menu: [b]
+    merge-menu: [m]
+    side-menu: [z]
+    level-1: ["1"]
+    level-2: ["2"]
+    level-3: ["3"]
+    quit: [q]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:
@@ -901,3 +977,18 @@ keys:
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
     resume-state: [s-R]
+  # The branch, merge, and side chat menus of the log and of the
+  # conversation page: transients, as magit's, whose keys run their items.
+  branch-menu:
+    branch-new: [c]
+    branch-rename: [m]
+  merge-menu:
+    merge-message: [m]
+    merge-blocks: [p]
+    merge-turns: [t]
+    merge-into-other: [i]
+    merge-close-source: ["- k"]
+  side-menu:
+    side-ask: [z]
+    side-keep: [b]
+    side-drop: [k]

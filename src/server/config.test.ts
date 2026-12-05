@@ -339,7 +339,7 @@ test("the auto-summaries section sets the switch at start and the three times in
 test("the completion section sets the switches and the numbers", () => {
   expect(
     parseConfig(
-      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  copilot-prompt: ' My notes. '\n  other-conversations: false\n  closed-days: 0\n  copilot-model: mellum2-12b\n  copilot-llama-server: http://storm:9000\n  copilot-gate: 0\n  copilot-max-tokens: 8\n  copilot-max-words: 1\n  copilot-temperature: 0.3\n  copilot-stop-at-newline: false\n",
+      "completion:\n  copilot: true\n  messages: 0\n  copilot-idle-delay: 0\n  copilot-command: [node, server.js]\n  copilot-prompt: ' My notes. '\n  other-conversations: false\n  closed-days: 0\n  copilot-model: mellum2-12b\n  copilot-llama-server: http://storm:9000\n  copilot-gate: 0\n  copilot-max-tokens: 8\n  copilot-max-words: 1\n  copilot-temperature: 0.3\n  copilot-stop-at-newline: false\n  copilot-inside-text: true\n",
     ).completion,
   ).toEqual({
     ...DEFAULT_CONFIG.completion,
@@ -357,6 +357,7 @@ test("the completion section sets the switches and the numbers", () => {
     copilotMaxWords: 1,
     copilotTemperature: 0.3,
     copilotStopAtNewline: false,
+    copilotInsideText: true,
   });
   expect(() =>
     parseConfig(
@@ -447,7 +448,13 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     search: {},
     notes: {},
     "old-notes": {},
+    status: {},
+    "status-log": {},
+    log: {},
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 
@@ -472,7 +479,13 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
     "old-notes": { help: ["F1"], "next-row": ["j"] },
+    status: { help: ["F1"], "next-row": ["j"] },
+    "status-log": { help: ["F1"], "next-row": ["j"] },
+    log: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 

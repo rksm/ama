@@ -13,6 +13,7 @@ import {
   isUnread,
   statusOf,
 } from "../view/view.ts";
+import { logSpecOfBufferPath } from "./agent-links.ts";
 
 /** What a buffer shows, read from its address. */
 export type BufferKind =
@@ -23,9 +24,12 @@ export type BufferKind =
   | "search"
   | "notes"
   | "old-notes"
+  | "status"
+  | "status-log"
   | "agent"
   | "subagent"
-  | "closed-agent";
+  | "closed-agent"
+  | "log";
 
 const KINDS: [RegExp, BufferKind][] = [
   [/^\/$/, "overview"],
@@ -35,14 +39,26 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
   [/^\/old-notes$/, "old-notes"],
+  [/^\/status$/, "status"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
+  [/^\/branches\/[^/]+\/[^/]+$/, "log"],
 ];
 
 /** The kind of the buffer at `address`, or undefined when it names none. */
 export function bufferKind(address: string): BufferKind | undefined {
-  return KINDS.find(([pattern]) => pattern.test(address))?.[1];
+  const direct = KINDS.find(([pattern]) => pattern.test(address))?.[1];
+  if (direct) return direct;
+  if (
+    address.startsWith("/status/log/") &&
+    !address.includes("?") &&
+    !address.includes("#") &&
+    logSpecOfBufferPath(address) !== null
+  ) {
+    return "status-log";
+  }
+  return undefined;
 }
 
 /**
@@ -427,11 +443,13 @@ export function rankBuffers({
     "/search",
     "/notes",
     "/old-notes",
+    "/status",
     ...open,
     ...closed,
   ]);
   const isListed = (address: string) =>
     listed.has(address) ||
+    bufferKind(address) === "status-log" ||
     (bufferKind(address) === "subagent" &&
       open.includes(address.slice(0, address.indexOf("/subagents/"))));
   const order = [...new Set([...recent.filter(isListed), ...listed])];
@@ -512,6 +530,7 @@ export function tabMarks(
   const seen = new Set<string>();
   let unread = 0;
   let blocked = 0;
+  let working = 0;
   for (const address of addresses) {
     const ref = conversationAgent(address);
     if (!ref) continue;
@@ -523,7 +542,9 @@ export function tabMarks(
     if (seen.has(key)) continue;
     seen.add(key);
     if (isUnread(agent)) unread += 1;
-    if (statusOf(agent) === "blocked") blocked += 1;
+    const status = statusOf(agent);
+    if (status === "blocked") blocked += 1;
+    if (status === "working") working += 1;
   }
-  return { unread, blocked };
+  return { unread, blocked, working };
 }

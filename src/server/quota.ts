@@ -12,7 +12,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { runScript, shellQuote } from "../conversation/read.ts";
+import { NoAnswer, runScript, shellQuote } from "../conversation/read.ts";
 import { type Env, quotaFile } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -26,12 +26,21 @@ import {
   type QuotaWindow,
   quotaPools,
 } from "../view/quota.ts";
-import type { ProxyRoutingConfig } from "../view/quota-policy.ts";
+import {
+  accountPolicyWindows,
+  type ProxyRoutingConfig,
+} from "../view/quota-policy.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
-import { type AuthFileFields, QuotaPolicyManager } from "./quota-policy.ts";
+import {
+  type AuthFileFields,
+  isOverridePriority,
+  QuotaPolicyManager,
+} from "./quota-policy.ts";
+import type { ProxySessions } from "./quota-sessions.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
@@ -61,11 +70,11 @@ export type AskProxy = (
   request: ProxyRequest,
 ) => Promise<unknown>;
 
-async function askProxy(
-  config: Config["quota"],
-  target: Target,
-  request: ProxyRequest,
-): Promise<unknown> {
+/**
+ * The proxy's management key from quota.key-file. A key of one line cannot
+ * end the quoted here-document that carries it early.
+ */
+export async function readKey(config: Config["quota"]): Promise<string> {
   const file = config.keyFile ?? "";
   const key = (
     await readFile(
@@ -73,10 +82,18 @@ async function askProxy(
       "utf8",
     )
   ).trim();
-  // A key of one line cannot end the quoted here-document early, and
-  // neither can a body of one line of JSON.
   if (!key || key.includes("\n"))
     throw new Error(`${file} holds no key of one line`);
+  return key;
+}
+
+async function askProxy(
+  config: Config["quota"],
+  target: Target,
+  request: ProxyRequest,
+): Promise<unknown> {
+  const key = await readKey(config);
+  // A body of one line of JSON cannot end its here-document early either.
   const url = shellQuote(`${config.url}/v0/management/${request.path}`);
   const curl = "curl -sS --fail-with-body --max-time 30 -H @/dev/fd/3";
   const script =
@@ -111,8 +128,19 @@ async function askProxy(
   return JSON.parse(text);
 }
 
+export interface QuotaStatus {
+  on: boolean;
+  polling: boolean;
+  lastFetchedAt: number | null;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  usageStreamConnected: boolean;
+}
+
 export class Quota {
   private last: QuotaJson | null = null;
+  private lastError: string | null = null;
+  private lastErrorAt: number | null = null;
   private running: Promise<QuotaJson> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,10 +161,26 @@ export class Quota {
     private readonly history?: QuotaHistory,
     /** Per-pool routing policy toggles and patch runner. */
     private readonly policy: QuotaPolicyManager = new QuotaPolicyManager(),
+    /** Which account served each session last; without it, an answer names no sessions. */
+    private readonly sessions: ProxySessions | null = null,
+    /** Optional log buffer for quota poll and seed events. */
+    private readonly log: LogBuffer | null = null,
   ) {}
 
   get on(): boolean {
     return this.config().keyFile !== null;
+  }
+
+  /** Runtime status of the quota poller and usage stream, for /status. */
+  status(): QuotaStatus {
+    return {
+      on: this.on,
+      polling: this.running !== null,
+      lastFetchedAt: this.last?.fetchedAt ?? null,
+      lastError: this.lastError,
+      lastErrorAt: this.lastErrorAt,
+      usageStreamConnected: this.sessions?.connected ?? false,
+    };
   }
 
   /**
@@ -151,6 +195,7 @@ export class Quota {
   start(active: () => boolean): void {
     this.started = true;
     const check = () => {
+      if (!this.on) this.sessions?.stop();
       if (
         this.on &&
         (this.policy.hasActiveWork() || (this.config().autoRefresh && active()))
@@ -164,6 +209,7 @@ export class Quota {
 
   stop(): void {
     this.started = false;
+    this.sessions?.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.wakeTimer) clearTimeout(this.wakeTimer);
@@ -207,12 +253,29 @@ export class Quota {
       .then(
         (quota) => {
           this.last = quota;
+          this.lastError = null;
+          const errored = quota.accounts.filter((a) => a.error).length;
+          if (errored > 0) {
+            this.log?.warn(
+              "quota",
+              `Polled ${quota.accounts.length} account(s) (${errored} with errors)`,
+            );
+          } else {
+            this.log?.info(
+              "quota",
+              `Polled ${quota.accounts.length} account(s)`,
+            );
+          }
           this.publish(quota, null);
           this.scheduleWake();
           this.seed(quota);
           return quota;
         },
         (err) => {
+          const msg = errorMessage(err);
+          this.lastError = msg;
+          this.lastErrorAt = Date.now();
+          this.log?.error("quota", `Quota poll failed: ${msg}`);
           // The policy has not applied since the last answer, so its pools
           // may have turned stale.
           if (this.last?.policy)
@@ -227,7 +290,7 @@ export class Quota {
                 proxyRouting: this.last.policy.proxyRouting ?? null,
               },
             };
-          this.publish(this.last, errorMessage(err));
+          this.publish(this.last, msg);
           throw err;
         },
       )
@@ -246,8 +309,11 @@ export class Quota {
         this.last = { ...this.last, history: history.summaries(this.last) };
         this.publish(this.last, null);
       },
-      (err) =>
-        console.error(`ama: the quota's seed failed: ${errorMessage(err)}`),
+      (err) => {
+        const msg = errorMessage(err);
+        this.log?.error("quota", `Quota seed failed: ${msg}`);
+        console.error(`ama: the quota's seed failed: ${msg}`);
+      },
     );
   }
 
@@ -257,6 +323,7 @@ export class Quota {
       config.machine === null ? t.ssh === null : t.label === config.machine,
     );
     if (!target) throw new Error(`no machine ${config.machine} to ask`);
+    this.sessions?.start(config, target);
     const fetchedAt = Date.now();
     const [answer, proxyRouting] = await Promise.all([
       this.ask(config, target, { path: "auth-files" }),
@@ -334,6 +401,10 @@ export class Quota {
     const quota = {
       fetchedAt,
       accounts,
+      // lessismore: the sessions are those of the last fetch, up to
+      // quota.refresh-minutes old. Revisit when the page shows them live.
+      sessions:
+        this.sessions?.list(fetchedAt, proxyRouting.sessionAffinityTtlMs) ?? [],
       pools: quotaPools(accounts, fetchedAt),
       policy: { ...policyView, proxyRouting },
     };
@@ -437,10 +508,29 @@ export class Quota {
       const provider = body.provider.trim();
       if (!provider) return errorResponse(400, "provider must be non-empty");
       this.policy.setEnabled(provider, body.enabled);
+    } else if (
+      typeof body.account === "string" &&
+      (body.priority === null || isOverridePriority(body.priority))
+    ) {
+      const now = Date.now();
+      const account = this.last?.accounts.find((a) => a.id === body.account);
+      if (!account)
+        return errorResponse(404, `No account ${body.account} in the quota`);
+      // The override lasts until the account's week resets, as the
+      // policy sees the week now.
+      this.policy.setOverride(
+        account.id,
+        body.priority === null
+          ? null
+          : {
+              priority: body.priority,
+              until: accountPolicyWindows(account, now).weekly?.resetAt ?? null,
+            },
+      );
     } else if (body.action !== "apply") {
       return errorResponse(
         400,
-        'Expected { "provider": string, "enabled": boolean } or { "action": "apply" }',
+        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -2 to 2 or null }, or { "action": "apply" }',
       );
     }
     try {
@@ -1048,7 +1138,10 @@ export async function pushQuotaSnapshot(
 
 /**
  * Keeps each online machine's runtime quota.json up to date, serializing
- * writes per machine so fast publishes never race.
+ * writes per machine so fast publishes never race. A machine that does not
+ * answer, such as a Mac that sleeps while its watch still shows it online,
+ * gets the next snapshot, or the newest one when it comes online again
+ * (sync), so its silence is a warning, not an error.
  */
 export class QuotaPusher {
   private latest: QuotaSnapshot | null = null;
@@ -1061,10 +1154,16 @@ export class QuotaPusher {
     private readonly onError: (target: Target, err: unknown) => void = (
       target,
       err,
-    ) =>
-      console.error(
-        `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
-      ),
+    ) => {
+      if (err instanceof NoAnswer)
+        console.warn(
+          `ama: ${target.label} did not answer the quota's push: ${errorMessage(err)}`,
+        );
+      else
+        console.error(
+          `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
+        );
+    },
   ) {}
 
   /** Records the newest snapshot and pushes it to every online target. */

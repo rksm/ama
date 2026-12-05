@@ -17,7 +17,7 @@
 
 import { fitToolName, objectOf } from "./codex-writer.ts";
 import type { Image } from "./entries.ts";
-import { PI_MARKER_TYPE } from "./marker.ts";
+import { PI_MARKER_TYPE, PI_MERGE_TYPE } from "./marker.ts";
 import { type Received, SUMMARY_LEAD } from "./received.ts";
 
 type Call = Extract<Received, { kind: "call" }>;
@@ -40,24 +40,16 @@ type Block =
   | { type: "toolCall"; id: string; name: string; arguments: object };
 
 /**
- * The lines of a Pi session file: the header, one message entry per
- * message, chained by `id` and `parentId`, and the marker last, as a
- * custom_message that Pi's view hides. `marker` is the marker's text
- * (markerText in marker.ts). `session.time` is the time of the switch, in
- * ms: the header's and the marker's. `session.model` is the model that Pi
- * runs now, as provider/ID: a model_change before the marker names it.
- *
+ * The received conversation as Pi's messages, each with its item's time.
  * An assistant message holds one reply, or one call, or a reply and the
  * call after it, as in the form that Pi loaded in H0.4. A call's result
  * follows its message, so calls that ran one after another stay apart.
  * Two replies in a row are two messages, since Pi joins the texts of one
  * message without a space for some models.
  */
-export function piSessionLines(
+function piMessages(
   received: readonly Received[],
-  marker: string,
-  session: { id: string; cwd: string; time: number; model: string | null },
-): string[] {
+): { time: string | null; message: object; ms: number }[] {
   // Each message with its item's time, and the time that it gets, in ms.
   const messages: { time: string | null; message: object; ms: number }[] = [];
   const add = (time: string | null, message: object) =>
@@ -123,6 +115,23 @@ export function piSessionLines(
     }
   }
 
+  return messages;
+}
+
+/**
+ * The lines of a Pi session file: the header, one message entry per
+ * message, chained by `id` and `parentId`, and the marker last, as a
+ * custom_message that Pi's view hides. `marker` is the marker's text
+ * (markerText in marker.ts). `session.time` is the time of the switch, in
+ * ms: the header's and the marker's. `session.model` is the model that Pi
+ * runs now, as provider/ID: a model_change before the marker names it.
+ */
+export function piSessionLines(
+  received: readonly Received[],
+  marker: string,
+  session: { id: string; cwd: string; time: number; model: string | null },
+): string[] {
+  const messages = piMessages(received);
   // Each message takes its item's time, but at least 1 ms before the entry
   // after it, since a reply's ID is its time, and the marker takes the
   // switch's time. So a message without a time, or one out of order, such
@@ -175,6 +184,62 @@ export function piSessionLines(
       display: false,
     }),
   ].map((line) => JSON.stringify(line));
+}
+
+/**
+ * The entries that a merge of turns appends to a live Pi session file
+ * (BRIEF.org, "Merges"), as JSON texts: the opening marker, the merged
+ * messages, the end marker, and a model_change to the model that Pi runs,
+ * `model` as provider/ID, since Pi takes its model from the newest
+ * assistant message otherwise, which names the source's. The entries hang
+ * off the entry `parent`, Pi's leaf, with random IDs, since Pi's own are
+ * random too, and with times from `time` on, 1 ms apart, since a reply's ID
+ * is its time.
+ */
+export function piMergeLines(
+  merge: { items: readonly Received[]; marker: string; end: string },
+  at: { parent: string | null; time: number; model: string | null },
+): string[] {
+  const marker = (content: string) => ({
+    type: "custom_message",
+    customType: PI_MERGE_TYPE,
+    content,
+    display: false,
+  });
+  const slash = at.model?.indexOf("/") ?? -1;
+  const fields = [
+    marker(merge.marker),
+    ...piMessages(merge.items).map(({ message }) => ({
+      type: "message",
+      message,
+    })),
+    marker(merge.end),
+    ...(at.model && slash > 0
+      ? [
+          {
+            type: "model_change",
+            provider: at.model.slice(0, slash),
+            modelId: at.model.slice(slash + 1),
+          },
+        ]
+      : []),
+  ];
+  let parent = at.parent;
+  return fields.map((entry, i) => {
+    const id = crypto.randomUUID().slice(0, 8);
+    const ms = at.time + i;
+    const line = {
+      ...entry,
+      id,
+      parentId: parent,
+      timestamp: new Date(ms).toISOString(),
+      ...("message" in entry && {
+        message: { ...entry.message, timestamp: ms },
+      }),
+    };
+    parent = id;
+    return JSON.stringify(line);
+  });
 }
 
 /** Entry IDs as Pi's, eight hex digits. Pi makes its own IDs unique. */

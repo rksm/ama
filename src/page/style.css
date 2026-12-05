@@ -40,6 +40,10 @@
   --unread: light-dark(#0a6cff, #4c9dff);
   /* Pins (conversation.css): the palette's cyan, which no status uses. */
   --pin: light-dark(#0f7c86, #6fd3dc);
+  /* Branches and merges (BRIEF.org, "Branches and merges"): the mockup's
+     purple, apart from Progress's, with a wash for the merge box. */
+  --branch: light-dark(#7a3fa0, #cf9cf0);
+  --branch-wash: color-mix(in srgb, var(--branch) 9%, transparent);
   /* Notes (note.ts): an olive yellow, with a wash for a note's box. */
   --note: light-dark(#6f6500, #dccf6a);
   --note-wash: color-mix(in srgb, var(--note) 13%, transparent);
@@ -171,6 +175,10 @@ html {
   .window:not(.active),
   .window-divider {
     visibility: hidden;
+  }
+  .window:not(.active) * {
+    /* biome-ignore lint/complexity/noImportantStyles: also what a page makes visible, as a selected prompt's Rewind button */
+    visibility: hidden !important;
   }
   .window.active {
     left: 0;
@@ -747,8 +755,16 @@ kbd {
   background: none;
   cursor: default;
 }
+/* A long label, such as a block's quoted text in a transient, ends in an
+   ellipsis, so that the item's key stays in sight at any width. */
 .menu-item .label {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu-item > kbd {
+  flex-shrink: 0;
 }
 /* The first item of a part of a menu, such as the status menu's cancel of a harness switch. */
 .menu-item.part {
@@ -1050,6 +1066,11 @@ a.work:focus-visible {
   margin: 0 0 12px;
   /* A failed start ends with lines of the runner's log. */
   white-space: pre-wrap;
+}
+.notice .notice-log-link {
+  color: var(--working);
+  font-weight: 600;
+  text-decoration: underline;
 }
 .toast {
   position: fixed;
@@ -1924,6 +1945,29 @@ a.work:focus-visible {
 
 .modal.help {
   width: min(880px, calc(100vw - 32px));
+  margin-top: 6vh;
+  max-height: 88vh;
+}
+.modal.help[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#help-filter {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
+  margin-bottom: 10px;
+}
+#help-body {
+  overflow: auto;
+  min-height: 0;
+  outline: none;
 }
 #help-sections {
   columns: 2 340px;
@@ -1937,6 +1981,9 @@ a.work:focus-visible {
   font-weight: 600;
   color: var(--dim);
   margin: 12px 0 4px;
+}
+#help-sections section:first-child h3 {
+  margin-top: 2px;
 }
 #help-sections dl {
   display: grid;
@@ -2020,7 +2067,8 @@ a.work:focus-visible {
   font-size: 13px;
 }
 /* What the typed words match, as Helm marks it. */
-#palette-list mark {
+#palette-list mark,
+#help mark {
   color: inherit;
   background: color-mix(in srgb, var(--working) 22%, transparent);
   outline: 1px solid color-mix(in srgb, var(--working) 50%, transparent);
@@ -2111,6 +2159,49 @@ a.work:focus-visible {
   box-shadow: inset 0 0 0 1px var(--edge);
   color: var(--dim);
   font-size: 12px;
+}
+/* A command entry (M-x): monospace command name on the left, Marginalia
+   description in the middle, and keybinding on the right. */
+#palette-list li:has(> .doc) {
+  align-items: baseline;
+  gap: 1.5ch;
+}
+#palette-list li:has(> .doc) .label {
+  display: block;
+  flex: 0 1 34ch;
+  min-width: 24ch;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#palette-list li:has(> .doc) .label .tag {
+  font-family: var(--sans);
+}
+#palette-list .doc {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  #palette-list li:has(> .doc) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  #palette-list li:has(> .doc) .label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #palette-list .doc {
+    flex: 1 0 100%;
+    order: 3;
+    white-space: normal;
+    font-size: 13px;
+  }
 }
 /* A heading (palette.ts), as the overview's group header: a row in the mode
    line's colors, with its status counts, and its entries indented under it. */

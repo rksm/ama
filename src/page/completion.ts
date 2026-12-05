@@ -51,6 +51,8 @@ export interface CompletionSettings {
   copilot: boolean;
   /** For how many milliseconds the typing pauses before the box asks Copilot. */
   copilotIdleDelay: number;
+  /** Whether a pause asks Copilot with text after the cursor, or only with white space there. */
+  copilotInsideText: boolean;
   /** The command of the Copilot language server, as a list of words. Only the server reads it. */
   copilotCommand: string[];
   /** The text that leads the document that Copilot completes (documentBefore in copilot.ts). */
@@ -79,6 +81,7 @@ export const DEFAULT_COMPLETION: CompletionSettings = {
   closedDays: 7,
   copilot: false,
   copilotIdleDelay: 300,
+  copilotInsideText: false,
   copilotCommand: ["copilot-language-server", "--stdio"],
   copilotPrompt:
     "# Instructions for the coding agent\n\nEach section is one instruction that I typed for my coding agent, in my own words. The agent's replies are quoted for context.",

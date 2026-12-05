@@ -79,10 +79,29 @@ export interface QuotaPool {
   windows: PoolWindow[];
 }
 
+/**
+ * The newest request of a harness session through the proxy, which names
+ * the account that the proxy's session affinity pinned the session to, or
+ * that a failover moved it to.
+ */
+export interface QuotaSession {
+  /** The harness's ID of the session: Claude Code's session, Codex's thread. */
+  id: string;
+  /** The account, as QuotaAccount.id names it. */
+  account: string;
+  model: string;
+  /** When the request came, in ms. */
+  at: number;
+  /** The open or closed ama agent whose conversation the session is, workers included, or null for a session without one, such as a harness that an agent ran itself. */
+  agent: { name: string; address: string; closed: boolean } | null;
+}
+
 export interface QuotaJson {
   /** When the server asked the proxy and the providers, in ms. */
   fetchedAt: number;
   accounts: QuotaAccount[];
+  /** The sessions that the proxy served within its session affinity's time, newest first. */
+  sessions?: QuotaSession[];
   pools: QuotaPool[];
   /** What the server's saved answers say of each pool's windows, for the forecast. */
   history: WindowHistory[];

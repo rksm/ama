@@ -33,6 +33,8 @@ import {
   type Entry,
   type Image,
   imageFromUrl,
+  type Merge,
+  markMerged,
   rewindRanges,
   viewPrefix,
 } from "../conversation/entries.ts";
@@ -58,6 +60,7 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
+import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
   closedApiPath,
@@ -94,6 +97,7 @@ import {
   blockLink,
   blockOfHash,
   blockPart,
+  logBufferPath,
   noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
@@ -125,6 +129,24 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import {
+  type BranchAt,
+  onReset,
+  openBranchMenu,
+  openMergeMenu,
+  openSideMenu,
+  pendingReset,
+  resetBranch,
+  takeReset,
+} from "./branch-commands.ts";
+import {
+  branchesLeaving,
+  branchLine,
+  chip,
+  parentName,
+  sharedBefore,
+  turnWords,
+} from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
@@ -133,6 +155,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { branchCommands } from "./conversation-branches.ts";
 import { copyLines } from "./copilot.ts";
 import {
   type DockManual,
@@ -144,9 +167,11 @@ import {
   type ResizablePane,
 } from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
+import { askFamilyOf, watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
+  displayOtherWindow,
   followAgent,
   followLink,
   go,
@@ -193,6 +218,7 @@ import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import { managesMcp, openAgentMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { createMergeBox } from "./merge-box.ts";
 import { deleteDialogKey, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import {
@@ -220,7 +246,7 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
-import { exchangeText, sideExchangeOf } from "./side.ts";
+import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -523,6 +549,20 @@ export function openConversation(
     const stint = stintOf(at);
     return stint === stints.at(-1) ? undefined : stint;
   };
+  /**
+   * Whether the entry at `at` came with a merge, as its marker or as one of
+   * the turns that a merge brought as history (markMerged): Rewind and Edit
+   * refuse it.
+   */
+  const mergedEntry = (at: number): boolean =>
+    markMerged(
+      [...entries.values()].sort((a, b) => a.at - b.at || a.n - b.n),
+    ).some(
+      (e) =>
+        e.at === at &&
+        (e.merged !== undefined ||
+          (e.kind === "divider" && (e.merge || e.mergeEnd) !== undefined)),
+    );
   let loadingOlder = false;
   let olderError: string | null = null;
 
@@ -548,6 +588,17 @@ export function openConversation(
   let subagentByCall = new Map<string, Subagent>();
   /** Why the last load of the list failed, or null. */
   let subagentError: string | null = null;
+  /**
+   * The agent's family (family.ts), for the branch menus, and on a branch's
+   * page for the fold of the blocks that it shares with its parent and the
+   * lines of the branches that leave (branch-page.ts), and why its last ask
+   * failed.
+   */
+  let family: FamilyJson | null = null;
+  let familyError: string | null = null;
+  /** The page's own branch in its family, once the family came. */
+  const ownBranch = (): BranchJson | undefined =>
+    family?.branches.find((b) => b.id === pane);
 
   // ---------------------------------------------------------------------------
   // The live stream
@@ -733,12 +784,18 @@ export function openConversation(
     signal,
   });
 
-  /** The notice's text. A passing one goes when its timer ends. */
+  /** The notice's text and optional runner log link. A passing one goes when its timer ends. */
   let noticeText = "";
+  let noticeLogUrl: string | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function notice(text: string, persistent = false): void {
+  function notice(
+    text: string,
+    persistent = false,
+    logUrl: string | null = null,
+  ): void {
     clearTimeout(noticeTimer);
     noticeText = text;
+    noticeLogUrl = text ? logUrl : null;
     if (text && !persistent) {
       noticeTimer = setTimeout(() => notice(""), timerMs("notice", NOTICE_MS));
     }
@@ -1233,6 +1290,8 @@ export function openConversation(
     };
     settleLocal();
     update();
+    // The log and the branches' pages show the dropped turns as a part.
+    askFamilyOf(machine, pane);
   }
 
   /** The running reply as the stream brought it, or null. */
@@ -1545,6 +1604,13 @@ export function openConversation(
     return "ok";
   }
 
+  if (subagentId === null)
+    watchFamily(`${machine}:${pane}`, signal, (state) => {
+      family = state.family;
+      familyError = state.error;
+      update("live");
+    });
+
   if (closed)
     onPins(
       `${machine}/${pane}`,
@@ -1604,14 +1670,18 @@ export function openConversation(
     showNarrow();
     // The mode line takes one line where it can (fitBar): at each render,
     // once the fonts loaded, and in the frame after each change of the
-    // window's size. A fit inside the observer would change sizes that the
-    // observers of this frame then miss.
+    // window's size. A fit or a change of the narrow layout inside the
+    // observer would change sizes that the observers of this frame then
+    // miss: the narrow layout can be the taller one, whose scrollbar
+    // narrows the window's content.
     /** The window's width and classes and the mode line's markup at the last fit, which a fit needs only after a change. */
     let fitted = "";
-    const narrow = new ResizeObserver(() => {
-      showNarrow();
-      requestAnimationFrame(fitBar);
-    });
+    const narrow = new ResizeObserver(() =>
+      requestAnimationFrame(() => {
+        showNarrow();
+        fitBar();
+      }),
+    );
     narrow.observe(view);
     signal.addEventListener("abort", () => narrow.disconnect());
     void document.fonts.ready.then(() => {
@@ -1663,6 +1733,12 @@ export function openConversation(
      * neither its old place nor the prompt box takes it.
      */
     const linked = blockOfHash(start.address.hash);
+    /**
+     * The address's #end: the view starts at the conversation's end, on its
+     * last block, whatever its place was, and the prompt box does not take
+     * the keys. The log's RET on a branch's newest row asks for it (log.ts).
+     */
+    const toEnd = start.address.hash === "#end";
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
@@ -1901,23 +1977,44 @@ export function openConversation(
         !agent || boxed || (!isUnread(agent) && !canMarkUnread(agent));
       unread.title = `Mark unread and go back${unreadKey ? ` (${unreadKey})` : ""}`;
 
+      const currentSubagent =
+        subagentId === null
+          ? null
+          : (subagentList?.subagents.find((s) => s.id === subagentId) ?? null);
+
       const model = byId<HTMLButtonElement>("model");
-      // A closed agent shows the model it closed with, which has no switch.
-      const setting = agent ? agent.model : closedEntry?.model;
+      // A closed agent or a subagent shows its model and effort without a switch.
+      const setting = agent
+        ? agent.model
+        : closedEntry
+          ? closedEntry.model
+          : currentSubagent?.model;
       model.hidden = !agent && !setting;
       model.disabled = !agent;
       model.title = agent
         ? "Switch the model and the effort (m)"
-        : "The model and effort when the agent closed";
+        : subagentId !== null
+          ? "The subagent's model and effort"
+          : "The model and effort when the agent closed";
       // A narrow line drops the effort, and then shows the name short (fitBar).
-      const modelName = setting?.model ?? "model";
+      const modelName = setting?.model ?? (agent ? "model" : null);
       const modelText = el("span", "clip");
       modelText.title = [modelName, setting?.effort].filter((p) => p).join(" ");
       modelText.append(
-        el("span", "model-name", modelName),
-        el("span", "model-short", shortModel(modelName)),
+        ...(modelName
+          ? [
+              el("span", "model-name", modelName),
+              el("span", "model-short", shortModel(modelName)),
+            ]
+          : []),
         ...(setting?.effort
-          ? [el("span", "effort", ` ${setting.effort}`)]
+          ? [
+              el(
+                "span",
+                modelName ? "effort" : "",
+                modelName ? ` ${setting.effort}` : setting.effort,
+              ),
+            ]
           : []),
       );
       model.replaceChildren(
@@ -1926,7 +2023,11 @@ export function openConversation(
       );
 
       const context = byId("context");
-      const use = agent ? agent.context : closedEntry?.context;
+      const use = agent
+        ? agent.context
+        : closedEntry
+          ? closedEntry.context
+          : currentSubagent?.context;
       context.hidden = !use;
       if (use) {
         const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
@@ -2124,6 +2225,7 @@ export function openConversation(
           command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
+          command("show-runner-log", "View runner log", false),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
             ? []
@@ -2411,7 +2513,22 @@ export function openConversation(
       }
       const fromBottom = view.scrollHeight - view.scrollTop;
       const toast = byId("notice");
-      if (toast.textContent !== noticeText) toast.textContent = noticeText;
+      const toastSig = `${noticeText}\0${noticeLogUrl ?? ""}`;
+      if (toast.dataset.sig !== toastSig) {
+        toast.dataset.sig = toastSig;
+        toast.replaceChildren();
+        if (noticeText) {
+          toast.append(noticeText);
+          if (noticeLogUrl) {
+            toast.append(" ");
+            const link = document.createElement("a");
+            link.href = noticeLogUrl;
+            link.className = "notice-log-link";
+            link.textContent = "View runner log";
+            toast.append(link);
+          }
+        }
+      }
       byId("header-line").hidden = !summaryShown;
       const agent = [
         agentMessage,
@@ -2478,7 +2595,7 @@ export function openConversation(
      * comes back to the older part of a long conversation often.
      */
     function startPage(): void {
-      const saved = startPlace;
+      const saved = toEnd ? undefined : startPlace;
       const from = saved?.bottom ? undefined : saved;
       startPlace = undefined;
       const byKey = (key: string | undefined) =>
@@ -2532,6 +2649,8 @@ export function openConversation(
     >();
     /** The header of each run of calls on the page, by the keys of its items. */
     let runs = new Map<string, HTMLElement>();
+    /** The line of branches under each block that branches leave from, by the block's key, with what it shows. */
+    let lines = new Map<string, { shows: string; node: HTMLElement }>();
 
     function renderEntries(): void {
       holdEditorFocus();
@@ -2551,6 +2670,7 @@ export function openConversation(
       const order = new Set<HTMLElement>();
       const nextNodes: typeof nodes = new Map();
       const nextRuns: typeof runs = new Map();
+      const nextLines: typeof lines = new Map();
       /** The open editor's block got a new node. */
       let mountLater = false;
       const place = (
@@ -2571,10 +2691,8 @@ export function openConversation(
         if (node !== old?.node && block.key === blockEditor?.key)
           mountLater = true;
         node.classList.toggle("in-run", run !== null);
-        node.classList.toggle(
-          "rewound",
-          run?.classList.contains("rewound") ?? false,
-        );
+        node.classList.toggle("rewound", run?.dataset.fold === "rewind");
+        node.classList.toggle("merged", run?.dataset.fold === "merged");
         // A run's items are in its group, so a folded run's header takes the
         // selection from them (keepSelection in keys.ts).
         if (run) node.dataset.group = run.dataset.group;
@@ -2590,9 +2708,32 @@ export function openConversation(
           (thinking && !showThinking);
         order.add(node);
       };
-      for (const block of blocks(sorted)) {
-        if (block.kind !== "run" && block.kind !== "rewind") {
+      const branch = ownBranch();
+      const leaving =
+        family && branch
+          ? branchesLeaving(family, branch)
+          : new Map<string, BranchJson[]>();
+      for (const block of blocks(sorted, sharedBefore(branch, sorted))) {
+        if (!("items" in block)) {
           place(block, null);
+          const line = leaving.get(block.key);
+          if (line) {
+            // A line stays while its branches do, so it keeps its focus and a menu its anchor.
+            const shows = JSON.stringify(
+              line.map((b) => [
+                b.id,
+                b.agent?.name,
+                b.agent?.status === "closed",
+              ]),
+            );
+            const old = lines.get(block.key);
+            const node =
+              old?.shows === shows
+                ? old.node
+                : branchLine(machine, block.key, line);
+            nextLines.set(block.key, { shows, node });
+            order.add(node);
+          }
           continue;
         }
         // A run keeps its header while it grows at either end, so that it
@@ -2602,18 +2743,20 @@ export function openConversation(
             .map((item) => runs.get(item.key))
             .find(
               (found) =>
-                found &&
-                !order.has(found) &&
-                found.classList.contains("rewound") ===
-                  (block.kind === "rewind"),
+                found && !order.has(found) && found.dataset.fold === block.kind,
             ) ?? runHeader();
+        header.dataset.fold = block.kind;
         header.classList.toggle("rewound", block.kind === "rewind");
         const label =
-          block.kind !== "rewind"
+          block.kind === "run"
             ? runLabel(block)
-            : isLocal(block.items)
-              ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
-              : rewindLabel(block);
+            : block.kind === "shared"
+              ? `${block.items.length} blocks from ${family && branch ? parentName(family, branch) : "the parent"}`
+              : block.kind === "merged"
+                ? `${countLabel(block.items.flatMap(entriesOf))}, merged from ${mergedFrom(block.items)}`
+                : isLocal(block.items)
+                  ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
+                  : rewindLabel(block);
         const toggle = header.firstElementChild as HTMLElement;
         if (toggle.textContent !== label) toggle.textContent = label;
         const open = block.items.some((item) =>
@@ -2645,7 +2788,12 @@ export function openConversation(
       }
       nodes = nextNodes;
       runs = nextRuns;
+      lines = nextLines;
       margin.render();
+      // A reset that x asked for (branch-commands.ts), once its prompt is loaded.
+      // After the view's mount, which builds the Rewind dialog's part.
+      if (!readOnly && pendingReset(machine, pane) !== null)
+        queueMicrotask(askReset);
       // The folds that the state opened or closed since the last render, as
       // S-TAB and the restore do. A node built now opened as it was built.
       const open = [...opened].join("\n");
@@ -2692,6 +2840,20 @@ export function openConversation(
         );
       }
       return cutOff;
+    }
+
+    /** The name of the source of the merge of turns that brought these items, as its opening divider names it. */
+    function mergedFrom(items: ItemBlock[]): string {
+      const first = items[0] && entriesOf(items[0])[0];
+      const opening = loaded()
+        .filter(
+          (e) => e.kind === "divider" && e.merge && first && e.at <= first.at,
+        )
+        .sort((a, b) => a.at - b.at)
+        .at(-1);
+      return opening?.kind === "divider" && opening.merge
+        ? opening.merge.source.name
+        : "another branch";
     }
 
     /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
@@ -2939,6 +3101,7 @@ export function openConversation(
               body.append(el("div", "text", entry.text), ...showAll([entry])),
           );
         case "divider": {
+          if (entry.merge) return mergeNode(entry, entry.merge);
           const node = el("div", "divider");
           const top = head(entry.label, entry.time);
           // A harness switch's divider starts each later stint, and its text
@@ -2982,6 +3145,40 @@ export function openConversation(
           return node;
         }
       }
+    }
+
+    /**
+     * A merge's divider (BRIEF.org, "Merges"): "Merged from" the source,
+     * as a chip that opens it, and how; for a merge as a prompt, its body.
+     * The turns of a merge as history fold under it (blocks.ts).
+     */
+    function mergeNode(
+      entry: Extract<Entry, { kind: "divider" }>,
+      merge: Merge,
+    ): HTMLElement {
+      const node = el("div", "divider merge-divider");
+      const how =
+        merge.way === "message"
+          ? "as a message"
+          : merge.way === "blocks"
+            ? "as picked blocks"
+            : merge.as === "history"
+              ? "all its turns, as history"
+              : "all its turns, as one prompt";
+      node.append(
+        head(
+          "Merged from",
+          entry.time,
+          chip(merge.source.name, `${machine}:${merge.source.agent}`),
+          el("span", "muted", how),
+        ),
+      );
+      if (entry.text)
+        node.append(
+          html("markdown merge-body", markdown.prompt(entry.text, machine)),
+          ...showAll([entry]),
+        );
+      return node;
     }
 
     /**
@@ -3146,9 +3343,9 @@ export function openConversation(
       { keys: string[]; build?: () => void }
     >();
 
-    /** The key in `opened` of a run's item, apart from the item's own fold, and a rewind fold's apart from a run's. */
+    /** The key in `opened` of a run's item, apart from the item's own fold, and a fold's apart from a run's, by the fold's kind. */
     const runKey = (header: HTMLElement, item: string) =>
-      `${header.classList.contains("rewound") ? "rewind" : "run"} ${item}`;
+      `${header.dataset.fold ?? "run"} ${item}`;
 
     function details(
       className: string,
@@ -3344,10 +3541,6 @@ export function openConversation(
     }
 
     /**
-     * Opens the Fork dialog for the page's live agent: with its open side
-     * chat as the fork's first prompt, when it has one with an answer.
-     */
-    /**
      * Starts the closed agent again under its ID, in `folder` or else its
      * own, as R on the Recently closed page does, and shows its conversation
      * in this window.
@@ -3374,32 +3567,120 @@ export function openConversation(
         else if (answer.conversation) go(root, answer.conversation);
         // A runner's agent that closed again at once has no page.
         else
-          notice("The agent closed again at once. Its runner's log says why.");
+          notice(
+            "The agent closed again at once. Its runner's log says why.",
+            true,
+            logBufferPath({
+              kind: "runner",
+              machine: entry.machine,
+              id: entry.agentId,
+              source: "merged",
+            }),
+          );
       } catch (err) {
         if (signal.aborted) return;
         echo("");
-        notice(`Could not resume the agent: ${errorMessage(err)}`);
+        notice(
+          `Could not resume the agent: ${errorMessage(err)}`,
+          true,
+          logBufferPath({
+            kind: "runner",
+            machine: entry.machine,
+            id: entry.agentId,
+            source: "merged",
+          }),
+        );
       } finally {
         resumingClosed = false;
       }
     }
 
+    /**
+     * Opens the branch dialog for the page's live agent: after the selected
+     * block's turn, or with its open side chat as the branch's first prompt,
+     * after the block where the side chat was asked.
+     */
     function forkAgent(): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent) {
-        echo("Only a live agent's page forks its agent");
+        echo("Only a live agent's page starts a branch");
         return;
       }
-      askFork(
-        root,
-        lastingNotice,
+      const side = agentPanel.sideFork();
+      const at = side ? side.at : selectedPoint();
+      const branch = ownBranch();
+      const words = branch && at && turnWords(branch, at.at);
+      askFork({
+        show: (address) => go(root, address),
+        notice: lastingNotice,
         signal,
         machine,
-        message.agent.record,
-        message.name,
-        `In workspace "${message.workspace}" on ${message.machine}.`,
-        agentPanel.sideFork(),
-      );
+        agent: {
+          id: message.agent.record.id,
+          name: message.name,
+          conversation: message.agent.record.conversation !== undefined,
+        },
+        where: `In workspace "${message.workspace}" on ${message.machine}.`,
+        // The dialog names the block's turn as the menus do ("turn 2, …"),
+        // and the page's block while the family is still on its way.
+        ...(at && {
+          at: {
+            at: at.at,
+            text: side
+              ? `After ${at.what}.`
+              : words
+                ? `After ${words}.`
+                : `After the turn of the ${at.what}.`,
+          },
+        }),
+        side,
+      });
+    }
+
+    /**
+     * Opens a menu of branch-commands.ts for the selected block: this
+     * conversation is the current branch, and the branch at point, or its
+     * side chat while the prompt box has the focus and asks the side chat.
+     */
+    function branchMenu(open: (at: BranchAt) => void): void {
+      if (!family) {
+        echo(familyError ?? "The branches are still loading");
+        return;
+      }
+      const selected = selectedPoint();
+      const own = agentPage();
+      open({
+        family,
+        branch: pane,
+        block: selected && { at: selected.at, n: selected.n },
+        side:
+          sideOpen(`${machine}/${pane}`) &&
+          agentPanel.node.contains(document.activeElement),
+        current: pane,
+        anchor:
+          selectedBlock()?.querySelector<HTMLElement>(":scope > .head") ??
+          selectedBlock() ??
+          byId("name"),
+        show: (address) => {
+          if (new URL(address, location.href).pathname !== own)
+            go(root, address);
+        },
+        notice: lastingNotice,
+        signal,
+      });
+    }
+
+    /** The selected block of the conversation, by its first entry's line and what it is, or null. */
+    function selectedPoint(): { at: number; n: number; what: string } | null {
+      let node = selectedBlock();
+      // A line of branches stands for the block above it, which it names.
+      if (node?.matches(".branch-line"))
+        node =
+          nodes.get(node.dataset.key?.slice("branches ".length) ?? "")?.node ??
+          null;
+      const first = selectedEntries(node?.dataset.key)?.[0];
+      if (!node?.matches(BLOCKS) || !first) return null;
+      return { at: first.at, n: first.n, what: node.dataset.what ?? "block" };
     }
 
     const agentPanel = createAgentPanel({
@@ -3487,6 +3768,17 @@ export function openConversation(
           })
         : null;
     if (pinBox) agentPanel.node.before(pinBox.node);
+    const mergeBox = createMergeBox({
+      changed: () => scheduleFitDock(),
+      notice: lastingNotice,
+      // Unless Robert went on in another field meanwhile.
+      merged: () => {
+        if (inActiveWindow(root) && document.activeElement === document.body)
+          agentPanel.focus();
+      },
+      signal,
+    });
+    agentPanel.node.before(mergeBox.node);
 
     const bar = root.querySelector("header") as HTMLElement;
     const dock = byId("dock");
@@ -3848,9 +4140,7 @@ export function openConversation(
       if (line === undefined) void loadPinLine(at);
       return (
         (line ? blocks(line) : [])
-          .flatMap((b) =>
-            b.kind === "run" || b.kind === "rewind" ? b.items : [b],
-          )
+          .flatMap((b) => ("items" in b ? b.items : [b]))
           .find((b) => blockAddress(b) === address) ?? null
       );
     }
@@ -4151,6 +4441,7 @@ export function openConversation(
 
     // A closed agent and a subagent take no prompts.
     agentPanel.open(readOnly ? null : { machine, pane }, start.place?.prompt);
+    mergeBox.show(readOnly ? null : { machine, id: pane });
 
     /**
      * Whether the panel takes the focus when it first shows, so Robert can start
@@ -4206,7 +4497,8 @@ export function openConversation(
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
-          (started || (savedFocusPrompt() && !keepSelection && !linked)) &&
+          (started ||
+            (savedFocusPrompt() && !keepSelection && !linked && !toEnd)) &&
           inActiveWindow(root)
         )
           agentPanel.focus();
@@ -4570,6 +4862,7 @@ export function openConversation(
             ? "1 subagent"
             : `${listed.length} subagents`;
       subagentsButton.replaceChildren(count, " ", el("span", "drop", "▾"));
+      const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
       const rows = subagentRows(listed).map(({ subagent, level }) => {
         const row = el("a", "subagent");
         row.href = agentPage("subagents", subagent.id);
@@ -4581,6 +4874,40 @@ export function openConversation(
         row.append(label);
         if (subagent.description) {
           row.append(el("span", "description", subagent.description));
+        }
+        const usageParts: (Node | string)[] = [];
+        const modelLabel = [subagent.model?.model, subagent.model?.effort]
+          .filter((p): p is string => Boolean(p))
+          .join(" ");
+        if (modelLabel) {
+          const m = el("span", "subagent-model", modelLabel);
+          m.title = "Model and reasoning effort";
+          usageParts.push(m);
+        }
+        if (subagent.context) {
+          const use = subagent.context;
+          const counts = use.window
+            ? `${k(use.tokens)} of ${k(use.window)}`
+            : `${k(use.tokens)} tokens`;
+          const ctx = el("span", "subagent-context");
+          ctx.title = `Context: ${counts}. ${contextTitle(use)}`;
+          if (use.window) {
+            const percent = Math.round((100 * use.tokens) / use.window);
+            const gauge = el("span", "gauge");
+            gauge.append(el("span"));
+            (gauge.firstChild as HTMLElement).style.width =
+              `${Math.min(100, percent)}%`;
+            ctx.append("context", gauge, `${percent}% (${counts})`);
+          } else {
+            ctx.append(`context ${counts}`);
+          }
+          if (usageParts.length) usageParts.push("·");
+          usageParts.push(ctx);
+        }
+        if (usageParts.length) {
+          const meta = el("span", "facts subagent-meta");
+          meta.append(...usageParts);
+          row.append(meta);
         }
         const facts = [
           subagent.startedAt === null
@@ -4991,6 +5318,8 @@ export function openConversation(
       if (!EDITS.includes(program))
         return "Only Claude, Codex, Pi, and Antigravity conversations can change";
       if (dropped(loaded(), at)) return "A rewind dropped this entry";
+      if (mergedEntry(at))
+        return "A merge brought this entry: an edit changes only the conversation's own entries";
       const earlier = earlierStint(at);
       if (earlier)
         return `This entry ran in ${sideName(earlier)}, before a harness switch: an edit changes only an entry since the newest switch`;
@@ -5576,8 +5905,10 @@ export function openConversation(
         ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
         ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
       if (block) select(block.dataset.key);
-      // As moveSelection does: the next RET acts on the selection.
-      (document.activeElement as HTMLElement | null)?.blur();
+      // As moveSelection does: the next RET acts on the selection, but never
+      // blur focus in another window (e.g. C-M-v while typing in a prompt).
+      if (root.contains(document.activeElement))
+        (document.activeElement as HTMLElement | null)?.blur();
     }
 
     // ---------------------------------------------------------------------------
@@ -5892,6 +6223,10 @@ export function openConversation(
       if (prompt?.kind !== "prompt")
         return echo("Select a prompt to rewind to");
       if (dropped(all, at)) return echo("A rewind dropped this prompt already");
+      if (mergedEntry(at))
+        return echo(
+          "A merge brought this prompt: a rewind goes back only to a prompt of the conversation's own",
+        );
       const earlier = earlierStint(at);
       if (earlier)
         return echo(
@@ -5942,6 +6277,24 @@ export function openConversation(
       const expected = prompt.imageLine?.count ?? prompt.images.length;
       return { urls, missing: Math.max(0, expected - urls.length) };
     }
+
+    /**
+     * The reset of this agent's branch that x asked for
+     * (branch-commands.ts): the Rewind dialog for its prompt, once the
+     * page has loaded it. Until then the reset waits for the next render.
+     */
+    function askReset(): void {
+      const at = readOnly ? null : pendingReset(machine, pane);
+      if (
+        at === null ||
+        signal.aborted ||
+        !loaded().some((e) => e.kind === "prompt" && e.at === at)
+      )
+        return;
+      takeReset(machine, pane);
+      askRewind(at);
+    }
+    onReset(askReset, signal);
 
     // The form closes the dialog with the button's value. Escape and C-g leave "".
     rewindDialog.addEventListener("close", async () => {
@@ -6189,6 +6542,15 @@ export function openConversation(
 
     const RUN: Run<typeof CONVERSATION> = {
       ...margin.run,
+      ...branchCommands({
+        root,
+        page: start.address.pathname,
+        machine,
+        agent: pane,
+        selected: () => entries.get(selectedItem()?.key ?? ""),
+        echo,
+        signal,
+      }),
       "note-block": () => void writeNote(),
       "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
       "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
@@ -6344,16 +6706,39 @@ export function openConversation(
       // click does. A closed or gone agent and a subagent have no panel, so
       // otherwise RET does nothing there.
       prompt: () => {
-        const link = linkAtCursor();
+        // On a merge or a line of branches, RET opens the (first) branch.
+        const link =
+          linkAtCursor() ??
+          selectedBlock()?.querySelector<HTMLAnchorElement>(
+            ":scope.branch-line a.branch-chip, :scope.merge-divider a.branch-chip",
+          );
         if (link) link.click();
         else agentPanel.focus();
       },
       "agent-link-other-window": () => {
         const link = linkAtCursor();
-        const { agent, note } = link?.dataset ?? {};
+        const { agent, note, amaLog } = link?.dataset ?? {};
         if (agent) void followAgent(view, agent, true, true);
         else if (note) followLink(view, noteLink(note), true, true);
-        else echo("No agent link or note link at the cursor");
+        else if (amaLog) followLink(view, amaLog, true, true);
+        else echo("No agent, note, or log link at the cursor");
+      },
+      "show-runner-log": () => {
+        const targetMachine = closed
+          ? (closedEntry?.machine ?? machine)
+          : (agentMessage?.machine ?? machine);
+        const targetId = closed
+          ? (closedEntry?.agentId ?? pane)
+          : (agentMessage?.agent?.record.id ?? pane);
+        displayOtherWindow(
+          root,
+          logBufferPath({
+            kind: "runner",
+            machine: targetMachine,
+            id: targetId,
+          }),
+          true,
+        );
       },
       back: goBack,
       "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),
@@ -6424,7 +6809,14 @@ export function openConversation(
             agent.record.harness,
           );
       },
-      fork: forkAgent,
+      "new-branch": forkAgent,
+      "branch-menu": () => branchMenu(openBranchMenu),
+      "reset-branch": () => branchMenu(resetBranch),
+      "merge-menu": () => branchMenu(openMergeMenu),
+      "side-menu": () => branchMenu(openSideMenu),
+      merge: () => mergeBox.merge(),
+      "cancel-merge": () => mergeBox.cancel(),
+      "next-merge-way": () => mergeBox.nextWay(),
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
@@ -6554,6 +6946,7 @@ export function openConversation(
         },
         stepPart,
         editor: ".block-editor",
+        merge: ".merge-box",
         // The cursor in a note's text while the keys are in a note.
         get point() {
           return margin.active() ? margin.point : point;
@@ -6756,7 +7149,31 @@ export function openConversation(
       const node = nodes.get(shown)?.node;
       if (!node) return;
       if (!match) {
-        hold(() => select(shown, true));
+        // Blocks lay out only near the view (content-visibility in
+        // conversation.css). A view that just started holds placeholders:
+        // as its blocks take their height a frame later, they push the
+        // block out of view, and the scroll event of the start at the
+        // bottom makes the page follow the bottom again. So the block takes
+        // its place again then, unless Robert moved the selection meanwhile.
+        const place = () =>
+          hold(() => {
+            select(shown, true);
+            // A block taller than the reading area shows its start: the
+            // nearest edge would be its end when it comes from below.
+            const block = nodes.get(shown)?.node;
+            if (!block) return;
+            const top =
+              block.getBoundingClientRect().top -
+              view.getBoundingClientRect().top;
+            if (top < parseFloat(getComputedStyle(block).scrollMarginTop))
+              block.scrollIntoView({ block: "start" });
+          });
+        place();
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (going() && selectedItem()?.key === shown) place();
+          }),
+        );
         if (node.hidden)
           echo("The quoted block is hidden: t t, t T, or t c shows it");
         return;

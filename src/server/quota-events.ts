@@ -76,6 +76,15 @@ export class QuotaEventLog {
   /** The lines that the file holds once the queued writes ended. */
   private fileLines: number;
   private writing: Promise<void> = Promise.resolve();
+  private readonly listeners = new Set<(event: QuotaPolicyEvent) => void>();
+
+  /** Subscribes to newly appended policy events (used to mirror them into the quota log ring). */
+  listen(fn: (event: QuotaPolicyEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
 
   /**
    * `file` is null in tests that keep the log in memory only. `broken` says
@@ -131,6 +140,11 @@ export class QuotaEventLog {
   /** Records a patch that the proxy took. */
   patched(event: Omit<Extract<QuotaPolicyEvent, { kind: "patch" }>, "kind">) {
     this.add({ kind: "patch", ...event });
+  }
+
+  /** Records a change of the policy's priority that an override held off. */
+  held(event: Omit<Extract<QuotaPolicyEvent, { kind: "held" }>, "kind">) {
+    this.add({ kind: "held", ...event });
   }
 
   /**
@@ -213,6 +227,13 @@ export class QuotaEventLog {
   private add(event: QuotaPolicyEvent): void {
     this.remember(event);
     this.events.push(event);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber failures.
+      }
+    }
     const start = this.events.findIndex((e) => event.at - e.at <= KEEP_MS);
     if (start > 0) this.events = this.events.slice(start);
     const file = this.file;
@@ -238,6 +259,12 @@ export class QuotaEventLog {
     return this.writing;
   }
 
+  /** Up to `limit` newest policy events in chronological order (oldest first), for /status logs. */
+  recentEvents(limit = 200): QuotaPolicyEvent[] {
+    if (limit <= 0) return [];
+    return this.events.slice(-limit);
+  }
+
   /** Each provider's events of the last 7 days, and the newest events, newest first. */
   summary(now: number): {
     byProvider: Record<string, PoolEventSummary>;
@@ -254,7 +281,7 @@ export class QuotaEventLog {
       else if (e.kind === "cooldown") {
         if (e.scope === "credential") pool.credentialCooldowns++;
         else pool.modelCooldowns++;
-      } else if (e.delta !== null && e.delta < 0)
+      } else if (e.kind === "credits" && e.delta !== null && e.delta < 0)
         pool.creditsSpent = (pool.creditsSpent ?? 0) - e.delta;
     }
     for (const pool of Object.values(byProvider))
@@ -283,6 +310,14 @@ function isEvent(e: unknown): e is QuotaPolicyEvent {
       text(v.reason) &&
       maybe(v.fromExcluded, models) &&
       maybe(v.toExcluded, models)
+    );
+  if (v.kind === "held")
+    return (
+      text(v.tier) &&
+      number(v.fromPriority) &&
+      number(v.toPriority) &&
+      number(v.override) &&
+      text(v.reason)
     );
   if (v.kind === "cooldown")
     return (

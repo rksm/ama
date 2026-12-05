@@ -335,6 +335,23 @@ test("C-y pastes another program's text and then its image at the first press", 
   await clearBox(a1);
 });
 
+test("C-V (Ctrl+Shift+V) pastes another program's text under emacs-selection, while C-v does not", async () => {
+  if (!gnome) throw new Error("gnome not started");
+  const a1 = pageAt(conversation("a1"));
+  await gnome.copy(join(session.dir, "copied.txt"), "text/plain;charset=utf-8");
+  await until("focus still in the box", () => boxFocused(a1));
+  await gnome.press("C-v");
+  await Bun.sleep(200);
+  expect(await boxValue(a1)).toBe("");
+  await gnome.press("C-V");
+  await untilIs(
+    "the Ctrl+Shift+V paste",
+    () => boxValue(a1),
+    "text from outside",
+  );
+  await clearBox(a1);
+});
+
 test("a hidden tab leaves new activity unread; selecting it gives it focus and marks it read", async () => {
   if (!gnome) throw new Error("gnome not started");
   const a1 = pageAt(conversation("a1"));
@@ -552,7 +569,7 @@ test("M-← and M-→ step back and forward in the selected tab only, and prefix
     inPage<boolean>(third, `document.getElementById("palette")?.open ?? false`);
   await gnome.press("M-x");
   await until("palette", palette);
-  await gnome.type("open the recently closed");
+  await gnome.type("closed-open");
   await gnome.press("RET");
   await untilIs("third tab on /closed", paths, [
     conversation("a1"),

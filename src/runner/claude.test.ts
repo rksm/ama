@@ -2,7 +2,7 @@
 // the lines that a real Claude Code 2.1.327 wrote in a live run, and 2.1.329
 // in stream.jsonl. No test starts a real Claude.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   appendFile,
   mkdir,
@@ -114,7 +114,7 @@ async function start(
     args: [FAKE_CLAUDE, "--profile-arg"],
     cwd: root,
     dir: root,
-    env: fakeEnv(file),
+    env: { ...fakeEnv(file), ...holding.env },
     from,
     model: "claude-haiku-5-5",
     effort: "low",
@@ -227,6 +227,33 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+test("a start in bypassPermissions keeps canUseTool, without the SDK's warning that it never runs", async () => {
+  // Claude asks AskUserQuestion through canUseTool in that mode, and
+  // permissions and ExitPlanMode after a switch of mode (E2).
+  const emitWarning = spyOn(process, "emitWarning").mockImplementation(
+    () => {},
+  );
+  try {
+    const { adapter } = await start(await lines([[1, 7]]));
+    expect(await args()).toEqual(
+      expect.arrayContaining([
+        "--permission-mode=bypassPermissions",
+        "--permission-prompt-tool=stdio",
+      ]),
+    );
+    expect(
+      emitWarning.mock.calls.map(
+        (call) => (call[1] as { code?: string })?.code,
+      ),
+    ).not.toContain("CLAUDE_SDK_CAN_USE_TOOL_SHADOWED");
+    // The swap ended with the query's start.
+    expect(process.emitWarning as unknown).toBe(emitWarning);
+    await adapter.stop();
+  } finally {
+    emitWarning.mockRestore();
+  }
+});
+
 test("a new agent names its model, its effort, and its context before the first prompt", async () => {
   // Recorded Claude SDK answers without a prompt, cut to the fields that
   // the adapter reads.
@@ -284,13 +311,35 @@ async function written(id: string) {
 test("a conversation to continue keeps its ID", async () => {
   await written(RECORDED);
   const from = { conversation: claudeConversation(RECORDED), fork: false };
-  const { events } = await start(await lines([[1, 7]]), from);
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  const { events } = await start(await lines([[1, 7]]), from, undefined, {
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env).not.toHaveProperty("CLAUDE_CODE_EXTRA_METADATA");
+  expect(specs[0]?.env.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe("1h");
   expect(await args()).toContain(`--resume=${RECORDED}`);
   expect((await args()).some((a) => a.startsWith("--session-id"))).toBe(false);
   expect(events[0]).toEqual({
     type: "conversation",
     conversation: claudeConversation(RECORDED),
   });
+});
+
+test("the prompt cache's lifetime is the profile's own, when it names one", async () => {
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  await start(await lines([[1, 7]]), null, undefined, {
+    env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe("5m");
 });
 
 // Claude writes the transcript only with the first prompt, and refuses to
@@ -306,9 +355,19 @@ test("a conversation without a transcript yet starts again under its ID", async 
   });
 });
 
-test("a fork gets a new ID from the adapter", async () => {
+test("a fork gets a new ID from the adapter, and names its parent's session to a proxy", async () => {
   const from = { conversation: claudeConversation(RECORDED), fork: true };
-  const { events } = await start(await lines([[1, 7]]), from);
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  const { events } = await start(await lines([[1, 7]]), from, undefined, {
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env.CLAUDE_CODE_EXTRA_METADATA).toBe(
+    JSON.stringify({ parent_session_id: RECORDED }),
+  );
   const all = await args();
   expect(all).toContain(`--resume=${RECORDED}`);
   expect(all).toContain("--fork-session");
@@ -1293,6 +1352,31 @@ test("a resume after a rewind that no turn followed starts at the rewind", async
     type: "conversation",
     conversation: { ...claudeConversation(REWOUND), rewind },
   });
+});
+
+test("a fork at a cut, or of a rewind that no turn followed, ends before that prompt", async () => {
+  await transcript(52);
+  const forkAt = async (from: object) => {
+    await start(await recorded("rewind", [[1, 1]]), {
+      conversation: claudeConversation(REWOUND),
+      fork: true,
+      ...from,
+    });
+    const all = (await starts()).at(-1) ?? [];
+    expect(all).toEqual(
+      expect.arrayContaining([`--resume=${REWOUND}`, "--fork-session"]),
+    );
+    return all.find((a) => a.startsWith("--resume-session-at"));
+  };
+  expect(await forkAt({ cut: { last: ALPHA, next: BRAVO } })).toBe(
+    `--resume-session-at=${ALPHA_END}`,
+  );
+  const rewind = { prompt: CHARLIE, bytes: 1 };
+  expect(
+    await forkAt({
+      conversation: { ...claudeConversation(REWOUND), rewind },
+    }),
+  ).toBe(`--resume-session-at=${BRAVO_END}`);
 });
 
 test("a resume after a rewind resumes at the end once the conversation went on elsewhere", async () => {
