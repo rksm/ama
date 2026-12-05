@@ -326,4 +326,8 @@
   .log .levels button {
     padding: 0 3px;
   }
+  /* The levels keep their digits, so back stays on the line. */
+  .log .levels .word {
+    display: none;
+  }
 }

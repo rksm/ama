@@ -309,7 +309,7 @@ export function openLog(
       find("levels").innerHTML = ([1, 2, 3] as const)
         .map(
           (n) =>
-            `<button type="button" data-level="${n}" aria-pressed="${level === n}" title="${esc(LEVELS[n].title)} (${n})"><kbd>${n}</kbd>${LEVELS[n].word}</button>`,
+            `<button type="button" data-level="${n}" aria-pressed="${level === n}" title="${esc(LEVELS[n].title)} (${n})"><kbd>${n}</kbd><span class="word">${LEVELS[n].word}</span></button>`,
         )
         .join("");
       find("notice").textContent = family.error
