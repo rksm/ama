@@ -41,6 +41,7 @@ import {
 } from "./branch-commands.ts";
 import { type FamilyState, watchFamily } from "./family.ts";
 import {
+  addressBeside,
   type BufferHandle,
   followInOtherWindow,
   openAllNotes,
@@ -67,9 +68,10 @@ import {
   railsOf,
   rowAddress,
   rowOfEntry,
+  type SideChats,
   tipOrder,
 } from "./log-graph.ts";
-import { sideExchanges, watchSides } from "./side.ts";
+import { sideChat, watchSides } from "./side.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -119,6 +121,8 @@ interface SavedLog {
   level: Level;
   folded: string[];
   current: string;
+  back: string | null;
+  followed: boolean;
 }
 
 /** Where the cursor starts, from the address's hash: the agent and its block. */
@@ -160,18 +164,27 @@ export function openLog(
   const folded = new Set<string>(kept?.folded ?? []);
   /** The agent of the current branch: the one whose conversation had the cursor last. */
   let current = kept?.current ?? startOf(address.hash)?.from ?? root;
+  /** What q shows again in the conversation's window: the address that C-x g came from. */
+  let back = kept?.back ?? null;
+  /** Whether the cursor moved the conversation since the log opened. */
+  let followed = kept?.followed ?? false;
+  /** A menu's failure, which stays until the next menu opens. */
+  let notice = "";
   let graph: Graph | null = null;
 
-  const views = new Set<{ render(): void; changed(change?: Change): void }>();
+  const views = new Set<{
+    render(): void;
+    notice(): void;
+    changed(change?: Change): void;
+    activated(): void;
+  }>();
 
   /** The side chats of the family's open agents in this tab. */
-  function sides(
-    of: FamilyJson,
-  ): Map<string, ReturnType<typeof sideExchanges>> {
+  function sides(of: FamilyJson): SideChats {
     return new Map(
       of.branches.flatMap((branch) =>
         branch.agent && branch.agent.status !== "closed"
-          ? [[branch.id, sideExchanges(`${of.machine}/${branch.id}`)]]
+          ? [[branch.id, sideChat(`${of.machine}/${branch.id}`)]]
           : [],
       ),
     );
@@ -182,6 +195,35 @@ export function openLog(
       ? buildGraph(family.family, sides(family.family), level, folded)
       : null;
     for (const view of views) view.render();
+  }
+
+  /** The current branch becomes the one of the agent `id`. */
+  function setCurrent(id: string): void {
+    if (current === id) return;
+    current = id;
+    update();
+  }
+
+  function setNotice(text: string): void {
+    notice = text;
+    for (const view of views) view.notice();
+  }
+
+  /**
+   * C-x g's start (the address's hash): `from` becomes the current branch,
+   * q's way back is `way`, and the folds that hide `from` open.
+   */
+  function begin(from: string, way: string | null): void {
+    current = from;
+    back = way;
+    followed = false;
+    for (
+      let id: string | null | undefined = from;
+      id;
+      id = family.family?.branches.find((b) => b.id === id)?.parent
+    )
+      folded.delete(id);
+    update();
   }
 
   watchFamily(`${machine}:${root}`, signal, (heard) => {
@@ -219,13 +261,7 @@ export function openLog(
     const echo = (text: string) => showEcho(text, false, signal);
     /** Where the cursor goes once the family came, from the address's hash. */
     let starting = startOf(start.address.hash);
-    // q's way back, kept by the buffer's first view of the hash.
-    const back = starting?.back ?? null;
-    if (starting) current = starting.from;
-    /** Whether the cursor moved the conversation since the log opened. */
-    let followed = false;
-    /** A menu's failure, which stays until the next one. */
-    let lasting = "";
+    if (starting) begin(starting.from, starting.back);
     // A reload starts at the view's place, not at the hash again.
     if (start.address.hash) setAddress(root, start.address.pathname);
     let resolveRestored: () => void = () => {};
@@ -243,7 +279,13 @@ export function openLog(
       const color = `var(--lane-${rail.lane.color})`;
       const kind = `k-${rail.lane.kind}`;
       if (rail.kind === "leave" || rail.kind === "merge") {
-        const side = rail.column < rail.from ? "left" : "right";
+        // The bend's vertical part is in the column of the lane that goes
+        // on: the new lane's for a leave, the source's for a merge.
+        const [vertical, other] =
+          rail.kind === "leave"
+            ? [rail.column, rail.from]
+            : [rail.from, rail.column];
+        const side = vertical < other ? "left" : "right";
         const x = Math.min(rail.from, rail.column);
         const width = Math.abs(rail.column - rail.from);
         return `<i class="${rail.kind} ${side} ${kind}" style="--x:${x};--w:${width};--c:${color}"></i>`;
@@ -276,6 +318,8 @@ export function openLog(
     }
 
     function textHtml(row: Row): string {
+      if (row.kind === "start")
+        return `<span class="text none">no turn yet</span>`;
       // A merge as a prompt shows its message after the merge.
       if (row.merge)
         return `<span class="merged">⑂ merged from <b>${esc(row.merge.name)}</b> <span class="way">(${esc(row.merge.way)})</span></span>${row.text ? ` <span class="text">${esc(row.text)}</span>` : ""}`;
@@ -301,7 +345,21 @@ export function openLog(
       return `<div class="log-row k-${row.lane.kind} r-${row.kind}" role="listitem" data-key="${esc(row.key)}"><time title="${esc(when)}">${clock(row.time)}</time><span class="rails" style="--columns:${shown.columns}">${railsOf(shown, row).map(railHtml).join("")}</span><span class="main">${row.labels.map(labelHtml).join("")}${textHtml(row)}</span><span class="share" title="What the turn took of the context">${share}</span></div>`;
     }
 
+    function showNotice(): void {
+      find("notice").textContent = family.error
+        ? `Could not read the branches: ${family.error}`
+        : graph
+          ? notice
+          : "Reading the branches…";
+    }
+
+    /** The lanes' statuses at the last render, which only the store changes. */
+    let statuses = "";
+    const statusesNow = () =>
+      graph?.lanes.map((lane) => statusOfLane(lane)).join(" ") ?? "";
+
     function render(): void {
+      statuses = statusesNow();
       const rootLane = graph?.lanes[0];
       find("title").textContent = rootLane
         ? `Branches of ${rootLane.name}`
@@ -312,11 +370,7 @@ export function openLog(
             `<button type="button" data-level="${n}" aria-pressed="${level === n}" title="${esc(LEVELS[n].title)} (${n})"><kbd>${n}</kbd><span class="word">${LEVELS[n].word}</span></button>`,
         )
         .join("");
-      find("notice").textContent = family.error
-        ? `Could not read the branches: ${family.error}`
-        : graph
-          ? lasting
-          : "Reading the branches…";
+      showNotice();
       const shown = graph;
       rowsBox.innerHTML = shown
         ? shown.rows.map((row) => rowHtml(row, shown)).join("")
@@ -391,6 +445,7 @@ export function openLog(
 
     function setLevel(next: Level): void {
       const row = selectedRow();
+      const before = selectedItem()?.key;
       level = next;
       update();
       // The cursor stays on its row, or on the row of its lane before it.
@@ -401,6 +456,7 @@ export function openLog(
           lane?.tip;
         if (near) select(near.key, true);
       }
+      if (selectedItem()?.key !== before) follow();
       echo(`Level ${next}: ${LEVELS[next].title.toLowerCase()}`);
     }
 
@@ -415,15 +471,16 @@ export function openLog(
       else folded.add(row.lane.id);
       update();
       const tip = graph?.lanes.find((lane) => lane.id === row.lane.id)?.tip;
-      if (tip) select(tip.key, true);
+      if (tip && tip.key !== row.key) {
+        select(tip.key, true);
+        follow();
+      }
     }
 
     function visit(): void {
       const row = selectedRow();
       if (!row) return;
-      if (row.lane.agent) current = row.lane.id;
-      else current = row.lane.conversation;
-      update();
+      setCurrent(row.lane.agent ? row.lane.id : row.lane.conversation);
       show(row, true);
     }
 
@@ -439,6 +496,7 @@ export function openLog(
           `.log-row[data-key="${CSS.escape(row.key)}"]`,
         );
       if (!row || !item || !family.family) return;
+      setNotice("");
       const side = row.lane.kind === "side";
       open({
         family: family.family,
@@ -450,10 +508,7 @@ export function openLog(
           followed = true;
           followInOtherWindow(root, address, true);
         },
-        notice: (text) => {
-          lasting = text;
-          find("notice").textContent = text;
-        },
+        notice: setNotice,
         signal,
       });
     }
@@ -475,8 +530,12 @@ export function openLog(
       "previous-branch": () => stepBranch(-1),
       "branch-point": () => {
         const row = selectedRow();
-        if (!row?.lane.from || !row.lane.parent)
+        if (!row?.lane.parent)
           return echo("This is the first conversation: it left no other one");
+        if (!row.lane.from)
+          return echo(
+            `"${row.lane.name}" shares no turn with "${row.lane.parent.name}"`,
+          );
         goTo(row.lane.from);
         echo(`Where "${row.lane.name}" left "${row.lane.parent.name}"`);
       },
@@ -549,11 +608,27 @@ export function openLog(
 
     const hooks = {
       render,
+      notice: showNotice,
       changed(change?: Change) {
         if (change?.type === "config")
           bindKeys(change.config.keys.log, change.config.keys.palette);
-        // The labels' statuses follow the store.
-        else if (graph) render();
+        // The labels' statuses follow the store. Only their change renders
+        // the rows anew, which would take the anchor of an open menu.
+        else if (graph && statusesNow() !== statuses) render();
+      },
+      // Back in the log after the cursor was in the conversation beside
+      // it: that conversation's branch is the current one.
+      activated() {
+        const beside = addressBeside(root);
+        const [, page, , id = ""] = beside
+          ? new URL(beside, location.href).pathname.split("/")
+          : [];
+        const agent = decodeURIComponent(id);
+        if (
+          page === "agents" &&
+          family.family?.branches.some((b) => b.id === agent && b.agent)
+        )
+          setCurrent(agent);
       },
     };
     views.add(hooks);
@@ -561,7 +636,7 @@ export function openLog(
     render();
 
     return {
-      snapshot: () => ({ scrollY: root.scrollTop }),
+      snapshot: () => undefined,
       restored: restored.then(() => restoreDialog(root)),
     };
   }
@@ -573,9 +648,18 @@ export function openLog(
     },
     view,
     live: () => ({ family, level, folded: [...folded], current, graph }),
-    snapshot: (): SavedLog => ({ level, folded: [...folded], current }),
+    snapshot: (): SavedLog => ({
+      level,
+      folded: [...folded],
+      current,
+      back,
+      followed,
+    }),
     changed: (change) => {
       for (const view of views) view.changed(change);
+    },
+    activated: () => {
+      for (const view of views) view.activated();
     },
   };
 }

@@ -1010,19 +1010,31 @@ export function displayOtherWindow(
   }
 }
 
+/** The address that the other window of `root`'s window shows, the one after it in the order of C-x o, or null in the only window. */
+export function addressBeside(root: HTMLElement): string | null {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id || windows(layout).length === 1) return null;
+  return windowById(otherWindow(layout, id))?.address ?? null;
+}
+
 /**
  * Shows `address` beside the window of `root`, as C-x g shows a
- * conversation's log (log.ts): in a window that shows its buffer already,
- * or else in a new window on the left of root's, which takes 40% of its
- * width. That window becomes the active one.
+ * conversation's log (log.ts): in the window before root's that shows its
+ * buffer already, or else in a new window on the left of root's, which
+ * takes 40% of its width. That window becomes the active one.
  */
 export function showBeside(root: HTMLElement, address: string): void {
   const own = windowOf(root);
   const id = own === BOX ? active : own;
   if (!id) return;
   const url = addressOf(new URL(address, location.href));
+  // The log's window takes the address again only when root's window is
+  // the window after it, where its cursor shows the conversation.
   const there = windows(layout).find(
-    (window) => bufferOf(window.address) === bufferOf(url),
+    (window) =>
+      bufferOf(window.address) === bufferOf(url) &&
+      otherWindow(layout, window.id) === id,
   );
   if (there) {
     setWindows([showBuffer(there, url)]);

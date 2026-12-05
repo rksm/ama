@@ -67,10 +67,11 @@ export interface Lane {
   end: number;
 }
 
-export type RowKind = "prompt" | "reply" | "merge" | "side";
+/** A start is the row of a branch that took no turn yet, after its branch point. */
+export type RowKind = "prompt" | "reply" | "merge" | "side" | "start";
 
 export interface Row {
-  /** The row's key in the graph, which stays across levels and answers: "<lane>#<at>.<n>", or "<lane>#side<i>" for a side chat's row. */
+  /** The row's key in the graph, which stays across levels and answers: "<lane>#<at>.<n>", "<lane>#side<i>" for a side chat's row, or "<lane>#start". */
   key: string;
   lane: Lane;
   kind: RowKind;
@@ -80,7 +81,7 @@ export interface Row {
   time: number | null;
   /** The first line of the prompt or the reply, or the side question. */
   text: string;
-  /** The row's entry in its lane's conversation, or null for a side chat's row. */
+  /** The row's entry in its lane's conversation, or null for a side chat's row and a start. */
   entry: EntryRef | null;
   /** The share of the model's window that the turn took, for a prompt's row (-1 to 1), or null. */
   context: number | null;
@@ -106,8 +107,15 @@ export interface Graph {
   columns: number;
 }
 
-/** A side chat of the tab, by the ID of the agent that it asks. */
-export type SideChats = ReadonlyMap<string, readonly SideExchange[]>;
+/**
+ * The side chats of the tab, by the ID of the agent that they ask: the
+ * questions and answers, and the offset of the block where the chat was
+ * asked, or null for the agent's newest block.
+ */
+export type SideChats = ReadonlyMap<
+  string,
+  { exchanges: readonly SideExchange[]; at: number | null }
+>;
 
 /** The rows of the lane of `branch` at level 3, with what each turn took of the context. */
 function laneRows(
@@ -253,15 +261,22 @@ export function buildGraph(
     const before = parent ? contextAt(family, branch.parent, branch.shared) : 0;
     made.rows = laneRows(made, branch, before);
   }
-  for (const [agent, exchanges] of sides) {
+  for (const [agent, { exchanges, at }] of sides) {
     const parent = byId.get(agent);
-    if (!parent || !exchanges.length) continue;
+    const branch = family.branches.find((b) => b.id === agent);
+    if (!parent || !branch || !exchanges.length) continue;
+    // It leaves after the turn that holds its block, or after the newest.
+    const shared =
+      at === null
+        ? Number.POSITIVE_INFINITY
+        : (branch.turns.findLast((turn) => turn.prompt.at <= at)?.number ??
+          branch.shared);
     const side = lane(`${agent}~side`, "side", {
       name: "btw",
       agent: null,
       conversation: agent,
       parent,
-      shared: Number.POSITIVE_INFINITY,
+      shared,
     });
     side.turns = exchanges.length;
     exchanges.forEach((exchange, i) => {
@@ -290,13 +305,32 @@ export function buildGraph(
     if (level < 3) l.rows = l.rows.filter((row) => row.kind !== "reply");
     if (l.folded) l.rows = l.rows.slice(-1);
   }
+  // A lane leaves after its parent's last row of the turns that it shares,
+  // or where its parent left when it shares none of the parent's own. A
+  // branch that shares no turn at all leaves nowhere.
   for (const l of shown) {
     if (!l.parent) continue;
     l.from =
-      l.parent.rows.findLast((row) => row.number <= l.shared) ??
-      l.parent.rows[0] ??
-      l.parent.from;
+      l.parent.rows.findLast((row) => row.number <= l.shared) ?? l.parent.from;
   }
+  // A branch that took no turn yet gets a row of its own after its branch
+  // point, so the cursor reaches it.
+  for (const l of shown)
+    if (l.kind === "branch" && !l.rows.length && l.from)
+      l.rows.push({
+        key: `${l.id}#start`,
+        lane: l,
+        kind: "start",
+        number: l.shared,
+        time: l.from.time,
+        text: "",
+        entry: null,
+        context: null,
+        merge: null,
+        labels: [],
+        leaves: [],
+        index: -1,
+      });
   // A merge's edge comes from its source's lane while that shows.
   for (const l of shown)
     for (const row of l.rows) {

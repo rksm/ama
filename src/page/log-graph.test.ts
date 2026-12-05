@@ -78,7 +78,7 @@ const FAMILY: FamilyJson = {
           after: 3,
           source: "b",
           sourceName: "b",
-          way: "message",
+          way: "turns",
           through: 4,
         },
       ],
@@ -130,11 +130,14 @@ describe("buildGraph", () => {
       "root@250 prompt 2",
       "root prompt 2",
       "b prompt 3",
+      "c start 3",
       "root prompt 3",
       "b prompt 4",
       "root merge 3",
     ]);
-    expect(graph.rows.map((row) => row.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(graph.rows.map((row) => row.index)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7,
+    ]);
   });
 
   test("gives the lanes their kinds, columns, branch points, and tips", () => {
@@ -152,13 +155,14 @@ describe("buildGraph", () => {
     // The rewound part ends before b leaves, so b takes its column.
     expect(rewound?.column).toBe(1);
     expect(b?.column).toBe(1);
-    expect(c?.column).toBeNull();
-    expect(graph.columns).toBe(2);
+    expect(c?.column).toBe(2);
+    expect(graph.columns).toBe(3);
     expect(b?.from?.key).toBe("root#300.0");
     // b's rails go on to the merge of b into the root.
-    expect(b?.end).toBe(6);
-    // c took no turn: its label stands at its branch point, b's turn 3.
-    expect(c?.tip?.key).toBe("b#900.0");
+    expect(b?.end).toBe(7);
+    // c took no turn: it has a row of its own after its branch point, b's turn 3.
+    expect(c?.tip?.key).toBe("c#start");
+    expect(c?.tip?.index).toBe(4);
     expect(c?.from?.leaves.map((l) => l.id)).toEqual(["c"]);
     expect(b?.tip?.labels.map((l) => l.id)).toEqual(["b"]);
     expect(graph.rows.at(-1)?.labels.map((l) => l.id)).toEqual(["root"]);
@@ -195,6 +199,7 @@ describe("buildGraph", () => {
       "root@250 prompt 2",
       "root prompt 2",
       "b prompt 3",
+      "c start 3",
       "b prompt 4",
       "root merge 3",
     ]);
@@ -218,7 +223,13 @@ describe("buildGraph", () => {
 
   test("a side chat is a lane after its agent's newest row, and comes last", () => {
     const sides = new Map([
-      ["b", [{ question: "why?\nreally", response: "because" }]],
+      [
+        "b",
+        {
+          exchanges: [{ question: "why?\nreally", response: "because" }],
+          at: null,
+        },
+      ],
     ]);
     const graph = buildGraph(FAMILY, sides, 3, new Set());
     const side = lane(graph, "b~side");
@@ -227,6 +238,40 @@ describe("buildGraph", () => {
     expect(keys(graph).slice(-2)).toEqual(["b~side side 1", "b~side reply 1"]);
     expect(graph.rows.at(-2)?.text).toBe("why?");
     expect(side.column).toBe(2);
+  });
+
+  test("a side chat asked at a block leaves after that block's turn", () => {
+    const sides = new Map([
+      [
+        "b",
+        { exchanges: [{ question: "why?", response: "because" }], at: 905 },
+      ],
+    ]);
+    const graph = buildGraph(FAMILY, sides, 2, new Set());
+    expect(lane(graph, "b~side").from?.key).toBe("b#900.0");
+  });
+
+  test("a branch that shares no turn leaves nowhere", () => {
+    const [root] = FAMILY.branches as [BranchJson];
+    const fresh: FamilyJson = {
+      ...FAMILY,
+      branches: [
+        root,
+        {
+          id: "e",
+          agent: agent("e"),
+          conversation: "e",
+          parent: "root",
+          shared: 0,
+          turns: [turn(1, 50, 500)],
+          merges: [],
+        },
+      ],
+    };
+    const graph = buildGraph(fresh, NONE, 2, new Set());
+    expect(lane(graph, "e").from).toBeNull();
+    // Its first turn is older than the root's first, and comes first.
+    expect(keys(graph)[0]).toBe("e prompt 1");
   });
 });
 
@@ -287,7 +332,13 @@ describe("railsOf", () => {
       "dot root@250 1",
     ]);
     expect(rails(2)).toEqual(["through root 0", "leave b 0>1", "dot root 0"]);
-    expect(rails(6)).toEqual(["up root 0", "merge b 1>0", "dot root 0"]);
+    expect(rails(3)).toEqual([
+      "through root 0",
+      "through b 1",
+      "leave c 1>2",
+      "dot b 1",
+    ]);
+    expect(rails(7)).toEqual(["up root 0", "merge b 1>0", "dot root 0"]);
   });
 });
 
@@ -305,7 +356,7 @@ describe("rowOfEntry", () => {
   test("puts a shared block at the branch point, and no block at the tip", () => {
     expect(rowOfEntry(graph, "b", { at: 50, n: 0 })?.key).toBe("root#300.0");
     expect(rowOfEntry(graph, "b", null)?.key).toBe("b#1100.0");
-    expect(rowOfEntry(graph, "c", null)?.key).toBe("b#900.0");
+    expect(rowOfEntry(graph, "c", null)?.key).toBe("c#start");
   });
 });
 
@@ -322,7 +373,9 @@ test("tipOrder goes by the tips' rows", () => {
 test("rowAddress names the page of the row's conversation at its block", () => {
   const graph = buildGraph(
     FAMILY,
-    new Map([["b", [{ question: "q", response: "a" }]]]),
+    new Map([
+      ["b", { exchanges: [{ question: "q", response: "a" }], at: null }],
+    ]),
     2,
     new Set(),
   );

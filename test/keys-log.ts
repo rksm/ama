@@ -372,6 +372,27 @@ test("RET goes to the row's conversation and makes it current, and q puts the wi
   expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${c}`);
 });
 
+test("the current branch is the one whose conversation had the cursor last", async () => {
+  await openLog();
+  // The cursor on the root's R2 shows the root beside the log; the current
+  // branch stays b until the root's conversation takes the cursor.
+  await js(
+    `${LOG}.querySelector('.log-row[data-key="${await rowKey(root, "prompt", String(R2[0]))}"]').click()`,
+  );
+  await waitFor(
+    async () =>
+      (await addresses())[1]?.startsWith(`/agents/local/${root}`) ?? false,
+    "the root beside the log",
+  );
+  const current = () =>
+    js<string>(`${LOG}.querySelector(".ref.current")?.textContent`);
+  expect(await current()).toBe("reconnect B");
+  await press("C-x o");
+  await press("C-x o");
+  await until(`document.querySelector(".window.active .buffer.log") !== null`);
+  expect(await current()).toBe("relay reconnect");
+});
+
 test("M-N, M-P, and ^ in the conversation show the other branches here", async () => {
   await load(new URL(`agents/local/${b}`, base).href);
   await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
@@ -419,11 +440,14 @@ test("a side chat is a dotted lane, and a new branch shows as it appears", async
       `${LOG}.querySelector(".log-row.k-side .text")?.textContent`,
     ),
   ).toBe("Which commit added the single retry?");
-  // A new branch of the root after R3, which took no turn: its label stands at R3.
-  await branch(root, "drain timeout", `Done: ${R3[0]}`, [R1, R2, R3]);
-  const r3 = await rowKey(root, "prompt", String(R3[0]));
+  // A new branch of the root after R3, which took no turn: a row of its own.
+  const drain = await branch(root, "drain timeout", `Done: ${R3[0]}`, [
+    R1,
+    R2,
+    R3,
+  ]);
   await until(
-    `[...${LOG}.querySelectorAll('.log-row[data-key="${r3}"] .ref')].some((r) => r.textContent === "drain timeout")`,
+    `${LOG}.querySelector('.log-row[data-key="${drain}#start"] .ref')?.textContent === "drain timeout"`,
   );
 });
 

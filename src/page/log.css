@@ -218,8 +218,12 @@
   .log-row.k-rewound .text {
     text-decoration: line-through;
   }
-  .log-row.k-side .text {
+  .log-row.k-side .text,
+  .log-row .text.none {
     font-style: italic;
+  }
+  .log-row .text.none {
+    color: var(--dim);
   }
   .merged {
     color: var(--dim);

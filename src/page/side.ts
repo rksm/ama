@@ -77,9 +77,16 @@ export function watchSides(signal: AbortSignal, heard: () => void): void {
   signal.addEventListener("abort", () => watchers.delete(heard));
 }
 
-/** The questions and answers of the agent's side chat, also while it is set aside, or none. */
-export function sideExchanges(key: string): SideExchange[] {
-  return chatOf(key)?.exchanges ?? [];
+/**
+ * The questions and answers of the agent's side chat, also while it is set
+ * aside, or none, and the offset of the block where it was asked, or null.
+ */
+export function sideChat(key: string): {
+  exchanges: SideExchange[];
+  at: number | null;
+} {
+  const chat = chatOf(key);
+  return { exchanges: chat?.exchanges ?? [], at: chat?.at?.at ?? null };
 }
 
 /** Whether a question of the agent's side chat is on its way. */
