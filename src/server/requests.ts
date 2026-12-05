@@ -48,6 +48,8 @@
 import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
+import type { MergeSource } from "../conversation/marker.ts";
+import { draftQuestion } from "../conversation/merge.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -62,6 +64,13 @@ import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
 import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
+import {
+  type MergeAnswer,
+  type MergeBody,
+  type MergeDraft,
+  type MergePlan,
+  mergeBodyError,
+} from "../view/merge.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
@@ -72,8 +81,10 @@ import {
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
+import { type FamilyDeps, lineSplit, readFamily } from "./branches.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
+import type { ClosedList } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
 import {
   COMPACTS,
@@ -122,6 +133,8 @@ const ACTIONS = new Set([
   "harness",
   "cancel-cleanup",
   "cancel-switch",
+  "merge",
+  "merge-draft",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
@@ -141,7 +154,8 @@ export async function runnerRoute(
   cleaner: Cleaner,
   switcher: Switcher,
   save: () => void,
-  reader: Pick<ConversationReader, "lineEntries" | "newestPage">,
+  reader: Pick<ConversationReader, "lineEntries" | "newestPage" | "olderPage">,
+  closed: ClosedList,
   list: SessionLister,
   ask: ProgramAsker,
 ): Promise<Response> {
@@ -221,6 +235,64 @@ export async function runnerRoute(
       refused: previewed.ok ? null : answer.error,
     };
     return Response.json(plan);
+  }
+  if (
+    (path.action === "merge" || path.action === "merge-draft") &&
+    req.method === "GET"
+  ) {
+    // The runner reads the source's transcripts, and a draft asks the
+    // source a side question, which can take minutes.
+    server.timeout(req, 0);
+    const source = await mergeSource(
+      { store, closed, reader },
+      found.target,
+      path.pane,
+      new URL(req.url).searchParams.get("source"),
+      req.signal,
+    );
+    if (source instanceof Response) return source;
+    const planned = () =>
+      preview({
+        type: "merge",
+        source: source.request,
+        from: source.from,
+        way: "turns",
+      });
+    if (path.action === "merge") {
+      const previewed = await planned();
+      if (!previewed.ok) return previewed;
+      const { ok: _, ...plan } = await previewed.json();
+      const { conversation: __, ...named } = source.request;
+      return Response.json({
+        source: { ...named, closed: source.closed },
+        ...plan,
+      } satisfies MergePlan);
+    }
+    if (!source.closed) {
+      const asked = await callRunner(
+        machine,
+        source.request.agent,
+        {
+          type: "side",
+          question: draftQuestion(found.agent.record.name ?? path.pane),
+          history: [],
+        },
+        () => {},
+      );
+      if (!asked.ok) return asked;
+      const { answer } = await asked.json();
+      return Response.json({ draft: answer, by: "side" } satisfies MergeDraft);
+    }
+    const previewed = await planned();
+    if (!previewed.ok) return previewed;
+    const { blocks } = (await previewed.json()) as MergePlan;
+    const last = blocks.findLast((b) => b.kind === "reply");
+    if (!last)
+      return errorResponse(409, `${source.request.name} has no reply to merge`);
+    return Response.json({
+      draft: last.text,
+      by: "last-reply",
+    } satisfies MergeDraft);
   }
   const rejected = checkAction(req);
   if (rejected) return rejected;
@@ -800,6 +872,47 @@ export async function runnerRoute(
         body?.allowEnvrc === true,
       );
     }
+    case "merge": {
+      const error = mergeBodyError(body);
+      if (error) return errorResponse(400, error);
+      const merge = body as MergeBody;
+      // The family's read and the runner's read of the source take a while.
+      server.timeout(req, 0);
+      const source = await mergeSource(
+        { store, closed, reader },
+        found.target,
+        pane,
+        merge.source,
+        req.signal,
+      );
+      if (source instanceof Response) return source;
+      const sent = await call({
+        type: "merge",
+        source: source.request,
+        from: source.from,
+        way: merge.way,
+        ...(merge.way === "message" && { text: merge.text }),
+        ...(merge.way === "blocks" && { blocks: merge.blocks }),
+        calls: merge.calls ?? true,
+      });
+      if (!sent.ok) return sent;
+      const merged = await sent.json();
+      let sourceClosed: boolean | undefined;
+      if (merge.closeSource) {
+        sourceClosed =
+          source.closed ||
+          (await callRunner(machine, merge.source, { type: "close" }, () => {}))
+            .ok;
+      }
+      return Response.json({
+        ok: true,
+        merge: merged.merge,
+        as: merged.as,
+        // A prompt that waits names its place in the queue.
+        queued: merged.queued !== undefined && merged.queued !== false,
+        ...(sourceClosed !== undefined && { sourceClosed }),
+      } satisfies MergeAnswer);
+    }
     case "side": {
       const { question, history } = body ?? {};
       const error = sideError(question, history);
@@ -834,6 +947,51 @@ export async function runnerRoute(
     );
   }
   return call({ type: "unread" });
+}
+
+/**
+ * The source of a merge into the agent `targetId`, an agent of its family,
+ * open or closed, and `from`, where the source's next turn starts in its
+ * page transcript, after where its line left the target's (lineSplit), or
+ * null when it has no further turn. The runner starts after the last merge
+ * from the source, when that ended later. Answers the refusal otherwise.
+ */
+async function mergeSource(
+  deps: FamilyDeps,
+  target: Target,
+  targetId: string,
+  id: string | null,
+  signal: AbortSignal,
+): Promise<
+  | {
+      request: MergeSource & { conversation: Conversation };
+      closed: boolean;
+      from: number | null;
+    }
+  | Response
+> {
+  if (!id) return errorResponse(400, "source names no agent");
+  if (id === targetId)
+    return errorResponse(400, "an agent merges nothing of its own");
+  const family = await readFamily(deps, target, targetId, signal);
+  const split = family && lineSplit(family, id, targetId);
+  const record = family?.lines.get(id)?.member?.record;
+  if (!split || !record)
+    return errorResponse(404, `no agent ${id} in ${targetId}'s family`);
+  // The record's whole conversation, as forkRunner reads it.
+  const conversation = record.conversation as Conversation | undefined;
+  if (!conversation) return errorResponse(409, `${id} names no conversation`);
+  return {
+    request: {
+      agent: record.id,
+      name: record.name ?? record.id,
+      harness: record.harness ?? conversation.agent,
+      model: record.runner.model,
+      conversation,
+    },
+    closed: record.runner.closed !== null,
+    from: split.from,
+  };
 }
 
 /**

@@ -80,11 +80,6 @@ export type MergeBody = {
   calls?: boolean;
   /** Close the source once the merge is done or queued. */
   closeSource?: boolean;
-  /**
-   * Where the source's line left the target's, in the source's page
-   * transcript, until the branch records name it (chunk A). 0 when left out.
-   */
-  from?: number;
   /** The page's request ID and time, so a retry merges once. */
   id?: string;
   at?: number;
@@ -124,7 +119,5 @@ export function mergeBodyError(body: unknown): string | null {
     return "calls is true or false";
   if ("closeSource" in b && typeof b.closeSource !== "boolean")
     return "closeSource is true or false";
-  if ("from" in b && !(Number.isInteger(b.from) && (b.from as number) >= 0))
-    return "from is a byte offset";
   return null;
 }

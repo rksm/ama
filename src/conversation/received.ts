@@ -6,6 +6,7 @@
 
 import type { StintEntries } from "./chain.ts";
 import type { Entry, Image } from "./entries.ts";
+import { mergeMarkerText } from "./marker.ts";
 
 /**
  * One item of the received conversation, with the harness and the model of
@@ -185,6 +186,14 @@ function stintItems(
       case "reply":
         return [{ kind: "reply", text: e.text, final: e.final }];
       case "divider":
+        // A merge goes on as the next model's prompt, or as a note before
+        // the turns that it brought, with its marker's words (marker.ts).
+        if (e.merge) {
+          const marker = mergeMarkerText(e.merge);
+          return e.merge.as === "prompt"
+            ? [{ kind: "prompt", text: `${marker}\n\n${e.text}`, images: [] }]
+            : [{ kind: "note", text: marker }];
+        }
         if (e.label === "Compacted") return [{ kind: "summary", text: e.text }];
         if (e.label === "Interrupted") return [{ kind: "note", text: STOPPED }];
         return [];

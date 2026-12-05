@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Entry, type Item, image, isShown } from "./entries.ts";
-import { markerText } from "./marker.ts";
+import {
+  type Entry,
+  type Item,
+  image,
+  isShown,
+  markMerged,
+} from "./entries.ts";
+import { markerText, mergeEndText, mergeMarkerText } from "./marker.ts";
 import { modelSetting } from "./model.ts";
-import { piSessionLines } from "./pi-writer.ts";
+import { piMergeLines, piSessionLines } from "./pi-writer.ts";
 import { parseLines } from "./read.ts";
 import { type Received, receivedConversation } from "./received.ts";
 
@@ -369,4 +375,54 @@ test("a model_change before the marker names the model that Pi runs now", () => 
     "session",
     "custom_message",
   ]);
+});
+
+test("a merge's lines hang off Pi's leaf, parse as the merge's entries, and keep Pi's model", () => {
+  const id = "bm-00000000-0000-4000-8000-000000000000";
+  const marker = {
+    id,
+    way: "turns" as const,
+    source: { agent: "b", name: "branch", harness: "claude", model: "opus" },
+    upto: 100,
+  };
+  const items: Received[] = [
+    { ...at(1), kind: "prompt", text: "Read the notes.", images: [] },
+    call(2, {}),
+    { ...at(3), kind: "reply", text: "The word is quokka.", final: true },
+  ];
+  const lines = piMergeLines(
+    {
+      items,
+      marker: mergeMarkerText(marker),
+      end: mergeEndText(id, "branch"),
+    },
+    {
+      parent: "0000000a",
+      time: Date.parse("2026-12-05T12:00:00.000Z"),
+      model: "openrouter/z-ai/glm-5.3-flash",
+    },
+  );
+  const entries = lines.map((l) => JSON.parse(l));
+  expect(entries[0].parentId).toBe("0000000a");
+  for (let i = 1; i < entries.length; i++) {
+    expect(entries[i].parentId).toBe(entries[i - 1].id);
+  }
+  expect(entries.at(-1)).toMatchObject({
+    type: "model_change",
+    provider: "openrouter",
+    modelId: "z-ai/glm-5.3-flash",
+  });
+  const parsed = markMerged(
+    parseLines(lines.join("\n"), "pi").filter(isShown) as Entry[],
+  );
+  expect(parsed.map((e) => e.kind)).toEqual([
+    "divider",
+    "prompt",
+    "call",
+    "result",
+    "reply",
+    "divider",
+  ]);
+  expect(parsed[0]).toMatchObject({ merge: { id, as: "history" } });
+  expect(parsed.slice(1, 5).every((e) => e.merged === id)).toBe(true);
 });

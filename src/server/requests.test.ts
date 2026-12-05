@@ -7,6 +7,7 @@ import type { Page } from "../conversation/read.ts";
 import { DEFAULT_PROFILES } from "../runner/profiles.ts";
 import type { AgentRecord, Conversation } from "../runner/record.ts";
 import { Cleaner, type CleanupClient, realCleanupClient } from "./cleanup.ts";
+import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { until } from "./fixtures/until.ts";
@@ -144,7 +145,9 @@ function setup(
       {
         lineEntries: async (_agent, _ssh, at) => lines.get(at) ?? null,
         newestPage: async () => newestPage ?? null,
+        olderPage: async () => null,
       },
+      new ClosedList([]),
       async () => sessions,
       async () => ({ models: MODELS, commands: [] }),
     );
@@ -227,7 +230,12 @@ test("an unknown action or agent answers 404, and the cleanup's wait ends with c
     new Cleaner(store),
     new Switcher(store, new Map()),
     () => {},
-    { lineEntries: async () => null, newestPage: async () => null },
+    {
+      lineEntries: async () => null,
+      newestPage: async () => null,
+      olderPage: async () => null,
+    },
+    new ClosedList([]),
     async () => [],
     async () => ({ models: [], commands: [] }),
   );
@@ -373,7 +381,12 @@ test("close-and-cleanup reads an Antigravity transcript and closes once Codex re
       cleaner,
       new Switcher(store, machines),
       () => {},
-      { lineEntries: async () => [], newestPage: async () => null },
+      {
+        lineEntries: async () => [],
+        newestPage: async () => null,
+        olderPage: async () => null,
+      },
+      new ClosedList([]),
       async () => [],
       async () => ({ models: [], commands: [] }),
     );
@@ -1188,7 +1201,12 @@ test("an Antigravity resume checks the runner's session list and switches in the
       ),
       new Switcher(store, machines),
       () => {},
-      { lineEntries: async () => [], newestPage: async () => null },
+      {
+        lineEntries: async () => [],
+        newestPage: async () => null,
+        olderPage: async () => null,
+      },
+      new ClosedList([]),
       listSessions,
       async () => ({ models: [], commands: [] }),
     );
@@ -1782,4 +1800,138 @@ test("Rewind and Edit refuse an entry of an earlier stint, and turn the page's o
     200,
   );
   expect(calls.map((c) => c.request.type)).toEqual(["switch", "rewind"]);
+});
+
+// Merges (BRANCHES.org, "Merges"): the target is a1, the source src.
+
+/** A setup whose machine also lists the open agent src with a conversation. */
+function mergeSetup(answer: Parameters<typeof setup>[1]) {
+  // Both lines hold the prompts at 10 and 30, and src left a1 after the
+  // first: so src's next turn starts at 30.
+  const prompt = (at: number, text: string): Entry => ({
+    kind: "prompt",
+    text,
+    absorbed: false,
+    images: [],
+    time: "2026-12-05T09:00:00.000Z",
+    at,
+    n: 0,
+  });
+  const set = setup({}, answer, new Map(), [], undefined, {
+    entries: [prompt(10, "a"), prompt(30, "b")],
+    before: null,
+    end: 40,
+  });
+  const conversation: Conversation = {
+    source: "ama:claude",
+    agent: "claude",
+    kind: "id",
+    value: "s-1",
+    configDir: "/c",
+  };
+  set.store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    agents: [
+      agentOf(record({ conversation: { ...conversation, value: "s-0" } })),
+      agentOf(
+        record({
+          id: "src",
+          name: "the try",
+          harness: "claude",
+          model: "opus",
+          conversation,
+          branch: { parent: "a1", turns: 1 },
+        }),
+      ),
+      agentOf(record({ id: "stranger", conversation })),
+    ],
+  });
+  return { ...set, conversation };
+}
+
+test("GET merge previews through the target's runner, and the draft asks the source", async () => {
+  const plan = {
+    ok: true,
+    from: 0,
+    upto: 99,
+    blocks: [{ at: 5, kind: "reply", text: "Found it.", time: null }],
+    turns: {
+      prompts: 1,
+      replies: 1,
+      calls: 0,
+      tokens: 6,
+      tokensWithoutCalls: 6,
+    },
+    as: "history",
+    context: null,
+  };
+  const { calls, route, conversation } = mergeSetup((request) =>
+    request.type === "side" ? { ok: true, answer: "We found it." } : plan,
+  );
+  const res = await route("merge", { source: "src" }, "GET");
+  const { ok: _, ...rest } = plan;
+  expect(await res.json()).toEqual({
+    source: {
+      agent: "src",
+      name: "the try",
+      harness: "claude",
+      model: "opus",
+      closed: false,
+    },
+    ...rest,
+  });
+  expect(calls[0]).toMatchObject({
+    id: "a1",
+    request: {
+      type: "merge",
+      preview: true,
+      way: "turns",
+      from: 30,
+      source: { agent: "src", conversation },
+    },
+  });
+  const draft = await route("merge-draft", { source: "src" }, "GET");
+  expect(await draft.json()).toEqual({ draft: "We found it.", by: "side" });
+  expect(calls[1]).toMatchObject({ id: "src", request: { type: "side" } });
+  expect((await route("merge", { source: "nobody" }, "GET")).status).toBe(404);
+  // An agent of another family is no source.
+  expect((await route("merge", { source: "stranger" }, "GET")).status).toBe(
+    404,
+  );
+  expect((await route("merge", { source: "a1" }, "GET")).status).toBe(400);
+});
+
+test("POST merge sends the way's body to the target, and closes the source when asked", async () => {
+  const { calls, route } = mergeSetup((request) =>
+    request.type === "merge"
+      ? { ok: true, merge: "bm-1", as: "prompt", queued: { id: "x", rev: 3 } }
+      : { ok: true },
+  );
+  const res = await route("merge", {
+    source: "src",
+    way: "blocks",
+    blocks: [5],
+    closeSource: true,
+  });
+  expect(await res.json()).toEqual({
+    ok: true,
+    merge: "bm-1",
+    as: "prompt",
+    queued: true,
+    sourceClosed: true,
+  });
+  expect(calls.map((c) => [c.id, c.request.type])).toEqual([
+    ["a1", "merge"],
+    ["src", "close"],
+  ]);
+  expect(calls[0]?.request).toMatchObject({
+    way: "blocks",
+    blocks: [5],
+    calls: true,
+    from: 30,
+  });
+  expect((await route("merge", { source: "src", way: "message" })).status).toBe(
+    400,
+  );
+  expect(calls).toHaveLength(2);
 });
