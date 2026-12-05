@@ -141,7 +141,24 @@ async function writeSubagent(id: string, meta: object) {
   const sidechain = { isSidechain: true, agentId: id };
   await Bun.write(
     join(SUBAGENTS, `agent-${id}.jsonl`),
-    user(`The task of ${id}.`, sidechain) + reply(`${id} is done.`),
+    user(`The task of ${id}.`, sidechain) +
+      line({
+        type: "assistant",
+        ...sidechain,
+        effort: "xhigh",
+        message: {
+          role: "assistant",
+          model: "claude-opus-5-5",
+          content: [{ type: "text", text: `${id} is done.` }],
+          stop_reason: "end_turn",
+          usage: {
+            input_tokens: 10,
+            cache_creation_input_tokens: 990,
+            cache_read_input_tokens: 249_000,
+            output_tokens: 0,
+          },
+        },
+      }),
   );
   await Bun.write(
     join(SUBAGENTS, `agent-${id}.meta.json`),
@@ -1734,13 +1751,11 @@ test("C-c f, as F, with an open side chat forks with its questions as the first 
   await type("/btw Why the cap?");
   await press("RET");
   await waitFor(async () => (await answers()) === 1, "the answer");
-  expect(await text("#dock .side-fork")).toBe("Keep as fork");
+  expect(await text("#dock .side-fork")).toBe("Keep as a branch");
   // C-c f forks from the prompt box, where F types (as in "First?" above).
   await press("C-c f");
   await until(`document.getElementById("fork-dialog").open`);
-  expect(await text("#fork-title")).toBe(
-    "Fork this agent with the side questions",
-  );
+  expect(await text("#fork-title")).toBe("New branch with the side questions");
   expect(await js<boolean>(`document.getElementById("fork-side").hidden`)).toBe(
     false,
   );
@@ -3998,6 +4013,19 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
     true,
   );
+  expect(await js<boolean>(`document.getElementById("model").hidden`)).toBe(
+    false,
+  );
+  expect(await js<boolean>(`document.getElementById("model").disabled`)).toBe(
+    true,
+  );
+  expect(await text("#model .model-name")).toBe("claude-opus-5-5");
+  expect(await text("#model .effort")).toBe(" xhigh");
+  expect(await js<boolean>(`document.getElementById("context").hidden`)).toBe(
+    false,
+  );
+  expect(await text("#context")).toContain("25%");
+  expect(await text("#context")).toContain("250k of 1000k");
   expect(await text("#back")).toBe("◀");
   expect(await js<string>(`document.getElementById("back").ariaLabel`)).toBe(
     "Parent agent",
@@ -4042,6 +4070,12 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   expect(await listOpen()).toBe(true);
   expect(await js<string>("document.activeElement.pathname")).toBe(
     subagentPath(),
+  );
+  expect(await text("#subagents .subagent .subagent-model")).toBe(
+    "claude-opus-5-5 xhigh",
+  );
+  expect(await text("#subagents .subagent .subagent-context")).toContain(
+    "25% (250k of 1000k)",
   );
   await press("ESC");
   await until(`!document.getElementById("subagents").matches(":popover-open")`);
@@ -5080,7 +5114,7 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
   expect(await text("#fork-where")).toContain(`"chat"`);
   // The name is selected, so typing replaces it.
   expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
-    "chat fork",
+    "chat branch",
   );
   expect(await js<string>("document.activeElement.id")).toBe("fork-tab");
   await press("C-g");

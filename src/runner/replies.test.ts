@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeLines } from "../conversation/claude-writer.ts";
+import { mergeMarkerText } from "../conversation/marker.ts";
 import type { AgentRecord, AgentRequest } from "./record.ts";
 import { newestReplies, requestText } from "./replies.ts";
 
@@ -92,6 +94,43 @@ test("a conversation by its ID comes from the config folder that the record name
     },
   } as AgentRecord;
   expect(await newestReplies(byId, 1)).toBe("Still looking.");
+  rmSync(folder, { recursive: true });
+});
+
+test("a merge as a prompt starts a turn of its own", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ama-replies-"));
+  const path = join(folder, "merge.jsonl");
+  const merge = mergeMarkerText({
+    id: "bm-00000000-0000-4000-8000-000000000000",
+    way: "message",
+    source: { agent: "b", name: "branch", harness: "claude", model: null },
+    upto: 9,
+  });
+  const time = "2026-12-05T10:00:00.000Z";
+  const item = { harness: "claude", model: "opus", time };
+  const lines = claudeLines({
+    items: [
+      { ...item, kind: "prompt", text: "Name a color.", images: [] },
+      { ...item, kind: "reply", text: "Teal.", final: true },
+      {
+        ...item,
+        kind: "prompt",
+        text: `${merge}\n\nWe found the leak.`,
+        images: [],
+      },
+      { ...item, kind: "reply", text: "Noted.", final: true },
+    ],
+    marker: "",
+    sessionId: "5e1f0a01-0000-4000-8000-000000000002",
+    cwd: folder,
+    time,
+  });
+  // Without the marker, which ends a written history.
+  writeFileSync(path, `${lines.slice(0, -1).join("\n")}\n`);
+  const merged = {
+    conversation: { ...record.conversation, value: path },
+  } as AgentRecord;
+  expect(await newestReplies(merged, 2)).toBe("Teal.\n\n---\n\nNoted.");
   rmSync(folder, { recursive: true });
 });
 

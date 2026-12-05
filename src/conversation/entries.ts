@@ -9,6 +9,8 @@
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
+import type { MergeMarker } from "./marker.ts";
+
 /**
  * Clippy's box puts a view block before each prompt: the tab's view as
  * JSON between delimiters, then a blank line (CLIPPY.org, "The view
@@ -111,8 +113,26 @@ export type Item = { time: string | null } & (
     }
   /** Entries after this byte offset and before this item left the context. */
   | { kind: "rewind"; after: number }
-  /** A mark in the conversation: a compaction (`text` holds the summary), an interruption, or a new session. */
-  | { kind: "divider"; label: string; text: string }
+  /**
+   * A mark in the conversation: a compaction (`text` holds the summary), an
+   * interruption, a new session, a harness switch, or a merge's markers
+   * (marker.ts). A merge's opening divider, "Merged from <name>", carries the
+   * merge, and its text is the body of a merge as a prompt. The end of a
+   * merge of turns as history is a divider with `mergeEnd`, the merge's ID.
+   */
+  | {
+      kind: "divider";
+      label: string;
+      text: string;
+      merge?: Merge;
+      mergeEnd?: string;
+      /**
+       * For a merge as a prompt, the prompt's ID and whether the agent took
+       * it in during a turn, as a prompt's (a fork's cut names the ID).
+       */
+      id?: string;
+      absorbed?: boolean;
+    }
   /**
    * Context the agent's program injected: system reminders, hook output,
    * skill text. A built-in command that the program runs itself, such as
@@ -155,6 +175,15 @@ export type Spent = {
   cost?: number;
 };
 
+/**
+ * A merge as its opening divider carries it (marker.ts). `as` says how the
+ * source's turns came: as "history", the entries between this divider and
+ * the one with its `mergeEnd`, which markMerged marks; or as a "prompt",
+ * whose body is the divider's text: a message, picked blocks, or the turns
+ * as text.
+ */
+export type Merge = MergeMarker & { as: "history" | "prompt" };
+
 /** Whether the page shows the item: all but those that only the server reads. */
 export function isShown(item: Item): item is Shown {
   return item.kind !== "usage" && item.kind !== "model";
@@ -180,7 +209,43 @@ export type Entry = Shown & {
   n: number;
   /** The length of the longest text before clip() cut it, when it did. */
   clipped?: number;
+  /** The ID of the merge of turns as history that brought the entry (markMerged). */
+  merged?: string;
 };
+
+/**
+ * The entries with each one between a merge's opening divider and its end
+ * marked with the merge's ID. The entries run in their order, without a
+ * gap, up to the newest, as a whole read or a page's loaded entries do. So
+ * the entries before an end whose opening lies before the first entry came
+ * with that merge too. Spans do not nest: a merge waits for the end of a
+ * turn, and nothing else writes during it.
+ */
+export function markMerged<E extends Entry>(entries: readonly E[]): E[] {
+  const ends = new Set(
+    entries.flatMap((e) =>
+      e.kind === "divider" && e.mergeEnd ? [e.mergeEnd] : [],
+    ),
+  );
+  const opened = entries.find(
+    (e) => e.kind === "divider" && (e.merge || e.mergeEnd),
+  );
+  // The first marker is an end: the entries before it are its merge's.
+  let open: string | null =
+    opened?.kind === "divider" && opened.mergeEnd ? opened.mergeEnd : null;
+  return entries.map((e) => {
+    if (e.kind === "divider" && e.mergeEnd) {
+      open = null;
+      return e;
+    }
+    if (e.kind === "divider" && e.merge?.as === "history") {
+      // A merge that never ended, as when its runner died, marks nothing.
+      open = ends.has(e.merge.id) ? e.merge.id : null;
+      return e;
+    }
+    return open ? { ...e, merged: open } : e;
+  });
+}
 
 export interface Image {
   mime: string;

@@ -27,7 +27,8 @@ export type BufferKind =
   | "status-log"
   | "agent"
   | "subagent"
-  | "closed-agent";
+  | "closed-agent"
+  | "log";
 
 const KINDS: [RegExp, BufferKind][] = [
   [/^\/$/, "overview"],
@@ -40,6 +41,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
+  [/^\/branches\/[^/]+\/[^/]+$/, "log"],
 ];
 
 /** The kind of the buffer at `address`, or undefined when it names none. */

@@ -7,10 +7,11 @@
 // Restart send the profile as config.yaml has it now, unless config.yaml no
 // longer names it.
 //
-// A fork starts a new agent on a copy of an open agent's conversation, in
-// the agent's workspace, with its profile, model, and effort.
+// A fork starts a branch: a new agent on a copy of an open agent's
+// conversation, in the agent's workspace, with its profile, model, and
+// effort, whose record names the agent as its parent.
 
-import type { AgentRecord, Conversation } from "../runner/record.ts";
+import type { AgentRecord } from "../runner/record.ts";
 import { conversationAddress } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { checkEnvrc } from "./direnv.ts";
@@ -79,25 +80,26 @@ export async function reopenRunner(
 }
 
 /**
- * Starts a new agent on a fork of the agent's conversation, named `name` or
- * after its folder. The profile is the agent's as config.yaml has it now,
- * with that profile's permission mode. A start with the ID `id` of an agent
- * that exists starts nothing, so a fork that the page sends again under one
- * ID starts one agent.
- * lessismore: a fork of a Claude agent with a rewind that no turn followed
- * yet forks the whole conversation. Revisit when Robert forks such an agent.
+ * Starts a branch of the agent: a new agent on a fork of its conversation,
+ * named `name` or after its folder, whose record names the agent as its
+ * parent (BRIEF.org, "Branches"). With `at`, the byte offset of an entry of the
+ * agent's conversation as its page names it, the branch keeps the
+ * conversation up to the end of that entry's turn. The profile is the
+ * agent's as config.yaml has it now, with that profile's permission mode. A
+ * start with the ID `id` of an agent that exists starts nothing, so a fork
+ * that the page sends again under one ID starts one agent.
  */
 export async function forkRunner(
   agent: RecordView,
   name: string | null,
+  at: number | null,
   target: Target,
   machine: MachineClient,
   store: Store,
   id: string,
   allowEnvrc = false,
 ): Promise<Response> {
-  const conversation = agent.conversation?.value;
-  if (!conversation || !agent.cwd) {
+  if (!agent.conversation?.value || !agent.cwd) {
     return errorResponse(409, "the agent names no conversation to fork yet");
   }
   const blocked = await checkEnvrc(target, agent.cwd, allowEnvrc);
@@ -111,8 +113,6 @@ export async function forkRunner(
     );
   }
   const { model, effort } = agent.runner;
-  // The record's whole conversation, as requests.ts reads it.
-  const own = agent.conversation as Conversation | undefined;
   try {
     await machine.run(
       ["agent", "start", "--json"],
@@ -122,13 +122,10 @@ export async function forkRunner(
         folder: agent.cwd,
         workspace: agent.workspaceId,
         ...(name && { name }),
-        // The whole conversation, whose chain (and Antigravity's per-agent
-        // data folder) the fork needs; an ama from before the harness switch
-        // takes a text only for plain Claude/Codex/Pi conversations.
-        fork:
-          own && (own.earlier || agent.harness === "antigravity")
-            ? own
-            : conversation,
+        // The machine forks the conversation that the agent's record names,
+        // with its chain and Antigravity's data folder.
+        "branch-of": agent.id,
+        ...(at !== null && { at: String(at) }),
         ...(model && { model }),
         ...(effort && { effort }),
         ...(profile.permissionMode && {

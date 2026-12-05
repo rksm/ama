@@ -55,7 +55,7 @@ const result = (id: string, error = false): Entry => ({
 /** Each block as a short string, such as "prompt" or "run(a b)". */
 function shape(list: Block[]): string[] {
   const one = (block: Block): string =>
-    block.kind === "run" || block.kind === "rewind"
+    "items" in block
       ? `${block.kind}(${block.items.map(one).join(" ")})`
       : block.kind === "call"
         ? `${block.call ? "" : "?"}${block.id}${block.result ? "" : "…"}`
@@ -417,4 +417,47 @@ test("pendingRewindPrompt ignores a reused step_index at or after rewindBytes wh
   expect(
     pendingRewindPrompt([chainedClaude], "uuid-after-switch", null)?.at,
   ).toBe(10500);
+});
+
+test("a merge of turns as history folds its turns and its end under its divider, and keeps the entries' objects", () => {
+  const before = prompt();
+  const source = { agent: "b", name: "b", harness: "claude", model: null };
+  const opening: Entry = {
+    ...place(),
+    kind: "divider",
+    label: "Merged from b",
+    text: "",
+    merge: { id: "bm-1", way: "turns", source, upto: 9, as: "history" },
+  };
+  const merged = [prompt(), call("m"), result("m"), reply()];
+  const end: Entry = {
+    ...place(),
+    kind: "divider",
+    label: "End of the merge from b",
+    text: "",
+    mergeEnd: "bm-1",
+  };
+  const after = prompt();
+  const list = blocks([before, opening, ...merged, end, after]);
+  expect(shape(list)).toEqual([
+    "prompt",
+    "divider",
+    "merged(prompt m reply divider)",
+    "prompt",
+  ]);
+  const fold = list[2];
+  if (fold?.kind !== "merged") throw new Error("missing merged fold");
+  expect(entriesOf(fold)).toContain(merged[0] as Entry);
+});
+
+test("the entries before `shared` fold as the blocks that a branch shares, apart from a rewind fold after them", () => {
+  const shared = [prompt(), reply(), prompt(), reply()];
+  const own = [prompt(), reply()];
+  const list = blocks([...shared, ...own], (own[0] as Entry).at);
+  expect(shape(list)).toEqual([
+    "shared(prompt reply prompt reply)",
+    "prompt",
+    "reply",
+  ]);
+  expect(shape(blocks([...shared, ...own]))).toHaveLength(6);
 });

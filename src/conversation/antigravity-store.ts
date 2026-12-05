@@ -14,6 +14,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -603,6 +604,35 @@ export function copyAntigravityConversation(options: {
   dstId: string;
 }): void {
   copyConversation(options);
+}
+
+/**
+ * Cuts a fork's fresh copy before the prompt step `promptId` (BRIEF.org,
+ * "Branches"): the store as a rewind cuts it, and the transcript before the
+ * newest line of that step, which is in the active walk, so that the copy
+ * shows none of what it dropped. Runs before any agy opens the copy.
+ */
+export function cutAntigravityCopy(
+  dataDir: string,
+  sessionId: string,
+  promptId: string,
+): void {
+  cutAntigravityDb(dataDir, sessionId, promptId);
+  const { transcript } = storePaths(dataDir, sessionId);
+  if (!existsSync(transcript)) return;
+  const text = readFileSync(transcript, "latin1");
+  let end: number | null = null;
+  for (let at = 0; at < text.length; ) {
+    const next = text.indexOf("\n", at);
+    if (
+      antigravityStepIndexFromPrefix(text.slice(at, at + 64)) ===
+      Number(promptId)
+    )
+      end = at;
+    if (next === -1) break;
+    at = next + 1;
+  }
+  if (end !== null) truncateSync(transcript, end);
 }
 
 /** Removes the SQLite file, annotation, summary row, and brain folder created on a failed fork/edit/switch. */

@@ -593,3 +593,32 @@ test("a call keeps its tool's arguments as the rollout holds them", () => {
     },
   });
 });
+
+// A merge of turns (BRIEF.org, "Merges") in Codex 0.172: the response
+// item of the target's own reply, which repeats an item_completed line and
+// makes nothing, and then the items that thread/inject_items wrote between
+// the markers.
+test("a merge's injected items are its entries, between the markers", () => {
+  const rollout = lines("merge.jsonl");
+  const kinds = rollout.flatMap((line, i) =>
+    codexItems(line, rollout[i - 1]).map((item) => item.kind),
+  );
+  expect(kinds).toEqual([
+    "divider",
+    "prompt",
+    "call",
+    "result",
+    "reply",
+    "divider",
+  ]);
+  const [, prompt, , result, reply] = rollout.flatMap((line, i) =>
+    codexItems(line, rollout[i - 1]),
+  );
+  expect(prompt).toMatchObject({ kind: "prompt", absorbed: false });
+  expect(result).toMatchObject({ kind: "result", output: "sorrelgate\n" });
+  expect(reply).toMatchObject({
+    kind: "reply",
+    text: "sorrelgate",
+    final: true,
+  });
+});

@@ -32,7 +32,12 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import { claudeLines, claudeProject } from "../conversation/claude-writer.ts";
+import {
+  type ClaudeMessage,
+  claudeLines,
+  claudeMessages,
+  claudeProject,
+} from "../conversation/claude-writer.ts";
 import { readMarker } from "../conversation/marker.ts";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -42,14 +47,17 @@ import {
   type McpServerScope,
 } from "../shared/mcp.ts";
 import type { SideExchange } from "../shared/side.ts";
-import type {
-  Adapter,
-  AdapterEvent,
-  AdapterOptions,
-  HarnessRequest,
-  History,
-  Prompt,
-  Settings,
+import {
+  type Adapter,
+  type AdapterEvent,
+  type AdapterOptions,
+  type HarnessRequest,
+  type History,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
+  type Settings,
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
@@ -129,6 +137,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    * Claude ignores an instruction in a deny's message (E2).
    */
   let reason: string | null = null;
+  /**
+   * The user frames of merges that Claude took and has not answered yet,
+   * also of a merge that gave up on one: Claude answers each with an init
+   * and a result of no turn, which start and end no turn.
+   */
+  let owed = 0;
+  /** While a merge waits for the answer to a user frame: what the answer calls. */
+  let answered: (() => void) | null = null;
   /**
    * Asks Robert, and resolves with what his answer gives Claude, or with
    * `stopped` when the signal aborts first: an interrupt aborts it, and
@@ -241,6 +257,15 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   interface Run {
     q: Query;
     send(prompt: Prompt, priority?: "next"): Promise<void>;
+    /** Writes a frame of a merge to Claude's input (merge). */
+    frame(frame: object): Promise<void>;
+    /**
+     * Takes the frames of `uuids` that Claude has not taken out of the
+     * inbox, and answers how many of them are user frames.
+     */
+    forget(uuids: ReadonlySet<string>): number;
+    /** Reads the context, the model, and the effort again. */
+    readState(): Promise<void>;
     /**
      * Resolves with Claude's answer to the SDK's initialize once Claude has
      * started, or rejects with its reason after it ended.
@@ -264,11 +289,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // query that goes on with the Claude that runs, at once. So the list
     // starts empty with each query. The runner empties it for a new harness.
     onEvent({ type: "background", tasks: [] });
+    // A new Claude owes no answer to the frames of a merge.
+    owed = 0;
     // The prompts, as the SDK reads them. Each one is taken once the SDK asks
     // for the next one, which it does after it wrote this one to Claude's
     // stdin. One that Claude never took fails, so that the runner keeps it in
     // the queue.
     type Item = {
+      // A frame of a merge can be an assistant message too (merge).
       message: SDKUserMessage;
       taken: () => void;
       failed: (err: Error) => void;
@@ -302,6 +330,23 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         item?.failed(new Error("Claude has ended"));
       }
       handing = null;
+    }
+    async function frame(message: object) {
+      if (ended) throw new Error("Claude has ended");
+      await new Promise<void>((taken, failed) => {
+        inbox.push({ message: message as SDKUserMessage, taken, failed });
+        wake();
+      });
+    }
+    function forget(uuids: ReadonlySet<string>): number {
+      const gone = inbox.filter((item) => uuids.has(item.message.uuid ?? ""));
+      inbox.splice(
+        0,
+        inbox.length,
+        ...inbox.filter((item) => !gone.includes(item)),
+      );
+      for (const item of gone) item.failed(new Error("the merge gave up"));
+      return gone.filter((item) => item.message.type === "user").length;
     }
     async function send(prompt: Prompt, priority?: "next") {
       if (ended) throw new Error("Claude has ended");
@@ -457,6 +502,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         case "system":
           // Each turn starts with an init, also one that a task notification
           // starts without a prompt (E3). It names the model and the mode.
+          // A frame of a merge starts no turn.
+          if (message.subtype === "init" && owed > 0) return;
           if (message.subtype === "init") {
             run.working = true;
             onEvent({ type: "activity", activity: "working" });
@@ -540,6 +587,18 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           return;
         }
         case "result":
+          // Claude takes each user frame of a merge with a result of no
+          // turn, which ends no turn.
+          if (owed > 0 && message.num_turns === 0) {
+            owed -= 1;
+            answered?.();
+            answered = null;
+            return;
+          }
+          // Claude takes its input in order, so after a real turn no frame
+          // of a merge still owes an answer: one that came during the turn
+          // went nowhere.
+          owed = 0;
           calls.clear();
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
@@ -561,6 +620,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     const run: Run = {
       q,
       send,
+      frame,
+      forget,
+      readState,
       ready: Promise.resolve({}),
       working: false,
       stop: async () => {
@@ -710,29 +772,34 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       );
       rewound = null;
     }
+    // A fork ends before the cut's prompt, or else before the prompt that a
+    // rewind went back to before, which Claude's transcript still holds.
+    const before = from?.cut?.next ?? from?.conversation.rewind?.prompt;
     let run = open(
       from === null
         ? { sessionId: current }
-        : from.fork
-          ? {
-              resume: from.conversation.value,
-              forkSession: true,
-              sessionId: current,
-              // lessismore: Claude forks the branch that the transcript's
-              // newest last-prompt line names, and a running Claude writes
-              // that line only with its next prompt or at its exit. So a fork
-              // right after a turn that followed a rewind copies the branch
-              // that the rewind dropped, and resumeSessionAt cannot pick
-              // another branch (S6.1). Revisit when that bites in use.
-            }
-          : rewound
-            ? await rewindAt(rewound.prompt)
-            : // Claude writes the transcript only with the first prompt, and
-              // refuses to resume a conversation without one. So an agent
-              // that closed before its first prompt starts again under its ID.
-              file
-              ? { resume: current }
-              : { sessionId: current },
+        : from.fork && before
+          ? await forkBefore(from.conversation.value, before)
+          : from.fork
+            ? {
+                resume: from.conversation.value,
+                forkSession: true,
+                sessionId: current,
+                // lessismore: Claude forks the branch that the transcript's
+                // newest last-prompt line names, and a running Claude writes
+                // that line only with its next prompt or at its exit. So a fork
+                // right after a turn that followed a rewind copies the branch
+                // that the rewind dropped, and resumeSessionAt cannot pick
+                // another branch (S6.1). Revisit when that bites in use.
+              }
+            : rewound
+              ? await rewindAt(rewound.prompt)
+              : // Claude writes the transcript only with the first prompt, and
+                // refuses to resume a conversation without one. So an agent
+                // that closed before its first prompt starts again under its ID.
+                file
+                ? { resume: current }
+                : { sessionId: current },
     );
     owner = run;
     await run.ready.catch(async (err) => {
@@ -776,6 +843,91 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       requests: [...waiting.keys()],
     });
     return run;
+  }
+
+  /**
+   * Appends a merge's turns to the running Claude's conversation, as frames
+   * on its input, one at a time (BRIEF.org, "Merges"). Claude takes a
+   * user frame with shouldQuery false into the transcript and answers it
+   * with a result of no turn. It takes an assistant frame as an assistant
+   * message without an answer, and writes it with the next user frame, so
+   * the adapter waits only for the user frames' results, and the end marker
+   * is a user frame. A frame during a turn goes nowhere, and a user frame
+   * that the adapter sent before the frame ahead of it was taken could
+   * swap with it (research of 2026-12-05, and a check with Claude Code
+   * 2.1.337).
+   */
+  async function merge(history: MergeHistory) {
+    const run = live;
+    if (run.working) throw new Error("Claude works on a turn");
+    // A late answer to an earlier merge's frame would count as this one's.
+    if (owed > 0)
+      throw new Error("Claude has not answered an earlier merge's frames yet");
+    const marker = (text: string): ClaudeMessage => ({
+      type: "user",
+      message: { role: "user", content: text },
+      time: null,
+    });
+    const messages = [
+      marker(history.marker),
+      ...claudeMessages(history.items),
+      marker(history.end),
+    ];
+    const uuids = new Set<string>();
+    try {
+      for (const { type, message } of messages) {
+        const uuid = crypto.randomUUID();
+        uuids.add(uuid);
+        const fields = {
+          type,
+          uuid,
+          session_id: current,
+          parent_tool_use_id: null,
+        };
+        if (type === "user") {
+          owed += 1;
+          const answer = new Promise<void>((resolve) => {
+            answered = resolve;
+          });
+          const sent = run.frame({
+            ...fields,
+            message,
+            shouldQuery: false,
+            // The source's prompts were Robert's, and a prompt without it
+            // shows as context.
+            origin: { kind: "human" },
+          });
+          await inTime(
+            sent.then(() => answer),
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
+        } else {
+          const sent = run.frame({
+            ...fields,
+            message: {
+              ...message,
+              stop_sequence: null,
+              usage: { input_tokens: 0, output_tokens: 0 },
+            },
+          });
+          await inTime(
+            sent,
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
+        }
+      }
+    } catch (err) {
+      // No frame of the merge goes to Claude after it gave up, and a late
+      // answer to a frame that Claude took still ends no turn.
+      // A real turn during the merge may have set the count to 0 already.
+      owed = Math.max(0, owed - run.forget(uuids));
+      throw err;
+    } finally {
+      answered = null;
+    }
+    void run.readState();
   }
 
   /**
@@ -832,6 +984,35 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   }
   let rewinding: Promise<void> = Promise.resolve();
 
+  /**
+   * A fork of the conversation `source` that ends before the prompt `next`
+   * (BRIEF.org, "Branches"): at the prompt's parent, as a rewind goes back,
+   * or for a prompt before a compaction, in a copy that ends there, which the
+   * fork then goes on in as its own.
+   */
+  async function forkBefore(
+    source: string,
+    next: string,
+  ): Promise<Partial<Options>> {
+    const { at, cut } = await rewindPoint(configDir, source, next);
+    if (at === null) {
+      if (from?.cut)
+        throw new Error(`the prompt ${next} starts the conversation`);
+      // A rewind to the first prompt left nothing to keep.
+      return { sessionId: current };
+    }
+    if (cut === null) {
+      return {
+        resume: source,
+        forkSession: true,
+        sessionId: current,
+        resumeSessionAt: at,
+      };
+    }
+    current = await writeCut(configDir, source, cut, at);
+    return { resume: current };
+  }
+
   /** Where a query resumes to go back to before the prompt. */
   async function rewindAt(promptId: string): Promise<Partial<Options>> {
     const { at, guarded } = await rewindPoint(configDir, current, promptId);
@@ -885,6 +1066,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       }
       Object.assign(known, settings);
     },
+    merge,
     rewind: (promptId, files) => {
       rewinding = rewind(promptId, files);
       return rewinding;

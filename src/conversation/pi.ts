@@ -5,7 +5,7 @@
 // so an abandoned branch stays where Pi wrote it, inside a rewind fold.
 
 import { type Image, type Item, image } from "./entries.ts";
-import { markerDivider, PI_MARKER_TYPE } from "./marker.ts";
+import { markerDivider, PI_MARKER_TYPE, PI_MERGE_TYPE } from "./marker.ts";
 
 type Block = {
   type?: string;
@@ -98,7 +98,7 @@ export function piItems(line: unknown, _previous: unknown): Item[] {
     // The marker of a harness switch is one too (marker.ts).
     case "custom_message":
       items.push(
-        (l.customType === PI_MARKER_TYPE &&
+        ((l.customType === PI_MARKER_TYPE || l.customType === PI_MERGE_TYPE) &&
           markerDivider(textOf(l.content), time)) ||
           context(l.customType, l.content, time),
       );

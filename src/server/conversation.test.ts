@@ -81,6 +81,8 @@ const subagent: Subagent = {
   depth: 1,
   parent: null,
   call: "toolu_1",
+  model: { model: "claude-opus-5-5", effort: "xhigh" },
+  context: { tokens: 250_000, window: 1_000_000 },
 };
 
 /** The fake's name of a transcript: the session, and the subagent after a space. */
@@ -799,6 +801,38 @@ test("GET subagents lists the agent's subagents with the agent's names", async (
   const none = await get("local/w1:p2/subagents");
   expect(((await none.json()) as SubagentList).subagents).toEqual([]);
   expect((await get("storm/w9:p9/subagents")).status).toBe(404);
+});
+
+test("GET subagents fills in a subagent's context window from the store when known", async () => {
+  const { get, store, reader } = setup();
+  store.applySnapshot(
+    "local",
+    snapshot([
+      {
+        ...agent("w1:p1", "s1"),
+        harness: "antigravity",
+        runner: {
+          ...agent("w1:p1", "s1").runner,
+          model: "gemini-4-neon",
+          effort: "high",
+          context: { tokens: 12_000, window: 1_000_000 },
+        },
+      },
+    ]),
+  );
+  reader.listSubagents = async () => [
+    {
+      ...subagent,
+      model: { model: "gemini-4-neon", effort: "xhigh" },
+      context: { tokens: 40_000, window: null },
+    },
+  ];
+  const res = await get("storm/w1:p1/subagents");
+  const body = (await res.json()) as SubagentList;
+  expect(body.subagents[0]?.context).toEqual({
+    tokens: 40_000,
+    window: 1_000_000,
+  });
 });
 
 test("GET prompts reads the prompts of the agent's folder, and with all those of every folder", async () => {

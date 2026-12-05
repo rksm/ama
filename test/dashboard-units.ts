@@ -15,7 +15,7 @@ import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type Conversation, PROTO } from "../src/runner/record.ts";
-import { START } from "../src/runner/runner.ts";
+import { LOG, START } from "../src/runner/runner.ts";
 import { killUnit, unitName, unitState } from "../src/runner/units.ts";
 import type { ClosePlan } from "../src/server/actions.ts";
 import type { OlderPage } from "../src/server/conversation.ts";
@@ -23,6 +23,7 @@ import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
 import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { State } from "../src/server/state.ts";
+import type { FamilyJson } from "../src/view/branches.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { WATCH_MS } from "./fake-session.ts";
@@ -729,6 +730,8 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
     }),
     fork: true,
   });
+  // The fork is a branch of the agent, whose conversation has no turn.
+  expect(params.branch).toEqual({ parent: "again", turns: 0 });
   await waitFor(
     async () => !!(await agentView(pane))?.record.conversation,
     "the fork's conversation",
@@ -736,6 +739,118 @@ test("Fork starts a new agent on a copy of the agent's conversation, in its work
   expect((await agentView(pane))?.record.conversation?.value).not.toBe(
     source?.record.conversation?.value,
   );
+}, 60_000);
+
+test("a fork at a block starts a branch that keeps the turns up to the block's, and the family answers it", async () => {
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-b", conversation, [
+    ["First?", "One."],
+    ["Second?", "Two."],
+    ["Third?", "Three."],
+  ]);
+  started.push("tree");
+  await ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      "tree",
+      "--name",
+      "tree",
+      "--profile",
+      "-",
+      "--folder",
+      folder,
+      "--workspace",
+      "w1",
+      "--continue",
+      conversation,
+    ],
+    JSON.stringify({ harness: "fake", ...claudeFake(root, "fake-b") }),
+  );
+  await waitFor(
+    async () =>
+      (
+        (await agentView("tree"))?.record.conversation as
+          | Conversation
+          | undefined
+      )?.configDir === join(root, "fake-b"),
+    "the agent's conversation in its config folder",
+  );
+  const { entries } = await get<OlderPage>("api/agents/box/tree/conversation");
+  const find = (kind: string, text: string) => {
+    const found = entries.find(
+      (e) => e.kind === kind && "text" in e && e.text === text,
+    );
+    if (!found) throw new Error(`no ${kind} ${text}`);
+    return found as typeof found & { id?: string };
+  };
+  // The fork names the second turn's reply: the branch keeps two turns.
+  const res = await post("api/agents/box/tree/fork", {
+    name: "branch",
+    id: crypto.randomUUID(),
+    at: find("reply", "Two.").at,
+  });
+  expect(res.status).toBe(200);
+  const { agentId: pane } = await res.json();
+  started.push(pane);
+  const dir = agentDir(sessionPaths(session, env), pane);
+  const params = JSON.parse(await readFile(join(dir, START), "utf8"));
+  expect(params.branch).toEqual({ parent: "tree", turns: 2 });
+  expect(params.from.cut).toEqual({
+    last: find("prompt", "Second?").id,
+    next: find("prompt", "Third?").id,
+  });
+  await waitFor(
+    async () =>
+      (await readFile(join(dir, LOG), "utf8")).includes(
+        `forked before: ${find("prompt", "Third?").id}`,
+      ),
+    "the fake's fork at the cut",
+  );
+  // The fake writes no transcript, so the check writes the branch's: the
+  // two turns that it kept, and one of its own.
+  await waitFor(
+    async () => !!(await agentView(pane))?.record.conversation,
+    "the branch's conversation",
+  );
+  const own = (await agentView(pane))?.record.conversation?.value as string;
+  await claudeTranscript(root, "fake-b", own, [
+    ["First?", "One."],
+    ["Second?", "Two."],
+    ["Other?", "Else."],
+  ]);
+  // A block that no turn holds starts nothing.
+  const bad = await post("api/agents/box/tree/fork", {
+    name: "none",
+    id: crypto.randomUUID(),
+    at: 1,
+  });
+  expect(bad.status).toBeGreaterThanOrEqual(400);
+
+  const family = await get<FamilyJson>(`api/branches?agent=box:${pane}`);
+  expect(family.asked).toBe(pane);
+  expect(
+    family.branches.map((b) => [
+      b.id,
+      b.parent,
+      b.shared,
+      b.turns.map((t) => `${t.number} ${t.text}`),
+    ]),
+  ).toEqual([
+    ["tree", null, 0, ["1 First?", "2 Second?", "3 Third?"]],
+    [pane, "tree", 2, ["3 Other?"]],
+  ]);
+  expect(family.branches[1]?.agent).toMatchObject({
+    name: "branch",
+    harness: "fake",
+    address: `/agents/box/${pane}`,
+  });
+  const view = await get<AgentsJson>("api/agents?show=all&group=none");
+  expect(
+    view.groups.flatMap((g) => g.agents).find((a) => a.agentId === pane)
+      ?.branch,
+  ).toEqual({ parent: "tree", turns: 2 });
 }, 60_000);
 
 test("New conversation goes on in a new conversation of the agent's harness", async () => {

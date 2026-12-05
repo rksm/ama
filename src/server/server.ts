@@ -35,6 +35,7 @@ import { trackActivity } from "./activity.ts";
 import { AppLogic } from "./app.ts";
 import { serveArtifact } from "./artifacts.ts";
 import { startAutoSummaries } from "./auto.ts";
+import { answerBranches } from "./branches.ts";
 import {
   checkAction,
   checkHost,
@@ -707,6 +708,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       switcher,
       save,
       conversations,
+      closed,
       list,
       ask,
     );
@@ -764,6 +766,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         new Response(null, { status: 302, headers: { location: "/closed" } }),
       "/closed/:machine/:pane": framePage,
+      "/branches/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
       "/search": framePage,
@@ -1076,6 +1079,14 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/closed": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         listClosed(req, closed, store, targets, machines),
+      "/api/branches": (req, server) => {
+        // A family of long conversations takes a while to read.
+        server.timeout(req, 0);
+        return (
+          checkHost(req, server.port, tailnet) ??
+          answerBranches(req, { store, closed, reader: conversations }, targets)
+        );
+      },
       "/api/search": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerSearch(

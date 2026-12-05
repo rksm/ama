@@ -53,20 +53,19 @@ const KIND_SECTION: Record<BufferKind, string> = {
   "status-log": "Logs",
   "closed-agent": "Closed",
   subagent: "Subagents",
+  log: "Pages",
 };
 
 /**
  * Opens the buffer menu, and calls `pick` with the address of the buffer
- * that Robert picks. `recent` is the tab's recent order, `shown` the
- * buffers that a window shows, and `current` the active window's buffer,
- * which starts selected. `resume` opens the menu again for
+ * that Robert picks. `recent` is the tab's recent order, and `shown` the
+ * buffers that a window shows. `resume` opens the menu again for
  * resume-list, as the frame's command does.
  */
 export function openBufferMenu(
   placeholder: string,
   recent: readonly string[],
   shown: ReadonlySet<string>,
-  current: string | undefined,
   pick: (address: string) => void,
   resume: () => void,
 ): void {
@@ -149,6 +148,18 @@ export function openBufferMenu(
     }
   }
 
+  // A conversation's log, named after the agent that its address names.
+  for (const address of recent) {
+    if (bufferKind(address) !== "log") continue;
+    const agent = entries.get(address.replace(/^\/branches\//, "/agents/"));
+    const id = decodeURIComponent(address.split("/").at(-1) ?? "");
+    entries.set(address, {
+      label: line("Branches", agent?.label ?? id),
+      detail: "The log of the conversation's branches",
+      chip: page,
+    });
+  }
+
   // A buffer shown before is in Recent, and the buffers that a window shows
   // go last there, as rankBuffers puts them.
   const before = new Set([...recent, ...shown]);
@@ -157,37 +168,30 @@ export function openBufferMenu(
       ? "Recent"
       : KIND_SECTION[bufferKind(address) ?? "overview"];
   const closed: string[] = [];
-  const addresses = () => {
+  const list = () => {
     const ranked = rankBuffers({ recent, shown, open, closed });
     return SECTIONS.flatMap((section) =>
-      ranked.filter((address) => sectionOf(address) === section),
+      ranked
+        .filter((address) => sectionOf(address) === section)
+        .map((address) => ({
+          ...(entries.get(address) ?? { label: address }),
+          section,
+          tag: shown.has(address) ? "shown" : undefined,
+          run: () => pick(address),
+        })),
     );
   };
-  const list = (items: string[]) =>
-    items.map((address) => ({
-      ...(entries.get(address) ?? { label: address }),
-      section: sectionOf(address),
-      tag: shown.has(address) ? "shown" : undefined,
-      run: () => pick(address),
-    }));
-  const initial = addresses();
-  const start = current ? initial.indexOf(current) : -1;
   // lessismore: a resume finds its active entry only among the entries at
   // the open, so a closed agent, which comes late, gives the first entry.
   // Revisit when Robert resumes onto closed agents.
-  const menu = openPalette(list(initial), placeholder, {
-    start: Math.max(0, start),
-    resume,
-  });
+  const menu = openPalette(list(), placeholder, { resume });
   closedAgentEntries(now, true).then(
     (agents) => {
       for (const { address, entry } of agents) {
         closed.push(address);
         entries.set(address, entry);
       }
-      const next = addresses();
-      const at = start < 0 && current ? next.indexOf(current) : -1;
-      updatePalette(menu, list(next), at >= 0 ? at : undefined);
+      updatePalette(menu, list());
     },
     (err) => {
       if (updatePalette(menu))
