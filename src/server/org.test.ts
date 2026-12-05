@@ -164,7 +164,7 @@ test(
     expect(org.snapshot().heads).toEqual([]);
     expect(org.file("inbox.org")).toEqual({
       status: 409,
-      error: "inbox.org: inbox.org is no UTF-8 text",
+      error: "inbox.org is no UTF-8 text",
     });
     // And reads again once it is text.
     putOld("inbox.org", tied("Mended"));
@@ -363,7 +363,7 @@ test(
     ]);
     expect(await get("file", "path=bad.org")).toEqual([
       409,
-      { error: "bad.org: bad.org is no UTF-8 text" },
+      { error: "bad.org is no UTF-8 text" },
     ]);
     expect((await get("file"))[0]).toBe(400);
     const post = orgRoute(

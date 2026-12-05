@@ -214,7 +214,7 @@ export class OrgNotes {
       this.unread.get(path) ??
       (this.conflicts.includes(path) ? CONFLICT_PROBLEM : undefined);
     return problem
-      ? { status: 409, error: `${path}: ${problem}` }
+      ? { status: 409, error: problem }
       : { status: 404, error: `there is no notes file ${path}` };
   }
 
