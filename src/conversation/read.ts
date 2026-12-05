@@ -22,6 +22,7 @@ import {
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
+  type ContextUse,
   clip,
   type Entry,
   forPage,
@@ -34,6 +35,7 @@ import {
   withoutView,
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
+import { promptMerge } from "./marker.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -59,7 +61,16 @@ export interface Page {
   chain?: string[];
   /** After a harness switch, the conversation's stints, oldest first (chain.ts). */
   stints?: StintStart[];
+  /**
+   * How full the context was after each model call of the page, at the
+   * offset of the line that says it, for the branches' turns
+   * (src/conversation/turns.ts). The conversation page does not get it.
+   */
+  usage?: UsageAt[];
 }
+
+/** How full the context was at a line of the transcript. */
+export type UsageAt = ContextUse & { at: number };
 
 /**
  * A stint of a conversation, for the page: where its own part starts in the
@@ -153,7 +164,10 @@ export type Ssh = readonly string[] | null;
  */
 type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
-/** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
+/**
+ * Each harness's parser, with the view blocks of Clippy's prompts split off
+ * (entries.ts), and a prompt that a merge sent as its divider (promptMerge).
+ */
 export const PARSERS: Record<string, Parse> = Object.fromEntries(
   Object.entries({
     claude: claudeItems,
@@ -163,7 +177,8 @@ export const PARSERS: Record<string, Parse> = Object.fromEntries(
     antigravity: antigravityItems,
   }).map(([format, parse]): [string, Parse] => [
     format,
-    (line, previous, at) => withoutView(parse(line, previous, at)),
+    (line, previous, at) =>
+      withoutView(parse(line, previous, at)).map(promptMerge),
   ]),
 );
 
@@ -747,19 +762,29 @@ async function readPage(
       signal,
     );
     const entries: Entry[] = [];
+    const usage: UsageAt[] = [];
     const parsed: { line: unknown; entries: Entry[] }[] = [];
     for (const line of collected) {
       const one = await reader(line.at, line.text, line.bytes);
       const clipped = one.entries.map(clip);
       entries.push(...clipped);
       parsed.push({ line: one.line, entries: clipped });
+      for (const item of one.items)
+        if (item.kind === "usage")
+          usage.push({ at: line.at, tokens: item.tokens, window: item.window });
     }
     await loadAntigravityImages(file, parsed, ssh, signal, {
       maxBytes: LINE_BYTES,
       pageBytes: PAGE_BYTES,
       defer: true,
     });
-    return { entries, before, end, ...(file.chain && { chain: file.chain }) };
+    return {
+      entries,
+      usage,
+      before,
+      end,
+      ...(file.chain && { chain: file.chain }),
+    };
   };
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;

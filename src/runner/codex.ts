@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
+import { source } from "../conversation/read.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractMcpIssues,
@@ -15,12 +16,15 @@ import {
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
 import { SIDE_BOUNDARY, sideText } from "../shared/side.ts";
-import type {
-  Adapter,
-  AdapterOptions,
-  Attach,
-  HarnessRequest,
-  Prompt,
+import {
+  type Adapter,
+  type AdapterOptions,
+  type Attach,
+  type HarnessRequest,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
 import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
@@ -871,6 +875,8 @@ export async function startCodex(
         : from
           ? request(from.fork ? "thread/fork" : "thread/resume", {
               threadId: from.conversation.value,
+              // A fork at a block keeps the turns through the cut's last.
+              ...(from.fork && from.cut && { lastTurnId: from.cut.last }),
               cwd,
               model: model ?? undefined,
               excludeTurns: true,
@@ -1015,7 +1021,55 @@ export async function startCodex(
     await startTurn(prompt);
   }
 
+  /**
+   * Appends a merge's turns to the thread's history with
+   * thread/inject_items, between the merge's markers as developer messages
+   * (BRANCHES.org, "Merges"). During a turn, Codex would put them into that
+   * turn, so the runner calls it only between turns. It resolves once the
+   * rollout holds the end marker, where the page and a resume read them.
+   */
+  async function merge(history: MergeHistory): Promise<void> {
+    if (turnId !== null) throw new Error("Codex works on a turn");
+    // lessismore: Codex can still take the items after the limit, also into
+    // a turn that the queue's next prompt started. Revisit when Codex is
+    // slow to answer an injection in use.
+    await inTime(
+      request("thread/inject_items", {
+        threadId,
+        items: [
+          {
+            type: "message",
+            role: "developer",
+            content: [{ type: "input_text", text: history.marker }],
+          },
+          ...codexItems(history.items, history.end),
+        ],
+      }),
+      MERGE_STEP_MS,
+      "Codex did not answer the merge's items",
+    );
+    const configDir =
+      options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex");
+    const file = await source(
+      {
+        conversation: {
+          agent: "codex",
+          kind: "id",
+          value: threadId,
+          configDir,
+        },
+      },
+      null,
+    );
+    // The end marker as the rollout's JSON holds it.
+    await rolloutHolds(
+      file?.parts.at(-1)?.path ?? null,
+      JSON.stringify(history.end).slice(1, -1),
+    );
+  }
+
   return {
+    merge,
     async prompt(prompt) {
       dropItemRequests();
       await startTurn(prompt);

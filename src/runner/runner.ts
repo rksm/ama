@@ -15,12 +15,28 @@ import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { activeEntries, readChain } from "../conversation/chain.ts";
+import {
+  activeEntries,
+  branchEntries,
+  mergedUpto,
+  readChain,
+} from "../conversation/chain.ts";
 import {
   harnessName,
+  MERGE_WAYS,
+  type MergeWay,
   markerText,
+  mergeEndText,
+  mergeMarkerText,
   newMarkerId,
+  newMergeId,
+  readMergeMarker,
 } from "../conversation/marker.ts";
+import {
+  mergedTurns,
+  quotedBlocks,
+  sourceBlocks,
+} from "../conversation/merge.ts";
 import {
   fieldError,
   offersChat,
@@ -44,6 +60,7 @@ import type {
   Adapter,
   AdapterEvent,
   AdapterOptions,
+  ForkCut,
   HarnessCommand,
   Settings,
   StartAdapter,
@@ -73,6 +90,7 @@ import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
+  type BranchLink,
   type Chain,
   type Closed,
   type Conversation,
@@ -80,12 +98,14 @@ import {
   HARNESSES,
   type Harness,
   isConversation,
+  isMergeSource,
   isObject,
   isProfile,
   isTextList,
   isWorkspaceRef,
   PROTO,
   type Profile,
+  type QueuedMerge,
   type QueuedPrompt,
   type RunnerInfo,
   readRecord,
@@ -188,8 +208,13 @@ export interface StartParams {
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
-  /** A conversation to continue or to fork, or null for a new one. */
-  from: { conversation: Conversation; fork: boolean } | null;
+  /**
+   * A conversation to continue or to fork, or null for a new one. A fork
+   * with a cut keeps the conversation only up to it.
+   */
+  from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
+  /** For a branch, where its conversation leaves its parent's. */
+  branch?: BranchLink;
 }
 
 /**
@@ -341,9 +366,12 @@ export async function startRunner(
           activity: "starting",
           requests: [],
           // A resumed agent does not send its old queue: the page offers it.
+          // A merge waits for a turn's end of its own harness, so it goes.
           queue: goingOn
             ? old.queue
-            : old.queue.map((prompt) => ({ ...prompt, held: true })),
+            : old.queue
+                .filter((prompt) => !prompt.merge)
+                .map((prompt) => ({ ...prompt, held: true })),
           // A runner that died wrote no close, so its cut turn or dropped
           // requests count here, once (close).
           seq:
@@ -767,6 +795,12 @@ export async function startRunner(
   function pump(): void {
     void inOrder(async () => {
       for (let next = nextPrompt(); next; next = nextPrompt()) {
+        if (next.merge) {
+          await mergeHistory(next, next.merge).catch((err) =>
+            note(`the merge ${next.merge?.id} failed: ${errorMessage(err)}`),
+          );
+          continue;
+        }
         const failure = await send(next, "prompt");
         if (failure === null) continue;
         next.held = true;
@@ -801,6 +835,75 @@ export async function startRunner(
     record.queue = record.queue.filter((p) => p !== prompt);
     await saveAndLog();
     return null;
+  }
+
+  /**
+   * Whether turns of `tokens` (received.ts's estimate) fit the context
+   * window as history: up to 90 % of it, with the context now. Without a
+   * known context, they count as fitting.
+   */
+  function fits(tokens: number): boolean {
+    const context = record.context;
+    return !context || context.tokens + tokens <= 0.9 * context.window;
+  }
+
+  /**
+   * Runs a merge of turns as history (BRANCHES.org, "Merges"): reads the
+   * source's turns that the conversation does not hold yet, and has the
+   * harness append them between the merge's markers. It starts no turn, so
+   * it raises seq, and the pages learn of it. The merge leaves the queue
+   * also when it fails, since the page cannot send it again as a prompt.
+   */
+  async function mergeHistory(
+    queued: QueuedPrompt,
+    merge: QueuedMerge,
+  ): Promise<void> {
+    try {
+      const harness = adapter;
+      const conversation = record.conversation;
+      if (!harness?.merge || !conversation)
+        throw new Error(`${record.harness} takes no merge of turns now`);
+      const { source } = merge;
+      const from = Math.max(
+        merge.from,
+        await mergedUpto(conversation, source.agent, null),
+      );
+      const read = await branchEntries(
+        source.conversation,
+        source.model,
+        from,
+        null,
+      );
+      const { items, counts } = mergedTurns(read.stints, merge.calls);
+      if (items.length === 0) {
+        note(`the merge ${merge.id} found no new turns of ${source.name}`);
+        return;
+      }
+      // The turn that the merge waited for, or the source, may have grown.
+      if (!fits(counts.tokens))
+        throw new Error(
+          `the turns of ${source.name} no longer fit the context window: merge them as text`,
+        );
+      const { conversation: _, ...named } = source;
+      // The adapters bound each of their steps, and the queue must not move
+      // on while one still writes the merge.
+      await harness.merge({
+        id: merge.id,
+        items,
+        marker: mergeMarkerText({
+          id: merge.id,
+          way: "turns",
+          source: named,
+          upto: read.upto,
+        }),
+        end: mergeEndText(merge.id, source.name),
+      });
+      record.seq += 1;
+      log(`merged ${items.length} items of ${source.agent} as ${merge.id}`);
+    } finally {
+      record.queue = record.queue.filter((p) => p !== queued);
+      await saveAndLog();
+    }
   }
 
   /**
@@ -1160,6 +1263,47 @@ export async function startRunner(
     }
   }
 
+  /**
+   * Puts a prompt into the queue, and sends it at once when it is next: the
+   * request prompt, and a merge as a prompt. Its answer is the harness's
+   * refusal of a prompt that goes now, or says that it waits in the queue.
+   */
+  async function enqueue(
+    r: Request,
+    text: string,
+    images: string[],
+    mode: "queue" | "steer",
+    fields: Record<string, unknown> = {},
+  ): Promise<Answer | Refusal> {
+    const prompt = { id: r.id as string, text, images, held: false };
+    record.queue.push(prompt);
+    const answer = await accept(r, ok(fields));
+    // From this write on, the record's queue holds the prompt.
+    const rev = record.rev;
+    // A prompt that goes to the harness now gets the harness's refusal
+    // as its answer. A later one becomes held, with a note.
+    const how =
+      mode === "steer" && record.activity === "working"
+        ? "steer"
+        : nextPrompt() === prompt
+          ? "prompt"
+          : null;
+    const failure = how && (await send(prompt, how));
+    if (failure) {
+      record.queue = record.queue.filter((p) => p !== prompt);
+      return accept(
+        r,
+        refuse("not_sent", `the harness did not take it: ${failure}`),
+      );
+    }
+    pump();
+    // A prompt that waits in the queue says so, so that the page shows
+    // it as sent only once a newer record's queue no longer holds it.
+    return how
+      ? answer
+      : accept(r, ok({ ...fields, queued: { id: prompt.id, rev } }));
+  }
+
   // One handler per request. BRIEF.org, "The runner's requests".
   const REQUESTS: Record<string, Handler> = {
     get: { fields: [], run: async () => ok({ record: shareable(record) }) },
@@ -1305,36 +1449,7 @@ export async function startRunner(
         }
         const bad = await badImage(images);
         if (bad) return refuse("bad_request", bad);
-        const prompt = {
-          id: r.id as string,
-          text: r.text,
-          images,
-          held: false,
-        };
-        record.queue.push(prompt);
-        const answer = await accept(r);
-        // From this write on, the record's queue holds the prompt.
-        const rev = record.rev;
-        // A prompt that goes to the harness now gets the harness's refusal
-        // as its answer. A later one becomes held, with a note.
-        const how =
-          mode === "steer" && record.activity === "working"
-            ? "steer"
-            : nextPrompt() === prompt
-              ? "prompt"
-              : null;
-        const failure = how && (await send(prompt, how));
-        if (failure) {
-          record.queue = record.queue.filter((p) => p !== prompt);
-          return accept(
-            r,
-            refuse("not_sent", `the harness did not take it: ${failure}`),
-          );
-        }
-        pump();
-        // A prompt that waits in the queue says so, so that the page shows
-        // it as sent only once a newer record's queue no longer holds it.
-        return how ? answer : accept(r, ok({ queued: { id: prompt.id, rev } }));
+        return enqueue(r, r.text, images, mode);
       },
     },
     dequeue: {
@@ -1351,12 +1466,17 @@ export async function startRunner(
       fields: [],
       run: async (r) => {
         if (!adapter) return refuse("busy", "the harness is starting");
-        const prompts = record.queue.filter((p) => !p.held);
+        // A merge, also one as a prompt, goes in only between turns: the
+        // family would count a steered one as a turn of its own, though the
+        // harness took it into the running turn (BRANCHES.org).
+        const prompts = record.queue.filter(
+          (p) => !p.held && !p.merge && readMergeMarker(p.text) === null,
+        );
         if (prompts.length === 0) {
           return refuse(
             "prompt_gone",
             record.queue.length > 0
-              ? "only held prompts are in the queue"
+              ? "only held prompts and merges are in the queue"
               : "no queued prompts",
           );
         }
@@ -1408,8 +1528,9 @@ export async function startRunner(
       fields: [],
       run: async (r) => {
         // The queue first, so that the turn's end sends none of its prompts.
-        const prompts = record.queue;
-        record.queue = [];
+        // A merge stays: it starts no turn.
+        const prompts = record.queue.filter((p) => !p.merge);
+        record.queue = record.queue.filter((p) => p.merge);
         const answer = await accept(r, ok({ prompts }));
         if (adapter && record.activity === "working") {
           await inTime(adapter.interrupt()).catch((err) =>
@@ -1775,6 +1896,155 @@ export async function startRunner(
         return accept(r, answer);
       },
     },
+    // BRANCHES.org, "Merges": a merge from another agent of the family on
+    // this machine. A merge by message or by blocks, and one of turns as
+    // text, is a prompt with the merge's marker. A merge of turns as history
+    // waits for the turn's end, ahead of the prompts. With preview, it
+    // changes nothing, and answers what the merge box shows.
+    merge: {
+      fields: ["source", "from", "way", "text", "blocks", "calls", "preview"],
+      run: async (r) => {
+        const { source } = r;
+        if (!isMergeSource(source)) {
+          return refuse(
+            "bad_request",
+            "merge needs its source with its agent, name, harness, model, and conversation",
+          );
+        }
+        const way = r.way as MergeWay;
+        // null: the source holds no turn after where its line left this
+        // agent's, so the merge can bring nothing.
+        const from =
+          r.from === null ? Number.POSITIVE_INFINITY : (r.from as number);
+        if (
+          !MERGE_WAYS.includes(way) ||
+          (r.from !== null && !(Number.isInteger(from) && from >= 0)) ||
+          ("calls" in r && typeof r.calls !== "boolean") ||
+          ("preview" in r && typeof r.preview !== "boolean")
+        ) {
+          return refuse(
+            "bad_request",
+            `merge takes a way (${MERGE_WAYS.join(", ")}), a byte to start from or null, and calls and preview as true or false`,
+          );
+        }
+        const picks = r.blocks;
+        if (r.preview !== true) {
+          if (
+            way === "message" &&
+            (typeof r.text !== "string" || !r.text.trim())
+          )
+            return refuse("bad_request", "a merge by message needs its text");
+          if (
+            way === "blocks" &&
+            !(
+              Array.isArray(picks) &&
+              picks.length > 0 &&
+              picks.every(Number.isInteger)
+            )
+          )
+            return refuse("bad_request", "a merge by blocks needs the blocks");
+        }
+        if (source.agent === record.id)
+          return refuse("bad_request", "an agent merges nothing of its own");
+        const conversation = record.conversation;
+        if (!conversation)
+          return refuse("busy", "the agent names no conversation yet");
+        const start = Math.max(
+          from,
+          await mergedUpto(conversation, source.agent, null),
+        );
+        const read = await branchEntries(
+          source.conversation,
+          source.model,
+          start,
+          null,
+        );
+        const blocks = sourceBlocks(read.stints);
+        const calls = r.calls !== false;
+        const turns = mergedTurns(read.stints, calls);
+        // Turns as history that would not fit the window go as text, which
+        // leaves out the tool calls.
+        const context = record.context;
+        const as =
+          adapter?.merge && fits(turns.counts.tokens) ? "history" : "prompt";
+        if (r.preview === true) {
+          const all = calls ? turns : mergedTurns(read.stints, true);
+          const bare = mergedTurns(read.stints, false);
+          return ok({
+            from: Math.min(start, read.upto),
+            upto: read.upto,
+            blocks: blocks.map(({ harness: _, model: __, ...block }) => block),
+            turns: {
+              prompts: all.counts.prompts,
+              replies: all.counts.replies,
+              calls: all.counts.calls,
+              tokens: all.counts.tokens,
+              tokensWithoutCalls: bare.counts.tokens,
+            },
+            as,
+            context,
+          });
+        }
+        const id = newMergeId();
+        const { conversation: _, ...named } = source;
+        const prompt = (body: string) =>
+          enqueue(
+            r,
+            `${mergeMarkerText({ id, way, source: named, upto: read.upto })}\n\n${body}`,
+            [],
+            "queue",
+            { merge: id, as: "prompt" },
+          );
+        if (way === "message") return prompt((r.text as string).trim());
+        if (way === "blocks") {
+          const picked = blocks.filter((b) =>
+            (picks as number[]).includes(b.at),
+          );
+          const gone = (picks as number[]).filter(
+            (at) => !blocks.some((b) => b.at === at),
+          );
+          if (gone.length > 0)
+            return refuse(
+              "bad_request",
+              `the blocks at ${gone.join(", ")} are none of ${source.name}'s that the merge can bring`,
+            );
+          return prompt(quotedBlocks(picked));
+        }
+        if (turns.items.length === 0)
+          return refuse(
+            "nothing_new",
+            `this conversation holds all turns of ${source.name} already`,
+          );
+        if (as === "prompt") return prompt(quotedBlocks(blocks));
+        const merge: QueuedMerge = { id, source, from: start, calls };
+        const queued: QueuedPrompt = {
+          id: r.id as string,
+          text: `Merge of the turns of ${source.name}`,
+          images: [],
+          held: false,
+          merge,
+        };
+        // Ahead of the prompts, after the merges that wait.
+        const ahead = record.queue.findIndex((p) => !p.merge);
+        record.queue.splice(
+          ahead === -1 ? record.queue.length : ahead,
+          0,
+          queued,
+        );
+        if (nextPrompt() !== queued) {
+          return accept(r, ok({ merge: id, as, queued: true }));
+        }
+        await save();
+        try {
+          await mergeHistory(queued, merge);
+        } catch (err) {
+          return accept(r, refuse("failed", errorMessage(err)));
+        } finally {
+          pump();
+        }
+        return accept(r, ok({ merge: id, as, queued: false }));
+      },
+    },
     close: {
       fields: ["atTurnEnd"],
       run: async (r) => {
@@ -1855,6 +2125,13 @@ export async function startRunner(
     // An MCP request can wait on a server's handshake, so it does not hold
     // the requests and the queue behind it. A reload still waits for it,
     // since it waits for every connection.
+    // A merge's preview reads whole transcripts and changes nothing, so a
+    // stop does not wait behind it.
+    if (type === "merge" && request.preview === true) {
+      return handler
+        .run(request)
+        .catch((err) => refuse("failed", errorMessage(err)));
+    }
     if (type.startsWith("mcp-")) {
       // Its harness stops, and its answer would hold up the close.
       if (closing) return refuse("closed", "the agent closed");
@@ -1876,7 +2153,7 @@ export async function startRunner(
     if (
       type === "side" ||
       type === "sessions" ||
-      (type === "harness" && request.preview === true)
+      ((type === "harness" || type === "merge") && request.preview === true)
     ) {
       return handler
         .run(request)
@@ -1980,6 +2257,7 @@ function newRecord(
     model: params.model,
     effort: params.effort,
     permissionMode: params.permissionMode,
+    ...(params.branch && { branch: params.branch }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",

@@ -16,6 +16,7 @@ import {
   watchGroup,
 } from "./group-watch.ts";
 import { markdownLink, noteLink, noteOfLink } from "./view/agent-links.ts";
+import type { BranchJson, FamilyJson } from "./view/branches.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import { type Note, noteTitle, withTitle } from "./view/notes.ts";
 import {
@@ -49,6 +50,7 @@ export const COMMANDS = [
   "agents",
   "refresh",
   "closed",
+  "branches",
   "prices",
   "label",
   "search",
@@ -91,6 +93,12 @@ export const USAGE = `Usage:
              [--url URL]
       Prints the newest 100 closed agents that match, with a resume
       command for each, in a table per day.
+
+  ama branches MACHINE:ID [--format md|json] [--url URL]
+      Prints the family of the agent, open or closed: the agent that is no
+      branch, and every branch below it, each after its parent, with its
+      own turns, the merges that it holds, and the parts that a rewind
+      dropped. A branch is an agent that a fork started.
 
   ama prices [--fetch] [--format md|json] [--url URL]
       Prints the price of each model that the stats page counts, in dollars
@@ -296,7 +304,7 @@ export function parseCommand(
   const [given, ...extra] = positionals;
   const name = COMMANDS.find((c) => c === given);
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
-  if (extra.length && name !== "label" && name !== "watch")
+  if (extra.length && !["label", "watch", "branches"].includes(name))
     throw new Failure(`unexpected "${extra[0]}"`, 2);
   const { url, format } = connection(values, env);
 
@@ -342,6 +350,23 @@ export function parseCommand(
     return command;
   }
   if (values.fetch) throw new Failure("--fetch belongs to prices", 2);
+  if (name === "branches") {
+    const other = Object.keys(values).find(
+      (key) => !["format", "url"].includes(key),
+    );
+    if (other)
+      throw new Failure(
+        `branches takes only --format and --url, not --${other}`,
+        2,
+      );
+    if (extra.length !== 1 || !splitName(extra[0] as string))
+      throw new Failure(
+        "branches takes one agent, as MACHINE:ID, such as storm:quiet-otter-k7m2x",
+        2,
+      );
+    command.query.set("agent", extra[0] as string);
+    return command;
+  }
   if (name === "closed") {
     const other = Object.keys(values).find(
       (key) => !["machine", "search", "format", "url"].includes(key),
@@ -771,6 +796,17 @@ export async function runCli(
       );
       return 0;
     }
+    if (command.name === "branches") {
+      const family = (await call(withQuery("/api/branches"), {
+        timeout: false,
+      })) as FamilyJson;
+      console.log(
+        command.format === "json"
+          ? JSON.stringify(family, null, 2)
+          : branchesMarkdown(family, url),
+      );
+      return 0;
+    }
     if (command.name === "closed") {
       const closed = (await call(withQuery("/api/closed"))) as ClosedAgentsJson;
       console.log(
@@ -1158,6 +1194,46 @@ function nextCell(agent: AgentJson): string {
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);
   return parts.join(" ");
+}
+
+/**
+ * A family as Markdown: a list item per branch, nested under its parent,
+ * with its own turns and merges under it, oldest first.
+ */
+export function branchesMarkdown(family: FamilyJson, base: URL): string {
+  const byId = new Map(family.branches.map((b) => [b.id, b]));
+  const depth = (b: BranchJson): number => {
+    const parent = b.parent ? byId.get(b.parent) : undefined;
+    return parent ? depth(parent) + 1 : 0;
+  };
+  const name = (b: BranchJson) =>
+    b.agent ? b.agent.name : `dropped by a rewind of ${b.conversation}`;
+  const lines = [`Branches on ${family.machine}:`, ""];
+  for (const b of family.branches) {
+    const pad = "  ".repeat(depth(b));
+    const parent = b.parent ? byId.get(b.parent) : undefined;
+    const about = b.agent
+      ? [b.agent.harness, b.agent.model, b.agent.status].filter(Boolean)
+      : [];
+    const where = parent ? ` after turn ${b.shared} of ${name(parent)}` : "";
+    const page = b.agent ? ` ${new URL(b.agent.address, base)}` : "";
+    const asked = b.id === family.asked ? " (asked)" : "";
+    lines.push(
+      `${pad}- **${name(b)}**${asked}${about.length ? ` [${about.join(", ")}]` : ""}${where}${page}`,
+    );
+    const rows = [
+      ...b.turns.map((t) => ({
+        after: t.number - 0.5,
+        text: `${t.number}. ${t.time ? when(t.time) : "—"} ${t.text || "(no text)"}${t.context === null ? "" : ` · ${Math.round(t.context * 100)}%`}`,
+      })),
+      ...b.merges.map((m) => ({
+        after: m.after,
+        text: `merged from ${m.source ? name(byId.get(m.source) as BranchJson) : m.sourceName} (${m.way}, through its turn ${m.through})`,
+      })),
+    ].sort((x, y) => x.after - y.after);
+    for (const row of rows) lines.push(`${pad}  - ${row.text}`);
+  }
+  return lines.join("\n");
 }
 
 /** The closed agents as Markdown: a table per day, newest first, like the page. */

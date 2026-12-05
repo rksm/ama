@@ -10,7 +10,11 @@ import type { Link } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
-import type { ConversationRef, RequestView } from "../runner/record.ts";
+import type {
+  BranchLink,
+  ConversationRef,
+  RequestView,
+} from "../runner/record.ts";
 import type {
   AgentView,
   Cleanup,
@@ -891,6 +895,8 @@ export interface AgentJson {
   unread: boolean;
   /** The agent's MCP servers that need a sign-in or failed, from its record. */
   mcpIssues?: McpIssue[];
+  /** For a branch, where its conversation left its parent's, from its record; GET /api/branches answers its family. */
+  branch: BranchLink | null;
   /** The agent's session reference, such as Claude's session UUID or the path of Pi's session file. */
   session: SessionJson | null;
   /** The working directory. */
@@ -1102,6 +1108,7 @@ function agentJson(row: Row): AgentJson {
     context: row.agent.context,
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
+    branch: record.runner.branch ?? null,
     session: sessionJson(record.conversation),
     cwd: record.cwd ?? null,
     work: summary?.summary.work ?? null,

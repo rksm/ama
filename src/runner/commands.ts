@@ -28,18 +28,28 @@ import {
   removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
+import { chainPage } from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
+import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
+import { draftQuestion } from "../conversation/merge.ts";
 import type { Answer } from "../conversation/question.ts";
 import {
   SearchQueryError,
   type SearchRecord,
   searchSessions,
 } from "../conversation/search.ts";
+import {
+  foldTurns,
+  readWhole,
+  splitRewinds,
+  turnAt,
+} from "../conversation/turns.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
+import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import {
@@ -60,6 +70,7 @@ import {
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
+  type BranchLink,
   type Conversation,
   HARNESSES,
   type Harness,
@@ -67,6 +78,7 @@ import {
   isObject,
   isProfile,
   type Profile,
+  type QueuedMerge,
   readRecord,
   readWorkspaces,
   shareable,
@@ -99,7 +111,8 @@ export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
                   [--effort E] [--permission-mode MODE]
-                  [--continue CONVERSATION | --fork CONVERSATION]
+                  [--continue CONVERSATION | --fork CONVERSATION |
+                   --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
       or on macOS a launchd job. It waits until its harness runs, and prints
       its record. Without --id, the ID is the name's words with random
@@ -121,6 +134,12 @@ export const USAGE = `Usage:
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
+      --branch-of starts a branch of the agent ID, open or closed: a fork of
+      its conversation whose record names ID as its parent. It runs with
+      the agent's profile, folder, model, and effort, unless the start names
+      them. With --at, the byte offset of an entry of the agent's
+      conversation as its page names it, the branch keeps the conversation
+      up to the end of that entry's turn.
 
   ama agent call ID
       Sends the request on stdin to the agent's runner, and prints its answer.
@@ -149,6 +168,21 @@ export const USAGE = `Usage:
       JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
+  ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
+      [--text TEXT] [--block AT]... [--no-calls] [--close-source]
+      Brings what the agent SOURCE, open or closed, did from the byte FROM
+      of its transcript on, or since the last merge from it, into TARGET's
+      conversation: a message, TEXT or stdin without it; the prompts and
+      replies at the byte offsets AT of SOURCE's transcript, word for word;
+      or all its turns as TARGET's history, which starts no turn and waits
+      for the end of a running one. FROM is where SOURCE's first turn after
+      its line left TARGET's starts: the dashboard reads it from the family.
+      With --close-source, SOURCE closes afterwards.
+  ama agent merge-plan TARGET SOURCE --from FROM [--draft]
+      Prints what a merge from SOURCE into TARGET would bring, as JSON: the
+      prompts and replies with their offsets, the turns' counts, and the
+      tokens. With --draft, prints a draft of the message instead: SOURCE's
+      answer to a side question, or a closed SOURCE's last reply.
   ama agent harness ID --profile NAME|- [--model M] [--effort E] [--preview]
       Switches the agent to another profile, and so to another harness or
       account, with the model and the effort, or else the harness's own,
@@ -340,6 +374,8 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "permission-mode": { type: "string" },
       continue: { type: "string" },
       fork: { type: "string" },
+      "branch-of": { type: "string" },
+      at: { type: "string" },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
@@ -560,6 +596,75 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const answer = await send(paths, id, { type: "side", question, history });
     if (!answer.ok) return printAnswer(answer);
     console.log(answer.answer);
+    return 0;
+  },
+
+  async merge(args, env) {
+    const { values, positionals } = parse(args, {
+      way: { type: "string" },
+      text: { type: "string" },
+      block: { type: "string", multiple: true },
+      "no-calls": { type: "boolean" },
+      from: { type: "string" },
+      "close-source": { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const way = values.way;
+    if (!MERGE_WAYS.includes(way as MergeWay))
+      throw new UsageError(`--way is one of ${MERGE_WAYS.join(", ")}`);
+    const source = await recordOf(paths, sourceId);
+    const answer = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: fromFlag(values.from),
+      way,
+      ...(way === "message" && {
+        text: values.text ?? (await Bun.stdin.text()),
+      }),
+      ...(way === "blocks" && { blocks: (values.block ?? []).map(Number) }),
+      calls: !values["no-calls"],
+    });
+    if (!answer.ok || !values["close-source"]) return printAnswer(answer);
+    const closed =
+      source.closed !== null ||
+      (await send(paths, sourceId, { type: "close" })).ok;
+    return printAnswer({ ...answer, sourceClosed: closed });
+  },
+
+  async "merge-plan"(args, env) {
+    const { values, positionals } = parse(args, {
+      from: { type: "string" },
+      draft: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const source = await recordOf(paths, sourceId);
+    if (values.draft && !source.closed) {
+      const name = (await recordOf(paths, target)).name;
+      const answer = await send(paths, sourceId, {
+        type: "side",
+        question: draftQuestion(name),
+        history: [],
+      });
+      if (!answer.ok) return printAnswer(answer);
+      console.log(answer.answer);
+      return 0;
+    }
+    const plan = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: fromFlag(values.from),
+      way: "turns",
+      preview: true,
+    });
+    if (!values.draft || !plan.ok) return printAnswer(plan);
+    const blocks = plan.blocks as { kind: string; text: string }[];
+    const last = blocks.findLast((b) => b.kind === "reply");
+    if (!last) throw new Error(`${source.name} has no reply to merge`);
+    console.log(last.text);
     return 0;
   },
 
@@ -1261,10 +1366,21 @@ async function startParams(
 ): Promise<StartParams> {
   const profileValue = objects.profile ?? values.profile;
   const continued = objects.continue ?? values.continue;
-  const fork = objects.fork ?? values.fork;
-  if (continued !== undefined && fork !== undefined) {
-    throw new UsageError("give --continue or --fork, not both");
+  const branchOf = values["branch-of"];
+  if (
+    [continued, objects.fork ?? values.fork, branchOf].filter(
+      (v) => v !== undefined,
+    ).length > 1
+  ) {
+    throw new UsageError("give one of --continue, --fork, and --branch-of");
   }
+  if (values.at !== undefined && !branchOf) {
+    throw new UsageError("--at needs --branch-of");
+  }
+  const branched = branchOf
+    ? await branchFrom(paths, branchOf, values.at)
+    : null;
+  const fork = branched?.record.conversation ?? objects.fork ?? values.fork;
   const from = continued ?? fork;
   // An agent that starts another passes itself on, without an argument: as
   // the parent, and for what the start leaves out. Without a profile, the
@@ -1275,14 +1391,23 @@ async function startParams(
   // caller, and names no parent.
   const callerId = values.parent || env.AMA_AGENT || null;
   const caller = callerId ? await readRecord(agentDir(paths, callerId)) : null;
-  const twin = profileValue ? null : caller;
+  // A branch runs as its parent does, unless the start names a profile.
+  const twin = profileValue ? null : (branched?.record ?? caller);
   if (!profileValue && !twin) throw new UsageError("start needs --profile");
-  const folderOf = values.folder ?? caller?.cwd;
+  const folderOf = values.folder ?? branched?.record.cwd ?? caller?.cwd;
   if (!folderOf) throw new UsageError("start needs --folder");
   const { harness, profile, permissionMode } = twin
     ? twin
     : await readProfile(profileValue, env);
-  const own = twin && from === undefined && values.model === undefined;
+  if (branched && harness !== branched.record.harness) {
+    throw new UsageError(
+      `the branch needs the harness ${branched.record.harness} of its parent`,
+    );
+  }
+  // A branch keeps its parent's model and effort, as the start of a worker
+  // without a conversation keeps its caller's.
+  const own =
+    twin && values.model === undefined && (from === undefined || branched);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -1309,8 +1434,73 @@ async function startParams(
         : {
             conversation: conversationOf(harness, from),
             fork: fork !== undefined,
+            ...(branched?.cut && { cut: branched.cut }),
           },
+    ...(branched && { branch: branched.branch }),
   };
+}
+
+/**
+ * The parent's record, the branch's link, and the fork's cut, for a branch
+ * of the agent `parent` (BRANCHES.org). With `at`, the byte offset of an
+ * entry of the parent's conversation as its page names it, the branch keeps
+ * the parent's turns up to and with the one that holds the entry; else all
+ * of them.
+ */
+async function branchFrom(
+  paths: SessionPaths,
+  parent: string,
+  at: string | undefined,
+): Promise<{ record: AgentRecord; branch: BranchLink; cut: ForkCut | null }> {
+  const record = await readRecord(agentDir(paths, parent));
+  if (!record) throw new UsageError(`no agent ${parent}`);
+  const { conversation } = record;
+  if (!conversation) {
+    throw new UsageError(`the agent ${parent} names no conversation yet`);
+  }
+  const offset = at === undefined ? null : Number(at);
+  if (at !== undefined && !(/^\d+$/.test(at) && Number.isSafeInteger(offset))) {
+    throw new UsageError("--at must be a byte offset");
+  }
+  // lessismore: a fork reads the parent's whole conversation, also without
+  // --at, to count the turns of its link. Revisit when a fork of a long
+  // conversation runs into the start's time limit.
+  const agent = { conversation, runner: { model: record.model } };
+  let newestStint = 0;
+  const whole = await readWhole(async (before) => {
+    const page = await chainPage(agent, null, before);
+    if (before === null) newestStint = page?.stints?.at(-1)?.at ?? 0;
+    return page;
+  });
+  const { active } = splitRewinds(
+    whole ?? { entries: [], usage: [] },
+    conversation.rewind?.prompt,
+  );
+  const { turns } = foldTurns(active.entries);
+  const kept =
+    offset === null ? turns.length : turnAt(active.entries, turns, offset);
+  if (kept === null) {
+    throw new UsageError(
+      `no turn of the agent ${parent}'s conversation holds an entry at ${offset}`,
+    );
+  }
+  const branch = { parent, turns: kept };
+  if (kept === turns.length) return { record, branch, cut: null };
+  const last = turns[kept - 1]?.prompt;
+  const next = turns[kept]?.prompt;
+  if (!last?.id || !next?.id) {
+    throw new UsageError(
+      `${record.harness} names no prompt to fork at, so the branch can only keep the whole conversation`,
+    );
+  }
+  // The harness knows only the prompts of its own stint: the earlier ones
+  // keep the IDs of the harness that wrote them.
+  if (last.at < newestStint) {
+    throw new UsageError(
+      "a branch can start at a block only after the agent's last harness switch",
+    );
+  }
+  return { record, branch, cut: { last: last.id, next: next.id } };
 }
 
 /**
@@ -1587,6 +1777,14 @@ function printWorkspace(workspace: Workspace): number {
 
 type RunnerAnswer = { ok: boolean } & Record<string, unknown>;
 
+/** A merge's --from: a byte offset, which only the dashboard's family knows. */
+function fromFlag(value: string | undefined): number {
+  const from = Number(value);
+  if (value === undefined || !Number.isInteger(from) || from < 0)
+    throw new UsageError("a merge needs --from FROM, a byte offset");
+  return from;
+}
+
 function printAnswer(answer: RunnerAnswer): number {
   console.log(JSON.stringify(answer, null, 1));
   return answer.ok ? 0 : 1;
@@ -1704,6 +1902,19 @@ function firstAnswer(line: string): RunnerAnswer {
   } catch {
     return { ok: false, message: `the runner's answer is no JSON: ${line}` };
   }
+}
+
+/** An agent's record as the source of the runner's request merge. */
+function mergeSourceOf(record: AgentRecord): QueuedMerge["source"] {
+  if (!record.conversation)
+    throw new Error(`${record.id} names no conversation`);
+  return {
+    agent: record.id,
+    name: record.name,
+    harness: record.harness,
+    model: record.model,
+    conversation: record.conversation,
+  };
 }
 
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
