@@ -182,9 +182,8 @@ export function openStatus(
       if (!res.ok || !body) {
         throw new Error(body?.error ?? `HTTP ${res.status}`);
       }
-      // Drop a non-manual GET if a newer SSE snapshot or Ack landed in flight.
-      if (!manual && liveEpoch !== startedEpoch) return;
-      applySnapshot(body);
+      // Drop a GET if a newer SSE snapshot or Ack landed while it was in flight.
+      if (liveEpoch === startedEpoch) applySnapshot(body);
       if (manual) echo("Status refreshed");
     } catch (err) {
       if (bufferSignal.aborted) return;
@@ -440,6 +439,7 @@ export function openStatus(
         settle(e.submitter === confirmOk);
       };
       const onClose = () => {
+        if (confirmDialog.open) return;
         settle(confirmDialog.returnValue === "confirm");
       };
       cancelOpenConfirm = () => settle(false);
