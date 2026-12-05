@@ -61,6 +61,7 @@ const B3 = [
 ];
 const B4 = ["Make the token stateless, signed with the relay's key.", 30];
 const B5 = ["Add a test of a token that the relay did not sign.", 20];
+const B6 = ["Name the test after the case that it checks.", 10];
 const C4 = ["Does it need Redis? Could the token be stateless?", 44];
 type Turn = typeof R1;
 
@@ -405,6 +406,35 @@ test("RET makes the row's branch current and keeps the log active, M-RET goes to
   expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${c}`);
 });
 
+test("on a branch's newest row, RET and M-RET show the end of its conversation, and SPC its prompt", async () => {
+  await openLog();
+  // The cursor is on B4, b's newest row. b's conversation ends with its reply.
+  const prompt = await entryOf(b, "prompt", String(B4[0]));
+  const reply = await entryOf(b, "reply", `Done: ${B4[0]}`);
+  const shows = (entry: { at: number }, what: string) =>
+    waitFor(async () => (await conversationBlock()) === `${entry.at} 0`, what);
+  await press("RET");
+  await shows(reply, "b's last block after RET");
+  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  await press("SPC");
+  await shows(prompt, "B4's prompt after SPC");
+  await press("M-RET");
+  await shows(reply, "b's last block after M-RET");
+  expect((await activeAddress())?.split("#")[0]).toBe(`/agents/local/${b}`);
+  // The prompt box does not take the keys from the selected block.
+  expect(
+    await js<boolean>(`document.activeElement instanceof HTMLTextAreaElement`),
+  ).toBe(false);
+  // On a row before the newest one, RET shows the row's prompt.
+  await press("C-x o");
+  await until(`document.querySelector(".window.active .buffer.log") !== null`);
+  await js(
+    `${LOG}.querySelector('.log-row[data-key="${await rowKey(b, "prompt", String(B3[0]))}"]').click()`,
+  );
+  await press("RET");
+  await shows(await entryOf(b, "prompt", String(B3[0])), "B3's prompt");
+});
+
 test("q gives the log's width back to the conversation that it was split off", async () => {
   await load(new URL(`agents/local/${b}`, base).href);
   await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
@@ -688,6 +718,24 @@ test("after a rewind, the log asks for the family again, though the agent's reco
     `document.querySelector('#rewind-dialog button[value="rewind"]').click()`,
   );
   await waitFor(logShows, "the new turn in the log");
+});
+
+test("the cursor on a branch's newest row follows the branch to its next turn", async () => {
+  await openLog();
+  // The cursor is on b's newest row. b gets a turn, and its record changes.
+  const own = (await agentView(b))?.session?.value ?? "";
+  const file = join(PROJECT, `${own}.jsonl`);
+  const lines = (await Bun.file(file).text()).trimEnd().split("\n");
+  const { uuid } = JSON.parse(lines.at(-1) ?? "{}") as { uuid: string };
+  const before = await logRow();
+  appendFileSync(file, transcript(own, [B6], uuid));
+  await session.prompt(b, "work 100");
+  await waitFor(async () => {
+    const row = await logRow();
+    return row !== before && row === (await rowKey(b, "prompt", String(B6[0])));
+  }, "the cursor on b's new turn");
+  // An idle report marks b read again, for the checks after this one.
+  await session.reportAgent(b, "", "idle");
 });
 
 test("a blue dot after a branch's label says that its agent is unread, and goes once it is read", async () => {

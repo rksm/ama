@@ -537,10 +537,13 @@ export const tipOrder = (graph: Graph): Lane[] =>
  * The address of the conversation page that shows `row`, at the row's
  * block: the page of its lane's conversation, with #block=<block part>
  * (agent-links.ts). A row whose entry has no block part names the page
- * alone. Null when the family names no page for it.
+ * alone. With `end`, the newest row of an agent's branch names the page at
+ * its end, #end (conversation.ts): there the conversation went on after
+ * the row's prompt. Null when the family names no page for it.
  */
-export function rowAddress(row: Row): string | null {
+export function rowAddress(row: Row, end = false): string | null {
   const { page } = row.lane;
   if (!page) return null;
+  if (end && row.lane.agent && row.lane.tip === row) return `${page}#end`;
   return row.entry?.block ? `${page}#block=${row.entry.block}` : page;
 }

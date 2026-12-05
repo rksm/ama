@@ -1733,6 +1733,12 @@ export function openConversation(
      * neither its old place nor the prompt box takes it.
      */
     const linked = blockOfHash(start.address.hash);
+    /**
+     * The address's #end: the view starts at the conversation's end, on its
+     * last block, whatever its place was, and the prompt box does not take
+     * the keys. The log's RET on a branch's newest row asks for it (log.ts).
+     */
+    const toEnd = start.address.hash === "#end";
     const byId = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const container = byId("entries");
@@ -2589,7 +2595,7 @@ export function openConversation(
      * comes back to the older part of a long conversation often.
      */
     function startPage(): void {
-      const saved = startPlace;
+      const saved = toEnd ? undefined : startPlace;
       const from = saved?.bottom ? undefined : saved;
       startPlace = undefined;
       const byKey = (key: string | undefined) =>
@@ -4491,7 +4497,8 @@ export function openConversation(
       if (status !== null && focusPanel) {
         focusPanel = false;
         if (
-          (started || (savedFocusPrompt() && !keepSelection && !linked)) &&
+          (started ||
+            (savedFocusPrompt() && !keepSelection && !linked && !toEnd)) &&
           inActiveWindow(root)
         )
           agentPanel.focus();

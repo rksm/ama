@@ -12,7 +12,9 @@
 // other window. SPC shows the row there: its branch's conversation at the
 // row's block. RET does the same and makes the row's branch the current
 // one, and the log keeps the keys. M-RET also moves to that conversation,
-// and q puts the windows back as they were before the log. In a window too
+// and q puts the windows back as they were before the log. On a branch's
+// newest row, RET and M-RET show the end of the conversation, its last
+// block, since the agent went on after the row's prompt. In a window too
 // narrow for two (style.css), only the active window shows, so the log
 // shows in place of the conversation, and SPC and RET move to the
 // conversation as M-RET does.
@@ -194,7 +196,7 @@ export function openLog(
   let graph: Graph | null = null;
 
   const views = new Set<{
-    render(): void;
+    render(grew?: boolean): void;
     notice(): void;
     changed(change?: Change): void;
     activated(): void;
@@ -211,11 +213,12 @@ export function openLog(
     );
   }
 
-  function update(): void {
+  /** Lays the graph out anew and shows it. With `grew`, the family may hold new turns. */
+  function update(grew = false): void {
     graph = family.family
       ? buildGraph(family.family, sides(family.family), level, folded)
       : null;
-    for (const view of views) view.render();
+    for (const view of views) view.render(grew);
   }
 
   /** The current branch becomes the one of the agent `id`. */
@@ -249,9 +252,9 @@ export function openLog(
 
   watchFamily(`${machine}:${root}`, signal, (heard) => {
     family = heard;
-    update();
+    update(true);
   });
-  watchSides(signal, update);
+  watchSides(signal, () => update());
 
   /** A lane's agent in the store, while it is open. */
   function agentOfLane(lane: Lane): AgentView | null {
@@ -402,8 +405,19 @@ export function openLog(
         .map((lane) => `${statusOfLane(lane)}.${isUnreadLane(lane)}`)
         .join(" ") ?? "";
 
-    function render(): void {
+    /** The graph of the last render. */
+    let rendered: Graph | null = null;
+
+    function render(grew = false): void {
       statuses = statusesNow();
+      // The cursor on a branch's newest row follows the branch as the family
+      // changes: after a new prompt, or a reset, it is on the branch's newest
+      // row again. A new level or a fold leaves the cursor on its row.
+      const before = grew
+        ? rendered?.rows.find((row) => row.key === selectedItem()?.key)
+        : undefined;
+      const head = before && before.lane.tip === before ? before.lane.id : null;
+      rendered = graph;
       const rootLane = graph?.lanes[0];
       find("title").textContent = rootLane
         ? `Branches of ${rootLane.name}`
@@ -420,6 +434,8 @@ export function openLog(
         ? shown.rows.map((row) => rowHtml(row, shown)).join("")
         : "";
       updateSelection();
+      const tip = head && shown?.lanes.find((lane) => lane.id === head)?.tip;
+      if (tip && tip.key !== selectedItem()?.key) select(tip.key, true);
       if (shown && starting) {
         const row = rowOfEntry(shown, starting.from, starting.block);
         starting = null;
@@ -431,10 +447,13 @@ export function openLog(
     // -----------------------------------------------------------------------
     // The cursor and the conversation beside the log
 
-    /** Shows the row in the other window, or with `focus` goes there. */
-    function show(row: Row | undefined, focus: boolean) {
+    /**
+     * Shows the row in the other window, or with `focus` goes there. With
+     * `end`, a branch's newest row shows the end of its conversation.
+     */
+    function show(row: Row | undefined, focus: boolean, end = false) {
       if (!row || !graph) return;
-      const address = rowAddress(row);
+      const address = rowAddress(row, end);
       if (!address) return echo("No page shows this row");
       way.followed = true;
       followInOtherWindow(root, address, focus);
@@ -491,13 +510,15 @@ export function openLog(
 
     /**
      * Makes the row's branch the current one and shows it in the other
-     * window, or with `go` moves to its conversation.
+     * window, or with `go` moves to its conversation. A branch's newest row
+     * shows the end of its conversation, or with `atPrompt` its prompt, as
+     * every other row does.
      */
-    function choose(go: boolean): void {
+    function choose(go: boolean, atPrompt = false): void {
       const row = selectedRow();
       if (!row) return;
       setCurrent(row.lane.agent ? row.lane.id : row.lane.conversation);
-      show(row, go);
+      show(row, go, !atPrompt);
     }
 
     /**
@@ -559,7 +580,7 @@ export function openLog(
       "select-branch": () => choose(matchMedia(ONE_WINDOW).matches),
       visit: () => choose(true),
       "show-row": () => {
-        if (matchMedia(ONE_WINDOW).matches) choose(true);
+        if (matchMedia(ONE_WINDOW).matches) choose(true, true);
         else show(selectedRow(), false);
       },
       "toggle-fold": fold,

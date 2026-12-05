@@ -410,4 +410,17 @@ test("rowAddress names the page of the row's conversation at its block", () => {
     `/agents/storm/root#block=200.0.${(1500).toString(36)}`,
   );
   expect(at("b~side#side0")).toBe("/agents/storm/b");
+  // With `end`, the newest row of an agent's branch names the page's end,
+  // and every other row its block as before.
+  const atEnd = (key: string) => {
+    const row = graph.rows.find((r) => r.key === key);
+    if (!row) throw new Error(`no row ${key}`);
+    return rowAddress(row, true);
+  };
+  const tip = graph.lanes.find((lane) => lane.id === "b")?.tip;
+  expect(tip && atEnd(tip.key)).toBe("/agents/storm/b#end");
+  expect(atEnd("root~rewound@200#200.0")).toBe(
+    `/agents/storm/root#block=200.0.${(1500).toString(36)}`,
+  );
+  expect(atEnd("b~side#side0")).toBe("/agents/storm/b");
 });
