@@ -56,31 +56,43 @@ test("a turn runs from a prompt to the next, and absorbed prompts and steers go 
   expect(turnAt(entries, turns, 55)).toBeNull();
 });
 
-test("a merge sits after its turn, and what a merge of turns brought is no turn", () => {
-  const merge: Merge = {
-    id: "bm-1",
-    way: "turns",
-    source: { agent: "b", name: "b", harness: "claude", model: null },
-    upto: 99,
-    as: "history",
-  };
+test("a merge as a prompt is a turn, and a merge of turns sits after its turn, and what it brought is no turn", () => {
+  const merge = (id: string, as: Merge["as"], at: number, text = "") => ({
+    kind: "divider",
+    label: "Merged from b",
+    text,
+    merge: {
+      id,
+      way: as === "history" ? "turns" : "message",
+      source: { agent: "b", name: "b", harness: "claude", model: null },
+      upto: 99,
+      as,
+    },
+    time: null,
+    at,
+    n: 0,
+    ...(as === "prompt" && { id: `p${at}` }),
+  });
   const entries = [
     prompt(10, "one"),
-    {
-      kind: "divider",
-      label: "Merged from b",
-      text: "",
-      merge,
-      time: null,
-      at: 20,
-      n: 0,
-    },
+    merge("bm-1", "history", 20),
     { ...prompt(30, "theirs"), merged: "bm-1" },
     prompt(40, "two"),
+    merge("bm-2", "prompt", 50, "found teal"),
+    reply(60, "noted"),
   ] as Entry[];
   const { turns, merges } = foldTurns(entries);
-  expect(turns.map((t) => t.prompt.text)).toEqual(["one", "two"]);
-  expect(merges.map((m) => [m.entry.at, m.after])).toEqual([[20, 1]]);
+  expect(
+    turns.map((t) => [t.prompt.text, t.prompt.id, t.replies.length]),
+  ).toEqual([
+    ["one", "p10", 0],
+    ["two", "p40", 0],
+    ["found teal", "p50", 1],
+  ]);
+  expect(merges.map((m) => [m.entry.at, m.after])).toEqual([
+    [20, 1],
+    [50, 2],
+  ]);
 });
 
 test("each rewind leaves the history before it, with its usage, and a pending rewind drops from its prompt", () => {
@@ -110,8 +122,12 @@ test("each rewind leaves the history before it, with its usage, and a pending re
   expect(dropped.map((d) => [d.at, d.after, texts(d.history)])).toEqual([
     [40, 25, ["a12", "b22", "c32"]],
     [50, 15, ["a12", "b22", "d42"]],
-    [60, 59, ["a12", "e52", "f62"]],
+    [61, 59, ["a12", "e52", "f62"]],
   ]);
+  // A pending rewind to the prompt that followed a rewind keys its line
+  // apart from that rewind's.
+  const again = splitRewinds({ entries: entries.slice(0, 7), usage }, "p50");
+  expect(again.dropped.map((d) => d.at)).toEqual([40, 50, 51]);
 });
 
 test("sameTurns counts the leading turns whose prompts read the same, up to the most", () => {

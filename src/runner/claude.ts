@@ -941,8 +941,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     next: string,
   ): Promise<Partial<Options>> {
     const { at, cut } = await rewindPoint(configDir, source, next);
-    // Before the first prompt, the fork keeps nothing.
-    if (at === null) return { sessionId: current };
+    if (at === null) {
+      if (from?.cut)
+        throw new Error(`the prompt ${next} starts the conversation`);
+      // A rewind to the first prompt left nothing to keep.
+      return { sessionId: current };
+    }
     if (cut === null) {
       return {
         resume: source,

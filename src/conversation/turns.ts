@@ -5,8 +5,10 @@
 // A turn is a prompt and what follows it, up to the next prompt. A prompt
 // that the agent took in during its turn (Claude's absorbed prompt), or a
 // steer that repeats the turn's prompt ID (Codex), goes on with the turn.
-// The entries that a merge of turns brought (markMerged) are no turns of
-// the conversation's own, and a merge as a prompt is a divider, no prompt.
+// A merge as a prompt is a divider, and a turn as the harness took it, so a
+// fork's cut and the stats count it as one. A merge of turns as history is
+// no turn: it sits after the turn before it, and the entries that it
+// brought (markMerged) are no turns of the conversation's own.
 //
 // The reads take the conversation page's own pages, so every offset here is
 // the one that the page shows, over the chain of a harness switch too.
@@ -53,10 +55,10 @@ export async function readWhole(
     // An older page ends with the line at `before` again, parsed with the
     // line before it, which the newer page's first line lacked. The page of
     // an earlier stint of a harness switch ends before it instead.
-    const again = (x: { at: number }) =>
-      x.at !== before || !older.entries.some((e) => e.at === before);
-    entries = [...older.entries, ...entries.filter(again)];
-    usage = [...(older.usage ?? []), ...usage.filter(again)];
+    const again = (older: readonly { at: number }[]) => (x: { at: number }) =>
+      x.at !== before || !older.some((o) => o.at === before);
+    entries = [...older.entries, ...entries.filter(again(older.entries))];
+    usage = [...(older.usage ?? []), ...usage.filter(again(older.usage ?? []))];
     newer = older;
   }
   return { entries: markMerged(entries), usage };
@@ -64,7 +66,11 @@ export async function readWhole(
 
 /** A history that a rewind left: the conversation as it stood right before the rewind. */
 export interface Dropped {
-  /** The offset of the rewind's entry, or of the dropped prompt for a rewind that no turn followed yet. */
+  /**
+   * The offset of the rewind's entry, or for a rewind that no turn followed
+   * yet, one past the conversation's last entry: the dropped prompt's own
+   * offset can be an earlier rewind's.
+   */
   at: number;
   /** The rewind kept the entries up to this offset: the history's turns up to it are its shared ones. */
   after: number;
@@ -95,7 +101,8 @@ export function splitRewinds(
     : -1;
   if (cut === -1) return { active, dropped };
   const at = (active.entries[cut] as Entry).at;
-  dropped.push({ at, after: at - 1, history: active });
+  const end = (whole.entries.at(-1) as Entry).at + 1;
+  dropped.push({ at: end, after: at - 1, history: active });
   return {
     active: {
       entries: active.entries.slice(0, cut),
@@ -119,7 +126,8 @@ function historyBefore(whole: Whole, upto: number): Whole {
 
 /** A turn of a conversation. */
 export interface Turn {
-  prompt: PromptEntry;
+  /** Its prompt, or the divider of a merge as a prompt. */
+  prompt: PromptEntry | MergeEntry;
   replies: ReplyEntry[];
   /** How full the context was after the turn's last model call, or null. */
   context: ContextUse | null;
@@ -142,19 +150,24 @@ export function foldTurns(
   for (const entry of entries) {
     if (entry.merged) continue;
     const turn = turns.at(-1);
-    if (entry.kind === "prompt") {
+    const merge = mergeOf(entry);
+    if (merge) merges.push({ entry: entry as MergeEntry, after: turns.length });
+    if (entry.kind === "prompt" || merge?.as === "prompt") {
       const goesOn =
         turn &&
+        entry.kind === "prompt" &&
         (entry.absorbed ||
           (entry.id !== undefined && entry.id === turn.prompt.id));
       if (!goesOn) {
-        turns.push({ prompt: entry, replies: [], context: null });
+        turns.push({
+          prompt: entry as PromptEntry | MergeEntry,
+          replies: [],
+          context: null,
+        });
         starts.push(entry.at);
       }
     } else if (entry.kind === "reply") {
       turn?.replies.push(entry);
-    } else if (mergeOf(entry)) {
-      merges.push({ entry: entry as MergeEntry, after: turns.length });
     }
   }
   // A turn's context is the newest that a line of the turn names.

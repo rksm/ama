@@ -315,6 +315,7 @@ function turnJson(turn: Turn, number: number, window: number | null): TurnJson {
   return {
     number,
     prompt: entryRef(prompt),
+    merge: prompt.kind === "divider" ? prompt.merge.id : null,
     time: Date.parse(prompt.time ?? "") || null,
     text: firstLine(prompt.text),
     replies: replies.map((r) => ({

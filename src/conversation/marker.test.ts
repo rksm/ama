@@ -216,6 +216,7 @@ test("a merge's markers read back, as dividers and from a prompt", () => {
       absorbed: false,
       images: [],
       time,
+      id: "p1",
     }),
   ).toEqual({
     kind: "divider",
@@ -223,6 +224,8 @@ test("a merge's markers read back, as dividers and from a prompt", () => {
     text: "We found the leak.",
     time,
     merge: { ...noModel, as: "prompt" },
+    // A fork's cut names it as the prompt's.
+    id: "p1",
   });
   // The opening marker alone is no prompt's merge, and other texts are no marker.
   expect(markerDivider(prompt, time)).toBeNull();
