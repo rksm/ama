@@ -8,6 +8,8 @@
 // switch onto the next harness and back. After the switch, the next model
 // names a word from before it, runs a command, and names a reply from
 // before it after a resume. Then a clear goes on in a new conversation.
+// Each of the three also takes a merge of turns with a tool call from a
+// fork of its own, whose word the next prompt and a resume name.
 // Antigravity runs a reply and its transcript, a side question, a stop, a
 // resume, a fork and a clear of it, a rewind, an edit, and a switch away onto Claude Code; it
 // runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
@@ -36,6 +38,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
 import { chainPage } from "../src/conversation/chain.ts";
+import { markMerged } from "../src/conversation/entries.ts";
 import { newestPage } from "../src/conversation/read.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
 import { killUnit, runnerLives, SELF } from "../src/runner/units.ts";
@@ -538,6 +541,139 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
 
     // A clear goes on in a new conversation.
     await checkClear(id);
+    await ama(["agent", "close", id]);
+  }, 600_000);
+}
+
+/** A made-up word that only the merged turns hold (BRANCHES.org, "Merges"). */
+const MERGE_WORD = "sorrelgate";
+
+for (const harness of Object.keys(HARNESSES) as Harness[]) {
+  test.concurrent(`${harness}: a merge of turns with a tool call from a fork, which the next prompt and a resume read`, async () => {
+    const id = `live-merge-${harness}`;
+    const branch = `${id}-b`;
+    const folder = join(root, harness, "merge");
+    await mkdir(folder);
+    const { model } = HARNESSES[harness];
+    started.push(id, branch);
+    await ama(
+      [
+        "agent",
+        "start",
+        "--id",
+        id,
+        "--profile",
+        "-",
+        "--folder",
+        folder,
+        "--workspace",
+        "w1",
+        ...model,
+      ],
+      JSON.stringify(profiles[harness]),
+    );
+    await ama(["agent", "prompt", id], "Reply with exactly one word: pong");
+    let now = await settle(id);
+    expect(now.activity).toBe("idle");
+
+    // A branch reads a word from a file, which then goes, so that only the
+    // branch's turns hold it.
+    await ama(
+      ["agent", "start", "--json"],
+      JSON.stringify({
+        id: branch,
+        profile: profiles[harness],
+        folder,
+        workspace: "w1",
+        fork: now.conversation,
+        // The cheap model, as --model and --effort give it to the target.
+        ...Object.fromEntries(
+          model.flatMap((word, i) =>
+            word.startsWith("--") ? [[word.slice(2), model[i + 1]]] : [],
+          ),
+        ),
+      }),
+    );
+    expect((await settle(branch)).activity).toBe("idle");
+    // Claude Code writes a fork's transcript only at its first prompt, so
+    // the plan names the branch's end after a turn of its own.
+    await ama(["agent", "prompt", branch], "Reply with exactly one word: ping");
+    expect((await settle(branch)).activity).toBe("idle");
+    const before = JSON.parse(await ama(["agent", "merge-plan", id, branch]));
+    await writeFile(join(folder, "merge-check.txt"), `${MERGE_WORD}\n`);
+    await ama(
+      ["agent", "prompt", branch],
+      "Run the shell command `cat merge-check.txt` in the current folder with your shell tool, and reply with the word that it prints only.",
+    );
+    expect((await settle(branch)).activity).toBe("idle");
+    expect((await ama(["agent", "read", branch])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
+    await rm(join(folder, "merge-check.txt"));
+
+    // The merge brings the branch's turn since the plan above, with its
+    // tool call, and starts no turn.
+    const plan = JSON.parse(
+      await ama([
+        "agent",
+        "merge-plan",
+        id,
+        branch,
+        "--from",
+        String(before.upto),
+      ]),
+    );
+    expect(plan.turns.prompts).toBe(1);
+    expect(plan.turns.calls).toBeGreaterThan(0);
+    expect(plan.as).toBe("history");
+    const merged = JSON.parse(
+      await ama([
+        "agent",
+        "merge",
+        id,
+        branch,
+        "--way",
+        "turns",
+        "--from",
+        String(before.upto),
+        "--close-source",
+      ]),
+    );
+    expect(merged).toMatchObject({ ok: true, as: "history", queued: false });
+    now = await record(id);
+    expect(now.turns).toBe(1);
+    const page = await chainPage(agentOf(now), null, null);
+    const entries = markMerged(page?.entries ?? []);
+    const opening = entries.findIndex(
+      (e) => e.kind === "divider" && e.merge?.id === merged.merge,
+    );
+    expect(opening).toBeGreaterThanOrEqual(0);
+    const inside = entries.filter((e) => e.merged === merged.merge);
+    expect(inside.map((e) => e.kind)).toContain("prompt");
+    expect(inside.map((e) => e.kind)).toContain("call");
+    expect(
+      inside.some(
+        (e) => e.kind === "reply" && e.text.toLowerCase().includes(MERGE_WORD),
+      ),
+    ).toBe(true);
+
+    const ask =
+      "Without running any tool: which made-up word did the merged branch read from a file? Reply with that word only.";
+    await ama(["agent", "prompt", id], ask);
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
+
+    // A resume keeps the merged turns.
+    await closeAndResume(id);
+    await ama(["agent", "prompt", id], ask);
+    now = await settle(id);
+    expect(now.activity).toBe("idle");
+    expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
+      MERGE_WORD,
+    );
     await ama(["agent", "close", id]);
   }, 600_000);
 }

@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { codexItems } from "../conversation/codex-writer.ts";
 import type { Answer, Question } from "../conversation/question.ts";
+import { source } from "../conversation/read.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractMcpIssues,
@@ -20,6 +21,7 @@ import type {
   AdapterOptions,
   Attach,
   HarnessRequest,
+  MergeHistory,
   Prompt,
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
@@ -1015,7 +1017,48 @@ export async function startCodex(
     await startTurn(prompt);
   }
 
+  /**
+   * Appends a merge's turns to the thread's history with
+   * thread/inject_items, between the merge's markers as developer messages
+   * (BRANCHES.org, "Merges"). During a turn, Codex would put them into that
+   * turn, so the runner calls it only between turns. It resolves once the
+   * rollout holds the end marker, where the page and a resume read them.
+   */
+  async function merge(history: MergeHistory): Promise<void> {
+    if (turnId !== null) throw new Error("Codex works on a turn");
+    await request("thread/inject_items", {
+      threadId,
+      items: [
+        {
+          type: "message",
+          role: "developer",
+          content: [{ type: "input_text", text: history.marker }],
+        },
+        ...codexItems(history.items, history.end),
+      ],
+    });
+    const configDir =
+      options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex");
+    const file = await source(
+      {
+        conversation: {
+          agent: "codex",
+          kind: "id",
+          value: threadId,
+          configDir,
+        },
+      },
+      null,
+    );
+    // The end marker as the rollout's JSON holds it.
+    await rolloutHolds(
+      file?.parts.at(-1)?.path ?? null,
+      JSON.stringify(history.end).slice(1, -1),
+    );
+  }
+
   return {
+    merge,
     async prompt(prompt) {
       dropItemRequests();
       await startTurn(prompt);

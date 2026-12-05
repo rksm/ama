@@ -3,11 +3,18 @@
 // "The Pi adapter" and "Pi's RPC mode", hold the spec and protocol facts.
 
 import { existsSync } from "node:fs";
-import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { piMessageId } from "../conversation/pi.ts";
-import { piSessionLines } from "../conversation/pi-writer.ts";
+import { piMergeLines, piSessionLines } from "../conversation/pi-writer.ts";
 import type { Answer } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -20,6 +27,7 @@ import type {
   AdapterOptions,
   HarnessRequest,
   History,
+  MergeHistory,
   Prompt,
   Settings,
 } from "./adapter.ts";
@@ -659,7 +667,38 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     await call("abort");
   }
 
+  /**
+   * Appends a merge's turns to the live session file, and has Pi load the
+   * same file again with switch_session (BRANCHES.org, "Merges"). The file
+   * only grows and keeps its ID, and the process stays, but the session's
+   * extensions start again. During a turn, the switch would end it, so the
+   * runner calls it only between turns.
+   * lessismore: the entries hang off the file's last line, which is Pi's
+   * leaf, or the label line of an ama rewind that no turn followed yet,
+   * which hangs off it. Revisit when a merge lands on a dropped branch.
+   */
+  async function merge(history: MergeHistory): Promise<void> {
+    if (running) throw new Error("Pi works on a turn");
+    const state = await call("get_state");
+    const file = String(state.sessionFile);
+    const model = state.model as Line | undefined;
+    const text = existsSync(file) ? await Bun.file(file).text() : "";
+    const last = text.trimEnd().split("\n").at(-1);
+    const lines = piMergeLines(history, {
+      parent: last ? (JSON.parse(last).id ?? null) : null,
+      time: Date.now(),
+      model: model ? `${model.provider}/${model.id}` : null,
+    });
+    const gap = text === "" || text.endsWith("\n") ? "" : "\n";
+    await appendFile(file, `${gap}${lines.join("\n")}\n`);
+    const switched = await call("switch_session", { sessionPath: file });
+    if (switched.cancelled === true)
+      throw new Error("an extension of Pi cancelled the merge's reload");
+    await readContext();
+  }
+
   return {
+    merge,
     prompt: (prompt) => sendPrompt(prompt, "followUp"),
     steer: (prompt) => sendPrompt(prompt, "steer"),
     interrupt,
