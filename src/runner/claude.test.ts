@@ -284,7 +284,15 @@ async function written(id: string) {
 test("a conversation to continue keeps its ID", async () => {
   await written(RECORDED);
   const from = { conversation: claudeConversation(RECORDED), fork: false };
-  const { events } = await start(await lines([[1, 7]]), from);
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  const { events } = await start(await lines([[1, 7]]), from, undefined, {
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env).not.toHaveProperty("CLAUDE_CODE_EXTRA_METADATA");
   expect(await args()).toContain(`--resume=${RECORDED}`);
   expect((await args()).some((a) => a.startsWith("--session-id"))).toBe(false);
   expect(events[0]).toEqual({
@@ -306,9 +314,19 @@ test("a conversation without a transcript yet starts again under its ID", async 
   });
 });
 
-test("a fork gets a new ID from the adapter", async () => {
+test("a fork gets a new ID from the adapter, and names its parent's session to a proxy", async () => {
   const from = { conversation: claudeConversation(RECORDED), fork: true };
-  const { events } = await start(await lines([[1, 7]]), from);
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  const { events } = await start(await lines([[1, 7]]), from, undefined, {
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env.CLAUDE_CODE_EXTRA_METADATA).toBe(
+    JSON.stringify({ parent_session_id: RECORDED }),
+  );
   const all = await args();
   expect(all).toContain(`--resume=${RECORDED}`);
   expect(all).toContain("--fork-session");

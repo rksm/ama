@@ -91,11 +91,24 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
   // imports this module, but only a Claude agent's runner needs the SDK.
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const { env, log, attach } = options;
+  const { log, attach } = options;
   const history =
     options.from && "history" in options.from ? options.from.history : null;
   const from =
     options.from && "conversation" in options.from ? options.from : null;
+  // A fork's requests name its parent's session in their metadata. A proxy
+  // that keeps each session on one account, as CLIProxyAPI does, then keeps
+  // the fork on its parent's account, which holds the prompt cache of the
+  // history that they share. At an attach, the environment is the running
+  // Claude's, which holds the name already.
+  const env = from?.fork
+    ? {
+        ...options.env,
+        CLAUDE_CODE_EXTRA_METADATA: JSON.stringify({
+          parent_session_id: from.conversation.value,
+        }),
+      }
+    : options.env;
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
   // A new conversation, a fork, and a history get their ID from here, so
   // that the record names it before the first prompt.
