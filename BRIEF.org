@@ -2373,6 +2373,7 @@ The menus are transients, as magit's: a key opens a menu, and a single key there
 |------+------+------|
 | ~branch-menu~ | =c= | a new branch after the block at point, after the branch dialog |
 | | =m= | rename the branch |
+| | =x= | reset the branch to the turn of the block at point, after the Rewind dialog |
 | | =k= | close the branch |
 | ~merge-menu~ | =m=, =p=, =t= | merge the branch at point into the current one as a message, as picked blocks, or as all its turns |
 | | =i= | merge the current branch into the branch at point, or into another open branch that the palette picks |
@@ -3137,7 +3138,7 @@ The log is a buffer of the frame at =/branches/<machine>/<root agent ID>= (=src/
 
 The caller says where the commands act (~BranchAt~): the family, the branch at point, the block at point or null for the branch's newest, whether point is on a side chat, the current branch, the anchor, and where to show a page: the log shows it in the conversation's window, and the conversation page in its own. The conversation page opens the menus with =C-c g b=, =C-c g m=, and =C-c g z=, also from a text field, with its own agent as the branch at point and as the current branch, and its selected block.
 
-- The branch menu :: =c= opens the branch dialog after the block at point, =m= renames the branch, =k= closes it. A closed branch takes no new name and starts no branch: Robert resumes it first.
+- The branch menu :: =c= opens the branch dialog after the block at point, =m= renames the branch, =k= closes it. A closed branch takes no new name and starts no branch: Robert resumes it first. =x= resets the branch to the turn of the block at point, as git's reset moves a branch to an older commit: it is the rewind to the prompt of the turn after it, so the branch's page goes to that prompt and asks in its Rewind dialog, and the dropped turns stay in the log as a dropped part. The menu hands the reset to the page (~pendingReset~), which takes it once it has loaded the prompt, within 30 s. A reset goes back only along the branch's own turns, since the family names the turns that a branch shares with its parent in the parent's offsets, and not onto a turn that a merge as a prompt follows, since a rewind goes back only to a prompt. Only an open branch resets.
 - The merge menu :: =m=, =p=, and =t= merge the branch at point into the current one as a message, as picked blocks, or as all its turns. When the two are one, the palette asks for the source: any other branch with an agent, open or closed. =i= merges the current branch into the branch at point, or, when point is on the current branch, into another open branch that the palette picks. The switch =- k= closes the source after the merge, and holds for the tab. A merge opens the merge box on the target's page. A dropped part has no agent, so it is no source, and a closed target takes no merge. On a side chat, the menu says that a side chat is no merge source until it is kept as a branch, and offers only that.
 - The side chat menu :: =z= asks a side question at the block at point: the side chat remembers the block, and its title names it ("at turn 2, …"). =b= keeps the side chat as a branch that leaves at the block where it was asked. =k= drops it.
 

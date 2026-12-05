@@ -167,6 +167,12 @@ export function openBranchMenu(at: BranchAt): void {
         else echo("Only an open branch takes a new name");
       },
     },
+    "branch-reset": {
+      disabled: !open,
+      label: `Reset the branch to ${blockWords(at, branch)}`,
+      ...(!open && { title: "Only an open branch resets" }),
+      run: () => reset(at, branch),
+    },
     "branch-close": {
       disabled: !open,
       run: () =>
@@ -180,6 +186,77 @@ export function openBranchMenu(at: BranchAt): void {
         ),
     },
   });
+}
+
+/**
+ * The resets that wait for their branch's conversation page, by machine and
+ * agent: the prompt to rewind to, in the page's offsets, and when the menu
+ * asked. The page runs the rewind, with its dialog, once it has loaded the
+ * prompt (conversation.ts), and a reset that no page took within
+ * RESET_WAIT_MS is gone.
+ */
+const resets = new Map<string, { at: number; asked: number }>();
+const resetHeard = new Set<() => void>();
+const RESET_WAIT_MS = 30_000;
+
+/** The prompt that a reset of the agent's branch waits to rewind to, if any. */
+export function pendingReset(machine: string, agent: string): number | null {
+  const key = `${machine}/${agent}`;
+  const reset = resets.get(key);
+  if (reset && Date.now() - reset.asked > RESET_WAIT_MS) resets.delete(key);
+  return resets.get(key)?.at ?? null;
+}
+
+/** Takes the agent's waiting reset: its page asks about the rewind now. */
+export function takeReset(machine: string, agent: string): void {
+  resets.delete(`${machine}/${agent}`);
+}
+
+/** Calls `heard` at each new reset, until the signal aborts. */
+export function onReset(heard: () => void, signal: AbortSignal): void {
+  resetHeard.add(heard);
+  signal.addEventListener("abort", () => resetHeard.delete(heard), {
+    once: true,
+  });
+}
+
+/**
+ * Resets the branch to the turn of the block at point, as git's reset: a
+ * rewind to the prompt of the turn after it, which the branch's page asks
+ * about in its Rewind dialog. A rewind goes back only to a prompt of the
+ * branch's own, so the turn is one of its own turns, and the turn after
+ * it is no merge.
+ */
+function reset(at: BranchAt, branch: BranchJson): void {
+  if (!branch.agent || !isOpen(branch)) {
+    echo("Only an open branch resets");
+    return;
+  }
+  const block = at.block;
+  const index = block
+    ? branch.turns.findLastIndex((turn) => turn.prompt.at <= block.at)
+    : branch.turns.length - 1;
+  const next = branch.turns[index + 1];
+  if (index < 0)
+    echo(
+      "A reset goes back only along the branch's own turns: start a new branch after this block",
+    );
+  else if (!next) echo(`${nameOf(branch)} ends with this turn already`);
+  else if (next.merge)
+    echo(
+      "The turn after it is a merge, and a rewind goes back only to a prompt: reset to the turn before",
+    );
+  else {
+    resets.set(`${machineLabel(at)}/${branch.id}`, {
+      at: next.prompt.at,
+      asked: Date.now(),
+    });
+    // The page goes to the prompt, which loads it from an older page too.
+    const { block: part } = next.prompt;
+    const { address } = branch.agent;
+    at.show(part ? `${address}#block=${part}` : address);
+    for (const heard of resetHeard) heard();
+  }
 }
 
 /** Opens the branch dialog for a branch after the block at point. */

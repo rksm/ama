@@ -2999,6 +2999,11 @@ export const BRANCH_MENU = [
         keys: ["c"],
       },
       { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
+      {
+        name: "branch-reset",
+        label: "Reset the branch to the block's turn",
+        keys: ["x"],
+      },
       { name: "branch-close", label: "Close the branch", keys: ["k"] },
     ],
   },

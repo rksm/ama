@@ -29,6 +29,7 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
+  text,
   until,
 } from "./browser.ts";
 import {
@@ -393,6 +394,31 @@ test("q gives the log's width back to the conversation that it was split off", a
     "two windows again",
   );
   expect(await widths()).toEqual(before);
+});
+
+test("b x resets the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
+  await openLog();
+  // The cursor is on b's last turn, B4: nothing comes after it.
+  await press("b");
+  await press("x");
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("ends with this turn already")`,
+  );
+  // On B3, the reset rewinds to B4's prompt, in b's conversation.
+  await js(
+    `${LOG}.querySelector('.log-row[data-key="${await rowKey(b, "prompt", String(B3[0]))}"]').click()`,
+  );
+  await until(
+    `${LOG}.querySelector(".log-row.selected")?.textContent.includes(${JSON.stringify(String(B3[0]).slice(0, 20))})`,
+  );
+  await press("b");
+  await press("x");
+  await until(`!!document.querySelector("dialog#rewind-dialog[open]")`);
+  expect(await text("dialog#rewind-dialog[open] #rewind-prompt")).toContain(
+    String(B4[0]),
+  );
+  await press("ESC");
+  await until(`!document.querySelector("dialog#rewind-dialog[open]")`);
 });
 
 test("the current branch is the one whose conversation had the cursor last", async () => {

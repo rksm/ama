@@ -130,9 +130,12 @@ import {
 } from "./blocks.ts";
 import {
   type BranchAt,
+  onReset,
   openBranchMenu,
   openMergeMenu,
   openSideMenu,
+  pendingReset,
+  takeReset,
 } from "./branch-commands.ts";
 import {
   branchesLeaving,
@@ -2754,6 +2757,10 @@ export function openConversation(
       runs = nextRuns;
       lines = nextLines;
       margin.render();
+      // A reset that the branch menu asked for, once its prompt is loaded.
+      // After the view's mount, which builds the Rewind dialog's part.
+      if (!readOnly && pendingReset(machine, pane) !== null)
+        queueMicrotask(askReset);
       // The folds that the state opened or closed since the last render, as
       // S-TAB and the restore do. A node built now opened as it was built.
       const open = [...opened].join("\n");
@@ -6216,6 +6223,24 @@ export function openConversation(
       const expected = prompt.imageLine?.count ?? prompt.images.length;
       return { urls, missing: Math.max(0, expected - urls.length) };
     }
+
+    /**
+     * The reset of this agent's branch that the branch menu asked for
+     * (branch-commands.ts): the Rewind dialog for its prompt, once the
+     * page has loaded it. Until then the reset waits for the next render.
+     */
+    function askReset(): void {
+      const at = readOnly ? null : pendingReset(machine, pane);
+      if (
+        at === null ||
+        signal.aborted ||
+        !loaded().some((e) => e.kind === "prompt" && e.at === at)
+      )
+        return;
+      takeReset(machine, pane);
+      askRewind(at);
+    }
+    onReset(askReset, signal);
 
     // The form closes the dialog with the button's value. Escape and C-g leave "".
     rewindDialog.addEventListener("close", async () => {
