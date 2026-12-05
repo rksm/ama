@@ -97,7 +97,11 @@ export function splitRewinds(
   }
   const active = historyBefore(whole, Infinity);
   const cut = pending
-    ? active.entries.findIndex((e) => e.kind === "prompt" && e.id === pending)
+    ? active.entries.findIndex(
+        (e) =>
+          (e.kind === "prompt" || mergeOf(e)?.as === "prompt") &&
+          (e as PromptEntry | MergeEntry).id === pending,
+      )
     : -1;
   if (cut === -1) return { active, dropped };
   const at = (active.entries[cut] as Entry).at;
@@ -153,17 +157,15 @@ export function foldTurns(
     const merge = mergeOf(entry);
     if (merge) merges.push({ entry: entry as MergeEntry, after: turns.length });
     if (entry.kind === "prompt" || merge?.as === "prompt") {
+      // A merge as a prompt that was steered into a running turn goes on
+      // with it, as a steered prompt does.
+      const start = entry as PromptEntry | MergeEntry;
       const goesOn =
         turn &&
-        entry.kind === "prompt" &&
-        (entry.absorbed ||
-          (entry.id !== undefined && entry.id === turn.prompt.id));
+        (start.absorbed ||
+          (start.id !== undefined && start.id === turn.prompt.id));
       if (!goesOn) {
-        turns.push({
-          prompt: entry as PromptEntry | MergeEntry,
-          replies: [],
-          context: null,
-        });
+        turns.push({ prompt: start, replies: [], context: null });
         starts.push(entry.at);
       }
     } else if (entry.kind === "reply") {

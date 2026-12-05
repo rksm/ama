@@ -93,6 +93,23 @@ test("a merge as a prompt is a turn, and a merge of turns sits after its turn, a
     [20, 1],
     [50, 2],
   ]);
+
+  // A merge steered into a running turn goes on with it: Claude's absorbed
+  // one, and Codex's with the turn's ID.
+  const steered = [
+    prompt(10, "one"),
+    { ...merge("bm-3", "prompt", 20, "found"), absorbed: true, id: undefined },
+    { ...merge("bm-4", "prompt", 30, "more"), id: "p10" },
+    reply(40, "both"),
+  ] as Entry[];
+  const folded = foldTurns(steered);
+  expect(folded.turns.map((t) => [t.prompt.text, t.replies.length])).toEqual([
+    ["one", 1],
+  ]);
+  expect(folded.merges.map((m) => m.after)).toEqual([1, 1]);
+  // A pending rewind can go back to before a merge as a prompt.
+  const { active } = splitRewinds({ entries, usage: [] }, "p50");
+  expect(active.entries.map((e) => e.at)).toEqual([10, 20, 30, 40]);
 });
 
 test("each rewind leaves the history before it, with its usage, and a pending rewind drops from its prompt", () => {
