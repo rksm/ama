@@ -1434,10 +1434,30 @@ test("a reload during an edit comes back into the edit", async () => {
 
 test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
   await setWidth(390);
+  /** The height of the page's mode line: one row is 36 px. */
+  const modeLineHeight = () =>
+    js<number>(
+      `document.querySelector(".notes-page .mode-line").getBoundingClientRect().height`,
+    );
   try {
+    expect(await modeLineHeight()).toBeLessThan(40);
+    // A source block's language stands above its code, not over it.
+    expect(
+      await js<boolean>(`(() => {
+        const pre = document.querySelector("#doc pre.org-code");
+        const lang = pre.querySelector(".org-lang").getBoundingClientRect();
+        const code = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT).nextNode();
+        const r = document.createRange();
+        r.selectNodeContents(code);
+        return r.getClientRects()[0].top >= lang.bottom - 0.5;
+      })()`),
+    ).toBe(true);
     await placeCursor("It clicks", 0);
     await press("e");
     await untilEditing(true);
+    await type("x");
+    expect(await modeLine()).toBe("Editing *");
+    expect(await modeLineHeight()).toBeLessThan(40);
     expect(await shows(".edit")).toBe(true);
     expect(await shows(".tree")).toBe(false);
     expect(
