@@ -2784,7 +2784,7 @@ export function openConversation(
       runs = nextRuns;
       lines = nextLines;
       margin.render();
-      // A reset that the branch menu asked for, once its prompt is loaded.
+      // A reset that x asked for (branch-commands.ts), once its prompt is loaded.
       // After the view's mount, which builds the Rewind dialog's part.
       if (!readOnly && pendingReset(machine, pane) !== null)
         queueMicrotask(askReset);
@@ -6270,7 +6270,7 @@ export function openConversation(
     }
 
     /**
-     * The reset of this agent's branch that the branch menu asked for
+     * The reset of this agent's branch that x asked for
      * (branch-commands.ts): the Rewind dialog for its prompt, once the
      * page has loaded it. Until then the reset waits for the next render.
      */

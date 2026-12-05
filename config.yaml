@@ -938,7 +938,6 @@ keys:
   branch-menu:
     branch-new: [c]
     branch-rename: [m]
-    branch-reset: [x]
     branch-close: [k]
   merge-menu:
     merge-message: [m]

@@ -145,7 +145,7 @@ const blockWords = (at: BranchAt, branch: BranchJson): string =>
 // ---------------------------------------------------------------------------
 // The branch menu
 
-/** The branch menu: a new branch after the block at point, rename, reset, close. */
+/** The branch menu: a new branch after the block at point, rename, close. */
 export function openBranchMenu(at: BranchAt): void {
   const branch = branchOf(at, at.branch);
   if (!branch) {
@@ -167,12 +167,6 @@ export function openBranchMenu(at: BranchAt): void {
         else echo("Only an open branch takes a new name");
       },
     },
-    "branch-reset": {
-      disabled: !open,
-      label: `Reset the branch to ${blockWords(at, branch)}`,
-      ...(!open && { title: "Only an open branch resets" }),
-      run: () => reset(at, branch),
-    },
     "branch-close": {
       disabled: !open,
       run: () =>
@@ -190,8 +184,7 @@ export function openBranchMenu(at: BranchAt): void {
 
 /**
  * The resets that wait for their branch's conversation page, by machine and
- * agent: the prompt to rewind to, in the page's offsets, and when the menu
- * asked. The page runs the rewind, with its dialog, once it has loaded the
+ * agent: the prompt to rewind to, in the page's offsets, and when x asked. The page runs the rewind, with its dialog, once it has loaded the
  * prompt (conversation.ts), and a reset that no page took within
  * RESET_WAIT_MS is gone.
  */
@@ -229,12 +222,7 @@ export function onReset(heard: () => void, signal: AbortSignal): void {
  */
 export function resetBranch(at: BranchAt): void {
   const branch = branchOf(at, at.branch);
-  if (branch) reset(at, branch);
-  else echo("The log does not know this branch yet");
-}
-
-function reset(at: BranchAt, branch: BranchJson): void {
-  if (!branch.agent || !isOpen(branch)) {
+  if (!branch?.agent || !isOpen(branch)) {
     echo("Only an open branch resets");
     return;
   }

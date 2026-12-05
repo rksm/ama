@@ -400,7 +400,7 @@ test("q gives the log's width back to the conversation that it was split off", a
   expect(await widths()).toEqual(before);
 });
 
-test("x, and b x, reset the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
+test("x resets the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
   await openLog();
   // The cursor is on b's last turn, B4: nothing comes after it.
   await press("x");
@@ -414,7 +414,6 @@ test("x, and b x, reset the row's branch to the row's turn: the Rewind dialog as
   await until(
     `${LOG}.querySelector(".log-row.selected")?.textContent.includes(${JSON.stringify(String(B3[0]).slice(0, 20))})`,
   );
-  await press("b");
   await press("x");
   await until(`!!document.querySelector("dialog#rewind-dialog[open]")`);
   expect(await text("dialog#rewind-dialog[open] #rewind-prompt")).toContain(
@@ -653,7 +652,6 @@ test("after a rewind, the log asks for the family again, though the agent's reco
   await until(
     `${LOG}.querySelector(".log-row.selected")?.textContent.includes(${JSON.stringify(String(B3[0]).slice(0, 20))})`,
   );
-  await press("b");
   await press("x");
   await until(`!!document.querySelector("dialog#rewind-dialog[open]")`);
   expect(await logShows()).toBe(false);

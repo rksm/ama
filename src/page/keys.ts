@@ -2170,7 +2170,7 @@ export const CONVERSATION = [
       {
         name: "branch-menu",
         label:
-          "The branch menu, for the selected block: new branch, rename, reset, close",
+          "The branch menu, for the selected block: new branch, rename, close",
         keys: ["C-c g b"],
       },
       {
@@ -3131,7 +3131,7 @@ export const LOG = [
       },
       {
         name: "branch-menu",
-        label: "The branch menu, for the row: new branch, rename, reset, close",
+        label: "The branch menu, for the row: new branch, rename, close",
         keys: ["b"],
       },
       {
@@ -3200,11 +3200,6 @@ export const BRANCH_MENU = [
         keys: ["c"],
       },
       { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
-      {
-        name: "branch-reset",
-        label: "Reset the branch to the block's turn",
-        keys: ["x"],
-      },
       { name: "branch-close", label: "Close the branch", keys: ["k"] },
     ],
   },
