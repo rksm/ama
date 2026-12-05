@@ -12,6 +12,9 @@
 //
 // Each question with its answer is a block, which the conversation page
 // selects and copies as it does the conversation's blocks (sideExchangeOf).
+//
+// A side chat is a branch without an agent (BRANCHES.org). One asked at a
+// block remembers it, and keeping the chat as a branch leaves there.
 
 import type { SideExchange } from "../shared/side.ts";
 import { ICONS } from "./html.ts";
@@ -28,7 +31,12 @@ interface SideChat {
   error: string | null;
   /** The agent's turn count at the last answer, or at the start. */
   turns: number;
+  /** The block where the chat was asked, or null for the conversation's end. */
+  at: SideAt | null;
 }
+
+/** A block of the conversation, by the byte offset of its line, and what it is, such as "reply at 10:24". */
+export type SideAt = { at: number; what: string };
 
 const chats = new Map<string, SideChat>();
 /** The question and answer of each block that a box shows. */
@@ -53,10 +61,10 @@ const watchers = new Set<() => void>();
 function changed(key: string): void {
   const chat = chats.get(key);
   if (chat) {
-    const { exchanges, aside, error, turns } = chat;
+    const { exchanges, aside, error, turns, at } = chat;
     sessionStorage.setItem(
       item(key),
-      JSON.stringify({ exchanges, aside, error, turns }),
+      JSON.stringify({ exchanges, aside, error, turns, at }),
     );
   } else sessionStorage.removeItem(item(key));
   for (const render of boxes.get(key) ?? []) render();
@@ -87,9 +95,13 @@ export function sideOpen(key: string): boolean {
 
 /**
  * Opens the agent's side chat, a new one when it has none, or sets it aside
- * when it is open.
+ * when it is open. A new one asked at a block (`at`) remembers it.
  */
-export function toggleSide(key: string, turns: number): void {
+export function toggleSide(
+  key: string,
+  turns: number,
+  at: SideAt | null = null,
+): void {
   const chat = chatOf(key);
   if (chat) chat.aside = !chat.aside;
   else {
@@ -99,10 +111,14 @@ export function toggleSide(key: string, turns: number): void {
       asking: null,
       error: null,
       turns,
+      at,
     });
   }
   changed(key);
 }
+
+/** Whether the agent has a side chat, open or set aside. */
+export const hasSide = (key: string): boolean => chatOf(key) !== undefined;
 
 /** Ends the agent's side chat. */
 export function closeSide(key: string): void {
@@ -154,14 +170,16 @@ export function sideQuestion(typed: string, open: boolean): string | null {
 }
 
 /**
- * The first prompt of a fork that keeps the agent's open side chat, or null
- * when the chat is not open or holds no answer yet. The fork's conversation
- * holds the side questions only through it.
+ * The first prompt of a branch that keeps the agent's side chat, and the
+ * block where the chat was asked, or null when the chat holds no answer
+ * yet. The branch's conversation holds the side questions only through it.
  */
-export function sideForkPrompt(key: string): string | null {
+export function sideForkPrompt(
+  key: string,
+): { prompt: string; at: SideAt | null } | null {
   const chat = chatOf(key);
-  if (!chat || chat.aside || chat.exchanges.length === 0) return null;
-  return forkPrompt(chat.exchanges);
+  if (!chat || chat.exchanges.length === 0) return null;
+  return { prompt: forkPrompt(chat.exchanges), at: chat.at ?? null };
 }
 
 /** The question and answer of a block of a side box, if `node` is one. */
@@ -174,13 +192,13 @@ export function exchangeText({ question, response }: SideExchange): string {
   return `Question: ${question}\n\n${response}`;
 }
 
-/** The first prompt of a fork that keeps these side questions and answers. */
+/** The first prompt of a branch that keeps these side questions and answers. */
 export function forkPrompt(exchanges: SideExchange[]): string {
   const asked = exchanges.map(
     (e) => `Question: ${e.question}\n\nYour answer: ${e.response}`,
   );
   return [
-    "Before this fork, I asked you side questions about this conversation, which the conversation does not hold. This fork goes on from them. Here they are, with your answers:",
+    "Before this branch, I asked you side questions about this conversation, which the conversation does not hold. This branch goes on from them. Here they are, with your answers:",
     ...asked,
     "Take them as part of this conversation. Say in one or two sentences where they leave us, and wait for my next prompt.",
   ].join("\n\n---\n\n");
@@ -201,7 +219,7 @@ export interface SideBox {
  */
 export function createSideBox(options: {
   changed: () => void;
-  /** Forks the agent with the open side chat, as the page's F does (Keep as fork). */
+  /** Starts a branch with the side chat, as the page's F does (Keep as a branch). */
   fork?: () => void;
   /** Copies the text of all questions and answers, for the copy icon. */
   copy: (text: string) => void;
@@ -265,7 +283,13 @@ export function createSideBox(options: {
     title.append(
       el("b", "", "Side question"),
       " ",
-      el("span", "muted", "not kept in the conversation"),
+      el(
+        "span",
+        "muted",
+        chat.at
+          ? `at the ${chat.at.what}, not kept in the conversation`
+          : "not kept in the conversation",
+      ),
     );
     const keep =
       options.fork && count > 0
@@ -273,8 +297,8 @@ export function createSideBox(options: {
             button(
               "side-fork",
               "fork",
-              "Keep as fork",
-              "Fork the agent with the side questions as its first prompt (F)",
+              "Keep as a branch",
+              "Start a branch with the side questions as its first prompt (C-c g z b)",
             ),
           ]
         : [];

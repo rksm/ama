@@ -1293,6 +1293,178 @@
   .side-line .went {
     color: var(--focus);
   }
+  /* A branch's name as a chip, which opens its page (merge-box.ts). */
+  .branch-chip {
+    display: inline-block;
+    max-width: 32ch;
+    overflow: hidden;
+    padding: 0 0.7ch;
+    font: 13px / 20px var(--mono);
+    color: var(--text);
+    text-overflow: ellipsis;
+    text-decoration: none;
+    white-space: nowrap;
+    vertical-align: baseline;
+    background: var(--bg);
+    border: 1px solid var(--branch);
+    border-radius: 3px;
+  }
+  a.branch-chip:hover {
+    background: var(--sel);
+  }
+  .branch-chip.current {
+    color: var(--bg);
+    background: var(--branch);
+  }
+
+  /* The merge box above the prompt box (merge-box.ts): the source and the target, the ways, the body of the way, and the merge's buttons. */
+  .merge-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 50cqh;
+    overflow-y: auto;
+    padding: 6px 8px 8px;
+    font-size: 13px;
+    background: var(--branch-wash);
+    border: 1px solid var(--branch);
+    border-left-width: 3px;
+    border-radius: 3px;
+  }
+  .merge-box[hidden] {
+    display: none;
+  }
+  .merge-box button {
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .merge-head,
+  .merge-ways,
+  .merge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 1ch;
+  }
+  .merge-head b {
+    color: var(--branch);
+  }
+  .merge-box .muted,
+  .merge-note {
+    color: var(--dim);
+  }
+  .merge-close {
+    margin-left: auto;
+    padding: 0;
+    color: var(--dim);
+    background: none;
+    border: 0;
+  }
+  .merge-close:hover {
+    color: var(--text);
+  }
+  .merge-way,
+  .merge-row button {
+    padding: 1px 1ch;
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+  }
+  .merge-way + .merge-way {
+    margin-left: -1ch;
+    border-left: 0;
+    border-radius: 0 3px 3px 0;
+  }
+  .merge-way[aria-checked="true"] {
+    color: var(--bg);
+    background: var(--branch);
+    border-color: var(--branch);
+  }
+  .merge-way:hover:not([aria-checked="true"]),
+  .merge-row button:hover {
+    background: var(--sel);
+  }
+  .merge-note {
+    margin: 0;
+  }
+  .merge-note.error {
+    color: var(--blocked);
+  }
+  .merge-text {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 6lh;
+    padding: 4px 6px;
+    font: 14px / 1.45 var(--mono);
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    resize: vertical;
+  }
+  .merge-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 30cqh;
+    overflow-y: auto;
+    padding: 2px 0;
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+  }
+  .merge-pick {
+    display: flex;
+    align-items: baseline;
+    gap: 1ch;
+    padding: 2px 1ch;
+    cursor: pointer;
+  }
+  .merge-pick:hover,
+  .merge-pick:focus-within {
+    background: var(--sel);
+  }
+  .merge-pick time,
+  .merge-pick .who {
+    flex: none;
+    color: var(--dim);
+  }
+  .merge-pick .text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--prose);
+    font-size: 14px;
+  }
+  .merge-count {
+    margin: 0;
+    padding: 2px 1ch;
+  }
+  .merge-share {
+    margin-left: auto;
+    color: var(--dim);
+  }
+  .merge-box .merge-ok {
+    color: var(--bg);
+    background: var(--branch);
+    border-color: var(--branch);
+  }
+  .merge-box .merge-ok:hover {
+    background: color-mix(in srgb, var(--branch) 85%, var(--text));
+  }
+  /* On a phone, rows a finger can hit, and no key hints. */
+  @media (pointer: coarse) {
+    .merge-pick {
+      min-height: 40px;
+      align-items: center;
+    }
+    .merge-box kbd,
+    .merge-hint {
+      display: none;
+    }
+  }
+
   /* A pinned block names it under its head, in the gutter (pins.ts). */
   .entry.pinned > .head::after {
     content: "pinned";

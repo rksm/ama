@@ -3255,17 +3255,20 @@ export function openOverview(
           agentPanel.steerQueued();
         else withAgent((r) => steerQueuedAgent(r.target.id, r.agent.record.id));
       },
-      fork: () =>
+      "new-branch": () =>
         withAgent((r) =>
-          askFork(
-            root,
+          askFork({
+            show: (address) => go(root, address),
             notice,
             signal,
-            r.target.id,
-            r.agent.record,
-            r.agent.record.name ?? null,
-            `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
-          ),
+            machine: r.target.id,
+            agent: {
+              id: r.agent.record.id,
+              name: r.agent.record.name ?? null,
+              conversation: r.agent.record.conversation !== undefined,
+            },
+            where: `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
+          }),
         ),
       resume: () =>
         withAgent((r) =>

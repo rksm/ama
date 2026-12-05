@@ -12,6 +12,10 @@
 // again. The anchor's aria-expanded says whether its menu is open. The page
 // owns what a menu shows: it calls showMenu again after a render, with the
 // anchor's new element and the items as they are now.
+//
+// A transient, as magit's (BRANCHES.org), is a menu whose items' keys run
+// them: a single key, or a switch's two keys, such as "- k". A switch keeps
+// the menu open, and its page shows the menu again with the switch flipped.
 
 import { keyName } from "./keys.ts";
 
@@ -75,6 +79,10 @@ let element: HTMLElement | undefined;
 let anchor: HTMLElement | null = null;
 let shown: readonly MenuItem[] = [];
 let closed: (() => void) | undefined;
+/** Whether the menu is a transient, whose items' keys run them. */
+let transient = false;
+/** The keys of a transient's item that came so far, such as "-" of "- k". */
+let typed: string[] = [];
 
 const buttons = (): HTMLButtonElement[] =>
   element ? [...element.querySelectorAll<HTMLButtonElement>(".menu-item")] : [];
@@ -107,6 +115,9 @@ function menu(): HTMLElement {
         )
       ]?.focus();
     } else if (key === "ESC" || key === "C-g") closeMenu();
+    else if (transient && key && runTyped(key)) {
+      // The item ran, or waits for the next key of its sequence.
+    }
     // RET clicks the item that has the focus, as on any button.
     else return;
     e.preventDefault();
@@ -137,6 +148,27 @@ function menu(): HTMLElement {
   return made;
 }
 
+/**
+ * Runs the transient's item whose keys `key` ends, or keeps `key` as the
+ * start of one. Another key starts over. Returns whether a key of an item
+ * took it.
+ */
+function runTyped(key: string): boolean {
+  const sequence = [...typed, key].join(" ");
+  const item = shown.find((i) => !i.disabled && i.key === sequence);
+  if (item) {
+    typed = [];
+    if (!item.keepOpen) closeMenu();
+    item.run();
+    return true;
+  }
+  const starts = shown.some(
+    (i) => !i.disabled && i.key?.startsWith(`${sequence} `),
+  );
+  typed = starts ? [...typed, key] : [];
+  return starts;
+}
+
 /** Whether the menu shows. */
 export const menuOpen = (): boolean =>
   element?.matches(":popover-open") ?? false;
@@ -155,9 +187,17 @@ export const menuAnchor = (): HTMLElement | null =>
 export function showMenu(
   at: HTMLElement,
   items: readonly MenuItem[],
-  options: { note?: string; start?: number; onClose?: () => void } = {},
+  options: {
+    note?: string;
+    start?: number;
+    onClose?: () => void;
+    /** A transient: a key that an item names runs it. */
+    transient?: boolean;
+  } = {},
 ): void {
   const box = menu();
+  transient = options.transient ?? false;
+  typed = [];
   const open = menuOpen();
   const focused = buttons().indexOf(
     document.activeElement as HTMLButtonElement,
@@ -257,7 +297,12 @@ function place(box: HTMLElement, at: HTMLElement): void {
     0,
     Math.min(rect.left, document.documentElement.clientWidth - box.offsetWidth),
   );
-  box.style.setProperty("--menu-top", `${rect.bottom}px`);
+  // Under a tall anchor, such as a long block, the menu stays in the window.
+  const top = Math.max(
+    0,
+    Math.min(rect.bottom, window.innerHeight - box.offsetHeight),
+  );
+  box.style.setProperty("--menu-top", `${top}px`);
   box.style.setProperty("--menu-left", `${left}px`);
 }
 

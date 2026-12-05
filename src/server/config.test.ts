@@ -448,6 +448,9 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     notes: {},
     log: {},
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 
@@ -473,6 +476,9 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     notes: { help: ["F1"], "next-row": ["j"] },
     log: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 

@@ -502,7 +502,7 @@ keys:
     close-and-cleanup: [K]
     stop: [C-c C-k]
     resume: [R]
-    fork: [F, C-c f]
+    new-branch: [F, C-c f]
     restart: []
     manage-mcp: []
     new-conversation: [s-k]
@@ -771,6 +771,12 @@ keys:
     generate-recommended-reply: [C-c C-r]
     side-question: [C-c b]
     close-side-question: [C-c B]
+    branch-menu: [C-c g b]
+    merge-menu: [C-c g m]
+    side-menu: [C-c g z]
+    merge: [C-c C-c]
+    cancel-merge: [C-c C-k]
+    next-merge-way: [C-c C-t]
     pin-block: [C-x r m]
     pin-box: [C-x r b]
     next-pin: [C-x r n]
@@ -889,3 +895,19 @@ keys:
     exclude-entry: [M-RET]
     close-palette: [C-g, ESC]
     resume-state: [s-R]
+  # The branch, merge, and side chat menus of the log and of the
+  # conversation page: transients, as magit's, whose keys run their items.
+  branch-menu:
+    branch-new: [c]
+    branch-rename: [m]
+    branch-close: [k]
+  merge-menu:
+    merge-message: [m]
+    merge-blocks: [p]
+    merge-turns: [t]
+    merge-into-other: [i]
+    merge-close-source: ["- k"]
+  side-menu:
+    side-ask: [z]
+    side-keep: [b]
+    side-drop: [k]

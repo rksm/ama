@@ -40,6 +40,10 @@
   --unread: light-dark(#0a6cff, #4c9dff);
   /* Pins (conversation.css): the palette's cyan, which no status uses. */
   --pin: light-dark(#0f7c86, #6fd3dc);
+  /* Branches and merges (BRANCHES.org): the mockup's purple, apart from
+     Progress's, with a wash for the merge box. */
+  --branch: light-dark(#7a3fa0, #cf9cf0);
+  --branch-wash: color-mix(in srgb, var(--branch) 9%, transparent);
   /* Notes (note.ts): an olive yellow, with a wash for a note's box. */
   --note: light-dark(#6f6500, #dccf6a);
   --note-wash: color-mix(in srgb, var(--note) 13%, transparent);

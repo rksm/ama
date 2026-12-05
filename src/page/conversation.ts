@@ -58,6 +58,7 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
+import type { FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
   closedApiPath,
@@ -125,6 +126,12 @@ import {
   rewindLabel,
   runLabel,
 } from "./blocks.ts";
+import {
+  type BranchAt,
+  openBranchMenu,
+  openMergeMenu,
+  openSideMenu,
+} from "./branch-commands.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
@@ -145,6 +152,7 @@ import {
   type ResizablePane,
 } from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
+import { watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -194,6 +202,7 @@ import * as markdown from "./markdown.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import { managesMcp, openAgentMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
+import { createMergeBox } from "./merge-box.ts";
 import { deleteDialogKey, NOTE_FIELD } from "./note.ts";
 import { openActions, openPalette } from "./palette.ts";
 import {
@@ -3345,10 +3354,6 @@ export function openConversation(
     }
 
     /**
-     * Opens the Fork dialog for the page's live agent: with its open side
-     * chat as the fork's first prompt, when it has one with an answer.
-     */
-    /**
      * Starts the closed agent again under its ID, in `folder` or else its
      * own, as R on the Recently closed page does, and shows its conversation
      * in this window.
@@ -3385,22 +3390,72 @@ export function openConversation(
       }
     }
 
+    /**
+     * Opens the branch dialog for the page's live agent: after the selected
+     * block's turn, or with its open side chat as the branch's first prompt,
+     * after the block where the side chat was asked.
+     */
     function forkAgent(): void {
       const message = gone ? null : agentMessage;
       if (readOnly || !message?.agent) {
-        echo("Only a live agent's page forks its agent");
+        echo("Only a live agent's page starts a branch");
         return;
       }
-      askFork(
-        root,
-        lastingNotice,
+      const side = agentPanel.sideFork();
+      const at = side ? side.at : selectedPoint();
+      askFork({
+        show: (address) => go(root, address),
+        notice: lastingNotice,
         signal,
         machine,
-        message.agent.record,
-        message.name,
-        `In workspace "${message.workspace}" on ${message.machine}.`,
-        agentPanel.sideFork(),
-      );
+        agent: {
+          id: message.agent.record.id,
+          name: message.name,
+          conversation: message.agent.record.conversation !== undefined,
+        },
+        where: `In workspace "${message.workspace}" on ${message.machine}.`,
+        ...(at && {
+          at: { at: at.at, text: `After the turn of the ${at.what}.` },
+        }),
+        side,
+      });
+    }
+
+    /**
+     * Opens a menu of branch-commands.ts for the selected block: this
+     * conversation is the current branch, and the branch at point.
+     */
+    function branchMenu(open: (at: BranchAt) => void): void {
+      if (!family) {
+        echo(familyError ?? "The branches are still loading");
+        return;
+      }
+      const selected = selectedPoint();
+      const own = agentPage();
+      open({
+        family,
+        branch: pane,
+        block: selected && { at: selected.at, n: selected.n },
+        current: pane,
+        anchor:
+          selectedBlock()?.querySelector<HTMLElement>(":scope > .head") ??
+          selectedBlock() ??
+          byId("name"),
+        show: (address) => {
+          if (new URL(address, location.href).pathname !== own)
+            go(root, address);
+        },
+        notice: lastingNotice,
+        signal,
+      });
+    }
+
+    /** The selected block of the conversation, by its first entry's line and what it is, or null. */
+    function selectedPoint(): { at: number; n: number; what: string } | null {
+      const node = selectedBlock();
+      const first = selectedEntries()?.[0];
+      if (!node?.matches(BLOCKS) || !first) return null;
+      return { at: first.at, n: first.n, what: node.dataset.what ?? "block" };
     }
 
     const agentPanel = createAgentPanel({
@@ -3488,6 +3543,21 @@ export function openConversation(
           })
         : null;
     if (pinBox) agentPanel.node.before(pinBox.node);
+    const mergeBox = createMergeBox({
+      changed: () => scheduleFitDock(),
+      notice: lastingNotice,
+      signal,
+    });
+    agentPanel.node.before(mergeBox.node);
+
+    // The family of the conversation (family.ts), for the branch menus.
+    let family: FamilyJson | null = null;
+    let familyError: string | null = null;
+    if (subagentId === null && !boxed)
+      watchFamily(`${machine}:${pane}`, signal, (state) => {
+        family = state.family;
+        familyError = state.error;
+      });
 
     const bar = root.querySelector("header") as HTMLElement;
     const dock = byId("dock");
@@ -4152,6 +4222,7 @@ export function openConversation(
 
     // A closed agent and a subagent take no prompts.
     agentPanel.open(readOnly ? null : { machine, pane }, start.place?.prompt);
+    mergeBox.show(readOnly ? null : { machine, id: pane });
 
     /**
      * Whether the panel takes the focus when it first shows, so Robert can start
@@ -6434,7 +6505,13 @@ export function openConversation(
             agent.record.harness,
           );
       },
-      fork: forkAgent,
+      "new-branch": forkAgent,
+      "branch-menu": () => branchMenu(openBranchMenu),
+      "merge-menu": () => branchMenu(openMergeMenu),
+      "side-menu": () => branchMenu(openSideMenu),
+      merge: () => mergeBox.merge(),
+      "cancel-merge": () => mergeBox.cancel(),
+      "next-merge-way": () => mergeBox.nextWay(),
       restart: () =>
         withLiveAgent("restarts", (a) =>
           restartAgent(lastingNotice, signal, machine, a),
@@ -6564,6 +6641,7 @@ export function openConversation(
         },
         stepPart,
         editor: ".block-editor",
+        merge: ".merge-box",
         // The cursor in a note's text while the keys are in a note.
         get point() {
           return margin.active() ? margin.point : point;

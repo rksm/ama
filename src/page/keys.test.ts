@@ -166,6 +166,9 @@ describe("keyName", () => {
   });
 });
 
+/** The sections of the branch, merge, and side chat menus, which are no pages. */
+const MENU_SECTIONS = ["branch-menu", "merge-menu", "side-menu"];
+
 describe("the binding tables", () => {
   for (const [section, table] of Object.entries(TABLES)) {
     test(`${section}: every key can reach its command, and takes no key from a text field`, () => {
@@ -184,8 +187,8 @@ describe("the binding tables", () => {
       // is the same command.
       const byName = new Map(commands.map((c) => [c.name, c]));
       expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
-      // The palette's keys apply only in the palette, so it shares none.
-      if (section !== "palette")
+      // The palette's and the menus' keys apply only there, so they share none.
+      if (!["palette", ...MENU_SECTIONS].includes(section))
         expect(names).toEqual(
           expect.arrayContaining(["help", "palette", "cancel"]),
         );
@@ -632,7 +635,7 @@ describe("lookup", () => {
         {
           key: "f",
           label:
-            "Fork the agent into a new agent of its workspace, with the open side question, if any",
+            "New branch: a new agent with the conversation up to the selected block, and the open side question, if any",
         },
         {
           key: "n l",
@@ -666,7 +669,9 @@ describe("lookup", () => {
   });
 
   test("global pin, note, and search shortcuts work on every page in list, text, panel, and editor contexts", () => {
-    const pages = Object.entries(TABLES).filter(([name]) => name !== "palette");
+    const pages = Object.entries(TABLES).filter(
+      ([name]) => !["palette", ...MENU_SECTIONS].includes(name),
+    );
     const contextSets: Context[][] = [
       ["list", "everywhere"],
       ["text", "everywhere"],
@@ -694,10 +699,10 @@ describe("lookup", () => {
         }
       }
     }
-    // Overview panel also runs fork via C-c f, while F types in the panel.
+    // Overview panel also runs new-branch via C-c f, while F types in the panel.
     expect(feed(OVERVIEW, ["C-c", "f"], PANEL)).toEqual({
       type: "run",
-      command: "fork",
+      command: "new-branch",
     });
     // Conversation's C-c n b works in block editor and note editor too.
     for (const ctxs of [
@@ -712,16 +717,16 @@ describe("lookup", () => {
   });
 
   test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {
-    // fork sits in the conversation page's list and panel sections.
+    // new-branch sits in the conversation page's list and panel sections.
     expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", LIST)).toMatchObject({
-      command: "fork",
+      command: "new-branch",
     });
     expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", PANEL)).toEqual({
       type: "unbound",
       argKeys: [],
     });
     expect(lookup(CONVERSATION, pending("C-c"), "f", PANEL)).toMatchObject({
-      command: "fork",
+      command: "new-branch",
     });
   });
 
