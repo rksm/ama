@@ -25,11 +25,19 @@
     top: 0;
     z-index: 2;
   }
+  /* One line: the name shortens before the levels and back wrap. */
+  .mode-line {
+    flex-wrap: nowrap;
+  }
+  .mode-line .where {
+    flex: 0 1 auto;
+  }
   .mode-line h1 {
     margin: 0;
   }
   .mode-line .name {
     gap: 0.6ch;
+    min-width: 0;
   }
   .levels {
     gap: 2px;
@@ -56,8 +64,11 @@
     padding: 0;
     color: inherit;
   }
+  /* The rows fill the window down to the bar of keys. */
   main {
     flex: 1 0 auto;
+    max-width: none;
+    margin: 0;
     padding: 8px 0 12px;
   }
   .notice:empty {

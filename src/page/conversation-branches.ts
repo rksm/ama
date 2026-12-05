@@ -53,6 +53,7 @@ export function branchCommands(options: {
       state = heard;
       const run = waiting;
       waiting = undefined;
+      if (run) echo("");
       if (heard.family) run?.(heard.family);
       else if (run) echo(`No branches: ${heard.error}`);
     });

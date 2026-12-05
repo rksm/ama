@@ -17,13 +17,13 @@
 // no turn yet, takes no column: its label stands at its branch point. A
 // folded lane keeps its newest row, and the lanes that left it hide.
 
+import type { MergeWay } from "../conversation/marker.ts";
 import type { SideExchange } from "../shared/side.ts";
 import type {
   BranchAgentJson,
   BranchJson,
   EntryRef,
   FamilyJson,
-  MergeWay,
 } from "../view/branches.ts";
 
 export type Level = 1 | 2 | 3;

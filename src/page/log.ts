@@ -85,7 +85,6 @@ const MARKUP = `
     </div>
     <span class="spacer"></span>
     <div class="zone quiet">
-      <span class="segment" id="count"></span>
       <button type="button" class="segment" data-command="quit" id="quit">back <kbd data-key="quit"></kbd></button>
     </div>
   </nav>
@@ -299,10 +298,6 @@ export function openLog(
             `<button type="button" data-level="${n}" aria-pressed="${level === n}" title="${esc(LEVELS[n].title)} (${n})"><kbd>${n}</kbd>${LEVELS[n].word}</button>`,
         )
         .join("");
-      const branches = graph?.lanes.filter((lane) => lane.agent).length ?? 0;
-      find("count").textContent = graph
-        ? `${branches} ${branches === 1 ? "branch" : "branches"}`
-        : "";
       find("notice").textContent = family.error
         ? `Could not read the branches: ${family.error}`
         : graph
