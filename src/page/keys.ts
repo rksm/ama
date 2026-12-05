@@ -3472,7 +3472,7 @@ export function digitOf(key: string): number | undefined {
  * character, without C-, M-, and s-. A named key such as RET or PgDn types
  * none, so a section that applies in text fields may bind it.
  */
-function typesText(key: string): boolean {
+export function typesText(key: string): boolean {
   const bare = key.replace(/^S-/, "");
   return (
     bare === "SPC" ||
@@ -4059,4 +4059,32 @@ export function matchRuns(
       start = i;
     }
   return runs;
+}
+
+/**
+ * Narrows the help's sections and notes to those matching every word of
+ * `typed`, ignoring case. A command matches against its section title, its
+ * keys, its label, and its command name. Empty sections drop out.
+ */
+export function filterHelp(
+  table: Table,
+  notes: readonly string[],
+  typed: string,
+): { sections: Table; notes: string[] } {
+  if (!typed.trim()) return { sections: table, notes: [...notes] };
+  const sections = table
+    .map((section) => ({
+      ...section,
+      commands: section.commands.filter((command) =>
+        matchesWords(
+          `${section.title} ${command.keys.join(" ")} ${command.label} ${command.name}`,
+          typed,
+        ),
+      ),
+    }))
+    .filter((section) => section.commands.length > 0);
+  return {
+    sections,
+    notes: notes.filter((note) => matchesWords(note, typed)),
+  };
 }

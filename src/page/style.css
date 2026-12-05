@@ -1889,6 +1889,29 @@ a.work:focus-visible {
 
 .modal.help {
   width: min(880px, calc(100vw - 32px));
+  margin-top: 6vh;
+  max-height: 88vh;
+}
+.modal.help[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#help-filter {
+  width: 100%;
+  box-sizing: border-box;
+  flex: none;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  padding: 4px 1ch;
+  margin-bottom: 10px;
+}
+#help-body {
+  overflow: auto;
+  min-height: 0;
+  outline: none;
 }
 #help-sections {
   columns: 2 340px;
@@ -1902,6 +1925,9 @@ a.work:focus-visible {
   font-weight: 600;
   color: var(--dim);
   margin: 12px 0 4px;
+}
+#help-sections section:first-child h3 {
+  margin-top: 2px;
 }
 #help-sections dl {
   display: grid;
@@ -1985,7 +2011,8 @@ a.work:focus-visible {
   font-size: 13px;
 }
 /* What the typed words match, as Helm marks it. */
-#palette-list mark {
+#palette-list mark,
+#help mark {
   color: inherit;
   background: color-mix(in srgb, var(--working) 22%, transparent);
   outline: 1px solid color-mix(in srgb, var(--working) 50%, transparent);

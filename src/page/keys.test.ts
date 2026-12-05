@@ -5,6 +5,7 @@ import {
   type Context,
   chordCommand,
   EMPTY_KEY_STATE,
+  filterHelp,
   isKeySequence,
   type KeyPress,
   type KeyState,
@@ -1049,6 +1050,83 @@ test("the palette marks every place of every typed word, ignoring case", () => {
   );
   expect(marked("Theme: Dark", "")).toBe("Theme: Dark");
   expect(matchRuns("", "rev")).toEqual([]);
+});
+
+describe("filterHelp", () => {
+  const sample: Table = [
+    {
+      title: "Windows",
+      context: "everywhere",
+      commands: [
+        {
+          name: "split-window-right",
+          label: "Split the window side by side",
+          keys: ["C-x 3"],
+        },
+        {
+          name: "delete-window",
+          label: "Close this window",
+          keys: ["C-x 0"],
+        },
+      ],
+    },
+    {
+      title: "List",
+      context: "list",
+      commands: [
+        {
+          name: "mark-unread",
+          label: "Mark unread and go back",
+          keys: ["S u"],
+        },
+      ],
+    },
+  ];
+  const notes = [
+    "In a search field, RET goes back to the list and keeps the search.",
+    "Prefix arguments: C-u (4).",
+  ];
+
+  test("returns everything unchanged when the query is blank", () => {
+    expect(filterHelp(sample, notes, "   ")).toEqual({
+      sections: sample,
+      notes,
+    });
+  });
+
+  test("matches across section title, keys, label, and command name, dropping empty sections", () => {
+    // Section title + label word across different fields
+    const byWindow = filterHelp(sample, notes, "window split");
+    expect(byWindow.sections.map((s) => s.title)).toEqual(["Windows"]);
+    expect(byWindow.sections[0]?.commands.map((c) => c.name)).toEqual([
+      "split-window-right",
+    ]);
+    expect(byWindow.notes).toEqual([]);
+
+    // Key binding match
+    const byKey = filterHelp(sample, notes, "c-x 0");
+    expect(
+      byKey.sections.flatMap((s) => s.commands.map((c) => c.name)),
+    ).toEqual(["delete-window"]);
+
+    // Command name match (with hyphen not present in label)
+    const byName = filterHelp(sample, notes, "mark-unread");
+    expect(byName.sections.map((s) => s.title)).toEqual(["List"]);
+    expect(byName.sections[0]?.commands.map((c) => c.name)).toEqual([
+      "mark-unread",
+    ]);
+  });
+
+  test("filters notes alongside sections and returns empty lists when nothing matches", () => {
+    const noteOnly = filterHelp(sample, notes, "prefix c-u");
+    expect(noteOnly.sections).toEqual([]);
+    expect(noteOnly.notes).toEqual(["Prefix arguments: C-u (4)."]);
+
+    expect(filterHelp(sample, notes, "zzzz-no-match")).toEqual({
+      sections: [],
+      notes: [],
+    });
+  });
 });
 
 describe("STATUS and STATUS_LOG key tables", () => {

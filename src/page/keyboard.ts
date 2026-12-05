@@ -56,6 +56,7 @@ import {
   chordCommand,
   type EDITING,
   EMPTY_KEY_STATE,
+  filterHelp,
   hasPendingKeys,
   hasPrefixArg,
   inChord,
@@ -68,6 +69,7 @@ import {
   MAX_PREFIX_COUNT,
   type Move,
   type MULTIPLE_CURSORS,
+  matchRuns,
   move,
   type PrefixArg,
   prefixNumericValue,
@@ -75,6 +77,7 @@ import {
   type ShownRow,
   type Table,
   typedChar,
+  typesText,
   WINDOWS,
   type WindowCommand,
   withKeys,
@@ -1281,7 +1284,23 @@ const help = document.createElement("dialog");
 help.id = "help";
 help.className = "modal help";
 help.setAttribute("aria-labelledby", "help-title");
+help.innerHTML = `
+  <form method="dialog" class="panel-head">
+    <strong id="help-title">Keys</strong>
+    <button type="submit" aria-label="Close">✕</button>
+  </form>
+  <input id="help-filter" type="search" placeholder="Filter keys, commands, sections…" aria-label="Filter keys" spellcheck="false" autocomplete="off" autofocus />
+  <div id="help-body" tabindex="-1">
+    <div id="help-sections"></div>
+    <p id="help-empty" class="muted" hidden>No matching keys.</p>
+    <div id="help-notes"></div>
+  </div>`;
 document.body.append(help);
+const helpFilter = help.querySelector("#help-filter") as HTMLInputElement;
+const helpBody = help.querySelector("#help-body") as HTMLDivElement;
+const helpSections = help.querySelector("#help-sections") as HTMLDivElement;
+const helpEmpty = help.querySelector("#help-empty") as HTMLParagraphElement;
+const helpNotes = help.querySelector("#help-notes") as HTMLDivElement;
 
 const NOTES = [
   "Prefix arguments: C-u (4, C-u C-u 16), C-1 to C-9, or M--. While entering an argument, plain digits 0-9 and - after C-u extend it; C-u after digits finishes entry (e.g. C-3 C-u 5 inserts 555); C-g or ESC cancels.",
@@ -1290,23 +1309,77 @@ const NOTES = [
   "In the agent panel, C-w kills only in a Chrome app window. Other windows close the tab on C-w, and the browser may ask first.",
 ];
 
+let helpTable: Table = [];
+let helpAllNotes: string[] = [];
+
+/** Escapes `text` for HTML and marks each run matched by `query`. */
+function markHtml(text: string, query: string): string {
+  if (!query.trim()) return esc(text);
+  return matchRuns(text, query)
+    .map(({ text: run, match }) =>
+      match ? `<mark>${esc(run)}</mark>` : esc(run),
+    )
+    .join("");
+}
+
+function renderHelp(): void {
+  const query = helpFilter.value;
+  const { sections, notes } = filterHelp(helpTable, helpAllNotes, query);
+  helpSections.innerHTML = sections
+    .map(({ title, commands }) => {
+      const items = commands.map(
+        ({ label, keys }) =>
+          `<dt>${keys.map((k) => `<kbd>${markHtml(k, query)}</kbd>`).join(" ")}</dt><dd>${markHtml(label, query)}</dd>`,
+      );
+      return `<section><h3>${markHtml(title, query)}</h3><dl>${items.join("")}</dl></section>`;
+    })
+    .join("");
+  helpNotes.innerHTML = notes
+    .map((n) => `<p class="muted">${markHtml(n, query)}</p>`)
+    .join("");
+  helpEmpty.hidden = sections.length > 0 || notes.length > 0;
+}
+
+helpFilter.addEventListener("input", () => {
+  renderHelp();
+  helpBody.scrollTop = 0;
+});
+
 function showHelp(table: Table, note: string | undefined): void {
-  const sections = table.map(({ title, commands }) => {
-    const items = commands.map(
-      ({ label, keys }) =>
-        `<dt>${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</dt><dd>${esc(label)}</dd>`,
-    );
-    return `<section><h3>${esc(title)}</h3><dl>${items.join("")}</dl></section>`;
-  });
-  const notes = [note, ...NOTES].filter(Boolean);
-  help.innerHTML = `
-    <form method="dialog" class="panel-head">
-      <strong id="help-title">Keys</strong>
-      <button type="submit" aria-label="Close">✕</button>
-    </form>
-    <div id="help-sections">${sections.join("")}</div>
-    ${notes.map((n) => `<p class="muted">${esc(n)}</p>`).join("")}`;
+  helpTable = table;
+  helpAllNotes = [note, ...NOTES].filter((n): n is string => Boolean(n));
+  helpFilter.value = "";
+  renderHelp();
   help.showModal();
+  helpBody.scrollTop = 0;
+  helpFilter.focus();
+}
+
+/** Handles keys while the help modal is open. Returns whether it took the key. */
+function helpKey(name: string): boolean {
+  const inFilter = document.activeElement === helpFilter;
+  // The keys of cancel always close the help, also a cancel key that the list
+  // binds to a command of its own, as a config may bind C-g there. The key of
+  // help (such as ?) closes it unless it types into a non-empty filter.
+  const helpToggle =
+    commandOf(name, ["list"]) === "help" &&
+    (!inFilter || !helpFilter.value || !typesText(name));
+  if (helpToggle || quits(name)) {
+    help.close();
+    return true;
+  }
+  if (name === "PgDn" || name === "PgUp") {
+    helpBody.scrollBy({
+      top: (name === "PgDn" ? 1 : -1) * helpBody.clientHeight * 0.85,
+    });
+    return true;
+  }
+  if (!inFilter && (name === "/" || name === "C-s")) {
+    helpFilter.focus();
+    helpFilter.select();
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -4199,11 +4272,7 @@ function modalKey(dialog: Element, name: string): boolean {
   if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
   if (dialog !== help)
     return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
-  // The keys of help and of cancel close the help, also a cancel key that
-  // the list binds to a command of its own, as a config may bind C-g there.
-  const closes = commandOf(name, ["list"]) === "help" || quits(name);
-  if (closes) help.close();
-  return closes;
+  return helpKey(name) || editingKey(name);
 }
 
 /** Runs editing keys and prefix arguments in a modal dialog's text field. Returns whether it took the key. */

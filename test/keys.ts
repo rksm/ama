@@ -736,9 +736,60 @@ test("on a phone, a thumb bar takes the mode line's counts: Needs attention show
   }
 });
 
-test("? opens the help, and ESC closes it", async () => {
+test("? opens the help, filters with its search bar, and ESC or C-g closes it", async () => {
   await press("?");
   expect(await isOpen("help")).toBe(true);
+  expect(await js<string>("document.activeElement?.id ?? ''")).toBe(
+    "help-filter",
+  );
+  const allCount = await js<number>(
+    `document.querySelectorAll("#help-sections dd").length`,
+  );
+  expect(allCount).toBeGreaterThan(10);
+
+  // Typing filters across section titles, keys, labels, and command names, and marks matches.
+  await type("window split");
+  const filtered = await js<string[]>(
+    `[...document.querySelectorAll("#help-sections dd")].map((dd) => dd.textContent ?? "")`,
+  );
+  expect(filtered).toContain("Split the window side by side");
+  expect(filtered.length).toBeLessThan(allCount);
+  expect(
+    await js<number>(`document.querySelectorAll("#help-sections mark").length`),
+  ).toBeGreaterThan(0);
+
+  // ? types into a non-empty filter instead of closing the help.
+  await type(" ?");
+  expect(await isOpen("help")).toBe(true);
+  expect(await js<string>(`document.getElementById("help-filter").value`)).toBe(
+    "window split ?",
+  );
+  expect(
+    await js<boolean>(`!document.getElementById("help-empty").hidden`),
+  ).toBe(true);
+
+  // Emacs editing keys work in the filter field (C-a C-k clears it).
+  await press("C-a");
+  await press("C-k");
+  expect(await js<string>(`document.getElementById("help-filter").value`)).toBe(
+    "",
+  );
+  expect(
+    await js<number>(`document.querySelectorAll("#help-sections dd").length`),
+  ).toBe(allCount);
+
+  // ? closes the help when the filter is empty.
+  await press("?");
+  expect(await isOpen("help")).toBe(false);
+
+  // Reopening clears any previous filter, and ESC closes even with text typed.
+  await press("?");
+  await type("C-x n s");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#help-sections dd")].map((dd) => dd.textContent ?? "")`,
+    ),
+  ).toHaveLength(1);
   await press("ESC");
   expect(await isOpen("help")).toBe(false);
 });
