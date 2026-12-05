@@ -213,7 +213,7 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await until(`location.pathname !== "/agents/local/root"`);
   branchId = await js<string>(`location.pathname.split("/").at(-1)`);
   const branch = (await agents()).find((a) => a.agentId === branchId);
-  expect(branch?.branch).toEqual({ parent: "root", turns: 2 });
+  expect(branch?.branch).toEqual({ parent: "root", turns: 2, told: false });
 
   // The fake writes no transcript: the check writes the branch's, with the
   // shared turns and one of its own.

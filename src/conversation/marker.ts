@@ -1,5 +1,5 @@
 // The markers that ama writes into a conversation: the marker of a harness
-// switch, and the two markers of a merge.
+// switch, the two markers of a merge, and the marker of a branch's start.
 //
 // The marker of a harness switch is the last line of a transcript's imported
 // part (BRIEF.org, "The harness switch"). One text form serves every harness:
@@ -27,6 +27,20 @@
 // that starts with the opening marker, followed by a blank line and the body.
 // markerDivider turns both markers into dividers that carry the merge
 // (Item's divider), and promptMerge a prompt that starts with the marker.
+//
+// A branch is a new agent on a copy of its parent's conversation (BRIEF.org,
+// "Branches"). Nothing in the copy says so: it reads as the parent's own
+// conversation, with the parent's name, workers, and open tasks. So the
+// first prompt that the branch gets starts with the marker of its start,
+// followed by a blank line and the prompt:
+//
+//   <branch-start agent="<ID>" name="<name>" parent="<ID>"
+//    parent-name="<name>">
+//   the note for the model
+//   </branch-start>
+//
+// (one line up to the ">"). promptBranch gives the prompt without it, so
+// the pages show the prompt as it was typed.
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
@@ -265,4 +279,49 @@ export function promptMerge(item: Item): Item {
     ...(item.id !== undefined && { id: item.id }),
     ...(item.absorbed && { absorbed: true }),
   };
+}
+
+/** What a branch's start marker names: the branch and the agent that it left. */
+export type BranchStart = {
+  agent: string;
+  name: string;
+  parent: string;
+  /** The parent's name, or its ID when its record is gone. */
+  parentName: string;
+  /** How many of the parent's turns the branch kept. */
+  turns: number;
+  /** The folder that the branch runs in, which is its parent's. */
+  folder: string;
+};
+
+/**
+ * The marker of a branch's start, with the note that tells the model which
+ * agent it is now. Without it, a branch takes itself for its parent: it
+ * waits on the parent's workers, goes on with the parent's open tasks, and
+ * changes the checkout under the parent (2026-12-05, three branches of one
+ * conversation).
+ */
+export function branchStartText(start: BranchStart): string {
+  const name = attribute(start.name);
+  const parent = attribute(start.parentName);
+  const kept =
+    start.turns > 0 ? `, up to the end of its turn ${start.turns}` : "";
+  const head = `<branch-start agent="${attribute(start.agent)}" name="${name}" parent="${attribute(start.parent)}" parent-name="${parent}">`;
+  const note = `You are a new agent from here on: "${name}", with the ID ${start.agent}. This conversation is a branch: a copy of the conversation of the agent "${parent}" (${start.parent})${kept}. Everything above this prompt was said and done by "${parent}", not by you, also where it says "I". "${parent}" goes on from the same point by itself.
+What "${parent}" started stays its own: its workers and sub-agents, its background tasks, and its open tasks and promises. Its background tasks did not come along. Do not wait on, prompt, answer, stop, close, or clean up after its workers, and do not go on with its open tasks, unless the prompt below asks for it.
+You run in the folder of "${parent}", which it and its other branches use too: ${start.folder}. Reading there is fine. Before you change files or the checkout there, such as with a commit, a rebase, or a checkout, decide whether you need a folder of your own, such as a git worktree, and say which one you use.
+\`echo $AMA_AGENT\` prints your ID. The prompt below is the first one to you.`;
+  return `${head}\n${note}\n</branch-start>`;
+}
+
+const BRANCH_START = /^<branch-start [^\n]*\n[\s\S]*?\n<\/branch-start>\n\n/;
+
+/**
+ * A branch's first prompt without the marker of its start, as it was typed.
+ * Any other item as it is.
+ */
+export function promptBranch(item: Item): Item {
+  if (item.kind !== "prompt" || !item.text.startsWith("<branch-start "))
+    return item;
+  return { ...item, text: item.text.replace(BRANCH_START, "") };
 }

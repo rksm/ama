@@ -22,6 +22,7 @@ import {
   readChain,
 } from "../conversation/chain.ts";
 import {
+  branchStartText,
   harnessName,
   MERGE_WAYS,
   type MergeWay,
@@ -828,8 +829,12 @@ export async function startRunner(
     if (!harness) return null;
     // Before the call, since the turn's end can come before the call returns.
     if (how === "prompt") setActivity("working");
+    const start = how === "prompt" ? await branchStart(prompt.text) : null;
     try {
-      await harness[how]({ text: prompt.text, images: prompt.images });
+      await harness[how]({
+        text: start ? `${start}\n\n${prompt.text}` : prompt.text,
+        images: prompt.images,
+      });
     } catch (err) {
       log(`cannot send the prompt ${prompt.id}: ${errorMessage(err)}`);
       if (closing) return null;
@@ -838,11 +843,37 @@ export async function startRunner(
       return errorMessage(err);
     }
     record.queue = record.queue.filter((p) => p !== prompt);
+    if (start && record.branch) record.branch.told = true;
     // A merge as a prompt went in.
     const merged = readMergeMarker(prompt.text);
     if (merged) await noteMerge(merged.marker.source);
     await saveAndLog();
     return null;
+  }
+
+  /**
+   * The marker of the branch's start for its first prompt, or null for any
+   * other prompt: the copy of the parent's conversation says nowhere that a
+   * new agent reads it (marker.ts). It comes with a prompt and not at the
+   * fork, so that a fork types nothing, and not in the system prompt, which
+   * would change the start of the request and lose the provider's cache of
+   * the shared history. A command for the harness, such as "/compact" or
+   * Codex's "$skill", goes as it is, and the next prompt carries the marker.
+   */
+  async function branchStart(text: string): Promise<string | null> {
+    const branch = record.branch;
+    if (branch?.told !== false || /^\s*[/$]/.test(text)) return null;
+    const parent = await readRecord(agentDir(paths, branch.parent)).catch(
+      () => null,
+    );
+    return branchStartText({
+      agent: record.id,
+      name: record.name,
+      parent: branch.parent,
+      parentName: parent?.name ?? branch.parent,
+      turns: branch.turns,
+      folder: record.cwd,
+    });
   }
 
   /**
@@ -2317,7 +2348,7 @@ function newRecord(
     model: params.model,
     effort: params.effort,
     permissionMode: params.permissionMode,
-    ...(params.branch && { branch: params.branch }),
+    ...(params.branch && { branch: { ...params.branch, told: false } }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",
