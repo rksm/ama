@@ -1558,7 +1558,10 @@ export function branchesMarkdown(family: FamilyJson, base: URL): string {
       })),
       ...b.merges.map((m) => ({
         after: m.after,
-        text: `merged from ${m.source ? name(byId.get(m.source) as BranchJson) : m.sourceName} (${m.way}, through its turn ${m.through})`,
+        // A source that the family no longer holds, as after a Forget, has no turn to name.
+        text: m.source
+          ? `merged from ${name(byId.get(m.source) as BranchJson)} (${m.way}, through its turn ${m.through})`
+          : `merged from ${m.sourceName}, which is no branch of this family (${m.way})`,
       })),
     ].sort((x, y) => x.after - y.after);
     for (const row of rows) lines.push(`${pad}  - ${row.text}`);
