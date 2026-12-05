@@ -252,6 +252,8 @@ function eventWhat(e: QuotaPolicyEvent, now: number): string {
           : `clears ${was || "exclusions"}`;
     return [priority, excluded].filter(Boolean).join(", ") || "patch";
   }
+  if (e.kind === "held")
+    return `policy ${sign(e.fromPriority)} → ${sign(e.toPriority)}, held at ${sign(e.override)} by the override`;
   if (e.kind === "cooldown")
     return `${e.scope === "model" ? `${e.model ?? "model"} cooldown` : "cooldown"} until ${quotaTime(e.retryAt, now)}`;
   if (e.unlimited) return "credits unlimited";
@@ -1308,11 +1310,8 @@ export function mountRoutingSection(
     byId: Map<string, QuotaAccount>,
     now: number,
   ): string {
-    const t = d.override
-      ? tierOf(d.override.priority)
-      : d.tier === "hold"
-        ? null
-        : tierOf(d.recommendedPriority);
+    // The tier stays the policy's; the priority column shows what applies.
+    const t = d.tier === "hold" ? null : tierOf(d.recommendedPriority);
     const next = nextPriority(d);
     const failed = Boolean(d.lastError);
     let pv: string;
@@ -1350,7 +1349,7 @@ export function mountRoutingSection(
           ? `<span class="note">${esc(shortWarning(d, acc))}</span>`
           : "";
 
-    const row = `<li class="crow t-${d.override && t ? t.tier : d.tier} ${d.override ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
+    const row = `<li class="crow t-${d.tier} ${d.override ? "manual" : ""} ${sel ? "sel" : ""} ${d.id === hoverId ? "hl" : ""}" data-id="${esc(d.id)}" data-focus="row-${esc(d.id)}" tabindex="0" aria-expanded="${sel}" title="${esc(d.reason)}${d.warnings.length ? `\n${esc(d.warnings.join("\n"))}` : ""}">
       <span class="g">${t ? sign(t.priority) : "="}</span>
       <span class="nm"><span class="dot"></span>${esc(d.label)}</span>
       <span class="pv">${pv}</span>

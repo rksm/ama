@@ -101,6 +101,8 @@ export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {
   });
 }
 
+const signed = (p: number) => (p > 0 ? `+${p}` : String(p));
+
 /** The fields of an auth file that the policy patches; a patch names only those that change. */
 export interface AuthFileFields {
   priority?: number;
@@ -126,6 +128,8 @@ export class QuotaPolicyManager {
   private readonly lastAppliedAt = new Map<string, number>();
   private readonly lastError = new Map<string, string>();
   private readonly accountErrors = new Map<string, Record<string, string>>();
+  /** The policy's priority for each account at the last apply, so that the log names each change that an override holds off. */
+  private readonly recommended = new Map<string, number>();
 
   constructor(
     initial: SavedQuotaPolicy = empty(),
@@ -258,6 +262,32 @@ export class QuotaPolicyManager {
     const initial = this.evaluate(accounts, now, staleAfterMs);
     const byId = new Map(accounts.map((a) => [a.id, a]));
 
+    // The policy runs on under an override: its changes go into the log.
+    for (const pool of initial.pools) {
+      if (!pool.enabled || !pool.eligible) continue;
+      for (const d of pool.accounts) {
+        if (d.recommendedPriority === null || d.tier === "hold") continue;
+        const before = this.recommended.get(d.id);
+        this.recommended.set(d.id, d.recommendedPriority);
+        if (
+          d.override &&
+          before !== undefined &&
+          before !== d.recommendedPriority
+        )
+          this.events?.held({
+            at: now,
+            provider: pool.provider,
+            accountId: d.id,
+            label: d.label,
+            tier: d.tier,
+            fromPriority: before,
+            toPriority: d.recommendedPriority,
+            override: d.override.priority,
+            reason: d.reason,
+          });
+      }
+    }
+
     for (const pool of initial.pools) {
       let poolError: string | null = null;
       const failedAccounts: Record<string, string> = {};
@@ -303,7 +333,7 @@ export class QuotaPolicyManager {
               decision.action === "reset"
                 ? "Routing turned off: back to priority 0"
                 : decision.override
-                  ? "Manual override"
+                  ? `Manual override; the policy says ${signed(decision.recommendedPriority ?? 0)}: ${decision.reason}`
                   : decision.reason,
           });
           const acct = byId.get(decision.id);

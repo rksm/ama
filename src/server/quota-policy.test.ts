@@ -206,6 +206,49 @@ describe("QuotaPolicyManager", () => {
     expect(saves).toBe(3);
   });
 
+  test("logs the policy's changes that an override holds off", async () => {
+    const events = new QuotaEventLog(null);
+    const manager = new QuotaPolicyManager(undefined, undefined, events);
+    manager.setEnabled("codex", true);
+    manager.setOverride("codex-a.json", { priority: 1, until: NOW + HOUR });
+    await manager.apply(codexAccounts(), async () => {}, NOW);
+    const patch = events
+      .summary(NOW)
+      .recent.find((e) => e.kind === "patch" && e.accountId === "codex-a.json");
+    expect(patch?.kind === "patch" && patch.reason).toStartWith(
+      "Manual override; the policy says -2: ",
+    );
+    expect(events.summary(NOW).recent.some((e) => e.kind === "held")).toBe(
+      false,
+    );
+
+    // codex-a's week is no longer used up, so the policy wants it higher.
+    const fresh = codexAccounts(NOW + 1000).map((a) =>
+      a.id === "codex-a.json"
+        ? {
+            ...a,
+            priority: 1,
+            windows: a.windows.map((w) => ({ ...w, used: 0.1 })),
+          }
+        : { ...a, priority: 2 },
+    );
+    const view = await manager.apply(fresh, async () => {}, NOW + 1000);
+    const a = view.pools[0]?.accounts.find((d) => d.id === "codex-a.json");
+    expect(a?.targetPriority).toBe(1);
+    const held = events
+      .summary(NOW + 1000)
+      .recent.filter((e) => e.kind === "held");
+    expect(held).toEqual([
+      expect.objectContaining({
+        accountId: "codex-a.json",
+        fromPriority: -2,
+        toPriority: a?.recommendedPriority,
+        override: 1,
+      }),
+    ]);
+    expect(a?.recommendedPriority).not.toBe(-2);
+  });
+
   test("keeps resetPending and records lastError when a reset patch fails", async () => {
     const manager = new QuotaPolicyManager({
       enabled: {},

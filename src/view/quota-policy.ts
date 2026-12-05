@@ -349,6 +349,21 @@ export type QuotaPolicyEvent =
       reason: string;
     }
   | {
+      /** The policy changed its priority for an account whose override the proxy keeps (BRIEF.org, "Manual overrides"). */
+      at: number;
+      kind: "held";
+      provider: string;
+      accountId: string;
+      label: string;
+      tier: PolicyTier;
+      /** The policy's priority at the apply before, and now. */
+      fromPriority: number;
+      toPriority: number;
+      /** The override's priority, which the account keeps. */
+      override: number;
+      reason: string;
+    }
+  | {
       at: number;
       kind: "cooldown";
       provider: string;
@@ -1065,8 +1080,8 @@ export function evaluateQuotaPolicy(
     // Sort: enabled first, then highest recommended priority, then soonest weekly reset, then label/id.
     decisions.sort((a, b) => {
       if (a.disabled !== b.disabled) return a.disabled ? 1 : -1;
-      const pa = a.override?.priority ?? a.recommendedPriority ?? -999;
-      const pb = b.override?.priority ?? b.recommendedPriority ?? -999;
+      const pa = a.recommendedPriority ?? -999;
+      const pb = b.recommendedPriority ?? -999;
       if (pa !== pb) return pb - pa;
       const ra = a.weekly?.resetAt ?? Number.POSITIVE_INFINITY;
       const rb = b.weekly?.resetAt ?? Number.POSITIVE_INFINITY;

@@ -901,8 +901,8 @@ describe("manual overrides", () => {
     expect(
       decisions(evaluateQuotaPolicy(accounts, runtime(true), NOW)),
     ).toEqual([
-      ["codex-a", -2, 2, "set", 2],
       ["codex-b", 2, 2, "set", null],
+      ["codex-a", -2, 2, "set", 2],
     ]);
   });
 
@@ -919,8 +919,8 @@ describe("manual overrides", () => {
     expect(
       decisions(evaluateQuotaPolicy(accounts, runtime(false), NOW)),
     ).toEqual([
-      ["codex-a", -2, null, "would-set", 2],
       ["codex-b", 2, null, "would-set", null],
+      ["codex-a", -2, null, "would-set", 2],
     ]);
   });
 });
