@@ -36,17 +36,21 @@ import { PageStreams } from "./page-streams.ts";
 import { QuotaEventLog } from "./quota-events.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
+import { saver } from "./saved.ts";
 import { serve } from "./server.ts";
 import { Store } from "./state.ts";
 import {
   isOwnServiceUnit,
   type LiveUndo,
+  loadStatusIssues,
   type ProbeLocal,
   type RestartDashboard,
   realLiveUndo,
   realRestartDashboard,
+  type SavedStatusIssues,
   StatusService,
   type SyncMachine,
+  statusIssuesFile,
   UNDO_HELPER_SCRIPT,
   undoSystemdSetenvArgs,
 } from "./status.ts";
@@ -111,6 +115,8 @@ interface SetupOptions {
   localCall?: MachineClient["call"];
   withEditor?: boolean;
   metaRepo?: string | null;
+  savedIssues?: SavedStatusIssues;
+  saveIssues?: () => void;
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -329,6 +335,8 @@ function setup(opts: SetupOptions = {}) {
     liveUndo: opts.liveUndo,
     syncMachine: opts.syncMachine,
     countUnitErrors: async () => 0,
+    savedIssues: opts.savedIssues,
+    saveIssues: opts.saveIssues,
   });
 
   const server = serve({
@@ -2146,4 +2154,162 @@ test("UNDO_HELPER_SCRIPT cleans up temp worktree/lock and logs valid JSON on fai
     worktrees.split("\n").filter((l) => l.startsWith("worktree ")),
   ).toHaveLength(1);
   expect(Bun.file(lockDir).size).toBe(0);
+});
+
+test("dismisses individual and all persistent issues, persists across restarts, and reappears on recurrence", async () => {
+  let unitErrs: Record<string, number> = { "alpha-1": 2 };
+  const persistRoot = makeTempDir("ama-status-dismiss-");
+  const issuesPath = statusIssuesFile(persistRoot);
+  let activeStatus: StatusService | null = null;
+  const issuesSaver = saver(issuesPath, () => activeStatus?.savedIssues());
+
+  const ctx = setup({
+    probeLocal: async () => ({
+      platform: "linux",
+      load: [0.5, 0.4, 0.3],
+      diskFreeBytes: 10_000,
+      diskTotalBytes: 20_000,
+      liveCurrent: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      liveLastGood: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      service: null,
+      processes: {},
+      runnerUnitErrors: unitErrs,
+    }),
+    saveIssues: issuesSaver.save,
+  });
+  activeStatus = ctx.status;
+  const now = ctx.now();
+
+  const addCrash = (
+    id: string,
+    at: number,
+    reason = "the harness exited with code 0",
+  ) => {
+    ctx.closed.add({
+      closedAt: at,
+      target: "local",
+      machine: "storm",
+      record: makeAgent(
+        id,
+        { name: id },
+        { closed: { at, by: "exit", reason, turn: false, call: null } },
+      ),
+      workspaceLabel: "alpha",
+      labels: [],
+      summary: null,
+      manualStatus: null,
+      lastActivity: null,
+      outdated: false,
+    });
+  };
+  addCrash("crashed-a", now - 10_000);
+  addCrash("crashed-b", now - 5_000);
+  ctx.logs.server.error("server", "transient boom", now);
+
+  const initial = (await (
+    await ctx.get("/api/status?probe=1")
+  ).json()) as StatusSnapshot;
+  expect(initial.issues.map((i) => i.id).sort()).toEqual([
+    "runner-crashed:local:alpha-1",
+    "runner-crashed:local:crashed-a",
+    "runner-crashed:local:crashed-b",
+    "server-error",
+  ]);
+
+  // Validation rejects bad id/ids/all payloads.
+  expect((await ctx.post("/api/status/issues/ack", { id: "" })).status).toBe(
+    400,
+  );
+  expect(
+    (await ctx.post("/api/status/issues/ack", { ids: [123] })).status,
+  ).toBe(400);
+  expect(
+    (await ctx.post("/api/status/issues/ack", { all: "yes" })).status,
+  ).toBe(400);
+
+  // Dismissing one persistent issue removes only that issue.
+  const dismissOne = await ctx.post("/api/status/issues/ack", {
+    id: "runner-crashed:local:crashed-a",
+  });
+  expect(dismissOne.status).toBe(200);
+  const dismissOneBody = (await dismissOne.json()) as {
+    ok: boolean;
+    issues: HealthIssue[];
+  };
+  expect(dismissOneBody.ok).toBe(true);
+  expect(dismissOneBody.issues.map((i) => i.id).sort()).toEqual([
+    "runner-crashed:local:alpha-1",
+    "runner-crashed:local:crashed-b",
+    "server-error",
+  ]);
+
+  // Persist to disk and load into a brand-new StatusService (simulating restart).
+  await issuesSaver.flushed();
+  const loaded = await loadStatusIssues(issuesPath);
+  expect(loaded.dismissed["runner-crashed:local:crashed-a"]).toBeDefined();
+
+  const restarted = setup({
+    now: () => ctx.now(),
+    savedIssues: loaded,
+  });
+  restarted.closed.add({
+    closedAt: now - 10_000,
+    target: "local",
+    machine: "storm",
+    record: makeAgent(
+      "crashed-a",
+      { name: "crashed-a" },
+      {
+        closed: {
+          at: now - 10_000,
+          by: "exit",
+          reason: "the harness exited with code 0",
+          turn: false,
+          call: null,
+        },
+      },
+    ),
+    workspaceLabel: "alpha",
+    labels: [],
+    summary: null,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+  });
+  const restartedSnap = (await (
+    await restarted.get("/api/status")
+  ).json()) as StatusSnapshot;
+  expect(
+    restartedSnap.issues.some((i) => i.id === "runner-crashed:local:crashed-a"),
+  ).toBe(false);
+
+  // If the same agent later crashes again with a newer closedAt, it reappears!
+  ctx.advanceTime(2_000);
+  addCrash("crashed-a", ctx.now());
+  const recurred = (await (
+    await ctx.get("/api/status")
+  ).json()) as StatusSnapshot;
+  expect(
+    recurred.issues.some((i) => i.id === "runner-crashed:local:crashed-a"),
+  ).toBe(true);
+
+  // Dismissing all clears both persistent and transient issues.
+  const dismissAll = await ctx.post("/api/status/issues/ack", { all: true });
+  expect(dismissAll.status).toBe(200);
+  const dismissAllBody = (await dismissAll.json()) as {
+    ok: boolean;
+    issues: HealthIssue[];
+  };
+  expect(dismissAllBody.issues).toEqual([]);
+
+  // New unit errors on an open runner reappear after dismissal.
+  unitErrs = { "alpha-1": 3 };
+  ctx.advanceTime(4_000);
+  const moreUnitErrs = (await (
+    await ctx.get("/api/status?probe=1")
+  ).json()) as StatusSnapshot;
+  expect(moreUnitErrs.issues.map((i) => i.id)).toEqual([
+    "runner-crashed:local:alpha-1",
+  ]);
+  expect(moreUnitErrs.issues[0]?.count).toBe(3);
 });

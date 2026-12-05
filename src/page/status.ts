@@ -114,7 +114,10 @@ const MARKUP = `
   </nav>
   <section class="issues-strip" id="issues-strip" aria-label="Active health issues" hidden>
     <div class="issues-list" id="issues-list"></div>
-    <button type="button" class="status-btn ack-btn" id="ack-issues-btn" data-command="ack-issues" hidden title="Acknowledge transient errors (a)">Ack transient <kbd data-key="ack-issues"></kbd></button>
+    <div class="issues-actions">
+      <button type="button" class="status-btn ack-btn" id="ack-issues-btn" data-command="ack-issues" hidden title="Acknowledge transient errors (a)"><span id="ack-issues-label">Ack transient</span> <kbd data-key="ack-issues"></kbd></button>
+      <button type="button" class="status-btn ack-btn" id="dismiss-all-btn" hidden title="Dismiss all active issues">Dismiss all</button>
+    </div>
   </section>
   <search class="chip-line">
     <div class="machine-chips" id="machine-chips" role="group" aria-label="Machine filter"></div>
@@ -334,6 +337,8 @@ export function openStatus(
     const issuesStrip = find<HTMLElement>("issues-strip");
     const issuesList = find<HTMLElement>("issues-list");
     const ackBtn = find<HTMLButtonElement>("ack-issues-btn");
+    const ackLabel = find<HTMLElement>("ack-issues-label");
+    const dismissAllBtn = find<HTMLButtonElement>("dismiss-all-btn");
     const machineChips = find<HTMLElement>("machine-chips");
     const searchInput = find<HTMLInputElement>("status-search");
     const toggleClosedBtn = find<HTMLButtonElement>("toggle-closed-btn");
@@ -625,6 +630,22 @@ export function openStatus(
       );
     }
 
+    function applyAckReply(
+      res: Record<string, unknown>,
+      fallback: (issues: readonly HealthIssue[]) => HealthIssue[],
+    ): void {
+      if (!snapshot) return;
+      liveEpoch++;
+      const ackedAt =
+        typeof res.ackedAt === "number" ? res.ackedAt : snapshot.ackedAt;
+      const remaining = Array.isArray(res.issues)
+        ? (res.issues as HealthIssue[])
+        : fallback(snapshot.issues);
+      snapshot = { ...snapshot, ackedAt, issues: remaining };
+      updateStatusIssues(remaining);
+      updateAll();
+    }
+
     async function ackTransientIssues(): Promise<void> {
       const res = await postAction(
         "/api/status/issues/ack",
@@ -632,15 +653,27 @@ export function openStatus(
         "Acknowledged transient issues",
         signal,
       );
-      if (res && snapshot) {
-        liveEpoch++;
-        const ackedAt =
-          typeof res.ackedAt === "number" ? res.ackedAt : Date.now();
-        const remaining = snapshot.issues.filter((i) => i.persistent);
-        snapshot = { ...snapshot, ackedAt, issues: remaining };
-        updateStatusIssues(remaining);
-        updateAll();
-      }
+      if (res) applyAckReply(res, (list) => list.filter((i) => i.persistent));
+    }
+
+    async function dismissIssue(id: string): Promise<void> {
+      const res = await postAction(
+        "/api/status/issues/ack",
+        { id },
+        "Dismissed issue",
+        signal,
+      );
+      if (res) applyAckReply(res, (list) => list.filter((i) => i.id !== id));
+    }
+
+    async function dismissAllIssues(): Promise<void> {
+      const res = await postAction(
+        "/api/status/issues/ack",
+        { all: true },
+        "Dismissed all issues",
+        signal,
+      );
+      if (res) applyAckReply(res, () => []);
     }
 
     function promptLiveUndo(): void {
@@ -1137,20 +1170,35 @@ export function openStatus(
         issuesList.innerHTML = issues
           .map(
             (issue) => `
-            <button type="button" class="issue-pill sev-${esc(issue.severity)}" data-act="open-log" data-log="${esc(issue.logLink)}" title="${esc(issue.detail)}">
-              <span class="dot ${issue.severity === "error" ? "err" : "warn"}" aria-hidden="true"></span>
-              <span class="issue-title">${esc(issue.title)}</span>
-              ${issue.count && issue.count > 1 ? `<span class="issue-count">×${esc(issue.count)}</span>` : ""}
-              <span class="issue-kind">${issue.persistent ? "persistent" : "transient"}</span>
-            </button>`,
+            <span class="issue-pill sev-${esc(issue.severity)}" data-issue-id="${esc(issue.id)}">
+              <button type="button" class="issue-open" data-act="open-log" data-log="${esc(issue.logLink)}" title="${esc(issue.detail)}">
+                <span class="dot ${issue.severity === "error" ? "err" : "warn"}" aria-hidden="true"></span>
+                <span class="issue-title">${esc(issue.title)}</span>
+                ${issue.count && issue.count > 1 ? `<span class="issue-count">×${esc(issue.count)}</span>` : ""}
+                <span class="issue-kind">${issue.persistent ? "persistent" : "transient"}</span>
+              </button>
+              <button type="button" class="issue-dismiss" data-act="dismiss-issue" data-issue-id="${esc(issue.id)}" title="Dismiss issue" aria-label="Dismiss ${esc(issue.title)}">×</button>
+            </span>`,
           )
           .join("");
-        ackBtn.hidden = !hasTransientIssues(issues);
+        const hasTransient = hasTransientIssues(issues);
+        const hasPersistent = issues.some((i) => i.persistent);
+        ackBtn.hidden = false;
+        if (hasTransient) {
+          ackLabel.textContent = "Ack transient";
+          ackBtn.title = "Acknowledge transient errors (a)";
+          dismissAllBtn.hidden = !hasPersistent;
+        } else {
+          ackLabel.textContent = "Dismiss all";
+          ackBtn.title = "Dismiss all active issues (a)";
+          dismissAllBtn.hidden = true;
+        }
       } else {
         issuesPill.hidden = true;
         issuesStrip.hidden = true;
         issuesList.replaceChildren();
         ackBtn.hidden = true;
+        dismissAllBtn.hidden = true;
       }
 
       // Machine chips
@@ -1511,10 +1559,12 @@ export function openStatus(
       },
       "toggle-closed-runners": () => toggleAllClosed(),
       "ack-issues": () => {
-        if (snapshot && hasTransientIssues(snapshot.issues)) {
+        if (!snapshot || snapshot.issues.length === 0) {
+          echo("No active issues to dismiss");
+        } else if (hasTransientIssues(snapshot.issues)) {
           void ackTransientIssues();
         } else {
-          echo("No transient issues to acknowledge");
+          void dismissAllIssues();
         }
       },
       "close-log": () => {
@@ -1646,11 +1696,25 @@ export function openStatus(
     issuesList.addEventListener(
       "click",
       (e) => {
-        const btn = (e.target as Element).closest<HTMLButtonElement>(
-          "button[data-log]",
+        const el = e.target as Element;
+        const dismissBtn = el.closest<HTMLButtonElement>(
+          'button[data-act="dismiss-issue"]',
         );
+        if (dismissBtn?.dataset.issueId) {
+          void dismissIssue(dismissBtn.dataset.issueId);
+          return;
+        }
+        const btn = el.closest<HTMLButtonElement>("button[data-log]");
         if (btn?.dataset.log)
           openLogByLink(btn.dataset.log, e.ctrlKey || e.metaKey);
+      },
+      { signal },
+    );
+
+    dismissAllBtn.addEventListener(
+      "click",
+      () => {
+        void dismissAllIssues();
       },
       { signal },
     );

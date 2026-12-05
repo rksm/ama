@@ -266,6 +266,48 @@ test("ambient health badge appears on page error ingest and clears when acknowle
   await until(`document.querySelector('[data-ctl="status-health"]') === null`);
 });
 
+test("issues can be dismissed individually with × on /status", async () => {
+  const origin = new URL(base).origin;
+  await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ all: true }),
+  });
+  await Bun.sleep(5);
+
+  // Ingest errors from two distinct pages so two pills appear.
+  for (const id of ["dismiss-p1", "dismiss-p2"]) {
+    const res = await fetch(new URL(`api/pages/${id}/logs`, base), {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({
+        path: "/",
+        items: [{ level: "error", source: "window", text: `err ${id}` }],
+      }),
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  await statusPage();
+  await until(`document.querySelectorAll(".issue-pill").length === 2`);
+
+  // Dismiss just the first pill using its × button.
+  await js(
+    `document.querySelector('.issue-dismiss[data-issue-id="page-error:dismiss-p1"]').click()`,
+  );
+  await until(`document.querySelectorAll(".issue-pill").length === 1`);
+  expect(
+    await js<string>(
+      `document.querySelector(".issue-pill")?.dataset.issueId ?? ""`,
+    ),
+  ).toBe("page-error:dismiss-p2");
+
+  // Dismiss the remaining pill with a.
+  await press("a");
+  await until(`document.querySelectorAll(".issue-pill").length === 0`);
+  await until(`document.getElementById("issues-strip")?.hidden === true`);
+});
+
 test("confirm dialog cancels cleanly on n and / filters components on /status", async () => {
   await statusPage();
   await press("/");

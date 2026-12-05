@@ -151,10 +151,12 @@ import {
 import { loadStats, Stats, statsFile } from "./stats.ts";
 import {
   type LiveUndo,
+  loadStatusIssues,
   type ProbeLocal,
   type RestartDashboard,
   StatusService,
   type SyncMachine,
+  statusIssuesFile,
 } from "./status.ts";
 import { otherWords } from "./words.ts";
 import { workspaceRoute } from "./workspaces.ts";
@@ -462,6 +464,9 @@ async function startDashboardWithLogs(
     options.stateDir !== dashboardStateDir(process.env)
       ? { ...process.env, AMA_STATE_DIR: options.stateDir }
       : process.env);
+  const statusIssuesPath = statusIssuesFile(options.stateDir);
+  const savedStatusIssues = await loadStatusIssues(statusIssuesPath);
+  const statusIssuesSaver = saver(statusIssuesPath, () => status.savedIssues());
   const status = new StatusService({
     store,
     closed,
@@ -480,6 +485,8 @@ async function startDashboardWithLogs(
     restartDashboard: options.restartDashboard,
     liveUndo: options.liveUndo,
     syncMachine: options.syncMachine,
+    savedIssues: savedStatusIssues,
+    saveIssues: statusIssuesSaver.save,
   });
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
@@ -582,6 +589,7 @@ async function startDashboardWithLogs(
         quotaHistorySaver.flushed(),
         quotaPolicySaver.flushed(),
         quotaPusher.flushed(),
+        statusIssuesSaver.flushed(),
       ]);
     },
   };

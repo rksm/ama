@@ -53,7 +53,7 @@ Settled with Robert on 2026-12-05 across four QA rounds:
 | Log capture | Server: in-memory ring buffer + OS service logs (~journald~ / ~launchd.log~). Ama desktop app: rotating local log file + stream to backend (hooked in hot-swappable ~logic.ts~ plus optional early-boot capture in ~bootstrap.ts~). Browser pages: capture ~window.onerror~, ~unhandledrejection~, ~console.warn~, ~console.error~ into a per-page server ring buffer (retained briefly after disconnect/reload). |
 | Log viewer tools | Text/regex filter, level/source filter, ANSI color rendering (reusing =ansi.ts=), local-time timestamps, load-earlier pagination, line-wrap toggle, copy, and open in ~$EDITOR~ (~C-c '~). |
 | Actions | Full operational controls with confirmation dialogs on disruptive ones: Open conversation, Restart runner, Reload runner logic, Reconnect machine / Retry live sync, Restart Copilot LSP, Restart dashboard server (local & remote), and Live undo. |
-| Ambient badge | Subtle badge in the ~ama~ menu and overview mode line for crashed/failed runners, diverged live sync, outdated Ama bootstrap, failed applies/rollbacks, and recent server/app/page errors. Offline machines do not trigger it. Transient errors clear when acknowledged or after viewing =/status~; persistent issues stay until fixed. |
+| Ambient badge | Subtle badge in the ~ama~ menu and overview mode line for crashed/failed runners, diverged live sync, outdated Ama bootstrap, failed applies/rollbacks, and recent server/app/page errors. Offline machines do not trigger it. Transient errors clear when acknowledged; persistent issues stay until fixed or explicitly dismissed (persisted across restarts, reappearing if the issue recurs or worsens). |
 | CLI parity | Add ~ama status~ and ~ama logs <component> [--follow] [--source …]~ backed by the same endpoints and machine commands. |
 | Log links | Add =ama:log:<kind>:…= links (mirroring =ama:<machine>:<id>= and =ama:note:<id>=): copyable from =/status= and =/status/log/…=, insertable via ~C-x i~, clickable across conversations/notes/Clippy/~o~ picker, accepted directly by ~ama logs~, and documented in agent ~INSTRUCTIONS~ + a built-in ~logs~ skill. |
 
@@ -95,7 +95,7 @@ Settled with Robert on 2026-12-05 across four QA rounds:
    - =GET /api/status/logs/<kind>/<id>?source=…&lines=500&before=<cursor>= — paginated log chunk (JSON entries with timestamp, level, source, raw text, plus ~hasMore~ and ~nextBefore~ cursor).
    - =GET /api/status/logs/<kind>/<id>/stream?source=…&after=<cursor>= — SSE live tail (~tail -f~). For remote components, spawns one SSH follow command and kills it immediately on client disconnect / abort signal.
    - =POST /api/status/logs/<kind>/<id>/editor= — writes/opens the log in ~$EDITOR~ (respecting =config.yaml='s viewer/editor setting and tests' stand-in ~editor~).
-   - =POST /api/status/issues/ack= — acknowledges current transient errors (server/app/page) so the ambient health badge clears them until a new error arrives.
+   - =POST /api/status/issues/ack= — acknowledges current transient errors (={}= or ={at}=), dismisses specific issue(s) (={id}= / ={ids}=), or dismisses all active issues (={all: true}=); dismissals persist in =status-issues.json= and automatically clear if the issue recurs or changes.
 
 4. *Operational actions API (POST, with UI confirmation dialogs on disruptive actions):*
    - Runner: reload logic (=POST /api/status/runners/:machine/:id/reload=), restart runner (reuses existing restart route), open conversation.

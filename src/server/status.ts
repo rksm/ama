@@ -98,10 +98,13 @@ import { CLIENT_ID, PAGE_PATH, type PageStreams } from "./page-streams.ts";
 import type { Quota } from "./quota.ts";
 import type { QuotaEventLog } from "./quota-events.ts";
 import type { Refresher } from "./refresh.ts";
+import { loadJson } from "./saved.ts";
 import type { Store } from "./state.ts";
 
 /** Closed runners within this window count as recent (24 h), matching src/runner/logs.ts. */
 const RECENT_RUNNER_MS = 24 * 60 * 60 * 1000;
+/** Retention window for dismissed health issue fingerprints (30 d). */
+const DISMISSED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Default OS metrics polling interval while >= 1 /status SSE client is open. */
 const DEFAULT_PROBE_INTERVAL_MS = 3_000;
 /** Minimum cadence for local unit journal error batch scans (avoids spawning journalctl every 3 s). */
@@ -661,6 +664,66 @@ export function realLiveUndo(env: Env, opts?: { launchd?: boolean }): LiveUndo {
   };
 }
 
+/** Saved fingerprint of a dismissed health issue. */
+export interface DismissedIssue {
+  at: number;
+  count: number;
+  detail: string;
+  dismissedAt: number;
+}
+
+/** Persisted health issue acknowledgements and dismissals (`status-issues.json`). */
+export interface SavedStatusIssues {
+  ackedAt: number;
+  dismissed: Record<string, DismissedIssue>;
+}
+
+export function statusIssuesFile(stateDir: string): string {
+  return join(stateDir, "status-issues.json");
+}
+
+function isDismissedIssue(value: unknown): value is DismissedIssue {
+  const v = value as DismissedIssue | null;
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof v.at === "number" &&
+    Number.isFinite(v.at) &&
+    typeof v.count === "number" &&
+    Number.isFinite(v.count) &&
+    typeof v.detail === "string" &&
+    typeof v.dismissedAt === "number" &&
+    Number.isFinite(v.dismissedAt)
+  );
+}
+
+export function loadStatusIssues(file: string): Promise<SavedStatusIssues> {
+  const empty: SavedStatusIssues = { ackedAt: 0, dismissed: {} };
+  return loadJson(file, empty, (data) => {
+    const raw = data as Partial<SavedStatusIssues> | null;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("status issues must be an object");
+    }
+    const ackedAt =
+      typeof raw.ackedAt === "number" &&
+      Number.isFinite(raw.ackedAt) &&
+      raw.ackedAt >= 0
+        ? Math.floor(raw.ackedAt)
+        : 0;
+    const dismissed: Record<string, DismissedIssue> = {};
+    if (
+      typeof raw.dismissed === "object" &&
+      raw.dismissed !== null &&
+      !Array.isArray(raw.dismissed)
+    ) {
+      for (const [id, entry] of Object.entries(raw.dismissed)) {
+        if (isDismissedIssue(entry)) dismissed[id] = entry;
+      }
+    }
+    return { ackedAt, dismissed };
+  });
+}
+
 export interface StatusServiceOptions {
   store: Store;
   closed: ClosedList;
@@ -684,6 +747,10 @@ export interface StatusServiceOptions {
   liveUndo?: LiveUndo;
   syncMachine?: SyncMachine;
   countUnitErrors?: (session: string, id: string, env: Env) => Promise<number>;
+  /** Initial persisted ackedAt and dismissed issues (from `status-issues.json`). */
+  savedIssues?: SavedStatusIssues;
+  /** Called whenever ackedAt or dismissed issues change, to persist `status-issues.json`. */
+  saveIssues?: () => void;
 }
 
 interface ProbeState {
@@ -743,6 +810,7 @@ export class StatusService {
   private readonly statusSubs = new Set<StatusSubscriber>();
   private readonly issueListeners = new Set<(issues: HealthIssue[]) => void>();
   private readonly activeStreamClosers = new Set<() => void>();
+  private readonly dismissed = new Map<string, DismissedIssue>();
   private lastIssues: HealthIssue[] = [];
   private lastAckedAt = 0;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -762,6 +830,15 @@ export class StatusService {
     this.remoteProbeIntervalMs =
       opts.remoteProbeIntervalMs ?? DEFAULT_REMOTE_PROBE_MS;
     this.issueDebounceMs = opts.issueDebounceMs ?? DEFAULT_ISSUE_DEBOUNCE_MS;
+    if (opts.savedIssues) {
+      if (opts.savedIssues.ackedAt > 0) {
+        opts.logs.ack(opts.savedIssues.ackedAt);
+      }
+      const cutoff = this.now() - DISMISSED_TTL_MS;
+      for (const [id, entry] of Object.entries(opts.savedIssues.dismissed)) {
+        if (entry.dismissedAt >= cutoff) this.dismissed.set(id, entry);
+      }
+    }
     this.lastAckedAt = opts.logs.ackedAt;
     for (const t of opts.store.state().targets) {
       this.wasOnline.set(t.id, t.status === "online");
@@ -1120,26 +1197,105 @@ export class StatusService {
     });
   }
 
-  /** `POST /api/status/issues/ack` — acknowledges transient errors up to optional `{ at }`. */
+  /** Current persisted acknowledgement and dismissal state for `status-issues.json`. */
+  savedIssues(): SavedStatusIssues {
+    const cutoff = this.now() - DISMISSED_TTL_MS;
+    const dismissed: Record<string, DismissedIssue> = {};
+    for (const [id, entry] of this.dismissed) {
+      if (entry.dismissedAt >= cutoff) dismissed[id] = entry;
+    }
+    return { ackedAt: this.opts.logs.ackedAt, dismissed };
+  }
+
+  /**
+   * `POST /api/status/issues/ack` — acknowledges transient errors up to optional
+   * `{ at }`, dismisses specific issue(s) via `{ id }` / `{ ids }`, or clears
+   * all active issues via `{ all: true }`.
+   */
   async ackRoute(req: Request): Promise<Response> {
     const body = await req.json().catch(() => ({}));
-    const rawAt =
+    const payload =
       typeof body === "object" && body !== null && !Array.isArray(body)
-        ? (body as { at?: unknown }).at
-        : undefined;
+        ? (body as {
+            at?: unknown;
+            id?: unknown;
+            ids?: unknown;
+            all?: unknown;
+          })
+        : {};
+    const { at: rawAt, id: rawId, ids: rawIds, all: rawAll } = payload;
     if (
       rawAt !== undefined &&
       (typeof rawAt !== "number" || !Number.isFinite(rawAt))
     ) {
       return errorResponse(400, "at must be a finite epoch millisecond number");
     }
-    const ackedAt =
-      rawAt !== undefined
-        ? this.opts.logs.ack(Math.floor(rawAt))
-        : this.opts.logs.ack();
+    if (rawId !== undefined && (typeof rawId !== "string" || !rawId.trim())) {
+      return errorResponse(400, "id must be a non-empty string");
+    }
+    if (
+      rawIds !== undefined &&
+      (!Array.isArray(rawIds) ||
+        rawIds.some((item) => typeof item !== "string" || !item.trim()))
+    ) {
+      return errorResponse(400, "ids must be an array of non-empty strings");
+    }
+    if (rawAll !== undefined && typeof rawAll !== "boolean") {
+      return errorResponse(400, "all must be a boolean");
+    }
+
+    const now = this.now();
+    const dismissIds = new Set<string>();
+    if (typeof rawId === "string") dismissIds.add(rawId);
+    if (Array.isArray(rawIds)) {
+      for (const item of rawIds) dismissIds.add(item);
+    }
+
+    let ackedAt = this.opts.logs.ackedAt;
+    if (rawAll === true) {
+      const current = this.computeIssues();
+      ackedAt =
+        rawAt !== undefined
+          ? this.opts.logs.ack(Math.floor(rawAt))
+          : this.opts.logs.ack();
+      for (const issue of current) {
+        this.dismissed.set(issue.id, {
+          at: issue.at,
+          count: issue.count ?? 0,
+          detail: issue.detail,
+          dismissedAt: now,
+        });
+      }
+    } else if (dismissIds.size > 0) {
+      const current = this.computeIssues();
+      for (const issue of current) {
+        if (!dismissIds.has(issue.id)) continue;
+        this.dismissed.set(issue.id, {
+          at: issue.at,
+          count: issue.count ?? 0,
+          detail: issue.detail,
+          dismissedAt: now,
+        });
+      }
+      if (rawAt !== undefined) {
+        ackedAt = this.opts.logs.ack(Math.floor(rawAt));
+      }
+    } else {
+      ackedAt =
+        rawAt !== undefined
+          ? this.opts.logs.ack(Math.floor(rawAt))
+          : this.opts.logs.ack();
+    }
+
+    const cutoff = now - DISMISSED_TTL_MS;
+    for (const [id, entry] of this.dismissed) {
+      if (entry.dismissedAt < cutoff) this.dismissed.delete(id);
+    }
+    this.opts.saveIssues?.();
+
     this.flushIssueCheck(true);
     this.pushSnapshotNow();
-    return Response.json({ ok: true, ackedAt });
+    return Response.json({ ok: true, ackedAt, issues: this.issues() });
   }
 
   /** `POST /api/pages/:id/logs` and `POST /api/app/:id/logs` */
@@ -3188,12 +3344,32 @@ export class StatusService {
       });
     }
 
-    issues.sort((a, b) => {
+    const visible: HealthIssue[] = [];
+    let pruned = false;
+    for (const issue of issues) {
+      const dismissed = this.dismissed.get(issue.id);
+      if (dismissed) {
+        const count = issue.count ?? 0;
+        if (
+          issue.at <= dismissed.at &&
+          count <= dismissed.count &&
+          issue.detail === dismissed.detail
+        ) {
+          continue;
+        }
+        this.dismissed.delete(issue.id);
+        pruned = true;
+      }
+      visible.push(issue);
+    }
+    if (pruned) this.opts.saveIssues?.();
+
+    visible.sort((a, b) => {
       if (a.persistent !== b.persistent) return a.persistent ? -1 : 1;
       if (a.severity !== b.severity) return a.severity === "error" ? -1 : 1;
       return b.at - a.at || a.id.localeCompare(b.id);
     });
-    return issues;
+    return visible;
   }
 
   private canUndo(liveEntries: LiveLogEntry[]): boolean {
