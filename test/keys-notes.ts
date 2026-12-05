@@ -995,7 +995,7 @@ const fieldValue = () => js<string>(`${FIELD}.value`);
 const fieldCursor = () => js<number>(`${FIELD}.selectionStart`);
 const modeLine = () =>
   js<string>(
-    `(() => { const s = document.querySelector("#editing"); return s.hidden ? "" : s.textContent; })()`,
+    `(() => { const s = document.querySelector("#editing"); return s.checkVisibility() ? s.textContent : ""; })()`,
   );
 /** The top of the document's cursor's character, from the document's top. */
 const docTop = () =>

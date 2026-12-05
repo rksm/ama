@@ -28,6 +28,10 @@
   .mode-line .file:empty {
     display: none;
   }
+  /* A segment's display would show it even while it is hidden. */
+  .mode-line .editing[hidden] {
+    display: none;
+  }
   .mode-line .editing {
     color: var(--focus);
     font-weight: 600;
