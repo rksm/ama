@@ -21,7 +21,7 @@ To track progress:
 
 Robert and the agent ~rustic-heron-6dr6b~ worked the design out in one conversation on 2026-12-05. Robert decided the rows of [[*Decisions]]. He approved a mockup of the notes page, picked the margin cards from three mockups of the conversation page, answered five rounds of questions, and asked for this plan. No code exists yet.
 
-Next: Robert reviews the plan. Step 0 is first. The proposals P3, P4, P8, P9, and P10 wait for his word, and the steps name the proposal that they build on.
+Robert approved the plan the same day, confirmed the last proposals (D43 to D47), and said that the trials can start. Step 0 runs. He named airy as the Mac of its file watch check, and agreed to the changes to his own files that step 5 lists.
 
 * Goal
 
@@ -47,7 +47,7 @@ One idea carries the design. A note is an org heading in a file that both Emacs 
 
 * Decisions
 
-Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, and D27 to D42 in five rounds of questions.
+Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, and D43 to D47 on the plan.
 
 | ID  | Decision |
 |-----+----------|
@@ -93,6 +93,11 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D40 | To find notes across files, =/= narrows the tree to the headings whose title or text matches, the chips filter by state and by tag, and =C-c n L= lists all notes in the palette. There is no list view. |
 | D41 | A card's edit shows the title and the text only. The stars, the TODO word, the tags, the ~CLOSED~ line, and the drawer stay out of it. |
 | D42 | =e= or =C-c '= goes into an edit. =C-c C-c= accepts it. =ESC= and =C-c C-k= reject it, in a note's edit as in the conversation page's block editor. |
+| D43 | The conversion is ~POST /api/convert~. =C-c C-e= converts the region or the whole text to the format of its editor. The palette has ~convert-to-org~ and ~convert-to-markdown~. With =C-u= the result goes to the clipboard. |
+| D44 | The sync follows the six rules of [[*The sync with the file system]]. |
+| D45 | =ESC= or =C-g= on an edit asks before it drops the text, and only when the text changed. =C-c C-k= drops it without a question. |
+| D46 | The keys of [[*Keys]]: the new ones, and those kept from today's notes. |
+| D47 | A setting ~notes.todo-words~ names the TODO words of a file without a ~#+TODO:~ line. Its default is org's own, ~TODO~ and ~DONE~. Robert's config names his words (F10). |
 
 * Design
 
@@ -137,7 +142,7 @@ Does it sleep through the gaps?
 The rules of a file:
 
 - The quote of a new note is an org quote block with the marked text as plain text. A note on a whole block or on a conversation has no quote.
-- A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (P10). A heading with a done word is a done note (D29). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~.
+- A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D29). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~.
 - A label is a tag (D29). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
 - A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. Its notes show beside no conversation and in no list of the palette.
 - A file whose name holds =.sync-conflict-= is no notes file (F14). The tree lists it as a problem, so that its notes show nowhere twice.
@@ -169,7 +174,7 @@ The edit:
 
 - =e= or =C-c '= switches the whole document to its org source (D17). In the edit, =C-c '= accepts too, as org's own toggle does.
 - =C-c C-c= accepts the edit (D42). ama writes the file then, and not before ([[*The accept]]).
-- =ESC= or =C-c C-k= rejects the edit. The text, the cursor, and the scroll are then as they were before the edit.
+- =ESC= or =C-c C-k= rejects the edit. The text, the cursor, and the scroll are then as they were before the edit. =ESC= or =C-g= on a changed text asks first (D45).
 - The mode line says "Editing", and marks a changed text with a star. The reload snapshot keeps the text of an edit, as it keeps the block editor's.
 - The outline keys change the structure, as in Emacs (D30): they change a heading's level, move its subtree, and start a new heading.
 
@@ -233,7 +238,7 @@ Evict on the write path, within 1 percent.
 
 ** The sync with the file system
 
-The rules that make the sync correct by design (P4):
+The rules that make the sync correct by design (D44):
 
 1. The cache comes only from reading files. No write of ama changes the cache directly.
 2. ama writes a file only by naming the text that it replaces. When the file no longer holds that text, the write fails, and ama reads the file again.
@@ -297,7 +302,7 @@ Kept from today's notes, which Robert was not asked about:
 | =w l=, =w <=, =w >= | copy the note's link, copy a quote of it, put the quote into the prompt box |
 | =C-c n= and a letter | =a= the notes page, =s= capture, =n= a new note, =o= into the notes, =l= and =L= the lists, =b= show or hide, =i= insert a note's link |
 
-New, proposed (P9):
+New (D46):
 
 | Key | Does |
 |-----+------|
@@ -306,7 +311,7 @@ New, proposed (P9):
 | =M-↑=, =M-↓= | in the edit: move the heading's subtree |
 | =M-RET= | in the edit: a new heading |
 | =/=, =t d=, =t l= | on the notes page: narrow the tree by text, state, and tag |
-| =C-c C-e= | convert the region or the text between org and Markdown (P3) |
+| =C-c C-e= | convert the region or the text between org and Markdown (D43) |
 
 Outside an edit, =C-c C-k= stops an agent's turn, and =M-←= and =M-→= are Back and Forward. In an edit, the edit's keys come first.
 
@@ -324,20 +329,20 @@ These parts of today's notes go, with their code:
 
 * Proposals
 
-The agent proposed these. Robert has not confirmed the open ones. A struck row became a decision.
+The agent proposed these. Each row became a decision, or a decision replaced it.
 
 | ID  | Proposal |
 |-----+----------|
 | P1  | +A done note is a heading with one of org's done words, and a label is an org tag.+ D29. |
 | P2  | +On a heading, ama can add, edit, tag, mark done, and delete into a trash. On a file, it can move, rename, and delete. Refile and promote stay in Emacs.+ D30 and D31 decide otherwise. |
-| P3  | The conversion is ~POST /api/convert~. =C-c C-e= converts the region or the whole text to the format of its editor. The palette has ~convert-to-org~ and ~convert-to-markdown~. With =C-u= the result goes to the clipboard. |
-| P4  | The rules of the sync, in [[*The sync with the file system]]. |
+| P3  | +The conversion is ~POST /api/convert~. =C-c C-e= converts the region or the whole text to the format of its editor. The palette has ~convert-to-org~ and ~convert-to-markdown~. With =C-u= the result goes to the clipboard.+ D43. |
+| P4  | +The rules of the sync.+ D44. |
 | P5  | +=o= opens the file in Emacs at the cursor's line.+ D34 picks =C-u C-c '=. |
 | P6  | +At an accept, ama merges three texts.+ D33. |
 | P7  | +A link type ~ama:~ in Emacs.+ D35. |
-| P8  | =ESC= or =C-g= on a changed text asks before it drops the text. =C-c C-k= drops it without a question. =C-g= and =ESC= cancel in a fixed order (F16), and an Emacs user presses =C-g= often. Without the question, one key too many loses the edit of a whole document. |
-| P9  | The new keys of [[*Keys]], and the keys kept from today's notes. |
-| P10 | A setting ~notes.todo-words~ names the TODO words of a file without a ~#+TODO:~ line. Its default is org's own, ~TODO~ and ~DONE~. Robert's config names his words (F10). |
+| P8  | +=ESC= or =C-g= on a changed text asks before it drops the text.+ D45. |
+| P9  | +The new keys, and the keys kept from today's notes.+ D46. |
+| P10 | +A setting ~notes.todo-words~.+ D47. |
 
 * Facts
 
@@ -367,13 +372,13 @@ The agent proposed these. Robert has not confirmed the open ones. A struck row b
 |-----+-------|
 | O1  | +How a conversation, its blocks, the marked text, and the notes show and work together.+ D23 to D27, D32, and D41. |
 | O2  | Org in ama's editor. OverType highlights Markdown only (F6), and it draws its copy of the whole text again at each key. Step 0 tries it with a small and a large file. |
-| O3  | The file watch on macOS is not checked. Step 0 checks it on a Mac, once Robert names the machine. |
+| O3  | The file watch on macOS is not checked. Step 0 checks it on airy, which Robert named. |
 | O4  | +Whether Robert's org agenda includes ~notes-dir~.+ D35: it does not. |
 | O5  | +Whether an agent may write by itself into a project file outside =agents/=.+ D37: it may. |
 | O6  | +=ESC= cancels in the block editor and accepts here.+ D42: it rejects in both. |
 | O7  | +The notes of today need a one-time conversion.+ D39: none. |
 | O8  | Whether =~/org=, and so the notes folder, syncs to every machine with agents, such as agent-1 (D38). Robert knows, or step 5 checks it on his word. |
-| O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. |
+| O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. He agreed to both on 2026-12-05, and step 5 makes them. |
 
 * Steps
 
@@ -384,13 +389,13 @@ How the work runs:
 - =AGENTS.md='s ground rules hold. A test dashboard has ~notes-dir: null~, so its notes folder is in its own state folder. No test and no check reads =~/org= or Robert's notes. Fixtures hold made-up notes only.
 - The mockups in =docs/org-notes/mockups/= are the model of the pages. Its =README.org= says where the decisions differ from them.
 
-** TODO 0: Trials [0/3]
+** DOING 0: Trials [0/3]
 - Needs: nothing
-- Who:
+- Who: agent rustic-heron-6dr6b, 2026-12-05
 - Result:
 - [ ] Org source in ama's editor (O2): a made-up org file of 2 kB and one of 200 kB in ~createTextEditor~. Find how the editor shows org without Markdown's styles, and measure the time from a key to the next frame for both sizes. Write the editor that the edit uses into [[*The notes page]].
 - [ ] The cursor's place across the switch (D19) in the real page: the rendered document with the cursor of =src/page/point.ts=, and the editor. The cursor keeps its character and its line's height, as in the mockup (F7).
-- [ ] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on a Mac that Robert names.
+- [ ] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on airy.
 
 ** TODO 1: The org core [0/6]
 - Needs: 0
@@ -408,7 +413,7 @@ How the work runs:
 - Who:
 - Result:
 - [ ] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
-- [ ] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (P10).
+- [ ] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
 - [ ] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces.
 - [ ] A new tie gets its ~AMA_FROM~ from the agent that its link names, and the server refuses a link to an agent that it does not know, as today.
 - [ ] The frame's stream carries the heads of the tied notes and the paths of the files that changed (rule 6). Unit tests, and a part of ~just smoke~: a route writes a note, a write by hand changes it, and the stream shows both.
@@ -419,7 +424,7 @@ How the work runs:
 - Result:
 - [ ] =src/page/org.ts=: the renderer, in which each piece of text knows its place in the source (F7). Unit tests of the map both ways.
 - [ ] The page as one buffer =/notes= under the frame's contract: the tree and the document, the folds, the tree that follows the cursor, and the cursor of =src/page/point.ts= in the document. Today's page moves to =/old-notes= until step 5.
-- [ ] The edit of the whole document with the keys of D42, the mode line, the reload snapshot, and the switch of D19.
+- [ ] The edit of the whole document with the keys of D42, the question of D45, the mode line, the reload snapshot, and the switch of D19.
 - [ ] The accept and its conflict marks ([[*The accept]]).
 - [ ] Links: a note's link, an agent link, Back and Forward (D20), and =C-u C-c '= (D34).
 - [ ] On a heading: done, tags, delete into =trash.org=, go to its block, copy its link, and the =⋯= menu.
@@ -447,7 +452,7 @@ How the work runs:
 - [ ] The skill ~notes~ and the adapters' ~INSTRUCTIONS~, with the list of the project's notes at the start (D15).
 - [ ] Today's notes go: their store, =/api/notes=, =/api/sections/rename=, =/old-notes=, the CLI's requests, and their tests ([[*What ends]]).
 - [ ] ~just units~ and ~just smoke~: a fake agent adds a note with ~ama notes add --here~, and the dashboard shows it above the conversation's first block.
-- [ ] On Robert's word: ~notes-dir~ in his config once every dashboard runs this code, the entry in =~/org/.gitignore=, the line in =~/org/AGENTS.md= (O9), and the check of O8.
+- [ ] The changes to Robert's files, which he agreed to on 2026-12-05: ~notes-dir~ in his config once every dashboard runs this code, the entry in =~/org/.gitignore=, the line in =~/org/AGENTS.md= (O9), and the check of O8.
 
 ** TODO 6: Structure and search [0/5]
 - Needs: 3
@@ -455,7 +460,7 @@ How the work runs:
 - Result:
 - [ ] Move a note to another file or under another heading, from its card and on the notes page (D30). The palette lists the files and their headings.
 - [ ] Capture from any page: =C-c n s= asks for the file and starts a new heading at its end (D30).
-- [ ] The outline keys in the edit (D30, P9).
+- [ ] The outline keys in the edit (D30, D46).
 - [ ] The tree's filters by text, state, and tag, and the lists of =C-c n l= and =C-c n L= (D40).
 - [ ] =C-c n i= inserts a note's link, as an ~id:~ link in org and as an ~ama:note:~ link in a prompt (D10).
 
@@ -464,8 +469,8 @@ How the work runs:
 - Who:
 - Result:
 - [ ] A patch for =~/.emacs.d=: the link type ~ama:~ (F4), and the notes folder's files in ~org-id-extra-files~ (D35). Robert applies it, or says so.
-- [ ] ~POST /api/convert~ with pandoc and the options of F3, and its clear error without pandoc (D9, P3).
-- [ ] =C-c C-e= and the palette's two commands in every editor of ama (P3).
+- [ ] ~POST /api/convert~ with pandoc and the options of F3, and its clear error without pandoc (D9, D43).
+- [ ] =C-c C-e= and the palette's two commands in every editor of ama (D43).
 
 ** TODO 8: Into BRIEF.org [0/3]
 - Needs: 4, 5, 6, 7
