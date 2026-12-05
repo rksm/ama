@@ -7158,15 +7158,19 @@ export function openConversation(
         const place = () =>
           hold(() => {
             select(shown, true);
-            // A block taller than the reading area shows its start: the
-            // nearest edge would be its end when it comes from below.
+            // The block shows in the middle of the reading area, between
+            // the bar and the dock (its scroll margins), as a search's
+            // match does, or from its start when it is taller than that.
             const block = nodes.get(shown)?.node;
             if (!block) return;
-            const top =
-              block.getBoundingClientRect().top -
-              view.getBoundingClientRect().top;
-            if (top < parseFloat(getComputedStyle(block).scrollMarginTop))
-              block.scrollIntoView({ block: "start" });
+            const style = getComputedStyle(block);
+            const room =
+              view.clientHeight -
+              parseFloat(style.scrollMarginTop) -
+              parseFloat(style.scrollMarginBottom);
+            block.scrollIntoView({
+              block: block.offsetHeight > room ? "start" : "center",
+            });
           });
         place();
         requestAnimationFrame(() =>

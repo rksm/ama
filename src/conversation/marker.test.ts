@@ -4,6 +4,7 @@ import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import { type Entry, type Item, markMerged } from "./entries.ts";
 import {
+  branchStartText,
   MERGE_ID,
   type MergeMarker,
   markerDivider,
@@ -14,6 +15,7 @@ import {
   newMergeId,
   PI_MARKER_TYPE,
   PI_MERGE_TYPE,
+  promptBranch,
   promptMerge,
   readMarker,
   readMergeEnd,
@@ -303,4 +305,41 @@ test("markMerged marks the entries of a merge of turns as history", () => {
   expect(marks([reply(3), end, reply(5)])).toEqual([id, undefined, undefined]);
   // A merge without its end marks nothing.
   expect(marks([open, reply(2)])).toEqual([undefined, undefined]);
+});
+
+test("a branch's first prompt reads as it was typed, also before a merge's marker", () => {
+  const start = branchStartText({
+    agent: "fix-b2",
+    name: 'the "fast" > try',
+    parent: "relay-a1",
+    parentName: "relay",
+    turns: 3,
+    folder: "/tmp/relay",
+  });
+  expect(start).toStartWith(
+    `<branch-start agent="fix-b2" name="the 'fast' > try" parent="relay-a1" parent-name="relay">\n`,
+  );
+  expect(start).toContain('a copy of the conversation of the agent "relay"');
+  expect(start).toContain("up to the end of its turn 3.");
+  expect(start).toContain("/tmp/relay");
+  const prompt = (text: string): Item => ({
+    kind: "prompt",
+    text,
+    time,
+    absorbed: false,
+    images: [],
+  });
+  expect(promptBranch(prompt(`${start}\n\nFix it.\n\nNow.`))).toEqual(
+    prompt("Fix it.\n\nNow."),
+  );
+  // Any other item stays as it is.
+  const plain = prompt("Tell me about <branch-start agent=");
+  expect(promptBranch(plain)).toBe(plain);
+  const reply: Item = { kind: "reply", text: start, time, final: true };
+  expect(promptBranch(reply)).toBe(reply);
+  // A merge as the branch's first prompt is still the merge's divider.
+  const merged = `${mergeMarkerText({ ...merge, way: "message" })}\n\nWhat it found.`;
+  expect(
+    promptMerge(promptBranch(prompt(`${start}\n\n${merged}`))),
+  ).toMatchObject({ kind: "divider", text: "What it found." });
 });

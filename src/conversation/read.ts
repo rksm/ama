@@ -35,7 +35,7 @@ import {
   withoutView,
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
-import { promptMerge } from "./marker.ts";
+import { promptBranch, promptMerge } from "./marker.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -166,7 +166,8 @@ type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
 /**
  * Each harness's parser, with the view blocks of Clippy's prompts split off
- * (entries.ts), and a prompt that a merge sent as its divider (promptMerge).
+ * (entries.ts), a branch's first prompt without the marker of its start
+ * (promptBranch), and a prompt that a merge sent as its divider (promptMerge).
  */
 export const PARSERS: Record<string, Parse> = Object.fromEntries(
   Object.entries({
@@ -178,7 +179,9 @@ export const PARSERS: Record<string, Parse> = Object.fromEntries(
   }).map(([format, parse]): [string, Parse] => [
     format,
     (line, previous, at) =>
-      withoutView(parse(line, previous, at)).map(promptMerge),
+      withoutView(parse(line, previous, at)).map((item) =>
+        promptMerge(promptBranch(item)),
+      ),
   ]),
 );
 

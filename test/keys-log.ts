@@ -370,14 +370,17 @@ test("the levels show the branch points or the replies, and TAB folds a branch",
 });
 
 test("a row that the cursor reaches shows between the head and the hint, also the first and the last", async () => {
-  // A window too low for the rows: the log scrolls under its head and hint.
+  // A window too low for the rows with their replies: the log scrolls
+  // under its head and hint, and has room for some rows also where the
+  // hint wraps to more lines.
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1280,
-    height: 230,
+    height: 400,
     deviceScaleFactor: 1,
     mobile: false,
   });
   await openLog();
+  await press("3");
   const clear = () =>
     js<boolean>(`(() => {
       const row = ${LOG}.querySelector(".log-row.selected").getBoundingClientRect();
@@ -395,12 +398,13 @@ test("a row that the cursor reaches shows between the head and the hint, also th
       `the row after ${key}, clear of the head and the hint`,
     );
   }
+  await press("2");
 });
 
-test("RET makes the row's branch current and keeps the log active, M-RET goes to its conversation, and q puts the windows back", async () => {
+test("M-RET makes the row's branch current and keeps the log active, RET goes to its conversation, and q puts the windows back", async () => {
   await openLog();
   await press("M-n");
-  await press("RET");
+  await press("M-RET");
   await until(
     `${LOG}.querySelector(".ref.current")?.textContent === "stateless token"`,
   );
@@ -410,7 +414,7 @@ test("RET makes the row's branch current and keeps the log active, M-RET goes to
       `document.querySelector(".window.active .buffer.log") !== null`,
     ),
   ).toBe(true);
-  await press("M-RET");
+  await press("RET");
   await waitFor(
     async () =>
       (await activeAddress())?.startsWith(`/agents/local/${c}`) ?? false,
@@ -445,19 +449,19 @@ test("on a branch's newest row, RET and M-RET show the end of its conversation, 
   const reply = await entryOf(b, "reply", `Done: ${B4[0]}`);
   const shows = (entry: { at: number }, what: string) =>
     waitFor(async () => (await conversationBlock()) === `${entry.at} 0`, what);
-  await press("RET");
-  await shows(reply, "b's last block after RET");
+  await press("M-RET");
+  await shows(reply, "b's last block after M-RET");
   expect(await activeAddress()).toBe(`/branches/local/${root}`);
   await press("SPC");
   await shows(prompt, "B4's prompt after SPC");
-  await press("M-RET");
-  await shows(reply, "b's last block after M-RET");
+  await press("RET");
+  await shows(reply, "b's last block after RET");
   expect((await activeAddress())?.split("#")[0]).toBe(`/agents/local/${b}`);
   // The prompt box does not take the keys from the selected block.
   expect(
     await js<boolean>(`document.activeElement instanceof HTMLTextAreaElement`),
   ).toBe(false);
-  // On a row before the newest one, RET shows the row's prompt.
+  // On a row before the newest one, RET goes to the row's prompt.
   await press("C-x o");
   await until(`document.querySelector(".window.active .buffer.log") !== null`);
   await js(
@@ -869,7 +873,11 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
   await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
   await press("C-x g");
   await until(`!!${LOG}?.querySelector(".log-row.selected")`);
-  /** Whether the conversation's selected block is the prompt and lies in its window. */
+  /**
+   * Whether the conversation's selected block is the prompt and lies in the
+   * middle of the reading area, between the bar and the dock, or starts at
+   * the area's top when it is taller than the area.
+   */
   const inView = (text: string) =>
     js<boolean>(`(() => {
       const view = document.querySelector(".window .buffer.conversation");
@@ -877,7 +885,12 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
       if (!block?.textContent.includes(${JSON.stringify(text)})) return false;
       const box = view.getBoundingClientRect();
       const at = block.getBoundingClientRect();
-      return at.top >= box.top && at.top < box.bottom - 40;
+      const style = getComputedStyle(block);
+      const top = box.top + parseFloat(style.scrollMarginTop);
+      const bottom = box.bottom - parseFloat(style.scrollMarginBottom);
+      return at.height > bottom - top
+        ? Math.abs(at.top - top) < 4
+        : Math.abs((at.top + at.bottom) / 2 - (top + bottom) / 2) < 4;
     })()`);
   for (const n of [5, 7, 3, 2]) {
     const text = `Tall turn ${n}.`;

@@ -421,7 +421,7 @@ async function checkBranch(id: string, branchId: string) {
     String(reply?.at),
   ]);
   const branched = await record(branchId);
-  expect(branched.branch).toEqual({ parent: id, turns: 1 });
+  expect(branched.branch).toEqual({ parent: id, turns: 1, told: false });
   expect(branched.conversation?.value).not.toBe(parent.conversation?.value);
   await ama(
     ["agent", "prompt", branchId],
@@ -429,6 +429,8 @@ async function checkBranch(id: string, branchId: string) {
   );
   const now = await settle(branchId);
   expect(now.activity).toBe("idle");
+  // The prompt went with the marker of the branch's start before it.
+  expect(now.branch?.told).toBe(true);
   expect((await ama(["agent", "read", branchId])).toLowerCase()).toContain(
     WORD,
   );
@@ -440,7 +442,8 @@ async function checkBranch(id: string, branchId: string) {
   );
   expect(prompts).toHaveLength(2);
   expect(prompts[0]).toContain(WORD);
-  expect(prompts[1]).toContain("which made-up codeword");
+  // The reader gives the branch's prompt as it was typed, without the marker.
+  expect(prompts[1]).toStartWith("Without running any tool: which made-up");
   await ama(["agent", "close", branchId]);
 }
 
@@ -482,7 +485,11 @@ async function branchAfter(
     "--at",
     String(reply?.at),
   ]);
-  expect((await record(branchId)).branch).toEqual({ parent: id, turns: turn });
+  expect((await record(branchId)).branch).toEqual({
+    parent: id,
+    turns: turn,
+    told: false,
+  });
   await ama(["agent", "prompt", branchId], prompt);
   expect((await settle(branchId)).activity).toBe("idle");
   const read = (await ama(["agent", "read", branchId])).toLowerCase();

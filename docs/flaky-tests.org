@@ -39,6 +39,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 ** "a row that the cursor reaches shows between the head and the hint, also the first and the last"
 
 - Seen :: [2026-12-06 Sun], once, in =test/keys-log.ts= when it ran in one ~just keys~ process after =test/keys-outline.ts=: "timed out waiting for the row after M->, clear of the head and the hint". Load average 1.6. The check passed alone and in a run of its whole file. In the usual order, =keys-log.ts= runs before =keys-outline.ts=.
+- Since :: [2026-12-06 Sun], one run of both files in that order passed, so the cause is not found. The check was tight: at 230 px of height, a hint that wraps to more lines left no room for a row. It now runs at 400 px with the replies' rows, and the log measures its head and hint as its view starts, not only in the observer's first call.
 
 * Failing every run, not flaky
 

@@ -609,10 +609,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
       steer: { type: "boolean" },
       image: { type: "string", multiple: true },
     });
-    const { paths } = sessionOf(values, env);
+    const { session, paths } = sessionOf(values, env);
     const [id, ...words] = positionals;
     if (id === undefined) throw new UsageError("give the agent's ID");
     const text = words.length > 0 ? words.join(" ") : await Bun.stdin.text();
+    await warnOfAnothersWorker(session, paths, id, env);
     return printAnswer(
       await send(paths, id, {
         type: "prompt",
@@ -784,13 +785,14 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const { values, positionals } = parse(args, {
       request: { type: "string" },
     });
-    const { paths } = sessionOf(values, env);
+    const { session, paths } = sessionOf(values, env);
     const [id, ...given] = positionals;
     if (id === undefined) throw new UsageError("give the agent's ID");
     // The oldest, which the page's form shows too.
     const request =
       values.request ?? (await recordOf(paths, id)).requests[0]?.id;
     if (!request) throw new Error(`the agent ${id} waits on no request`);
+    await warnOfAnothersWorker(session, paths, id, env);
     return printAnswer(
       await send(paths, id, {
         type: "answer",
@@ -811,6 +813,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     if (atTurnEnd && values.forget) {
       throw new UsageError("an agent cannot forget itself");
     }
+    await warnOfAnothersWorker(session, paths, id, env);
     const code = printAnswer(
       await send(paths, id, {
         type: "close",
@@ -2061,6 +2064,30 @@ function mergeSourceOf(record: AgentRecord): QueuedMerge["source"] {
     model: record.model,
     conversation: record.conversation,
   };
+}
+
+/**
+ * Warns an agent that prompts, answers, or closes a worker that another
+ * agent started. A branch reads its parent's conversation as its own, so
+ * it takes the parent's workers for its own (BRIEF.org, "A branch's
+ * start"). The command still runs: the agent's prompt may ask for it. A
+ * worker that reports to the agent that started it gets no warning.
+ */
+async function warnOfAnothersWorker(
+  session: string,
+  paths: SessionPaths,
+  id: string,
+  env: Env,
+): Promise<void> {
+  const caller = env.AMA_AGENT;
+  if (!caller || caller === id || env.AMA_SESSION !== session) return;
+  const read = (agent: string) =>
+    readRecord(agentDir(paths, agent)).catch(() => null);
+  const [worker, own] = await Promise.all([read(id), read(caller)]);
+  if (!worker?.parent || worker.parent === caller || own?.parent === id) return;
+  console.error(
+    `warning: ${id} is a worker of ${worker.parent}, not of you (${caller}). A branch does not own its parent's workers: act on one only when your prompt asks for it.`,
+  );
 }
 
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {

@@ -3539,12 +3539,12 @@ export const LOG = [
       {
         name: "select-branch",
         label: "Make selected branch current and show it (keep focus)",
-        keys: ["RET"],
+        keys: ["M-RET"],
       },
       {
         name: "visit",
         label: "Switch to selected branch and focus conversation",
-        keys: ["M-RET"],
+        keys: ["RET"],
       },
       {
         name: "show-row",
