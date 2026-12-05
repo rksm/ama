@@ -1175,16 +1175,27 @@ async function rewindIfUnreplied(
     (e) =>
       e.kind !== "rewind" && !ranges.some((r) => r.after < e.at && e.at < r.at),
   );
-  const promptAt = active.findLastIndex((e) => e.kind === "prompt");
+  const promptAt = active.findLastIndex(
+    (e) =>
+      e.kind === "prompt" || (e.kind === "divider" && e.merge?.as === "prompt"),
+  );
   if (promptAt === -1) return {};
   const prompt = active[promptAt];
+  // A merge as a prompt stays: its text without its marker would go back
+  // into the prompt box as a plain prompt.
   if (prompt?.kind !== "prompt" || !prompt.id || prompt.absorbed) return {};
   // A steered Codex prompt shares its turn ID with the prompt that started
-  // the turn; rewinding to that ID would also drop the earlier prompt.
+  // the turn, also a merge as a prompt; rewinding to that ID would also drop
+  // the earlier prompt.
   if (
     active
       .slice(0, promptAt)
-      .some((e) => e.kind === "prompt" && e.id === prompt.id)
+      .some(
+        (e) =>
+          (e.kind === "prompt" ||
+            (e.kind === "divider" && e.merge?.as === "prompt")) &&
+          e.id === prompt.id,
+      )
   ) {
     return {};
   }

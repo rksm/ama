@@ -47,15 +47,17 @@ import {
   type McpServerScope,
 } from "../shared/mcp.ts";
 import type { SideExchange } from "../shared/side.ts";
-import type {
-  Adapter,
-  AdapterEvent,
-  AdapterOptions,
-  HarnessRequest,
-  History,
-  MergeHistory,
-  Prompt,
-  Settings,
+import {
+  type Adapter,
+  type AdapterEvent,
+  type AdapterOptions,
+  type HarnessRequest,
+  type History,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
+  type Settings,
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
@@ -135,8 +137,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    * Claude ignores an instruction in a deny's message (E2).
    */
   let reason: string | null = null;
-  /** While a merge runs: what Claude's result for a user frame calls. */
-  let merging: (() => void) | null = null;
+  /**
+   * The user frames of merges that Claude took and has not answered yet,
+   * also of a merge that gave up on one: Claude answers each with an init
+   * and a result of no turn, which start and end no turn.
+   */
+  let owed = 0;
+  /** While a merge waits for the answer to a user frame: what the answer calls. */
+  let answered: (() => void) | null = null;
   /**
    * Asks Robert, and resolves with what his answer gives Claude, or with
    * `stopped` when the signal aborts first: an interrupt aborts it, and
@@ -251,6 +259,11 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     send(prompt: Prompt, priority?: "next"): Promise<void>;
     /** Writes a frame of a merge to Claude's input (merge). */
     frame(frame: object): Promise<void>;
+    /**
+     * Takes the frames of `uuids` that Claude has not taken out of the
+     * inbox, and answers how many of them are user frames.
+     */
+    forget(uuids: ReadonlySet<string>): number;
     /** Reads the context, the model, and the effort again. */
     readState(): Promise<void>;
     /**
@@ -276,6 +289,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // query that goes on with the Claude that runs, at once. So the list
     // starts empty with each query. The runner empties it for a new harness.
     onEvent({ type: "background", tasks: [] });
+    // A new Claude owes no answer to the frames of a merge.
+    owed = 0;
     // The prompts, as the SDK reads them. Each one is taken once the SDK asks
     // for the next one, which it does after it wrote this one to Claude's
     // stdin. One that Claude never took fails, so that the runner keeps it in
@@ -322,6 +337,16 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         inbox.push({ message: message as SDKUserMessage, taken, failed });
         wake();
       });
+    }
+    function forget(uuids: ReadonlySet<string>): number {
+      const gone = inbox.filter((item) => uuids.has(item.message.uuid ?? ""));
+      inbox.splice(
+        0,
+        inbox.length,
+        ...inbox.filter((item) => !gone.includes(item)),
+      );
+      for (const item of gone) item.failed(new Error("the merge gave up"));
+      return gone.filter((item) => item.message.type === "user").length;
     }
     async function send(prompt: Prompt, priority?: "next") {
       if (ended) throw new Error("Claude has ended");
@@ -478,7 +503,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // Each turn starts with an init, also one that a task notification
           // starts without a prompt (E3). It names the model and the mode.
           // A frame of a merge starts no turn.
-          if (message.subtype === "init" && merging) return;
+          if (message.subtype === "init" && owed > 0) return;
           if (message.subtype === "init") {
             run.working = true;
             onEvent({ type: "activity", activity: "working" });
@@ -564,10 +589,16 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         case "result":
           // Claude takes each user frame of a merge with a result of no
           // turn, which ends no turn.
-          if (merging && message.num_turns === 0) {
-            merging();
+          if (owed > 0 && message.num_turns === 0) {
+            owed -= 1;
+            answered?.();
+            answered = null;
             return;
           }
+          // Claude takes its input in order, so after a real turn no frame
+          // of a merge still owes an answer: one that came during the turn
+          // went nowhere.
+          owed = 0;
           calls.clear();
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
@@ -590,6 +621,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       q,
       send,
       frame,
+      forget,
       readState,
       ready: Promise.resolve({}),
       working: false,
@@ -828,6 +860,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   async function merge(history: MergeHistory) {
     const run = live;
     if (run.working) throw new Error("Claude works on a turn");
+    // A late answer to an earlier merge's frame would count as this one's.
+    if (owed > 0)
+      throw new Error("Claude has not answered an earlier merge's frames yet");
     const marker = (text: string): ClaudeMessage => ({
       type: "user",
       message: { role: "user", content: text },
@@ -838,19 +873,23 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       ...claudeMessages(history.items),
       marker(history.end),
     ];
+    const uuids = new Set<string>();
     try {
       for (const { type, message } of messages) {
+        const uuid = crypto.randomUUID();
+        uuids.add(uuid);
         const fields = {
           type,
-          uuid: crypto.randomUUID(),
+          uuid,
           session_id: current,
           parent_tool_use_id: null,
         };
         if (type === "user") {
-          const taken = new Promise<void>((resolve) => {
-            merging = resolve;
+          owed += 1;
+          const answer = new Promise<void>((resolve) => {
+            answered = resolve;
           });
-          await run.frame({
+          const sent = run.frame({
             ...fields,
             message,
             shouldQuery: false,
@@ -858,9 +897,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             // shows as context.
             origin: { kind: "human" },
           });
-          await inTime(taken, FRAME_MS, "Claude did not take a frame");
+          await inTime(
+            sent.then(() => answer),
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
         } else {
-          await run.frame({
+          const sent = run.frame({
             ...fields,
             message: {
               ...message,
@@ -868,10 +911,21 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
               usage: { input_tokens: 0, output_tokens: 0 },
             },
           });
+          await inTime(
+            sent,
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
         }
       }
+    } catch (err) {
+      // No frame of the merge goes to Claude after it gave up, and a late
+      // answer to a frame that Claude took still ends no turn.
+      // A real turn during the merge may have set the count to 0 already.
+      owed = Math.max(0, owed - run.forget(uuids));
+      throw err;
     } finally {
-      merging = null;
+      answered = null;
     }
     void run.readState();
   }
@@ -1166,20 +1220,6 @@ function spawned(child: HarnessProcess): SpawnedProcess {
     events.emit("exit", code, signal);
   });
   return process as SpawnedProcess;
-}
-
-/** How long Claude may take to answer a user frame of a merge. */
-const FRAME_MS = 30_000;
-
-/** Rejects with `what` when the promise takes longer than `ms`. */
-function inTime<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(what)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
 }
 
 /** The transcript of a conversation in the config folder, or null. */

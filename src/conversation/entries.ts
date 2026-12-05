@@ -126,8 +126,12 @@ export type Item = { time: string | null } & (
       text: string;
       merge?: Merge;
       mergeEnd?: string;
-      /** For a merge as a prompt, the prompt's ID, as a prompt's (a fork's cut names it). */
+      /**
+       * For a merge as a prompt, the prompt's ID and whether the agent took
+       * it in during a turn, as a prompt's (a fork's cut names the ID).
+       */
       id?: string;
+      absorbed?: boolean;
     }
   /**
    * Context the agent's program injected: system reminders, hook output,

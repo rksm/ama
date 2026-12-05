@@ -213,7 +213,7 @@ test("a merge's markers read back, as dividers and from a prompt", () => {
     promptMerge({
       kind: "prompt",
       text: prompt,
-      absorbed: false,
+      absorbed: true,
       images: [],
       time,
       id: "p1",
@@ -224,11 +224,14 @@ test("a merge's markers read back, as dividers and from a prompt", () => {
     text: "We found the leak.",
     time,
     merge: { ...noModel, as: "prompt" },
-    // A fork's cut names it as the prompt's.
+    // A fork's cut names it as the prompt's, and a steer goes on with its turn.
     id: "p1",
+    absorbed: true,
   });
   // The opening marker alone is no prompt's merge, and other texts are no marker.
   expect(markerDivider(prompt, time)).toBeNull();
+  // Only a merge of turns opens a merge as history.
+  expect(markerDivider(mergeMarkerText(noModel), time)).toBeNull();
   expect(readMergeMarker(text.replace(merge.id, "bm-1"))).toBeNull();
   expect(readMergeEnd(`<branch-merge-end id="bm-1" name="x"/>`)).toBeNull();
   expect(readMergeMarker("<branch-merge>")).toBeNull();

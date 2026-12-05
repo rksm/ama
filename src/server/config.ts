@@ -927,6 +927,7 @@ const COMPLETION_SWITCHES = {
   list: "list",
   "other-conversations": "otherConversations",
   "copilot-stop-at-newline": "copilotStopAtNewline",
+  "copilot-inside-text": "copilotInsideText",
 } as const;
 
 /** The completion section: the switches, the numbers, Copilot's command and model, and llama-server's address. A missing key keeps its default. */

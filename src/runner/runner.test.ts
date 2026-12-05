@@ -2533,6 +2533,38 @@ test("a merge of turns appends the source's new turns as history, and starts no 
   await nextTurnIsOurs(agent, record.turns);
 });
 
+test("a merge from a source that got a merge as a prompt brings its reply, not that merge", async () => {
+  const { agent } = await switchable();
+  const sourceId = crypto.randomUUID();
+  const got = mergeMarkerText({
+    id: newMergeId(),
+    way: "message",
+    source: { agent: "third", name: "a third", harness: "pi", model: null },
+    upto: 5,
+  });
+  await claudeTranscript(root, "fake-src", sourceId, [
+    ["Name a color.", "Teal."],
+    [`${got}\n\nThe third found the leak.`, "Noted: the leak."],
+  ]);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const plan = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "turns",
+    preview: true,
+  });
+  expect(
+    (plan.blocks as { kind: string; text: string }[]).map((b) => b.text),
+  ).toEqual(["Name a color.", "Teal.", "Noted: the leak."]);
+});
+
 test("a merge of turns that stopped before its end counts as none", async () => {
   const { agent, transcript } = await switchable();
   const sourceId = crypto.randomUUID();
@@ -2605,8 +2637,31 @@ test("a merge of turns waits for the turn's end, ahead of the queued prompts", a
     ["Merge of the turns of the source", merged.merge as string],
     ["after", undefined],
   ]);
+  // A steer of the queue takes the prompts, and leaves a merge as a prompt
+  // for after the turn.
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "message",
+      text: "We found the leak.",
+    }),
+  ).toMatchObject({ ok: true, as: "prompt" });
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: true,
+  });
+  const steered = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(
+    steered.queue.map((p) => p.merge?.id ?? p.text.split("\n\n").at(-1)),
+  ).toEqual([merged.merge as string, "We found the leak."]);
   writeFileSync(hold, "");
-  const done = await until(agent, (r) => r.queue.length === 0 && r.turns >= 2);
+  // "after" went into the held turn, and the merge as a prompt runs after
+  // the merge of turns.
+  const done = await until(
+    agent,
+    (r) => r.queue.length === 0 && r.turns >= 2 && r.activity === "idle",
+  );
   expect(done.activity).not.toBe("closed");
   const [stint] = await activeEntries(
     done.conversation as Conversation,
@@ -2677,5 +2732,14 @@ test("a merge by message or by blocks is a prompt with the merge's marker", asyn
   });
   expect(
     await call(agent, { type: "merge", source, from: 0, way: "message" }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "blocks",
+      blocks: [],
+    }),
   ).toMatchObject({ ok: false, error: "bad_request" });
 });

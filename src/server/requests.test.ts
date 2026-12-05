@@ -714,6 +714,44 @@ test("stop rewinds the last prompt back into the box when the agent has not repl
     "get",
   ]);
 
+  // So does one steered into the turn of a merge as a prompt.
+  const steeredMerge = setup(
+    { harness: "codex", conversation: conv, activity: "working" },
+    {
+      interrupt: { ok: true, prompts: [] },
+      get: { ok: true, record: { ...idleRecord, harness: "codex" } },
+    },
+    new Map(),
+    [],
+    undefined,
+    pageWith([
+      {
+        kind: "divider",
+        label: "Merged from b",
+        text: "We found the leak.",
+        time: null,
+        at: 20,
+        n: 0,
+        id: "turn-1",
+        merge: {
+          id: "bm-00000000-0000-4000-8000-000000000000",
+          way: "message",
+          source: { agent: "b", name: "b", harness: "codex", model: null },
+          upto: 9,
+          as: "prompt",
+        },
+      },
+      promptEntry(40, "turn-1", "Steered"),
+    ]),
+  );
+  expect(
+    await (await steeredMerge.route("stop", { id: "s4", at: 8 }))?.json(),
+  ).toEqual({ ok: true, prompts: [] });
+  expect(steeredMerge.calls.map((c) => c.request.type)).toEqual([
+    "interrupt",
+    "get",
+  ]);
+
   // A refused rewind leaves the stop successful and reports rewindError.
   const refused = setup(
     { harness: "claude", conversation: conv, activity: "working" },

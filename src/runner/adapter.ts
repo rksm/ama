@@ -104,6 +104,29 @@ export interface MergeHistory {
   end: string;
 }
 
+/**
+ * How long each step of an adapter's merge may take. The runner sets no
+ * limit on a whole merge, so that its queue does not move on while the
+ * adapter still writes the merge, and the adapter stops at the first step
+ * that runs out.
+ */
+export const MERGE_STEP_MS = 30_000;
+
+/** Rejects with `what` when the promise takes longer than `ms`. */
+export function inTime<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(what)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 export interface Attach {
   /** The record's requests, which the earlier logic made. */
   requests: HarnessRequest[];

@@ -119,8 +119,10 @@ export function markerDivider(text: string, time: string | null): Item | null {
       time,
       mergeEnd: end.id,
     };
+  // Only a merge of turns as history is a marker alone. A prompt of
+  // another way always holds its body (promptMerge).
   const merge = readMergeMarker(trimmed);
-  if (merge && merge.body === "")
+  if (merge && merge.body === "" && merge.marker.way === "turns")
     return mergeDivider({ ...merge.marker, as: "history" }, "", time);
   const marker = readMarker(trimmed);
   if (!marker) return null;
@@ -261,5 +263,6 @@ export function promptMerge(item: Item): Item {
   return {
     ...mergeDivider({ ...merge.marker, as: "prompt" }, merge.body, item.time),
     ...(item.id !== undefined && { id: item.id }),
+    ...(item.absorbed && { absorbed: true }),
   };
 }
