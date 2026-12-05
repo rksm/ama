@@ -259,6 +259,10 @@ completion:
   # For how many milliseconds your typing pauses before a suggestion is
   # asked for.
   copilot-idle-delay: 300
+  # Whether a pause asks for a suggestion with the cursor inside the text.
+  # With false, a pause asks only when nothing but white space follows the
+  # cursor. copilot-complete asks anywhere.
+  copilot-inside-text: false
   # The command of GitHub's Copilot language server, for copilot-model
   # github, as a list of words. The server runs it on its own machine and
   # finds it on its PATH, as it does codex.
