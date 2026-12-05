@@ -25,7 +25,9 @@ Robert approved the plan the same day, confirmed the last proposals (D43 to D47)
 
 Step 0 is done: its trials found the editor of the edit, and that the cursor keeps its place in the real page (F18 to F25). Robert accepted the lag of a file over 1 MB for now (D48).
 
-Robert then said that step 1 starts, and that workers do it. Two workers of ~rustic-heron-6dr6b~ build it side by side, each on a branch of its own from ~org-notes~: ~org-parser-1~ the parser and the edits of a text, and ~org-files-1~ the folder, the watch, and the merge. =~/org= does not sync to agent-1 yet (F26, O8).
+Robert then said that step 1 starts, and that workers do it. Two workers of ~rustic-heron-6dr6b~ built it side by side the same day: ~org-parser-1~ the parser and the edits of a text, and ~org-files-1~ the folder, the watch, and the merge. Step 1 is done and on the branch ~org-notes~ (F27 to F33). It shows nothing in the app, and nothing of it is live. =~/org= does not sync to agent-1 yet (F26, O8).
+
+Step 2 is next, once Robert says so. The points O11 to O15 came out of step 1. Three of them ask Robert something: the day's name in a date (O13), the word of a note whose done box he clears (O14), and a run of the folder's tests on a Mac (O15).
 
 * Goal
 
@@ -122,12 +124,12 @@ agents/github.com/acme/tidepool/ama.org
 A new note on marked text looks like this in its file (D25, D26):
 
 #+BEGIN_SRC org
-,* TODO How does it pick its speed?                                  :replay:
+,* TODO How does it pick its speed?                                   :replay:
 :PROPERTIES:
-:ID:         how-does-it-pick-its-speed-u7i3o
+:ID:       how-does-it-pick-its-speed-u7i3o
 :AMA_SOURCE: ama:storm:cache-eviction-k3p9x#52040.0.mx7l3b2c
-:AMA_RANGE:  114-188
-:AMA_FROM:   reply at 14:12 · cache eviction
+:AMA_RANGE: 114-188
+:AMA_FROM: reply at 14:12 · cache eviction
 :END:
 ,#+begin_quote
 --speed 1.0 is real time, and --speed 2.0 sends the commands twice as fast
@@ -146,6 +148,9 @@ Does it sleep through the gaps?
 
 The rules of a file:
 
+- ama writes a heading's line, a ~CLOSED~ date, and a property's line as Emacs writes them, so that an edit in Emacs afterwards changes nothing else (F29). The example above has that form: the tags end at column 77, and a key fills 10 columns.
+- A notes file is a plain file under the folder whose name ends in =.org=, outside every folder and file whose name starts with a dot. A link is no notes file, since the watch sees no change behind one.
+- A notes file is UTF-8 text. The read of another file fails, and the tree lists the file as a problem.
 - The quote of a new note is an org quote block with the marked text as plain text. A note on a whole block or on a conversation has no quote.
 - A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D29). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~.
 - A label is a tag (D29). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
@@ -241,9 +246,9 @@ In a narrower window (D24):
 An accept merges three texts by lines (D33): the text at the edit's start, the edit, and the file as it is now.
 
 - The page sends the first two. The server reads the file, merges, and writes the result by naming the text that it read (rule 2 of [[*The sync with the file system]]).
-- ~git merge-file -p~ does the merge on three temporary files (F13). It needs no repo. ama passes the style of the marks, since the user's git config can change it.
+- ~git merge-file -p --no-diff3~ does the merge on three temporary files (F13, F27). It needs no repo, and it runs without git's own variables. The option names the style of the marks, since the user's git config can change it.
 - Changes in different places both stay, such as an agent's new heading at the end beside Robert's change in the middle.
-- When both changed the same lines, the server writes nothing and answers the merged text with marks. The edit stays open with that text, and the echo area names the first mark's line. =C-c C-c= refuses while a mark is left.
+- When both changed the same lines, the server writes nothing and answers the merged text with marks. The edit stays open with that text, and the echo area names the first mark's line. =C-c C-c= refuses while a mark is left: a line =<<<<<<< yours= or =>>>>>>> the file=. A line of equal signs alone is no mark, since a note can hold one.
 - A card's edit merges the same way, on its heading's title and text.
 
 #+BEGIN_EXAMPLE
@@ -266,6 +271,14 @@ The rules that make the sync correct by design (D44):
 6. The page stream carries the head of each note with a tie: its ID, file, title, tie, TODO word, and tags. A conversation's page reads the text of its notes when it opens and when one changes. The notes page reads a file when it opens the file.
 
 Every program of ama that writes follows rules 2 and 5: the server, and ~ama notes~ on each machine (D38). Emacs and Syncthing write as they like, and rules 1, 3, and 4 take their writes in.
+
+How step 1 built the rules (=src/notes/files.ts=):
+
+- A file is quiet when its last write is 100 ms old. Only a quiet file's size and time name its text, so the read and the watch wait for that.
+- The hints can miss a write into a folder that just appeared (F28). So while a walk finds a folder or a changed file that is not quiet, the next walk comes by itself, without a hint.
+- The watch makes the folder when it is missing, and watches the folder that has the name now.
+- A new file is a hard link to its temporary file, which fails when the name exists. So a new file never replaces one.
+- A write of ama reaches the cache with the watch's next report, about 100 ms later. A route that wrote answers with the text that it wrote.
 
 Known limits:
 
@@ -392,6 +405,13 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F24 | Robert has 87 org files. 15 are over 200 kB, 2 are over 1 MB, and the largest has 2.07 MB. | The files' sizes in =~/org=, 2026-12-05 |
 | F25 | Today, the start of a note's edit scrolls only the window until the cursor's line stands where it stood. A box that scrolls its own text shows its start instead, since it scrolls to its cursor only later. | =src/page/notes.ts=, the trial |
 | F26 | =~/org= does not sync to agent-1. Robert deals with that later. | Robert, 2026-12-05 |
+| F27 | Outside a repo, ~git merge-file~ reads only the user's and the system's config. It takes no ~-c~, so ~--no-diff3~ names the style of the marks, also against ~zdiff3~. Its exit code counts the conflicts up to 127. A broken =.git= above the working folder stops it, and so does a ~GIT_DIR~ that names a repo whose config does not parse. | Runs of git 2.54.0 on storm by ~org-files-1~, 2026-12-05 |
+| F28 | Bun 1.4.2's recursive watch on Linux gave no event for a second write into a new folder within 1 ms of the folder's first event, in 3 to 8 of 25 runs. From 3 ms on, each of 25 gave one. After the watched folder is removed, a folder made again under its name gives no event. A write through a second hard link of a file gives none either. | Runs on storm by ~org-files-1~, 2026-12-05 |
+| F29 | What Emacs writes with org's defaults and ~org-log-done~. A done sets =CLOSED: [2026-12-05 Sat 17:40]= at column 0 right after the heading, or first on a planning line that is there. A reopen removes the entry, and the line when nothing is left on it. The tags end at column 77, after one space or more, and a done, a reopen, a demote, and a promote align them again. ~org-entry-put~ writes a key in 10 columns and then one space, replaces a key's line in place, adds a new key before =:END:=, and makes a new drawer after the heading and its planning line. | ~emacs -Q --batch~ with Emacs 30.2 and org 9.8.10 by ~org-parser-1~, 2026-12-05. =src/shared/fixtures/org/emacs/= holds the outputs. |
+| F30 | How Emacs reads. =* :tag:= is a heading with a tag and an empty title. =* TODOx= has no TODO word. A tag takes Unicode letters, and needs white space before it. The lines ~#+TODO~, ~#+SEQ_TODO~, and ~#+TYP_TODO~ of a file add up and replace the default words, and without a =|= the last word is the done one. A keyword counts after headings too, but not inside a block that has its end. A line that starts with stars and a space is a heading also inside a block, and a line =,*= is none. A link's description ends at the first =]]=. | The same runs |
+| F31 | Emacs writes the day's name of a date in the locale of ~LC_TIME~: =Sa= in a German one, =Sat= in an English one. Org reads either. The shells of storm have ~LC_TIME=de_DE.UTF-8~. Robert's =~/.emacs.d= sets no ~system-time-locale~. | The same runs, and ~locale~ on storm |
+| F32 | For 2,001 made-up files with 17.5 MB and 80,000 headings, each with a drawer: the walk with its stats takes 2.8 ms, the read of all files 51 ms in turn and 11 ms at once, and the parse of all headings 119 ms. A file of 1.8 MB with 47,430 lines parses its 7,200 headings in 5 ms, and its 124,839 pieces in 24 ms. Each edit of a text of 3.1 MB takes 2.5 to 5 ms with its parse. | =test/notes-times.ts= and the test of =src/shared/org.test.ts= that prints the times, on storm at a load of 2.5 to 3, 2026-12-05 |
+| F33 | Robert's Emacs sets ~make-backup-files~ and ~create-lockfiles~ to ~nil~. So it writes a file in place and leaves no lock file and no backup beside it. | =~/.emacs.d/lisp/init-defaults.el=, 2026-12-05 |
 
 * Open points
 
@@ -405,8 +425,13 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O6  | +=ESC= cancels in the block editor and accepts here.+ D42: it rejects in both. |
 | O7  | +The notes of today need a one-time conversion.+ D39: none. |
 | O8  | =~/org=, and so the notes folder, does not sync to agent-1 (F26), so D38 does not hold there yet. Robert deals with the sync later. Until then an agent on agent-1 reaches no notes. Step 5 says what ~ama notes~ does on a machine without the folder. |
-| O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. He agreed to both on 2026-12-05, and step 5 makes them. |
+| O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. He agreed to both on 2026-12-05, and step 5 makes them. A line in Syncthing's =.stignore= for the temporary files of a write (=.<name>.org.<pid>.tmp=) would keep one that a crash left from the other machines. That file is Robert's too, and he has not been asked. |
 | O10 | +The edit of a large file: accept the lag, edit only a subtree, or use an editor that draws only the lines in view.+ D48: the lag stays for now. |
+| O11 | A project's key as a folder name (D11, D13). A key can hold a name that starts with a dot, such as =github.com/rksm/.emacs.d=, or be an absolute path. The walk passes such a folder by, and the write refuses its path. Step 5 needs a rule that turns a key into the folder of =agents/<project>/ama.org=. |
+| O12 | A line of a quote that starts with stars and a space (D25). Org reads it as a heading, also inside a quote block, so the edit refuses the note. The step that copies the quote, step 4, needs a rule. The worker proposes to indent such a line by one space, which makes it a list item and keeps the text. |
+| O13 | The day's name in a ~CLOSED~ date. ama writes =Sat=. Robert's Emacs writes it in the locale of its ~LC_TIME~ (F31), so with a German one his files would hold =Sa= beside =Sat=. Org reads either. Robert says which names ama writes. |
+| O14 | The word of a note whose done box Robert clears. By D29 the clear removes the done word and the date, so a note that was ~TODO~ before its done has no word afterwards. Robert says whether it gets the file's first open word instead. |
+| O15 | The tests of =src/notes/= have run on Linux only. Two of them lean on Linux's watch the most: the folder that takes the place of a removed one, and the walk that comes by itself. A run on a Mac needs Robert's word, as for step 0. |
 
 * Steps
 
@@ -425,16 +450,16 @@ How the work runs:
 - [X] The cursor's place across the switch (D19) in the real page: the rendered document with the cursor of =src/page/point.ts=, and the editor. The cursor keeps its character and its line's height, as in the mockup (F7).
 - [X] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on airy.
 
-** DOING 1: The org core [0/6]
+** DONE 1: The org core [6/6]
 - Needs: 0
 - Who: the workers org-parser-1 and org-files-1 of agent rustic-heron-6dr6b, 2026-12-05
-- Result:
-- [ ] =src/shared/org.ts=, without Bun or DOM code: the parser. It reads a file's keywords (~#+TITLE~, ~#+TODO~, ~#+FILETAGS~, ~#+ama_project~) and its headings, each with its level, TODO word, title, tags, planning line, properties, and tie, and each with its place in the source. It also reads the pieces that the renderer shows. =docs/org-notes/mockups/org.js= is its model.
-- [ ] The edits of a text, as functions that return the new text: set and clear the done word with its ~CLOSED~ line, set the tags, set a property, add a heading with its drawer, cut a subtree, put a subtree under a heading at the right level, and replace a heading's title and text (D41).
-- [ ] =src/notes/files.ts=: the folder. The walk, the stat of each file, the read of a whole file, the write that names the text it replaces, the temporary file and the rename, and one write at a time per file (rules 2 to 5). It leaves out conflict copies (F14) and reports them.
-- [ ] The watch, in which a hint starts the walk, and the walk waits until a file is quiet (rule 3).
-- [ ] The merge of three texts with ~git merge-file~ (F13), with an environment that names no repo.
-- [ ] Unit tests, on made-up fixtures: the parser, each edit, the nine kinds of change of F1, a write whose text is gone, a merge with and without an overlap, and the times of F2 as a check that prints them.
+- Result: 206adbe5 to 3445d66c on ~org-notes~. =src/shared/org.ts= reads a file in two passes: ~parseOrg~ the keywords and the headings, which is all that the server and the edits need, and ~blocks~ and ~inline~ the pieces of one heading's text for a page. =src/shared/org-edit.ts= holds the edits, each a splice at a heading's places, in the form that Emacs writes (F29). An edit throws ~OrgEditError~ when org would read its result as something else, such as a title that reads as tags, or a note's text with a heading at the note's level. =src/notes/files.ts= holds the walk, the read, the write, and the watch, and =src/notes/merge.ts= the merge. The watch goes one step past rule 3, since a hint can be missing (F28, [[*The sync with the file system]]). ~just check~ and ~just test~ pass. Left out on purpose: underline, plain URLs, dates and footnotes as pieces, comment lines, description lists, files with CRLF, the removal of a property, and the tick of a check box. The tags' column counts a wide character as one column, where Emacs counts two. Open from it: O11 to O15.
+- [X] =src/shared/org.ts=, without Bun or DOM code: the parser. It reads a file's keywords (~#+TITLE~, ~#+TODO~, ~#+FILETAGS~, ~#+ama_project~) and its headings, each with its level, TODO word, title, tags, planning line, properties, and tie, and each with its place in the source. It also reads the pieces that the renderer shows. =docs/org-notes/mockups/org.js= is its model.
+- [X] The edits of a text, as functions that return the new text: set and clear the done word with its ~CLOSED~ line, set the tags, set a property, add a heading with its drawer, cut a subtree, put a subtree under a heading at the right level, and replace a heading's title and text (D41).
+- [X] =src/notes/files.ts=: the folder. The walk, the stat of each file, the read of a whole file, the write that names the text it replaces, the temporary file and the rename, and one write at a time per file (rules 2 to 5). It leaves out conflict copies (F14) and reports them.
+- [X] The watch, in which a hint starts the walk, and the walk waits until a file is quiet (rule 3).
+- [X] The merge of three texts with ~git merge-file~ (F13), with an environment that names no repo.
+- [X] Unit tests, on made-up fixtures: the parser, each edit, the nine kinds of change of F1, a write whose text is gone, a merge with and without an overlap, and the times of F2 as a check that prints them.
 
 ** TODO 2: The server [0/5]
 - Needs: 1
@@ -442,7 +467,7 @@ How the work runs:
 - Result:
 - [ ] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
 - [ ] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
-- [ ] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces.
+- [ ] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces. An ~OrgEditError~ is the editor's mistake and answers as one, with its message. A file that is no UTF-8 text lists as a problem, as a conflict copy does.
 - [ ] A new tie gets its ~AMA_FROM~ from the agent that its link names, and the server refuses a link to an agent that it does not know, as today.
 - [ ] The frame's stream carries the heads of the tied notes and the paths of the files that changed (rule 6). Unit tests, and a part of ~just smoke~: a route writes a note, a write by hand changes it, and the stream shows both.
 
@@ -464,7 +489,7 @@ How the work runs:
 - Result:
 - [ ] The marks from ~AMA_RANGE~, and the cards in the margin at the height of their text, with the row above the first block (D23).
 - [ ] A card shows its title, TODO word, tags, and file's link, then about ten lines, and all of it while the keys are in it (D32).
-- [ ] A new note: =N= with the quote selected, the heading from the first line, the file's name with its picker, and =C-u N= (D7, D25 to D27).
+- [ ] A new note: =N= with the quote selected, the heading from the first line, the file's name with its picker, and =C-u N= (D7, D25 to D27). A quote's line that starts with stars needs a rule first (O12).
 - [ ] A card's edit of the title and the text (D41), with the keys of D42 and the merge of D33.
 - [ ] The keys of a note in a card ([[*Keys]]), with the quote into the prompt box as org (D8).
 - [ ] The narrow window's marks, "noted", box, =j=, and capture box (D24).
@@ -480,7 +505,7 @@ How the work runs:
 - [ ] The skill ~notes~ and the adapters' ~INSTRUCTIONS~, with the list of the project's notes at the start (D15).
 - [ ] Today's notes go: their store, =/api/notes=, =/api/sections/rename=, =/old-notes=, the CLI's requests, and their tests ([[*What ends]]).
 - [ ] ~just units~ and ~just smoke~: a fake agent adds a note with ~ama notes add --here~, and the dashboard shows it above the conversation's first block.
-- [ ] The changes to Robert's files, which he agreed to on 2026-12-05: ~notes-dir~ in his config once every dashboard runs this code, the entry in =~/org/.gitignore=, the line in =~/org/AGENTS.md= (O9), and the check of O8.
+- [ ] The changes to Robert's files, which he agreed to on 2026-12-05: ~notes-dir~ in his config once every dashboard runs this code, the entry in =~/org/.gitignore=, the line in =~/org/AGENTS.md= (O9), and the check of O8. ~ama notes~ checks that the notes folder exists before it writes, since a write would make it (O8), and a project's key becomes a folder name by a rule (O11).
 
 ** TODO 6: Structure and search [0/5]
 - Needs: 3
