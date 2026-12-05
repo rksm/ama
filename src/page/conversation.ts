@@ -1652,14 +1652,18 @@ export function openConversation(
     showNarrow();
     // The mode line takes one line where it can (fitBar): at each render,
     // once the fonts loaded, and in the frame after each change of the
-    // window's size. A fit inside the observer would change sizes that the
-    // observers of this frame then miss.
+    // window's size. A fit or a change of the narrow layout inside the
+    // observer would change sizes that the observers of this frame then
+    // miss: the narrow layout can be the taller one, whose scrollbar
+    // narrows the window's content.
     /** The window's width and classes and the mode line's markup at the last fit, which a fit needs only after a change. */
     let fitted = "";
-    const narrow = new ResizeObserver(() => {
-      showNarrow();
-      requestAnimationFrame(fitBar);
-    });
+    const narrow = new ResizeObserver(() =>
+      requestAnimationFrame(() => {
+        showNarrow();
+        fitBar();
+      }),
+    );
     narrow.observe(view);
     signal.addEventListener("abort", () => narrow.disconnect());
     void document.fonts.ready.then(() => {

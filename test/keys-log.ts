@@ -476,6 +476,40 @@ test("b, m, and z open the menus for the row, and m on a side chat's row says th
   await press("ESC");
 });
 
+test("the conversation beside the log narrows without a ResizeObserver loop", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 860,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await load(new URL(`agents/local/${b}`, base).href);
+  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  const conversation = `document.querySelector(".buffer.conversation")`;
+  // At the full width b's conversation fits without a scrollbar.
+  expect(
+    await js<boolean>(
+      `${conversation}.scrollHeight <= ${conversation}.clientHeight`,
+    ),
+  ).toBe(true);
+  await js(
+    `window.loops = []; window.addEventListener("error", (e) => window.loops.push(e.message))`,
+  );
+  await press("M->");
+  await press("M-p");
+  await press("C-x g");
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
+  // The log's split leaves the conversation 768 px wide, where its narrow
+  // layout takes a scrollbar that the wide one did not need.
+  await until(
+    `${conversation}.offsetWidth === 768 && ${conversation}.clientWidth < 768`,
+  );
+  await js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+  expect(await js<string[]>("window.loops")).toEqual([]);
+});
+
 test("at a phone's width the log shows in place of the conversation, and RET and q go back to it", async () => {
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
