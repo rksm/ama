@@ -152,7 +152,8 @@ const PLANNED = /(CLOSED|SCHEDULED|DEADLINE): *([[<][^\]>\n]*[\]>])/g;
 /** A property drawer: only property lines stand between its two lines (org-property-drawer-re). */
 const PROPERTY_DRAWER =
   /[ \t]*:PROPERTIES:[ \t]*\n(?:[ \t]*:\S+:(?:[ \t].*)?\n)*?[ \t]*:END:[ \t]*(?:\n|$)/iy;
-const PROPERTY = /^[ \t]*:(\S+):(?:[ \t]+(.*?))?[ \t]*$/;
+/** A line of a property drawer: its key, and its value if it has one. */
+export const PROPERTY_LINE = /^[ \t]*:(\S+):(?:[ \t]+(.*?))?[ \t]*$/;
 const BEGIN = /^[ \t]*#\+begin_(\S+)[ \t]*(.*)$/i;
 const KEYWORD = /^[ \t]*#\+(\S+?):[ \t]*(.*)$/;
 
@@ -359,7 +360,7 @@ function readHeading(
   const drawer = PROPERTY_DRAWER.exec(text)?.[0] ?? "";
   const properties: Record<string, string> = {};
   for (const property of drawer.split("\n").slice(1, -1)) {
-    const m = PROPERTY.exec(property);
+    const m = PROPERTY_LINE.exec(property);
     if (m && !/^end$/i.test(m[1] as string)) {
       properties[(m[1] as string).toUpperCase()] = m[2] ?? "";
     }
