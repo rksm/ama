@@ -898,7 +898,7 @@ test("k then y forgets the entry, and k then another key keeps it", async () => 
   const keys = await rows();
   const next = keys[keys.indexOf("local:plain") + 1];
   await press("k");
-  expect(await text("#echo")).toContain("y Forget the entry");
+  expect(await text("#echo")).toContain("y Forget closed agent");
   await press("n");
   expect(await text("#echo")).toBe("k n is undefined");
   expect(await selected()).toEqual(["local:plain"]);

@@ -752,7 +752,7 @@ test("? opens the help, filters with its search bar, and ESC or C-g closes it", 
   const filtered = await js<string[]>(
     `[...document.querySelectorAll("#help-sections dd")].map((dd) => dd.textContent ?? "")`,
   );
-  expect(filtered).toContain("Split the window side by side");
+  expect(filtered).toContain("Split window right");
   expect(filtered.length).toBeLessThan(allCount);
   expect(
     await js<number>(`document.querySelectorAll("#help-sections mark").length`),

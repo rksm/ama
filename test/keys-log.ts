@@ -542,12 +542,12 @@ test("b, m, and z open the menus for the row, and m on a side chat's row offers 
   await js(`${LOG}.querySelector(".log-row.k-side").click()`);
   await press("m");
   await until(`!!${menu}`);
-  expect(await items()).toEqual([expect.stringMatching(/^Keep/)]);
+  expect(await items()).toEqual([expect.stringMatching(/^Promote/)]);
   await press("ESC");
   await until(`!${menu}`);
   await press("z");
   await until(`!!${menu}`);
-  expect(await items()).toContainEqual(expect.stringMatching(/^Keep/));
+  expect(await items()).toContainEqual(expect.stringMatching(/^Promote/));
   await press("ESC");
 });
 
