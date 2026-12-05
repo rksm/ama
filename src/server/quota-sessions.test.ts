@@ -36,15 +36,35 @@ test("keeps each session's newest account, newest first, within the affinity's t
       account: "claude-2.json",
       model: "claude-opus-5-5",
       at: now - HOUR,
+      agent: null,
     },
     {
       id: "b",
       account: "claude-1.json",
       model: "claude-opus-5-5",
       at: now - 2 * HOUR,
+      agent: null,
     },
   ]);
   expect(sessions.list(now, 90 * 60_000).map((s) => s.id)).toEqual(["a"]);
+});
+
+test("names each session's agent as the lookup knows it now", () => {
+  const agent = {
+    name: "keys · fable",
+    address: "/closed/storm/fable",
+    closed: true,
+  };
+  const sessions = new ProxySessions(cannedUsage(), (id) =>
+    id === "a" ? agent : null,
+  );
+  const now = Date.parse("2026-12-05T12:00:00Z");
+  sessions.take(record("a", "claude-1.json", now));
+  sessions.take(record("b", "claude-1.json", now));
+  expect(sessions.list(now, null).map((s) => [s.id, s.agent])).toEqual([
+    ["a", agent],
+    ["b", null],
+  ]);
 });
 
 test("starts the stream once, and again after it ended", async () => {
@@ -107,7 +127,13 @@ test("subscribes with the key over the Redis protocol and reads each record", as
     "*2\r\n$4\r\nAUTH\r\n$10\r\nsecret-key\r\n*2\r\n$9\r\nSUBSCRIBE\r\n$5\r\nusage\r\n",
   );
   expect(sessions.list(at, null)).toEqual([
-    { id: "s1", account: "claude-1.json", model: "claude-opus-5-5", at },
+    {
+      id: "s1",
+      account: "claude-1.json",
+      model: "claude-opus-5-5",
+      at,
+      agent: null,
+    },
   ]);
 });
 

@@ -374,7 +374,9 @@ export async function startDashboard(options: DashboardOptions) {
     options.askQuota,
     quotaHistory,
     quotaPolicy,
-    new ProxySessions(options.watchUsage ?? watchUsage),
+    new ProxySessions(options.watchUsage ?? watchUsage, (session) =>
+      store.agentOfSession(session),
+    ),
   );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
