@@ -571,8 +571,13 @@ test(
     expect(
       await post("notes", { title: "x", to: { file: "new.org", under: null } }),
     ).toEqual([
-      409,
-      { kind: "changed", error: "new.org is not there", files: [] },
+      400,
+      {
+        kind: "refused",
+        error:
+          "new.org is not there: ama makes only inbox.org and trash.org, so make the file first",
+        files: [],
+      },
     ]);
     expect(
       await post("notes", { title: "TODO", to: { file: "inbox.org" } }),

@@ -172,8 +172,9 @@ describe("a new note", () => {
         { title: "Lost" },
       ),
     ).toEqual({
-      kind: "changed",
-      message: "projects/tidepool.org is not there",
+      kind: "refused",
+      message:
+        "projects/tidepool.org is not there: ama makes only inbox.org and trash.org, so make the file first",
       texts: {},
     });
     expect(existsSync(join(dir, "projects"))).toBe(false);
@@ -596,7 +597,7 @@ describe("a move", () => {
           under: null,
         })
       ).kind,
-    ).toBe("changed");
+    ).toBe("refused");
     expect(text("journal.org")).toBe(NOTES);
     expect(
       (

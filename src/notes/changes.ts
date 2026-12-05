@@ -287,8 +287,9 @@ class Gone extends Error {}
 /**
  * One change of a file: reads it, makes the new text with `make`, and writes
  * it in place of the text that it read, or tries again when the file changed
- * in between. A missing file fails, but with `adds`, inbox.org and trash.org
- * start empty, since ama makes them when a note first goes there. `make`
+ * in between. A missing file answers changed. With `adds`, a note goes into
+ * the file: then inbox.org and trash.org start empty, since ama makes them
+ * when a note first goes there, and another missing file is refused. `make`
  * throws an OrgEditError for a refusal, and Gone when the heading is not
  * there, and it can answer a Result instead of a text, which ends the change
  * without a write.
@@ -301,8 +302,12 @@ async function changeFile(
 ): Promise<Result> {
   for (let tries = 0; tries < TRIES; tries++) {
     const read = await readText(folder.dir, file);
-    if (!read && !(adds && (file === INBOX || file === TRASH)))
-      return changed(`${file} is not there`);
+    if (!read && !adds) return changed(`${file} is not there`);
+    // A note can go only into a file that is there, or that ama makes (D30).
+    if (!read && file !== INBOX && file !== TRASH)
+      return refused(
+        `${file} is not there: ama makes only ${INBOX} and ${TRASH}, so make the file first`,
+      );
     const old = read?.text ?? null;
     let text: string | Result;
     try {
