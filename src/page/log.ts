@@ -10,14 +10,14 @@
 // The log shows in a window beside the conversation (C-x g,
 // conversation-branches.ts). A move of its cursor changes nothing in the
 // other window. SPC shows the row there: its branch's conversation at the
-// row's block. RET does the same and makes the row's branch the current
-// one, and the log keeps the keys. M-RET also moves to that conversation,
+// row's block. M-RET does the same and makes the row's branch the current
+// one, and the log keeps the keys. RET also moves to that conversation,
 // and q puts the windows back as they were before the log. On a branch's
 // newest row, RET and M-RET show the end of the conversation, its last
 // block, since the agent went on after the row's prompt. In a window too
 // narrow for two (style.css), only the active window shows, so the log
-// shows in place of the conversation, and SPC and RET move to the
-// conversation as M-RET does.
+// shows in place of the conversation, and SPC and M-RET move to the
+// conversation as RET does.
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
 // and block, with the current branch, and on a side chat's row its agent's
@@ -127,8 +127,8 @@ const MARKUP = `
   <span><kbd data-key="next-branch"></kbd> <kbd data-key="previous-branch"></kbd> branches</span>
   <span><kbd data-key="branch-point"></kbd> branch point</span>
   <span><kbd data-key="show-row"></kbd> show</span>
-  <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="visit"></kbd> go there</span>
+  <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
   <span><kbd data-key="reset-branch"></kbd> reset</span>
@@ -300,10 +300,14 @@ export function openLog(
     const edges = [".page-head", ".log-hint"].map(
       (part) => root.querySelector(part) as HTMLElement,
     );
-    const clear = new ResizeObserver(() => {
+    const measure = () => {
       root.style.setProperty("--head-height", `${edges[0]?.offsetHeight}px`);
       root.style.setProperty("--hint-height", `${edges[1]?.offsetHeight}px`);
-    });
+    };
+    // At once too: the first row can scroll into view before the
+    // observer's first call.
+    measure();
+    const clear = new ResizeObserver(measure);
     for (const edge of edges) clear.observe(edge);
     signal.addEventListener("abort", () => clear.disconnect());
     const echo = (text: string) => showEcho(text, false, signal);
