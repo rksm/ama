@@ -11,13 +11,18 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  mergeEndText,
+  mergeMarkerText,
+  newMergeId,
+} from "../src/conversation/marker.ts";
 import { newestPage } from "../src/conversation/read.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
-import { startRunner } from "../src/runner/runner.ts";
+import { START, startRunner } from "../src/runner/runner.ts";
 import { killUnit, unitState } from "../src/runner/units.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
@@ -348,6 +353,105 @@ test("ama agent start --branch-of starts a branch that runs as its parent, kept 
   ]);
   expect(bad.code).not.toBe(0);
   expect(bad.stderr).toContain("no turn");
+  const branchAt = (at: string) =>
+    ama([
+      "agent",
+      "start",
+      "--id",
+      name(),
+      "--workspace",
+      "w1",
+      "--branch-of",
+      parent.id,
+      "--at",
+      at,
+    ]);
+  expect((await branchAt("0x10")).stderr).toContain("must be a byte offset");
+
+  // After a harness switch, the next harness knows none of the earlier
+  // stint's prompts, so a branch cannot end in it.
+  const switched = await ama(
+    ["agent", "harness", parent.id, "--profile", "-"],
+    JSON.stringify({ harness: "fake", ...claudeFake(root, "fake-b") }),
+  );
+  expect(switched.json()).toEqual({ ok: true });
+  expect((await branchAt(String(reply?.at))).stderr).toContain(
+    "after the agent's last harness switch",
+  );
+});
+
+test("a branch leaves before or after a merge as a prompt, which is a turn, and keeps a merge of turns with the turn before it", async () => {
+  const source = {
+    agent: "other",
+    name: "other",
+    harness: "claude",
+    model: null,
+  };
+  const asPrompt = newMergeId();
+  const asHistory = newMergeId();
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-a", conversation, [
+    ["First?", "One."],
+    [
+      `${mergeMarkerText({ id: asPrompt, way: "message", source, upto: 10 })}\n\nThe other branch found teal.`,
+      "Noted.",
+    ],
+    [mergeMarkerText({ id: asHistory, way: "turns", source, upto: 20 })],
+    ["Theirs?", "Yes."],
+    [mergeEndText(asHistory, "other")],
+    ["Last?", "Done."],
+  ]);
+  const parent = await start({
+    profile: { harness: "fake", ...claudeFake(root, "fake-a") },
+    args: ["--continue", conversation],
+  });
+  const read = await until(
+    parent.id,
+    (r) => r.conversation?.configDir === join(root, "fake-a"),
+  );
+  const entries = (await newestPage(read, null))?.entries ?? [];
+  const at = (text: string) => {
+    const found = entries.find((e) => "text" in e && e.text === text);
+    if (!found) throw new Error(`no entry ${text}`);
+    return found as typeof found & { id?: string };
+  };
+  const merge = entries.find(
+    (e) => e.kind === "divider" && e.merge?.id === asPrompt,
+  ) as { id?: string } | undefined;
+  expect(merge?.id).toBeTruthy();
+
+  const branchAt = async (entry: string) => {
+    const id = name();
+    started.push(id);
+    const result = await ama([
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--workspace",
+      "w1",
+      "--branch-of",
+      parent.id,
+      "--at",
+      String(at(entry).at),
+    ]);
+    expect(result.stderr).toBe("");
+    const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), id);
+    return JSON.parse(await readFile(join(dir, START), "utf8"));
+  };
+  // Before the merge as a prompt: the cut ends before its prompt.
+  expect(await branchAt("One.")).toMatchObject({
+    branch: { parent: parent.id, turns: 1 },
+    from: { cut: { last: at("First?").id, next: merge?.id } },
+  });
+  // After it: the merge's reply ends turn 2, and the merge of turns that
+  // follows stays with it, as the cut before the next prompt keeps it.
+  for (const entry of ["Noted.", "Yes."]) {
+    expect(await branchAt(entry)).toMatchObject({
+      branch: { parent: parent.id, turns: 2 },
+      from: { cut: { last: merge?.id, next: at("Last?").id } },
+    });
+  }
 });
 
 test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {
