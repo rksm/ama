@@ -114,7 +114,7 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D49 | ama writes the day's name of a date in English, such as =Sat=, on every machine and in every locale. |
 | D50 | A note is done when its heading has a done word of its file. The done box sets ~DONE~ and a ~CLOSED~ date, as Emacs does. Clearing it removes the date and sets the file's first open word, which is ~TODO~ with org's words and with Robert's. Robert: "give it back the ~TODO~ word". A label is an org tag. |
 | D51 | ama writes the property ~CREATED~, the date and time of its making, into each note that it makes. The newest note of a conversation (D7) is the one with the newest ~CREATED~. Robert: "creation date". The property's name is the agent's pick, after org's common one. |
-| D52 | Copilot shows its suggestions in the notes' editors, the edit of a document and the edit of a card, as in the prompt box. A setting ~notes.copilot~ turns it off there, and its default is on. It matters only while ~completion.copilot~ is on. Robert: "Enable it, config setting for disabling it in notes." With ~completion.copilot-model: github~, text of the notes then goes to GitHub. The setting's name is the agent's pick. |
+| D52 | Copilot shows its suggestions in the notes' editors, the edit of a document and the edit of a card, as in the prompt box. A setting ~notes.copilot~ turns it off there, and its default is on. It matters only while ~completion.copilot~ is on. Robert: "Enable it, config setting for disabling it in notes." With ~completion.copilot-model: github~, text of the notes then goes to GitHub. The setting's name is the agent's pick. A card's edit reads the setting through ~savedNotesCompletion~ in =src/page/start.ts=. |
 | D53 | The browser's spell checker stays on in an edit, as in the prompt box. Robert: "Yes, keep it on." |
 | D54 | On a heading, the picker of =l= works on org tags as they are written, so a tag with an uppercase letter, such as ~:URGENT:~, comes off and goes on. The labels of agents and workspaces stay lowercase. Robert: "Fix it now". |
 
@@ -225,7 +225,7 @@ The page as step 3 built it, where the mockup and the lists above left a choice:
 - A followed link in =/notes= gets its own entry in the browser's history (F45), so Back comes back to the note that held it.
 - During an edit, a row of the same file in the tree moves the editor's cursor to its heading. A row of another file, and each command of a heading, is refused with a word on how the edit ends.
 - An open edit comes back when its window shows the page again: after Back, Forward, a switch to another buffer, and a reload. The window keeps it at each pause after a change, while its two texts together have under 1 MB (O25).
-- Copilot is off in the edit as step 3 built it, and the word completion and the snippets work. D52 turns Copilot on, with its setting.
+- Copilot shows its suggestions in the edit, with the prompt box's commands and keys, unless ~notes.copilot~ is off (D52). The edit sends the text around the cursor, not the file (F50). A pause asks at the end of a paragraph (O28). The word completion and the snippets work.
 - The document stays under the edit, hidden, so its folds and its scroll are there at the edit's end.
 
 Robert did not pick the finder, a palette that finds files and headings by words, and no list view of all notes (D40).
@@ -351,7 +351,7 @@ More rules of the routes:
 
 - The state ~open~ of the filter means a heading with an open TODO word. A heading without a word is neither open nor done.
 - A tag of the filter counts as a heading's own, or as one that it inherits.
-- The tags of a note change by labels to add and to remove, so a change of the tags in between stays. A label becomes a tag at the route.
+- The tags of a note change by tags to add and to remove, so a change of the tags in between stays. The route takes org tags as written, in either case, and a label's hyphen becomes ~_~ (D54). It refuses a name that is no tag after that, with the reason.
 - The stream's event ~org~ carries the heads by file: the paths of the files that changed, and all tied notes in them now. A stream starts with all heads.
 - A page cannot compute a text's version itself. It takes the version from the file's route and from each change's answer.
 - The names in the conflict marks, and the lines that count as a mark, have one home, =src/view/org.ts=: the merge, the edit's refusal, and the editor's color read them there.
@@ -498,6 +498,7 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F48 | Two traps of the page's markup. An org editor measures its height as 0 inside a hidden parent, so the edit shows its box before it builds the editor. The class ~segment~ sets ~display: flex~, which wins over the attribute ~hidden~, so a hidden segment of the mode line still drew its separator: a check reads what shows, and not the property. | ~org-page-3~, =src/page/notes-edit.ts= and =notes.css= |
 
 | F49 | The merge of ~live~ into this branch on 2026-12-06, for the apply of step 3. Git put live's changes of the old =src/page/notes.ts= onto the new page of that name: they belong into =src/page/old-notes.ts=. =src/page/commands.ts= holds a name for =M-x= for each command of each page's table, and a unit test checks that, so a new command of a page needs a line there. That file knows the page ~old-notes~ now, with the overrides that ~live~ wrote for the old page. A check of ~live~ that reads a Markdown note with a log link loads =/old-notes= now (=test/keys-status.ts=). The new page hands each ~ama:~ link to the frame's ~followLink~, which follows live's new log links too. | The merge 10b3ccc3, 2026-12-06 |
+| F50 | What the edit of a notes file would send to Copilot. For a made-up file of 200 kB with the cursor in its middle, each pause sent 205 kB from the page to the server, the whole text to Copilot's language server, and 205 kB to llama-server: nothing bounded the draft. An org editor now sends at most 12,000 characters before the cursor and as many after it, cut at line starts, with the cursor's line whole, and without the prompt box's frame of the conversation (~draftWindow~ in =src/page/copilot.ts=). The window's start moves about once a typed line, so a local model's prompt cache helps less than in the prompt box. How much of the window GitHub's language server passes on is not measured, since no check may reach GitHub. | The worker org-fixes-1, with a stand-in for llama-server, 2026-12-06 |
 
 * Open points
 
@@ -530,6 +531,7 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O25 | What an open edit can still lose. The window keeps it at a pause, so the text of the last 300 ms before Back or a buffer switch is gone. An edit whose two texts together pass 1 MB is not kept at all, and the page says so at its start. The reload snapshot holds both texts too, which nears the limit of ~sessionStorage~ at 2 MB. |
 | O26 | +The browser's spell checker is on in the edit, as in the prompt box, and underlines names in org source. Robert says whether it stays.+ D53: it stays. |
 | O27 | Small gaps of the page. A page that loads at a file that the tree does not list yet selects the first row. The cursor's =C-n= skips a tie's chip line, which holds no text. |
+| O28 | Where a pause asks Copilot in a notes file. Robert's default, ~completion.copilot-inside-text: false~, asks only at the end of the text, which is almost never where he writes in a file. So an org editor counts the end of a paragraph as the end: only white space follows the cursor on its line, and the next line is blank, a heading, or missing. An edit in the middle of a paragraph or a list gets no suggestion, and =C-c q c= asks anywhere. The rule is the agent's pick. Robert was told and can overrule it. |
 
 * Steps
 
