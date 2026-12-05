@@ -32,6 +32,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =src/runner/holder.test.ts=, in ~just test~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at a load of about 3.6, right after three ~just keys~ runs, on =meta-1-opus-xcz29= with a change to the margin notes only (no change to the runner). It failed after 23 ms; the run's output was not kept. The file passed alone right after, 4 of 4, and the next full run passed, 1714 of 1714.
 
+** "a command approval offers Codex's decisions, and a reason follows a denial"
+
+- File :: =src/runner/codex.test.ts=, in ~just test~.
+- Seen :: [2026-12-05 Sat], once: in a full ~just test~ on the branch ~org-notes~ at a load of 3.2, the first expectation after ~adapter.prompt~ failed, the one on the last message that the adapter sent (line 359). The file passed alone right after, and the next full run passed. The branch changes nothing in =src/runner/=.
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
