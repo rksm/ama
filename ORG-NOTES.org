@@ -29,7 +29,7 @@ Robert then said that step 1 starts, and that workers do it. Two workers of ~rus
 
 Robert answered step 1's questions the same day (D49, D50, O15), and said that step 2 starts, with workers on Opus at the effort high. Two of them built it: ~org-changes-1~ the changes of a note on the files, in =src/notes/=, which the server and later ~ama notes~ share, and ~org-server-1~ the server's side. Step 2 is done and on the branch ~org-notes~ (F35 to F38, [[*The server]]). It shows nothing in the app, and nothing of it is live.
 
-Step 3 is next, once Robert says so. It is the first step with a page, so it shows him screenshots first. The points O16 to O19 came out of step 2, for steps 3 and 6. One reading of the agent's waits for his word: the default file of a new note (D7, [[*Files]]).
+Robert then decided that each note of ama gets a creation date (D51), which names the newest note of a conversation, and said that step 3 starts, again with workers on Opus at the effort high. Four build it: ~org-created-1~ the creation date, ~org-render-1~ the renderer, ~org-editor-1~ the editor of the edit, and ~org-page-1~ the page. Step 3 is the first step with a page, so Robert sees screenshots before anything goes live. The points O16 to O19 came out of step 2, for steps 3 and 6.
 
 * Goal
 
@@ -55,7 +55,7 @@ One idea carries the design. A note is an org heading in a file that both Emacs 
 
 * Decisions
 
-Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, D43 to D47 on the plan, D48 on the results of step 0, and D49 and D50 on the results of step 1.
+Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, D43 to D47 on the plan, D48 on the results of step 0, D49 and D50 on the results of step 1, and D51 on the results of step 2.
 
 | ID  | Decision |
 |-----+----------|
@@ -109,6 +109,7 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D48 | A file over 1 MB edits as every other file does, whole, and its lag stays for now (F20, F23). Step 3 brings the editor's own share of it down, and use shows whether that is enough. Robert: "accepted for now". |
 | D49 | ama writes the day's name of a date in English, such as =Sat=, on every machine and in every locale. |
 | D50 | A note is done when its heading has a done word of its file. The done box sets ~DONE~ and a ~CLOSED~ date, as Emacs does. Clearing it removes the date and sets the file's first open word, which is ~TODO~ with org's words and with Robert's. Robert: "give it back the ~TODO~ word". A label is an org tag. |
+| D51 | ama writes the property ~CREATED~, the date and time of its making, into each note that it makes. The newest note of a conversation (D7) is the one with the newest ~CREATED~. Robert: "creation date". The property's name is the agent's pick, after org's common one. |
 
 * Design
 
@@ -131,6 +132,7 @@ A new note on marked text looks like this in its file (D25, D26):
 ,* TODO How does it pick its speed?                                   :replay:
 :PROPERTIES:
 :ID:       how-does-it-pick-its-speed-u7i3o
+:CREATED:  [2026-12-05 Sat 14:20]
 :AMA_SOURCE: ama:storm:cache-eviction-k3p9x#52040.0.mx7l3b2c
 :AMA_RANGE: 114-188
 :AMA_FROM: reply at 14:12 · cache eviction
@@ -148,6 +150,7 @@ Does it sleep through the gaps?
 | ~AMA_RANGE~        | Two offsets in the block's rendered text, which bound the marked text. A tie to a whole block or to a conversation has none. |
 | ~AMA_FROM~         | The names as they were when ama wrote the tie, such as the block's kind, its time, and the agent's name. It still says where the note came from after the conversation is gone. |
 | ~ID~               | The note's ID, for links. ama makes it from the title's words, as it makes an agent's ID. |
+| ~CREATED~          | When ama made the note, as a date that is not active (D51). A heading that Robert wrote has none. |
 | ~AMA_DELETED_FROM~ | In =trash.org= only: the file that the note came from, and when (D31). |
 
 The rules of a file:
@@ -161,7 +164,7 @@ The rules of a file:
 - A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. Its notes show beside no conversation and in no list of the palette.
 - A file whose name holds =.sync-conflict-= is no notes file (F14). The tree lists it as a problem, so that its notes show nowhere twice.
 - ama makes =inbox.org=, =trash.org=, and =agents/<project>/ama.org= when it first needs them. It makes no other file (D30). A new note or a move into another file that is not there is refused.
-- The default file of a new note on a conversation (D7) is the file that holds the conversation's newest note. A note has no time of its own in its file. So ama takes, among the files that hold a note tied to the conversation, the one that was written last, and =inbox.org= without such a file. This reading is the agent's. Robert was told, and has not answered yet.
+- The default file of a new note on a conversation (D7) is the file that holds the conversation's newest note: the one with the newest ~CREATED~ (D51). A note without that property counts as older than each note with one. Without a note on the conversation, the file is =inbox.org=.
 - ~AMA_FROM~ is what the block is, then the agent's name, as in =reply at 14:12 · cache eviction=. The page names the first part, as it does for a source of today's notes, and the server the second.
 - A change names its heading by the file and the ~ID~. A heading without an ~ID~, which Robert wrote in Emacs, is named by its place in the text that the page read and by that text's version. ama writes no ~ID~ just to change a heading (D6). So such a change finds its heading only while the file still holds that very text. Otherwise it fails, and the page reads the file again.
 - Git does not track the folder (D36). Syncthing carries it and keeps old versions.
@@ -515,16 +518,16 @@ How the work runs:
 ** DONE 2: The server [5/5]
 - Needs: 1
 - Who: the workers org-changes-1 and org-server-1 of agent rustic-heron-6dr6b, 2026-12-05
-- Result: 022936c9 to 3b7a691b on ~org-notes~. [[*The server]] says what it built: the setting, the cache in =src/server/org.ts=, the JSON in =src/view/org.ts=, three read routes and three change routes under =/api/org=, the stream's event ~org~, and the changes of a note as operations in =src/notes/changes.ts=, which ~ama notes~ will share. ~just check~, ~just test~, and ~just smoke~ pass on the joined branch. The pages do not use any of it yet: =src/page/store.ts= passes the new event by. The Markdown notes now always use the folder =notes= of the state folder, and share it with the org notes while ~notes-dir~ is ~null~. =BRIEF.org= has the new setting and the new meaning of ~notes-dir~ in "Config file". Its section "Notes" waits for step 8. Open from it: O16 to O19, and Robert's word on the default file of a new note ([[*Files]]).
+- Result: 022936c9 to 3b7a691b on ~org-notes~. [[*The server]] says what it built: the setting, the cache in =src/server/org.ts=, the JSON in =src/view/org.ts=, three read routes and three change routes under =/api/org=, the stream's event ~org~, and the changes of a note as operations in =src/notes/changes.ts=, which ~ama notes~ will share. ~just check~, ~just test~, and ~just smoke~ pass on the joined branch. The pages do not use any of it yet: =src/page/store.ts= passes the new event by. The Markdown notes now always use the folder =notes= of the state folder, and share it with the org notes while ~notes-dir~ is ~null~. =BRIEF.org= has the new setting and the new meaning of ~notes-dir~ in "Config file". Its section "Notes" waits for step 8. Open from it: O16 to O19. Robert's word on the default file of a new note came as D51.
 - [X] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
 - [X] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
 - [X] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces. An ~OrgEditError~ is the editor's mistake and answers as one, with its message. A file that is no UTF-8 text lists as a problem, as a conflict copy does.
 - [X] A new tie gets its ~AMA_FROM~ from the agent that its link names, and the server refuses a link to an agent that it does not know, as today.
 - [X] The frame's stream carries the heads of the tied notes and the paths of the files that changed (rule 6). Unit tests, and a part of ~just smoke~: a route writes a note, a write by hand changes it, and the stream shows both.
 
-** TODO 3: The notes page [0/7]
+** DOING 3: The notes page [0/7]
 - Needs: 2
-- Who:
+- Who: the workers org-created-1, org-render-1, org-editor-1, and org-page-1 of agent rustic-heron-6dr6b, 2026-12-05
 - Result:
 - [ ] =src/page/org.ts=: the renderer, in which each piece of text knows its place in the source (F7). Unit tests of the map both ways.
 - [ ] The page as one buffer =/notes= under the frame's contract: the tree and the document, the folds, the tree that follows the cursor, and the cursor of =src/page/point.ts= in the document. Today's page moves to =/old-notes= until step 5.
