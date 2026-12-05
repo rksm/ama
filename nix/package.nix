@@ -15,6 +15,7 @@
   gnutar,
   ripgrep,
   omnisession,
+  bubblewrap,
 }:
 let
   fs = lib.fileset;
@@ -87,19 +88,24 @@ stdenvNoCC.mkDerivation {
     # Antigravity harness switch runs `omni` on the agent's machine, so the
     # runner's own executable (`libexec/all-my-agents/ama`) gets this PATH too.
     # The session search (`ama agent search`) runs ripgrep on the agent's machine.
+    # On Linux, Codex's sandbox looks for bwrap on PATH, and without it logs
+    # an error at each start and runs its bundled copy.
     for program in $out/bin/ama $out/libexec/all-my-agents/ama $out/libexec/all-my-agents/rollback $out/libexec/all-my-agents/launchd-serve; do
       wrapProgram $program \
         --prefix PATH : ${
-          lib.makeBinPath [
-            bun
-            coreutils
-            gnugrep
-            findutils
-            flock
-            gnutar
-            ripgrep
-            omnisession
-          ]
+          lib.makeBinPath (
+            [
+              bun
+              coreutils
+              gnugrep
+              findutils
+              flock
+              gnutar
+              ripgrep
+              omnisession
+            ]
+            ++ lib.optionals stdenvNoCC.hostPlatform.isLinux [ bubblewrap ]
+          )
         }
     done
     runHook postInstall
