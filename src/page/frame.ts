@@ -1023,12 +1023,10 @@ function pickedAddress(id: string, name: string): string {
 
 /** C-x b: the buffer menu, whose pick the active window shows. */
 function switchToBuffer(): void {
-  const window = activeWindow();
   openBufferMenu(
     "Switch to buffer",
     tab.recent,
     shownBuffers(),
-    window && bufferOf(window.address),
     (name) => show(active, pickedAddress(active, name)),
     switchToBuffer,
   );
@@ -1036,12 +1034,10 @@ function switchToBuffer(): void {
 
 /** C-x 4 b: the buffer menu, whose pick the other window shows. */
 function switchToBufferOtherWindow(): void {
-  const window = activeWindow();
   openBufferMenu(
     "Switch to buffer in the other window",
     tab.recent,
     shownBuffers(),
-    window && bufferOf(window.address),
     (name) => {
       // The show adds the history entry of the window that becomes active.
       leave();
