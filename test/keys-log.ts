@@ -284,20 +284,37 @@ test("C-x g opens the log beside the conversation, at the row of the selected bl
   );
 });
 
-test("n and p move the cursor, and the conversation beside follows to the row's block", async () => {
+test("n and p move the cursor and leave the conversation beside as it is, and SPC shows the row's block there", async () => {
   await openLog();
+  const beside = () =>
+    js<string>(
+      `JSON.parse(sessionStorage.getItem("ama-layout")).children?.[1]?.node.address.split("#")[0]`,
+    );
   await press("p");
   expect(await logRow()).toBe(await rowKey(root, "prompt", String(R4[0])));
-  await until(
-    `${JSON.stringify(`/agents/local/${root}`)} === JSON.parse(sessionStorage.getItem("ama-layout")).children?.[1]?.node.address.split("#")[0]`,
+  // A click selects too, and the conversation stays b's.
+  const r3 = await rowKey(root, "prompt", String(R3[0]));
+  const r4Row = await rowKey(root, "prompt", String(R4[0]));
+  await js(`${LOG}.querySelector('.log-row[data-key="${r3}"]').click()`);
+  expect(await logRow()).toBe(r3);
+  await js(`${LOG}.querySelector('.log-row[data-key="${r4Row}"]').click()`);
+  expect(await logRow()).toBe(r4Row);
+  expect(await beside()).toBe(`/agents/local/${b}`);
+  await press("SPC");
+  await waitFor(
+    async () => (await beside()) === `/agents/local/${root}`,
+    "the root's conversation beside the log",
   );
   const r4 = await entryOf(root, "prompt", String(R4[0]));
   await waitFor(
     async () => (await conversationBlock()) === `${r4.at} 0`,
     "the root's conversation at R4",
   );
-  // The log keeps the keys.
+  // The log keeps the keys, and SPC changes no current branch.
   expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  expect(
+    await js<string>(`${LOG}.querySelector(".ref.current").textContent`),
+  ).toContain("reconnect B");
   await press("n");
   expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
 });
@@ -369,11 +386,12 @@ test("RET makes the row's branch current and keeps the log active, M-RET goes to
   expect(
     await js<string>(`${LOG}.querySelector(".ref.current")?.textContent`),
   ).toBe("stateless token");
-  // C-x g goes back to the log, now from c, at C4. A move to B3 shows b
+  // C-x g goes back to the log, now from c, at C4. SPC on B3 shows b
   // beside, and q closes the log and shows c again, as before the log.
   await press("C-x g");
   await until(`document.querySelector(".window.active .buffer.log") !== null`);
   await press("p");
+  await press("SPC");
   await waitFor(
     async () =>
       (await addresses())[1]?.startsWith(`/agents/local/${b}`) ?? false,
@@ -435,11 +453,12 @@ test("x resets the row's branch to the row's turn: the Rewind dialog asks about 
 
 test("the current branch is the one whose conversation had the cursor last", async () => {
   await openLog();
-  // The cursor on the root's R2 shows the root beside the log; the current
+  // SPC on the root's R2 shows the root beside the log; the current
   // branch stays b until the root's conversation takes the cursor.
   await js(
     `${LOG}.querySelector('.log-row[data-key="${await rowKey(root, "prompt", String(R2[0]))}"]').click()`,
   );
+  await press("SPC");
   await waitFor(
     async () =>
       (await addresses())[1]?.startsWith(`/agents/local/${root}`) ?? false,

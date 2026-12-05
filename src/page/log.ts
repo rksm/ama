@@ -8,13 +8,13 @@
 // rows and the lanes out.
 //
 // The log shows in a window beside the conversation (C-x g,
-// conversation-branches.ts), and the conversation in the other window
-// follows the log's cursor: it shows the row's branch at the row's block.
-// RET makes the row's branch the current one and shows it there, and the
-// log keeps the keys. M-RET also moves to its conversation, and q puts the
-// windows back as they were before the log. In a window too narrow for two
-// (style.css), only the active window shows, so the log shows in place of
-// the conversation, the cursor's moves do not follow, and RET moves to the
+// conversation-branches.ts). A move of its cursor changes nothing in the
+// other window. SPC shows the row there: its branch's conversation at the
+// row's block. RET does the same and makes the row's branch the current
+// one, and the log keeps the keys. M-RET also moves to that conversation,
+// and q puts the windows back as they were before the log. In a window too
+// narrow for two (style.css), only the active window shows, so the log
+// shows in place of the conversation, and SPC and RET move to the
 // conversation as M-RET does.
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
@@ -118,6 +118,7 @@ const MARKUP = `
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="next-branch"></kbd> <kbd data-key="previous-branch"></kbd> branches</span>
   <span><kbd data-key="branch-point"></kbd> branch point</span>
+  <span><kbd data-key="show-row"></kbd> show</span>
   <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="visit"></kbd> go there</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
@@ -404,7 +405,7 @@ export function openLog(
     }
 
     // -----------------------------------------------------------------------
-    // The cursor and the conversation that follows it
+    // The cursor and the conversation beside the log
 
     /** Shows the row in the other window, or with `focus` goes there. */
     function show(row: Row | undefined, focus: boolean) {
@@ -413,33 +414,6 @@ export function openLog(
       if (!address) return echo("No page shows this row");
       way.followed = true;
       followInOtherWindow(root, address, focus);
-    }
-
-    /** The conversation follows the cursor, where two windows show. */
-    function follow(): void {
-      if (!matchMedia(ONE_WINDOW).matches) show(selectedRow(), false);
-    }
-
-    function step(
-      how:
-        | "next-row"
-        | "previous-row"
-        | "first-row"
-        | "last-row"
-        | "page-down"
-        | "page-up",
-      arg?: Parameters<typeof moveSelection>[1],
-    ): void {
-      const before = selectedItem()?.key;
-      moveSelection(how, arg);
-      if (selectedItem()?.key !== before) follow();
-    }
-
-    /** Selects the row and the conversation follows. */
-    function goTo(row: Row | null | undefined): void {
-      if (!row) return;
-      select(row.key, true);
-      follow();
     }
 
     /** M-n and M-p: the newest row of the next or the previous branch. */
@@ -455,7 +429,7 @@ export function openLog(
           : (at + by + tips.length) % tips.length;
       const lane = tips[index];
       if (!lane) return;
-      goTo(lane.tip);
+      if (lane.tip) select(lane.tip.key, true);
       const status = statusOfLane(lane);
       echo(
         `${lane.name}${status && status !== "closed" ? `: ${STATUS[status].label.toLowerCase()}` : status ? ": closed" : ""}`,
@@ -464,7 +438,6 @@ export function openLog(
 
     function setLevel(next: Level): void {
       const row = selectedRow();
-      const before = selectedItem()?.key;
       level = next;
       update();
       // The cursor stays on its row, or on the row of its lane before it.
@@ -475,7 +448,6 @@ export function openLog(
           lane?.tip;
         if (near) select(near.key, true);
       }
-      if (selectedItem()?.key !== before) follow();
       echo(`Level ${next}: ${LEVELS[next].title.toLowerCase()}`);
     }
 
@@ -490,10 +462,7 @@ export function openLog(
       else folded.add(row.lane.key);
       update();
       const tip = graph?.lanes.find((lane) => lane.id === row.lane.id)?.tip;
-      if (tip && tip.key !== row.key) {
-        select(tip.key, true);
-        follow();
-      }
+      if (tip && tip.key !== row.key) select(tip.key, true);
     }
 
     /**
@@ -543,12 +512,12 @@ export function openLog(
     }
 
     const RUN: Run<typeof LOG> = {
-      "next-row": (arg) => step("next-row", arg),
-      "previous-row": (arg) => step("previous-row", arg),
-      "first-row": () => step("first-row"),
-      "last-row": () => step("last-row"),
-      "page-down": (arg) => step("page-down", arg),
-      "page-up": (arg) => step("page-up", arg),
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveSelection("last-row"),
+      "page-down": (arg) => moveSelection("page-down", arg),
+      "page-up": (arg) => moveSelection("page-up", arg),
       recenter: () => recenter(),
       "next-branch": () => stepBranch(1),
       "previous-branch": () => stepBranch(-1),
@@ -560,7 +529,7 @@ export function openLog(
           return echo(
             `"${row.lane.name}" shares no turn with "${row.lane.parent.name}"`,
           );
-        goTo(row.lane.from);
+        select(row.lane.from.key, true);
         echo(`Where "${row.lane.name}" left "${row.lane.parent.name}"`);
       },
       "select-branch": () => choose(matchMedia(ONE_WINDOW).matches),
@@ -617,14 +586,13 @@ export function openLog(
       { signal },
     );
 
-    // A click selects the row, and the conversation follows; a double click goes there.
+    // A click selects the row, and a double click goes to its conversation.
     rowsBox.addEventListener(
       "click",
       (e) => {
         const item = (e.target as Element).closest<HTMLElement>(".log-row");
         if (!item?.dataset.key) return;
         select(item.dataset.key);
-        follow();
       },
       { signal },
     );

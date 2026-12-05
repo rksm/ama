@@ -3318,7 +3318,7 @@ export const LOG = [
       },
       {
         name: "show-row",
-        label: "Preview block in conversation (keep focus)",
+        label: "Show selected row in conversation (keep focus)",
         keys: ["SPC"],
       },
       {
