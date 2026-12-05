@@ -172,6 +172,44 @@ Each chunk writes its design here while it works: what it built, where, and why,
 
 *** A
 
+**** The branch link
+
+A fork starts a branch: a new agent whose record holds ~branch: { parent, turns }~ (=src/runner/record.ts=), the agent whose conversation the fork copied and how many of its turns the fork kept. The runner writes it once, at the start, and no later write drops it, so the link holds through a close, a resume, a restart, a harness switch, a rewind, and an edit's copy, and the closed list keeps it in the record's view (~RecordView.runner.branch~). ~GET /api/agents~ names it as ~AgentJson.branch~.
+
+The link names no block of the parent. Each harness writes its fork's copy in a form of its own: Claude Code copies the lines under a new session, and writes the file only at the first prompt; Codex writes a rollout whose =history_base= names the source; Pi writes a new file with a new header; Antigravity copies its store and transcript under a new ID. So no reader relies on equal offsets or IDs across a copy. A branch shares its parent's first ~turns~ turns as long as their prompts read the same in both conversations: an edit or a rewind of a shared prompt, in either one, ends the sharing there. The cap keeps a branch whose first own prompt repeats the parent's next one, as when Robert tries the same prompt on another model, from counting it as shared.
+
+A turn is a prompt and what follows it, up to the next prompt (=src/conversation/turns.ts=). A prompt that Claude took in during a turn, and a Codex steer, which repeats its turn's ID, go on with the turn. The entries that a merge of turns brought (~merged~) are no turns of the conversation's own, and a merge as a prompt is a divider, not a prompt. Every turn and block is named in the offsets of the conversation that shows it, as the conversation page names its entries: the reads take the page's own pages (~chainPage~), so the offsets hold over the chain of a harness switch too.
+
+**** The fork at a block
+
+~POST /api/agents/<machine>/<agent>/fork~ takes ~at~, the offset of any entry of the source's page, and sends ~ama agent start --branch-of AGENT --at OFFSET~ to the source's machine. There, ~branchFrom~ (=src/runner/commands.ts=) reads the source's conversation through the page's reader, finds the turn that holds the entry, writes the link with that turn's number, and hands the adapter a cut: the harness's IDs of the kept turn's prompt and of the next one. A fork without ~at~ keeps every turn and needs no cut, as before. A machine forks any agent that its record names, open or closed, with the agent's profile, folder, model, and effort unless the start names others.
+
+Each adapter forks at the cut in its harness's own way, so that the branch's conversation holds nothing after the cut:
+
+| Harness | The fork at a cut |
+|---------+------------------|
+| Claude Code | ~resume~ with ~forkSession~ and ~resumeSessionAt~ at the next prompt's parent, as a rewind finds it (~rewindPoint~). Before a compaction, a resume loads only what follows it, so the fork goes on in a cut copy of the transcript (~writeCut~) under its own ID. |
+| Codex | ~thread/fork~ with ~lastTurnId~, the kept turn. |
+| Pi | A new session file next to the source, with a header that names the source as its parent and the entries of the path to the next prompt's parent, as Pi's own =/fork= writes, opened with ~--session~. |
+| Antigravity | The fork's fresh copy, cut in SQLite as a rewind cuts it, and its transcript cut before the newest line of the next prompt's step, before agy opens it. |
+| Fake | Logs "forked before: <prompt ID>". |
+
+**** The family's answer
+
+~GET /api/branches?agent=<machine>:<agent ID>~ (=src/server/branches.ts=, its types and query in =src/view/branches.ts=) answers the family of any agent of it, and ~ama branches MACHINE:ID~ prints it. The family is the root, the agent that the links lead up to, and every agent whose links lead to it, open and closed, on the agent's machine: a fork runs on its source's machine.
+
+Each agent's conversation holds its whole line, its parents' turns and its own, so the server reads each member's conversation once. A rewind's dropped entries (~rewindRanges~, and the record's pending rewind) make a line of their own, a branch without an agent, whose ID is ~<agent ID>@<offset>~: the agent's turns before the rewind, then the dropped ones. A branch shares with its record's parent the leading turns that read the same, up to its link's count; when one of the parent's dropped parts shares more, as after the parent rewound past the fork, the branch hangs off that part. A turn belongs to the topmost line that holds it, so a branch's ~parent~ in the answer is the line that owns its branch point, and ~shared~ is that turn's number. A merge belongs to the topmost line whose conversation holds its ID.
+
+A Claude fork has no transcript before its first prompt, and until then the reader shows its parent's whole file. So a branch's turn from before its fork that reads as its parent's turn of the same number counts as none of its own.
+
+A turn's context share is the context after its last model call over the model's window, from the page's ~usage~ (the lines' context use, which the conversation route does not send), or over the agent's own window when the line names none.
+
+~lineSplit(family, source, target)~ answers where two lines part, for a merge: the source's turn number after which its turns are not in the target's conversation, and the byte of the source's page where its next turn starts. Both lines share the turns of their lowest common line up to where the first of them left it.
+
+A page learns of a change from the frame's store, as each page does: it asks again when an agent of the family changes its ~seq~ or opens or closes, or when an agent appears whose ~branch.parent~ is one of the family.
+
+lessismore: the answer reads every page of each member's conversation on each request. Revisit when a family of long conversations answers slowly.
+
 *** B
 
 *** C
