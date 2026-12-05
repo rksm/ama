@@ -7149,7 +7149,31 @@ export function openConversation(
       const node = nodes.get(shown)?.node;
       if (!node) return;
       if (!match) {
-        hold(() => select(shown, true));
+        // Blocks lay out only near the view (content-visibility in
+        // conversation.css). A view that just started holds placeholders:
+        // as its blocks take their height a frame later, they push the
+        // block out of view, and the scroll event of the start at the
+        // bottom makes the page follow the bottom again. So the block takes
+        // its place again then, unless Robert moved the selection meanwhile.
+        const place = () =>
+          hold(() => {
+            select(shown, true);
+            // A block taller than the reading area shows its start: the
+            // nearest edge would be its end when it comes from below.
+            const block = nodes.get(shown)?.node;
+            if (!block) return;
+            const top =
+              block.getBoundingClientRect().top -
+              view.getBoundingClientRect().top;
+            if (top < parseFloat(getComputedStyle(block).scrollMarginTop))
+              block.scrollIntoView({ block: "start" });
+          });
+        place();
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (going() && selectedItem()?.key === shown) place();
+          }),
+        );
         if (node.hidden)
           echo("The quoted block is hidden: t t, t T, or t c shows it");
         return;

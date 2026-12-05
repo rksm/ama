@@ -65,7 +65,11 @@ const B6 = ["Name the test after the case that it checks.", 10];
 const C4 = ["Does it need Redis? Could the token be stateless?", 44];
 type Turn = typeof R1;
 
-/** A transcript of the turns, each a prompt and a reply a minute later, with the context's use, after the line `parent`. */
+/**
+ * A transcript of the turns, each a prompt and a reply a minute later, with
+ * the context's use, after the line `parent`. A turn's third item is its
+ * reply, or else "Done: <prompt>".
+ */
 function transcript(
   sessionId: string,
   turns: Turn[],
@@ -86,7 +90,7 @@ function transcript(
     return text;
   };
   return turns
-    .map(([prompt, minutes]) => {
+    .map(([prompt, minutes, reply]) => {
       used += 15_000;
       return (
         line(Number(minutes), {
@@ -98,7 +102,7 @@ function transcript(
           message: {
             role: "assistant",
             model: "claude-opus-5-5",
-            content: [{ type: "text", text: `Done: ${prompt}` }],
+            content: [{ type: "text", text: `${reply ?? `Done: ${prompt}`}` }],
             stop_reason: "end_turn",
             usage: { input_tokens: used, output_tokens: 500 },
           },
@@ -806,4 +810,56 @@ test("on a closed branch, k only says so, and C-u k forgets it at once, so it le
   expect(
     await js<boolean>(`document.getElementById("close-dialog").open`),
   ).toBe(false);
+});
+
+test("SPC shows the row's prompt in view on a page that is taller than its window", async () => {
+  // A branch whose own turns are tall: a view that just started holds
+  // placeholders for them, and they take their height a frame later. Its
+  // prompts are short under tall replies, but for the third, which is
+  // taller than the window itself.
+  const lines = (what: string) =>
+    Array.from({ length: 24 }, (_, i) => `Line ${i + 1} of the ${what}.`).join(
+      "\n\n",
+    );
+  const turns = Array.from({ length: 8 }, (_, i): Turn => {
+    const n = i + 1;
+    return n === 3
+      ? [`Tall turn ${n}.\n\n${lines("prompt")}`, 20 - n]
+      : [`Tall turn ${n}.`, 20 - n, `Reply ${n}.\n\n${lines("reply")}`];
+  });
+  const long = await branch(root, "tall branch", `Done: ${R2[0]}`, [
+    R1,
+    R2,
+    ...turns,
+  ]);
+  await waitFor(
+    async () =>
+      (await family()).branches.find((x) => x.id === long)?.turns.length === 8,
+    "the tall branch's turns",
+  );
+  await load(new URL(`agents/local/${long}`, base).href);
+  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await press("C-x g");
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
+  /** Whether the conversation's selected block is the prompt and lies in its window. */
+  const inView = (text: string) =>
+    js<boolean>(`(() => {
+      const view = document.querySelector(".window .buffer.conversation");
+      const block = view?.querySelector(".selected");
+      if (!block?.textContent.includes(${JSON.stringify(text)})) return false;
+      const box = view.getBoundingClientRect();
+      const at = block.getBoundingClientRect();
+      return at.top >= box.top && at.top < box.bottom - 40;
+    })()`);
+  for (const n of [5, 7, 3, 2]) {
+    const text = `Tall turn ${n}.`;
+    await js(
+      `[...${LOG}.querySelectorAll(".log-row")].find((r) => r.textContent.includes(${JSON.stringify(text)})).click()`,
+    );
+    await press("SPC");
+    await waitFor(() => inView(text), `${text} in view`);
+    // It stays there once the page has laid out.
+    await Bun.sleep(500);
+    expect(await inView(text)).toBe(true);
+  }
 });
