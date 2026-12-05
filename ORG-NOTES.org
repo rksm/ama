@@ -1,0 +1,203 @@
+#+TITLE: all-my-agents: notes in org files
+#+DATE: [2026-12-05 Sat]
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec of one change: ama's notes become headings in org files. It holds the goal, the decisions, the design, the facts, and the open points. It has no steps yet, since Robert has not asked for a plan. =BRIEF.org= stays the spec of the app. Its sections "Notes" and "Note links" describe the notes as they run today, which this change replaces.
+
+- A changed decision gets a new row in [[*Decisions]]. Strike the old row with ~+…+~ and keep it.
+- Put each new fact into [[*Facts]], with its source and date.
+- A proposal becomes a decision only when Robert says so. Until then it stays in [[*Proposals]].
+
+* Where it stands
+
+Robert and the agent ~rustic-heron-6dr6b~ worked the design out in one conversation on 2026-12-05. Robert decided the rows of [[*Decisions]]. He tried a mockup of the notes page the same day and approved its look and its editing. No code exists yet.
+
+Next: Robert looks at three mockups of how a conversation and its notes show together (O1 in [[*Open points]]). The steps of a plan follow his pick.
+
+* Goal
+
+Robert's words, on 2026-12-05:
+
+#+BEGIN_QUOTE
+So far I kept all my notes in org files, which generally has worked pretty well. However, the ~ama~ note system allows me to better tie notes and agent conversations together. Two shortcomings I see: The edit experience on the notes page is not great and not the same I have in emacs with org (or even markdown) files. In particular, it is not so easy to get an overview of my notes once they grow in size. I could develop a filesystem like organization for my notes but at that point I would just rebuild what I get with org files.
+#+END_QUOTE
+
+#+BEGIN_QUOTE
+I want to be able to browse and edit my notes directly in ama. There should be a global notes page that allows me to see my org notes, potentially even files. […] org in emacs has the problem that it is not rendered and larger amounts of text, in particular longer reports, can be hard to read. I would like to use ama as an org renderer that beautifully renders my org documents and notes while at the same time allowing me to edit them. […] What is really important will be: 1. Being able to browse my notes and org files easily 2. When going back between renderered version and editing, keep scroll and cursor position in sync, otherwise this is super annoying.
+#+END_QUOTE
+
+#+BEGIN_QUOTE
+I might have large org files and thousands of notes. For that to be performant, ama will likely have to cache the parsed notes in memory. The real source of truth is still the file system. Here fast synchronization with the file system is important. I want to be able to bidirectionally edit my files and the sync needs to be designed in a way that it is fast and correct by design.
+#+END_QUOTE
+
+#+BEGIN_QUOTE
+I'm ready to redo the entire thing, so we don't need to keep the old system around, anything can be changed.
+#+END_QUOTE
+
+One idea carries the design. A note is an org heading in a file that both Emacs and ama edit. ama adds what org lacks: the tie to a conversation, a rendered view, and an editor in the browser.
+
+* Decisions
+
+Robert decided each row on 2026-12-05.
+
+| ID  | Decision |
+|-----+----------|
+| D1  | A note is an org heading with its subtree, in an org file under ~notes-dir~. |
+| D2  | ~notes-dir~ is one folder, set in =config.yaml=. Robert also browses, moves, renames, and deletes its files on the file system. |
+| D3  | A file is only a container. It can hold notes on several conversations, and notes on none. |
+| D4  | Notes are org only. There are no Markdown notes. |
+| D5  | A tie is properties in the heading's drawer: ~AMA_SOURCE~, ~AMA_RANGE~, and ~AMA_FROM~. A heading has at most one tie. A link in the text only mentions its target. |
+| D6  | ama writes an ~ID~ property when it ties or links a heading. |
+| D7  | =N= writes a new note into the file that holds the conversation's newest note, and into =inbox.org= for the conversation's first note. =C-u N= asks for the file. O1 may change this. |
+| D8  | A quote into the prompt box goes in as org. ~ama notes add~ writes org. |
+| D9  | A text command with a key converts between org and Markdown, in every editor of ama. pandoc is a soft dependency: without it the command fails with a clear message. ama renders org itself, without pandoc. |
+| D10 | A link to a note is an ~id:~ link in org and an ~ama:note:~ link in a prompt. The conversion maps one to the other. |
+| D11 | A project's key is the repo's default remote in normal form, such as ~github.com/rksm/all-my-agents~. Without a remote it is the main repo's path, so worktrees share one key. Outside a repo it is the agent's folder path. |
+| D12 | A file belongs to a project through a line ~#+ama_project:~. A project can have several files, anywhere in the folder, and a file can have several such lines. |
+| D13 | At a project's first agent note, ama makes the file =agents/<project>/ama.org=. |
+| D14 | Agents add headings, not files. An agent writes into its project's files by itself, and elsewhere only when Robert asks. With several project files, the agent names the file. An agent ties its note to its own conversation. |
+| D15 | At its start, an agent gets a short list of its project's notes, with their files and titles, in its system prompt. |
+| D16 | The notes page is a tree beside the document. The tree shows the folders, the files, and each file's headings. The document shows rendered. |
+| D17 | An edit switches the whole document to its org source. The edit of one block and the edit in two windows are out. |
+| D18 | =e= or =C-c '= goes into the edit. =C-c C-c= or =ESC= accepts it. =C-c C-k= rejects it. |
+| D19 | At a switch between the rendered document and its source, the cursor stays on the same character, and its line keeps its height in the window. |
+| D20 | A link to another note opens its file at the note. The browser's Back goes back. The way back has no key of its own for now: =M-.= and =M-,= may come later. |
+| D21 | The files are the source of truth. ama keeps the parsed notes in memory. Robert edits from both sides. The sync is fast and correct by design, also with large files and thousands of notes. |
+| D22 | The notes of today need not stay. Everything about them can change. |
+
+* Design
+
+** Files
+
+All notes live under ~notes-dir~, as org files in folders that Robert chooses. A made-up folder:
+
+#+BEGIN_EXAMPLE
+inbox.org
+journal.org
+projects/tidepool.org
+reports/eviction-report.org
+agents/github.com/acme/tidepool/ama.org
+#+END_EXAMPLE
+
+A heading with a tie looks like this:
+
+#+BEGIN_SRC org
+,* TODO Write the patch                                            :tidepool:
+:PROPERTIES:
+:ID:         write-the-patch-u7i3o
+:AMA_SOURCE: ama:storm:cache-eviction-k3p9x#61877.0.mx7m9c4d
+:AMA_RANGE:  820-3131
+:AMA_FROM:   reply at 14:31 · cache eviction
+:END:
+- [ ] Call the eviction loop from =handle_set=
+#+END_SRC
+
+| Property     | Holds |
+|--------------+-------|
+| ~AMA_SOURCE~ | An agent link, to a block or to a conversation. |
+| ~AMA_RANGE~  | Two offsets in the block's rendered text, which bound the marked text. A tie to a whole block or to a conversation has none. |
+| ~AMA_FROM~   | The names as they were when ama wrote the tie, such as the block's kind, its time, and the agent's name. It still says where the note came from after the conversation is gone. |
+| ~ID~         | The note's ID, for links. |
+
+** The notes page
+
+Robert approved the mockup of this page on 2026-12-05. It has two windows.
+
+The tree, on the left:
+
+- It shows the folders, the files, and under an open file its headings, with each heading's TODO word and a mark for a tie.
+- A file's row shows the count of its notes and of its ties.
+- =n=, =p=, and the arrows move, and the document follows. =→= or =TAB= opens a folder or a file, and =←= closes it. =RET= goes into the document, and =e= edits there.
+- The tree selects the heading that holds the document's cursor. During an edit it shows the edit's headings as Robert types.
+
+The document, on the right:
+
+- It shows the org file rendered: the title, headings, TODO words, tags, lists, tasks as check boxes, tables, source blocks, quotes, and links. A tie shows as a yellow chip with the text of ~AMA_FROM~. Another drawer shows as a gray chip.
+- It has a cursor in its text, as a conversation's blocks have.
+- =TAB= folds the heading at the cursor. =S-TAB= cycles the file through Overview, Contents, and All, as org does.
+- =n= and =p= step through the headings. =C-c C-c= or a click ticks a task.
+- =RET= or a click follows a link.
+
+The edit:
+
+- =e= or =C-c '= switches the whole document to its org source. In the edit, =C-c '= accepts too, as org's own toggle does.
+- =C-c C-c= or =ESC= accepts the edit. ama writes the file then, and not before.
+- =C-c C-k= rejects the edit. The text, the cursor, and the scroll are then as they were before the edit.
+- The mode line says "Editing", and marks a changed text with a star.
+
+Robert did not pick the finder, a palette that finds files and headings by words.
+
+** Rendered text and source in step
+
+ama renders org with a parser and a renderer of its own. Each piece of rendered text is an element that knows where its characters start in the source. So a cursor in the rendered text gives its place in the source, and a place in the source gives the cursor. Neither way needs a search or a guess.
+
+A switch then needs two numbers: the cursor's place in the source, and the height of its line in the window. After the switch, ama sets the cursor to the place and scrolls until the line stands at that height again.
+
+The text around the cursor's line still moves. Source and rendered text wrap in different places, and a table has a different height in each form.
+
+** Agents
+
+- A project's key follows D11. ~git rev-parse --path-format=absolute --git-common-dir~ names the main repo from a worktree.
+- An agent's notes for a project go into the project's files (D12). When the project has none, ama makes =agents/<project>/ama.org= (D13), with a line ~#+ama_project:~.
+- ~ama notes add~ fails when the project has several files and the agent named none. The error lists the files.
+- An agent's note has a tie to the agent's own conversation, so the note names its author.
+- The list at an agent's start (D15) holds files and titles only, has a cap, and says that it is as of the start. It goes through the adapters' ~INSTRUCTIONS~ (=src/runner/skills.ts=). The server pushes a snapshot of each project's list to each machine's runtime folder, as it pushes =quota.json=.
+- Agents talk through notes in two ways: one links a note in a prompt, or both append to a heading that they share. ama delivers nothing.
+
+* Proposals
+
+The agent proposed these. Robert has not confirmed them.
+
+| ID | Proposal |
+|----+----------|
+| P1 | A done note is a heading with one of org's done words, and a label is an org tag. |
+| P2 | On a heading, ama can add, edit, tag, mark done, and delete into a trash. On a file, it can move, rename, and delete. Refile and promote stay in Emacs. |
+| P3 | The conversion is ~POST /api/convert~. =C-c C-e= converts the region or the whole text to the format of its editor. The palette has ~convert-to-org~ and ~convert-to-markdown~. With =C-u= the result goes to the clipboard. |
+| P4 | The rules of the sync, in [[*The sync with the file system]]. |
+| P5 | =C-c '= opens a note's file in Emacs today. Since D18 gives the key to the edit in ama, =o= opens the file in Emacs at the cursor's line. |
+| P6 | At an accept, ama merges the text at the edit's start, the edit, and the file as it is now. Changes in different places both stay. An overlap keeps the edit open and shows the conflict. |
+| P7 | A first step in Emacs: a link type ~ama:~, so that =C-c C-o= on a line ~AMA_SOURCE~ opens the block in ama. |
+
+** The sync with the file system
+
+The rules that make the sync correct by design:
+
+1. The cache comes only from reading files. No write of ama changes the cache directly.
+2. ama writes a file only by naming the text that it replaces. When the file no longer holds that text, the write fails, and ama reads the file again.
+3. The file watch is a hint. A walk that compares each file's size and time is the proof, and it runs at the start and after each hint.
+4. ama reads and parses a changed file whole. There is no cache on disk and no parser that updates a part.
+5. A write goes to a temporary file, which a rename puts in place. One write runs at a time per file.
+6. The page stream carries only the notes with a tie. A page reads a file's outline when it opens the file.
+
+Known limits:
+
+- Emacs writes a file in place, so ama waits until the file is quiet and compares it again after the read.
+- Between ama's compare and its rename lies a gap of microseconds.
+- ama cannot see a buffer that Emacs has not saved. Robert's Emacs saves after 10 s without a key.
+
+* Facts
+
+| ID | Fact | Source |
+|----+------+--------|
+| F1 | Bun 1.4.2's recursive ~fs.watch~ on Linux reported all nine kinds of change that the check made: a write in place, a rename over a file, a new file, new nested folders with a file at once, a later write there, a moved file, a deleted file, a moved folder, and a write in the moved folder. | A check in a scratch folder, 2026-12-05 |
+| F2 | For 2,001 made-up files with 17.2 MB and 80,000 headings: the walk took 6 ms, the stat of all files 1 ms, the read 5 ms, and the scan for headings 44 ms. A file of 8.6 MB scans in 25 ms. | The same check |
+| F3 | pandoc 3.7.0.2 needs options for a clean result. From Markdown to org: ~gfm-gfm_auto_identifiers~, or each heading gets a ~CUSTOM_ID~ drawer. From org to Markdown: ~#+OPTIONS: ^:nil~, or ~snake_case~ turns into subscript, ~-:nil~, or dashes and dots turn into special characters, and ~gfm-raw_html~, or TODO words and tags turn into HTML spans. | pandoc runs, 2026-12-05 |
+| F4 | In org 9.8.10, =C-c C-o= on a line ~AMA_SOURCE~ in a drawer follows a registered link type ~ama:~, and the handler can read ~AMA_RANGE~ with ~org-entry-get~. | ~emacs --batch~, 2026-12-05 |
+| F5 | Robert's Emacs reloads a changed file within 10 s and saves a buffer after 10 s without a key. | =~/org/AGENTS.md= |
+| F6 | OverType, the editor of the prompt box, highlights Markdown only. | =src/page/agent-panel.ts= |
+| F7 | In the mockup, all 192 pieces of rendered text of one report match the source, and each place in the source maps to a cursor and back. | The mockup's own check in headless Chrome 155, 2026-12-05 |
+| F8 | Today a note is one Markdown file with YAML front matter in ~notes-dir~, and the server reads the folder again every second. | =src/server/notes.ts= |
+
+* Open points
+
+| ID | Point |
+|----+-------|
+| O1 | How a conversation, its blocks, the marked text, and the notes show and work together: where a conversation's notes show, where Robert writes a new note, and how he gets from one side to the other. The agent builds mockups of it. |
+| O2 | Org in ama's editor. OverType highlights Markdown only (F6), so the edit needs a trial in the app. |
+| O3 | The file watch on macOS is not checked. |
+| O4 | Whether Robert's org agenda includes ~notes-dir~. |
+| O5 | Whether an agent may write by itself into a project file outside =agents/=. |
+| O6 | =ESC= cancels in the conversation page's block editor and accepts here (D18). Whether the two should agree. |
+| O7 | The notes that exist in today's form need a one-time conversion to org headings. |
