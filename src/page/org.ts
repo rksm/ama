@@ -338,11 +338,13 @@ const ESCAPES: Record<string, string> = {
   "<": "&lt;",
   ">": "&gt;",
   '"': "&quot;",
-  // The HTML parser turns a carriage return into a line feed.
+  // The HTML parser turns a carriage return into a line feed and drops a NUL.
+  // Each stays one character, so the places after it hold.
   "\r": "&#13;",
+  "\0": "\uFFFD",
 };
 const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"\r]/g, (c) => ESCAPES[c] as string);
+  text.replace(/[&<>"\r\0]/g, (c) => ESCAPES[c] as string);
 
 const INLINE_TAGS = {
   text: "span",

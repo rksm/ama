@@ -297,7 +297,13 @@ test("the text of a piece reaches the page as it is", () => {
   );
 });
 
-test("the time of a large file's layout, printed", () => {
+test("a NUL shows as one other character, since the HTML parser drops it", () => {
+  const layout = fileHtml(parseOrg("a\0b and *c*\n"));
+  expect(layout.pieces.map((piece) => piece.text)).toEqual(["a\0b and ", "c"]);
+  expect(layout.html).toContain('<span data-s="0">a\uFFFDb and </span>');
+});
+
+test("each piece of a large file holds the source's text at its place", () => {
   // A made-up file of the size of F23: 2 MB with about 48,000 lines.
   const words =
     "kiln glaze cobalt tile cone oxide slip bisque firing shelf ash".split(" ");
@@ -331,21 +337,5 @@ test("the time of a large file's layout, printed", () => {
     }
   }
   const text = `${out.join("\n")}\n`;
-  const best = (run: () => void) => {
-    const times = Array.from({ length: 5 }, () => {
-      const start = performance.now();
-      run();
-      return performance.now() - start;
-    });
-    return `${Math.min(...times).toFixed(0)} ms`;
-  };
-  const org = parseOrg(text);
-  const layout = fileHtml(org);
-  expectPiecesOf(text, layout);
-  const time = best(() => fileHtml(parseOrg(text)));
-  console.log(
-    `The layout of src/page/org.ts, the best of 5 runs: a file of ${(text.length / 1e6).toFixed(1)} MB, ` +
-      `${out.length} lines, and ${org.headings.length} headings, parsed and laid out with its ` +
-      `${layout.pieces.length} pieces into ${(layout.html.length / 1e6).toFixed(1)} MB of HTML in ${time}`,
-  );
+  expectPiecesOf(text, fileHtml(parseOrg(text)));
 });
