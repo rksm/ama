@@ -181,7 +181,8 @@ The module is =src/page/branch-commands.ts=. The log calls the three menus with 
 - ~BranchAt~ :: ~{ family, branch, block, current, anchor, show, notice, signal }~:
   - ~family~: the ~FamilyJson~ that the caller holds.
   - ~branch~: the key of the branch at point, in ~family.branches~.
-  - ~block~: the block at point as an ~EntryRef~, in the offsets of the page of that branch's ~conversation~, or null for the branch's newest block.
+  - ~block~: the block at point as ~{ at, n }~ (an ~EntryRef~ fits), in the offsets of the page of that branch's ~conversation~, or null for the branch's newest block.
+  - ~side~: whether point is on the side chat of that branch's agent. The merge menu then says that a side chat is no merge source until it is kept as a branch, and offers only "keep as a branch".
   - ~current~: the key of the current branch.
   - ~anchor~: the element that the menu hangs from, such as the log's row. On a phone the menu is a bottom sheet, as every menu.
   - ~show(address)~: shows a page where the caller wants it: a new branch, the merge's target, or the agent of a side chat. The log shows it in the conversation's window, the conversation page in its own.
@@ -253,7 +254,40 @@ A merge appends a source branch's turns, between two markers, to the end of the 
 
 *** D
 
+**** The commands and their menus
+
+=src/page/branch-commands.ts= holds the branch, merge, and side chat commands that the conversation page and the log share. Each menu is a transient, as magit's: a key opens the app's menu (=menu.ts=, ~showMenu~ with ~transient~) under an anchor, and a single key there runs an item or flips a switch. A switch keeps the menu open. The menus' keys are binding tables of =keys.ts= (=BRANCH_MENU=, =MERGE_MENU=, =SIDE_MENU=) with sections of =config.yaml='s keys of their own, so a config rebinds them. A key of more than one press, such as =- k=, runs once its last press comes. While the menu is closed, its keys reach the page.
+
+The caller says where the commands act (~BranchAt~): the family, the branch at point, the block at point (or null for the branch's newest), the current branch, the anchor, and where to show a page. The conversation page opens the menus with =C-c g b=, =C-c g m=, and =C-c g z=, also from a text field, with its own agent as the branch at point and as the current branch, and its selected block.
+
+- The branch menu :: =c= opens the branch dialog after the block at point, =m= renames the branch, =k= closes it. A closed branch takes no new name and starts no branch: Robert resumes it first.
+- The merge menu :: =m=, =p=, and =t= merge the branch at point into the current one as a message, as picked blocks, or as all its turns. When the two are one, the palette asks for the source: any other branch with an agent, open or closed. =i= merges the current branch into another open branch, which the palette picks. The switch =- k= closes the source after the merge, and holds for the tab. A merge opens the merge box on the target's page. A dropped part has no agent, so it is no source, and a closed target takes no merge. On a side chat, the menu says that a side chat is no merge source until it is kept as a branch, and offers only that.
+- The side chat menu :: =z= asks a side question at the block at point: the side chat remembers the block, and its title names it ("at turn 2, …"). =b= keeps the side chat as a branch that leaves after the block where it was asked. =k= drops it.
+
+**** The branch dialog
+
+The Fork dialog became the branch dialog (=src/page/fork-dialog.ts=, ~askFork~). It names the block after whose turn the branch leaves ("After turn 2, …"), or "After the agent's last turn.", and sends that block's offset as ~at~ with the fork. The name defaults to the agent's name with " branch", or " side" for a side chat that it keeps. The page's command =fork= is now =new-branch= (=F=, =C-c f=), and the side chat's "Keep as fork" is "Keep as a branch", which leaves at the side chat's block. The words say "branch" throughout.
+
+**** The merge box
+
+The merge box (=src/page/merge-box.ts=) sits in the conversation page's dock above the prompt box, as the pin box and the side chat's box do. It names the source as a chip and the target, and shows the three ways in one row; =C-c C-t= steps to the next. Its keys have a context of their own, =merge=, which holds while the focus is in the box: =C-c C-c= merges, =C-c C-k= cancels.
+
+- By message :: the source's draft (B's =GET merge-draft=: an open source's answer to a side question, or a closed source's last reply). While the source writes it, the box says so, and Robert can type: the draft then goes after his text. What the box holds, and nothing else, goes in as a prompt.
+- By blocks :: a checklist of the source's prompts and replies from B's =MergePlan=, the last reply ticked. They go in word for word, as a prompt.
+- By turns :: the count of turns, prompts, and replies, and a switch for the tool calls and their results. When the plan says ~as: "prompt"~, a note says that the turns go in as one prompt of text, since the target's harness takes no history or the turns would overfill its context.
+- The share :: "about N % of <target>'s context, which is M % full", from the plan's estimate and the target's context, or "about N tokens" without a window (=src/page/merge-plan.ts=, which holds the box's arithmetic without the DOM).
+
+The merge that waits holds per target agent for the tab in =sessionStorage=, as the side chat does, so every window of the agent shows the same box, also after a reload. The plan and the draft are kept once per target, so two windows ask once.
+
+**** Merges and branches on the page
+
+A merge's opening divider shows as "Merged from" with the source's chip. =blocks.ts= folds the turns of a merge as history that follow it, up to and with the end divider, into one block, such as "2 prompts, 3 replies, merged from <source>", which =TAB= opens. A merge as a prompt shows its divider with its body under it. A merged entry takes no edit and no rewind. The marks come from B's ~markMerged~ over the page's loaded entries.
+
+A branch's page reads its family through C's ~watchFamily~ and folds the blocks that it shares with its parent into one block at the top, "N blocks from <parent>", which =TAB= opens (=src/page/branch-page.ts=): the entries before the branch's first own turn, or, before the family names one, before the prompt after its shared turns. After the last block of a turn that branches with an agent leave from, a line says "a branch leaves here" or "N branches leave here", with a chip for each branch; =RET= or a click on a chip opens the branch. A closed branch's chip is gray, with a dashed border. The chips and the folds take the color ~--branch~ of =style.css=.
+
 ** Open
 
 - A store writer for Antigravity, so that agy takes turns as real history.
 - What a merge passes on of the source's own merges.
+- A side question does not answer from the conversation as it was at its block: it reads the whole conversation, and only its title names the block.
+- A side chat is no merge source until it is kept as a branch.
