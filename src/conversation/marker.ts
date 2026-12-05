@@ -260,5 +260,8 @@ export function promptMerge(item: Item): Item {
   if (item.kind !== "prompt") return item;
   const merge = readMergeMarker(item.text);
   if (!merge || merge.body === "") return item;
-  return mergeDivider({ ...merge.marker, as: "prompt" }, merge.body, item.time);
+  return {
+    ...mergeDivider({ ...merge.marker, as: "prompt" }, merge.body, item.time),
+    ...(item.id !== undefined && { id: item.id }),
+  };
 }

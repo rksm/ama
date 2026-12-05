@@ -1295,6 +1295,31 @@ test("a resume after a rewind that no turn followed starts at the rewind", async
   });
 });
 
+test("a fork at a cut, or of a rewind that no turn followed, ends before that prompt", async () => {
+  await transcript(52);
+  const forkAt = async (from: object) => {
+    await start(await recorded("rewind", [[1, 1]]), {
+      conversation: claudeConversation(REWOUND),
+      fork: true,
+      ...from,
+    });
+    const all = (await starts()).at(-1) ?? [];
+    expect(all).toEqual(
+      expect.arrayContaining([`--resume=${REWOUND}`, "--fork-session"]),
+    );
+    return all.find((a) => a.startsWith("--resume-session-at"));
+  };
+  expect(await forkAt({ cut: { last: ALPHA, next: BRAVO } })).toBe(
+    `--resume-session-at=${ALPHA_END}`,
+  );
+  const rewind = { prompt: CHARLIE, bytes: 1 };
+  expect(
+    await forkAt({
+      conversation: { ...claudeConversation(REWOUND), rewind },
+    }),
+  ).toBe(`--resume-session-at=${BRAVO_END}`);
+});
+
 test("a resume after a rewind resumes at the end once the conversation went on elsewhere", async () => {
   await transcript(42);
   const file = join(root, "config/projects/-tmp-project", `${REWOUND}.jsonl`);

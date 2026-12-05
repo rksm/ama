@@ -64,7 +64,8 @@ export interface BranchJson {
   /**
    * The branch's key in the family: its agent's ID, or for a part that a
    * rewind dropped, "<agent ID>@<offset>", with the offset of the rewind's
-   * entry in that agent's conversation.
+   * entry in that agent's conversation, or for a rewind that no turn
+   * followed yet, one past its last entry.
    */
   id: string;
   /** The agent, or null for a part that a rewind dropped. */
@@ -116,12 +117,21 @@ export interface EntryRef {
   block: string | null;
 }
 
-/** A turn: a prompt and what followed it, until the next prompt. */
+/**
+ * A turn: a prompt and what followed it, until the next prompt. A merge as
+ * a prompt is a turn too, as the harness took it, and a branch can leave
+ * before or after it. A merge of turns as history is none.
+ */
 export interface TurnJson {
   /** Its number along its branch's line, from 1. */
   number: number;
   /** The prompt's entry in the conversation of the branch's `conversation`. */
   prompt: EntryRef;
+  /**
+   * For a merge as a prompt, the merge's ID: the prompt is the merge's
+   * divider, whose MergeJson sits after the turn before. Else null.
+   */
+  merge: string | null;
   /** When the prompt came, in ms since the epoch, or null when the transcript does not say. */
   time: number | null;
   /** The prompt's first line. */
@@ -149,7 +159,10 @@ export interface MergeJson {
   /** The merge's entry in the conversation of the branch's `conversation`. */
   entry: EntryRef;
   time: number | null;
-  /** The merge sits after the turn of this number along the branch's line. */
+  /**
+   * The merge sits after the turn of this number along the branch's line.
+   * A merge as a prompt is the turn after it (TurnJson.merge).
+   */
   after: number;
   /** The source's key in the family, or null when the source is no branch of it. */
   source: string | null;

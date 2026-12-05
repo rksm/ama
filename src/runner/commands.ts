@@ -1367,13 +1367,6 @@ async function startParams(
   const profileValue = objects.profile ?? values.profile;
   const continued = objects.continue ?? values.continue;
   const branchOf = values["branch-of"];
-  const branched = branchOf
-    ? await branchFrom(paths, branchOf, values.at)
-    : null;
-  if (values.at !== undefined && !branched) {
-    throw new UsageError("--at needs --branch-of");
-  }
-  const fork = branched?.record.conversation ?? objects.fork ?? values.fork;
   if (
     [continued, objects.fork ?? values.fork, branchOf].filter(
       (v) => v !== undefined,
@@ -1381,6 +1374,13 @@ async function startParams(
   ) {
     throw new UsageError("give one of --continue, --fork, and --branch-of");
   }
+  if (values.at !== undefined && !branchOf) {
+    throw new UsageError("--at needs --branch-of");
+  }
+  const branched = branchOf
+    ? await branchFrom(paths, branchOf, values.at)
+    : null;
+  const fork = branched?.record.conversation ?? objects.fork ?? values.fork;
   const from = continued ?? fork;
   // An agent that starts another passes itself on, without an argument: as
   // the parent, and for what the start leaves out. Without a profile, the
@@ -1459,32 +1459,48 @@ async function branchFrom(
     throw new UsageError(`the agent ${parent} names no conversation yet`);
   }
   const offset = at === undefined ? null : Number(at);
-  if (offset !== null && !(Number.isSafeInteger(offset) && offset >= 0)) {
+  if (at !== undefined && !(/^\d+$/.test(at) && Number.isSafeInteger(offset))) {
     throw new UsageError("--at must be a byte offset");
   }
+  // lessismore: a fork reads the parent's whole conversation, also without
+  // --at, to count the turns of its link. Revisit when a fork of a long
+  // conversation runs into the start's time limit.
   const agent = { conversation, runner: { model: record.model } };
-  const whole = await readWhole((before) => chainPage(agent, null, before));
+  let newestStint = 0;
+  const whole = await readWhole(async (before) => {
+    const page = await chainPage(agent, null, before);
+    if (before === null) newestStint = page?.stints?.at(-1)?.at ?? 0;
+    return page;
+  });
   const { active } = splitRewinds(
-    whole?.entries ?? [],
+    whole ?? { entries: [], usage: [] },
     conversation.rewind?.prompt,
   );
-  const { turns } = foldTurns(active);
-  const kept = offset === null ? turns.length : turnAt(active, turns, offset);
+  const { turns } = foldTurns(active.entries);
+  const kept =
+    offset === null ? turns.length : turnAt(active.entries, turns, offset);
   if (kept === null) {
     throw new UsageError(
       `no turn of the agent ${parent}'s conversation holds an entry at ${offset}`,
     );
   }
   const branch = { parent, turns: kept };
-  const last = turns[kept - 1]?.prompt.id;
-  const next = turns[kept]?.prompt.id;
   if (kept === turns.length) return { record, branch, cut: null };
-  if (!last || !next) {
+  const last = turns[kept - 1]?.prompt;
+  const next = turns[kept]?.prompt;
+  if (!last?.id || !next?.id) {
     throw new UsageError(
       `${record.harness} names no prompt to fork at, so the branch can only keep the whole conversation`,
     );
   }
-  return { record, branch, cut: { last, next } };
+  // The harness knows only the prompts of its own stint: the earlier ones
+  // keep the IDs of the harness that wrote them.
+  if (last.at < newestStint) {
+    throw new UsageError(
+      "a branch can start at a block only after the agent's last harness switch",
+    );
+  }
+  return { record, branch, cut: { last: last.id, next: next.id } };
 }
 
 /**

@@ -21,13 +21,14 @@ export function claudeFake(root: string, name: string): Profile {
 /**
  * Writes a Claude Code transcript with the turns, each a prompt and its
  * reply, by default one, into the config folder of the fake profile
- * `name`, and returns its path.
+ * `name`, and returns its path. A turn without a reply is a user line
+ * alone, as a merge's end marker is.
  */
 export async function claudeTranscript(
   root: string,
   name: string,
   sessionId: string,
-  turns: [string, string][] = [["Name a color.", "Teal."]],
+  turns: [string, string?][] = [["Name a color.", "Teal."]],
 ): Promise<string> {
   const folder = join(root, name, "projects", "folder");
   await mkdir(folder, { recursive: true });
@@ -36,7 +37,9 @@ export async function claudeTranscript(
   const lines = claudeLines({
     items: turns.flatMap(([prompt, reply]) => [
       { ...item, kind: "prompt" as const, text: prompt, images: [] },
-      { ...item, kind: "reply" as const, text: reply, final: true },
+      ...(reply === undefined
+        ? []
+        : [{ ...item, kind: "reply" as const, text: reply, final: true }]),
     ]),
     marker: "",
     sessionId,

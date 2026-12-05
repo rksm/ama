@@ -742,11 +742,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       );
       rewound = null;
     }
+    // A fork ends before the cut's prompt, or else before the prompt that a
+    // rewind went back to before, which Claude's transcript still holds.
+    const before = from?.cut?.next ?? from?.conversation.rewind?.prompt;
     let run = open(
       from === null
         ? { sessionId: current }
-        : from.fork && from.cut
-          ? await forkBefore(from.conversation.value, from.cut.next)
+        : from.fork && before
+          ? await forkBefore(from.conversation.value, before)
           : from.fork
             ? {
                 resume: from.conversation.value,
@@ -949,8 +952,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     next: string,
   ): Promise<Partial<Options>> {
     const { at, cut } = await rewindPoint(configDir, source, next);
-    if (at === null)
-      throw new Error(`the prompt ${next} starts the conversation`);
+    if (at === null) {
+      if (from?.cut)
+        throw new Error(`the prompt ${next} starts the conversation`);
+      // A rewind to the first prompt left nothing to keep.
+      return { sessionId: current };
+    }
     if (cut === null) {
       return {
         resume: source,
