@@ -263,5 +263,6 @@ export function promptMerge(item: Item): Item {
   return {
     ...mergeDivider({ ...merge.marker, as: "prompt" }, merge.body, item.time),
     ...(item.id !== undefined && { id: item.id }),
+    ...(item.absorbed && { absorbed: true }),
   };
 }
