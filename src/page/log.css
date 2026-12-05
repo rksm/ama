@@ -224,8 +224,13 @@
   .merged {
     color: var(--dim);
   }
+  /* A branch named in words takes the branch color of the conversation
+     page's chips and merge entries (style.css). */
+  .merged b,
+  .fork-icon {
+    color: var(--branch);
+  }
   .merged b {
-    color: var(--text);
     font-weight: 500;
   }
   .share {
