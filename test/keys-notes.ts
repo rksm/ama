@@ -815,6 +815,38 @@ test("l edits the heading's tags in the label picker", async () => {
   await until(`!document.querySelector("#palette[open]")`);
 });
 
+test("l takes off an org tag with uppercase letters, and puts a new one on as written", async () => {
+  await Bun.write(
+    join(FOLDER, "journal.org"),
+    (await disk("journal.org")).replace(
+      ":kiln:relay:\n",
+      ":kiln:relay:URGENT:\n",
+    ),
+  );
+  // A tag is a mark, whose text is its data-mark.
+  await until(
+    `!!${section(KILN)}.querySelector('.org-tag[data-mark="URGENT"]')`,
+  );
+  await press("l");
+  await until(`!!document.querySelector("#palette[open]")`);
+  await type("URGENT");
+  await press("RET");
+  await waitFor(
+    async () => (await disk("journal.org")).includes(":kiln:relay:\n"),
+    "URGENT off on disk",
+  );
+  // The picker stays open with the typed text.
+  await press("C-a C-k");
+  await type("Later");
+  await press("RET");
+  await waitFor(
+    async () => (await disk("journal.org")).includes(":kiln:relay:Later:\n"),
+    "Later on disk",
+  );
+  await press("ESC");
+  await until(`!document.querySelector("#palette[open]")`);
+});
+
 test("w l copies the heading's link, and writes an ID into a heading without one first", async () => {
   await press("w l");
   await untilClipboard("[Kiln timer](ama:note:kiln-timer-x1y2z)");

@@ -46,6 +46,8 @@ import {
   type Heading,
   type Org,
   parseOrg,
+  tagError,
+  tagOf,
 } from "../shared/org.ts";
 import { markdownLink, noteLink } from "../view/agent-links.ts";
 import type {
@@ -874,6 +876,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         title: `Tags of ${heading.title}`,
         has: heading.tags,
         inUse: [...new Set(inUse)],
+        // Org tags as written, in either case. A hyphen becomes "_", as at
+        // the route.
+        typed: (typed) => {
+          const name = tagOf(typed.trim());
+          return { name, error: tagError(name) };
+        },
         change: async (label, add) => {
           const answer = await changeHeading(key, {
             action: "tags",

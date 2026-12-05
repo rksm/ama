@@ -1,6 +1,7 @@
 // The label pickers, in the palette: l edits the labels of an agent or a
-// workspace on the overview, of the agent on the conversation page, and of a
-// note (note.ts), and
+// workspace on the overview, of the agent on the conversation page, of a
+// note (note.ts), and the org tags of a heading of the notes page
+// (notes.ts), where a typed tag keeps its case. And
 // the palette's "Rename a label" and "Remove a label everywhere" change a
 // label on everything. RET on a label turns it on or off, and the picker
 // stays open. The overview's filter picker (t l) is in main.ts. See
@@ -111,6 +112,8 @@ export function pickLabels(options: {
   source?: (name: string) => string | undefined;
   /** Why a label cannot turn off here, if it cannot. */
   fixed?: (name: string) => string | undefined;
+  /** The typed text as a name, and why it is none, if so. By default a label's name: lowercase, with labelError's check. */
+  typed?: (typed: string) => { name: string; error: string | null };
   change: (name: string, add: boolean) => Promise<string | undefined>;
   notice: (text: string) => void;
   /** The view's signal: the picker closes when it aborts. */
@@ -163,7 +166,7 @@ export function pickLabels(options: {
     });
   };
   const create = (typed: string): PaletteEntry | undefined => {
-    const { name, error } = typedLabel(typed);
+    const { name, error } = (options.typed ?? typedLabel)(typed);
     if (!name || names.includes(name)) return undefined;
     return {
       label: `Create ${name}`,
