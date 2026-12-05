@@ -557,3 +557,141 @@ test("C-SPC toggles log line region selection, C-x h selects all, C-g unselects,
     ),
   ).toBe(0);
 });
+
+test("browser back restores /status and /status/log/... selection, filter, focus, and scroll state", async () => {
+  await statusPage();
+
+  // Filter to alpha, select it, and open its inline log pane with RET.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+  await press("RET");
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+
+  // Customize inline log state: wrap on, select a 3-line region, scroll down via C-v.
+  await press("W");
+  await press("M-<");
+  await press("<down>");
+  await press("C-SPC");
+  await press("<down>");
+  await press("<down>");
+  await press("C-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop > 0`,
+  );
+
+  const beforeInline = await js<{
+    scrollTop: number;
+    wrap: boolean;
+    paused: boolean;
+    selectedText: string;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector("#status-detail .log-body").scrollTop,
+    wrap: document.querySelector("#status-detail .log-body").classList.contains("wrap"),
+    paused: document.querySelector('#status-detail [data-act="follow"]').classList.contains("is-paused"),
+    selectedText: document.querySelector("#status-detail .log-line.selected .log-text")?.textContent ?? "",
+    regionTexts: [...document.querySelectorAll("#status-detail .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(beforeInline.scrollTop).toBeGreaterThan(0);
+  expect(beforeInline.wrap).toBe(true);
+  expect(beforeInline.regionTexts.length).toBe(3);
+
+  // Click the runner's Open button to navigate to its conversation buffer.
+  await js(
+    `document.querySelector('#status-sections .comp-row[data-key="ama:log:runner:local:alpha"] button[data-act="open-agent"]').click()`,
+  );
+  await until(`location.pathname.startsWith("/agents/")`);
+
+  // Navigate back with browser Back and verify /status + inline log state are restored.
+  await js(`history.back()`);
+  await until(`location.pathname === "/status"`);
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+  await until(
+    `document.querySelectorAll("#status-detail .log-line.in-region").length === 3`,
+  );
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+
+  const afterInline = await js<{
+    search: string;
+    selectedRow: string;
+    detailFocused: boolean;
+    bodyFocused: boolean;
+    scrollTop: number;
+    wrap: boolean;
+    paused: boolean;
+    selectedText: string;
+    regionTexts: string[];
+  }>(`(() => ({
+    search: document.getElementById("status-search").value,
+    selectedRow: document.querySelector('#status-sections .comp-row.selected')?.dataset.key ?? "",
+    detailFocused: document.getElementById("status-detail").classList.contains("is-focused"),
+    bodyFocused: document.activeElement === document.querySelector("#status-detail .log-body"),
+    scrollTop: document.querySelector("#status-detail .log-body").scrollTop,
+    wrap: document.querySelector("#status-detail .log-body").classList.contains("wrap"),
+    paused: document.querySelector('#status-detail [data-act="follow"]').classList.contains("is-paused"),
+    selectedText: document.querySelector("#status-detail .log-line.selected .log-text")?.textContent ?? "",
+    regionTexts: [...document.querySelectorAll("#status-detail .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+
+  expect(afterInline.search).toBe("alpha");
+  expect(afterInline.selectedRow).toBe("ama:log:runner:local:alpha");
+  expect(afterInline.detailFocused).toBe(true);
+  expect(afterInline.bodyFocused).toBe(true);
+  expect(afterInline.wrap).toBe(true);
+  expect(afterInline.paused).toBe(beforeInline.paused);
+  expect(afterInline.scrollTop).toBe(beforeInline.scrollTop);
+  expect(afterInline.selectedText).toBe(beforeInline.selectedText);
+  expect(afterInline.regionTexts).toEqual(beforeInline.regionTexts);
+
+  // Also verify standalone /status/log/... restores region and scroll on browser Back.
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  await press("M-<");
+  await press("C-SPC");
+  await press("<down>");
+  await press("<down>");
+  await press("C-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop > 0`,
+  );
+  const beforeStandalone = await js<{
+    scrollTop: number;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector(".status-log-page .log-body").scrollTop,
+    regionTexts: [...document.querySelectorAll(".status-log-page .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(beforeStandalone.regionTexts.length).toBe(3);
+
+  await press("q");
+  await until(`location.pathname === "/status"`);
+  await js(`history.back()`);
+  await until(`location.pathname === "/status/log/runner/local/alpha"`);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line.in-region").length === 3`,
+  );
+
+  const afterStandalone = await js<{
+    scrollTop: number;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector(".status-log-page .log-body").scrollTop,
+    regionTexts: [...document.querySelectorAll(".status-log-page .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(afterStandalone.scrollTop).toBe(beforeStandalone.scrollTop);
+  expect(afterStandalone.regionTexts).toEqual(beforeStandalone.regionTexts);
+});

@@ -32,6 +32,7 @@ import {
   go,
   openAllNotes,
   openAllPins,
+  remember,
   updateStatusIssues,
   type ViewHandle,
   type ViewStart,
@@ -68,6 +69,7 @@ const MAX_SPLIT = 0.72;
 interface SavedStatusView {
   selectedKey?: string;
   openLogLink?: string | null;
+  focusPane?: "list" | "log";
   machineFilter?: string;
   search?: string;
   showAllClosed?: boolean;
@@ -299,9 +301,10 @@ export function openStatus(
     root.innerHTML = MARKUP;
     bindReferences(root);
 
+    const rawSaved = start.saved ?? start.memory;
     const savedView =
-      start.saved && typeof start.saved === "object"
-        ? (start.saved as SavedStatusView)
+      rawSaved && typeof rawSaved === "object"
+        ? (rawSaved as SavedStatusView)
         : {};
 
     let machineFilter = savedView.machineFilter ?? "all";
@@ -311,6 +314,8 @@ export function openStatus(
     let loadingClosed = false;
     let closedError = "";
     let openLogLink: string | null = savedView.openLogLink ?? null;
+    const initialFocusPane: "list" | "log" =
+      savedView.focusPane === "log" ? "log" : "list";
     let splitRatio =
       typeof savedView.splitRatio === "number" &&
       savedView.splitRatio >= MIN_SPLIT &&
@@ -348,15 +353,23 @@ export function openStatus(
 
     let viewer: LogViewerHandle | null = null;
     let rowTargets = new Map<string, RowTarget>();
+    let pendingSelectedKey: string | null =
+      savedView.selectedKey ?? start.place?.selected ?? null;
     let pendingScrollTop: number | null =
       typeof savedView.ledgerScrollTop === "number"
         ? savedView.ledgerScrollTop
         : null;
     let cancelOpenConfirm: (() => void) | null = null;
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
+    let ledgerScrollTimer: ReturnType<typeof setTimeout> | null = null;
+    let viewReady = false;
 
     signal.addEventListener("abort", () => {
       clearTimeout(searchTimer);
+      if (ledgerScrollTimer !== null) {
+        clearTimeout(ledgerScrollTimer);
+        ledgerScrollTimer = null;
+      }
       closedController?.abort();
       viewer?.destroy();
       viewer = null;
@@ -455,10 +468,45 @@ export function openStatus(
 
     let focusPane: "list" | "log" = "list";
 
+    function currentViewState(): SavedStatusView {
+      const selectedKey =
+        (viewReady ? selectedItem()?.key : undefined) ??
+        pendingSelectedKey ??
+        undefined;
+      return {
+        selectedKey,
+        openLogLink,
+        focusPane,
+        machineFilter,
+        search,
+        showAllClosed,
+        splitRatio,
+        ledgerScrollTop: pendingScrollTop ?? ledgerEl.scrollTop,
+        viewerState: viewer ? viewer.state() : viewerState,
+      };
+    }
+
+    function persistView(): void {
+      if (!viewReady || signal.aborted) return;
+      remember(root, currentViewState());
+    }
+
+    function scheduleLedgerScrollPersist(): void {
+      if (!viewReady || signal.aborted) return;
+      if (ledgerScrollTimer !== null) clearTimeout(ledgerScrollTimer);
+      ledgerScrollTimer = setTimeout(() => {
+        ledgerScrollTimer = null;
+        persistView();
+      }, 80);
+    }
+
     function setFocusPane(pane: "list" | "log"): void {
-      focusPane = pane === "log" && viewer ? "log" : "list";
+      const next = pane === "log" && viewer ? "log" : "list";
+      const changed = next !== focusPane;
+      focusPane = next;
       ledgerEl.classList.toggle("is-focused", focusPane === "list");
       detailEl.classList.toggle("is-focused", focusPane === "log");
+      if (changed) persistView();
     }
 
     function focusLogPane(): void {
@@ -506,11 +554,14 @@ export function openStatus(
           initialState: viewerState,
           onStateChange: (next) => {
             viewerState = next;
+            persistView();
           },
           onSourceChange: (nextSpec) => {
             openLogLink = logLink(nextSpec);
+            persistView();
           },
           onPopOut: (spec) => {
+            persistView();
             displayOtherWindow(root, logBufferPath(spec), true);
           },
           onClose: closeInlineLog,
@@ -518,6 +569,7 @@ export function openStatus(
       }
       render();
       if (focus) focusLogPane();
+      persistView();
       return viewer;
     }
 
@@ -529,6 +581,12 @@ export function openStatus(
         document.activeElement.blur();
       }
       openLogLink = null;
+      viewerState = {
+        wrap: viewerState.wrap,
+        level: viewerState.level,
+        query: viewerState.query,
+        regex: viewerState.regex,
+      };
       viewer?.destroy();
       viewer = null;
       detailEl.replaceChildren();
@@ -537,6 +595,7 @@ export function openStatus(
       layoutEl.classList.remove("has-log");
       setFocusPane("list");
       render();
+      persistView();
     }
 
     function openLogByLink(
@@ -547,11 +606,13 @@ export function openStatus(
       const spec = logOfLink(rawLink);
       if (!spec) return;
       if (otherWindow) {
+        persistView();
         displayOtherWindow(root, logBufferPath(spec), true);
         return;
       }
       const key = statusRowKey(spec);
       const target = rowTargets.get(key);
+      pendingSelectedKey = null;
       select(key);
       openInlineLog(
         {
@@ -1250,9 +1311,34 @@ export function openStatus(
 
       sectionsEl.innerHTML = sections.join("");
       updateSelection();
-      if (pendingScrollTop !== null) {
+      if (pendingSelectedKey !== null) {
+        if (rowTargets.has(pendingSelectedKey)) {
+          select(pendingSelectedKey);
+          pendingSelectedKey = null;
+        } else if (!showAllClosed || closedPage !== null) {
+          pendingSelectedKey = null;
+        }
+      }
+      if (
+        pendingScrollTop !== null &&
+        (!showAllClosed || closedPage !== null)
+      ) {
         ledgerEl.scrollTop = pendingScrollTop;
         pendingScrollTop = null;
+      }
+      if (viewer && openLogLink) {
+        const opened = logOfLink(openLogLink);
+        const target = opened
+          ? rowTargets.get(statusRowKey(opened))
+          : undefined;
+        if (target) {
+          viewer.setTarget({
+            spec: viewer.currentSpec(),
+            title: target.title,
+            running: target.running,
+            unitErrors: target.unitErrors,
+          });
+        }
       }
     }
 
@@ -1269,11 +1355,17 @@ export function openStatus(
     const RUN: Run<typeof STATUS> = {
       "next-row": (arg) => {
         if (logFocused()) viewer?.moveLine(1, arg);
-        else moveSelection("next-row", arg);
+        else {
+          pendingSelectedKey = null;
+          moveSelection("next-row", arg);
+        }
       },
       "previous-row": (arg) => {
         if (logFocused()) viewer?.moveLine(-1, arg);
-        else moveSelection("previous-row", arg);
+        else {
+          pendingSelectedKey = null;
+          moveSelection("previous-row", arg);
+        }
       },
       "scroll-left": (arg) => {
         if (viewer) viewer.scrollHorizontal(-1, arg);
@@ -1283,19 +1375,31 @@ export function openStatus(
       },
       "first-row": () => {
         if (logFocused()) viewer?.scrollToTop();
-        else moveSelection("first-row");
+        else {
+          pendingSelectedKey = null;
+          moveSelection("first-row");
+        }
       },
       "last-row": () => {
         if (logFocused()) viewer?.scrollToBottom();
-        else moveSelection("last-row");
+        else {
+          pendingSelectedKey = null;
+          moveSelection("last-row");
+        }
       },
       "page-down": (arg) => {
         if (logFocused()) viewer?.scrollByPage(1, arg);
-        else moveSelection("page-down", arg);
+        else {
+          pendingSelectedKey = null;
+          moveSelection("page-down", arg);
+        }
       },
       "page-up": (arg) => {
         if (logFocused()) viewer?.scrollByPage(-1, arg);
-        else moveSelection("page-up", arg);
+        else {
+          pendingSelectedKey = null;
+          moveSelection("page-up", arg);
+        }
       },
       recenter: () => {
         if (logFocused()) viewer?.recenter();
@@ -1314,8 +1418,10 @@ export function openStatus(
           open && (logFocused() || !target || statusRowKey(open) === target.key)
             ? open
             : target?.spec;
-        if (spec) displayOtherWindow(root, logBufferPath(spec), true);
-        else echo("No component selected");
+        if (spec) {
+          persistView();
+          displayOtherWindow(root, logBufferPath(spec), true);
+        } else echo("No component selected");
       },
       "toggle-follow": () => {
         if (viewer) viewer.toggleFollow();
@@ -1413,7 +1519,10 @@ export function openStatus(
       },
       "close-log": () => {
         if (viewer) closeInlineLog();
-        else go(root, "/");
+        else {
+          persistView();
+          go(root, "/");
+        }
       },
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -1470,6 +1579,9 @@ export function openStatus(
         place: start.place,
         run: RUN,
         items: "#status-sections .comp-row[data-key]",
+        onSelect: () => {
+          persistView();
+        },
         point: {
           commands: {
             "select-all": () => {
@@ -1513,6 +1625,7 @@ export function openStatus(
 
     function toggleAllClosed(): void {
       showAllClosed = !showAllClosed;
+      persistView();
       if (showAllClosed) void fetchClosedRunners(false);
       else render();
     }
@@ -1550,6 +1663,7 @@ export function openStatus(
         );
         if (!btn?.dataset.machine) return;
         machineFilter = btn.dataset.machine;
+        persistView();
         if (showAllClosed) void fetchClosedRunners(false);
         else render();
       },
@@ -1561,6 +1675,7 @@ export function openStatus(
       () => {
         search = searchInput.value;
         render();
+        persistView();
         if (showAllClosed) {
           clearTimeout(searchTimer);
           searchTimer = setTimeout(() => void fetchClosedRunners(false), 250);
@@ -1594,6 +1709,7 @@ export function openStatus(
             return;
           }
           if (act === "open-agent" && btn.dataset.agentLink) {
+            persistView();
             followLink(root, btn.dataset.agentLink, e.ctrlKey || e.metaKey);
             return;
           }
@@ -1676,6 +1792,7 @@ export function openStatus(
               signal,
             ).then((reply) => {
               if (reply && typeof reply.conversation === "string") {
+                persistView();
                 go(root, reply.conversation);
               } else if (reply) {
                 void fetchSnapshot();
@@ -1691,7 +1808,9 @@ export function openStatus(
         }
         const row = el.closest<HTMLElement>(".comp-row[data-key]");
         if (!row?.dataset.key) return;
+        pendingSelectedKey = null;
         select(row.dataset.key);
+        persistView();
         const target = rowTargets.get(row.dataset.key);
         if (target) {
           if (e.ctrlKey || e.metaKey) {
@@ -1704,13 +1823,41 @@ export function openStatus(
       { signal },
     );
 
+    ledgerEl.addEventListener(
+      "scroll",
+      () => {
+        if (pendingScrollTop !== null) return;
+        scheduleLedgerScrollPersist();
+      },
+      { signal, passive: true },
+    );
+
+    root.addEventListener(
+      "click",
+      (e) => {
+        if ((e.target as Element).closest("a[href]")) persistView();
+      },
+      { capture: true, signal },
+    );
+
     detailEl.addEventListener("focusin", () => setFocusPane("log"), { signal });
     detailEl.addEventListener("pointerdown", () => setFocusPane("log"), {
       signal,
     });
-    ledgerEl.addEventListener("pointerdown", () => setFocusPane("list"), {
-      signal,
-    });
+    ledgerEl.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (
+          (e.target as Element).closest(
+            'button[data-act="open-agent"], button[data-act="resume-runner"]',
+          )
+        ) {
+          return;
+        }
+        setFocusPane("list");
+      },
+      { signal },
+    );
 
     // Resizable splitter between ledger and docked LogViewer (wide view)
     splitterEl.addEventListener(
@@ -1732,7 +1879,10 @@ export function openStatus(
         splitterEl.addEventListener("pointermove", onMove, { signal });
         splitterEl.addEventListener(
           "lostpointercapture",
-          () => splitterEl.removeEventListener("pointermove", onMove),
+          () => {
+            splitterEl.removeEventListener("pointermove", onMove);
+            persistView();
+          },
           { once: true, signal },
         );
       },
@@ -1750,34 +1900,29 @@ export function openStatus(
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks), { once: true });
 
+    viewReady = true;
     render();
     if (showAllClosed) void fetchClosedRunners(false);
-    if (savedView.selectedKey) select(savedView.selectedKey);
     if (openLogLink) {
       const spec = logOfLink(openLogLink);
       if (spec) {
         const key = statusRowKey(spec);
         const target = rowTargets.get(key);
-        openInlineLog({
-          spec,
-          title: target?.title ?? logTargetLabel(spec),
-          running: target?.running ?? true,
-          unitErrors: target?.unitErrors,
-        });
+        openInlineLog(
+          {
+            spec,
+            title: target?.title ?? logTargetLabel(spec),
+            running: target?.running ?? true,
+            unitErrors: target?.unitErrors,
+          },
+          initialFocusPane === "log",
+        );
       }
     }
+    persistView();
 
     return {
-      snapshot: (): SavedStatusView => ({
-        selectedKey: selectedItem()?.key,
-        openLogLink,
-        machineFilter,
-        search,
-        showAllClosed,
-        splitRatio,
-        ledgerScrollTop: ledgerEl.scrollTop,
-        viewerState: viewer ? viewer.state() : viewerState,
-      }),
+      snapshot: currentViewState,
       restored: Promise.resolve(),
     };
   }

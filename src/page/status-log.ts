@@ -24,6 +24,7 @@ import {
   go,
   openAllNotes,
   openAllPins,
+  remember,
   setAddress,
   type ViewHandle,
   type ViewStart,
@@ -78,12 +79,25 @@ interface NumberedEntry {
 // ---------------------------------------------------------------------------
 // Reusable LogViewer component
 
+export interface LogLineAnchor {
+  seq?: number;
+  ts: number | null;
+  source: string;
+  text: string;
+  occ: number;
+}
+
 export interface LogViewerState {
   follow?: boolean;
+  paused?: boolean;
   wrap?: boolean;
   level?: LogLevelFilter;
   query?: string;
   regex?: boolean;
+  scrollTop?: number;
+  scrollLeft?: number;
+  cursorAnchor?: LogLineAnchor | null;
+  markAnchor?: LogLineAnchor | null;
 }
 
 export interface LogViewerOptions {
@@ -229,12 +243,34 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
 
   let follow =
     options.initialState?.follow ?? defaultFollowFor(spec, options.running);
-  let paused = false;
+  let paused = Boolean(options.initialState?.paused);
   let streamClosed = false;
   let wrap = options.initialState?.wrap ?? false;
   let level: LogLevelFilter = options.initialState?.level ?? "all";
   let query = options.initialState?.query ?? "";
   let regex = options.initialState?.regex ?? false;
+
+  let pendingRestore: {
+    scrollTop?: number;
+    scrollLeft?: number;
+    paused?: boolean;
+    cursorAnchor?: LogLineAnchor | null;
+    markAnchor?: LogLineAnchor | null;
+  } | null =
+    options.initialState &&
+    (options.initialState.scrollTop !== undefined ||
+      options.initialState.scrollLeft !== undefined ||
+      options.initialState.paused !== undefined ||
+      options.initialState.cursorAnchor != null ||
+      options.initialState.markAnchor != null)
+      ? {
+          scrollTop: options.initialState.scrollTop,
+          scrollLeft: options.initialState.scrollLeft,
+          paused: options.initialState.paused,
+          cursorAnchor: options.initialState.cursorAnchor,
+          markAnchor: options.initialState.markAnchor,
+        }
+      : null;
 
   let nextUid = 1;
   let entries: NumberedEntry[] = [];
@@ -256,18 +292,114 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let fetchController: AbortController | null = null;
   let earlierController: AbortController | null = null;
   let stream: EventSource | null = null;
+  let scrollNotifyTimer: ReturnType<typeof setTimeout> | null = null;
 
   filterInput.value = query;
   bodyEl.classList.toggle("wrap", wrap);
 
-  function notifyState(): void {
-    options.onStateChange?.({
+  function anchorKey(entry: LogEntry): string {
+    return `${entry.ts ?? ""}\0${entry.source}\0${entry.text.slice(0, 200)}`;
+  }
+
+  function makeAnchor(
+    uid: number | null,
+    visible: NumberedEntry[],
+  ): LogLineAnchor | null {
+    if (uid === null) return null;
+    const idx = visible.findIndex((item) => item.uid === uid);
+    if (idx === -1) return null;
+    const target = (visible[idx] as NumberedEntry).entry;
+    if (target.seq !== undefined) {
+      return {
+        seq: target.seq,
+        ts: target.ts,
+        source: target.source,
+        text: target.text.slice(0, 200),
+        occ: 0,
+      };
+    }
+    const key = anchorKey(target);
+    let occ = 0;
+    for (let i = 0; i < idx; i++) {
+      if (anchorKey((visible[i] as NumberedEntry).entry) === key) occ++;
+    }
+    return {
+      ts: target.ts,
+      source: target.source,
+      text: target.text.slice(0, 200),
+      occ,
+    };
+  }
+
+  function findByAnchor(
+    anchor: LogLineAnchor | null | undefined,
+    visible: NumberedEntry[],
+  ): number | null {
+    if (!anchor) return null;
+    if (anchor.seq !== undefined) {
+      const bySeq = visible.find((item) => item.entry.seq === anchor.seq);
+      if (bySeq) return bySeq.uid;
+    }
+    const key = `${anchor.ts ?? ""}\0${anchor.source}\0${anchor.text}`;
+    let seen = 0;
+    let fallback: number | null = null;
+    for (const item of visible) {
+      if (anchorKey(item.entry) !== key) continue;
+      if (fallback === null) fallback = item.uid;
+      if (seen === anchor.occ) return item.uid;
+      seen++;
+    }
+    return fallback;
+  }
+
+  function currentVisibleItems(): NumberedEntry[] {
+    const raw = entries.map((e) => e.entry);
+    const filtered = filterLogEntries(raw, { level, query, regex });
+    const matchedSet = new Set(filtered.entries);
+    return entries.filter((item) => matchedSet.has(item.entry));
+  }
+
+  function currentState(): LogViewerState {
+    if (pendingRestore) {
+      return {
+        follow,
+        paused: pendingRestore.paused ?? paused,
+        wrap,
+        level,
+        query,
+        regex,
+        scrollTop: pendingRestore.scrollTop,
+        scrollLeft: pendingRestore.scrollLeft,
+        cursorAnchor: pendingRestore.cursorAnchor ?? null,
+        markAnchor: pendingRestore.markAnchor ?? null,
+      };
+    }
+    const visible = currentVisibleItems();
+    return {
       follow,
+      paused,
       wrap,
       level,
       query,
       regex,
-    });
+      scrollTop: bodyEl.scrollTop,
+      scrollLeft: bodyEl.scrollLeft,
+      cursorAnchor: makeAnchor(selectedUid, visible),
+      markAnchor: makeAnchor(markUid, visible),
+    };
+  }
+
+  function notifyState(): void {
+    options.onStateChange?.(currentState());
+  }
+
+  function scheduleScrollNotify(): void {
+    if (!options.onStateChange) return;
+    if (scrollNotifyTimer !== null) clearTimeout(scrollNotifyTimer);
+    scrollNotifyTimer = setTimeout(() => {
+      scrollNotifyTimer = null;
+      if (!destroyed) notifyState();
+    }, 80);
   }
 
   function closeStream(): void {
@@ -449,6 +581,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     if (markUid !== null) {
       markUid = null;
       updateRegionUI();
+      notifyState();
       echo("Selection cleared");
       return;
     }
@@ -471,6 +604,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     if (selectedUid === null) return;
     markUid = selectedUid;
     updateRegionUI();
+    notifyState();
     echo("Mark set");
   }
 
@@ -486,6 +620,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     markUid = first;
     selectedUid = last;
     updateRegionUI();
+    notifyState();
     echo(`Selected ${nodes.length} ${nodes.length === 1 ? "line" : "lines"}`);
   }
 
@@ -493,6 +628,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     if (markUid === null) return false;
     markUid = null;
     updateRegionUI();
+    notifyState();
     echo("Selection cleared");
     return true;
   }
@@ -546,12 +682,14 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     setSelectedLine(target);
     scrollLineIntoView(target);
     recentered = null;
+    notifyState();
   }
 
   function scrollHorizontal(direction: 1 | -1, arg?: PrefixArg): void {
     const n = checkedCount(arg);
     if (n === undefined || n === 0) return;
     bodyEl.scrollLeft += direction * n * 80;
+    notifyState();
   }
 
   function recenterLine(): void {
@@ -803,12 +941,40 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       if (typeof body.unitErrors === "number") unitErrors = body.unitErrors;
       note = body.note ?? null;
       loading = false;
+      const restore = pendingRestore;
+      pendingRestore = null;
+      if (restore) {
+        const visible = currentVisibleItems();
+        selectedUid = findByAnchor(restore.cursorAnchor, visible);
+        markUid = findByAnchor(restore.markAnchor, visible);
+        if (restore.paused !== undefined) paused = restore.paused;
+      }
       renderHeader();
       renderLines();
-      if (follow) {
-        scrollToBottom();
+      if (
+        restore &&
+        (restore.scrollTop !== undefined || restore.scrollLeft !== undefined)
+      ) {
+        programmaticScroll = true;
+        if (restore.scrollTop !== undefined)
+          bodyEl.scrollTop = restore.scrollTop;
+        if (restore.scrollLeft !== undefined)
+          bodyEl.scrollLeft = restore.scrollLeft;
+        queueMicrotask(() => {
+          programmaticScroll = false;
+        });
+        if (follow) {
+          if (!paused && !isAtBottom()) {
+            paused = true;
+            renderHeader();
+          }
+          openFollowStream();
+        }
+      } else if (follow) {
+        if (!paused) scrollToBottom();
         openFollowStream();
       }
+      notifyState();
     } catch (err) {
       if (controller.signal.aborted || destroyed) return;
       loading = false;
@@ -876,6 +1042,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     const nextSpec = withLogSource(spec, nextSource);
     if (logLink(nextSpec) === logLink(spec)) return;
     spec = nextSpec;
+    pendingRestore = null;
+    selectedUid = null;
+    markUid = null;
     options.onSourceChange?.(spec);
     notifyState();
     void loadInitial();
@@ -890,6 +1059,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         openFollowStream();
       }
       renderHeader();
+      notifyState();
       echo("Follow resumed");
       return;
     }
@@ -923,6 +1093,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       return;
     }
     spec = next;
+    pendingRestore = null;
+    selectedUid = null;
+    markUid = null;
     options.onSourceChange?.(spec);
     notifyState();
     void loadInitial();
@@ -1074,6 +1247,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         updateRegionUI();
       }
       recentered = null;
+      notifyState();
       focusBody();
     },
     { signal },
@@ -1109,11 +1283,14 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   bodyEl.addEventListener(
     "scroll",
     () => {
-      if (programmaticScroll || !follow) return;
+      if (programmaticScroll) return;
+      scheduleScrollNotify();
+      if (!follow) return;
       const atBottom = isAtBottom();
       if (!paused && !atBottom) {
         paused = true;
         renderHeader();
+        notifyState();
       } else if (paused && atBottom) {
         paused = false;
         if (!stream || stream.readyState === EventSource.CLOSED) {
@@ -1121,6 +1298,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
           openFollowStream();
         }
         renderHeader();
+        notifyState();
       }
     },
     { signal, passive: true },
@@ -1129,6 +1307,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   function destroy(): void {
     if (destroyed) return;
     destroyed = true;
+    if (scrollNotifyTimer !== null) {
+      clearTimeout(scrollNotifyTimer);
+      scrollNotifyTimer = null;
+    }
     parentSignal.removeEventListener("abort", onParentAbort);
     closeStream();
     abortFetches();
@@ -1148,6 +1330,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       running = next.running;
       unitErrors = next.unitErrors ?? 0;
       if (changed) {
+        pendingRestore = null;
+        selectedUid = null;
+        markUid = null;
         follow = defaultFollowFor(spec, running);
         paused = false;
         streamClosed = false;
@@ -1187,6 +1372,21 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       const step = Math.max(120, Math.round(bodyEl.clientHeight * 0.875));
       bodyEl.scrollTop += direction * n * step;
       recentered = null;
+      if (follow) {
+        const atBottom = isAtBottom();
+        if (!paused && !atBottom) {
+          paused = true;
+          renderHeader();
+        } else if (paused && atBottom) {
+          paused = false;
+          if (!stream || stream.readyState === EventSource.CLOSED) {
+            streamClosed = false;
+            openFollowStream();
+          }
+          renderHeader();
+        }
+      }
+      notifyState();
     },
     scrollToTop() {
       bodyEl.scrollTop = 0;
@@ -1197,6 +1397,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         paused = true;
         renderHeader();
       }
+      notifyState();
     },
     scrollToBottom() {
       if (follow && (paused || streamClosed)) {
@@ -1212,16 +1413,14 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       const last = nodes.at(-1);
       if (last) setSelectedLine(last);
       recentered = null;
+      notifyState();
     },
-    recenter: recenterLine,
+    recenter: () => {
+      recenterLine();
+      notifyState();
+    },
     currentSpec: () => spec,
-    state: () => ({
-      follow,
-      wrap,
-      level,
-      query,
-      regex,
-    }),
+    state: currentState,
     destroy,
   };
 }
@@ -1269,9 +1468,10 @@ export function openStatusLog(
       latestSpec;
     if (spec) latestSpec = spec;
 
+    const rawSaved = start.saved ?? start.memory;
     const savedView =
-      start.saved && typeof start.saved === "object"
-        ? (start.saved as LogViewerState)
+      rawSaved && typeof rawSaved === "object"
+        ? (rawSaved as LogViewerState)
         : {};
 
     const titleNode = find<HTMLElement>("log-page-title");
@@ -1295,6 +1495,9 @@ export function openStatusLog(
       spec,
       title: logTargetLabel(spec),
       initialState: savedView,
+      onStateChange: (next) => {
+        remember(root, next);
+      },
       onSourceChange: (nextSpec) => {
         spec = nextSpec;
         latestSpec = nextSpec;
@@ -1325,8 +1528,14 @@ export function openStatusLog(
       "copy-log-text": () => void viewer.copyVisible(),
       "toggle-line-selection": () => viewer.toggleSelection(),
       "select-all-log-lines": () => viewer.selectAll(),
-      "open-status": () => displayOtherWindow(root, "/status", true),
-      "back-to-status": () => go(root, "/status"),
+      "open-status": () => {
+        remember(root, viewer.state());
+        displayOtherWindow(root, "/status", true);
+      },
+      "back-to-status": () => {
+        remember(root, viewer.state());
+        go(root, "/status");
+      },
       pins: openAllPins,
       "list-notes": openAllNotes,
     };
@@ -1368,6 +1577,15 @@ export function openStatusLog(
     bindKeys(savedKeys("status-log"), savedKeys("palette"));
     showCommandKeys();
     viewer.focus();
+    root.addEventListener(
+      "click",
+      (e) => {
+        if ((e.target as Element).closest("a[href]")) {
+          remember(root, viewer.state());
+        }
+      },
+      { capture: true, signal },
+    );
 
     const onChanged = (change?: Change) => {
       if (change?.type === "config") {
