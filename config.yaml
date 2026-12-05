@@ -378,12 +378,21 @@ meta-repo: null
 # its folder goes. An absolute path, or one from ~/.
 scratch-dir: ~/.cache/all-my-agents/scratch
 
-# The folder of the notes: one Markdown file per note, with YAML front
-# matter, which you can also edit by hand and sync. The dashboard reads the
-# folder every second. null keeps them in the folder "notes" of the state
-# folder (--state-dir). Otherwise an absolute path, or one from ~/, such as
-# ~/org/ama-notes.
+# The folder of the org notes: org files, in folders of your own, which you
+# can also edit in Emacs and sync. The dashboard follows each change of the
+# folder. null keeps them in the folder "notes" of the state folder
+# (--state-dir). Otherwise an absolute path, or one from ~/, such as
+# ~/org/ama-notes. The Markdown notes of the notes page stay in the folder
+# "notes" of the state folder.
 notes-dir: null
+
+# The org notes. todo-words are the TODO words of a file without a #+TODO
+# line, in the form of that line: the open words, "|", and the done words.
+# Without a "|", the last word is the done one. For example:
+#   notes:
+#     todo-words: TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE
+notes:
+  todo-words: TODO | DONE
 
 # The stats page. Its estimated cost counts each turn's tokens at its
 # model's price. The page's "Fetch prices" gets a public price list, and

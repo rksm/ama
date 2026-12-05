@@ -708,6 +708,30 @@ test("notes-dir names an absolute path, one from ~/, or null", () => {
     expect(() => parseConfig(`notes-dir: ${bad}\n`)).toThrow("notes-dir");
 });
 
+test("notes.todo-words reads as an org #+TODO line, with a done word", () => {
+  expect(DEFAULT_CONFIG.notes.todoWords).toEqual({
+    open: ["TODO"],
+    done: ["DONE"],
+  });
+  const words = (value: string) =>
+    parseConfig(`notes:\n  todo-words: ${value}\n`).notes.todoWords;
+  expect(words("TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE")).toEqual({
+    open: ["TODO", "NEXT", "WAIT", "REVIEW"],
+    done: ["MAYBE", "CANCELED", "DONE"],
+  });
+  expect(words("TODO WAIT(w@/!) FIXED")).toEqual({
+    open: ["TODO", "WAIT"],
+    done: ["FIXED"],
+  });
+  for (const bad of ["TODO |", "A | B | C", "''", "[TODO]"])
+    expect(() => parseConfig(`notes:\n  todo-words: ${bad}\n`)).toThrow(
+      "notes.todo-words",
+    );
+  expect(() => parseConfig("notes:\n  todo: TODO\n")).toThrow(
+    "unknown key notes.todo",
+  );
+});
+
 test("meta-repo names an absolute path and needs a profile meta", () => {
   expect(DEFAULT_CONFIG.metaRepo).toBeNull();
   const config = parseConfig(
