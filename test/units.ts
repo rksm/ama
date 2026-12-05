@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newestPage } from "../src/conversation/read.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
@@ -290,6 +291,63 @@ test("ama agent harness switches an agent between two fake profiles, and back", 
   expect((await harness("fake-a")).json()).toMatchObject({
     error: "bad_request",
   });
+});
+
+test("ama agent start --branch-of starts a branch that runs as its parent, kept up to the block's turn", async () => {
+  const conversation = crypto.randomUUID();
+  await claudeTranscript(root, "fake-a", conversation, [
+    ["First?", "One."],
+    ["Second?", "Two."],
+  ]);
+  const parent = await start({
+    profile: { harness: "fake", ...claudeFake(root, "fake-a") },
+    args: ["--continue", conversation, "--model", "m1", "--effort", "high"],
+  });
+  const read = await until(
+    parent.id,
+    (r) => r.conversation?.configDir === join(root, "fake-a"),
+  );
+  const page = await newestPage(read, null);
+  const reply = page?.entries.find((e) => e.kind === "reply");
+  expect(reply).toBeDefined();
+
+  const id = name();
+  started.push(id);
+  const branch = await ama([
+    "agent",
+    "start",
+    "--id",
+    id,
+    "--workspace",
+    "w1",
+    "--branch-of",
+    parent.id,
+    "--at",
+    String(reply?.at),
+  ]);
+  expect(branch.stderr).toBe("");
+  expect(branch.json()).toMatchObject({
+    branch: { parent: parent.id, turns: 1 },
+    profile: { name: "fake-a" },
+    cwd: parent.cwd,
+    model: "m1",
+    effort: "high",
+  });
+  // An offset that names no entry starts nothing.
+  const bad = await ama([
+    "agent",
+    "start",
+    "--id",
+    name(),
+    "--workspace",
+    "w1",
+    "--branch-of",
+    parent.id,
+    "--at",
+    "1",
+  ]);
+  expect(bad.code).not.toBe(0);
+  expect(bad.stderr).toContain("no turn");
 });
 
 test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {

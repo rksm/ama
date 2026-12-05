@@ -1317,7 +1317,10 @@ async function startParams(
       `the branch needs the harness ${branched.record.harness} of its parent`,
     );
   }
-  const own = twin && from === undefined && values.model === undefined;
+  // A branch keeps its parent's model and effort, as the start of a worker
+  // without a conversation keeps its caller's.
+  const own =
+    twin && values.model === undefined && (from === undefined || branched);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
