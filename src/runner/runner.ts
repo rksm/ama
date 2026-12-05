@@ -122,6 +122,7 @@ import {
   endOwnUnit,
   runnerLives,
   SELF,
+  shuttingDown,
   terminatedBy,
 } from "./units.ts";
 
@@ -440,6 +441,8 @@ export async function startRunner(
   /** The next send of the reply to the streams, or null. */
   let replyTimer: ReturnType<typeof setTimeout> | null = null;
   let closing: Promise<Closed> | null = null;
+  let terminated = false;
+  let harnessExited = false;
   /**
    * The agent asked to close itself during its turn, so the turn's end
    * closes it. lessismore: a reload of the logic during that turn forgets it,
@@ -605,7 +608,9 @@ export async function startRunner(
   }
 
   function onEvent(event: AdapterEvent) {
-    if (closing || detached) return;
+    if (detached) return;
+    if (event.type === "exit") harnessExited = true;
+    if (closing) return;
     switch (event.type) {
       case "text":
         if (record.activity !== "working") return;
@@ -716,14 +721,14 @@ export async function startRunner(
       case "note":
         note(event.text);
         break;
-      case "exit":
-        void close(
-          "exit",
+      case "exit": {
+        const reason =
           event.code !== null
             ? `the harness exited with code ${event.code}`
-            : `the harness ended by the signal ${event.signal}`,
-        );
+            : `the harness ended by the signal ${event.signal}`;
+        void closeOnExit(reason);
         return;
+      }
     }
     // A reply belongs to the turn that runs, in its conversation.
     if (
@@ -1022,6 +1027,7 @@ export async function startRunner(
         ? { chain: chainOf(from.conversation) }
         : null);
     naming = named;
+    harnessExited = false;
     const starting = startAdapter({
       spawn,
       attach: attach
@@ -1098,14 +1104,27 @@ export async function startRunner(
 
   /** Closes the agent once: ends the harness, writes closed, and stops listening. */
   function close(by: Closed["by"], reason: string): Promise<Closed> {
+    return closeResolved(() => Promise.resolve({ by, reason }), by !== "exit");
+  }
+
+  /**
+   * Claims `closing` synchronously so no later exit or signal can overwrite
+   * the close reason while an async check (such as `terminatedBy` or
+   * `shuttingDown`) is in flight.
+   */
+  function closeResolved(
+    resolveReason: () => Promise<{ by: Closed["by"]; reason: string }>,
+    stopHarness: boolean,
+  ): Promise<Closed> {
     closing ??= (async () => {
       // Before the stop, which ends the turn.
       const turn = record.activity === "working";
       const call =
         turn && record.requests.length === 0 ? (calls.at(-1) ?? null) : null;
+      const { by, reason } = await resolveReason();
       // After a stop that failed, the runner's exit ends the harness with
       // the unit.
-      if (adapter && by !== "exit") {
+      if (adapter && stopHarness && !harnessExited) {
         await inTime(adapter.stop()).catch((err) =>
           log(`cannot stop the harness: ${errorMessage(err)}`),
         );
@@ -1133,6 +1152,23 @@ export async function startRunner(
       return closed;
     })();
     return closing;
+  }
+
+  /**
+   * Closes after the harness exited on its own — unless the host is shutting
+   * down (or SIGTERM arrives while checking), in which case the harness caught
+   * the shutdown signal first and this is a shutdown.
+   */
+  function closeOnExit(reason: string): Promise<Closed> {
+    harnessExited = true;
+    return closeResolved(async () => {
+      const shutdown = await shuttingDown(env);
+      if (terminated) return terminatedBy(env);
+      if (shutdown !== null) {
+        return { by: "shutdown", reason: `${reason} while ${shutdown}` };
+      }
+      return { by: "exit", reason };
+    }, false);
   }
 
   /**
@@ -2204,8 +2240,7 @@ export async function startRunner(
   void (async () => {
     if (attaching && held?.exit) {
       const { code, signal } = held.exit;
-      await close(
-        "exit",
+      await closeOnExit(
         code !== null
           ? `the harness exited with code ${code} while no logic ran`
           : `the harness ended by the signal ${signal} while no logic ran`,
@@ -2231,7 +2266,8 @@ export async function startRunner(
     terminate() {
       // The next logic owns the harness.
       if (reloading) return;
-      void terminatedBy(env).then(({ by, reason }) => close(by, reason));
+      terminated = true;
+      void closeResolved(() => terminatedBy(env), true);
     },
   };
 }

@@ -672,6 +672,37 @@ test("SIGTERM closes with shutdown while systemd stops, else with signal", async
   }
 });
 
+test("a harness exit while systemd stops counts as shutdown, not exit", async () => {
+  for (const [systemState, by] of [
+    ["stopping", "shutdown"],
+    ["running", "exit"],
+    [undefined, "exit"],
+  ] as const) {
+    const { agent, runner } = await idleAgent({}, { systemState });
+    await call(agent, { type: "prompt", text: "exit 0" });
+    const closed = await runner.done;
+    // On macOS, shuttingDown only sees kern.willshutdown=1, not fake systemctl.
+    const shown = process.platform === "darwin" ? "exit" : by;
+    expect(closed.by).toBe(shown);
+    if (shown === "shutdown") {
+      expect(closed.reason).toContain("the harness exited with code 0");
+      expect(closed.reason).toContain("stopping");
+    }
+    await rm(join(root, "bin"), { recursive: true });
+    expect((await readRecord(agent.dir))?.closed?.by).toBe(shown);
+  }
+});
+
+test("SIGTERM claims close before a racing harness exit", async () => {
+  const { agent, runner } = await idleAgent({}, { systemState: "stopping" });
+  runner.terminate();
+  void call(agent, { type: "prompt", text: "exit 0" }).catch(() => {});
+  const closed = await runner.done;
+  expect(closed.by).toBe("shutdown");
+  await rm(join(root, "bin"), { recursive: true });
+  expect((await readRecord(agent.dir))?.closed?.by).toBe("shutdown");
+});
+
 test("a resume reopens the record on the same conversation", async () => {
   const { agent, runner, record } = await idleAgent();
   await call(agent, { type: "prompt", text: "hi" });

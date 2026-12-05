@@ -144,6 +144,24 @@ export async function terminatedBy(
   };
 }
 
+/**
+ * Whether the host is shutting down right now, checked when a harness exits
+ * before the runner's own SIGTERM handler runs (for example `agy` catching
+ * systemd's control-group SIGTERM and exiting with code 0). Unlike
+ * `terminatedBy`, a missing or quiet `systemctl` does not count as a shutdown
+ * here so a harness crash without systemd still records `by: "exit"`.
+ */
+export async function shuttingDown(env: Env): Promise<string | null> {
+  if (LAUNCHD) {
+    const flag = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.willshutdown"])
+      .stdout.toString()
+      .trim();
+    return flag === "1" ? "macOS was shutting down" : null;
+  }
+  const state = await systemState(env);
+  return state === "stopping" ? "the user's systemd was stopping" : null;
+}
+
 /** The states in which the unit's main process, the runner, runs or starts. */
 const LIVE_STATES = ["active", "activating", "reloading"];
 
