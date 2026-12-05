@@ -301,7 +301,11 @@ export function createCards(options: {
         margin.className = "margin";
         entry.append(margin);
       }
+      // The cards follow their margin's size, and their text's, which moves
+      // the marks, as when a font loads.
       sizes.observe(margin);
+      const text = entry.querySelector(":scope > .markdown");
+      if (text) sizes.observe(text);
       const nav = margin.querySelector<HTMLElement>(":scope > .block-commands");
       const els = show(here);
       placeChildren(margin, nav ? [...els, nav] : els);
