@@ -21,7 +21,9 @@ To track progress:
 
 Robert and the agent ~rustic-heron-6dr6b~ worked the design out in one conversation on 2026-12-05. Robert decided the rows of [[*Decisions]]. He approved a mockup of the notes page, picked the margin cards from three mockups of the conversation page, answered five rounds of questions, and asked for this plan. No code exists yet.
 
-Robert approved the plan the same day, confirmed the last proposals (D43 to D47), and said that the trials can start. Step 0 runs. He named airy as the Mac of its file watch check, and agreed to the changes to his own files that step 5 lists.
+Robert approved the plan the same day, confirmed the last proposals (D43 to D47), and said that the trials can start. He named airy as the Mac of the file watch check, and agreed to the changes to his own files that step 5 lists.
+
+Step 0 is done: its trials found the editor of the edit, and that the cursor keeps its place in the real page (F18 to F25). They leave one question to Robert, the edit of files over 1 MB (O10). Step 1 is next, once he says so.
 
 * Goal
 
@@ -178,6 +180,14 @@ The edit:
 - The mode line says "Editing", and marks a changed text with a star. The reload snapshot keeps the text of an edit, as it keeps the block editor's.
 - The outline keys change the structure, as in Emacs (D30): they change a heading's level, move its subtree, and start a new heading.
 
+The editor of the edit, as step 0 found it (F19 to F21):
+
+- It is the prompt box's editor (~createTextEditor~), so its Emacs keys, its completion, its snippets, and its more cursors apply. That editor is OverType: a text field over a copy of its text, which shows the colors.
+- OverType's line features are off, and a redraw of ama's own takes the place of OverType's. It colors org, and it changes only the rows of the lines that changed. OverType's own redraw builds the whole copy again at each key, which takes 143 ms a letter in a file of 200 kB.
+- The box is as high as its window and scrolls its text. A height that follows the text makes OverType measure the whole text at each key.
+- At the start of an edit, the box scrolls its text until the cursor's line stands where it stood. Today's notes scroll only the window, which fails for a text longer than the box (F25).
+- A text field itself gets slow in a large file: Chrome takes 65 ms a letter in a file of 2 MB (F20). O10 asks what the edit of such a file does.
+
 Robert did not pick the finder, a palette that finds files and headings by words, and no list view of all notes (D40).
 
 ** Rendered text and source in step
@@ -187,6 +197,11 @@ ama renders org with a parser and a renderer of its own. Each piece of rendered 
 A switch then needs two numbers: the cursor's place in the source, and the height of its line in the window. After the switch, ama sets the cursor to the place and scrolls until the line stands at that height again (D19).
 
 The text around the cursor's line still moves. Source and rendered text wrap in different places, and a table has a different height in each form.
+
+Step 0 tried this in the real notes page, with the cursor of =src/page/point.ts= and the editor above (F22, F23). The cursor kept its character both ways at every place that the check tried. Its line stayed within 3 px. Two limits showed:
+
+- At the first lines of a file, the line moves up, by 15 px in the check. The source has less text above the cursor than the rendered title and heading, and a text cannot scroll above its start.
+- A switch takes its time in a large file: 0.2 s at 200 kB, and 1.1 to 1.7 s at 2 MB, since each switch builds the whole document.
 
 ** Notes beside a conversation
 
@@ -365,20 +380,29 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F15 | Today the notes stand in the margin in a window of 1000 px and more, and under the block's text in a narrower one. | =BRIEF.org=, "Notes" |
 | F16 | =C-g= and =ESC= cancel in this order: a waiting prefix, the search field's text, a text field's selected text, the panel, and a text field. Outside an edit, =C-c C-k= stops the agent's turn. | =BRIEF.org=, "Keyboard" |
 | F17 | Today's notes are about 5,300 lines: =src/view/notes.ts= 348, =src/server/notes.ts= 628, =src/page/note.ts= 1,311, =src/page/margin-notes.ts= 910, =src/page/notes.ts= 1,625, and their styles 439. | ~wc -l~, 2026-12-05 |
+| F18 | On macOS 26.6.2 with Bun 1.4.2, the recursive ~fs.watch~ reported all nine kinds of change of F1, each 11 to 13 ms after the change. It names a write in place ~rename~, and it reports a moved folder without the files in it. So a hint says only that something changed near a path, as rule 3 takes it. | =watch-check.ts= on airy, 2026-12-05 |
+| F19 | OverType 2.7 can turn off Markdown's line features: headings, lists, quotes, code blocks, and rules. It cannot turn off the inline ones, such as bold. It builds its whole copy of the text again at each change, and with ~autoResize~ it also measures the whole text. | =node_modules/overtype/=, 2026-12-05 |
+| F20 | What one typed letter costs the page's main thread, in a made-up org file of 1.5 kB, 200 kB, and 2 MB. A text field alone: 1.5, 9, and 65 ms. The trial's editor, with a redraw of only the changed lines: 7, 17, and 126 ms. OverType with its line features off: 10, 125, and 675 ms. Today's editor: 14, 143, and 774 ms. In the trial's editor, a new line costs 6, 28, and 193 ms, and a move of the cursor 3, 11, and 55 ms. | =test/trial-org.ts= on the branch ~org-notes-trial~, headless Chrome 155 on storm, 2026-12-05 |
+| F21 | With org's colors in its rows, the copy wraps as the text field does: both are 141,660 px high for 4,772 lines. | The same check |
+| F22 | In the real notes page, the cursor kept its character across the switch, both ways, at a heading, a paragraph, a list item, a table cell, a code line, and a quote, in files of 1.5 kB, 200 kB, and 2 MB. Its line stayed within 3 px, and moved 1 px in a round trip. At the first lines of a file the line moved up by 15 px. The keys of =src/page/point.ts= move through the rendered file without a change to it, and skip a mark that CSS takes out of the selection. | The same check |
+| F23 | A switch into the edit takes 0.15 to 0.18 s at 200 kB (4,772 lines), and 1.5 to 1.7 s at 2 MB (47,684 lines). The switch back takes 0.11 to 0.15 s, and 1.1 to 1.4 s. The page opens the file of 2 MB in about 1 s. | The same check |
+| F24 | Robert has 87 org files. 15 are over 200 kB, 2 are over 1 MB, and the largest has 2.07 MB. | The files' sizes in =~/org=, 2026-12-05 |
+| F25 | Today, the start of a note's edit scrolls only the window until the cursor's line stands where it stood. A box that scrolls its own text shows its start instead, since it scrolls to its cursor only later. | =src/page/notes.ts=, the trial |
 
 * Open points
 
 | ID  | Point |
 |-----+-------|
 | O1  | +How a conversation, its blocks, the marked text, and the notes show and work together.+ D23 to D27, D32, and D41. |
-| O2  | Org in ama's editor. OverType highlights Markdown only (F6), and it draws its copy of the whole text again at each key. Step 0 tries it with a small and a large file. |
-| O3  | The file watch on macOS is not checked. Step 0 checks it on airy, which Robert named. |
+| O2  | +Org in ama's editor.+ Step 0 found the editor (F19 to F21, [[*The notes page]]). |
+| O3  | +The file watch on macOS is not checked.+ It works on airy (F18). |
 | O4  | +Whether Robert's org agenda includes ~notes-dir~.+ D35: it does not. |
 | O5  | +Whether an agent may write by itself into a project file outside =agents/=.+ D37: it may. |
 | O6  | +=ESC= cancels in the block editor and accepts here.+ D42: it rejects in both. |
 | O7  | +The notes of today need a one-time conversion.+ D39: none. |
 | O8  | Whether =~/org=, and so the notes folder, syncs to every machine with agents, such as agent-1 (D38). Robert knows, or step 5 checks it on his word. |
 | O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. He agreed to both on 2026-12-05, and step 5 makes them. |
+| O10 | The edit of a large file. At 2 MB, a text field alone takes 65 ms a letter, the trial's editor 126 ms, and a switch over a second (F20, F23). Two of Robert's files are over 1 MB (F24). There are three ways. The first accepts the lag in those files, and brings the editor's own share down. The second edits only the subtree of the first-level heading at the cursor in a file above some size, which changes D17 for such a file. The third uses an editor that draws only the lines in view, such as CodeMirror, which is a new dependency and a second editor beside the prompt box's. The agent recommends the first, and to measure in use. |
 
 * Steps
 
@@ -389,13 +413,13 @@ How the work runs:
 - =AGENTS.md='s ground rules hold. A test dashboard has ~notes-dir: null~, so its notes folder is in its own state folder. No test and no check reads =~/org= or Robert's notes. Fixtures hold made-up notes only.
 - The mockups in =docs/org-notes/mockups/= are the model of the pages. Its =README.org= says where the decisions differ from them.
 
-** DOING 0: Trials [0/3]
+** DONE 0: Trials [3/3]
 - Needs: nothing
 - Who: agent rustic-heron-6dr6b, 2026-12-05
-- Result:
-- [ ] Org source in ama's editor (O2): a made-up org file of 2 kB and one of 200 kB in ~createTextEditor~. Find how the editor shows org without Markdown's styles, and measure the time from a key to the next frame for both sizes. Write the editor that the edit uses into [[*The notes page]].
-- [ ] The cursor's place across the switch (D19) in the real page: the rendered document with the cursor of =src/page/point.ts=, and the editor. The cursor keeps its character and its line's height, as in the mockup (F7).
-- [ ] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on airy.
+- Result: d625507b on the scratch branch ~org-notes-trial~, which never goes live. The edit uses the prompt box's editor with a redraw of its own, and a box that scrolls its text ([[*The notes page]], F19 to F21). The cursor keeps its character and its line in the real page (F22). The file watch works on macOS (F18). A file over 1 MB is slow to edit in any text field, which O10 puts to Robert. Left for step 3: the trial's redraw does not hide the editor's placeholder, and the lookup of the cursor's line reads every row at each move. Once, =e= right after cursor keys did not start the edit in the check, and the same keys worked on the next run.
+- [X] Org source in ama's editor (O2): a made-up org file of 2 kB and one of 200 kB in ~createTextEditor~. Find how the editor shows org without Markdown's styles, and measure the time from a key to the next frame for both sizes. Write the editor that the edit uses into [[*The notes page]].
+- [X] The cursor's place across the switch (D19) in the real page: the rendered document with the cursor of =src/page/point.ts=, and the editor. The cursor keeps its character and its line's height, as in the mockup (F7).
+- [X] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on airy.
 
 ** TODO 1: The org core [0/6]
 - Needs: 0
@@ -424,7 +448,7 @@ How the work runs:
 - Result:
 - [ ] =src/page/org.ts=: the renderer, in which each piece of text knows its place in the source (F7). Unit tests of the map both ways.
 - [ ] The page as one buffer =/notes= under the frame's contract: the tree and the document, the folds, the tree that follows the cursor, and the cursor of =src/page/point.ts= in the document. Today's page moves to =/old-notes= until step 5.
-- [ ] The edit of the whole document with the keys of D42, the question of D45, the mode line, the reload snapshot, and the switch of D19.
+- [ ] The edit of the whole document with the keys of D42, the question of D45, the mode line, the reload snapshot, and the switch of D19. Its editor is the one of [[*The notes page]], from the trial's =src/page/org-editor-trial.ts=: the redraw of the changed lines, the box that scrolls its text, and that text's scroll at the start (F25). Keep its own cost small in a large file (F20): the kinds of all lines and the lookup of the cursor's line must not read the whole text at each key.
 - [ ] The accept and its conflict marks ([[*The accept]]).
 - [ ] Links: a note's link, an agent link, Back and Forward (D20), and =C-u C-c '= (D34).
 - [ ] On a heading: done, tags, delete into =trash.org=, go to its block, copy its link, and the =⋯= menu.
