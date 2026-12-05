@@ -40,6 +40,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { copyToClipboard, echo, type Run, registerKeys } from "./keyboard.ts";
 import { keyName, STATUS } from "./keys.ts";
+import { openActions } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import {
   buildClosedRunnersUrl,
@@ -85,6 +86,14 @@ interface ConfirmSpec {
   run: () => Promise<void>;
 }
 
+interface OpenTarget {
+  label: string;
+  detail?: string;
+  text: string;
+  open: () => void;
+  openOther?: () => void;
+}
+
 interface RowTarget {
   key: string;
   spec: LogLinkSpec;
@@ -92,6 +101,10 @@ interface RowTarget {
   running: boolean;
   unitErrors?: number;
   restart?: ConfirmSpec;
+  /** Primary targets shown before the generic log-in-other-window entry. */
+  primaryOpenTargets?: OpenTarget[];
+  /** Additional targets shown after the generic log-in-other-window entry. */
+  openTargets: OpenTarget[];
 }
 
 // ---------------------------------------------------------------------------
@@ -744,6 +757,99 @@ export function openStatus(
 
     const openSpec = () => (openLogLink ? logOfLink(openLogLink) : null);
 
+    function logOpenTarget(
+      label: string,
+      spec: LogLinkSpec,
+      detail?: string,
+    ): OpenTarget {
+      const link = logLink(spec);
+      return {
+        label,
+        detail: detail ?? link,
+        text: link,
+        open: () => openLogByLink(link, false, true),
+        openOther: () => openLogByLink(link, true),
+      };
+    }
+
+    function openComponentMenu(): void {
+      const selected = selectedRowTarget();
+      const open = viewer?.currentSpec();
+      const target =
+        (logFocused() && open ? rowTargets.get(statusRowKey(open)) : null) ??
+        selected;
+      if (!target) {
+        echo("No component selected");
+        return;
+      }
+      const activeSpec =
+        open && (logFocused() || statusRowKey(open) === target.key)
+          ? open
+          : target.spec;
+      const activeLink = logLink(activeSpec);
+      const entries: OpenTarget[] = [
+        ...(target.primaryOpenTargets ?? []),
+        {
+          label: "Log in other window",
+          detail: activeLink,
+          text: activeLink,
+          open: () => {
+            persistView();
+            displayOtherWindow(root, logBufferPath(activeSpec), true);
+          },
+        },
+        ...target.openTargets,
+        {
+          label: "Open log in $EDITOR",
+          detail: activeLink,
+          text: activeLink,
+          open: () => {
+            if (viewer && statusRowKey(viewer.currentSpec()) === target.key) {
+              void viewer.openInEditor();
+              return;
+            }
+            const opened = openInlineLog(target);
+            void opened.openInEditor();
+          },
+        },
+      ];
+      openActions(
+        entries,
+        `Open: ${target.title}`,
+        [
+          {
+            label: "Open",
+            run: (chosen) => {
+              for (const entry of chosen) entry.open();
+            },
+          },
+          ...(entries.some((e) => e.openOther)
+            ? [
+                {
+                  label: "Open in other window",
+                  run: (chosen: OpenTarget[]) => {
+                    for (const entry of chosen)
+                      (entry.openOther ?? entry.open)();
+                  },
+                },
+              ]
+            : []),
+          {
+            label: "Copy link",
+            command: "copy-entry",
+            run: (chosen) => {
+              const text = chosen.map((e) => e.text).join("\n");
+              void copyToClipboard(text).then(
+                () => echo(`Copied ${text}`),
+                (err) => echo(`Copy failed: ${errorMessage(err)}`),
+              );
+            },
+          },
+        ],
+        { signal },
+      );
+    }
+
     function renderServerRow(server: StatusServerInfo, now: number): string {
       const spec = logOfLink(server.logLink) ?? {
         kind: "server" as const,
@@ -757,6 +863,22 @@ export function openStatus(
         title,
         running: server.running,
         restart: serverRestartConfirm(server),
+        openTargets: [
+          logOpenTarget("Server log (ring)", {
+            kind: "server",
+            machine: server.machine,
+            source: "ring",
+          }),
+          logOpenTarget("Service journal", {
+            kind: "server",
+            machine: server.machine,
+            source: "journal",
+          }),
+          logOpenTarget("Live log", {
+            kind: "live",
+            machine: server.machine,
+          }),
+        ],
       });
       const dotCls = server.running
         ? server.errorCount > 0
@@ -819,11 +941,38 @@ export function openStatus(
       const title = machine.local
         ? `${machine.label} live history`
         : `${machine.label} SSH watch`;
+      const machineServer = snapshot?.servers.find(
+        (s) => s.machine === machine.label,
+      );
+      const machineOpenTargets: OpenTarget[] = [];
+      if (!machine.local) {
+        machineOpenTargets.push(
+          logOpenTarget("Watch log", {
+            kind: "watch",
+            machine: machine.label,
+          }),
+        );
+      }
+      machineOpenTargets.push(
+        logOpenTarget("Live log", {
+          kind: "live",
+          machine: machine.label,
+        }),
+      );
+      if (machineServer) {
+        machineOpenTargets.push(
+          logOpenTarget("Server log", {
+            kind: "server",
+            machine: machineServer.machine,
+          }),
+        );
+      }
       rowTargets.set(key, {
         key,
         spec,
         title,
         running: !machine.local && machine.online,
+        openTargets: machineOpenTargets,
       });
       const dotCls = !machine.online
         ? "off"
@@ -902,11 +1051,32 @@ export function openStatus(
         client.kind === "app"
           ? `Ama app ${client.id}`
           : `Browser page ${client.id}`;
+      const clientPrimary: OpenTarget[] = [];
+      if (client.kind === "page" && client.path?.startsWith("/")) {
+        const path = client.path;
+        clientPrimary.push({
+          label: `Open page: ${path}`,
+          detail: path,
+          text: path,
+          open: () => {
+            persistView();
+            go(root, path);
+          },
+          openOther: () => {
+            persistView();
+            displayOtherWindow(root, path, true);
+          },
+        });
+      }
       rowTargets.set(key, {
         key,
         spec,
         title,
         running: client.connected,
+        primaryOpenTargets: clientPrimary,
+        openTargets: [
+          logOpenTarget(client.kind === "app" ? "App log" : "Page log", spec),
+        ],
       });
       const dotCls =
         client.errorCount > 0
@@ -968,11 +1138,29 @@ export function openStatus(
       };
       const key = statusRowKey(spec);
       const title = `${sub.label} subsystem`;
+      const subPrimary: OpenTarget[] = [];
+      if (sub.name === "quota") {
+        subPrimary.push({
+          label: "Open Quota page",
+          detail: "/quota",
+          text: "/quota",
+          open: () => {
+            persistView();
+            go(root, "/quota");
+          },
+          openOther: () => {
+            persistView();
+            displayOtherWindow(root, "/quota", true);
+          },
+        });
+      }
       rowTargets.set(key, {
         key,
         spec,
         title,
         running: sub.state === "running",
+        primaryOpenTargets: subPrimary,
+        openTargets: [logOpenTarget(`${sub.label} log`, spec)],
       });
       const dotCls =
         sub.state === "error" || sub.errorCount > 0
@@ -1040,6 +1228,8 @@ export function openStatus(
       const key = statusRowKey(spec);
       const displayName = runner.name || runner.id;
       const title = `${displayName} (${runner.machineLabel})`;
+      const runnerMachine =
+        spec.kind === "runner" ? spec.machine : runner.machine;
       rowTargets.set(key, {
         key,
         spec,
@@ -1047,6 +1237,47 @@ export function openStatus(
         running: runner.open,
         unitErrors: runner.unitErrors,
         ...(runner.open ? { restart: runnerRestartConfirm(runner) } : {}),
+        primaryOpenTargets: [
+          {
+            label: `Open agent: ${displayName}`,
+            detail: runner.agentLink,
+            text: runner.agentLink,
+            open: () => {
+              persistView();
+              followLink(root, runner.agentLink, false);
+            },
+            openOther: () => {
+              persistView();
+              followLink(root, runner.agentLink, true);
+            },
+          },
+        ],
+        openTargets: [
+          logOpenTarget("Runner log", {
+            kind: "runner",
+            machine: runnerMachine,
+            id: runner.id,
+            source: "runner",
+          }),
+          logOpenTarget(
+            "Unit journal",
+            {
+              kind: "runner",
+              machine: runnerMachine,
+              id: runner.id,
+              source: "unit",
+            },
+            runner.unitErrors > 0
+              ? `${runner.unitErrors} ${runner.unitErrors === 1 ? "error" : "errors"}`
+              : undefined,
+          ),
+          logOpenTarget("Merged log", {
+            kind: "runner",
+            machine: runnerMachine,
+            id: runner.id,
+            source: "merged",
+          }),
+        ],
       });
       const failed =
         runner.unitErrors > 0 ||
@@ -1459,6 +1690,7 @@ export function openStatus(
         if (target) openInlineLog(target, true);
         else echo("No component selected");
       },
+      "open-link": () => openComponentMenu(),
       "open-log-other-window": () => {
         const target = selectedRowTarget();
         const open = viewer?.currentSpec();

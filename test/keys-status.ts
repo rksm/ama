@@ -119,14 +119,14 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
   await press("q");
   await until(`document.getElementById("status-detail").hidden`);
 
-  // Pop out into standalone /status/log/... buffer in other window with o.
-  await press("o");
+  // Pop out into standalone /status/log/... buffer in other window with M-RET.
+  await press("M-RET");
   await until(`document.querySelectorAll(".windows > .window").length === 2`);
   await until(`document.querySelector(".status-log-page") !== null`);
   expect(await js<string>("location.pathname")).toStartWith("/status/log/");
 
   // Close the popped-out window, open alpha's inline log, switch to Unit journal,
-  // and verify pressing o preserves ?source=unit in the standalone window.
+  // and verify pressing M-RET preserves ?source=unit in the standalone window.
   await press("C-x");
   await press("0");
   await until(`document.querySelectorAll(".windows > .window").length === 1`);
@@ -140,13 +140,54 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
   await until(
     `document.querySelector('#status-detail .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
   );
-  await press("o");
+  await press("M-RET");
   await until(`document.querySelectorAll(".windows > .window").length === 2`);
   await until(`document.querySelector(".status-log-page") !== null`);
   expect(await js<string>("location.pathname")).toBe(
     "/status/log/runner/local/alpha",
   );
   expect(await js<string>("location.search")).toBe("?source=unit");
+});
+
+test("o opens a target menu for any status item, including going to a runner's agent", async () => {
+  await statusPage();
+
+  // Select the first row (server) and press o: target menu lists server log targets.
+  await press("n");
+  await press("o");
+  await until(`document.getElementById("palette")?.open === true`);
+  const serverChoices = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((el) => el.textContent ?? "")`,
+  );
+  expect(serverChoices.some((t) => t.includes("Log in other window"))).toBe(
+    true,
+  );
+  expect(serverChoices.some((t) => t.includes("Service journal"))).toBe(true);
+  expect(serverChoices.some((t) => t.includes("Live log"))).toBe(true);
+  await press("ESC");
+  await until(`document.getElementById("palette")?.open === false`);
+
+  // Filter to runner alpha, select it, and press o: first option is Open agent.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  await press("o");
+  await until(`document.getElementById("palette")?.open === true`);
+  const runnerChoices = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((el) => el.textContent ?? "")`,
+  );
+  expect(runnerChoices[0]).toContain("Open agent:");
+  expect(runnerChoices.some((t) => t.includes("Unit journal"))).toBe(true);
+  expect(runnerChoices.some((t) => t.includes("Merged log"))).toBe(true);
+
+  // Pressing RET on the first option navigates to the runner's agent page.
+  await press("RET");
+  await until(`location.pathname.startsWith("/agents/")`);
+  expect(await js<string>("location.pathname")).toContain("/alpha");
 });
 
 test("standalone /status/log/... switches runner sources and returns to /status with q", async () => {

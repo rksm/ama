@@ -3035,9 +3035,14 @@ export const STATUS = [
         keys: ["RET"],
       },
       {
+        name: "open-link",
+        label: "Open menu of targets for selected component",
+        keys: ["o"],
+      },
+      {
         name: "open-log-other-window",
         label: "Open component log in other window",
-        keys: ["o"],
+        keys: ["M-RET"],
       },
       {
         name: "toggle-follow",

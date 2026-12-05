@@ -1167,6 +1167,9 @@ describe("STATUS and STATUS_LOG key tables", () => {
     });
     expect(feed(STATUS, ["RET"], list)).toMatchObject({ command: "open-log" });
     expect(feed(STATUS, ["o"], list)).toMatchObject({
+      command: "open-link",
+    });
+    expect(feed(STATUS, ["M-RET"], list)).toMatchObject({
       command: "open-log-other-window",
     });
     expect(feed(STATUS, ["g"], list)).toMatchObject({ command: "reload" });
