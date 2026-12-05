@@ -12,6 +12,7 @@ import { machineCommand } from "./runner/commands.ts";
 import { mcpCommand } from "./runner/mcp-cli.ts";
 import {
   dashboardStateDir,
+  type Env,
   configFile as machineConfigFile,
   sessionName,
 } from "./runner/paths.ts";
@@ -24,6 +25,7 @@ import { readConfig } from "./server/config.ts";
 import { machineTargets, type Target } from "./server/machine.ts";
 import { realMcpBackend } from "./server/mcp.ts";
 import { startDashboard } from "./server/server.ts";
+import { realLiveUndo, realRestartDashboard } from "./server/status.ts";
 import { errorMessage } from "./shared/errors.ts";
 
 const args = process.argv.slice(2);
@@ -111,6 +113,12 @@ try {
 }
 const here: Target = { id: "local", label: hostname(), session, ssh: null };
 const targets = [here, ...machines];
+// When --state-dir is overridden without AMA_STATE_DIR, isolate the status
+// service's code/ pointers and live log from Robert's default state dir.
+const statusEnv: Env =
+  values["state-dir"] && !env.AMA_STATE_DIR
+    ? { ...env, AMA_STATE_DIR: stateDir }
+    : env;
 const dashboard = await startDashboard({
   targets,
   port,
@@ -120,6 +128,10 @@ const dashboard = await startDashboard({
   tailnet,
   editor: env.EDITOR,
   mcp: realMcpBackend,
+  captureConsole: true,
+  restartDashboard: realRestartDashboard(statusEnv),
+  liveUndo: realLiveUndo(statusEnv),
+  env: statusEnv,
   // The desktop's default for a URL or a file, for config.yaml's open-links
   // and file-opener.
   opener: process.platform === "darwin" ? ["open"] : ["xdg-open"],

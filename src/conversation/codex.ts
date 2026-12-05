@@ -46,6 +46,7 @@ export const MESSAGE_LINES = [
   '"type":"AgentMessage"',
   '"type":"Plan"',
   '"type":"token_count"',
+  '"turn_id":"auto-compact-', // the prompts and replies of a merge
 ];
 
 type Line = {
@@ -98,6 +99,8 @@ type Payload = {
   /** A custom tool call's input, such as a patch or JavaScript. */
   input?: string;
   output?: string | Block[];
+  /** A response item's turn, which names an injected item (injectedItems). */
+  internal_chat_message_metadata_passthrough?: { turn_id?: string };
 };
 
 /** An item_completed item, a TurnItem in Codex. Its type names its fields. */
@@ -208,6 +211,13 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
     return marker ? [marker] : [];
   }
   if (ordinal === undefined) return legacyToolItems(p, time); // see the top
+  if (
+    p.internal_chat_message_metadata_passthrough?.turn_id?.startsWith(
+      "auto-compact-",
+    )
+  ) {
+    return injectedItems(p, time);
+  }
   // A question to the user runs outside code mode, and no item records it:
   // only its function call and the function's output, the answers as JSON.
   // lessismore: an error output, as for a question without options, names no
@@ -242,6 +252,27 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
     { kind: "call", id: result.id, tool: "exec", title, input: "", time },
     result,
   ];
+}
+
+/**
+ * An item that `thread/inject_items` wrote between turns, as the turns of a
+ * merge (BRIEF.org, "Merges"): no item_completed line repeats it, so its
+ * own line is its only record. Codex 0.172 names the turn of such an item
+ * "auto-compact-<n>", and no item of a turn had such a turn in Robert's
+ * rollouts. A harness switch's injected history lies before its marker,
+ * which the chain leaves out (chain.ts).
+ * lessismore: the turn's name is no contract of Codex. Revisit when
+ * `just live-harnesses` shows no merged turns on Codex's page.
+ */
+function injectedItems(p: Payload, time: Time): Item[] {
+  if (p.type !== "message") return legacyToolItems(p, time);
+  const text = textOf(p.content);
+  if (p.role === "assistant") return reply(text, p.phase, time);
+  if (p.role !== "user") return [];
+  const images = imagesOf(p.content);
+  return text || images.length
+    ? [{ kind: "prompt", text, absorbed: false, images, time }]
+    : [];
 }
 
 function eventItems(

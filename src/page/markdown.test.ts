@@ -52,19 +52,44 @@ test("an agent link opens the agent's page in the dashboard, without a tab of it
 
 test("a note link shows the note on the notes page, and names no agent", () => {
   expect(reply("See [Relay plan](ama:note:relay-plan-wen8j).")).toBe(
-    '<p data-line="0">See <a href="/notes#note=relay-plan-wen8j" data-note="relay-plan-wen8j" title="Note relay-plan-wen8j">Relay plan</a>.</p>\n',
+    '<p data-line="0">See <a href="/old-notes#note=relay-plan-wen8j" data-note="relay-plan-wen8j" title="Note relay-plan-wen8j">Relay plan</a>.</p>\n',
   );
   expect(reply("[a](ama:note:relay-plan-wen8j)", "storm")).not.toContain(
     "data-agent",
   );
   // A note's file may have any name, which its link encodes.
   expect(reply("[a](ama:note:My%20plan)")).toContain(
-    'href="/notes#note=My%20plan" data-note="My plan"',
+    'href="/old-notes#note=My%20plan" data-note="My plan"',
   );
   expect(links("[a](ama:note:relay-plan-wen8j)")).toEqual([
     { label: "a", url: "ama:note:relay-plan-wen8j" },
   ]);
   expect(paths("[a](ama:note:relay-plan-wen8j)")).toEqual([]);
+});
+
+test("a log link opens /status/log/... with data-ama-log, and names no agent or file", () => {
+  expect(
+    reply("Check [runner unit](ama:log:runner:storm:alpha-1?source=unit)."),
+  ).toBe(
+    '<p data-line="0">Check <a href="/status/log/runner/storm/alpha-1?source=unit" data-ama-log="ama:log:runner:storm:alpha-1?source=unit" title="ama:log:runner:storm:alpha-1?source=unit">runner unit</a>.</p>\n',
+  );
+  expect(
+    reply("[srv](ama:log:server:storm?source=journal)", "storm"),
+  ).toContain(
+    'href="/status/log/server/storm?source=journal" data-ama-log="ama:log:server:storm?source=journal"',
+  );
+  expect(reply("[srv](ama:log:server:storm)", "storm")).not.toContain(
+    "data-agent",
+  );
+  // Invalid log links stay plain text spans.
+  expect(reply("[bad](ama:log:runner:storm:BAD_ID)")).not.toContain("<a");
+  expect(reply("[bad](ama:log:unknown:storm)")).not.toContain("<a");
+  expect(links("[sub](ama:log:subsystem:copilot)")).toEqual([
+    { label: "sub", url: "ama:log:subsystem:copilot" },
+  ]);
+  expect(paths("[sub](ama:log:subsystem:copilot) and notes.md")).toEqual([
+    "notes.md",
+  ]);
 });
 
 test("a link to anything else shows its text, with the address as its title", () => {

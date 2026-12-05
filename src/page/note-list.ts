@@ -1,6 +1,6 @@
 // The list of all notes (BRIEF.org, "Notes"), parallel to pin-list.ts: the
 // palette lists every note from the tab's store, active first and newest
-// change first. Open shows the note on /notes in the active window, Open in
+// change first. Open shows the note on /old-notes in the active window, Open in
 // other window shows it beside, and Go to source opens the note's source
 // conversation at its block. The frame opens it for C-c n L everywhere, and
 // for C-c n l outside a conversation.

@@ -33,10 +33,25 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/stats")).toBe("stats");
   expect(bufferKind("/search")).toBe("search");
   expect(bufferKind("/notes")).toBe("notes");
+  expect(bufferKind("/old-notes")).toBe("old-notes");
+  expect(bufferKind("/status")).toBe("status");
+  expect(bufferKind("/status/log/runner/storm/a-1")).toBe("status-log");
+  expect(bufferKind("/status/log/server/storm")).toBe("status-log");
+  expect(bufferKind("/status/log/subsystem/copilot")).toBe("status-log");
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
   expect(bufferKind("/closed/storm/a")).toBe("closed-agent");
-  for (const address of ["", "/?q=1", "/agents/storm", "/closed/a", "x"]) {
+  expect(bufferKind("/branches/storm/a")).toBe("log");
+  for (const address of [
+    "",
+    "/?q=1",
+    "/agents/storm",
+    "/closed/a",
+    "/status/log/",
+    "/status/log/nope/storm",
+    "/status/log/runner/storm/a-1?source=unit",
+    "x",
+  ]) {
     expect(bufferKind(address)).toBeUndefined();
   }
 });
@@ -379,6 +394,8 @@ test("the buffer menu lists buffers never shown in the overview's order", () => 
     "/quota",
     "/search",
     "/notes",
+    "/old-notes",
+    "/status",
     A,
     B,
     "/closed/storm/new",
@@ -416,6 +433,8 @@ test("the buffer menu puts recent buffers first and shown ones last", () => {
     "/quota",
     "/search",
     "/notes",
+    "/old-notes",
+    "/status",
     "/agents/storm/c",
     B,
     A,

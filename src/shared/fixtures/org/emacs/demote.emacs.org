@@ -1,0 +1,21 @@
+#+title: Kiln log
+
+* Other note                                                          :kiln:
+It stays as it is.
+
+** TODO Target with children                                          :glaze:
+:PROPERTIES:
+:ID:       target-with-children-z9x8c
+:END:
+The supplier ships the cobalt next week.
+
+*** DONE A child with a long title that runs on and on, up to the column of the tags :long:
+CLOSED: [2026-12-01 Tue 09:15]
+**** A grandchild                                                :glaze:test:
+- [ ] Weigh the oxides
+#+begin_src org
+,* An escaped heading in a block
+#+end_src
+
+*** A second child
+** Target, the last one                                                :test:

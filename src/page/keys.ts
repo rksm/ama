@@ -4,7 +4,7 @@
 // read its table, so they cannot drift from the keys. This module has no DOM
 // code, so tests can run it. keyboard.ts runs it on a page. See docs/keys.org.
 
-import { STATUS } from "../view/view.ts";
+import { STATUS as AGENT_STATUS } from "../view/view.ts";
 
 // ---------------------------------------------------------------------------
 // Key names
@@ -131,20 +131,23 @@ export function typedChar(name: string): string | undefined {
  * focus is in the panel. "editor": the focus is in the conversation page's
  * block editor. "question": the focus is on a row of the panel's question
  * form, where "panel" applies too. "writing": in the panel or the block
- * editor, for the aids of the prompt box's text editor. "text": in every
- * text field, also in a modal dialog's, for the Emacs editing keys.
+ * editor, for the aids of the prompt box's text editor. "merge": the focus
+ * is in the conversation page's merge box, where "text" applies too.
+ * "text": in every text field, also in a modal dialog's, for the Emacs
+ * editing keys.
  * "everywhere": also in other text fields. Modal dialogs handle their own
  * keys, and leave the others to "text" in a text field. A sequence that
  * starts with C-x applies in every context, whatever its section, as
  * Emacs's C-x map is global (see GLOBAL). In a text field, a sequence whose
  * first key types its character, such as "F", never applies: the key types.
  * So a command can sit in the panel's section with keys of the list, as
- * fork's F and C-c f do, and only C-c f runs it there.
+ * new-branch's F and C-c f do, and only C-c f runs it there.
  */
 export type Context =
   | "list"
   | "note"
   | "note-editor"
+  | "merge"
   | "panel"
   | "question"
   | "editor"
@@ -202,7 +205,7 @@ export type SharedCommand =
 
 export const HELP = {
   name: "help",
-  label: "Show the keys",
+  label: "Show keyboard shortcuts",
   keys: ["?"],
 } as const;
 
@@ -226,81 +229,78 @@ export const EVERYWHERE = {
   commands: [
     {
       name: "prefix-argument",
-      label:
-        "Prefix argument: repeat or modify the next command (digits, -, or C-u again)",
+      label: "Start universal prefix argument",
       keys: ["C-u"],
     },
     {
       name: "digit-argument",
-      label: "Numeric prefix argument for the next command",
+      label: "Supply numeric prefix argument",
       keys: ["C-1", "C-2", "C-3", "C-4", "C-5", "C-6", "C-7", "C-8", "C-9"],
     },
     {
       name: "negative-argument",
-      label: "Negative prefix argument for the next command",
+      label: "Supply negative prefix argument",
       keys: ["M--"],
     },
-    { name: "palette", label: "Command palette", keys: ["M-x"] },
+    { name: "palette", label: "Open command palette", keys: ["M-x"] },
     {
       name: "resume-list",
-      label:
-        "Open the palette's last list again, with its typed words and entry, or after C-u pick a recent list",
+      label: "Reopen last palette list (C-u: pick recent list)",
       keys: ["s-R"],
     },
     {
       name: "cancel",
-      label:
-        "Cancel: a pending key, the search text, the selection, the panel, or the text field",
+      label: "Cancel pending key, search, selection, panel, or field",
       keys: ["C-g", "ESC"],
     },
     {
       name: "new-tab",
-      label: "Open the overview in a new tab",
+      label: "Open new tab on overview",
       keys: ["s-T", "C-T", "C-x t 2"],
     },
     {
       name: "close-tab",
-      label: "Close the tab or window",
+      label: "Close current tab",
       keys: ["C-x t 0", "s-w"],
     },
     {
       name: "rename-tab",
-      label: "Name the browser tab, or empty: the page's own title",
+      label: "Rename tab (empty resets to page title)",
       keys: ["C-x t r"],
     },
     {
       name: "next-tab",
-      label: "Go to the next tab",
+      label: "Go to next tab",
       keys: ["C-TAB", "C-PgDn", "C-x t o"],
       appOnly: true,
     },
     {
       name: "previous-tab",
-      label: "Go to the previous tab",
+      label: "Go to previous tab",
       keys: ["C-S-TAB", "C-PgUp", "C-x t O"],
       appOnly: true,
     },
     {
       name: "move-tab-right",
-      label: "Move the tab right",
+      label: "Move tab right",
       keys: ["C-S-PgDn", "C-x t m"],
       appOnly: true,
     },
     {
       name: "move-tab-left",
-      label: "Move the tab left",
+      label: "Move tab left",
       keys: ["C-S-PgUp"],
       appOnly: true,
     },
     {
       name: "reopen-tab",
-      label: "Reopen the last closed tab",
+      label: "Reopen last closed tab",
       keys: ["C-x t u"],
       appOnly: true,
     },
     {
       name: "switch-to-tab",
-      label: "Switch to a tab by name",
+      label: "Switch to tab by name",
       keys: ["C-x t RET"],
       appOnly: true,
     },
@@ -315,25 +315,25 @@ export const EVERYWHERE = {
     selectTab(9),
     {
       name: "close-other-tabs",
-      label: "Close every other tab",
+      label: "Close other tabs",
       keys: ["C-x t 1"],
       appOnly: true,
     },
     {
       name: "history-back",
-      label: "Go back in the tab's history",
+      label: "Go back in tab history",
       keys: ["M-←"],
       appOnly: true,
     },
     {
       name: "history-forward",
-      label: "Go forward in the tab's history",
+      label: "Go forward in tab history",
       keys: ["M-→"],
       appOnly: true,
     },
     {
       name: "edit-config",
-      label: "Open config.yaml in $EDITOR, on the server's machine",
+      label: "Edit config.yaml in $EDITOR",
       keys: [],
     },
     {
@@ -355,155 +355,168 @@ export const WINDOWS = {
   commands: [
     {
       name: "split-window-right",
-      label: "Split the window side by side",
+      label: "Split window right",
       keys: ["C-x 3"],
     },
     {
       name: "split-window-below",
-      label: "Split the window one above the other",
+      label: "Split window below",
       keys: ["C-x 2"],
     },
     {
       name: "delete-window",
-      label: "Close the window",
+      label: "Close current window",
       keys: ["C-x 0"],
     },
     {
       name: "delete-other-windows",
-      label: "Keep only this window",
+      label: "Close other windows",
       keys: ["C-x 1"],
     },
     {
       name: "balance-windows",
-      label: "Give each window an equal share",
+      label: "Balance window sizes",
       keys: ["C-x +"],
     },
     {
       name: "other-window",
-      label: "Go to the next window",
+      label: "Focus next window",
       keys: ["C-x o"],
     },
     {
+      name: "scroll-other-window",
+      label: "Scroll other window down one screen",
+      keys: ["C-M-v"],
+    },
+    {
+      name: "scroll-other-window-down",
+      label: "Scroll other window up one screen",
+      keys: ["C-M-V"],
+    },
+    {
       name: "windmove-right",
-      label: "Go to the window on the right",
+      label: "Focus part or window to the right",
       keys: ["s-f", "M-s-→"],
     },
     {
       name: "windmove-left",
-      label: "Go to the window on the left",
+      label: "Focus part or window to the left",
       keys: ["s-b", "M-s-←"],
     },
     {
       name: "windmove-up",
-      label:
-        "Go to the window above, into its prompt box first, or from the prompt box to the page and keep the prompt",
+      label: "Focus part above, or window above",
       keys: ["s-p", "M-s-↑"],
     },
     {
       name: "windmove-down",
-      label: "Go to the prompt box while it shows, or to the window below",
+      label: "Focus prompt box, or window below",
       keys: ["s-n", "M-s-↓"],
     },
     {
       name: "switch-to-buffer",
-      label: "Pick a buffer for the window from the buffer menu",
+      label: "Switch buffer in current window",
       keys: ["C-x b", "s-t"],
     },
     {
       name: "switch-to-buffer-other-window",
-      label:
-        "Pick a buffer for the other window, which a split makes if needed",
+      label: "Switch buffer in other window",
       keys: ["C-x 4 b"],
     },
     {
       name: "all-pins",
-      label:
-        "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+      label: "List all pinned blocks",
       keys: ["C-x r L"],
     },
     {
       name: "all-notes",
-      label: "List all notes, active and newest first, to open one",
+      label: "List all notes",
       keys: ["C-c n L"],
     },
     {
       name: "notes",
-      label: "Open the notes page",
+      label: "Open notes page",
       keys: ["C-c n a"],
     },
     {
       name: "new-note",
-      label:
-        "Write a new note on the notes page, in a section that you pick or name",
+      label: "Create note in chosen section",
       keys: ["C-c n s"],
     },
     {
+      name: "old-notes",
+      label: "Open the old notes page, of the Markdown notes",
+      keys: [],
+    },
+    {
       name: "search-sessions",
-      label: "Search all sessions",
+      label: "Open session search page",
       keys: ["M-s r"],
     },
     {
       name: "recently-closed",
-      label: "Open the Recently closed page",
+      label: "Open recently closed page",
       keys: [],
     },
     {
       name: "stats",
-      label: "Open the stats page",
+      label: "Open stats page",
       keys: [],
     },
     {
       name: "quota",
-      label: "Open the quota page",
+      label: "Open quota page",
+      keys: [],
+    },
+    {
+      name: "status",
+      label: "Open status and logs page",
       keys: [],
     },
     {
       name: "manage-global-mcp",
-      label: "Manage global MCP servers",
+      label: "Open global MCP servers",
       keys: [],
     },
     {
       name: "previous-buffer",
-      label: "Show the window's previous buffer",
+      label: "Switch to previous buffer",
       keys: ["C-x ←"],
     },
     {
       name: "next-buffer",
-      label: "Show the window's next buffer, after previous-buffer",
+      label: "Switch to next buffer",
       keys: ["C-x →"],
     },
     {
       name: "kill-buffer",
-      label:
-        "Kill the buffer: each window that shows it shows its previous one",
+      label: "Close current buffer",
       keys: ["C-x k"],
     },
     {
       name: "winner-undo",
-      label:
-        "Go back to the window configuration before, and further on each repeat",
+      label: "Undo window layout change",
       keys: ["C-c ←"],
     },
     {
       name: "winner-redo",
-      label: "Right after winner-undo, go back to where it started",
+      label: "Redo window layout change",
       keys: ["C-c →"],
     },
     // Clippy's box is a window of the frame too (src/page/clippy.ts).
     {
       name: "clippy",
-      label: "Open Clippy, start it first if it does not run, or minimize it",
+      label: "Toggle Clippy (starts if stopped)",
       keys: ["C-c c"],
     },
     {
       name: "clippy-close",
-      label: "Close Clippy: its agent ends, and its box and pill go",
+      label: "Close Clippy and stop its agent",
       keys: [],
     },
     {
       name: "clippy-promote",
-      label:
-        "Promote Clippy to an ordinary agent with a name: it runs on in the overview",
+      label: "Promote Clippy to regular agent",
       keys: [],
     },
   ],
@@ -518,7 +531,7 @@ export type WindowCommand = Commands<[typeof WINDOWS]>;
  */
 const DISPLAY_OTHER_WINDOW = {
   name: "display-other-window",
-  label: "Show the conversation in the other window, and stay here",
+  label: "Display conversation in other window (keep focus)",
   keys: ["C-o"],
 } as const;
 
@@ -528,7 +541,7 @@ const DISPLAY_OTHER_WINDOW = {
  */
 const CONVERSATION_OTHER_WINDOW = {
   name: "conversation-other-window",
-  label: "Open the conversation in the other window, and focus it",
+  label: "Open conversation in other window",
   keys: ["M-RET"],
 } as const;
 
@@ -542,12 +555,12 @@ const GLOBAL_LISTS = {
   commands: [
     {
       name: "pins",
-      label: "List the pins of all agents, the newest block first",
+      label: "List all pinned blocks",
       keys: ["C-x r l"],
     },
     {
       name: "list-notes",
-      label: "List all notes, active and newest first",
+      label: "List all notes",
       keys: ["C-c n l"],
     },
   ],
@@ -565,13 +578,13 @@ const GLOBAL_LISTS = {
  */
 export const STEER = {
   name: "steer",
-  label: "Send the prompt into the agent's running turn, not after it",
+  label: "Steer running turn with prompt",
   keys: ["M-RET"],
 } as const;
 
 export const STOP = {
   name: "stop",
-  label: "Stop the agent's turn",
+  label: "Stop current agent turn",
   keys: ["C-c C-k"],
 } as const;
 
@@ -583,13 +596,13 @@ export const STOP = {
  */
 export const SEARCH_PROMPTS = {
   name: "search-prompts",
-  label: "Search the prompts sent before, in this folder or in all folders",
+  label: "Search previously sent prompts",
   keys: ["M-r"],
 } as const;
 
 const INSERT_CONVERSATION = {
   name: "insert-conversation",
-  label: "Insert links to agents into the prompt",
+  label: "Insert agent links at cursor",
   keys: ["C-x i"],
 } as const;
 
@@ -604,12 +617,12 @@ const INSERT_CONVERSATION = {
 export const SENT_PROMPTS = [
   {
     name: "previous-sent-prompt",
-    label: "The prompt sent before, in place of the prompt box's text",
+    label: "Insert previous sent prompt",
     keys: ["M-↑"],
   },
   {
     name: "next-sent-prompt",
-    label: "The prompt sent after, or the draft",
+    label: "Insert next sent prompt (or draft)",
     keys: ["M-↓"],
   },
 ] as const;
@@ -623,12 +636,12 @@ export const SENT_PROMPTS = [
 export const STAGING = [
   {
     name: "stage-prompt",
-    label: "Stage the prompt: put it aside, and send it after the next one",
+    label: "Stage current prompt draft",
     keys: ["C-M-s"],
   },
   {
     name: "pop-staged-prompt",
-    label: "Take the newest staged prompt back into the prompt box",
+    label: "Pop newest staged prompt (swaps with current draft)",
     keys: ["C-M-S"],
   },
 ] as const;
@@ -640,7 +653,7 @@ export const STAGING = [
  */
 export const TAKE_OUT = {
   name: "take-out-queued",
-  label: "Take the newest queued prompt out of the queue, into the prompt box",
+  label: "Move newest queued prompt back into prompt box",
   keys: ["C-c u"],
 } as const;
 
@@ -650,7 +663,7 @@ export const TAKE_OUT = {
  */
 export const STEER_QUEUED = {
   name: "steer-queued",
-  label: "Steer all queued prompts into the running turn",
+  label: "Steer all queued prompts into running turn",
   keys: ["C-c s"],
 } as const;
 
@@ -663,17 +676,17 @@ export const STEER_QUEUED = {
 export const IMMEDIATE_SEND = [
   {
     name: "immediate-send",
-    label: "Toggle immediate-send: whether RET sends the prompt",
+    label: "Toggle immediate-send mode",
     keys: [],
   },
   {
     name: "immediate-send-on",
-    label: "Turn immediate-send on: RET sends the prompt",
+    label: "Enable immediate-send mode",
     keys: [],
   },
   {
     name: "immediate-send-off",
-    label: "Turn immediate-send off: RET starts a new line in the prompt",
+    label: "Disable immediate-send mode",
     keys: [],
   },
 ] as const;
@@ -686,7 +699,7 @@ export const IMMEDIATE_SEND = [
  */
 export const COMPLETE_WORD = {
   name: "complete-word",
-  label: "List the words of the conversation that complete the word",
+  label: "Complete word from conversation",
   keys: ["C-M-i", "M-/"],
 } as const;
 
@@ -698,7 +711,7 @@ export const COMPLETE_WORD = {
  */
 export const COMPLETE_FILE = {
   name: "complete-file",
-  label: "List the agent's files and put in the picked path",
+  label: "Complete file path from working directory",
   keys: ["C-x C-f"],
 } as const;
 
@@ -713,42 +726,42 @@ export const COMPLETE_FILE = {
 export const COPILOT = [
   {
     name: "copilot-accept-completion",
-    label: "Put in Copilot's suggestion",
+    label: "Accept Copilot suggestion",
     keys: ["→"],
   },
   {
     name: "copilot-accept-completion-by-word",
-    label: "Put in the next word of Copilot's suggestion",
+    label: "Accept next word of Copilot suggestion",
     keys: ["C-M-→"],
   },
   {
     name: "copilot-accept-completion-by-line",
-    label: "Put in the next line of Copilot's suggestion",
+    label: "Accept next line of Copilot suggestion",
     keys: ["C-c q l"],
   },
   {
     name: "copilot-next-completion",
-    label: "Show Copilot's next suggestion",
+    label: "Show next Copilot suggestion",
     keys: ["C-c q n"],
   },
   {
     name: "copilot-previous-completion",
-    label: "Show Copilot's previous suggestion",
+    label: "Show previous Copilot suggestion",
     keys: ["C-c q p"],
   },
   {
     name: "copilot-complete",
-    label: "Ask Copilot for a suggestion now",
+    label: "Request Copilot suggestion",
     keys: ["C-c q c"],
   },
   {
     name: "copilot-mode",
-    label: "Turn Copilot's suggestions on or off for this browser",
+    label: "Toggle Copilot suggestions (this browser)",
     keys: [],
   },
   {
     name: "copilot-restart",
-    label: "Restart Copilot's language server",
+    label: "Restart Copilot language server",
     keys: [],
   },
 ] as const;
@@ -761,7 +774,7 @@ export const COPILOT = [
  */
 export const INSERT_SNIPPET = {
   name: "insert-snippet",
-  label: "Insert a snippet into the prompt",
+  label: "Insert snippet at cursor",
   keys: [],
 } as const;
 
@@ -772,7 +785,7 @@ export const INSERT_SNIPPET = {
  */
 export const NEW_SNIPPET = {
   name: "new-snippet",
-  label: "Make a new snippet and open it in $EDITOR, on the server's machine",
+  label: "Create snippet and edit in $EDITOR",
   keys: [],
 } as const;
 
@@ -782,7 +795,7 @@ export const NEW_SNIPPET = {
  */
 export const INSERT_DATE = {
   name: "insert-date",
-  label: "Insert today's date into the prompt",
+  label: "Insert today's date (YYYY-MM-DD)",
   keys: [],
 } as const;
 
@@ -795,20 +808,20 @@ export const INSERT_DATE = {
 export const INDENT = [
   {
     name: "indent",
-    label: "Indent the line, or nest the list item",
+    label: "Indent line or selection",
     keys: ["TAB"],
   },
   {
     name: "outdent",
-    label: "Unindent the line, or move the list item out",
+    label: "Unindent line or selection",
     keys: ["S-TAB"],
   },
 ] as const;
 
-/** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
+/** Closes the agent, after the Close dialog (close-dialog.ts). The overview, the conversation page, and the log bind it. */
 export const CLOSE = {
   name: "close",
-  label: "Close the agent, or with C-u close and forget it",
+  label: "Close agent (C-u: also forget)",
   keys: ["k"],
 } as const;
 
@@ -819,19 +832,20 @@ export const CLOSE = {
  */
 export const RESUME = {
   name: "resume",
-  label: "Resume another conversation in the agent",
+  label: "Resume another conversation in agent",
   keys: ["R"],
 } as const;
 
 /**
- * Forks the agent into a new agent of its workspace, after the Fork dialog
- * (fork-dialog.ts), and opens the new agent's conversation page. The
- * overview and the conversation page bind it.
+ * Starts a branch of the agent: a new agent of its workspace with a copy of
+ * its conversation and a link back, after the branch dialog
+ * (fork-dialog.ts), and opens the new agent's conversation page. On the
+ * conversation page, the branch leaves after the selected block's turn
+ * (BRIEF.org, "Branches"). The overview and the conversation page bind it.
  */
 export const FORK = {
-  name: "fork",
-  label:
-    "Fork the agent into a new agent of its workspace, with the open side question, if any",
+  name: "new-branch",
+  label: "Create branch at selected block (with side chat)",
   keys: ["F", "C-c f"],
 } as const;
 
@@ -842,7 +856,7 @@ export const FORK = {
  */
 export const RESTART = {
   name: "restart",
-  label: "Restart the agent's runner with the current code",
+  label: "Restart agent runner on current code",
   keys: [],
 } as const;
 
@@ -852,7 +866,7 @@ export const RESTART = {
  */
 export const MANAGE_MCP = {
   name: "manage-mcp",
-  label: "Manage MCP servers for this agent",
+  label: "Open agent MCP servers",
   keys: [],
 } as const;
 
@@ -863,7 +877,7 @@ export const MANAGE_MCP = {
  */
 export const NEW_CONVERSATION = {
   name: "new-conversation",
-  label: "Start a new conversation, as /clear does",
+  label: "Start fresh conversation (/clear)",
   keys: ["s-k"],
 } as const;
 
@@ -874,7 +888,7 @@ export const NEW_CONVERSATION = {
  */
 export const CHANGE_FOLDER = {
   name: "change-folder",
-  label: "Change the agent's folder, at the end of its turn",
+  label: "Change agent working directory (after turn)",
   keys: [],
 } as const;
 
@@ -885,20 +899,20 @@ export const CHANGE_FOLDER = {
  */
 export const RENAME_AGENT = {
   name: "rename-agent",
-  label: "Rename the agent",
+  label: "Rename agent",
   keys: [],
 } as const;
 
 export const MOVE_AGENT = {
   name: "move-agent",
-  label: "Move the agent to another workspace",
+  label: "Move agent to another workspace",
   keys: [],
 } as const;
 
 /** Switch a runner's agent to another permission mode, in the palette. */
 export const PERMISSION_MODE = {
   name: "permission-mode",
-  label: "Switch the agent's permission mode",
+  label: "Switch agent permission mode",
   keys: [],
 } as const;
 
@@ -909,7 +923,7 @@ export const PERMISSION_MODE = {
  */
 export const SUB_AGENTS = {
   name: "sub-agents",
-  label: "Toggle Show sub-agents",
+  label: "Toggle sub-agents visibility",
   keys: ["t a"],
 } as const;
 
@@ -921,28 +935,27 @@ export const SUB_AGENTS = {
  */
 const NOTE_DONE = {
   name: "toggle-note-done",
-  label: "Mark the note done, or active again",
+  label: "Toggle note done status",
   keys: ["x", "C-c C-t"],
 } as const;
 const NOTE_LABELS = {
   name: "note-labels",
-  label: "Edit the note's labels",
+  label: "Edit note labels",
   keys: ["l", "C-c C-q"],
 } as const;
 const DELETE_NOTE = {
   name: "delete-note",
-  label: "Delete the note, after a question",
+  label: "Delete note",
   keys: ["k", "C-c C-d"],
 } as const;
 const TOGGLE_TASK = {
   name: "toggle-task",
-  label:
-    "Check or uncheck the box of the line at the cursor. While you edit, on a line without one: done",
+  label: "Toggle task checkbox (or finish editing)",
   keys: ["C-c C-c"],
 } as const;
 const NOTE_IN_EDITOR = {
   name: "note-in-editor",
-  label: "Open the note's file in $EDITOR, on the server's machine",
+  label: "Edit note file in $EDITOR",
   keys: ["C-c '"],
 } as const;
 
@@ -953,20 +966,28 @@ const NOTE = {
   commands: [
     {
       name: "open-note",
-      label: "Edit the note at the cursor, or follow the link there",
+      label: "Follow link at cursor, or edit note",
       keys: ["RET"],
     },
-    { name: "edit-note", label: "Edit the note at the cursor", keys: ["e"] },
-    { name: "next-note", label: "Next note", keys: ["n"] },
-    { name: "previous-note", label: "Previous note", keys: ["p"] },
+    { name: "edit-note", label: "Edit note at cursor", keys: ["e"] },
+    {
+      name: "next-note",
+      label: "Select next note or group header",
+      keys: ["n"],
+    },
+    {
+      name: "previous-note",
+      label: "Select previous note or group header",
+      keys: ["p"],
+    },
     {
       name: "next-link",
-      label: "To the next link, also in the notes below",
+      label: "Jump to next link in notes",
       keys: ["TAB"],
     },
     {
       name: "previous-link",
-      label: "To the previous link, also in the notes above",
+      label: "Jump to previous link in notes",
       keys: ["S-TAB"],
     },
     TOGGLE_TASK,
@@ -975,18 +996,17 @@ const NOTE = {
     DELETE_NOTE,
     {
       name: "note-source",
-      label: "Go to the block that the note comes from",
+      label: "Jump to note's source conversation or block",
       keys: ["M-."],
     },
     {
       name: "copy-note-link",
-      label: "Copy the note's link, as [its title](ama:note:ID)",
+      label: "Copy ama:note: link",
       keys: ["w l"],
     },
     {
       name: "copy-note-quote",
-      label:
-        "Copy the note's selected text, or else the note, as a quote with a link to the note",
+      label: "Copy linked quote of note or selection",
       keys: ["w <"],
     },
     NOTE_IN_EDITOR,
@@ -1000,8 +1020,7 @@ const NOTE_EDITOR = {
   commands: [
     {
       name: "leave-note",
-      label:
-        "Done: the note shows rendered, with the cursor where it stood. With selected text: drop the selection",
+      label: "Finish editing note (or clear selection)",
       keys: ["ESC", "C-g"],
     },
     TOGGLE_TASK,
@@ -1015,7 +1034,7 @@ const NOTE_EDITOR = {
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
-  label: "Ask the providers for the quota now",
+  label: "Refresh quota now",
 } as const;
 
 /**
@@ -1024,14 +1043,14 @@ const FETCH_QUOTA = {
  */
 export const EDIT_LABELS = {
   name: "edit-labels",
-  label: "Edit labels",
+  label: "Edit agent or workspace labels",
   keys: ["l"],
 } as const;
 
 /** Cleans up the agent and then closes it, after the Close dialog, or cancels a pending one. */
 export const CLOSE_AND_CLEANUP = {
   name: "close-and-cleanup",
-  label: "Clean up the agent, then close it, or cancel that",
+  label: "Clean up and close agent (or cancel)",
   keys: ["K"],
 } as const;
 
@@ -1046,7 +1065,7 @@ export const QUESTION = {
   commands: [
     {
       name: "answer-question",
-      label: "Go on to the next question, or submit the answers on the last",
+      label: "Advance or submit question form",
       keys: ["RET"],
     },
   ],
@@ -1058,18 +1077,20 @@ export const QUESTION = {
  * (createTextEditor in agent-panel.ts). The page runs them on the box that
  * has the focus.
  */
+const NEWLINE = {
+  name: "newline",
+  label: "Insert newline (continues list items)",
+  keys: ["C-j", "S-RET"],
+} as const;
+
 export const WRITING = {
   title: "Writing text",
   context: "writing",
   commands: [
-    {
-      name: "newline",
-      label: "Start a new line, or the next item of a list",
-      keys: ["C-j", "S-RET"],
-    },
+    NEWLINE,
     {
       name: "edit",
-      label: "Edit the text in $EDITOR, on the server's machine",
+      label: "Edit current text in $EDITOR",
       keys: ["C-c '"],
     },
     COMPLETE_WORD,
@@ -1080,7 +1101,7 @@ export const WRITING = {
     INSERT_DATE,
     {
       name: "insert-note-links",
-      label: "Insert links to notes, picked in the palette",
+      label: "Insert note links at cursor",
       keys: ["C-c n i"],
     },
     ...INDENT,
@@ -1103,41 +1124,37 @@ export const MULTIPLE_CURSORS = {
   commands: [
     {
       name: "mc/mark-next-lines",
-      label: "Add a cursor on the next line",
+      label: "Add cursor on next line",
       keys: ["C-M-n"],
     },
     {
       name: "mc/mark-previous-lines",
-      label: "Add a cursor on the previous line",
+      label: "Add cursor on previous line",
       keys: ["C-M-p"],
     },
     {
       name: "mc/mark-next-like-this",
-      label:
-        "Add a cursor at the next match of the region, or on the next line, and move to it",
+      label: "Add cursor at next match of selection (or next line)",
       keys: ["C->"],
     },
     {
       name: "mc/mark-previous-like-this",
-      label:
-        "Add a cursor at the previous match of the region, or on the previous line, and move to it",
+      label: "Add cursor at previous match of selection (or previous line)",
       keys: ["C-<"],
     },
     {
       name: "mc/edit-lines",
-      label: "Add a cursor to each line of the region",
+      label: "Add cursor to each selected line",
       keys: ["C-x R"],
     },
     {
       name: "mc/cycle-forward",
-      label:
-        "Move to the next cursor, after the last to the first. Without other cursors, with emacs-selection: scroll the text one screen down",
+      label: "Focus next cursor (or scroll down)",
       keys: ["C-v"],
     },
     {
       name: "mc/cycle-backward",
-      label:
-        "Move to the previous cursor, before the first to the last. Without other cursors, with emacs-selection: scroll the text one screen up",
+      label: "Focus previous cursor (or scroll up)",
       keys: ["M-v"],
     },
   ],
@@ -1154,29 +1171,27 @@ export const LINES = {
   commands: [
     {
       name: "join-line",
-      label:
-        "Join the line to the one before it (with C-u, the next line), or the selected lines into one",
+      label: "Join line with previous, or join selection (C-u: next line)",
       keys: ["M-^", "C-c j j"],
     },
     {
       name: "join-next-line",
-      label: "Join the next line to the line, or the selected lines into one",
+      label: "Join line with next, or join selection",
       keys: ["C-c j J"],
     },
     {
       name: "join-lines-comma-separated",
-      label: "Join the selected lines with commas",
+      label: "Join selected lines with commas",
       keys: ["C-c j ,"],
     },
     {
       name: "join-lines-space-separated",
-      label: "Join the selected lines with spaces",
+      label: "Join selected lines with spaces",
       keys: ["C-c j SPC"],
     },
     {
       name: "recenter-top-bottom",
-      label:
-        "Scroll the cursor's line to the center, then the top, then the bottom",
+      label: "Recenter cursor line (center, top, bottom)",
       keys: ["C-l"],
     },
   ],
@@ -1188,18 +1203,18 @@ export const EDITING = {
   commands: [
     {
       name: "beginning-of-line",
-      label: "Move to the start of the line",
+      label: "Move to start of line",
       keys: ["C-a"],
     },
     {
       name: "end-of-line",
-      label: "Move to the end of the line",
+      label: "Move to end of line",
       keys: ["C-e"],
     },
-    { name: "next-line", label: "Move to the next line", keys: ["C-n"] },
+    { name: "next-line", label: "Move down one line", keys: ["C-n"] },
     {
       name: "previous-line",
-      label: "Move to the previous line",
+      label: "Move up one line",
       keys: ["C-p"],
     },
     {
@@ -1209,164 +1224,182 @@ export const EDITING = {
     },
     {
       name: "backward-char",
-      label: "Move back one character",
+      label: "Move backward one character",
       keys: ["C-b"],
     },
     { name: "forward-word", label: "Move forward one word", keys: ["M-f"] },
-    { name: "backward-word", label: "Move back one word", keys: ["M-b"] },
+    { name: "backward-word", label: "Move backward one word", keys: ["M-b"] },
     {
       name: "forward-sentence",
-      label: "Move to the end of the sentence",
+      label: "Move to end of sentence",
       keys: ["M-e"],
     },
     {
       name: "backward-sentence",
-      label: "Move to the start of the sentence",
+      label: "Move to start of sentence",
       keys: ["M-a"],
     },
     {
       name: "forward-paragraph",
-      label: "Move to the end of the paragraph",
+      label: "Move to end of paragraph",
       keys: ["C-↓"],
     },
     {
       name: "backward-paragraph",
-      label: "Move to the start of the paragraph",
+      label: "Move to start of paragraph",
       keys: ["C-↑"],
     },
     {
       name: "beginning-of-buffer",
-      label: "Move to the start of the text",
+      label: "Move to start of text",
       keys: ["M-<"],
     },
     {
       name: "end-of-buffer",
-      label: "Move to the end of the text",
+      label: "Move to end of text",
       keys: ["M->"],
     },
     {
       name: "open-line",
-      label: "Insert a line break and keep the cursor in place",
+      label: "Insert newline after cursor",
       keys: ["C-o"],
     },
-    { name: "delete-char", label: "Delete the next character", keys: ["C-d"] },
+    {
+      name: "delete-char",
+      label: "Delete character after cursor",
+      keys: ["C-d"],
+    },
     {
       name: "transpose-chars",
-      label: "Swap the characters around the cursor and move past them",
+      label: "Transpose characters around cursor",
       keys: ["C-t"],
     },
-    { name: "kill-line", label: "Kill to the end of the line", keys: ["C-k"] },
-    { name: "kill-word", label: "Kill to the end of the word", keys: ["M-d"] },
+    { name: "kill-line", label: "Kill to end of line", keys: ["C-k"] },
+    { name: "kill-word", label: "Kill to end of word", keys: ["M-d"] },
     {
       name: "backward-kill-word",
-      label: "Kill to the start of the word",
+      label: "Kill to start of word",
       keys: ["M-Backspace"],
     },
     {
       name: "delete-backward-line",
-      label: "Delete to the start of the line, or the line break before it",
+      label: "Delete to start of line",
       keys: ["s-Backspace"],
     },
     {
       name: "duplicate-line",
-      label: "Copy the line below it, or the selected text before it",
+      label: "Duplicate line or selection",
       keys: ["s-D"],
     },
     {
       name: "move-text-up",
-      label: "Move the line, or the selected lines, up one line",
+      label: "Move line or selection up",
       keys: ["C-s-p"],
     },
     {
       name: "move-text-down",
-      label: "Move the line, or the selected lines, down one line",
+      label: "Move line or selection down",
       keys: ["C-s-n"],
     },
-    { name: "kill-region", label: "Kill the selected text", keys: ["C-w"] },
+    { name: "kill-region", label: "Kill selection", keys: ["C-w"] },
     {
       name: "kill-ring-save",
-      label: "Copy the selected text",
+      label: "Copy selection to kill ring",
       keys: ["M-w"],
     },
     {
       name: "yank",
-      label: "Insert the current kill, or text copied elsewhere",
+      label: "Yank from kill ring or clipboard",
       keys: ["C-y"],
     },
     {
       name: "yank-pop",
-      label:
-        "Replace the yanked text with the kill before it, or list the kills",
+      label: "Cycle kill ring after yank, or list kills",
       keys: ["M-y"],
     },
     {
       name: "select-word",
-      label: "Select to the end of the word, or one word more",
+      label: "Select next word",
       keys: ["M-@"],
     },
     {
       name: "select-line",
-      label: "Select the line with its line break, or one line more",
+      label: "Select current or next line",
       keys: ["M-l"],
     },
     {
       name: "select-paragraph",
-      label: "Select the paragraph, or one paragraph more",
+      label: "Select current or next paragraph",
       keys: ["M-h"],
     },
     { name: "select-all", label: "Select all text", keys: ["C-x h"] },
     {
       name: "iy-go-to-char",
-      label: "Go to the next character that you type",
+      label: "Jump forward to typed character",
       keys: ["<key-chord> h ,"],
     },
     {
       name: "iy-go-up-to-char-backward",
-      label: "Go back to right after the character that you type",
+      label: "Jump backward up to typed character",
       keys: ["<key-chord> m h"],
     },
     {
       name: "isearch-forward",
-      label: "Search forward as you type, or go to the next match",
+      label: "Incremental search forward",
       keys: ["C-s"],
     },
     {
       name: "isearch-backward",
-      label: "Search backward as you type, or go to the previous match",
+      label: "Incremental search backward",
       keys: ["C-r"],
     },
     {
       name: "er/expand-region",
-      label: "Select the next larger unit of text",
+      label: "Expand selection to next larger unit",
       keys: ["<key-chord> v m"],
     },
     {
       name: "er/contract-region",
-      label: "Go back to the selection before the last expand",
+      label: "Contract selection to previous step",
       keys: ["<key-chord> d h"],
     },
     // The mark, only with config.yaml's emacs-selection (see keyboard.ts).
     {
       name: "set-mark-command",
-      label:
-        "Set the mark, turn it off when pressed again, or with C-u pop to the mark",
+      label: "Toggle mark (C-u: pop to mark)",
       keys: ["C-SPC", "C-@"],
     },
     {
       name: "pop-to-mark-command",
-      label: "Jump to the mark, and take the next mark off the mark ring",
+      label: "Jump to previous mark on mark ring",
       keys: [],
     },
     {
       name: "exchange-point-and-mark",
-      label: "Swap the cursor and the mark, and select the region",
+      label: "Swap cursor and mark",
       keys: ["C-x C-x"],
+    },
+    {
+      name: "upcase-region",
+      label: "Upcase selection",
+      keys: ["C-x C-u"],
+    },
+    {
+      name: "downcase-region",
+      label: "Downcase selection",
+      keys: ["C-x C-l"],
     },
     // The browser's own undo, under keys that config.yaml can change, such
     // as Emacs's C-_. s-z is Cmd-z on macOS.
-    { name: "undo", label: "Undo the last edit", keys: ["C-z", "s-z"] },
+    { name: "undo", label: "Undo last edit", keys: ["C-z", "s-z"] },
   ],
 } as const satisfies Section;
+
+/** On the overview, there is no selected block or side chat. */
+const OVERVIEW_FORK = {
+  ...FORK,
+  label: "Create branch from agent",
+} as const;
 
 /** The overview's bindings. */
 export const OVERVIEW = [
@@ -1374,37 +1407,53 @@ export const OVERVIEW = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
-      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
-      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "next-group",
+        label: "Select next group header",
+        keys: ["M-n", "C-↓"],
+      },
       {
         name: "previous-group",
-        label: "Previous group header",
+        label: "Select previous group header",
         keys: ["M-p", "C-↑"],
       },
-      { name: "group-header", label: "This row's group header", keys: ["u"] },
+      {
+        name: "group-header",
+        label: "Jump to enclosing group header",
+        keys: ["u"],
+      },
       {
         name: "next-waiting",
-        label: "Next agent that waits for you",
+        label: "Select next agent needing attention",
         keys: ["N"],
       },
       {
         name: "previous-waiting",
-        label: "Previous agent that waits for you",
+        label: "Select previous agent needing attention",
         keys: ["P"],
       },
-      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Scroll the row to the center, top, or bottom, in turn",
+        label: "Recenter selected row (center, top, bottom)",
         keys: ["C-l"],
       },
       {
         name: "jump",
-        label: "Jump to a workspace or an agent of the list",
+        label: "Jump to workspace or agent",
         keys: ["M-j"],
       },
     ],
@@ -1415,20 +1464,51 @@ export const OVERVIEW = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Fold or unfold the group",
+        label: "Toggle fold of group (on its header), or of agent's branches",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups, or unfold all when all are folded",
+        label:
+          "Fold all groups (on a header), or all branches of agent's group; unfold if all folded",
         keys: ["S-TAB"],
       },
       {
         name: "fold",
-        label: "Fold the group, or go to the agent's group header",
+        label: "Fold group, or jump to parent row or group header",
         keys: ["←"],
       },
-      { name: "unfold", label: "Unfold the group", keys: ["→"] },
+      {
+        name: "unfold",
+        label: "Unfold group or agent's branches, or jump to first branch",
+        keys: ["→"],
+      },
+    ],
+  },
+  {
+    title: "Branches",
+    context: "list",
+    commands: [
+      {
+        name: "branch-parent",
+        label: "Select parent of branch or worker",
+        keys: ["^"],
+      },
+      {
+        name: "next-branch",
+        label: "Select next branch of family",
+        keys: ["M-N"],
+      },
+      {
+        name: "previous-branch",
+        label: "Select previous branch of family",
+        keys: ["M-P"],
+      },
+      {
+        name: "branch-log",
+        label: "Open conversation with branch graph log",
+        keys: ["C-x g"],
+      },
     ],
   },
   {
@@ -1437,64 +1517,62 @@ export const OVERVIEW = [
     commands: [
       {
         name: "open",
-        label: "Open the agent panel, or fold or unfold the group",
+        label: "Open agent panel, or toggle group fold",
         keys: ["C-RET"],
       },
       {
         name: "refresh",
-        label: "Refresh the agent's or the workspace's summary",
+        label: "Refresh agent or workspace summary (C-u: force)",
         keys: ["r"],
       },
       {
         name: "status-needs_you",
-        label: `Set the status to ${STATUS.needs_you.label}`,
+        label: `Set agent or workspace status to ${AGENT_STATUS.needs_you.label}`,
         keys: ["S y"],
       },
       {
         name: "status-in_progress",
-        label: `Set the status to ${STATUS.in_progress.label}`,
+        label: `Set agent or workspace status to ${AGENT_STATUS.in_progress.label}`,
         keys: ["S i"],
       },
       {
         name: "status-done",
-        label: `Set the status to ${STATUS.done.label}`,
+        label: `Set agent or workspace status to ${AGENT_STATUS.done.label}`,
         keys: ["S d"],
       },
       {
         name: "status-silenced",
-        label: "Silence the agent or the workspace until it does something",
+        label: "Silence agent or workspace until next activity",
         keys: ["S s"],
       },
       {
         name: "mark-unread",
-        label: "Mark the agent unread",
+        label: "Mark agent unread",
         keys: ["S u"],
       },
       EDIT_LABELS,
       {
         name: "new-agent",
-        label: "Start an agent in the row's workspace",
+        label: "Start agent in selected workspace",
         keys: ["a"],
       },
       {
         name: "new-workspace",
-        label: "Start an agent in a new workspace after the row's workspace",
+        label: "Create workspace and start agent",
         keys: ["A"],
       },
       {
         ...CLOSE,
-        label:
-          "Close the agent or the workspace's agents, or with C-u close and forget them",
+        label: "Close agent or workspace (C-u: also forget)",
       },
       {
         ...CLOSE_AND_CLEANUP,
-        label:
-          "Clean up the agent or the workspace's agents, then close them, or cancel that",
+        label: "Clean up and close agent or workspace (or cancel)",
       },
       STOP,
       STEER_QUEUED,
       RESUME,
-      FORK,
+      OVERVIEW_FORK,
       RESTART,
       MANAGE_MCP,
       NEW_CONVERSATION,
@@ -1502,54 +1580,54 @@ export const OVERVIEW = [
       RENAME_AGENT,
       MOVE_AGENT,
       PERMISSION_MODE,
-      { name: "rename-workspace", label: "Rename the workspace", keys: [] },
+      { name: "rename-workspace", label: "Rename workspace", keys: [] },
       {
         name: "move-workspace",
-        label: "Move the workspace in the order",
+        label: "Reorder workspace",
         keys: [],
       },
       {
         name: "restart-all",
-        label: "Restart every agent that needs a Restart",
+        label: "Restart all outdated agent runners",
         keys: [],
       },
       {
         name: "resume-after-restart",
-        label: "Resume all that the restart closed",
+        label: "Resume all agents closed by reboot",
         keys: [],
       },
-      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {
         name: "copy-agent-link",
-        label: "Copy the agent's link",
+        label: "Copy ama: agent link",
         keys: ["w I"],
       },
-      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
+      { name: "copy-session", label: "Copy session ID", keys: ["w s"] },
       {
         name: "copy-folder",
-        label: "Copy the working directory",
+        label: "Copy working directory",
         keys: ["w d"],
       },
       {
         name: "open-link",
-        label: "Open the summary's link or file, or the working directory",
+        label: "Open link, file, or working directory",
         keys: ["o"],
       },
       {
         name: "conversation",
-        label: "Open the agent's conversation page",
+        label: "Open conversation",
         keys: ["RET"],
       },
       CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "narrow",
-        label: "Narrow to the row's workspace",
+        label: "Narrow overview to selected workspace",
         keys: ["C-x n s"],
       },
       {
         name: "widen",
-        label: "Widen: all machines and workspaces, no search",
+        label: "Widen overview (clear machine, workspace, and search)",
         keys: ["C-x n w"],
       },
     ],
@@ -1558,61 +1636,77 @@ export const OVERVIEW = [
     title: "The view",
     context: "list",
     commands: [
-      { name: "refresh-all", label: "Refresh all", keys: ["g"] },
-      { name: "show-all", label: "Show all", keys: ["1"] },
-      { name: "show-open", label: "Show not done", keys: ["2"] },
-      { name: "show-turn", label: "Show your turn", keys: ["3"] },
-      { name: "show-done", label: "Show done", keys: ["4"] },
-      { name: "show-you", label: "Show needs attention", keys: ["5"] },
+      {
+        name: "refresh-all",
+        label: "Refresh all visible summaries (C-u: force)",
+        keys: ["g"],
+      },
+      { name: "show-all", label: "Show all agents", keys: ["1"] },
+      { name: "show-open", label: "Show not-done agents", keys: ["2"] },
+      { name: "show-turn", label: "Show agents waiting on you", keys: ["3"] },
+      { name: "show-done", label: "Show done agents", keys: ["4"] },
+      {
+        name: "show-you",
+        label: "Show agents needing attention",
+        keys: ["5"],
+      },
       {
         name: "chip-blocked",
-        label: `Toggle ${STATUS.blocked.label}`,
+        label: `Toggle ${AGENT_STATUS.blocked.label} filter (C-u: solo)`,
         keys: ["t b"],
       },
       {
         name: "chip-working",
-        label: `Toggle ${STATUS.working.label}`,
+        label: `Toggle ${AGENT_STATUS.working.label} filter (C-u: solo)`,
         keys: ["t w"],
       },
       {
         name: "chip-needs_you",
-        label: `Toggle ${STATUS.needs_you.label}`,
+        label: "Toggle Needs-you filter (C-u: solo)",
         keys: ["t y"],
       },
       {
         name: "chip-in_progress",
-        label: `Toggle ${STATUS.in_progress.label}`,
+        label: "Toggle In-progress filter (C-u: solo)",
         keys: ["t i"],
       },
       {
         name: "chip-done",
-        label: `Toggle ${STATUS.done.label}`,
+        label: `Toggle ${AGENT_STATUS.done.label} filter (C-u: solo)`,
         keys: ["t d"],
       },
       {
         name: "chip-unsummarized",
-        label: `Toggle ${STATUS.unsummarized.label}`,
+        label: "Toggle Not-summarized filter (C-u: solo)",
         keys: ["t u"],
       },
       {
         name: "chip-silenced",
-        label: "Toggle Hidden: the silenced agents",
+        label: "Toggle silenced agents filter (C-u: solo)",
         keys: ["t h"],
       },
-      { name: "unread-only", label: "Toggle Unread only", keys: ["t r"] },
-      { name: "hide-stale", label: "Toggle Hide stale", keys: ["t s"] },
+      {
+        name: "unread-only",
+        label: "Toggle unread-only filter",
+        keys: ["t r"],
+      },
+      {
+        name: "hide-stale",
+        label: "Toggle hiding stale agents",
+        keys: ["t s"],
+      },
       SUB_AGENTS,
-      { name: "compact", label: "Toggle Compact rows", keys: ["t c"] },
-      { name: "filter-label", label: "Filter by label", keys: ["t l"] },
-      { name: "group-by", label: "Group by", keys: ["t g"] },
+      { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
+      { name: "filter-label", label: "Filter agents by label", keys: ["t l"] },
+      { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
       {
         name: "toggle-group",
         label: "Toggle workspace grouping",
         keys: ["G"],
       },
-      { name: "sort-by", label: "Sort by", keys: ["t o"] },
-      { name: "reset-filters", label: "Reset the filters", keys: [] },
-      { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
+      { name: "sort-by", label: "Pick sort order", keys: ["t o"] },
+      { name: "reset-filters", label: "Reset filters to defaults", keys: [] },
+      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
     ],
   },
   {
@@ -1630,7 +1724,7 @@ export const OVERVIEW = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt",
+        label: "Send prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,
@@ -1643,9 +1737,13 @@ export const OVERVIEW = [
       TAKE_OUT,
       STEER_QUEUED,
       ...IMMEDIATE_SEND,
-      FORK,
-      { name: "next-agent", label: "Next agent", keys: ["M-n"] },
-      { name: "previous-agent", label: "Previous agent", keys: ["M-p"] },
+      OVERVIEW_FORK,
+      { name: "next-agent", label: "Show next agent in panel", keys: ["M-n"] },
+      {
+        name: "previous-agent",
+        label: "Show previous agent in panel",
+        keys: ["M-p"],
+      },
     ],
   },
   WRITING,
@@ -1692,7 +1790,7 @@ const POINT: readonly string[] = [
  */
 const MARK_UNREAD = {
   name: "mark-unread",
-  label: "Mark the agent unread and go back to the overview (with C-u, stay)",
+  label: "Mark agent unread and leave (C-u: stay)",
   keys: ["C-M-u"],
 } as const;
 
@@ -1705,13 +1803,12 @@ const MARK_UNREAD = {
 const BLOCK_MOVES = [
   {
     name: "backward-block",
-    label:
-      "The start of the block at the cursor, or from there of the block before",
+    label: "Move to start of current or previous block",
     keys: ["C-c C-p"],
   },
   {
     name: "forward-block",
-    label: "The start of the next block, or after the last one the prompt box",
+    label: "Move to start of next block (or prompt box)",
     keys: ["C-c C-n"],
   },
 ] as const;
@@ -1724,14 +1821,12 @@ const BLOCK_MOVES = [
 const MARGIN_NOTES = [
   {
     name: "note-block",
-    label:
-      "Write a note on the selected block. With selected text in it: the note marks the text",
+    label: "Add note on selected block or text",
     keys: ["N", "C-c n n"],
   },
   {
     name: "into-note",
-    label:
-      "Step into the note that marks the text at the cursor, or else the first note beside the selected block",
+    label: "Focus margin note for block or text at cursor",
     keys: ["C-c n o"],
   },
 ] as const;
@@ -1746,12 +1841,12 @@ const CONVERSATION_NOTES_EVERYWHERE = {
   commands: [
     {
       name: "toggle-margin",
-      label: "Show the notes beside their blocks, or hide them",
+      label: "Toggle margin notes",
       keys: ["C-c n b"],
     },
     {
       name: "list-notes",
-      label: "List this conversation's notes, and go to one",
+      label: "List this conversation's notes",
       keys: ["C-c n l"],
     },
   ],
@@ -1765,19 +1860,23 @@ const CONVERSATION_NOTES_EVERYWHERE = {
 const PROMPT_MOVES = [
   {
     name: "next-prompt",
-    label: "Next prompt, or after the last one the prompt box",
+    label: "Jump to next prompt (or prompt box)",
     keys: ["M-n"],
   },
   {
     name: "previous-prompt",
-    label: "Previous prompt. In the prompt box: the last prompt",
+    label: "Jump to previous prompt",
     keys: ["M-p"],
   },
 ] as const;
 
+/** The search's commands of EDITING, for a page whose list is a text without a cursor of its own, as the log's rows (log-text.ts). */
+const ISEARCH: readonly string[] = ["isearch-forward", "isearch-backward"];
+
 /**
- * Avy (avy-ui.ts), on the conversation page and the notes page: a jump to
- * text on screen, in the blocks, the notes, and the text fields.
+ * Avy (avy-ui.ts), on the conversation page, the notes page, and the log: a
+ * jump to text on screen, in the blocks, the notes, the log's rows, and the
+ * text fields.
  */
 const AVY = {
   title: "Avy: jump to text on screen, in the text and the text fields",
@@ -1785,19 +1884,50 @@ const AVY = {
   commands: [
     {
       name: "avy-goto-char-timer",
-      label:
-        "Type characters and pause, then jump to one of their matches by its label",
+      label: "Jump to typed text on screen with Avy",
       keys: ["C-'"],
     },
     {
       name: "avy-goto-char-2-above",
-      label: "Type two characters, then jump to a match before the cursor",
+      label: "Jump to 2-char match above cursor with Avy",
       keys: ["C-;", "<key-chord> b f"],
     },
     {
       name: "avy-goto-char-2-below",
-      label: "Type two characters, then jump to a match after the cursor",
+      label: "Jump to 2-char match below cursor with Avy",
       keys: ["<key-chord> p n"],
+    },
+  ],
+} as const;
+
+/**
+ * The conversation's way into the log of its branches and between them
+ * (conversation-branches.ts, BRIEF.org, "On the conversation page"). M-n and
+ * M-p move from prompt to prompt here, so the branches take M-N and M-P.
+ */
+export const BRANCH_MOVES = {
+  title: "Branches",
+  context: "list",
+  commands: [
+    {
+      name: "branch-log",
+      label: "Open branch graph log",
+      keys: ["C-x g"],
+    },
+    {
+      name: "next-branch",
+      label: "Switch to next branch",
+      keys: ["M-N"],
+    },
+    {
+      name: "previous-branch",
+      label: "Switch to previous branch",
+      keys: ["M-P"],
+    },
+    {
+      name: "branch-point",
+      label: "Jump to branch point in parent conversation",
+      keys: ["^"],
     },
   ],
 } as const;
@@ -1809,16 +1939,19 @@ export const CONVERSATION = [
     title: "In a note beside its block",
     context: "note",
     commands: [
-      { name: "leave-notes", label: "Back to the note's block", keys: ["ESC"] },
+      {
+        name: "leave-notes",
+        label: "Return from margin note to block",
+        keys: ["ESC"],
+      },
       {
         name: "show-on-notes-page",
-        label: "Show the note on the notes page",
+        label: "Open note on notes page",
         keys: ["j"],
       },
       {
         name: "note-quote-into-prompt",
-        label:
-          "Put the note's selected text, or else the note, as a quote with a link to the note into the prompt",
+        label: "Insert linked quote of note into prompt",
         keys: ["w >"],
       },
     ],
@@ -1834,27 +1967,29 @@ export const CONVERSATION = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-block", label: "Next block", keys: ["n"] },
-      { name: "previous-block", label: "Previous block", keys: ["p"] },
+      { name: "next-block", label: "Select next block", keys: ["n"] },
+      { name: "previous-block", label: "Select previous block", keys: ["p"] },
       ...BLOCK_MOVES,
       ...PROMPT_MOVES,
       {
         name: "first-block",
-        label:
-          "The start of this part: the conversation, the pin box, or the side chat. From there: the start of the part above",
+        label: "Jump to start of current or previous section",
         keys: ["M-<"],
       },
       {
         name: "last-block",
-        label:
-          "The end of this part, and in the conversation follow new entries. From there: the end of the part below, and last of the prompt box",
+        label: "Jump to end of current or next section and follow output",
         keys: ["M->"],
       },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Scroll the block to the center, top, or bottom, in turn",
+        label: "Recenter selected block (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -1872,13 +2007,12 @@ export const CONVERSATION = [
     commands: [
       {
         name: "side-question",
-        label:
-          "Open the side question, whose answers stay out of the conversation, or set it aside",
+        label: "Toggle side chat",
         keys: ["C-c b"],
       },
       {
         name: "close-side-question",
-        label: "Close the side question, with its answers",
+        label: "Close and discard side chat",
         keys: ["C-c B"],
       },
     ],
@@ -1889,27 +2023,27 @@ export const CONVERSATION = [
     commands: [
       {
         name: "pin-block",
-        label: "Pin the selected block, or unpin it",
+        label: "Toggle pin on selected block",
         keys: ["C-x r m"],
       },
       {
         name: "pin-box",
-        label: "Open the pin box above the prompt box, or fold it",
+        label: "Toggle pin box",
         keys: ["C-x r b"],
       },
       {
         name: "pins",
-        label: "List the pins, to show, rename, or unpin one",
+        label: "List this conversation's pinned blocks",
         keys: ["C-x r l"],
       },
       {
         name: "next-pin",
-        label: "Show the next pin in the pin box",
+        label: "Show next pinned block",
         keys: ["C-x r n"],
       },
       {
         name: "previous-pin",
-        label: "Show the previous pin in the pin box",
+        label: "Show previous pinned block",
         keys: ["C-x r p"],
       },
     ],
@@ -1920,12 +2054,12 @@ export const CONVERSATION = [
     commands: [
       {
         name: "go-to-pinned",
-        label: "Go to the pin box's block in the conversation",
+        label: "Jump to pinned block in conversation",
         keys: ["M-."],
       },
       {
         name: "back-from-pinned",
-        label: "Go back to where M-. left",
+        label: "Jump back from pinned block",
         keys: ["M-,"],
       },
     ],
@@ -1936,12 +2070,12 @@ export const CONVERSATION = [
     commands: [
       {
         name: "scroll-line-down",
-        label: "Scroll the conversation a few lines down",
+        label: "Scroll down a few lines",
         keys: ["S-↓"],
       },
       {
         name: "scroll-line-up",
-        label: "Scroll the conversation a few lines up",
+        label: "Scroll up a few lines",
         keys: ["S-↑"],
       },
     ],
@@ -1952,13 +2086,12 @@ export const CONVERSATION = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Fold or unfold the block, or go to the next link",
+        label: "Toggle block fold, or jump to next link",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label:
-          "Collapse all, or expand all when all are folded, or go to the previous link",
+        label: "Fold all blocks (or unfold all), or jump to previous link",
         keys: ["S-TAB"],
       },
     ],
@@ -1967,41 +2100,43 @@ export const CONVERSATION = [
     title: "Copying and viewing",
     context: "list",
     commands: [
-      { name: "copy-block", label: "Copy the block's text", keys: ["w w"] },
+      { name: "copy-block", label: "Copy block text", keys: ["w w"] },
       {
         name: "copy-block-part",
-        label: "Copy the block, or a code block, quote, or table of it",
+        label: "Copy block or part (code, quote, table)",
         keys: ["w b"],
       },
       {
         name: "quote-into-prompt",
-        label:
-          "Put the selected text, or else the block, as a quote with a link to the block into this agent's prompt, and stay here",
+        label: "Insert linked quote of block or selection into prompt",
         keys: ["w >"],
       },
       {
         name: "copy-quote",
-        label:
-          "Copy the selected text, or else the block, as a quote with a link to the block",
+        label: "Copy linked quote of block or selection",
         keys: ["w <"],
       },
-      { name: "copy-agent-id", label: "Copy the agent's ID", keys: ["w i"] },
+      { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {
         name: "copy-agent-link",
-        label: "Copy the agent's link",
+        label: "Copy ama: agent link",
         keys: ["w I"],
       },
-      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
+      { name: "copy-session", label: "Copy session ID", keys: ["w s"] },
       {
         name: "copy-folder",
-        label: "Copy the working directory",
+        label: "Copy working directory",
         keys: ["w d"],
       },
       {
         name: "view-block",
-        label:
-          "Open the block's text read-only, with config.yaml's conversation.block-viewer",
+        label: "Open selected block in external viewer",
         keys: ["C-c '"],
+      },
+      {
+        name: "show-runner-log",
+        label: "Open runner log in other window",
+        keys: [],
       },
     ],
   },
@@ -2011,15 +2146,14 @@ export const CONVERSATION = [
     commands: [
       {
         name: "show-summary",
-        label:
-          "Show the summary on or off; with C-u, in every conversation and in those that open later",
+        label: "Toggle conversation summary (C-u: all conversations)",
         keys: ["t s"],
       },
-      { name: "show-context", label: "Show context on or off", keys: ["t c"] },
-      { name: "show-tools", label: "Show tool calls on or off", keys: ["t t"] },
+      { name: "show-context", label: "Toggle context blocks", keys: ["t c"] },
+      { name: "show-tools", label: "Toggle tool-call blocks", keys: ["t t"] },
       {
         name: "show-thinking",
-        label: "Show thinking on or off",
+        label: "Toggle thinking blocks",
         keys: ["t T"],
       },
       SUB_AGENTS,
@@ -2032,68 +2166,73 @@ export const CONVERSATION = [
       {
         name: "prompt",
         label:
-          "Follow the link at the cursor in a block's text, or else go to the prompt box, or to the question form while the agent is blocked",
+          "Follow link or branch at cursor, else focus prompt or question form",
         keys: ["RET"],
       },
       {
         name: "agent-link-other-window",
-        label:
-          "Show the agent of the agent link at the cursor in a block's text, or the note of a note link, in the other window, or in a new one beside, and focus it",
+        label: "Open agent or note link at cursor in other window",
         keys: ["M-RET"],
       },
       {
         name: "back",
-        label:
-          "Back to the overview, the Recently closed page, or the parent agent",
+        label: "Go back to previous page or parent agent",
         keys: ["q"],
       },
       {
         name: "subagents",
-        label: "Open the list of subagents",
+        label: "List sub-agents",
         keys: ["s"],
       },
       { ...FETCH_QUOTA, keys: [] },
       {
         name: "quota-window",
-        label: "Pick the quota window that the mode line shows",
+        label: "Pick mode-line quota window",
         keys: [],
       },
       {
         name: "open-link",
-        label:
-          "Open a link or a file of the summary or the conversation, or the working directory",
+        label: "Open link, file, or working directory",
         keys: ["o"],
       },
     ],
   },
+  BRANCH_MOVES,
   {
     title: "The agent",
     context: "list",
     commands: [
       {
         name: "model",
-        label: "Switch the agent's model and effort",
+        label: "Switch agent model, effort, or harness",
         keys: ["m"],
       },
       {
         name: "refresh-summary",
-        label: "Refresh the summary, also without new activity",
+        label: "Force-refresh conversation summary",
         keys: ["g"],
       },
       STOP,
       STEER_QUEUED,
       {
         name: "edit-block",
-        label:
-          "Edit the selected prompt or reply, or open it read-only to copy from it",
+        label: "Edit selected prompt or reply (read-only if uneditable)",
         keys: ["e"],
       },
       {
         name: "rewind",
-        label: "Rewind the agent to the selected prompt",
+        label: "Rewind conversation to selected prompt",
         keys: ["r"],
       },
-      RESUME,
+      {
+        name: "reset-branch",
+        label: "Reset branch to selected block (drops later turns)",
+        keys: ["x"],
+      },
+      {
+        ...RESUME,
+        label: "Resume another conversation, or resume closed agent",
+      },
       FORK,
       RESTART,
       MANAGE_MCP,
@@ -2106,6 +2245,48 @@ export const CONVERSATION = [
       MARK_UNREAD,
       CLOSE,
       CLOSE_AND_CLEANUP,
+    ],
+  },
+  {
+    title: "Branches and merges, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "branch-menu",
+        label: "Open branch menu",
+        keys: ["C-c g b"],
+      },
+      {
+        name: "merge-menu",
+        label: "Open merge menu",
+        keys: ["C-c g m"],
+      },
+      {
+        name: "side-menu",
+        label: "Open side chat menu",
+        keys: ["C-c g z"],
+      },
+    ],
+  },
+  {
+    title: "In the merge box",
+    context: "merge",
+    commands: [
+      {
+        name: "merge",
+        label: "Execute merge",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "cancel-merge",
+        label: "Cancel merge",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "next-merge-way",
+        label: "Cycle merge mode (message, blocks, turns)",
+        keys: ["C-c C-t"],
+      },
     ],
   },
   {
@@ -2122,7 +2303,7 @@ export const CONVERSATION = [
     commands: [
       {
         name: "send",
-        label: "Send the prompt",
+        label: "Send prompt",
         keys: ["RET", "C-RET", "s-RET", "C-c C-c"],
       },
       STEER,
@@ -2130,13 +2311,13 @@ export const CONVERSATION = [
       NEW_CONVERSATION,
       {
         name: "generate-recommended-reply",
-        label: "Insert a recommended reply at the cursor",
+        label: "Generate and insert recommended reply",
         keys: ["C-c C-r"],
       },
       MARK_UNREAD,
       {
         name: "mark-unread-stay",
-        label: "Mark the agent unread and stay on this page",
+        label: "Mark agent unread and stay",
         keys: [],
       },
       SEARCH_PROMPTS,
@@ -2152,12 +2333,12 @@ export const CONVERSATION = [
       ...MARGIN_NOTES,
       {
         name: "scroll-down",
-        label: "Scroll the conversation one screen down",
+        label: "Scroll conversation down one screen",
         keys: ["PgDn"],
       },
       {
         name: "scroll-up",
-        label: "Scroll the conversation one screen up",
+        label: "Scroll conversation up one screen",
         keys: ["PgUp"],
       },
     ],
@@ -2168,13 +2349,12 @@ export const CONVERSATION = [
     commands: [
       {
         name: "save-edit",
-        label:
-          "Save the edit: the agent goes on in a copy of its conversation with the new text",
+        label: "Save block edit and continue conversation",
         keys: ["C-c C-c"],
       },
       {
         name: "cancel-edit",
-        label: "Close the block editor and keep the conversation as it is",
+        label: "Cancel block edit",
         keys: ["ESC", "C-c k", "C-c C-k"],
       },
     ],
@@ -2194,26 +2374,46 @@ export const CLOSED = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next entry", keys: ["n", "C-n", "↓"] },
+      { name: "next-row", label: "Select next entry", keys: ["n", "C-n", "↓"] },
       {
         name: "previous-row",
-        label: "Previous entry",
+        label: "Select previous entry",
         keys: ["p", "C-p", "↑"],
       },
-      { name: "next-group", label: "Next group header", keys: ["M-n", "C-↓"] },
+      {
+        name: "next-group",
+        label: "Select next group header",
+        keys: ["M-n", "C-↓"],
+      },
       {
         name: "previous-group",
-        label: "Previous group header",
+        label: "Select previous group header",
         keys: ["M-p", "C-↑"],
       },
-      { name: "group-header", label: "This entry's group header", keys: ["u"] },
-      { name: "first-row", label: "First loaded entry", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last loaded entry", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "group-header",
+        label: "Jump to enclosing group header",
+        keys: ["u"],
+      },
+      {
+        name: "first-row",
+        label: "Jump to first loaded entry",
+        keys: ["M-<", "Home"],
+      },
+      {
+        name: "last-row",
+        label: "Jump to last loaded entry",
+        keys: ["M->", "End"],
+      },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Scroll the entry to the center, top, or bottom, in turn",
+        label: "Recenter selected entry (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2224,61 +2424,61 @@ export const CLOSED = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Fold or unfold the group",
+        label: "Toggle group fold",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups, or unfold all when all are folded",
+        label: "Fold all groups (or unfold all if all folded)",
         keys: ["S-TAB"],
       },
       {
         name: "fold",
-        label: "Fold the group, or go to its header",
+        label: "Fold group, or jump to group header",
         keys: ["←"],
       },
-      { name: "unfold", label: "Unfold the group", keys: ["→"] },
-      { name: "refresh", label: "Refresh the agent's summary", keys: ["r"] },
+      { name: "unfold", label: "Unfold group", keys: ["→"] },
+      { name: "refresh", label: "Refresh agent summary", keys: ["r"] },
       {
         name: "resume",
-        label: "Resume the agent, or on a workspace header all of its agents",
+        label: "Resume closed agent or workspace",
         keys: ["R"],
       },
-      { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
-      { name: "copy-session", label: "Copy the session ID", keys: ["w s"] },
+      { name: "copy-resume", label: "Copy resume command", keys: ["w r"] },
+      { name: "copy-session", label: "Copy session ID", keys: ["w s"] },
       {
         name: "show-log",
-        label: "Show the end of the runner's log",
+        label: "Show runner log tail",
         keys: [],
       },
       {
         name: "copy-folder",
-        label: "Copy the working directory",
+        label: "Copy working directory",
         keys: ["w d"],
       },
       {
         name: "conversation",
-        label: "Open the conversation, read-only",
+        label: "Open closed conversation (read-only)",
         keys: ["v", "RET"],
       },
       CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
-        label: "Open the summary's link or file, or the working directory",
+        label: "Open link, file, or working directory",
         keys: ["o"],
       },
-      { name: "forget", label: "Forget the entry", keys: ["k y"] },
+      { name: "forget", label: "Forget closed agent", keys: ["k y"] },
     ],
   },
   {
     title: "The page",
     context: "list",
     commands: [
-      { name: "reload", label: "Load the list again", keys: ["g"] },
-      { name: "group-by", label: "Group by", keys: ["t g"] },
-      { name: "search", label: "Go to the search field", keys: ["/", "C-s"] },
-      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      { name: "reload", label: "Reload closed agents", keys: ["g"] },
+      { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
+      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
+      { name: "overview", label: "Open overview", keys: ["q"] },
       SUB_AGENTS,
       HELP,
     ],
@@ -2299,15 +2499,23 @@ export const STATS = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
-      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
-      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Scroll the row to the center, top, or bottom, in turn",
+        label: "Recenter selected row (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2318,19 +2526,19 @@ export const STATS = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Open or close the stat's chart",
+        label: "Toggle stat chart",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Close all charts, or open all when all are closed",
+        label: "Show all stat charts (or hide all if all shown)",
         keys: ["S-TAB"],
       },
-      { name: "fold", label: "Close the stat's chart", keys: ["←"] },
-      { name: "unfold", label: "Open the stat's chart", keys: ["→"] },
+      { name: "fold", label: "Hide stat chart", keys: ["←"] },
+      { name: "unfold", label: "Show stat chart", keys: ["→"] },
       {
         name: "conversation",
-        label: "Open the agent's conversation, or the stat's chart",
+        label: "Open conversation, or toggle stat chart",
         keys: ["v", "RET"],
       },
       CONVERSATION_OTHER_WINDOW,
@@ -2341,26 +2549,26 @@ export const STATS = [
     title: "The page",
     context: "list",
     commands: [
-      { name: "reload", label: "Read the transcripts again", keys: ["g"] },
-      { name: "range", label: "Pick the time range", keys: ["t r"] },
-      { name: "add-filter", label: "Add a filter", keys: ["f"] },
+      { name: "reload", label: "Reload stats from transcripts", keys: ["g"] },
+      { name: "range", label: "Pick stats time range", keys: ["t r"] },
+      { name: "add-filter", label: "Add stats filter", keys: ["f"] },
       {
         name: "clear-filters",
-        label: "Clear the filters, keeping the range and sub-agents",
+        label: "Clear dimension filters (keep range and sub-agents)",
         keys: ["F"],
       },
-      { name: "reset-filters", label: "Reset the filters", keys: [] },
+      { name: "reset-filters", label: "Reset filters to defaults", keys: [] },
       {
         name: "count-sub-agents",
-        label: "Count the turns of sub-agents, or leave them out",
+        label: "Toggle counting sub-agent turns",
         keys: ["t s"],
       },
       {
         name: "fetch-prices",
-        label: "Get the public price list anew",
+        label: "Refresh model prices",
         keys: [],
       },
-      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      { name: "overview", label: "Open overview", keys: ["q"] },
       HELP,
     ],
   },
@@ -2380,35 +2588,39 @@ export const QUOTA = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next row", keys: ["n", "C-n", "↓"] },
-      { name: "previous-row", label: "Previous row", keys: ["p", "C-p", "↑"] },
-      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
       // The Ledger has few rows, and the windows and charts under it none,
       // so these scroll the page and leave the selection.
       {
         name: "page-down",
-        label: "Scroll the page one screen down",
+        label: "Scroll down one screen",
         keys: ["C-v", "PgDn"],
       },
       {
         name: "page-up",
-        label: "Scroll the page one screen up",
+        label: "Scroll up one screen",
         keys: ["M-v", "PgUp"],
       },
       {
         name: "scroll-line-down",
-        label: "Scroll the page a few lines down",
+        label: "Scroll down a few lines",
         keys: ["S-↓"],
       },
       {
         name: "scroll-line-up",
-        label: "Scroll the page a few lines up",
+        label: "Scroll up a few lines",
         keys: ["S-↑"],
       },
       {
         name: "recenter",
-        label: "Scroll the row to the center, top, or bottom, in turn",
+        label: "Recenter selected row (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2419,22 +2631,22 @@ export const QUOTA = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Show or hide the accounts behind the window",
+        label: "Toggle window accounts",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Hide all accounts, or show all when all are hidden",
+        label: "Show all window accounts (or hide all if all shown)",
         keys: ["S-TAB"],
       },
       {
         name: "fold",
-        label: "Hide the accounts behind the window",
+        label: "Hide window accounts",
         keys: ["←"],
       },
       {
         name: "unfold",
-        label: "Show the accounts behind the window",
+        label: "Show window accounts",
         keys: ["→"],
       },
     ],
@@ -2445,12 +2657,20 @@ export const QUOTA = [
     commands: [
       {
         name: "windows-span",
-        label: "Show the weekly windows, or the 5-hour ones",
+        label: "Toggle quota span (7-day / 5-hour)",
         keys: ["v"],
       },
-      { name: "windows-earlier", label: "Show an earlier span", keys: ["["] },
-      { name: "windows-later", label: "Show a later span", keys: ["]"] },
-      { name: "windows-now", label: "Show the span around now", keys: ["."] },
+      {
+        name: "windows-earlier",
+        label: "Pan quota timeline earlier",
+        keys: ["["],
+      },
+      { name: "windows-later", label: "Pan quota timeline later", keys: ["]"] },
+      {
+        name: "windows-now",
+        label: "Reset quota timeline to now",
+        keys: ["."],
+      },
     ],
   },
   {
@@ -2458,7 +2678,7 @@ export const QUOTA = [
     context: "list",
     commands: [
       { ...FETCH_QUOTA, keys: ["g"] },
-      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      { name: "overview", label: "Open overview", keys: ["q"] },
       HELP,
     ],
   },
@@ -2479,31 +2699,43 @@ export const SEARCH = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next line", keys: ["n", "C-n", "↓"] },
-      { name: "previous-row", label: "Previous line", keys: ["p", "C-p", "↑"] },
-      { name: "next-group", label: "Next session", keys: ["M-n", "C-↓"] },
+      { name: "next-row", label: "Select next line", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous line",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "next-group",
+        label: "Select next session",
+        keys: ["M-n", "C-↓"],
+      },
       {
         name: "previous-group",
-        label: "Previous session",
+        label: "Select previous session",
         keys: ["M-p", "C-↑"],
       },
-      { name: "group-header", label: "This line's session", keys: ["u"] },
-      { name: "first-row", label: "First line", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last line", keys: ["M->", "End"] },
+      {
+        name: "group-header",
+        label: "Jump to enclosing session header",
+        keys: ["u"],
+      },
+      { name: "first-row", label: "Jump to first line", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last line", keys: ["M->", "End"] },
       // As on the quota page, these scroll the page and leave the selection.
       {
         name: "page-down",
-        label: "Scroll the page one screen down",
+        label: "Scroll down one screen",
         keys: ["C-v", "PgDn"],
       },
       {
         name: "page-up",
-        label: "Scroll the page one screen up",
+        label: "Scroll up one screen",
         keys: ["M-v", "PgUp"],
       },
       {
         name: "recenter",
-        label: "Scroll the line to the center, top, or bottom, in turn",
+        label: "Recenter selected line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2514,70 +2746,69 @@ export const SEARCH = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Fold or unfold the session",
+        label: "Toggle session fold",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all sessions, or unfold all when all are folded",
+        label: "Fold all sessions (or unfold all if all folded)",
         keys: ["S-TAB"],
       },
       {
         name: "conversation",
-        label:
-          "Open the session at the match, show all of a session's matches or fewer, or copy an outside session's resume command",
+        label: "Open match, toggle extra matches, or copy resume command",
         keys: ["v", "RET"],
       },
       CONVERSATION_OTHER_WINDOW,
       DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",
-        label: "Open the session file or the match in the other window",
+        label: "Open session file or match in other window",
         keys: ["o"],
       },
-      { name: "copy-file", label: "Copy the session file path", keys: ["w f"] },
+      { name: "copy-file", label: "Copy session file path", keys: ["w f"] },
       {
         name: "copy-file-line",
-        label: "Copy the session file path with its line number",
+        label: "Copy session file path with line number",
         keys: ["w l"],
       },
       {
         name: "copy-match",
-        label: "Copy the ama: link to the match",
+        label: "Copy ama: match link",
         keys: ["w m"],
       },
       {
         name: "copy-agent",
-        label: "Copy the ama: link to the agent",
+        label: "Copy ama: agent link",
         keys: ["w a"],
       },
-      { name: "copy-resume", label: "Copy the resume command", keys: ["w r"] },
+      { name: "copy-resume", label: "Copy resume command", keys: ["w r"] },
     ],
   },
   {
     title: "The search",
     context: "list",
     commands: [
-      { name: "reload", label: "Run the search again", keys: ["g"] },
-      { name: "search", label: "Go to the query", keys: ["/", "C-s"] },
+      { name: "reload", label: "Rerun search", keys: ["g"] },
+      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
       {
         name: "toggle-regex",
-        label: "Match the query literally, or as a regex",
+        label: "Toggle regex matching",
         keys: ["t r"],
       },
       {
         name: "toggle-word",
-        label: "Match whole words only, or any part",
+        label: "Toggle whole-word matching",
         keys: ["t w"],
       },
       {
         name: "cycle-case",
-        label: "Case: ignore, smart, or sensitive, in turn",
+        label: "Cycle case sensitivity (ignore, smart, sensitive)",
         keys: ["t c"],
       },
       {
         name: "cycle-state",
-        label: "State: all, open, closed, or outside, in turn",
+        label: "Cycle session state filter (all, open, closed, outside)",
         keys: ["t s"],
       },
     ],
@@ -2589,8 +2820,7 @@ export const SEARCH = [
       // As new-conversation starts an agent over on the other pages.
       {
         name: "reset-search",
-        label:
-          "Start over: an empty query, the default switches, and no answers",
+        label: "Reset search query and filters",
         keys: ["s-k"],
       },
     ],
@@ -2599,7 +2829,7 @@ export const SEARCH = [
     title: "The page",
     context: "list",
     commands: [
-      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      { name: "overview", label: "Open overview", keys: ["q"] },
       SUB_AGENTS,
       HELP,
     ],
@@ -2611,11 +2841,11 @@ export const SEARCH = [
 ] as const satisfies Table;
 
 /**
- * The notes page's bindings (notes.ts). See BRIEF.org, "Notes". The
+ * The old notes page's bindings (old-notes.ts). See BRIEF.org, "Notes". The
  * selected item is a group's heading or a note. While a note is selected,
  * the cursor is in its text, and the note's keys come first.
  */
-export const NOTES = [
+export const OLD_NOTES = [
   NOTE,
   {
     title:
@@ -2628,41 +2858,56 @@ export const NOTES = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next note or group heading", keys: ["n"] },
+      {
+        name: "next-row",
+        label: "Select next note or group header",
+        keys: ["n"],
+      },
       {
         name: "previous-row",
-        label: "Previous note or group heading",
+        label: "Select previous note or group header",
         keys: ["p"],
       },
-      { name: "next-group", label: "Next group", keys: ["M-n"] },
-      { name: "previous-group", label: "Previous group", keys: ["M-p"] },
+      { name: "next-group", label: "Select next group header", keys: ["M-n"] },
+      {
+        name: "previous-group",
+        label: "Select previous group header",
+        keys: ["M-p"],
+      },
       {
         name: "backward-block",
-        label:
-          "The start of the note or heading at the cursor, or from there of the one before",
+        label: "Move to start of current or previous note or header",
         keys: ["C-c C-p"],
       },
       {
         name: "forward-block",
-        label: "The start of the next note or heading",
+        label: "Move to start of next note or header",
         keys: ["C-c C-n"],
       },
       {
         name: "jump",
-        label: "Jump to a group or a note of the list",
+        label: "Jump to group or note",
         keys: ["M-j"],
       },
-      { name: "first-row", label: "First note", keys: ["M-<"] },
+      {
+        name: "first-row",
+        label: "Jump to first note or group header",
+        keys: ["M-<"],
+      },
       {
         name: "last-row",
-        label: "The end of the last note's text",
+        label: "Jump to end of last note",
         keys: ["M->"],
       },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Scroll the note to the center, top, or bottom, in turn",
+        label: "Recenter selected note (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2673,36 +2918,32 @@ export const NOTES = [
     commands: [
       {
         name: "toggle-fold",
-        label: "On a group's heading: fold or unfold the group",
+        label: "Toggle group fold",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups, or unfold all when all are folded",
+        label: "Fold all groups (or unfold all if all folded)",
         keys: ["S-TAB"],
       },
       {
         name: "fold",
-        label:
-          "On a group's heading: fold the group. Elsewhere it moves the cursor",
+        label: "Fold group on header (else move cursor left)",
         keys: ["←"],
       },
       {
         name: "unfold",
-        label:
-          "On a folded group's heading: unfold the group. Elsewhere it moves the cursor",
+        label: "Unfold group on header (else move cursor right)",
         keys: ["→"],
       },
       {
         name: "delete-section",
-        label:
-          "On a section's heading: delete the notes that the section lists, after a question",
+        label: "Delete all notes in section",
         keys: ["k", "C-c C-d"],
       },
       {
         name: "rename-section",
-        label:
-          "On the heading of a section that you named: rename the section, after its new name",
+        label: "Rename custom note section",
         keys: ["RET", "e"],
       },
     ],
@@ -2713,39 +2954,37 @@ export const NOTES = [
     commands: [
       {
         name: "add-note",
-        label:
-          "Add a note to the section of the note or the group at the cursor, after its title",
+        label: "Add note to current section",
         keys: ["a"],
       },
       {
         name: "add-section",
-        label: "Add a section, after its name and its first note's title",
+        label: "Create note section",
         keys: ["A"],
       },
       {
         name: "search",
-        label: "Filter the notes by their text",
+        label: "Focus search field",
         keys: ["/"],
       },
       {
         name: "show-state",
-        label: "Show active, done, or all notes",
+        label: "Filter notes by state (active, done, all)",
         keys: ["t d"],
       },
       {
         name: "filter-label",
-        label:
-          "Filter by label, as on the overview: RET shows only the notes with it, M-RET hides them",
+        label: "Filter notes by label",
         keys: ["t l"],
       },
       {
         name: "group-by",
-        label: "Group by section, label, day, status, or not at all",
+        label: "Pick grouping mode",
         keys: ["t g"],
       },
       {
         name: "sort-by",
-        label: "Sort by place, last change, newest, or title",
+        label: "Pick sort order",
         keys: ["t s"],
       },
     ],
@@ -2753,10 +2992,7 @@ export const NOTES = [
   {
     title: "The page",
     context: "list",
-    commands: [
-      { name: "overview", label: "Back to the overview", keys: ["q"] },
-      HELP,
-    ],
+    commands: [{ name: "overview", label: "Open overview", keys: ["q"] }, HELP],
   },
   AVY,
   {
@@ -2765,12 +3001,12 @@ export const NOTES = [
     commands: [
       {
         name: "scroll-line-down",
-        label: "Scroll the notes a few lines down",
+        label: "Scroll down a few lines",
         keys: ["S-↓"],
       },
       {
         name: "scroll-line-up",
-        label: "Scroll the notes a few lines up",
+        label: "Scroll up a few lines",
         keys: ["S-↑"],
       },
     ],
@@ -2785,6 +3021,684 @@ export const NOTES = [
 ] as const satisfies Table;
 
 /**
+ * The notes page's bindings (notes.ts; ORG-NOTES.org, "The notes page" and
+ * "Keys"): the tree of the notes folder beside the document of one file.
+ * Either the tree or the document has the keys. The selected item is a row
+ * of the tree: the row of the heading that holds the document's cursor. In
+ * the tree, the editing keys that move, such as the arrows and C-n, move
+ * the rows, and in the document the cursor. The document's own keys are in
+ * the context "note", which comes first while it has the keys. While the
+ * edit's text field has the focus, the keys of "note-editor" and the
+ * writing aids apply there, without Copilot, which would send the whole
+ * file, and without the aids that need an agent.
+ */
+export const NOTES = [
+  // The edit's keys come first, while its text field has the focus.
+  {
+    title: "In the edit of the document's org source",
+    context: "note-editor",
+    commands: [
+      {
+        name: "accept-edit",
+        label:
+          "Accept the edit: write the file, merged by lines with its changes since the edit began",
+        keys: ["C-c C-c", "C-c '"],
+      },
+      {
+        name: "reject-edit",
+        label:
+          "Reject the edit, after a question when the text changed. With selected text: drop the selection",
+        keys: ["ESC", "C-g"],
+      },
+      {
+        name: "drop-edit",
+        label: "Reject the edit without a question",
+        keys: ["C-c C-k"],
+      },
+    ],
+  },
+  {
+    title: "Writing in the edit",
+    context: "writing",
+    commands: [NEWLINE, COMPLETE_WORD, INSERT_SNIPPET, INSERT_DATE, ...INDENT],
+  },
+  MULTIPLE_CURSORS,
+  LINES,
+  // Before the tree's section, so that its keys win in the document.
+  {
+    title: "In the document",
+    context: "note",
+    commands: [
+      { name: "next-heading", label: "Next heading", keys: ["n"] },
+      {
+        name: "previous-heading",
+        label: "Previous heading, or the line of the heading at the cursor",
+        keys: ["p"],
+      },
+      {
+        name: "fold-heading",
+        label:
+          "Fold the heading at the cursor, show its children, or all of it, in turn",
+        keys: ["TAB"],
+      },
+      {
+        name: "cycle-folds",
+        label:
+          "Show the file's top headings, all its headings, or all of it, in turn",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "follow-link",
+        label:
+          "Follow the link at the cursor. The browser's Back comes back here",
+        keys: ["RET"],
+      },
+      {
+        name: "toggle-task",
+        label: "Tick the box of the task at the cursor's line, or clear it",
+        keys: ["C-c C-c"],
+      },
+    ],
+  },
+  {
+    title: "The tree and the document",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Next row of the tree (also ↓ and C-n)",
+        keys: ["n"],
+      },
+      {
+        name: "previous-row",
+        label: "Previous row of the tree (also ↑ and C-p)",
+        keys: ["p"],
+      },
+      {
+        name: "first-row",
+        label: "First row of the tree, or the document's top",
+        keys: ["M-<"],
+      },
+      {
+        name: "last-row",
+        label: "Last row of the tree, or the document's end",
+        keys: ["M->"],
+      },
+      {
+        name: "open-row",
+        label: "Open the folder or the file, to show what it holds (also →)",
+        keys: ["TAB"],
+      },
+      {
+        name: "close-row",
+        label:
+          "Close the folder or the file, or go to the one that holds the row (← and C-b)",
+        keys: [],
+      },
+      {
+        name: "into-document",
+        label: "Go into the document, at the file or the heading of the row",
+        keys: ["RET"],
+      },
+      {
+        name: "to-tree",
+        label: "Go from the document back to the tree, at the document's row",
+        keys: ["u"],
+      },
+      {
+        name: "edit-document",
+        label:
+          "Edit the document's org source, at the cursor or at the selected row",
+        keys: ["e"],
+      },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title:
+      "On a heading: the one at the document's cursor, or the tree's selected row",
+    context: "list",
+    commands: [
+      {
+        name: "toggle-note-done",
+        label: "Mark the heading done, or open again",
+        keys: ["x", "C-c C-t"],
+      },
+      {
+        name: "note-labels",
+        label: "Edit the heading's tags",
+        keys: ["l", "C-c C-q"],
+      },
+      {
+        name: "delete-note",
+        label: "Move the heading into trash.org, after a question",
+        keys: ["k", "C-c C-d"],
+      },
+      {
+        name: "note-source",
+        label: "Go to the block that the heading's tie names",
+        keys: ["M-."],
+      },
+      {
+        name: "copy-note-link",
+        label: "Copy the heading's link, as [its title](ama:note:ID)",
+        keys: ["w l"],
+      },
+      {
+        name: "open-in-emacs",
+        label:
+          "Edit the document's org source. With C-u: open the file in Emacs, at the cursor's line",
+        keys: ["C-c '"],
+      },
+    ],
+  },
+  {
+    title:
+      "The cursor in the document's text (also the arrows, Home, and End). In the tree, the moves move the rows",
+    context: "list",
+    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The internal status and logs page's bindings (status.ts). See STATUS.org.
+ * Uses `t w` and `W` for line-wrap toggle so `w` stays a clean copy prefix
+ * (`w I` for Markdown `ama:log:...` link, `w w` for visible log lines).
+ */
+export const STATUS = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Select next component or log line",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Select previous component or log line",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "scroll-left",
+        label: "Scroll log left",
+        keys: ["←", "C-b"],
+      },
+      {
+        name: "scroll-right",
+        label: "Scroll log right",
+        keys: ["→", "C-f"],
+      },
+      {
+        name: "first-row",
+        label: "Jump to first component or log top",
+        keys: ["M-<", "Home"],
+      },
+      {
+        name: "last-row",
+        label: "Jump to last component or log bottom",
+        keys: ["M->", "End"],
+      },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "Scroll up one screen",
+        keys: ["M-v", "PgUp"],
+      },
+      {
+        name: "recenter",
+        label: "Recenter selected component or log line (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "Components and logs",
+    context: "list",
+    commands: [
+      {
+        name: "open-log",
+        label: "Open component log in inline pane",
+        keys: ["RET"],
+      },
+      {
+        name: "open-link",
+        label: "Open menu of targets for selected component",
+        keys: ["o"],
+      },
+      {
+        name: "open-log-other-window",
+        label: "Open component log in other window",
+        keys: ["M-RET"],
+      },
+      {
+        name: "toggle-follow",
+        label: "Toggle live follow",
+        keys: ["f"],
+      },
+      {
+        name: "toggle-wrap",
+        label: "Toggle line wrap",
+        keys: ["t w", "W"],
+      },
+      {
+        name: "cycle-source",
+        label: "Cycle log source",
+        keys: ["s"],
+      },
+      {
+        name: "cycle-level",
+        label: "Cycle log level filter (all, warn+, error)",
+        keys: ["l"],
+      },
+      {
+        name: "load-earlier",
+        label: "Load earlier log lines",
+        keys: ["["],
+      },
+      {
+        name: "open-in-editor",
+        label: "Open active log in $EDITOR",
+        keys: ["C-c '"],
+      },
+      {
+        name: "copy-log-link",
+        label: "Copy ama:log: link",
+        keys: ["w I"],
+      },
+      {
+        name: "copy-log-text",
+        label: "Copy selected or visible log lines",
+        keys: ["w w"],
+      },
+      {
+        name: "toggle-line-selection",
+        label: "Toggle log line region selection",
+        keys: ["C-SPC", "C-@"],
+      },
+      {
+        name: "select-all-log-lines",
+        label: "Select all visible log lines",
+        keys: [],
+      },
+      {
+        name: "restart-component",
+        label: "Restart selected component",
+        keys: ["R"],
+      },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Refresh status now", keys: ["g"] },
+      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
+      {
+        name: "toggle-closed-runners",
+        label: "Toggle all closed runners",
+        keys: ["t c"],
+      },
+      {
+        name: "ack-issues",
+        label: "Acknowledge transient health issues",
+        keys: ["a"],
+      },
+      {
+        name: "close-log",
+        label: "Close inline log pane, or open overview",
+        keys: ["q"],
+      },
+      SUB_AGENTS,
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The standalone log viewer buffer's bindings (status-log.ts, /status/log/...).
+ */
+export const STATUS_LOG = [
+  {
+    title: "Scrolling",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Select next log line",
+        keys: ["↓", "C-n", "n"],
+      },
+      {
+        name: "previous-row",
+        label: "Select previous log line",
+        keys: ["↑", "C-p", "p"],
+      },
+      { name: "scroll-left", label: "Scroll log left", keys: ["←", "C-b"] },
+      { name: "scroll-right", label: "Scroll log right", keys: ["→", "C-f"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "Scroll up one screen",
+        keys: ["M-v", "PgUp"],
+      },
+      { name: "first-line", label: "Jump to log top", keys: ["M-<", "Home"] },
+      {
+        name: "last-line",
+        label: "Jump to log bottom",
+        keys: ["M->", "End"],
+      },
+      {
+        name: "recenter",
+        label: "Recenter selected log line (center, top, bottom)",
+        keys: ["C-l"],
+      },
+      {
+        name: "load-earlier",
+        label: "Load earlier log lines",
+        keys: ["["],
+      },
+    ],
+  },
+  {
+    title: "The log",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Reload log tail", keys: ["g"] },
+      { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
+      { name: "toggle-follow", label: "Toggle live follow", keys: ["f"] },
+      { name: "toggle-wrap", label: "Toggle line wrap", keys: ["t w", "W"] },
+      {
+        name: "cycle-source",
+        label: "Cycle log source",
+        keys: ["s"],
+      },
+      {
+        name: "cycle-level",
+        label: "Cycle log level filter (all, warn+, error)",
+        keys: ["l"],
+      },
+      {
+        name: "open-in-editor",
+        label: "Open log in $EDITOR",
+        keys: ["C-c '"],
+      },
+      {
+        name: "copy-log-link",
+        label: "Copy ama:log: link",
+        keys: ["w I"],
+      },
+      {
+        name: "copy-log-text",
+        label: "Copy selected or visible log lines",
+        keys: ["w w"],
+      },
+      {
+        name: "toggle-line-selection",
+        label: "Toggle log line region selection",
+        keys: ["C-SPC", "C-@"],
+      },
+      {
+        name: "select-all-log-lines",
+        label: "Select all visible log lines",
+        keys: [],
+      },
+      {
+        name: "open-status",
+        label: "Open status page in other window",
+        keys: ["o"],
+      },
+      {
+        name: "back-to-status",
+        label: "Open status page",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The log's bindings (log.ts, BRIEF.org, "The log of branches"): a
+ * conversation's branches as a graph, whose cursor the conversation in the
+ * other window follows.
+ */
+export const LOG = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Select next log row",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Select previous log row",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "next-branch",
+        label: "Select next branch's newest row",
+        keys: ["M-n"],
+      },
+      {
+        name: "previous-branch",
+        label: "Select previous branch's newest row",
+        keys: ["M-p"],
+      },
+      {
+        name: "branch-point",
+        label: "Jump to branch point in parent",
+        keys: ["^"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Recenter selected row (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The row",
+    context: "list",
+    commands: [
+      {
+        name: "select-branch",
+        label: "Make selected branch current and show it (keep focus)",
+        keys: ["M-RET"],
+      },
+      {
+        name: "visit",
+        label: "Switch to selected branch and focus conversation",
+        keys: ["RET"],
+      },
+      {
+        name: "show-row",
+        label: "Show selected row in conversation (keep focus)",
+        keys: ["SPC"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Toggle branch fold",
+        keys: ["TAB"],
+      },
+      {
+        name: "branch-menu",
+        label: "Open branch menu",
+        keys: ["b"],
+      },
+      {
+        name: "reset-branch",
+        label: "Reset branch to selected row (drops later turns)",
+        keys: ["x"],
+      },
+      {
+        ...CLOSE,
+        label: "Close branch (C-u: also forget)",
+      },
+      {
+        name: "merge-menu",
+        label: "Open merge menu",
+        keys: ["m"],
+      },
+      {
+        name: "side-menu",
+        label: "Open side chat menu",
+        keys: ["z"],
+      },
+    ],
+  },
+  {
+    title:
+      "Search in the rows' labels and texts: a match selects its row (also C-s and C-r again, Backspace, RET)",
+    context: "list",
+    commands: EDITING.commands.filter((c) => ISEARCH.includes(c.name)),
+  },
+  AVY,
+  {
+    title: "The log",
+    context: "list",
+    commands: [
+      {
+        name: "level-1",
+        label: "Set log detail to branch milestones",
+        keys: ["1"],
+      },
+      { name: "level-2", label: "Set log detail to all turns", keys: ["2"] },
+      {
+        name: "level-3",
+        label: "Set log detail to turns and replies",
+        keys: ["3"],
+      },
+      {
+        name: "quit",
+        label: "Close branch log and restore previous view",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The keys of the branch, merge, and side chat menus (branch-commands.ts):
+ * transients, as magit's, whose single keys run their items. The log and
+ * the conversation page open them. Each menu is a table of its own, since
+ * the menus share keys, such as k.
+ */
+export const BRANCH_MENU = [
+  {
+    title: "The branch menu",
+    context: "list",
+    commands: [
+      {
+        name: "branch-new",
+        label: "Create branch after block",
+        keys: ["c"],
+      },
+      { name: "branch-rename", label: "Rename branch", keys: ["m"] },
+    ],
+  },
+] as const satisfies Table;
+
+export const MERGE_MENU = [
+  {
+    title: "The merge menu",
+    context: "list",
+    commands: [
+      {
+        name: "merge-message",
+        label: "Merge branch as drafted message",
+        keys: ["m"],
+      },
+      {
+        name: "merge-blocks",
+        label: "Merge selected blocks from branch",
+        keys: ["p"],
+      },
+      {
+        name: "merge-turns",
+        label: "Merge all turns from branch",
+        keys: ["t"],
+      },
+      {
+        name: "merge-into-other",
+        label: "Merge current branch into another branch",
+        keys: ["i"],
+      },
+      {
+        name: "merge-close-source",
+        label: "Toggle closing source branch after merge",
+        keys: ["- k"],
+      },
+    ],
+  },
+] as const satisfies Table;
+
+export const SIDE_MENU = [
+  {
+    title: "The side chat menu",
+    context: "list",
+    commands: [
+      {
+        name: "side-ask",
+        label: "Ask side question at block",
+        keys: ["z"],
+      },
+      {
+        name: "side-keep",
+        label: "Promote side chat to branch",
+        keys: ["b"],
+      },
+      { name: "side-drop", label: "Discard side chat", keys: ["k"] },
+    ],
+  },
+] as const satisfies Table;
+
+/**
  * The keys of the palette (palette.ts), the same on every page. They apply
  * in the palette's text field, as an "everywhere" section does, so none may
  * type a character.
@@ -2794,68 +3708,77 @@ export const PALETTE = [
     title: "In the palette",
     context: "everywhere",
     commands: [
-      { name: "next-entry", label: "Next entry", keys: ["↓", "C-n", "M-n"] },
+      {
+        name: "next-entry",
+        label: "Select next entry",
+        keys: ["↓", "C-n", "M-n"],
+      },
       {
         name: "previous-entry",
-        label: "Previous entry",
+        label: "Select previous entry",
         keys: ["↑", "C-p", "M-p"],
       },
-      { name: "next-page", label: "One page down", keys: ["PgDn"] },
-      { name: "previous-page", label: "One page up", keys: ["PgUp"] },
+      {
+        name: "next-page",
+        label: "Scroll palette down one page",
+        keys: ["PgDn"],
+      },
+      {
+        name: "previous-page",
+        label: "Scroll palette up one page",
+        keys: ["PgUp"],
+      },
       {
         name: "next-section",
-        label: "In a list with sections: first entry of the next section",
+        label: "Jump to next section",
         keys: ["→"],
       },
       {
         name: "previous-section",
-        label: "In a list with sections: first entry of the previous section",
+        label: "Jump to previous section",
         keys: ["←"],
       },
-      { name: "first-entry", label: "First entry", keys: ["M-<"] },
-      { name: "last-entry", label: "Last entry", keys: ["M->"] },
-      { name: "run-entry", label: "Run the entry", keys: ["RET"] },
+      { name: "first-entry", label: "Jump to first entry", keys: ["M-<"] },
+      { name: "last-entry", label: "Jump to last entry", keys: ["M->"] },
+      { name: "run-entry", label: "Run selected entry", keys: ["RET"] },
       {
         name: "show-actions",
-        label:
-          "List the entry's actions, or go back to the entries. In the prompt search: the agent's folder, or all folders",
+        label: "Toggle entry actions (or scope in prompt search)",
         keys: ["TAB"],
       },
       {
         name: "mark-entry",
-        label:
-          "In the links and files of o and the filter by label: mark the entry, or take its mark off",
+        label: "Toggle mark on entry and advance",
         keys: ["C-SPC"],
       },
       {
         name: "mark-all-entries",
-        label: "Mark all the entries that the list shows",
+        label: "Mark all visible entries",
         keys: ["C-x h"],
       },
       {
         name: "open-in-browser",
-        label:
-          "In the links and files of o: open the entry in the desktop's default browser",
+        label: "Open entry in default browser",
         keys: ["C-RET"],
       },
       {
         name: "copy-entry",
-        label: "In the links and files of o: copy the entry",
+        label: "Copy entry text",
         keys: ["M-w"],
       },
       {
         name: "exclude-entry",
-        label: "In the filter by label: hide the agents with the entry's label",
+        label: "Exclude label from filter",
         keys: ["M-RET"],
       },
       {
         name: "close-palette",
-        label: "Take the marks off, or close the palette",
+        label: "Clear marks, or close palette",
         keys: ["C-g", "ESC"],
       },
       {
         name: "resume-state",
-        label: "Bring back the list's typed words and entry from its last use",
+        label: "Restore last query and selection",
         keys: ["s-R"],
       },
     ],
@@ -2876,7 +3799,14 @@ export const TABLES = {
   quota: QUOTA,
   search: SEARCH,
   notes: NOTES,
+  "old-notes": OLD_NOTES,
+  status: STATUS,
+  "status-log": STATUS_LOG,
+  log: LOG,
   palette: PALETTE,
+  "branch-menu": BRANCH_MENU,
+  "merge-menu": MERGE_MENU,
+  "side-menu": SIDE_MENU,
 } as const;
 
 export type KeySection = keyof typeof TABLES;
@@ -2991,7 +3921,7 @@ export function digitOf(key: string): number | undefined {
  * character, without C-, M-, and s-. A named key such as RET or PgDn types
  * none, so a section that applies in text fields may bind it.
  */
-function typesText(key: string): boolean {
+export function typesText(key: string): boolean {
   const bare = key.replace(/^S-/, "");
   return (
     bare === "SPC" ||
@@ -3022,6 +3952,7 @@ export function keyProblems(table: Table): string[] {
     ["editor", "writing", "text", "everywhere"],
     ["note", "list", "everywhere"],
     ["note-editor", "writing", "text", "everywhere"],
+    ["merge", "text", "everywhere"],
   ];
   const found = new Set<string>();
   const isArgCommand = (name: string): boolean =>
@@ -3577,4 +4508,73 @@ export function matchRuns(
       start = i;
     }
   return runs;
+}
+
+/**
+ * Whether `key` contains `phrase` (already lower-cased) starting at the start
+ * of `key` or after a space, such as `"c-x n"` in `"C-x n s"`.
+ */
+function matchesKeyPhrase(key: string, phrase: string): boolean {
+  const lower = key.toLowerCase();
+  for (
+    let at = lower.indexOf(phrase);
+    at >= 0;
+    at = lower.indexOf(phrase, at + 1)
+  )
+    if (at === 0 || lower[at - 1] === " ") return true;
+  return false;
+}
+
+/**
+ * Narrows the help's sections and notes to those matching `typed` (ignoring
+ * case). When a multi-word query matches a key sequence at a token boundary
+ * (such as `C-x n s` or `C-c n`), it filters by that key sequence so single-
+ * letter tokens do not match unrelated labels; otherwise every typed word must
+ * appear across the section title, keys, label, or command name. Empty
+ * sections drop out.
+ */
+export function filterHelp(
+  table: Table,
+  notes: readonly string[],
+  typed: string,
+): { sections: Table; notes: string[]; keyPhrase?: string } {
+  const phrase = typed.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!phrase) return { sections: table, notes: [...notes] };
+  if (
+    phrase.includes(" ") &&
+    table.some((section) =>
+      section.commands.some((command) =>
+        command.keys.some((key) => matchesKeyPhrase(key, phrase)),
+      ),
+    )
+  ) {
+    const sections = table
+      .map((section) => ({
+        ...section,
+        commands: section.commands.filter((command) =>
+          command.keys.some((key) => matchesKeyPhrase(key, phrase)),
+        ),
+      }))
+      .filter((section) => section.commands.length > 0);
+    return {
+      sections,
+      notes: notes.filter((note) => note.toLowerCase().includes(phrase)),
+      keyPhrase: phrase,
+    };
+  }
+  const sections = table
+    .map((section) => ({
+      ...section,
+      commands: section.commands.filter((command) =>
+        matchesWords(
+          `${section.title} ${command.keys.join(" ")} ${command.label} ${command.name}`,
+          typed,
+        ),
+      ),
+    }))
+    .filter((section) => section.commands.length > 0);
+  return {
+    sections,
+    notes: notes.filter((note) => matchesWords(note, typed)),
+  };
 }

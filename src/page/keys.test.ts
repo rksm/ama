@@ -5,6 +5,7 @@ import {
   type Context,
   chordCommand,
   EMPTY_KEY_STATE,
+  filterHelp,
   isKeySequence,
   type KeyPress,
   type KeyState,
@@ -18,6 +19,8 @@ import {
   OVERVIEW,
   prefixNumericValue,
   type ShownRow,
+  STATUS,
+  STATUS_LOG,
   TABLES,
   type Table,
   typedChar,
@@ -87,6 +90,16 @@ describe("keyName", () => {
     expect(name("n", { ctrlKey: true })).toBe("C-n");
     expect(name("x", { altKey: true })).toBe("M-x");
     expect(name("x", { ctrlKey: true, altKey: true })).toBe("C-M-x");
+    expect(name("v", { ctrlKey: true, altKey: true })).toBe("C-M-v");
+    expect(name("V", { ctrlKey: true, altKey: true, shiftKey: true })).toBe(
+      "C-M-V",
+    );
+    expect(name("v", { ctrlKey: true, altKey: true, shiftKey: true })).toBe(
+      "C-M-V",
+    );
+    expect(
+      name("◊", { ctrlKey: true, altKey: true, shiftKey: true, code: "KeyV" }),
+    ).toBe("C-M-V");
   });
 
   test("named keys, with Shift spelled out", () => {
@@ -166,6 +179,9 @@ describe("keyName", () => {
   });
 });
 
+/** The sections of the branch, merge, and side chat menus, which are no pages. */
+const MENU_SECTIONS = ["branch-menu", "merge-menu", "side-menu"];
+
 describe("the binding tables", () => {
   for (const [section, table] of Object.entries(TABLES)) {
     test(`${section}: every key can reach its command, and takes no key from a text field`, () => {
@@ -184,8 +200,8 @@ describe("the binding tables", () => {
       // is the same command.
       const byName = new Map(commands.map((c) => [c.name, c]));
       expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
-      // The palette's keys apply only in the palette, so it shares none.
-      if (section !== "palette")
+      // The palette's and the menus' keys apply only there, so they share none.
+      if (!["palette", ...MENU_SECTIONS].includes(section))
         expect(names).toEqual(
           expect.arrayContaining(["help", "palette", "cancel"]),
         );
@@ -216,6 +232,7 @@ describe("configured keys", () => {
     });
     expect(keyProblems(withKeys(OVERVIEW, { refresh: ["n", "C-x"] }))).toEqual([
       '"n" is bound twice, to next-row and refresh',
+      '"C-x" (refresh) starts "C-x g" (branch-log)',
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
       '"C-x" (refresh) starts "C-x r l" (pins)',
@@ -245,6 +262,8 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x R" (mc/edit-lines)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
+      '"C-x" (refresh) starts "C-x C-u" (upcase-region)',
+      '"C-x" (refresh) starts "C-x C-l" (downcase-region)',
     ]);
   });
 
@@ -398,11 +417,11 @@ describe("configured keys", () => {
     ).toMatchObject({
       type: "prefix",
       next: [
-        { key: "2", label: "Open the overview in a new tab" },
-        { key: "0", label: "Close the tab or window" },
+        { key: "2", label: "Open new tab on overview" },
+        { key: "0", label: "Close current tab" },
         {
           key: "r",
-          label: "Name the browser tab, or empty: the page's own title",
+          label: "Rename tab (empty resets to page title)",
         },
       ],
     });
@@ -447,6 +466,12 @@ describe("lookup", () => {
     // The field's own C-x keys stay its own, so a list command cannot take one.
     expect(lookup(own, pending("C-x"), "h", TEXT)).toMatchObject({
       command: "select-all",
+    });
+    expect(lookup(own, pending("C-x"), "C-u", TEXT)).toMatchObject({
+      command: "upcase-region",
+    });
+    expect(lookup(own, pending("C-x"), "C-l", TEXT)).toMatchObject({
+      command: "downcase-region",
     });
     expect(keyProblems(withKeys(CONVERSATION, { back: ["C-x h"] }))).toEqual([
       '"C-x h" is bound twice, to back and select-all',
@@ -540,73 +565,76 @@ describe("lookup", () => {
       type: "prefix",
       state: { pending: ["C-x"], reading: false, argKeys: [] },
       next: [
-        { key: "n s", label: "Narrow to the row's workspace" },
-        { key: "n w", label: "Widen: all machines and workspaces, no search" },
-        { key: "i", label: "Insert links to agents into the prompt" },
+        { key: "g", label: "Open conversation with branch graph log" },
+        { key: "n s", label: "Narrow overview to selected workspace" },
+        {
+          key: "n w",
+          label: "Widen overview (clear machine, workspace, and search)",
+        },
+        { key: "i", label: "Insert agent links at cursor" },
         // The text fields' C-x keys are global too, and do nothing here.
         {
           key: "C-f",
-          label: "List the agent's files and put in the picked path",
+          label: "Complete file path from working directory",
         },
-        { key: "R", label: "Add a cursor to each line of the region" },
+        { key: "R", label: "Add cursor to each selected line" },
         { key: "h", label: "Select all text" },
         {
           key: "C-x",
-          label: "Swap the cursor and the mark, and select the region",
+          label: "Swap cursor and mark",
         },
+        { key: "C-u", label: "Upcase selection" },
+        { key: "C-l", label: "Downcase selection" },
         {
           key: "r l",
-          label: "List the pins of all agents, the newest block first",
+          label: "List all pinned blocks",
         },
-        { key: "t 2", label: "Open the overview in a new tab" },
-        { key: "t 0", label: "Close the tab or window" },
+        { key: "t 2", label: "Open new tab on overview" },
+        { key: "t 0", label: "Close current tab" },
         {
           key: "t r",
-          label: "Name the browser tab, or empty: the page's own title",
+          label: "Rename tab (empty resets to page title)",
         },
-        { key: "t o", label: "Go to the next tab" },
-        { key: "t O", label: "Go to the previous tab" },
-        { key: "t m", label: "Move the tab right" },
-        { key: "t u", label: "Reopen the last closed tab" },
-        { key: "t RET", label: "Switch to a tab by name" },
-        { key: "t 1", label: "Close every other tab" },
-        { key: "3", label: "Split the window side by side" },
-        { key: "2", label: "Split the window one above the other" },
-        { key: "0", label: "Close the window" },
-        { key: "1", label: "Keep only this window" },
-        { key: "+", label: "Give each window an equal share" },
-        { key: "o", label: "Go to the next window" },
+        { key: "t o", label: "Go to next tab" },
+        { key: "t O", label: "Go to previous tab" },
+        { key: "t m", label: "Move tab right" },
+        { key: "t u", label: "Reopen last closed tab" },
+        { key: "t RET", label: "Switch to tab by name" },
+        { key: "t 1", label: "Close other tabs" },
+        { key: "3", label: "Split window right" },
+        { key: "2", label: "Split window below" },
+        { key: "0", label: "Close current window" },
+        { key: "1", label: "Close other windows" },
+        { key: "+", label: "Balance window sizes" },
+        { key: "o", label: "Focus next window" },
         {
           key: "b",
-          label: "Pick a buffer for the window from the buffer menu",
+          label: "Switch buffer in current window",
         },
         {
           key: "4 b",
-          label:
-            "Pick a buffer for the other window, which a split makes if needed",
+          label: "Switch buffer in other window",
         },
         {
           key: "r L",
-          label:
-            "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+          label: "List all pinned blocks",
         },
-        { key: "←", label: "Show the window's previous buffer" },
-        {
-          key: "→",
-          label: "Show the window's next buffer, after previous-buffer",
-        },
+        { key: "←", label: "Switch to previous buffer" },
+        { key: "→", label: "Switch to next buffer" },
         {
           key: "k",
-          label:
-            "Kill the buffer: each window that shows it shows its previous one",
+          label: "Close current buffer",
         },
       ],
     });
     expect(lookup(OVERVIEW, pending("C-x"), "n", LIST)).toMatchObject({
       type: "prefix",
       next: [
-        { key: "s", label: "Narrow to the row's workspace" },
-        { key: "w", label: "Widen: all machines and workspaces, no search" },
+        { key: "s", label: "Narrow overview to selected workspace" },
+        {
+          key: "w",
+          label: "Widen overview (clear machine, workspace, and search)",
+        },
       ],
     });
     expect(lookup(OVERVIEW, pending("C-x", "n"), "s", LIST)).toMatchObject({
@@ -624,36 +652,33 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
-        { key: "C-k", label: "Stop the agent's turn" },
+        { key: "C-k", label: "Stop current agent turn" },
         {
           key: "s",
-          label: "Steer all queued prompts into the running turn",
+          label: "Steer all queued prompts into running turn",
         },
         {
           key: "f",
-          label:
-            "Fork the agent into a new agent of its workspace, with the open side question, if any",
+          label: "Create branch from agent",
         },
         {
           key: "n l",
-          label: "List all notes, active and newest first",
+          label: "List all notes",
         },
         {
           key: "n L",
-          label: "List all notes, active and newest first, to open one",
+          label: "List all notes",
         },
-        { key: "n a", label: "Open the notes page" },
+        { key: "n a", label: "Open notes page" },
         {
           key: "n s",
-          label:
-            "Write a new note on the notes page, in a section that you pick or name",
+          label: "Create note in chosen section",
         },
         { key: "←" },
         { key: "→" },
         {
           key: "c",
-          label:
-            "Open Clippy, start it first if it does not run, or minimize it",
+          label: "Toggle Clippy (starts if stopped)",
         },
       ],
     });
@@ -666,7 +691,9 @@ describe("lookup", () => {
   });
 
   test("global pin, note, and search shortcuts work on every page in list, text, panel, and editor contexts", () => {
-    const pages = Object.entries(TABLES).filter(([name]) => name !== "palette");
+    const pages = Object.entries(TABLES).filter(
+      ([name]) => !["palette", ...MENU_SECTIONS].includes(name),
+    );
     const contextSets: Context[][] = [
       ["list", "everywhere"],
       ["text", "everywhere"],
@@ -694,10 +721,10 @@ describe("lookup", () => {
         }
       }
     }
-    // Overview panel also runs fork via C-c f, while F types in the panel.
+    // Overview panel also runs new-branch via C-c f, while F types in the panel.
     expect(feed(OVERVIEW, ["C-c", "f"], PANEL)).toEqual({
       type: "run",
-      command: "fork",
+      command: "new-branch",
     });
     // Conversation's C-c n b works in block editor and note editor too.
     for (const ctxs of [
@@ -712,16 +739,16 @@ describe("lookup", () => {
   });
 
   test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {
-    // fork sits in the conversation page's list and panel sections.
+    // new-branch sits in the conversation page's list and panel sections.
     expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", LIST)).toMatchObject({
-      command: "fork",
+      command: "new-branch",
     });
     expect(lookup(CONVERSATION, EMPTY_KEY_STATE, "F", PANEL)).toEqual({
       type: "unbound",
       argKeys: [],
     });
     expect(lookup(CONVERSATION, pending("C-c"), "f", PANEL)).toMatchObject({
-      command: "fork",
+      command: "new-branch",
     });
   });
 
@@ -1042,4 +1069,164 @@ test("the palette marks every place of every typed word, ignoring case", () => {
   );
   expect(marked("Theme: Dark", "")).toBe("Theme: Dark");
   expect(matchRuns("", "rev")).toEqual([]);
+});
+
+describe("filterHelp", () => {
+  const sample: Table = [
+    {
+      title: "Windows",
+      context: "everywhere",
+      commands: [
+        {
+          name: "split-window-right",
+          label: "Split the window side by side",
+          keys: ["C-x 3"],
+        },
+        {
+          name: "delete-window",
+          label: "Close this window",
+          keys: ["C-x 0"],
+        },
+      ],
+    },
+    {
+      title: "List",
+      context: "list",
+      commands: [
+        {
+          name: "mark-unread",
+          label: "Mark unread and go back",
+          keys: ["S u"],
+        },
+      ],
+    },
+  ];
+  const notes = [
+    "In a search field, RET goes back to the list and keeps the search.",
+    "Prefix arguments: C-u (4).",
+  ];
+
+  test("returns everything unchanged when the query is blank", () => {
+    expect(filterHelp(sample, notes, "   ")).toEqual({
+      sections: sample,
+      notes,
+    });
+  });
+
+  test("matches across section title, keys, label, and command name, dropping empty sections", () => {
+    // Section title + label word across different fields
+    const byWindow = filterHelp(sample, notes, "window split");
+    expect(byWindow.sections.map((s) => s.title)).toEqual(["Windows"]);
+    expect(byWindow.sections[0]?.commands.map((c) => c.name)).toEqual([
+      "split-window-right",
+    ]);
+    expect(byWindow.notes).toEqual([]);
+
+    // Key binding match (multi-key sequence matches exact key phrase, not stray letters)
+    const byKey = filterHelp(sample, notes, "c-x 0");
+    expect(
+      byKey.sections.flatMap((s) => s.commands.map((c) => c.name)),
+    ).toEqual(["delete-window"]);
+    expect(byKey.keyPhrase).toBe("c-x 0");
+
+    // Prefix key sequence such as "S u" matches only that binding, not other commands containing s and u
+    const bySeq = filterHelp(sample, notes, "s u");
+    expect(
+      bySeq.sections.flatMap((s) => s.commands.map((c) => c.name)),
+    ).toEqual(["mark-unread"]);
+    expect(bySeq.keyPhrase).toBe("s u");
+
+    // Command name match (with hyphen not present in label)
+    const byName = filterHelp(sample, notes, "mark-unread");
+    expect(byName.sections.map((s) => s.title)).toEqual(["List"]);
+    expect(byName.sections[0]?.commands.map((c) => c.name)).toEqual([
+      "mark-unread",
+    ]);
+  });
+
+  test("filters notes alongside sections and returns empty lists when nothing matches", () => {
+    const noteOnly = filterHelp(sample, notes, "prefix c-u");
+    expect(noteOnly.sections).toEqual([]);
+    expect(noteOnly.notes).toEqual(["Prefix arguments: C-u (4)."]);
+
+    expect(filterHelp(sample, notes, "zzzz-no-match")).toEqual({
+      sections: [],
+      notes: [],
+    });
+  });
+});
+
+describe("STATUS and STATUS_LOG key tables", () => {
+  for (const [label, table] of [
+    ["STATUS", STATUS],
+    ["STATUS_LOG", STATUS_LOG],
+  ] as const) {
+    test(`${label}: zero key problems and valid key sequences`, () => {
+      expect(keyProblems(table)).toEqual([]);
+      const sequences = table.flatMap((s) => s.commands.flatMap((c) => c.keys));
+      expect(sequences.filter((k) => !isKeySequence(k))).toEqual([]);
+      const commands = (table as Table).flatMap((s) => s.commands);
+      const byName = new Map(commands.map((c) => [c.name, c]));
+      expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
+    });
+  }
+
+  test("STATUS keys reach navigation, inline log, popout, copy link, wrap, follow, editor, restart, and close", () => {
+    const list: Context[] = ["list", "everywhere"];
+    expect(feed(STATUS, ["n"], list)).toMatchObject({ command: "next-row" });
+    expect(feed(STATUS, ["p"], list)).toMatchObject({
+      command: "previous-row",
+    });
+    expect(feed(STATUS, ["RET"], list)).toMatchObject({ command: "open-log" });
+    expect(feed(STATUS, ["o"], list)).toMatchObject({
+      command: "open-link",
+    });
+    expect(feed(STATUS, ["M-RET"], list)).toMatchObject({
+      command: "open-log-other-window",
+    });
+    expect(feed(STATUS, ["g"], list)).toMatchObject({ command: "reload" });
+    expect(feed(STATUS, ["/"], list)).toMatchObject({ command: "search" });
+    expect(feed(STATUS, ["f"], list)).toMatchObject({
+      command: "toggle-follow",
+    });
+    expect(feed(STATUS, ["t", "w"], list)).toMatchObject({
+      command: "toggle-wrap",
+    });
+    expect(feed(STATUS, ["W"], list)).toMatchObject({ command: "toggle-wrap" });
+    expect(feed(STATUS, ["C-c", "'"], list)).toMatchObject({
+      command: "open-in-editor",
+    });
+    expect(feed(STATUS, ["w", "I"], list)).toMatchObject({
+      command: "copy-log-link",
+    });
+    expect(feed(STATUS, ["R"], list)).toMatchObject({
+      command: "restart-component",
+    });
+    expect(feed(STATUS, ["q"], list)).toMatchObject({ command: "close-log" });
+  });
+
+  test("STATUS_LOG keys reach follow, wrap, source, level, editor, copy link, and back", () => {
+    const list: Context[] = ["list", "everywhere"];
+    expect(feed(STATUS_LOG, ["f"], list)).toMatchObject({
+      command: "toggle-follow",
+    });
+    expect(feed(STATUS_LOG, ["t", "w"], list)).toMatchObject({
+      command: "toggle-wrap",
+    });
+    expect(feed(STATUS_LOG, ["s"], list)).toMatchObject({
+      command: "cycle-source",
+    });
+    expect(feed(STATUS_LOG, ["l"], list)).toMatchObject({
+      command: "cycle-level",
+    });
+    expect(feed(STATUS_LOG, ["C-c", "'"], list)).toMatchObject({
+      command: "open-in-editor",
+    });
+    expect(feed(STATUS_LOG, ["w", "I"], list)).toMatchObject({
+      command: "copy-log-link",
+    });
+    expect(feed(STATUS_LOG, ["q"], list)).toMatchObject({
+      command: "back-to-status",
+    });
+  });
 });

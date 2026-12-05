@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { heapStats } from "bun:jsc";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import {
   appendFile,
@@ -13,10 +14,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
+import { branchStartPrefix, branchStartText } from "./marker.ts";
 import {
   type Agent,
   follow,
   lineEntries,
+  NoAnswer,
   newestPage,
   olderPage,
   parseLines,
@@ -26,6 +29,7 @@ import {
   readsTranscript,
   readTaskOutput,
   readTasks,
+  runScript,
   shellQuote,
   transcriptPaths,
 } from "./read.ts";
@@ -236,6 +240,59 @@ test("a transcript that cannot be read is an error, not an empty page", async ()
   await expect(newestPage(pi(path), machine)).rejects.toThrow("cannot read");
   const { fresh } = await follow(pi(path), machine, 0, () => {}).ended;
   expect(fresh).toBe(false); // the browser tries again after the retry delay
+});
+
+test("a finished script's output is not held until its deadline", async () => {
+  // The deadline's timer and the caller's abort listener lived on after
+  // the script, and held its output through the race.
+  const request = new AbortController().signal;
+  const extra = () => {
+    Bun.gc(true);
+    return heapStats().extraMemorySize;
+  };
+  const before = extra();
+  for (let i = 0; i < 4; i++) {
+    const text = await runScript(`head -c ${8 * MB} /dev/zero`, null, request);
+    expect(text?.length).toBe(8 * MB);
+  }
+  // Before the fix, all four outputs stayed: 32 MB.
+  expect(extra() - before).toBeLessThan(16 * MB);
+});
+
+test("a deadline that the machine slept through gives the command a new one", async () => {
+  // The clock jumps a minute ahead, as a Mac's does across a sleep. The
+  // deadline then fires a minute late, so the command gets another 300 ms.
+  const read = runScript("sleep 0.45; echo done", null, undefined, "x", 300);
+  setSystemTime(new Date(Date.now() + 60_000));
+  try {
+    expect(await read).toBe("done\n");
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a command that hangs while the machine is awake meets its deadline", async () => {
+  const read = runScript("sleep 0.45; echo done", null, undefined, "x", 300);
+  await expect(read).rejects.toThrow("x took more than 0.3 s");
+  await expect(read).rejects.toBeInstanceOf(NoAnswer);
+});
+
+test("a machine that SSH cannot reach gives no answer, but a script's own exit code 255 is an error", async () => {
+  // ssh ends with 255 when it cannot reach the machine.
+  const unreachable = [
+    "sh",
+    "-c",
+    "echo 'ssh: connect to host airy port 22: Connection timed out' >&2; exit 255",
+    "ssh",
+  ];
+  const remote = runScript("echo hi", unreachable, undefined, "x");
+  await expect(remote).rejects.toBeInstanceOf(NoAnswer);
+  await expect(remote).rejects.toThrow(
+    "x failed (255): ssh: connect to host airy port 22: Connection timed out",
+  );
+  const local = runScript("exit 255", null, undefined, "x");
+  await expect(local).rejects.toThrow("x failed (255)");
+  await expect(local).rejects.not.toBeInstanceOf(NoAnswer);
 });
 
 test("finds a Claude transcript by its session ID", async () => {
@@ -1044,6 +1101,44 @@ test("a large Claude summary transfers only its head and tail, in one script", a
   expect(await Bun.file(calls).text()).toBe("call\n");
 });
 
+test("a Claude summary tail leaves out the records of API requests", async () => {
+  const sized = (line: Record<string, unknown>, bytes: number) =>
+    json({ ...line, padding: " ".repeat(bytes - json(line).length - 13) });
+  // Pairs of 100,000 bytes, so the 8 MB tail starts at a whole request line.
+  const lines = [sized({ type: "user", message: { content: "Start" } }, 999)];
+  for (let i = 0; i < 90; i++) {
+    lines.push(sized({ type: "api-request-blob", sessionId: "s" }, 98_999));
+    lines.push(
+      sized(
+        {
+          type: "user",
+          uuid: `u${i}`,
+          parentUuid: i ? `u${i - 1}` : null,
+          message: { content: `Prompt ${i}` },
+        },
+        999,
+      ),
+    );
+  }
+  const { path, offsets, end } = await transcript("api-requests.jsonl", lines);
+  expect(end - 8_000_000).toBe(offsets[21] ?? -1); // the 11th request line
+  const wire = join(home, "api-requests-wire");
+  const wrapper = join(home, "tee-api-requests");
+  await writeFile(wrapper, `#!/bin/sh\n"$@" | tee ${shellQuote(wire)}\n`, {
+    mode: 0o700,
+  });
+  const items = await readSummaryItems(
+    { conversation: { agent: "claude", kind: "path", value: path } },
+    [...machine, wrapper],
+  );
+  // The prompt after the first request line of the tail stays.
+  expect(items?.recent.map((i) => i.at)).toEqual(
+    offsets.filter((_, n) => n >= 22 && n % 2 === 0),
+  );
+  // The head's 256 kB, and the tail's prompts without the requests' 8 MB.
+  expect((await stat(wire)).size).toBeLessThan(400_000);
+});
+
 test.each([
   ["claude", { type: "user", message: { content: "Prompt" } }],
   ["pi", { type: "message", message: { role: "user", content: "Prompt" } }],
@@ -1732,6 +1827,28 @@ test("a prompt from Clippy's box comes without its view block, which the entry k
     kind: "prompt",
     text: "Which agents work on PRs?",
     view,
+  });
+  // A branch's first prompt holds the marker of its start before the block.
+  const start = branchStartText({
+    agent: "b2",
+    name: "try b",
+    parent: "a1",
+    parentName: "relay",
+    turns: 2,
+    folder: "/tmp/relay",
+  });
+  expect(
+    parseLines(
+      line(
+        `${branchStartPrefix(start)}${viewPrefix(view)}Which agents work on PRs?`,
+      ),
+      "claude",
+    )[0],
+  ).toMatchObject({
+    kind: "prompt",
+    text: "Which agents work on PRs?",
+    view,
+    branchStart: start,
   });
   // Text that only looks like a block, later in the prompt, stays.
   const quoted = `See this:\n${viewPrefix(view)}`;

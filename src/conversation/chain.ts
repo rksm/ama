@@ -14,8 +14,8 @@
 // It also reads what a harness switch hands to the next model: the active
 // entries of the chain (activeEntries).
 
-import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
-import { sideName } from "./marker.ts";
+import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
+import { branchStartPrefix, sideName } from "./marker.ts";
 import {
   type Agent,
   branchReader,
@@ -266,6 +266,12 @@ export async function chainPage(
     return {
       ...page,
       entries: placed(parts, i, page.entries),
+      ...(page.usage && {
+        usage: page.usage.map((u) => ({
+          ...u,
+          at: part.at + u.at - part.start,
+        })),
+      }),
       before: page.before === null ? older : part.at + page.before - part.start,
       end: part.at + page.end - part.start,
       stints,
@@ -435,6 +441,111 @@ export async function activeEntries(
     .map(({ compacted, ...stint }, i) =>
       i === 0 && compacted ? { ...stint, entries: compacted } : stint,
     );
+}
+
+/**
+ * The active entries of the whole chain, per stint, oldest first, with the
+ * page's offsets, and the entries of a merge of turns marked (markMerged):
+ * of each stint's own part, without what a rewind dropped. A compaction
+ * stays a divider: the transcript still holds the turns before it.
+ */
+async function chainEntries(
+  conversation: ConversationRef,
+  model: string | null,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ stints: StintEntries[]; end: number }> {
+  const parts = await readChain(conversation, ssh, signal);
+  const models = [...(conversation.earlier ?? []).map((s) => s.model), model];
+  const read = await Promise.all(
+    parts.map(async (part, i) =>
+      placed(parts, i, (await ownEntries(part, ssh, signal)).entries),
+    ),
+  );
+  const marked = markMerged(read.flat());
+  let n = 0;
+  const stints = parts.map((part, i) => {
+    const count = read[i]?.length ?? 0;
+    const entries = marked.slice(n, n + count);
+    n += count;
+    return {
+      harness: part.conversation.agent,
+      model: models[i] ?? null,
+      entries,
+    };
+  });
+  const last = parts.at(-1);
+  return { stints, end: last ? last.at + last.end - last.start : 0 };
+}
+
+/**
+ * What a merge brings of a source's conversation (BRIEF.org, "Merges"):
+ * its active entries from byte `from` of its page's transcript on, per
+ * stint, without what it got by a merge itself, the merges' dividers, and
+ * its compactions' dividers, since the turns before a compaction stay in
+ * the transcript. `upto` is the end of its page's transcript now, where
+ * the next merge from it starts.
+ * lessismore: a merge of a working source takes its running turn as far as
+ * the transcript holds it. Revisit when a merge cuts a turn in two.
+ */
+export async function branchEntries(
+  conversation: ConversationRef,
+  model: string | null,
+  from: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<{ stints: StintEntries[]; upto: number }> {
+  const { stints, end } = await chainEntries(conversation, model, ssh, signal);
+  const brought = (e: Entry) =>
+    e.at >= from &&
+    e.merged === undefined &&
+    !(
+      e.kind === "divider" &&
+      (e.merge || e.mergeEnd || e.label === "Compacted")
+    );
+  return {
+    stints: stints
+      .map((stint) => ({ ...stint, entries: stint.entries.filter(brought) }))
+      .filter((stint) => stint.entries.length > 0),
+    upto: end,
+  };
+}
+
+/**
+ * Where the next merge from the agent `source` into this conversation
+ * starts in the source's page transcript: the newest `upto` of a merge
+ * from it that the conversation still holds, or 0. A rewind back before a
+ * merge drops it, and a merge of turns without its end, which stopped
+ * partway, counts as none, as markMerged counts it, so a retry brings its
+ * turns again.
+ * lessismore: `upto` is a byte of the source's page transcript, so after
+ * an edit of the source or a rewind of Claude's to before a compaction,
+ * which go on in a copy with other offsets, the next merge can skip turns
+ * or bring them twice. Revisit when merges name the source's turns.
+ */
+export async function mergedUpto(
+  conversation: ConversationRef,
+  source: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number> {
+  const { stints } = await chainEntries(conversation, null, ssh, signal);
+  const entries = stints.flatMap((s) => s.entries);
+  const ended = new Set(
+    entries.flatMap((e) =>
+      e.kind === "divider" && e.mergeEnd ? [e.mergeEnd] : [],
+    ),
+  );
+  let upto = 0;
+  for (const e of entries) {
+    if (
+      e.kind === "divider" &&
+      e.merge?.source.agent === source &&
+      (e.merge.as === "prompt" || ended.has(e.merge.id))
+    )
+      upto = Math.max(upto, e.merge.upto);
+  }
+  return upto;
 }
 
 /**
@@ -647,7 +758,10 @@ function userText(item: unknown): string[] {
   return [texts.join("\n")];
 }
 
-/** A prompt's text as its transcript holds it, with Clippy's view block. */
+/** A prompt's text as its transcript holds it, with the marker of a branch's start and Clippy's view block. */
 function promptText(e: Extract<Entry, { kind: "prompt" }>): string {
-  return e.view === undefined ? e.text : viewPrefix(e.view) + e.text;
+  const text = e.view === undefined ? e.text : viewPrefix(e.view) + e.text;
+  return e.branchStart === undefined
+    ? text
+    : branchStartPrefix(e.branchStart) + text;
 }

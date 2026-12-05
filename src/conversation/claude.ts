@@ -51,7 +51,7 @@ type Usage = {
 // Haiku 5.5) has a context window of 1M tokens, and no line names it.
 // lessismore: one window for all Claude models. Revisit when an agent runs a
 // model with another window, such as Haiku 4.5 with 200k.
-const CONTEXT_WINDOW = 1_000_000;
+export const CONTEXT_WINDOW = 1_000_000;
 
 type Line = {
   type?: string;
@@ -275,8 +275,14 @@ function userItems(e: Line, time: string | null): Item[] {
     }
   }
   if (!text && images.length === 0) return items;
-  // The marker of a harness switch is an isMeta line (marker.ts).
-  const marker = e.isMeta ? markerDivider(text, time) : null;
+  // The marker of a harness switch is an isMeta line (marker.ts). A merge's
+  // markers come as plain user lines from a running Claude's input, and
+  // their strict ID keeps a prompt out.
+  const found = markerDivider(text, time);
+  const marker =
+    found?.kind === "divider" && (e.isMeta || found.merge || found.mergeEnd)
+      ? found
+      : null;
   if (e.isCompactSummary) {
     items.push({ kind: "divider", label: "Compacted", text, time });
   } else if (marker) {

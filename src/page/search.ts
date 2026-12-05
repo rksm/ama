@@ -33,6 +33,7 @@ import {
   searchRegexError,
 } from "../view/search.ts";
 import { age, findMachine, STATUS, type Status } from "../view/view.ts";
+import { commandSlug } from "./commands.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
@@ -1134,19 +1135,33 @@ export function openSearch(
     function paletteEntries(): PaletteEntry[] {
       return [
         ...machineChoices().map((machine) => ({
-          label: `Machine: ${machine === "all" ? "all machines" : machine}`,
+          label:
+            machine === "all"
+              ? "search-machine-all"
+              : `search-machine-${commandSlug(machine)}`,
+          doc:
+            machine === "all"
+              ? "Search all machines"
+              : `Search machine ${machine}`,
+          section: "Settings & Quick Filters",
           run: () => act({ machine }),
         })),
         ...SEARCH_STATES.map((state) => ({
-          label: `State: ${state}`,
+          label: `search-state-${state}`,
+          doc: `Set state filter to ${state}`,
+          section: "Settings & Quick Filters",
           run: () => act({ state }),
         })),
         ...SEARCH_HARNESSES.map((harness) => ({
-          label: `Harness: ${harness}`,
+          label: `search-harness-${harness}`,
+          doc: `Set harness filter to ${harness}`,
+          section: "Settings & Quick Filters",
           run: () => act({ harness }),
         })),
         ...SEARCH_CASES.map((c) => ({
-          label: `Case: ${c}`,
+          label: `search-case-${c}`,
+          doc: `Set case sensitivity to ${c}`,
+          section: "Settings & Quick Filters",
           run: () => act({ case: c }),
         })),
       ];

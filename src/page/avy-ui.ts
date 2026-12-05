@@ -18,6 +18,7 @@ import {
   saveKill,
 } from "./keyboard.ts";
 import { typedChar } from "./keys.ts";
+import { orgCopyOf } from "./org-editor.ts";
 import { savedAvy } from "./start.ts";
 import { timerMs } from "./timers.ts";
 
@@ -352,7 +353,8 @@ addEventListener("resize", follow);
  * search's highlights. A script can measure no character inside a text
  * field, so only a field of OverType counts, as the prompt box: OverType
  * shows the text in a copy behind the transparent field (copyLines in
- * copilot.ts). A plain field has no marks.
+ * copilot.ts). A plain field has no marks. An org editor's copy finds a
+ * line without a read of the others (org-editor.ts).
  */
 export function measureField(
   field: HTMLInputElement | HTMLTextAreaElement,
@@ -362,6 +364,7 @@ export function measureField(
     ?.querySelector<HTMLElement>(".overtype-preview");
   if (!preview)
     return { visible: () => [], boxAt: () => null, rangeOf: () => null };
+  const org = orgCopyOf(preview);
   /** Each line of the field's text: its part of the text, its element in the copy, and where it starts in that element's text. */
   let lines: { part: Region; element: Element; start: number }[] | undefined;
   const read = () => {
@@ -387,7 +390,9 @@ export function measureField(
   };
   /** The copy's range of a part of one line. */
   const rangeOf = ([from, to]: Region): Range | null => {
-    const line = read().findLast(({ part }) => part[0] <= from);
+    const line = org
+      ? { ...org.lineAt(from), start: 0 }
+      : read().findLast(({ part }) => part[0] <= from);
     if (!line) return null;
     let start = line.start + from - line.part[0];
     let end = start + to - from;
@@ -417,6 +422,7 @@ export function measureField(
   return {
     visible: () => {
       const frame = field.getBoundingClientRect();
+      if (org) return org.shown(frame);
       return read()
         .filter(({ element }) => {
           const box = element.getBoundingClientRect();

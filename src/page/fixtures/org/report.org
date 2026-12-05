@@ -1,0 +1,45 @@
+#+TITLE: Kiln firing report
+#+TODO: TODO WAIT | DONE DROPPED
+#+FILETAGS: :kiln:
+
+The firings of the /cone 6/ glaze tests, with notes from
+the run of [[ama:storm:glaze-tests-k3p9x][the glaze agent]].
+
+* TODO Why does the cobalt run?                                        :glaze:
+:PROPERTIES:
+:ID:       why-does-the-cobalt-run-u7i3o
+:AMA_SOURCE: ama:storm:glaze-tests-k3p9x#1200.0.mx7l3b2c
+:AMA_RANGE: 10-90
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+#+begin_quote
+The cobalt *pools* at the foot of the tile.
+#+end_quote
+Check the slip, and the [[id:slip-recipe-a1b2c][slip recipe]].
+- [ ] Weigh the =oxide=
+- [X] Fire a test tile
+  at cone 6, with ~--hold 10~
+  1. Read the +old+ log
+- [-] Clean the shelf
+** DONE Fire the bisque
+CLOSED: [2026-12-01 Tue 09:15]
+:LOGBOOK:
+- Note taken on [2026-12-01 Tue 09:10]
+:END:
+| Tile | Cone | Result |
+|------+------+--------|
+| A    |    6 | glossy |
+| B    |    5 | matte  |
+** WAIT Order more ash
+* The kiln's log
+:PROPERTIES:
+:ID:       the-kilns-log-q8w2e
+:END:
+#+begin_src sh :results none
+fire --cone 6 --hold 10
+,* not a heading
+#+end_src
+-----
+See [[file:~/kiln/log.txt]] and [[https://example.com/kiln][the maker]].
+*** DROPPED A deep note
+* Empty

@@ -58,6 +58,7 @@ import {
   type Harness as AgentHarness,
 } from "../runner/record.ts";
 import type { AppSettings } from "../shared/app.ts";
+import { DEFAULT_TODO, type TodoWords, todoWords } from "../shared/org.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -235,10 +236,12 @@ export interface Config {
    */
   scratchDir: string;
   /**
-   * The folder of the notes' files, absolute or from "~/", or null for the
-   * folder "notes" in the state folder (see src/server/notes.ts).
+   * The folder of the org notes, absolute or from "~/", or null for the
+   * folder "notes" in the state folder (see src/server/org.ts).
    */
   notesDir: string | null;
+  /** The org notes: the TODO words of a file without a #+TODO line (ORG-NOTES.org, D47). */
+  notes: { todoWords: TodoWords };
   /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
   stats: { prices: Record<string, Price> };
   /**
@@ -310,7 +313,14 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     search: {},
     notes: {},
+    "old-notes": {},
+    status: {},
+    "status-log": {},
+    log: {},
     palette: {},
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   },
   defaultAgent: "claude",
   clippyProfile: "claude",
@@ -328,6 +338,7 @@ export const DEFAULT_CONFIG: Config = {
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   notesDir: null,
+  notes: { todoWords: DEFAULT_TODO },
   stats: { prices: {} },
   quota: {
     machine: null,
@@ -447,6 +458,8 @@ export function parseConfig(text: string): Config {
         problems.push(
           `notes-dir must be an absolute path, one from ~/, such as ~/org/ama-notes, or null, not ${JSON.stringify(value)}`,
         );
+    } else if (key === "notes") {
+      config.notes = parseNotes(value, problems);
     } else if (key === "stats") {
       config.stats = parseStats(value, problems);
     } else if (key === "quota") {
@@ -487,6 +500,28 @@ export function parseConfig(text: string): Config {
     );
   if (problems.length) throw new Error(problems.join("; "));
   return config;
+}
+
+/** The notes section. A missing key keeps its default. */
+function parseNotes(value: unknown, problems: string[]): Config["notes"] {
+  const notes = { ...DEFAULT_CONFIG.notes };
+  if (value === null) return notes;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("notes must hold keys, such as todo-words: TODO | DONE");
+    return notes;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    // The value of an org #+TODO line: one "|" at most, and a done word.
+    const words =
+      typeof v === "string" && v.split("|").length <= 2 ? todoWords(v) : null;
+    if (key !== "todo-words") problems.push(`unknown key notes.${key}`);
+    else if (words?.done.length) notes.todoWords = words;
+    else
+      problems.push(
+        `notes.todo-words must be the words of an org #+TODO line, such as TODO NEXT | DONE, not ${JSON.stringify(v)}`,
+      );
+  }
+  return notes;
 }
 
 /** The app section: the backend URL and the spellchecker's languages. A missing key keeps its default. */

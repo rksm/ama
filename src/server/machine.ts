@@ -19,6 +19,7 @@ import { SELF } from "../runner/units.ts";
 import type { WatchLine } from "../runner/watch.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { SIDE_MS } from "../shared/side.ts";
+import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
 
 /** A machine and the way to reach it. */
 export interface Target {
@@ -139,6 +140,20 @@ export interface MachineClient {
     id: string,
     onReply: (reply: ReplyPart | null) => void,
   ): { stop(): void };
+  /**
+   * Streams lines from a long-running machine command (such as `agent log
+   * --follow --json`) until the command exits or `signal` aborts. Kills the
+   * child immediately on abort so no orphan SSH process stays behind.
+   */
+  runStream?(
+    args: string[],
+    onLine: (line: string) => void,
+    signal: AbortSignal,
+  ): Promise<{ code: number; stderr: string }>;
+  /** Ends the current watch or backoff wait so a fresh watch connects at once. */
+  reconnect?(): void;
+  /** Runs a live sync retry on this machine (attached by followMachine). */
+  syncLive?(): Promise<{ live: string | null; error: string | null }>;
   stop(): void;
 }
 
@@ -166,6 +181,8 @@ export class Unreachable extends CommandFailed {
 export interface MachineOptions {
   /** The first wait before the watch connects again. It doubles with each failure, up to MAX_RETRY_MS. */
   retryMs: number;
+  /** Optional log buffer for SSH watch connect/disconnect/stderr events. */
+  log?: LogBuffer | null;
 }
 
 const MAX_RETRY_MS = 60_000;
@@ -209,14 +226,20 @@ export function connectMachine(
   let refreshing = false;
   let wake = () => {};
 
+  const log = options.log ?? null;
+
   async function follow(): Promise<void> {
     let failures = 0;
     while (!stopped) {
       const { reason, online } = await watchOnce();
-      if (stopped) return;
+      if (stopped) {
+        log?.info("watch", `Stopped watch for ${target.label}`);
+        return;
+      }
       if (refreshing) {
         refreshing = false;
         failures = 0;
+        log?.info("watch", `Refreshing watch for ${target.label}`);
         continue;
       }
       // A watch that got its snapshot starts the backoff over.
@@ -224,6 +247,10 @@ export function connectMachine(
       const delay = Math.min(
         options.retryMs * 2 ** (failures - 1),
         MAX_RETRY_MS,
+      );
+      log?.warn(
+        "watch",
+        `Watch disconnected for ${target.label}: ${reason} (retry in ${Math.round(delay / 1000)}s)`,
       );
       onEvent({ type: "offline", reason, retryAt: Date.now() + delay });
       await new Promise<void>((resolve) => {
@@ -239,6 +266,7 @@ export function connectMachine(
   /** Runs one watch until it ends. Returns why, and whether it got its snapshot. */
   async function watchOnce(): Promise<{ reason: string; online: boolean }> {
     let child: Bun.Subprocess<"pipe", "pipe", "pipe">;
+    log?.info("watch", `Connecting watch for ${target.label}`);
     try {
       // stdin stays open: its end ends the watch on the machine.
       child = Bun.spawn(amaCommand(target, ["agent", "watch"]), {
@@ -248,10 +276,27 @@ export function connectMachine(
         stderr: "pipe",
       });
     } catch (err) {
-      return { reason: errorMessage(err), online: false };
+      const reason = errorMessage(err);
+      log?.error(
+        "watch",
+        `Failed to start watch for ${target.label}: ${reason}`,
+      );
+      return { reason, online: false };
     }
     watch = child;
-    const stderr = new Response(child.stderr).text();
+    const stderrLines: string[] = [];
+    const stderrDone = (async () => {
+      try {
+        await readBoundedLines(child.stderr, (line) => {
+          stderrLines.push(line);
+          if (stderrLines.length > 200) stderrLines.shift();
+          const trimmed = line.trimEnd();
+          if (trimmed) log?.warn("watch", trimmed);
+        });
+      } catch {
+        // Stderr stream closed when child exited or was killed.
+      }
+    })();
     let online = false;
     try {
       for await (const line of lines(child.stdout)) {
@@ -259,6 +304,10 @@ export function connectMachine(
         if (!parsed) continue;
         if (parsed.type === "snapshot") {
           online = true;
+          log?.info(
+            "watch",
+            `Connected watch for ${target.label} (${parsed.agents.length} agent(s), proto ${parsed.proto})`,
+          );
           onEvent({ ...parsed, problem: protoProblem(parsed.proto) });
         } else if (online) {
           onEvent(parsed);
@@ -271,7 +320,8 @@ export function connectMachine(
       watch = null;
     }
     const code = await child.exited;
-    const text = (await stderr).trim();
+    await stderrDone;
+    const text = stderrLines.join("\n").trim();
     return {
       reason: text || `the watch ended with the code ${code}`,
       online,
@@ -363,6 +413,73 @@ export function connectMachine(
           child.kill();
         },
       };
+    },
+    async runStream(args, onLine, signal) {
+      if (signal.aborted) return { code: 0, stderr: "" };
+      // stdin stays open: its end tells remote `ama --follow` to exit cleanly.
+      const child = Bun.spawn(amaCommand(target, args), {
+        env: callerEnv(),
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+      const terminate = () => {
+        try {
+          child.stdin.end();
+        } catch {
+          // Already closed.
+        }
+        try {
+          child.kill();
+        } catch {
+          // Already exited.
+        }
+        if (forceKillTimer === null) {
+          forceKillTimer = setTimeout(() => {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Already exited.
+            }
+          }, 1_000);
+          forceKillTimer.unref?.();
+        }
+      };
+      signal.addEventListener("abort", terminate, { once: true });
+      if (signal.aborted) terminate();
+
+      const stderrLines: string[] = [];
+      const stderrDone = (async () => {
+        try {
+          await readBoundedLines(child.stderr, (line) => {
+            if (stderrLines.length < 200) stderrLines.push(line);
+          });
+        } catch {
+          // Closed when child exited or was killed.
+        }
+      })();
+      try {
+        await readBoundedLines(
+          child.stdout,
+          (line) => {
+            if (!signal.aborted) onLine(line);
+          },
+          128 * 1024,
+        );
+      } catch {
+        // Closed when child exited or was killed.
+      } finally {
+        signal.removeEventListener("abort", terminate);
+        terminate();
+      }
+      const [code] = await Promise.all([child.exited, stderrDone]);
+      if (forceKillTimer !== null) clearTimeout(forceKillTimer);
+      return { code, stderr: stderrLines.join("\n").trim() };
+    },
+    reconnect() {
+      log?.info("watch", `Reconnect requested for ${target.label}`);
+      refresh();
     },
     stop() {
       stopped = true;

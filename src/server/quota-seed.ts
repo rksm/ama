@@ -9,6 +9,7 @@
 // come out at their use now. The transcripts do not say which account
 // served a call, so each account takes an even share.
 
+import { NoAnswer } from "../conversation/read.ts";
 import { type Call, readCalls } from "../conversation/usage.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -54,13 +55,16 @@ export { weightOf };
 
 /**
  * The spends of the last weeks: each machine's calls, and the stats' turns
- * of the harnesses that the calls do not cover. On a machine whose calls
- * could not be read, the stats' Claude Code and Codex turns stand in.
+ * of the harnesses that the calls do not cover. A machine in `offline`,
+ * which the dashboard knows is offline, gets no read. On it, and on a
+ * machine whose calls could not be read, the stats' Claude Code and Codex
+ * turns stand in.
  */
 export async function readSpends(
   stats: Stats,
   targets: Target[],
   read: ReadCalls = readCalls,
+  offline: ReadonlySet<string> = new Set(),
 ): Promise<Spend[]> {
   await stats.refresh();
   const spends: Spend[] = [];
@@ -78,17 +82,25 @@ export async function readSpends(
   };
   const readOn = new Set<string>();
   await Promise.all(
-    targets.map(async (target) => {
-      try {
-        for (const call of await read(target.ssh, SEED_MS / DAY))
-          push(call.harness, call.model, call.at, weightOf(call));
-        readOn.add(target.id);
-      } catch (err) {
-        console.error(
-          `ama: the quota's seed could not read ${target.label}: ${errorMessage(err)}`,
-        );
-      }
-    }),
+    targets
+      .filter((target) => !offline.has(target.id))
+      .map(async (target) => {
+        try {
+          for (const call of await read(target.ssh, SEED_MS / DAY))
+            push(call.harness, call.model, call.at, weightOf(call));
+          readOn.add(target.id);
+        } catch (err) {
+          // A machine that sleeps or went away is no error: its turns stand in.
+          if (err instanceof NoAnswer)
+            console.warn(
+              `ama: ${target.label} did not answer the quota's seed: ${errorMessage(err)}`,
+            );
+          else
+            console.error(
+              `ama: the quota's seed could not read ${target.label}: ${errorMessage(err)}`,
+            );
+        }
+      }),
   );
   for (const [key, scan] of Object.entries(stats.saved())) {
     const [machine = "", harness = ""] = key.split("|");

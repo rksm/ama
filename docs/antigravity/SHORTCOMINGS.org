@@ -140,3 +140,12 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
   - Watch ~agy changelog~ for MCP scopes, ~mcp login~, or MCP requests over ACP.
   - Run ~agy mcp --help~ and ~agy mcp add --help~ in a scratch ~HOME~: a ~login~ subcommand or a scope flag would let ~src/runner/mcp-config.ts~ add a project scope and a bridge sign-in for Antigravity.
   - In a scratch run of ~agy acp~, check ~initialize~'s capabilities and try a status or reload method: a live call would let ~src/runner/antigravity.ts~ implement ~mcpStatus~ and ~mcpReload~, and the matrix rows turn from ~no~.
+
+* 13. A fork misses the provider's prompt cache
+
+- *What agy 1.5.24 does:* agy writes its data folder and the conversation's ID into its system prompt (E14, item 4). A fork is a copy of the conversation under a new ID, in the data folder of a new agent, so its requests differ from its parent's from the system prompt on, and the provider's cache of the parent's conversation matches none of them.
+- *What it means for ama:* The first model call of a branch (=F=, ~ama agent start --branch-of~) sends the whole history as new input, at the full input price, where the parent's next call would read it from the cache. A gateway cannot mend it: CLIProxyAPI binds agy's requests to an account by the conversation's prefix, and logged "LCP cache miss, new binding" for the branch, also when the branch ran on its parent's account. The trick of the side question, a copy under the same ID in a mount namespace (item 4), does not fit a branch, which lasts and has an ID of its own. So ama does nothing here.
+- *Evidence:* a live check on 2026-12-05 with ~gemini-3.8-flash~ through CLIProxyAPI, as fake-session agents through ~ama agent~: the parent's first call sent 42,691 tokens, its second read 40,629 of them from the cache, and its branch's first call read 0 and sent 42,977 as input, on the same account.
+- *How to check again:*
+  - In a scratch run, start an agy agent, give it a first prompt of about 25,000 tokens of made-up text and a second short one, start a branch of it (~ama agent start --branch-of~), and give the branch a short prompt. Read ~cache_read_tokens~ of each ~PLANNER_RESPONSE~ step in both agents' =transcript_full.jsonl=.
+  - When the branch's first call reads about as much from the cache as its parent's last call held, agy no longer names the folder or the ID in its system prompt, or the provider matches the cache otherwise: remove this item, and recheck whether the side question still needs its mount namespace (item 4).

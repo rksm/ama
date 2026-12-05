@@ -838,6 +838,10 @@ test("under a newer record, the watch takes what it knows, says which record it 
     proto: PROTO + 1,
     activity: "paused",
   });
+  // A stray file, and the folder of an agent that is still starting, are
+  // no records.
+  await writeFile(join(paths.agents, "stray"), "");
+  await mkdir(agentDir(paths, "a5"));
   const { child, next } = startWatch();
   const snapshot = await next(() => true);
   expect(snapshot.agents.map((r: AgentRecord) => r.id)).toEqual(["a1"]);
@@ -1497,4 +1501,279 @@ ${JSON.stringify({ type: "message", id: "a1", parentId: null, timestamp: "2026-1
   const missing = await ama(["agent", "search", "zebra"]);
   expect(missing.code).toBe(1);
   expect(missing.stderr).toContain("rg is not installed on this machine");
+});
+
+test("agent log supports backwards-compatible plain mode, --ansi, --lines, --before, --source, --json, and --follow", async () => {
+  const id = "log-1";
+  const dir = agentDir(sessionPaths(env.AMA_SESSION as string, env), id);
+  await mkdir(dir, { recursive: true });
+  const logFile = join(dir, LOG);
+  const raw = [
+    "2026-12-05T14:00:01.000Z line-1",
+    "2026-12-05T14:00:02.000Z \x1b[33mWARN:\x1b[0m line-2",
+    "2026-12-05T14:00:03.000Z line-3",
+    "2026-12-05T14:00:04.000Z error: line-4",
+    "2026-12-05T14:00:05.000Z \x1b[32mline-5\x1b[0m",
+    "",
+  ].join("\n");
+  await writeFile(logFile, raw, "utf8");
+
+  // Backwards-compatible default strips ANSI.
+  const plain = await ama(["agent", "log", id]);
+  expect(plain.code).toBe(0);
+  expect(plain.stdout).toContain("WARN: line-2\n");
+  expect(plain.stdout).not.toContain("\x1b[");
+
+  // --ansi preserves ANSI in plain output, and --lines limits count.
+  const colored = await ama(["agent", "log", id, "--lines", "2", "--ansi"]);
+  expect(colored.code).toBe(0);
+  expect(colored.stdout).toBe(
+    "2026-12-05T14:00:04.000Z error: line-4\n2026-12-05T14:00:05.000Z \x1b[32mline-5\x1b[0m\n",
+  );
+
+  // --json returns a LogChunk with ANSI preserved and deterministic pagination.
+  const page1Res = await ama(["agent", "log", id, "--json", "--lines", "2"]);
+  expect(page1Res.code).toBe(0);
+  const page1 = page1Res.json();
+  expect(page1.hasMore).toBe(true);
+  expect(page1.nextBefore).toMatch(/^\d+$/);
+  expect(page1.tailCursor).toMatch(/^\d+$/);
+  expect(page1.unitErrors).toBe(0);
+  expect(page1.entries).toHaveLength(2);
+  expect(page1.entries[0]).toMatchObject({
+    level: "error",
+    source: "runner",
+    text: "error: line-4",
+  });
+  expect(page1.entries[1]).toMatchObject({
+    level: "info",
+    source: "runner",
+    text: "\x1b[32mline-5\x1b[0m",
+  });
+
+  const page2Res = await ama([
+    "agent",
+    "log",
+    id,
+    "--json",
+    "--lines",
+    "2",
+    "--before",
+    page1.nextBefore,
+  ]);
+  expect(page2Res.code).toBe(0);
+  const page2 = page2Res.json();
+  expect(page2.entries.map((e: { text: string }) => e.text)).toEqual([
+    "\x1b[33mWARN:\x1b[0m line-2",
+    "line-3",
+  ]);
+  expect(page2.hasMore).toBe(true);
+
+  // --source unit and --source merged work without systemd.
+  const unitRes = await ama(["agent", "log", id, "--source", "unit", "--json"]);
+  expect(unitRes.code).toBe(0);
+  expect(Array.isArray(unitRes.json().entries)).toBe(true);
+
+  const mergedRes = await ama([
+    "agent",
+    "log",
+    id,
+    "--source",
+    "merged",
+    "--lines",
+    "2",
+    "--json",
+  ]);
+  expect(mergedRes.code).toBe(0);
+  expect(mergedRes.json().entries).toHaveLength(2);
+
+  // --follow --json streams NDJSON entries and stops when stdin closes.
+  const follower = Bun.spawn(
+    [
+      process.execPath,
+      MAIN,
+      "agent",
+      "log",
+      id,
+      "--follow",
+      "--json",
+      "--after",
+      page1.tailCursor,
+    ],
+    {
+      env: env as Record<string, string>,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  await Bun.sleep(80);
+  await appendFile(logFile, "2026-12-05T14:00:06.000Z live-line-6\n", "utf8");
+  await Bun.sleep(120);
+  follower.stdin.end();
+  const [followOut, followCode] = await Promise.all([
+    new Response(follower.stdout).text(),
+    follower.exited,
+  ]);
+  expect(followCode).toBe(0);
+  const streamed = followOut
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  expect(streamed).toEqual([
+    {
+      ts: Date.parse("2026-12-05T14:00:06.000Z"),
+      level: "info",
+      source: "runner",
+      text: "live-line-6",
+    },
+  ]);
+
+  // --follow with closed stdin still prints the initial tail before exiting 0.
+  const closedFollow = await ama(
+    ["agent", "log", id, "--follow", "--lines", "2"],
+    "",
+  );
+  expect(closedFollow.code).toBe(0);
+  expect(closedFollow.stdout).toContain("line-5\n");
+  expect(closedFollow.stdout).toContain("live-line-6\n");
+
+  // Invalid flags, raw cursors, and out-of-range --lines exit with code 2.
+  expect(
+    (await ama(["agent", "log", id, "--before", "0", "--follow"])).code,
+  ).toBe(2);
+  expect((await ama(["agent", "log", id, "--after", "0"])).code).toBe(2);
+  expect((await ama(["agent", "log", id, "--source", "bogus"])).code).toBe(2);
+  expect((await ama(["agent", "log", id, "--lines", "0"])).code).toBe(2);
+  expect((await ama(["agent", "log", id, "--lines", "5001"])).code).toBe(2);
+  expect(
+    (
+      await ama([
+        "agent",
+        "log",
+        id,
+        "--source",
+        "unit",
+        "--before",
+        "s=abc;i=1",
+      ])
+    ).code,
+  ).toBe(2);
+});
+
+test("agent machine-status, service-log, and service-restart accept --session and behave cleanly", async () => {
+  const testUnit = `ama-test-${process.pid}.service`;
+  const statusRes = await ama(["agent", "machine-status", "--unit", testUnit]);
+  expect(statusRes.code).toBe(0);
+  const probe = statusRes.json();
+  expect(probe.platform).toBe(process.platform);
+  expect(probe.diskFreeBytes).toBeGreaterThan(0);
+  expect(probe.service).toBeNull();
+  expect(probe.runnerUnitErrors).toEqual({});
+
+  // Bad --unit values are rejected with exit code 2.
+  expect((await ama(["agent", "machine-status", "--unit", "-bad"])).code).toBe(
+    2,
+  );
+  expect((await ama(["agent", "service-log", "--unit", "a;id"])).code).toBe(2);
+
+  const svcLogRes = await ama([
+    "agent",
+    "service-log",
+    "--unit",
+    testUnit,
+    "--json",
+    "--lines",
+    "5",
+  ]);
+  expect(svcLogRes.code).toBe(0);
+  const svcChunk = svcLogRes.json();
+  expect(Array.isArray(svcChunk.entries)).toBe(true);
+  expect(svcChunk.hasMore).toBe(false);
+
+  // Without systemctl/launchctl, service-restart fails cleanly with code 1.
+  const noMgr = await ama(["agent", "service-restart", "--unit", testUnit]);
+  expect(noMgr.code).toBe(1);
+  expect(noMgr.stderr).toContain("is not in the PATH");
+
+  // With a fake service manager on PATH, service-restart returns JSON ok.
+  const mgrName = process.platform === "darwin" ? "launchctl" : "systemctl";
+  const recordFile = join(root, "restart-args.txt");
+  const bin = join(root, "fake-svc-bin");
+  await mkdir(bin, { recursive: true });
+  const script = join(bin, mgrName);
+  await writeFile(
+    script,
+    `#!${process.execPath}
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(recordFile)}, process.argv.slice(2).join(" "));
+`,
+    "utf8",
+  );
+  await chmod(script, 0o755);
+
+  const okRestart = await ama(
+    ["agent", "service-restart", "--unit", testUnit],
+    "",
+    { PATH: bin },
+  );
+  expect(okRestart.code).toBe(0);
+  expect(okRestart.json()).toEqual({ ok: true, unit: testUnit });
+  expect(await readFile(recordFile, "utf8")).toContain(testUnit);
+
+  // On Linux, --detach awaits systemd-run and reports failure when it exits non-zero.
+  if (process.platform === "linux") {
+    const srScript = join(bin, "systemd-run");
+    await writeFile(
+      srScript,
+      `#!${process.execPath}
+if (process.env.FAIL_SYSTEMD_RUN) {
+  console.error("Failed to connect to user bus");
+  process.exit(1);
+}
+`,
+      "utf8",
+    );
+    await chmod(srScript, 0o755);
+
+    const failDetach = await ama(
+      ["agent", "service-restart", "--unit", testUnit, "--detach"],
+      "",
+      { PATH: bin, FAIL_SYSTEMD_RUN: "1" },
+    );
+    expect(failDetach.code).toBe(1);
+    expect(failDetach.stderr).toContain("Failed to connect to user bus");
+
+    const okDetach = await ama(
+      ["agent", "service-restart", "--unit", testUnit, "--detach"],
+      "",
+      { PATH: bin },
+    );
+    expect(okDetach.code).toBe(0);
+    expect(okDetach.json()).toEqual({
+      ok: true,
+      unit: testUnit,
+      detached: true,
+    });
+  }
+
+  // Fallback detached spawn without systemd-run catches async ENOENT cleanly.
+  const badBin = join(root, "bad-sh-bin");
+  await mkdir(badBin, { recursive: true });
+  await writeFile(join(badBin, mgrName), `#!/bin/sh\nexit 0\n`, "utf8");
+  await chmod(join(badBin, mgrName), 0o755);
+  await writeFile(
+    join(badBin, "sh"),
+    "#!/nonexistent-interpreter-xyz\n",
+    "utf8",
+  );
+  await chmod(join(badBin, "sh"), 0o755);
+  const badDetach = await ama(
+    ["agent", "service-restart", "--unit", testUnit, "--detach"],
+    "",
+    { PATH: badBin },
+  );
+  expect(badDetach.code).toBe(1);
+  expect(badDetach.stderr).toContain("could not schedule restart");
 });

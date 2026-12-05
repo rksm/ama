@@ -13,11 +13,16 @@
 //   <tag> <text>               such as "meta <JSON>" or "start <time>"
 //   record <JSON>              a line of the agent's transcript about its subagents
 
+import { splitLevel } from "./antigravity.ts";
+import { CONTEXT_WINDOW as CLAUDE_CONTEXT_WINDOW } from "./claude.ts";
+import type { ContextUse } from "./entries.ts";
+import type { ModelSetting } from "./model.ts";
 import {
   type Agent,
   type ConversationRef,
   findSubagent,
   findTranscript,
+  piContextWindows,
   piSessionsRoot,
   runScript,
   type Ssh,
@@ -47,6 +52,10 @@ export interface Subagent {
   parent: string | null;
   /** The ID of the call entry in the parent's conversation that started it, or null when unknown. */
   call: string | null;
+  /** The model and reasoning effort the subagent last used, or null when unknown. */
+  model: ModelSetting | null;
+  /** How full the subagent's context was after its newest model call, or null when unknown. */
+  context: ContextUse | null;
 }
 
 /** A subagent as the script printed it. */
@@ -132,6 +141,19 @@ true`,
       ? [{ id: f.id, bytes: f.bytes, lastWrite: f.lastWrite, ...fields }]
       : [];
   });
+  if (
+    session.agent === "pi" &&
+    session.kind === "path" &&
+    subagents.some((s) => s.context?.window === null && s.model?.model)
+  ) {
+    const windows = await piContextWindows(session.value, ssh, signal);
+    for (const s of subagents) {
+      if (s.context && s.context.window === null && s.model?.model) {
+        const win = windows.get(s.model.model);
+        if (win !== undefined) s.context = { ...s.context, window: win };
+      }
+    }
+  }
   const start = (s: Subagent) => s.startedAt ?? s.lastWrite ?? 0;
   return subagents.sort((a, b) => start(a) - start(b));
 }
@@ -147,7 +169,9 @@ id=\${m##*/agent-}
 id=\${id%.meta.json}
 ${each(`echo "meta $(tr -d '\\n' < "$m")"
 ${subagentBase("claude")}
-echo "start $(tail -c +$((base + 1)) "$f" | LC_ALL=C grep -a -m 1 -o '"timestamp":"[^"]*"' | head -n 1 | cut -d '"' -f 4)"`)}
+echo "start $(tail -c +$((base + 1)) "$f" | LC_ALL=C grep -a -m 1 -o '"timestamp":"[^"]*"' | head -n 1 | cut -d '"' -f 4)"
+tail -c +$((base + 1)) "$f" | LC_ALL=C grep -a -F '"type":"assistant"' | LC_ALL=C grep -a -v -F '"model":"<synthetic>"' | tail -n 1 | LC_ALL=C sed 's/^/usage /'
+tail -c +$((base + 1)) "$f" | LC_ALL=C grep -a -F '"type":"api-request"' | tail -n 1 | LC_ALL=C sed 's/^/req /'`)}
 done`;
     },
     subagent(f) {
@@ -158,7 +182,45 @@ done`;
         finished?: unknown;
         parentAgentId?: unknown;
         toolUseId?: unknown;
+        model?: unknown;
       };
+      const usageLine = json(f.lines.get("usage")) as {
+        effort?: unknown;
+        isApiErrorMessage?: unknown;
+        message?: {
+          model?: unknown;
+          usage?: {
+            input_tokens?: unknown;
+            cache_creation_input_tokens?: unknown;
+            cache_read_input_tokens?: unknown;
+            output_tokens?: unknown;
+          };
+        };
+      };
+      const reqLine = json(f.lines.get("req")) as {
+        params?: {
+          model?: unknown;
+          output_config?: { effort?: unknown };
+        };
+      };
+      const realModel = (v: unknown) => {
+        const s = nonEmpty(v);
+        return s && s !== "<synthetic>" ? s : null;
+      };
+      const metaModel = nonEmpty(meta.model);
+      const modelId =
+        realModel(usageLine.message?.model) ??
+        realModel(reqLine.params?.model) ??
+        (metaModel && metaModel !== "inherit" ? metaModel : null);
+      const effort =
+        nonEmpty(usageLine.effort) ??
+        nonEmpty(reqLine.params?.output_config?.effort);
+      const u = usageLine.message?.usage;
+      const tokens =
+        num(u?.input_tokens) +
+        num(u?.cache_creation_input_tokens) +
+        num(u?.cache_read_input_tokens) +
+        num(u?.output_tokens);
       const parent = text(meta.parentAgentId);
       return {
         label: text(meta.name) ?? text(meta.agentType) ?? "subagent",
@@ -171,6 +233,11 @@ done`;
         depth: parent ? 2 : 1,
         parent,
         call: text(meta.toolUseId),
+        model: setting(modelId, effort),
+        context:
+          !usageLine.isApiErrorMessage && tokens > 0
+            ? { tokens, window: CLAUDE_CONTEXT_WINDOW }
+            : null,
       };
     },
   },
@@ -186,7 +253,10 @@ done`;
       return `records=$(LC_ALL=C grep -a -F -e '"type":"SubAgentActivity"' -e '"type":"sub_agent_activity"' "$p" | grep -a -F -e '"type":"SubAgentActivity"' -e '"kind":"started"')
 printf '%s\\n' "$records" | sed 's/^/record /'
 for id in $(printf '%s\\n' "$records" | grep -F '"kind":"started"' | grep -o '"agent_thread_id":"[0-9a-f-]*"' | cut -d '"' -f 4 | sort -u); do
-${each(`head -c 2048 "$f" | head -n 1 | grep -a -o -E '"(timestamp|agent_nickname)":"[^"]*"' | sed -n 's/^"timestamp":"\\(.*\\)"$/start \\1/p; s/^"agent_nickname":"\\(.*\\)"$/label \\1/p'`)}
+${each(`head -c 2048 "$f" | head -n 1 | grep -a -o -E '"(timestamp|agent_nickname)":"[^"]*"' | sed -n 's/^"timestamp":"\\(.*\\)"$/start \\1/p; s/^"agent_nickname":"\\(.*\\)"$/label \\1/p'
+LC_ALL=C grep -a -F '"type":"thread_settings_applied"' "$f" | tail -n 1 | LC_ALL=C sed 's/^/settings /'
+LC_ALL=C grep -a -F '"type":"turn_context"' "$f" | tail -n 1 | LC_ALL=C sed 's/^/turn /'
+LC_ALL=C grep -a -F '"type":"token_count"' "$f" | LC_ALL=C grep -a -F '"last_token_usage":{' | tail -n 1 | LC_ALL=C sed 's/^/usage /'`)}
 done`;
     },
     subagent(f, records) {
@@ -213,6 +283,41 @@ done`;
         if (!own.some((r) => r?.kind === "completed")) done = false;
         else if (own.at(-1)?.kind === "completed") done = true;
       }
+      const settingsLine = json(f.lines.get("settings")) as {
+        timestamp?: unknown;
+        payload?: {
+          thread_settings?: { model?: unknown; reasoning_effort?: unknown };
+        };
+      };
+      const turnLine = json(f.lines.get("turn")) as {
+        timestamp?: unknown;
+        payload?: { model?: unknown; effort?: unknown };
+      };
+      const tsSettings = time(settingsLine.timestamp) ?? -Infinity;
+      const tsTurn = time(turnLine.timestamp) ?? -Infinity;
+      const settingsModel = nonEmpty(
+        settingsLine.payload?.thread_settings?.model,
+      );
+      const settingsEffort = nonEmpty(
+        settingsLine.payload?.thread_settings?.reasoning_effort,
+      );
+      const turnModel = nonEmpty(turnLine.payload?.model);
+      const turnEffort = nonEmpty(turnLine.payload?.effort);
+      const [modelId, effort] =
+        tsSettings > tsTurn
+          ? [settingsModel ?? turnModel, settingsEffort ?? turnEffort]
+          : [turnModel ?? settingsModel, turnEffort ?? settingsEffort];
+      const usageLine = json(f.lines.get("usage")) as {
+        payload?: {
+          info?: {
+            last_token_usage?: { total_tokens?: unknown };
+            model_context_window?: unknown;
+          };
+        };
+      };
+      const info = usageLine.payload?.info;
+      const tokens = num(info?.last_token_usage?.total_tokens);
+      const win = posNum(info?.model_context_window);
       return {
         label: f.lines.get("label") || path || "subagent",
         description: path,
@@ -222,6 +327,8 @@ done`;
         parent: null,
         // The ID of the spawn_agent call.
         call: text(started?.id) ?? text(started?.event_id),
+        model: setting(modelId, effort),
+        context: tokens > 0 ? { tokens, window: win } : null,
       };
     },
   },
@@ -236,7 +343,10 @@ head -v -n 1 -- ${shellQuote(piSessionsRoot(session.value))}/*/*.jsonl 2>/dev/nu
 id=\${c##*_}
 id=\${id%.jsonl}
 ${each(`echo "header $(head -n 1 "$f")"
-echo "info $(head -n 8 "$f" | grep -a -m 1 -F '"type":"session_info"')"`)}
+echo "info $(head -n 8 "$f" | grep -a -m 1 -F '"type":"session_info"')"
+LC_ALL=C grep -a -F '"type":"model_change"' "$f" | tail -n 1 | LC_ALL=C sed 's/^/model /'
+LC_ALL=C grep -a -F '"type":"thinking_level_change"' "$f" | tail -n 1 | LC_ALL=C sed 's/^/effort /'
+LC_ALL=C grep -a -F '"message":{"role":"assistant"' "$f" | LC_ALL=C grep -a -v -F -e '"stopReason":"aborted"' -e '"stopReason":"error"' | tail -n 1 | LC_ALL=C sed 's/^/usage /'`)}
 done`;
     },
     subagent(f, records) {
@@ -244,10 +354,17 @@ done`;
         timestamp?: unknown;
         name?: unknown;
         customType?: unknown;
+        provider?: unknown;
+        modelId?: unknown;
+        thinkingLevel?: unknown;
         data?: { id?: unknown; description?: unknown };
         message?: {
           role?: unknown;
           toolCallId?: unknown;
+          provider?: unknown;
+          model?: unknown;
+          thinkingLevel?: unknown;
+          usage?: { totalTokens?: unknown };
           details?: {
             agentId?: unknown;
             description?: unknown;
@@ -275,6 +392,22 @@ done`;
         (r) => r.customType === "subagents:record" && names(r.data?.id),
       );
       if (!type || (!result && !record)) return null;
+      const modelLine = json(f.lines.get("model")) as Line;
+      const effortLine = json(f.lines.get("effort")) as Line;
+      const usageLine = json(f.lines.get("usage")) as Line;
+      const changeProvider = nonEmpty(modelLine.provider);
+      const changeId = nonEmpty(modelLine.modelId);
+      const changeModel =
+        changeProvider && changeId ? `${changeProvider}/${changeId}` : null;
+      const msg = usageLine.message;
+      const msgProvider = nonEmpty(msg?.provider);
+      const msgModelId = nonEmpty(msg?.model);
+      const usageModel =
+        msgProvider && msgModelId ? `${msgProvider}/${msgModelId}` : null;
+      const modelId = changeModel ?? usageModel;
+      const effort =
+        nonEmpty(effortLine.thinkingLevel) ?? nonEmpty(msg?.thinkingLevel);
+      const tokens = num(msg?.usage?.totalTokens);
       return {
         label: type,
         description:
@@ -284,6 +417,8 @@ done`;
         depth: 1,
         parent: null,
         call: text(result?.toolCallId),
+        model: setting(modelId, effort),
+        context: tokens > 0 ? { tokens, window: null } : null,
       };
     },
   },
@@ -315,6 +450,8 @@ done`;
         depth: 1,
         parent: null,
         call: f.lines.get("call") || null,
+        model: null,
+        context: null,
       };
     },
   },
@@ -328,7 +465,8 @@ done`;
     script(_, each) {
       return `LC_ALL=C grep -a -F -e '"name":"invoke_subagent"' -e '"name":"send_message"' -e '"name":"manage_subagents"' -e 'Created the following subagent:' -e '[Message] timestamp=' "$p" | sed 's/^/record /'
 for id in $(LC_ALL=C grep -a -F 'Created the following subagent:' "$p" | grep -a -o -E 'conversationId\\\\": *\\\\"[A-Za-z0-9_-]+\\\\"' | sed 's/.*\\\\"\\([A-Za-z0-9_-]*\\)\\\\"/\\1/' | sort -u); do
-${each(`echo "start $(head -n 1 "$f" | head -c 512 | grep -a -m 1 -o '"created_at":"[^"]*"' | cut -d '"' -f 4)"`)}
+${each(`echo "start $(head -n 1 "$f" | head -c 512 | grep -a -m 1 -o '"created_at":"[^"]*"' | cut -d '"' -f 4)"
+LC_ALL=C grep -a -F '"type":"PLANNER_RESPONSE"' "$f" | tail -n 1 | LC_ALL=C sed 's/^/usage /'`)}
 done`;
     },
     subagent(f, records) {
@@ -413,6 +551,20 @@ done`;
           }
         }
       }
+      const usageLine = json(f.lines.get("usage")) as {
+        model?: unknown;
+        input_tokens?: unknown;
+        cache_read_tokens?: unknown;
+        output_tokens?: unknown;
+      };
+      const rawModel = nonEmpty(usageLine.model);
+      const split = rawModel ? splitLevel(rawModel) : null;
+      const tokens =
+        typeof usageLine.input_tokens === "number"
+          ? usageLine.input_tokens +
+            num(usageLine.cache_read_tokens) +
+            num(usageLine.output_tokens)
+          : 0;
       return {
         label: role || typeName || "subagent",
         description,
@@ -421,6 +573,8 @@ done`;
         depth: 1,
         parent: null,
         call: callIndex === null ? null : String(callIndex),
+        model: split ? setting(split.base, split.level) : null,
+        context: tokens > 0 ? { tokens, window: null } : null,
       };
     },
   },
@@ -438,6 +592,29 @@ function json(text: string | undefined): object {
 
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function nonEmpty(value: unknown): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : 0;
+}
+
+function posNum(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
+function setting(
+  model: string | null,
+  effort: string | null,
+): ModelSetting | null {
+  return model || effort ? { model, effort } : null;
 }
 
 /** An ISO time in ms since the epoch, or null. */

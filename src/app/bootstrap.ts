@@ -48,6 +48,7 @@ import {
   STRIP_IPC,
   titleBarOverlayOptions,
 } from "./host.ts";
+import { APP_ID_SYMBOL, installEarlyAppLogCapture } from "./logs.ts";
 import {
   isSha256Hex,
   parseAppCode,
@@ -101,6 +102,7 @@ const gotLock = app.requestSingleInstanceLock({ urls: cliUrls });
 if (!gotLock) {
   app.quit();
 } else {
+  installEarlyAppLogCapture();
   const settings = readSettings();
   const backend = resolveBackend(cliUrls, settings);
 
@@ -217,6 +219,7 @@ async function start(
   const preload = join(import.meta.dirname, "preload.cjs");
   const packagedLogic = join(import.meta.dirname, "logic.js");
   const appId = randomUUID().slice(0, 8);
+  (globalThis as Record<symbol, unknown>)[APP_ID_SYMBOL] = appId;
 
   const tabSession = session.fromPartition(PARTITION);
   const stripSession = session.fromPartition("ama-strip");

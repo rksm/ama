@@ -22,7 +22,14 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
 import type { Link } from "../ai/summary.ts";
-import { agentHref, agentName, noteHref, noteOfLink } from "./agent-links.ts";
+import {
+  agentHref,
+  agentName,
+  logHref,
+  logOfLink,
+  noteHref,
+  noteOfLink,
+} from "./agent-links.ts";
 import { iconButton } from "./html.ts";
 
 for (const [name, language] of Object.entries({
@@ -46,9 +53,12 @@ for (const [name, language] of Object.entries({
 
 /** The links to other sites, which open in a tab of their own. */
 const isWebLink = (url: string) => /^(https?|mailto):/i.test(url);
-/** The only links the page makes: web links, agent links, and note links. */
+/** The only links the page makes: web links, agent links, note links, and log links. */
 const isLink = (url: string) =>
-  isWebLink(url) || agentName(url) !== null || noteOfLink(url) !== null;
+  isWebLink(url) ||
+  agentName(url) !== null ||
+  noteOfLink(url) !== null ||
+  logOfLink(url) !== null;
 
 function setUp(breaks: boolean) {
   const md = new MarkdownIt({
@@ -144,6 +154,14 @@ function setUp(breaks: boolean) {
       token?.attrSet("title", `Note ${note}`);
       return self.renderToken(tokens, idx, options);
     }
+    // A log link opens the standalone log buffer in the link's window.
+    const log = logOfLink(href);
+    if (log !== null) {
+      token?.attrSet("href", logHref(log));
+      token?.attrSet("data-ama-log", href);
+      token?.attrSet("title", href);
+      return self.renderToken(tokens, idx, options);
+    }
     if (!isWebLink(href)) return `<span ${titleOf(href)}>`;
     token?.attrSet("target", "_blank");
     token?.attrSet("rel", "noopener noreferrer");
@@ -154,6 +172,7 @@ function setUp(breaks: boolean) {
     const open = tokens.slice(0, idx).findLast((t) => t.type === "link_open");
     return open?.attrGet("data-agent") ||
       open?.attrGet("data-note") ||
+      open?.attrGet("data-ama-log") ||
       isWebLink(String(open?.attrGet("href") ?? ""))
       ? self.renderToken(tokens, idx, options)
       : "</span>";

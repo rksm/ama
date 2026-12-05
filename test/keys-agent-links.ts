@@ -166,13 +166,19 @@ test("a closed agent's link shows its page on the Recently closed page, and a hi
   // t a turns the switch on from the conversation page too, and back off.
   await press("t a");
   await hides(false);
-  expect(await text("#echo")).toBe("Sub-agents shown");
+  // The echo follows the request's answer, and the page the store's change,
+  // which can come first.
+  await until(
+    `document.querySelector("#echo")?.textContent === "Sub-agents shown"`,
+  );
   // The page that came back puts the focus in its prompt box.
   await until(`document.activeElement?.classList.contains("overtype-input")`);
   await js(`document.activeElement.blur()`);
   await press("t a");
   await hides(true);
-  expect(await text("#echo")).toBe("Sub-agents hidden");
+  await until(
+    `document.querySelector("#echo")?.textContent === "Sub-agents hidden"`,
+  );
 });
 
 test("a link to no agent stays where it is and says why", async () => {

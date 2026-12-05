@@ -4,9 +4,14 @@
 // keeps fake MCP servers, which a check names in the profile's environment
 // as AMA_FAKE_MCP (fakeMcpServers).
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { claudeLines } from "../conversation/claude-writer.ts";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  claudeLines,
+  claudeMessages,
+  markerMessage,
+  transcriptLines,
+} from "../conversation/claude-writer.ts";
 import type { Question } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { extractMcpIssues, type LiveMcpServer } from "../shared/mcp.ts";
@@ -15,6 +20,7 @@ import type {
   AdapterOptions,
   HarnessRequest,
   History,
+  MergeHistory,
   Prompt,
 } from "./adapter.ts";
 import { type FormQuestions, formQuestions, type McpForm } from "./mcp-form.ts";
@@ -29,7 +35,11 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   // switch a fake agent.
   const own =
     from && "conversation" in from
-      ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
+      ? [
+          from.fork ? "--fork" : "--conversation",
+          from.conversation.value,
+          ...(from.fork && from.cut ? ["--before", from.cut.next] : []),
+        ]
       : from
         ? await writeHistory(from.history, options)
         : [];
@@ -50,10 +60,14 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   let ready = () => {};
   let rewound = () => {};
 
+  /** The conversation that the fake named last, which a merge appends to. */
+  let current: string | null = null;
+
   function onLine(line: Record<string, unknown>, at: number) {
     const id = String(line.id);
     switch (line.type) {
       case "conversation":
+        current = String(line.conversation);
         return onEvent({
           type: "conversation",
           // The fake writes no transcript, but a check can name one.
@@ -237,6 +251,7 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
     },
     // The fake's verb, which runs as a turn, as Claude's /clear does.
     clear: () => send("prompt", { text: "clear", images: [] }),
+    merge: (merge) => appendMerge(merge, current, options),
     // The answer names the question and how many came before it.
     side: async (question, history) =>
       `Side answer ${history.length + 1}: ${question}`,
@@ -366,6 +381,41 @@ async function writeHistory(
     lines.map((line) => `${line}\n`).join(""),
   );
   return ["--conversation", sessionId];
+}
+
+/**
+ * Appends a merge to the fake's conversation when it is a Claude Code
+ * transcript that a check named, as writeHistory writes one: its opening
+ * marker, the turns, and its end marker, after the transcript's last line.
+ * A fake without such a transcript takes the merge without a trace.
+ */
+async function appendMerge(
+  merge: MergeHistory,
+  conversation: string | null,
+  { args }: AdapterOptions,
+): Promise<void> {
+  const flag = (name: string) => args[args.indexOf(name) + 1];
+  const configDir = args.includes("--config-dir") && flag("--config-dir");
+  if (flag("--agent") !== "claude" || !configDir || !conversation) return;
+  const [found] = await Array.fromAsync(
+    new Bun.Glob(`**/${conversation}.jsonl`).scan(join(configDir, "projects")),
+  );
+  if (!found) return;
+  const file = join(configDir, "projects", found);
+  const last = (await readFile(file, "utf8")).trimEnd().split("\n").at(-1);
+  const time = new Date().toISOString();
+  const lines = transcriptLines({
+    messages: [
+      markerMessage(merge.marker, time),
+      ...claudeMessages(merge.items),
+      markerMessage(merge.end, time),
+    ],
+    sessionId: conversation,
+    cwd: dirname(file),
+    time,
+    parent: last ? JSON.parse(last).uuid : null,
+  });
+  await appendFile(file, lines.map((line) => `${line}\n`).join(""));
 }
 
 const option = (label: string) => ({ label, description: "", preview: "" });

@@ -298,7 +298,7 @@ test("a lets Robert switch machine and workspace, or pick New workspace… on an
 
 test("with no row selected and a machine filter active, a and A default to that machine", async () => {
   await press("M-x");
-  await type("Machine: worker");
+  await type("view-machine-worker");
   await press("RET");
   await until(
     `location.search.includes("machine=worker") && document.querySelectorAll('#rows tr[data-key^="agent "]').length === 1`,
@@ -325,7 +325,7 @@ test("with no row selected and a machine filter active, a and A default to that 
 test("Start scratch agent and Resume a session by its ID offer every machine", async () => {
   // Resume a session by its ID lists every machine for the typed ID.
   await press("M-x");
-  await type("resume a session");
+  await type("agent-resume-by-id");
   await press("RET");
   await until(`document.getElementById("palette").open`);
   await type("sess-123");

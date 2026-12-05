@@ -11,6 +11,7 @@ import { shellQuote } from "../conversation/read.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { QuotaSession } from "../view/quota.ts";
 import type { Config } from "./config.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import type { Target } from "./machine.ts";
 import { readKey } from "./quota.ts";
 
@@ -90,7 +91,14 @@ export class ProxySessions {
     /** The agent of a session; without it, every session has none. */
     private readonly agentOf: (session: string) => QuotaSession["agent"] = () =>
       null,
+    /** Optional log buffer for usage-stream lifecycle events. */
+    private readonly log: LogBuffer | null = null,
   ) {}
+
+  /** Whether the proxy usage stream is currently open. */
+  get connected(): boolean {
+    return this.watching !== null;
+  }
 
   /**
    * Starts the stream unless it runs. A stream that ended starts again at
@@ -100,19 +108,37 @@ export class ProxySessions {
     if (this.watching) return;
     const watching = new AbortController();
     this.watching = watching;
+    this.log?.info(
+      "usage-stream",
+      `Connecting proxy usage stream on ${target.label}`,
+    );
     this.watch(config, target, watching.signal, (record) => this.take(record))
-      .catch((err) => {
-        if (!watching.signal.aborted)
-          console.error(
-            `ama: the proxy's usage stream failed: ${errorMessage(err)}`,
-          );
-      })
+      .then(
+        () => {
+          if (!watching.signal.aborted) {
+            this.log?.warn("usage-stream", "Proxy usage stream disconnected");
+          }
+        },
+        (err) => {
+          if (!watching.signal.aborted) {
+            const msg = errorMessage(err);
+            this.log?.error(
+              "usage-stream",
+              `Proxy usage stream failed: ${msg}`,
+            );
+            console.error(`ama: the proxy's usage stream failed: ${msg}`);
+          }
+        },
+      )
       .finally(() => {
         if (this.watching === watching) this.watching = null;
       });
   }
 
   stop(): void {
+    if (this.watching) {
+      this.log?.info("usage-stream", "Proxy usage stream stopped");
+    }
     this.watching?.abort();
     this.watching = null;
   }

@@ -20,6 +20,7 @@
 // sub-agents.
 
 import { isClippy } from "../view/view.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import type { AgentStatus } from "./records.ts";
 import type { Refresher } from "./refresh.ts";
 import type { Store } from "./state.ts";
@@ -41,6 +42,7 @@ const PHASE: Record<AgentStatus, "turn" | "waiting"> = {
 export function startAutoSummaries(
   store: Store,
   refresher: Pick<Refresher, "refresh" | "refreshLine">,
+  log?: LogBuffer | null,
 ): () => void {
   /** Each agent's last known phase, by "<target> <pane>". */
   const phases = new Map<string, "turn" | "waiting">();
@@ -87,6 +89,7 @@ export function startAutoSummaries(
         paneId,
         force: false,
       });
+      log?.info("auto", `Auto-summary queued for ${targetId}:${paneId}`);
     } catch {
       return; // config.yaml turns the summaries off.
     }
@@ -100,6 +103,10 @@ export function startAutoSummaries(
     const timer = setTimeout(
       () => {
         lines.delete(key);
+        log?.info(
+          "auto",
+          `Auto workspace line queued for ${targetId}:${workspaceId}`,
+        );
         refresher.refreshLine(targetId, workspaceId);
       },
       Math.min(lineQuiet * 1000, since + lineMax * 1000 - performance.now()),

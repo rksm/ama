@@ -677,7 +677,7 @@ export function createMargin(options: {
     const notes = [...store.notes.values()]
       .filter((n) => isNoteOf(n, agent))
       .sort((a, b) => b.updated.localeCompare(a.updated));
-    const page = `/notes?${noteQuery({ agent, labels: [], state: "all", search: "" })}`;
+    const page = `/old-notes?${noteQuery({ agent, labels: [], state: "all", search: "" })}`;
     openPalette(
       [
         ...notes.map((note) => ({
@@ -858,7 +858,7 @@ export function createMargin(options: {
       echo("The note's block, beside it. M-, goes back");
     }),
     "show-on-notes-page": onNote((note) =>
-      options.open(`/notes#note=${encodeURIComponent(note.id)}`),
+      options.open(`/old-notes#note=${encodeURIComponent(note.id)}`),
     ),
     "note-in-editor": onNote((note) => void openNoteFile(note, signal)),
     "leave-note": () => {

@@ -1,14 +1,15 @@
-// The Fork dialog of the overview and the conversation page. A fork starts
-// a second agent from a copy of the agent's conversation, in its workspace
-// (forkRunner in src/server/resume.ts). The dialog asks for the new agent's
-// name, and the window then shows the new agent's conversation. A fork can
-// keep the open side chat, as its first prompt. This module
-// adds the dialog to the page, so no page holds its markup.
+// The branch dialog of the overview, the conversation page, and the branch
+// menus (branch-commands.ts). A branch is a fork with a link back: a second
+// agent with a copy of the agent's conversation, in its workspace, whose
+// record names the agent and where it left (forkRunner in
+// src/server/resume.ts; BRIEF.org, "On the conversation page"). The dialog
+// names the block after whose turn the branch leaves, and asks for the new
+// agent's name. The caller then shows the new agent's conversation. A branch
+// can keep the open side chat, as its first prompt. This module adds the
+// dialog to the page, so no page holds its markup.
 
-import type { RecordView } from "../server/records.ts";
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";
-import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
 
 const forkDialog = document.createElement("dialog");
@@ -17,78 +18,81 @@ forkDialog.className = "modal";
 forkDialog.setAttribute("aria-labelledby", "fork-title");
 forkDialog.innerHTML = `
   <form method="dialog">
-    <strong id="fork-title">Fork this agent</strong>
+    <strong id="fork-title">New branch</strong>
     <p id="fork-where" class="muted"></p>
-    <p id="fork-side" hidden>The new agent starts with the side questions and their answers as its first prompt, and the side question closes here.</p>
+    <p id="fork-after"></p>
+    <p id="fork-side" hidden>The branch starts with the side questions and their answers as its first prompt, and the side question closes here.</p>
     <label>
       Name
       <input type="text" id="fork-tab" maxlength="100" placeholder="optional" spellcheck="false" autocomplete="off" />
     </label>
     <div class="panel-row">
-      <button type="submit" value="fork">Fork</button>
+      <button type="submit" value="fork">Branch</button>
       <button type="submit" value="cancel">Cancel</button>
     </div>
   </form>`;
 document.body.append(forkDialog);
 const tabField = forkDialog.querySelector("input") as HTMLInputElement;
 const sideNote = forkDialog.querySelector("#fork-side") as HTMLElement;
+const afterNote = forkDialog.querySelector("#fork-after") as HTMLElement;
 
-/** The agent that the open dialog forks, and the notice and the signal of the buffer that asked. */
-let forking: {
-  /** The calling buffer's root: the fork shows in its window. */
-  root: HTMLElement;
-  machine: string;
-  pane: string;
+/** What the branch dialog asks for. */
+export interface BranchAsk {
+  /** Shows the new branch's page where the caller wants it. */
+  show: (address: string) => void;
+  /** The calling buffer's notice, for a failure. */
   notice: (text: string) => void;
+  /** The calling buffer's signal: the dialog closes when it aborts, and a branch that the server still makes shows nowhere. */
   signal: AbortSignal;
-  /** The side chat that the fork keeps (side.ts), or null. */
-  side: { prompt: string; close: () => void } | null;
-} | null = null;
+  /** The machine's ID or label. */
+  machine: string;
+  /** The agent whose conversation the branch copies, by its ID, its name, and whether it has a conversation yet. */
+  agent: { id: string; name: string | null; conversation: boolean };
+  /** Where the agent is, such as its workspace and machine. */
+  where: string;
+  /**
+   * The byte offset of the block after whose turn the branch leaves, as the
+   * agent's conversation page names it, with what the dialog says of it,
+   * such as "After the reply of 10:24". Without it, the branch leaves after
+   * the agent's last finished turn.
+   */
+  at?: { at: number; text: string };
+  /** The side chat that the branch keeps (side.ts), as its first prompt. */
+  side?: { prompt: string; close: () => void } | null;
+}
+
+/** The branch that the open dialog makes. */
+let forking: BranchAsk | null = null;
 
 /**
- * Opens the Fork dialog for the agent, or says why it has nothing to fork.
- * `machine` is the machine's ID or label, and `name` the agent's name. The
- * field holds that name with " fork", selected, so typing replaces it. A
- * failure shows in `notice`, and the fork in the window of `root`, the
- * calling buffer's. When the buffer's
- * `signal` aborts, the dialog closes without a fork, and a fork that the
- * server still makes shows nowhere. With `side`, the fork keeps the open
- * side chat: its first prompt holds the side questions and their answers,
- * the field holds the name with " side", and the side chat closes once the
- * fork took it.
+ * Opens the branch dialog, or says why the agent has nothing to branch.
+ * The field holds the agent's name with " branch", or " side" for a side
+ * chat, selected, so typing replaces it.
  */
-export function askFork(
-  root: HTMLElement,
-  notice: (text: string) => void,
-  signal: AbortSignal,
-  machine: string,
-  record: RecordView,
-  name: string | null,
-  where: string,
-  side: { prompt: string; close: () => void } | null = null,
-): void {
-  if (!record.conversation) {
-    echo("This agent has no conversation to fork yet");
+export function askFork(ask: BranchAsk): void {
+  if (!ask.agent.conversation) {
+    echo("This agent has no conversation to branch yet");
     return;
   }
-  const asked = { root, machine, pane: record.id, notice, signal, side };
-  forking = asked;
-  signal.addEventListener("abort", () => {
-    if (forking !== asked) return;
+  forking = ask;
+  ask.signal.addEventListener("abort", () => {
+    if (forking !== ask) return;
     forking = null;
     forkDialog.close();
   });
-  (forkDialog.querySelector("#fork-where") as HTMLElement).textContent = where;
-  (forkDialog.querySelector("#fork-title") as HTMLElement).textContent = side
-    ? "Fork this agent with the side questions"
-    : "Fork this agent";
-  sideNote.hidden = side === null;
-  tabField.value = name ? `${name} ${side ? "side" : "fork"}` : "";
+  (forkDialog.querySelector("#fork-where") as HTMLElement).textContent =
+    ask.where;
+  afterNote.textContent = ask.at?.text ?? "After the agent's last turn.";
+  (forkDialog.querySelector("#fork-title") as HTMLElement).textContent =
+    ask.side ? "New branch with the side questions" : "New branch";
+  sideNote.hidden = !ask.side;
+  const { name } = ask.agent;
+  tabField.value = name ? `${name} ${ask.side ? "side" : "branch"}` : "";
   forkDialog.showModal();
   tabField.select();
 }
 
-// The Fork button submits the form, and so does RET in the field. The
+// The Branch button submits the form, and so does RET in the field. The
 // submit comes at once. The dialog's close event comes later, possibly
 // after a quick key opened the dialog again.
 forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
@@ -99,13 +103,14 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const body = {
     name: tabField.value,
     ...(fork.side && { prompt: fork.side.prompt }),
+    ...(fork.at && { at: fork.at.at }),
   };
-  const url = agentUrl(fork.machine, fork.pane, "fork");
+  const url = agentUrl(fork.machine, fork.agent.id, "fork");
   const send = async (allowEnvrc = false): Promise<void> => {
     echo(
       allowEnvrc
-        ? "Allowing .envrc and forking the agent…"
-        : "Forking the agent…",
+        ? "Allowing .envrc and starting the branch…"
+        : "Starting the branch…",
     );
     try {
       // The server answers once it lists the new agent.
@@ -115,10 +120,10 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
       );
       fork.side?.close();
       if (signal.aborted) return;
-      // A runner's fork that closed at once has no page.
-      if (conversation) return go(fork.root, conversation);
+      // A runner's branch that closed at once has no page.
+      if (conversation) return fork.show(conversation);
       echo("");
-      notice("The fork closed at once. Its runner's log says why.");
+      notice("The branch closed at once. Its runner's log says why.");
     } catch (err) {
       if (signal.aborted) return;
       const envrc = !allowEnvrc ? envrcOf(err) : null;
@@ -128,7 +133,7 @@ forkDialog.querySelector("form")?.addEventListener("submit", async (e) => {
         return;
       }
       echo("");
-      notice(`Forking failed: ${err instanceof Error ? err.message : err}`);
+      notice(`The branch failed: ${err instanceof Error ? err.message : err}`);
     }
   };
   await send();

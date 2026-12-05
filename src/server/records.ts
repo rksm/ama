@@ -24,7 +24,9 @@ import { syncLive } from "../live/sync.ts";
 import { asksPermission } from "../runner/profiles.ts";
 import {
   type AgentRecord,
+  type BranchLink,
   type ConversationRef,
+  type MergeNote,
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
@@ -129,6 +131,14 @@ export interface RunnerFields {
    * before 2026-11-30.
    */
   mcpIssues?: McpIssue[];
+  /**
+   * Where the agent's conversation left its parent's, for a branch (the
+   * record's branch). Absent for any other agent, and in closed.json
+   * entries from before 2026-12-05.
+   */
+  branch?: BranchLink;
+  /** The newest merge from each source that went into the agent's conversation (the record's merges). */
+  merges?: MergeNote[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -186,7 +196,10 @@ export function followMachine(
   };
 
   /** Brings the machine to this dashboard's live commit, and shows how that went. */
-  async function sync(): Promise<void> {
+  async function sync(): Promise<{
+    live: string | null;
+    error: string | null;
+  }> {
     const mine = ++syncs;
     let said: string | null;
     let failed: string | null = null;
@@ -195,10 +208,11 @@ export function followMachine(
     } catch (err) {
       said = failed = `live sync: ${errorMessage(err)}`;
     }
-    if (stopped || mine !== syncs) return;
+    if (stopped || mine !== syncs) return { live: said, error: failed };
     liveFailed = failed;
     if (said !== null) store.setLive(target.id, said);
     if (online) showProblems();
+    return { live: said, error: failed };
   }
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
@@ -308,6 +322,7 @@ export function followMachine(
     stopped = true;
     stop();
   };
+  client.syncLive = () => sync();
   return client;
 }
 
@@ -375,6 +390,8 @@ export function agentOf(record: AgentRecord): RecordView {
       needsRestart: restartReason(record),
       background: record.background ?? [],
       ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
+      ...(record.branch && { branch: record.branch }),
+      ...(record.merges?.length && { merges: record.merges }),
     },
   };
 }

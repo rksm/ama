@@ -16,6 +16,7 @@ import {
   writeWorkspace,
 } from "../runner/record.ts";
 import { SELF } from "../runner/units.ts";
+import { LogBuffer } from "./log-buffer.ts";
 import {
   amaCommand,
   CommandFailed,
@@ -348,4 +349,24 @@ test("a resume after a boot that fails for one agent still names those that it r
     resumed: ["a1"],
     error: "the agent a2 did not resume: gone",
   });
+});
+
+test("records watch connect, stderr lines, and disconnect in its optional log buffer", async () => {
+  const log = new LogBuffer(50);
+  const target = await machine('echo "ssh warning line" >&2; exit 1');
+  const client = connectMachine(target, () => {}, { retryMs: 60_000, log });
+  clients.push(client);
+  for (let i = 0; i < 100; i++) {
+    if (log.slice().entries.some((e) => e.text.includes("Watch disconnected")))
+      break;
+    await Bun.sleep(20);
+  }
+  const entries = log.slice().entries;
+  expect(entries.some((e) => e.text.includes("Connecting watch"))).toBe(true);
+  expect(
+    entries.some(
+      (e) => e.level === "warn" && e.text.includes("ssh warning line"),
+    ),
+  ).toBe(true);
+  expect(entries.some((e) => e.text.includes("Watch disconnected"))).toBe(true);
 });

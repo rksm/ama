@@ -9,7 +9,7 @@
 
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { MARKER_ID } from "../conversation/marker.ts";
+import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
@@ -90,8 +90,51 @@ export interface AgentRecord {
    * say, and in a record of an older runner.
    */
   mcpIssues?: McpIssue[];
+  /**
+   * Where the agent's conversation left another agent's, for a branch: an
+   * agent that a fork started (BRIEF.org, "Branches"). Absent for any other
+   * agent, and in a record of an older runner.
+   */
+  branch?: BranchLink;
+  /**
+   * The newest merge from each source that went into the agent's
+   * conversation, for the overview's marks (BRIEF.org, "On the overview").
+   * Absent before the first merge, and in a record of an older runner.
+   */
+  merges?: MergeNote[];
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/** A merge that went into an agent's conversation. */
+export interface MergeNote {
+  /** The ID of the agent whose turns the merge brought, on this machine. */
+  source: string;
+  /** The source's name then. */
+  name: string;
+  at: number;
+  /** How many turns the source had ended then, or null when its record was gone. */
+  turns: number | null;
+}
+
+/**
+ * A branch's link to its parent. The fork's copy names no block in the
+ * parent's offsets, since each harness writes its copy in a form of its
+ * own: the branch shares the parent's first `turns` turns, as long as
+ * their prompts read the same in both conversations (src/conversation/
+ * turns.ts).
+ */
+export interface BranchLink {
+  /** The ID of the agent whose conversation the fork copied, on this machine. */
+  parent: string;
+  /** How many of the parent's turns the fork kept: the branch point is after the parent's turn of this number, counted from 1. */
+  turns: number;
+  /**
+   * Whether a prompt to the branch carried the marker of its start
+   * (marker.ts). Absent in a record from before the marker, whose branch
+   * gets none.
+   */
+  told?: boolean;
 }
 
 export const HARNESSES = [
@@ -203,6 +246,22 @@ export interface QueuedPrompt {
    * it, and the page offers it for the prompt box.
    */
   held: boolean;
+  /**
+   * A merge of turns as history that waits for the turn's end, ahead of the
+   * prompts (BRIEF.org, "Merges"). Its text says what it brings. A new
+   * runner drops it.
+   */
+  merge?: QueuedMerge;
+}
+
+/** A merge of turns as history in the queue: what the runner reads of its source when it runs. */
+export interface QueuedMerge {
+  id: string;
+  source: MergeSource & { conversation: Conversation };
+  /** Where the merge starts in the source's page transcript, at least. */
+  from: number;
+  /** With the tool calls and their results. */
+  calls: boolean;
 }
 
 export interface HandledRequest {
@@ -427,6 +486,22 @@ export const isConversation: (v: unknown) => v is Conversation = hasFields({
   earlier: (v) => isAbsent(v) || isList(isStint)(v),
 }) as (v: unknown) => v is Conversation;
 
+/** A merge's source as a request and the queue name it. */
+export const isMergeSource = hasFields({
+  agent: isText,
+  name: isText,
+  harness: isText,
+  model: orNull(isText),
+  conversation: isConversation,
+}) as (v: unknown) => v is QueuedMerge["source"];
+
+const isQueuedMerge = hasFields({
+  id: isText,
+  source: isMergeSource,
+  from: isCount,
+  calls: isFlag,
+});
+
 export const isProfile = hasFields({
   name: isText,
   command: isText,
@@ -439,6 +514,12 @@ export const isWorkspaceRef = hasFields({
   name: isText,
   folder: isText,
 }) as (v: unknown) => v is WorkspaceRef;
+
+export const isBranchLink = hasFields({
+  parent: isText,
+  turns: isCount,
+  told: (v) => v === undefined || typeof v === "boolean",
+}) as (v: unknown) => v is BranchLink;
 
 const isWorkspace = (v: unknown): v is Workspace =>
   isWorkspaceRef(v) && isNumber((v as Workspace).order);
@@ -481,6 +562,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       text: isText,
       images: isTextList,
       held: isFlag,
+      merge: (v) => isAbsent(v) || isQueuedMerge(v),
     }),
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
@@ -504,6 +586,17 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
         name: isText,
         status: isOneOf(["needs-auth", "failed"]),
         error: (e) => e === undefined || isText(e),
+      }),
+    )(v),
+  branch: (v) => v === undefined || isBranchLink(v),
+  merges: (v) =>
+    v === undefined ||
+    isList(
+      hasFields({
+        source: isText,
+        name: isText,
+        at: isTime,
+        turns: orNull(isCount),
       }),
     )(v),
   closed: orNull(

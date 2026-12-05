@@ -1,0 +1,1408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Org in ama: a conversation and its notes</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+.flash { animation: flash 1.2s ease-out; }
+.hint { font: 12px/18px var(--mono); color: var(--dim); margin-top: 3px; }
+.word { font: 600 11px var(--mono); border-radius: 3px; padding: 0 4px; flex: none; }
+.word.open { color: var(--needs); background: color-mix(in srgb, var(--needs) 14%, transparent); }
+.word.done { color: var(--done); background: color-mix(in srgb, var(--done) 14%, transparent); }
+select.file { font: 12px var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--edge); border-radius: 3px; padding: 1px 2px; max-width: 100%; }
+
+/* The conversation. */
+.conv { position: relative; padding: 0 0 18px; max-width: 860px; margin: 0 auto; }
+.conv.margin { max-width: 1120px; }
+.conv-head {
+  position: sticky; top: 0; z-index: 3; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap;
+  background: var(--bg); border-bottom: 1px solid var(--rule); padding: 6px 16px; font: 600 15px/24px var(--prose);
+}
+.conv-head .meta { font: 12px var(--mono); color: var(--dim); }
+.conv-head .right { margin-left: auto; font: 12px var(--mono); color: var(--note); cursor: pointer; background: var(--note-wash); border-radius: 3px; padding: 0 7px; }
+.block { display: grid; grid-template-columns: 50px minmax(0, 1fr); column-gap: 10px; padding: 8px 16px 2px 6px; }
+.block .gutter { display: flex; flex-direction: column; align-items: flex-end; font: 12px/20px var(--mono); color: var(--dim); padding-top: 3px; }
+.block .gutter .mark { color: var(--note); background: var(--note-wash); border-radius: 3px; padding: 0 4px; cursor: pointer; }
+.block .body { font: 16px/25px var(--prose); min-width: 0; }
+.block .body p { margin: 0 0 10px; }
+.block .body ul { margin: 0 0 10px; padding-left: 20px; }
+.block .body code { font: 14px var(--mono); background: var(--inline); border-radius: 3px; padding: 1px 4px; }
+.block.you .body { background: var(--hdr); border-radius: 6px; padding: 6px 10px 1px; margin-bottom: 8px; }
+.block.selected .gutter { color: var(--text); }
+.block.general .body { font: 13px/25px var(--mono); color: var(--dim); }
+.prompt-box { margin: 12px 16px 0 66px; border: 1px solid var(--edge); border-radius: 6px; padding: 8px 12px; font: 15px/25px var(--mono); color: var(--dim); }
+/* Marked text, and a block with a note on all of it. */
+.noted { background: var(--note-wash); border-bottom: 1.5px solid color-mix(in srgb, var(--note) 55%, transparent); cursor: pointer; }
+.noted.lit { background: color-mix(in srgb, var(--note) 32%, transparent); }
+.noted.pending { background: color-mix(in srgb, var(--working) 20%, transparent); border-bottom-color: var(--working); }
+.body.noted-block { box-shadow: -3px 0 0 color-mix(in srgb, var(--note) 60%, transparent); padding-left: 9px; margin-left: -9px; }
+.body.noted-block.lit { background: var(--note-wash); }
+.body.noted-block.pending { box-shadow: -3px 0 0 var(--working); }
+
+/* A note's text, small: in a card, a box, or a list. */
+.note-body.doc { padding: 0; max-width: none; font: 14px/21px var(--prose); }
+.note-body.doc:empty { display: none; }
+.note-body.doc p, .note-body.doc .list { margin: 0 0 6px; }
+.note-body.doc .li .box { width: 13px; height: 13px; margin-top: 4px; }
+.note-body.doc code { font-size: 13px; }
+.note-title { font: 600 14px/21px var(--prose); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.where { font: 12px/18px var(--mono); color: var(--working); cursor: pointer; }
+pre.note-edit {
+  font: 14px/21px var(--mono); margin: 2px 0 0; padding: 4px 7px; min-height: 66px; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--edge); border-radius: 4px; background: var(--bg); outline: none; caret-color: var(--focus); font-variant-ligatures: none;
+}
+pre.note-edit:focus { border-color: var(--focus); }
+pre.note-edit:empty::before { content: attr(data-placeholder); color: var(--dim); }
+
+/* A: cards beside the blocks. */
+.conv.margin .block { grid-template-columns: 50px minmax(0, 1fr) 250px; }
+.conv.margin.narrow .block { grid-template-columns: 50px minmax(0, 1fr); }
+.conv.margin.narrow .cards { grid-column: 2; margin-bottom: 8px; }
+.cards { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.conv.margin .block.general .cards { grid-column: 2 / -1; flex-direction: row; flex-wrap: wrap; margin-bottom: 6px; }
+.conv.margin .block.general .card { flex: 1 1 230px; max-width: 380px; }
+.card { border: 1px solid var(--rule); border-left: 3px solid color-mix(in srgb, var(--note) 60%, transparent); border-radius: 4px; background: var(--menu); padding: 5px 9px 6px; cursor: pointer; min-width: 0; }
+.card.lit { border-color: var(--note); box-shadow: 0 0 0 1px var(--note); }
+.card .note-body { max-height: 147px; overflow: hidden; }
+.card.open .note-body { max-height: none; }
+.card.clamped:not(.open) .note-body { mask-image: linear-gradient(#000 70%, transparent); }
+.card-foot { margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); color: var(--dim); }
+
+/* B: the files that hold the conversation's notes, above the document. */
+.strip { position: sticky; top: 0; z-index: 2; display: flex; gap: 6px; flex-wrap: wrap; background: var(--bg); border-bottom: 1px solid var(--rule); padding: 6px 12px; }
+.strip button { font: 12px/18px var(--mono); color: var(--text); background: var(--hdr); border: 1px solid var(--hdr-sep); border-radius: 3px; padding: 1px 7px; cursor: pointer; }
+.strip button[aria-pressed="true"] { background: var(--ml); color: var(--ml-text); border-color: var(--ml-sep); }
+.draft-note { padding: 0 26px 30px; max-width: 760px; }
+.draft-note .tie { display: block; width: fit-content; font: 12px/20px var(--mono); border-radius: 3px; padding: 0 7px; margin: 0 0 4px; color: var(--note); background: var(--note-wash); }
+
+/* C: the box over a mark, the capture box, and the list. */
+.peek {
+  position: absolute; z-index: 4; width: min(430px, calc(100% - 32px)); max-height: 300px; overflow: auto;
+  background: var(--menu); border: 1px solid var(--edge); border-top: 2px solid var(--note); border-radius: 6px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); padding: 7px 12px 8px;
+}
+.peek .card-foot { display: flex; gap: 12px; }
+.peek .card-foot .keys { margin-left: auto; color: var(--dim); }
+.capture {
+  position: sticky; bottom: 0; z-index: 4; margin: 12px 12px 0; background: var(--menu); border: 1px solid var(--edge);
+  border-top: 2px solid var(--note); border-radius: 6px 6px 0 0; box-shadow: 0 -6px 24px rgb(0 0 0 / 0.18); padding: 7px 12px 8px;
+}
+.capture-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font: 12px/22px var(--mono); color: var(--dim); }
+.capture-head .on { color: var(--note); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.palette {
+  position: absolute; left: 50%; top: 44px; transform: translateX(-50%); width: min(560px, 94%); z-index: 6;
+  background: var(--menu); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.25);
+}
+.find { width: 100%; font: 15px/26px var(--mono); color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--rule); padding: 7px 12px; outline: none; }
+.palette .list { max-height: 330px; overflow: auto; padding: 4px 0; }
+.result { padding: 3px 12px; cursor: pointer; }
+.result .line { display: flex; gap: 8px; align-items: baseline; font: 14px/22px var(--prose); }
+.result .from { margin-left: auto; font: 12px var(--mono); color: var(--note); white-space: nowrap; }
+.result .path { font: 12px/17px var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result.selected { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+
+/* The notes page of A and C: a way back, and the text that a note is about. */
+.back { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--rule); padding: 5px 26px; font: 13px/24px var(--mono); color: var(--working); cursor: pointer; }
+.back span { color: var(--dim); }
+.source-peek { border-left: 3px solid color-mix(in srgb, var(--note) 60%, transparent); margin: 0 0 12px; padding: 4px 12px 6px; user-select: none; }
+.source-peek .head { font: 12px/20px var(--mono); color: var(--dim); display: flex; gap: 12px; }
+.source-peek .body { font: 14px/21px var(--prose); max-height: 190px; overflow: auto; color: var(--dim); }
+.source-peek .body p, .source-peek .body ul { margin: 0 0 6px; }
+.source-peek .body ul { padding-left: 18px; }
+.source-peek .body .noted { color: var(--text); cursor: default; }
+.doc .tie { cursor: pointer; }
+kbd { font-variant-ligatures: none; }
+</style>
+</head>
+<body>
+<div class="tabs" id="tabs">
+  <button data-tab="margin">A · Notes beside the blocks</button>
+  <button data-tab="windows">B · The file beside the conversation</button>
+  <button data-tab="capture">C · Capture, and look when you ask</button>
+  <button id="note" style="margin-left: auto" title="Select text in a reply first, or click into a block">N · New note</button>
+</div>
+<p class="about" id="about"></p>
+<div class="frame" id="frame"></div>
+<p class="legend" id="legend"></p>
+<pre id="test-out" hidden></pre>
+<script src="data.js"></script>
+<script src="conversation.js"></script>
+<script src="org.js"></script>
+<script>
+// Three ways to bring a conversation and its notes together. In all three a
+// note is an org heading in a file of the made-up folder, and its tie is the
+// heading's AMA_SOURCE and AMA_RANGE: the pages read the marks from these
+// properties, and a new note writes them.
+const FILES = Org.load(NOTES);
+const CONV = CONVERSATION;
+const frame = document.getElementById("frame");
+frame.style.height = window.self !== window.top ? "620px" : "calc(100vh - 200px)";
+const ABOUT = {
+  margin:
+    "A note stands beside the text that it is about, as today, and the conversation is the place to read and to write it. Each card names its file, and a click there opens the notes page at the note. A new note goes into the file of the conversation's newest note, and its card lets you pick another file.",
+  windows:
+    "The conversation and an org file, in two windows. The conversation only marks the text. A click on a mark shows the note in its file, and the cursor in the file lights the text that its note is about. A new note goes into the file that the other window shows, and you write it there, at its place.",
+  capture:
+    "The conversation only marks the text, and nothing else takes room. A click on a mark shows its note in a box. <kbd>N</kbd> opens a capture box, as org-capture does: write, pick a file, and read on. On the notes page, a click on a note's yellow chip shows the text that the note is about.",
+};
+const LEGEND = {
+  margin:
+    "Select text in a reply and press <kbd>N</kbd>, or the button. <kbd>n</kbd> <kbd>p</kbd> step through the notes, <kbd>e</kbd> or a double click edits a note in its card, <kbd>RET</kbd> or a click on its file opens the notes page, and the browser's Back comes back. In an edit, <kbd>C-c C-c</kbd> or <kbd>ESC</kbd> keeps it and <kbd>C-c C-k</kbd> drops it.",
+  windows:
+    "Click a mark, or put the cursor into the file. Select text in a reply and press <kbd>N</kbd>. <kbd>n</kbd> <kbd>p</kbd> step through the notes, <kbd>C-x o</kbd> goes to the other window. In the file, <kbd>e</kbd> or <kbd>C-c '</kbd> edits the whole document, <kbd>C-c C-c</kbd> or <kbd>ESC</kbd> keeps the edit, and <kbd>C-c C-k</kbd> drops it.",
+  capture:
+    "Click a mark for its note, and <kbd>ESC</kbd> closes the box. <kbd>l</kbd> lists the conversation's notes. Select text and press <kbd>N</kbd> to capture: <kbd>C-c C-c</kbd> or <kbd>ESC</kbd> files the note, <kbd>C-c C-k</kbd> drops it. In a note's box, <kbd>e</kbd> edits it and <kbd>RET</kbd> opens the notes page, where a click on the yellow chip shows the marked text.",
+};
+const HINT = "C-c C-c or ESC keeps it · C-c C-k drops it";
+
+const make = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const selection = () => window.getSelection();
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const titleStart = (h) => (h.todo ? h.todoAt : h.titleAt);
+const reparse = (f, text) => Object.assign(f, Org.load([{ path: f.path, changed: "just now", text }])[0]);
+const fileAt = (path) => FILES.find((f) => f.path === path);
+const blockAt = (at) => CONV.blocks.find((b) => b.at === at);
+/** What a tie names, as AMA_FROM says it: "reply at 14:02". */
+const fromOf = (at) => (blockAt(at) ? `${blockAt(at).who === "you" ? "prompt" : "reply"} at ${blockAt(at).time}` : "the whole conversation");
+function flash(e) {
+  e.classList.remove("flash");
+  void e.offsetWidth;
+  e.classList.add("flash");
+}
+function makeWindow() {
+  const win = make("div", "window active");
+  const buffer = make("div", "buffer");
+  buffer.tabIndex = 0;
+  const line = make("div", "modeline");
+  win.append(buffer, line);
+  frame.append(win);
+  return { win, buffer, line };
+}
+const bar = (line, parts, last = "") => line.replaceChildren(...parts.map((text, k) => make("span", k ? "" : "name", text)), make("span", "grow", last));
+/** Scrolls `buffer` so that `e` stands `pad` under its top, when `e` is not in view. */
+function reveal(buffer, e, pad = 110) {
+  const box = buffer.getBoundingClientRect();
+  const rect = e.getBoundingClientRect();
+  if (rect.top < box.top + 40 || rect.bottom > box.bottom - 30) buffer.scrollTop += rect.top - box.top - pad;
+}
+
+// The cursor, in a rendered document and in its source.
+function caretIn(root) {
+  const s = selection();
+  return root?.isConnected && s.rangeCount && s.focusNode && root.contains(s.focusNode) ? { node: s.focusNode, offset: s.focusOffset } : null;
+}
+const setCaret = ({ node, offset }) => selection().collapse(node, offset);
+function rectAt(node, offset) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  let rect = range.getClientRects()[0];
+  if (rect) return rect;
+  if (node.nodeType === Node.TEXT_NODE && offset < node.length) {
+    range.setEnd(node, offset + 1);
+    rect = range.getClientRects()[0];
+    if (rect) return rect;
+  }
+  if (node.nodeType === Node.TEXT_NODE && offset > 0) {
+    range.setStart(node, offset - 1);
+    range.setEnd(node, offset);
+    rect = [...range.getClientRects()].at(-1);
+    if (rect) return rect;
+  }
+  return (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).getBoundingClientRect();
+}
+function caretRect() {
+  const s = selection();
+  return s.rangeCount && s.focusNode ? rectAt(s.focusNode, s.focusOffset) : null;
+}
+/** A place in the text of `root`, as a count of characters, and back. */
+function offsetIn(root, node, offset) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+function placeIn(root, pos) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let last = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (pos <= n.length) return { node: n, offset: pos };
+    pos -= n.length;
+    last = n;
+  }
+  return last ? { node: last, offset: last.length } : { node: root, offset: 0 };
+}
+
+// The notes of the conversation: the headings whose AMA_SOURCE names it.
+function tiedNotes() {
+  const out = [];
+  for (const file of FILES)
+    file.headings.forEach((h, k) => {
+      const m = h.tie && /^ama:(?:[^:#]+:)?([^:#]+)(?:#(.+))?$/.exec(h.tie.source);
+      if (!m || m[1] !== CONV.id) return;
+      out.push({ id: h.id, file, h, k, block: m[2] ?? null, range: h.tie.range ? h.tie.range.split("-").map(Number) : null });
+    });
+  // In the order of the conversation: the notes on all of it first, then by block and by place.
+  const order = (n) => (n.block ? CONV.blocks.findIndex((b) => b.at === n.block) + 1 : 0) * 1e6 + (n.range?.[0] ?? 0);
+  return out.sort((a, b) => order(a) - order(b));
+}
+const where = (note) => [note.file.path, ...note.h.parents].join(" › ");
+/** The parts of a note in its file: its heading line, its drawer, and its own text, up to the next heading. */
+function parts(note) {
+  const { file, h, k } = note;
+  const blocks = file.doc.blocks;
+  let n = blocks.findIndex((b) => b.start === h.start) + 1;
+  while (blocks[n] && (blocks[n].type === "planning" || blocks[n].type === "drawer")) n++;
+  return { start: h.start, textAt: blocks[n - 1].end, end: file.headings[k + 1]?.start ?? file.text.length };
+}
+function noteBody(note) {
+  const { textAt, end } = parts(note);
+  const body = Org.render(Org.parse(note.file.text.slice(textAt, end)));
+  body.classList.add("note-body");
+  return body;
+}
+function noteTitle(note) {
+  const title = make("div", "note-title");
+  if (note.h.todo) title.append(make("span", `word ${note.h.done ? "done" : "open"}`, note.h.todo));
+  title.append(note.h.title);
+  return title;
+}
+/** A note's text for an edit: its heading line without the stars, and its own text. The drawer stays out. */
+function noteText(note) {
+  const { file, h } = note;
+  const { textAt, end } = parts(note);
+  const line = file.text.slice(h.start, h.end).trimEnd().replace(/^\*+ /, "").replace(/\s{2,}(:[\w@:]+:)$/, "  $1");
+  return `${line}\n${file.text.slice(textAt, end)}`.trimEnd();
+}
+function saveNote(note, text) {
+  const { file, h } = note;
+  const { textAt, end } = parts(note);
+  const [first, ...rest] = text.trimEnd().split("\n");
+  const body = rest.join("\n").trimEnd();
+  const next = `${"*".repeat(h.level)} ${first || "Untitled"}\n${file.text.slice(h.end, textAt)}${body ? `${body}\n` : ""}${end < file.text.length ? "\n" : ""}`;
+  reparse(file, file.text.slice(0, h.start) + next + file.text.slice(end));
+}
+/** Adds a note at the end of `file`, with the properties of its tie. Returns its ID. */
+function addNote(file, text, tie) {
+  const [first, ...rest] = text.trimEnd().split("\n");
+  const title = first || "Untitled";
+  const id = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24)}-${Math.random().toString(36).slice(2, 7)}`;
+  const lines = [
+    `* ${title}`,
+    ":PROPERTIES:",
+    `:ID:         ${id}`,
+    `:AMA_SOURCE: ama:${CONV.machine}:${CONV.id}${tie.block ? `#${tie.block}` : ""}`,
+    tie.range ? `:AMA_RANGE:  ${tie.range[0]}-${tie.range[1]}` : null,
+    `:AMA_FROM:   ${tie.block ? `${fromOf(tie.block)} · ` : ""}${CONV.name}`,
+    ":END:",
+    ...rest,
+  ];
+  reparse(file, `${file.text.replace(/\n*$/, "\n\n")}${lines.filter((l) => l != null).join("\n").trimEnd()}\n`);
+  return id;
+}
+/** A field for a note's text, with its title on the first line. `done` gets the text, or null for a dropped edit. */
+function noteEditor(text, done) {
+  const pre = make("pre", "note-edit");
+  pre.contentEditable = "plaintext-only";
+  pre.spellcheck = false;
+  pre.dataset.placeholder = "The title on the first line, the text below";
+  pre.textContent = text;
+  pre.finish = (kept) => done(kept ? pre.textContent.trimEnd() : null);
+  return pre;
+}
+function focusEnd(pre) {
+  pre.focus({ preventScroll: true });
+  selection().selectAllChildren(pre);
+  selection().collapseToEnd();
+}
+function fileSelect(file, pick) {
+  const select = make("select", "file");
+  for (const f of [file, ...FILES.filter((x) => x !== file)]) select.append(new Option(f.path, f.path));
+  select.addEventListener("change", () => pick(fileAt(select.value)));
+  return select;
+}
+
+// The conversation.
+function inlineText(parent, text) {
+  for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+    if (part.startsWith("**")) parent.append(make("b", "", part.slice(2, -2)));
+    else if (part.startsWith("`")) parent.append(make("code", "", part.slice(1, -1)));
+    else if (part) parent.append(part);
+  }
+}
+function renderBody(text) {
+  const body = make("div", "body");
+  for (const chunk of text.split("\n\n")) {
+    const lines = chunk.split("\n");
+    const list = lines.every((l) => l.startsWith("- "));
+    const e = make(list ? "ul" : "p");
+    if (list) for (const l of lines) inlineText(e.appendChild(make("li")), l.slice(2));
+    else inlineText(e, lines.join(" "));
+    body.append(e);
+  }
+  return body;
+}
+/** Wraps the text of each range in a mark that names its notes. A range counts the characters of the body's text. */
+function markRanges(body, list) {
+  if (!list.length) return;
+  const cuts = [...new Set(list.flatMap((n) => n.range))].sort((a, b) => a - b);
+  const nodes = [];
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+  let at = 0;
+  for (const node of nodes) {
+    const start = at;
+    const end = (at += node.length);
+    const edges = [start, ...cuts.filter((c) => c > start && c < end), end];
+    const pieces = edges.slice(0, -1).map((a, k) => ({
+      text: node.data.slice(a - start, edges[k + 1] - start),
+      ids: list.filter((n) => n.range[0] <= a && edges[k + 1] <= n.range[1]).map((n) => n.id),
+    }));
+    if (pieces.every((p) => !p.ids.length)) continue;
+    node.replaceWith(
+      ...pieces.map((p) => {
+        if (!p.ids.length) return p.text;
+        const mark = make("span", "noted", p.text);
+        mark.dataset.notes = p.ids.join(" ");
+        return mark;
+      }),
+    );
+  }
+}
+/**
+ * The conversation with its marks. `pending` is the tie of a note that is being written. `cards` gives
+ * the elements beside a block, `marks` adds a count of notes to a block's gutter, and `tail` stands in
+ * for the prompt box.
+ */
+function conversationElement({ cls = "", notes, pending = null, selected = null, cards = null, marks = false, head = [], tail = null }) {
+  const conv = make("div", `conv ${cls}`);
+  const top = make("div", "conv-head");
+  top.append(CONV.name, make("span", "meta", `${CONV.machine} · a made-up conversation`), ...head);
+  conv.append(top);
+  const beside = (at) => {
+    const box = make("div", "cards");
+    box.append(...cards(at));
+    return box;
+  };
+  const general = notes.filter((n) => !n.block);
+  if (cards && (general.length || (pending && !pending.block))) {
+    const row = make("div", "block general");
+    row.append(make("div", "gutter"), make("div", "body", general.length ? `${plural(general.length, "note")} on the whole conversation` : ""), beside(null));
+    conv.append(row);
+  }
+  for (const b of CONV.blocks) {
+    const row = make("div", `block ${b.who}${b.at === selected ? " selected" : ""}`);
+    row.dataset.at = b.at;
+    const mine = notes.filter((n) => n.block === b.at);
+    const gutter = make("div", "gutter");
+    gutter.append(make("span", "", b.time), make("span", "", b.who));
+    if (marks && mine.length) gutter.append(Object.assign(make("span", "mark", `↗${mine.length}`), { title: mine.map((n) => n.h.title).join("\n") }));
+    if (marks && mine.length) gutter.lastChild.dataset.note = mine[0].id;
+    const body = renderBody(b.text);
+    const mine2 = [...mine, ...(pending?.block === b.at ? [{ id: "pending", range: pending.range }] : [])];
+    markRanges(body, mine2.filter((n) => n.range));
+    const whole = mine2.filter((n) => !n.range).map((n) => n.id);
+    if (whole.length) {
+      body.classList.add("noted-block");
+      body.dataset.notes = whole.join(" ");
+    }
+    row.append(gutter, body);
+    if (cards) row.append(beside(b.at));
+    conv.append(row);
+  }
+  conv.append(tail ?? make("div", "prompt-box", "The prompt box"));
+  for (const e of conv.querySelectorAll('[data-notes~="pending"]')) e.classList.add("pending");
+  return conv;
+}
+/** Lights the marks and the card of one note, and no other. */
+function light(root, id) {
+  for (const e of root.querySelectorAll(".lit")) e.classList.remove("lit");
+  if (id) for (const e of root.querySelectorAll(`[data-notes~="${id}"], .card[data-note="${id}"]`)) e.classList.add("lit");
+}
+const markOf = (root, id) => root.querySelector(`[data-notes~="${id}"]`);
+/** What a new note is about: the selected text of one block, else the selected block, else the conversation. */
+function selectionTie(root, selected) {
+  const s = selection();
+  const body = (node) => (node.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest(".block[data-at] > .body");
+  if (s.rangeCount && !s.isCollapsed) {
+    const r = s.getRangeAt(0);
+    const from = body(r.startContainer);
+    if (from && root.contains(from)) {
+      const start = offsetIn(from, r.startContainer, r.startOffset);
+      const end = body(r.endContainer) === from ? offsetIn(from, r.endContainer, r.endOffset) : from.textContent.length;
+      if (end > start) return { block: from.parentElement.dataset.at, range: [start, end] };
+    }
+  }
+  return { block: selected, range: null };
+}
+/** The words of a tie for a person: "reply at 14:12 · “--speed 1.0 is real time…”". */
+function tieText(tie) {
+  if (!tie.block || !tie.range) return fromOf(tie.block);
+  const text = renderBody(blockAt(tie.block).text).textContent.slice(...tie.range);
+  return `${fromOf(tie.block)} · “${text.length > 44 ? `${text.slice(0, 44)}…` : text}”`;
+}
+
+/**
+ * A window's org document: rendered, or the whole file as source while an edit is open, as on the notes
+ * page. `hooks.top` gives what stands above it, `hooks.tie` gets a click on a note's yellow chip,
+ * `hooks.at` the heading of the cursor, `hooks.block` a link to a block, and `hooks.changed` runs after a write.
+ */
+function makeDoc(win, hooks, signal) {
+  const buffer = win.buffer;
+  let file = null;
+  let view = null;
+  let source = null;
+  let before = null;
+  const position = () => {
+    const c = caretIn(source ?? view);
+    return !c ? null : source ? offsetIn(source, c.node, c.offset) : Org.srcFromCaret(view, c.node, c.offset);
+  };
+  const keep = (y) => {
+    const rect = caretRect();
+    if (rect && y != null) buffer.scrollTop += rect.top - y;
+  };
+  function render() {
+    view = Org.render(file.doc);
+    view.contentEditable = "true";
+    view.spellcheck = false;
+    source = null;
+    buffer.replaceChildren(hooks.top(file), view);
+  }
+  /** Shows `f`, at the note `id` when one is given. False while an edit of another file is open. */
+  function show(f, id, focus = false) {
+    if (source) return false;
+    if (f !== file || !view?.isConnected) {
+      file = f;
+      render();
+      buffer.scrollTop = 0;
+    }
+    if (focus) view.focus({ preventScroll: true });
+    const h = id ? file.headings.find((x) => x.id === id) : null;
+    if (h) {
+      const place = Org.caretFromSrc(view, titleStart(h));
+      buffer.scrollTop += rectAt(place.node, place.offset).top - buffer.getBoundingClientRect().top - 90;
+      flash(place.node.parentElement.closest("[data-b]"));
+      if (focus) setCaret(place);
+    }
+    return true;
+  }
+  /** Renders the file anew after a change from outside this window. */
+  function refresh() {
+    if (!file || source || !view?.isConnected) return;
+    const top = buffer.scrollTop;
+    render();
+    buffer.scrollTop = top;
+  }
+  function edit() {
+    if (source || !view?.isConnected) return;
+    const c = caretIn(view);
+    const pos = c ? Org.srcFromCaret(view, c.node, c.offset) : 0;
+    const y = c ? caretRect().top : buffer.getBoundingClientRect().top + 90;
+    before = { pos: c ? pos : null, scrollTop: buffer.scrollTop };
+    source = make("pre", "src");
+    source.contentEditable = "plaintext-only";
+    source.spellcheck = false;
+    source.textContent = file.text;
+    view.replaceWith(source);
+    source.focus({ preventScroll: true });
+    setCaret(placeIn(source, pos));
+    keep(y);
+    say(HINT);
+  }
+  function finish(kept) {
+    if (!source) return;
+    const c = caretIn(source);
+    const pos = c ? offsetIn(source, c.node, c.offset) : 0;
+    const y = c ? caretRect().top : null;
+    const text = source.textContent.replace(/\n*$/, "\n");
+    const changed = text !== file.text;
+    if (kept && changed) reparse(file, text);
+    render();
+    view.focus({ preventScroll: true });
+    if (kept) {
+      setCaret(Org.caretFromSrc(view, pos));
+      keep(y);
+    } else {
+      if (before.pos != null) setCaret(Org.caretFromSrc(view, before.pos));
+      buffer.scrollTop = before.scrollTop;
+    }
+    if (kept && changed) hooks.changed?.(file);
+    say(!changed ? "Nothing changed" : kept ? `Wrote ${file.path}` : "Dropped the edit");
+  }
+  buffer.addEventListener(
+    "mousedown",
+    (e) => {
+      const chip = !source && view?.isConnected && e.target.closest?.(".doc > .tie");
+      if (!chip) return;
+      e.preventDefault();
+      hooks.tie(file.headings.findLast((h) => h.start < Number(chip.dataset.b.split(",")[0])), chip);
+    },
+    { signal },
+  );
+  buffer.addEventListener(
+    "click",
+    (e) => {
+      const href = !source && e.target.closest?.(".doc a.link")?.dataset.href;
+      if (!href) return;
+      const m = /^ama:(?:[^:#]+:)?([^:#]+)(?:#(.+))?$/.exec(href);
+      const target = href.startsWith("id:") && FILES.flatMap((f) => f.headings.map((h) => ({ f, h }))).find(({ h }) => h.id === href.slice(3));
+      if (m?.[1] === CONV.id) hooks.block(m[2] ?? null);
+      else if (target) hooks.note ? hooks.note(target.f, target.h.id) : show(target.f, target.h.id, true);
+      else say(`Would open ${href}`);
+    },
+    { signal },
+  );
+  document.addEventListener(
+    "selectionchange",
+    () => {
+      const c = !source && caretIn(view);
+      if (c && hooks.at) hooks.at(file.headings.findLast((h) => h.start <= Org.srcFromCaret(view, c.node, c.offset)) ?? null);
+    },
+    { signal },
+  );
+  return {
+    show,
+    refresh,
+    edit,
+    finish,
+    get file() {
+      return file;
+    },
+    get editing() {
+      return Boolean(source);
+    },
+    get showing() {
+      return Boolean(view?.isConnected || source?.isConnected);
+    },
+    /** The keys of an edit and of the rendered document. False for a key that is not one of them. */
+    sequence(keys, ctx) {
+      if (ctx.src && (keys === "C-c C-c" || keys === "C-c '")) finish(true);
+      else if (ctx.src && keys === "C-c C-k") finish(false);
+      else if (ctx.rendered && keys === "C-c '") edit();
+      else return false;
+    },
+  };
+}
+/** The line above the notes page of A and C: the way back to the conversation. */
+function backBar(file) {
+  const back = make("div", "back", `‹ ${CONV.name} `);
+  back.append(make("span", "", `· ${file.path} · the browser's Back goes back too`));
+  return back;
+}
+
+// A: each note stands as a card beside its block.
+function margin(signal) {
+  const one = makeWindow();
+  let view = "conversation";
+  let lit = null;
+  /** The tie and the file of a new note whose card is open. */
+  let draft = null;
+  /** The note whose card shows its field. */
+  let editing = null;
+  let selected = null;
+  let kept = 0;
+  const opened = new Set();
+  /** Where a new note goes: the file of the conversation's newest note. */
+  let target = fileAt("projects/tidepool.org");
+  const doc = makeDoc(
+    one,
+    { top: backBar, tie: (h) => visit({ view: "conversation", note: h.id }), block: (at) => visit({ view: "conversation", block: at }), note: (f, id) => visit({ view: "doc", path: f.path, id }) },
+    signal,
+  );
+  const foot = (note) => {
+    const e = make("div", "card-foot");
+    e.append(make("a", "where", where(note)));
+    return e;
+  };
+  function card(note) {
+    const c = make("div", `card${opened.has(note.id) ? " open" : ""}`);
+    c.dataset.note = note.id;
+    if (editing !== note.id) {
+      c.append(noteTitle(note), noteBody(note), foot(note));
+      return c;
+    }
+    const field = noteEditor(noteText(note), (text) => {
+      editing = null;
+      if (text != null && text !== noteText(note)) {
+        saveNote(note, text);
+        say(`Wrote ${note.file.path}`);
+      }
+      draw();
+      one.buffer.focus({ preventScroll: true });
+    });
+    c.append(field, make("div", "hint", HINT), foot(note));
+    return c;
+  }
+  function draftCard() {
+    const c = make("div", "card draft");
+    c.dataset.note = "pending";
+    const head = make("div", "capture-head", "New note in");
+    const field = noteEditor("", (text) => {
+      const { file, ...tie } = draft;
+      draft = null;
+      if (text) {
+        lit = addNote(file, text, tie);
+        target = file;
+        say(`Filed in ${file.path}`);
+      }
+      draw();
+      one.buffer.focus({ preventScroll: true });
+    });
+    head.append(fileSelect(draft.file, (f) => {
+      draft.file = f;
+      focusEnd(field);
+    }));
+    c.append(head, field, make("div", "hint", HINT));
+    return c;
+  }
+  /** Puts each card at the height of its marked text, under the cards before it. */
+  function align() {
+    const conv = one.buffer.firstElementChild;
+    for (const c of conv.querySelectorAll(".card")) c.classList.toggle("clamped", c.querySelector(".note-body")?.scrollHeight > 150);
+    if (conv.classList.contains("narrow")) return;
+    for (const cards of conv.querySelectorAll(".cards")) {
+      let used = 0;
+      const top = cards.getBoundingClientRect().top;
+      for (const c of cards.children) {
+        const mark = cards.parentElement.querySelector(`.noted[data-notes~="${c.dataset.note}"]`);
+        const gap = mark ? Math.max(0, mark.getBoundingClientRect().top - top - used - 4) : 0;
+        c.style.marginTop = `${gap}px`;
+        used += gap + c.offsetHeight + 8;
+      }
+    }
+  }
+  function draw() {
+    const notes = tiedNotes();
+    const top = one.buffer.scrollTop;
+    const conv = conversationElement({
+      cls: `margin${one.buffer.clientWidth < 640 ? " narrow" : ""}`,
+      notes,
+      pending: draft,
+      selected,
+      cards: (at) => [...notes.filter((n) => n.block === at).map(card), ...(draft && draft.block === at ? [draftCard()] : [])],
+    });
+    one.buffer.replaceChildren(conv);
+    one.buffer.scrollTop = top;
+    align();
+    light(one.buffer, lit);
+    const field = conv.querySelector("pre.note-edit");
+    if (field) focusEnd(field);
+    modeline();
+  }
+  function modeline() {
+    if (view === "doc") bar(one.line, [doc.file.path, doc.editing ? "Editing" : "Rendered"], message);
+    else bar(one.line, [CONV.name, plural(tiedNotes().length, "note")], message);
+  }
+  function step(by) {
+    const notes = tiedNotes();
+    const at = notes.findIndex((n) => n.id === lit);
+    lit = notes[Math.max(0, Math.min(notes.length - 1, at < 0 ? 0 : at + by))]?.id ?? null;
+    light(one.buffer, lit);
+    const c = lit && one.buffer.querySelector(`.card[data-note="${lit}"]`);
+    if (c) reveal(one.buffer, markOf(one.buffer, lit) ?? c);
+  }
+  const noteOf = (id) => tiedNotes().find((n) => n.id === id);
+  one.buffer.addEventListener("mouseover", (e) => {
+    const id = e.target.closest?.(".card")?.dataset.note ?? e.target.closest?.("[data-notes]")?.dataset.notes.split(" ")[0];
+    if (view === "conversation" && id && id !== "pending" && id !== lit && !draft && !editing) light(one.buffer, (lit = id));
+  }, { signal });
+  one.buffer.addEventListener("mouseup", (e) => {
+    const at = e.target.closest?.(".block[data-at]")?.dataset.at;
+    if (view !== "conversation" || !at) return;
+    selected = at;
+    for (const row of one.buffer.querySelectorAll(".block")) row.classList.toggle("selected", row.dataset.at === at);
+  }, { signal });
+  one.buffer.addEventListener("click", (e) => {
+    if (e.target.closest?.(".back")) return back();
+    const c = e.target.closest?.(".card");
+    if (view !== "conversation" || !c || c.dataset.note === "pending" || e.target.closest("pre, select")) return;
+    const note = noteOf(c.dataset.note);
+    if (e.target.closest(".where")) return visit({ view: "doc", path: note.file.path, id: note.id });
+    opened.has(note.id) ? opened.delete(note.id) : opened.add(note.id);
+    c.classList.toggle("open");
+    align();
+  }, { signal });
+  one.buffer.addEventListener("dblclick", (e) => {
+    const id = e.target.closest?.(".card")?.dataset.note;
+    if (view !== "conversation" || !id || id === "pending" || editing || draft) return;
+    editing = id;
+    draw();
+  }, { signal });
+  draw();
+  return {
+    doc,
+    modeline,
+    note() {
+      if (view !== "conversation" || draft || editing) return;
+      draft = { ...selectionTie(one.buffer, selected), file: target };
+      selection().removeAllRanges();
+      draw();
+      reveal(one.buffer, one.buffer.querySelector(".card.draft"), 160);
+    },
+    go(place) {
+      if (doc.editing) doc.finish(true);
+      if (place.view === "doc") {
+        if (view === "conversation") kept = one.buffer.scrollTop;
+        view = "doc";
+        doc.show(fileAt(place.path), place.id, true);
+        return modeline();
+      }
+      view = "conversation";
+      one.buffer.scrollTop = 0;
+      if (place.note) lit = place.note;
+      draw();
+      one.buffer.scrollTop = kept;
+      one.buffer.focus({ preventScroll: true });
+      const e = place.note ? one.buffer.querySelector(`.card[data-note="${place.note}"]`) : place.block ? one.buffer.querySelector(`.block[data-at="${place.block}"] .body`) : null;
+      if (!e) return;
+      reveal(one.buffer, (place.note && markOf(one.buffer, place.note)) || e);
+      flash(e);
+    },
+    sequence: (keys, ctx) => doc.sequence(keys, ctx),
+    key(key, e, ctx) {
+      if (view === "doc") return key === "e" && ctx.rendered ? doc.edit() : false;
+      if (key === "N") this.note();
+      else if (key === "n" || key === "p") step(key === "n" ? 1 : -1);
+      else if (key === "e" && lit && !draft) {
+        editing = lit;
+        draw();
+      } else if (key === "Enter" && lit) visit({ view: "doc", path: noteOf(lit).file.path, id: lit });
+      else return false;
+    },
+  };
+}
+
+// B: the conversation in one window, and the file with its notes in the other.
+function windows(signal) {
+  const left = makeWindow();
+  const right = makeWindow();
+  frame.classList.toggle("stacked", frame.clientWidth < 860);
+  let lit = null;
+  let draft = null;
+  let selected = null;
+  const doc = makeDoc(
+    right,
+    {
+      top: strip,
+      tie: (h) => toBlock(h.id),
+      block: (at) => {
+        const body = left.buffer.querySelector(`.block[data-at="${at}"] .body`);
+        if (!body) return;
+        reveal(left.buffer, body);
+        flash(body);
+      },
+      at: (h) => {
+        const id = h && tiedNotes().some((n) => n.id === h.id) ? h.id : null;
+        if (id === lit) return;
+        light(left.buffer, (lit = id));
+        if (id && markOf(left.buffer, id)) reveal(left.buffer, markOf(left.buffer, id));
+      },
+      changed: () => drawLeft(),
+    },
+    signal,
+  );
+  /** The files that hold notes of the conversation, each with its count. */
+  function strip(file) {
+    const e = make("div", "strip");
+    const counts = new Map();
+    for (const n of tiedNotes()) counts.set(n.file, (counts.get(n.file) ?? 0) + 1);
+    if (!counts.has(file)) counts.set(file, 0);
+    for (const [f, count] of counts) {
+      const button = make("button", "", `${f.path}${count ? ` ↗${count}` : ""}`);
+      button.dataset.path = f.path;
+      button.setAttribute("aria-pressed", String(f === file));
+      e.append(button);
+    }
+    return e;
+  }
+  function drawLeft() {
+    const notes = tiedNotes();
+    const general = notes.filter((n) => !n.block);
+    const head = general.length ? [Object.assign(make("span", "right", `↗${general.length} on the whole conversation`), { id: "general" })] : [];
+    const top = left.buffer.scrollTop;
+    left.buffer.replaceChildren(conversationElement({ notes, pending: draft, selected, marks: true, head }));
+    left.buffer.scrollTop = top;
+    light(left.buffer, lit);
+    modeline();
+  }
+  function modeline() {
+    const inRight = right.win.contains(document.activeElement);
+    left.win.classList.toggle("active", !inRight);
+    right.win.classList.toggle("active", inRight);
+    bar(left.line, [CONV.name, plural(tiedNotes().length, "note")], inRight ? "" : message);
+    bar(right.line, [doc.file?.path ?? "", doc.editing ? "Editing" : "Rendered"], inRight ? message : "");
+  }
+  /** Shows a note in its file, in the other window. */
+  function showNote(id) {
+    const note = tiedNotes().find((n) => n.id === id);
+    if (!note) return;
+    if (!doc.show(note.file, id)) return say("Finish the edit in the other window first");
+    light(left.buffer, (lit = id));
+    modeline();
+  }
+  /** Shows the text that a note is about, in the conversation. */
+  function toBlock(id) {
+    const mark = markOf(left.buffer, id);
+    light(left.buffer, (lit = id));
+    if (!mark) return say("This note is on the whole conversation");
+    reveal(left.buffer, mark);
+    flash(mark);
+  }
+  left.buffer.addEventListener("mouseup", (e) => {
+    const at = e.target.closest?.(".block[data-at]")?.dataset.at;
+    if (!at) return;
+    selected = at;
+    for (const row of left.buffer.querySelectorAll(".block")) row.classList.toggle("selected", row.dataset.at === at);
+  }, { signal });
+  left.buffer.addEventListener("click", (e) => {
+    if (!selection().isCollapsed) return;
+    const id = e.target.closest?.(".mark")?.dataset.note ?? e.target.closest?.(".noted")?.dataset.notes.split(" ")[0];
+    if (e.target.closest?.("#general")) showNote(tiedNotes().find((n) => !n.block).id);
+    else if (id && id !== "pending") showNote(id);
+  }, { signal });
+  right.buffer.addEventListener("click", (e) => {
+    const path = e.target.closest?.(".strip button")?.dataset.path;
+    if (path && !doc.show(fileAt(path), null, true)) say("Finish the edit first");
+    modeline();
+  }, { signal });
+  frame.addEventListener("focusin", modeline, { signal });
+  doc.show(fileAt("reports/eviction-report.org"));
+  drawLeft();
+  return {
+    doc,
+    modeline,
+    /** The new note stands at the end of the file that the other window shows, and its field takes the keys. */
+    note() {
+      if (draft) return;
+      if (doc.editing) return say("Finish the edit in the other window first");
+      draft = selectionTie(left.buffer, selected);
+      selection().removeAllRanges();
+      drawLeft();
+      const box = make("div", "draft-note");
+      const field = noteEditor("", (text) => {
+        const tie = draft;
+        draft = null;
+        box.remove();
+        if (text) {
+          lit = addNote(doc.file, text, tie);
+          doc.refresh();
+          doc.show(doc.file, lit, true);
+          say(`Filed in ${doc.file.path}`);
+        } else left.buffer.focus({ preventScroll: true });
+        drawLeft();
+      });
+      box.append(make("div", "tie", `↗ ${fromOf(draft.block)}${draft.block ? ` · ${CONV.name}` : ""}${draft.range ? " · marked text" : ""}`), field, make("div", "hint", HINT));
+      right.buffer.append(box);
+      right.buffer.scrollTop = right.buffer.scrollHeight;
+      focusEnd(field);
+      modeline();
+    },
+    go() {},
+    sequence(keys, ctx) {
+      if (keys !== "C-x o") return doc.sequence(keys, ctx);
+      if (right.win.contains(document.activeElement)) left.buffer.focus({ preventScroll: true });
+      else (right.buffer.querySelector("pre.note-edit, pre.src, .doc") ?? right.buffer).focus({ preventScroll: true });
+      modeline();
+    },
+    key(key, e, ctx) {
+      if (ctx.rendered) return key === "e" ? doc.edit() : false;
+      if (key === "N") this.note();
+      else if (key === "n" || key === "p") {
+        const notes = tiedNotes();
+        const at = notes.findIndex((n) => n.id === lit);
+        showNote(notes[Math.max(0, Math.min(notes.length - 1, at < 0 ? 0 : at + (key === "n" ? 1 : -1)))].id);
+        if (markOf(left.buffer, lit)) reveal(left.buffer, markOf(left.buffer, lit));
+      } else return false;
+    },
+  };
+}
+
+// C: the conversation only marks the text. A note shows when asked for, and a new one goes through a capture box.
+function capture(signal) {
+  const one = makeWindow();
+  one.win.style.position = "relative";
+  let view = "conversation";
+  let lit = null;
+  /** The note whose box is open. */
+  let peek = null;
+  /** The capture box: the tie and the file of a new note, or the note that it edits. */
+  let draft = null;
+  let selected = null;
+  let kept = 0;
+  let list = null;
+  const doc = makeDoc(
+    one,
+    { top: backBar, tie: sourcePeek, block: (at) => visit({ view: "conversation", block: at }), note: (f, id) => visit({ view: "doc", path: f.path, id }) },
+    signal,
+  );
+  const noteOf = (id) => tiedNotes().find((n) => n.id === id);
+  /** On the notes page: the text that a note is about, under its yellow chip. */
+  function sourcePeek(h, chip) {
+    if (chip.nextElementSibling?.classList.contains("source-peek")) return chip.nextElementSibling.remove();
+    const note = noteOf(h.id);
+    if (!note) return say("This note is tied to another conversation");
+    const box = make("div", "source-peek");
+    box.contentEditable = "false";
+    const head = make("div", "head", `${fromOf(note.block)} · ${CONV.name}`);
+    const link = make("a", "where", "Go to the conversation");
+    link.addEventListener("click", (e) => {
+      // The window's own click handler would close the note's box again.
+      e.stopPropagation();
+      visit({ view: "conversation", note: note.id });
+    });
+    head.append(link);
+    box.append(head);
+    if (note.block) {
+      const body = renderBody(blockAt(note.block).text);
+      if (note.range) markRanges(body, [{ id: note.id, range: note.range }]);
+      box.append(body);
+    }
+    chip.after(box);
+    const mark = box.querySelector(".noted");
+    if (mark) box.querySelector(".body").scrollTop = mark.offsetTop - box.querySelector(".body").offsetTop - 30;
+  }
+  function captureBox() {
+    const box = make("div", "capture");
+    const head = make("div", "capture-head");
+    const note = draft.edit && noteOf(draft.edit);
+    const field = noteEditor(note ? noteText(note) : "", (text) => {
+      const { file, edit, ...tie } = draft;
+      draft = null;
+      if (note && text != null && text !== noteText(note)) {
+        saveNote(note, text);
+        say(`Wrote ${note.file.path}`);
+      } else if (!note && text) {
+        lit = addNote(file, text, tie);
+        say(`Filed in ${file.path}`);
+      }
+      draw();
+      one.buffer.focus({ preventScroll: true });
+    });
+    if (note) head.append("Edit ·", make("span", "on", where(note)));
+    else head.append("New note in", fileSelect(draft.file, (f) => {
+      draft.file = f;
+      focusEnd(field);
+    }), make("span", "on", `on ${tieText(draft)}`));
+    box.append(head, field, make("div", "hint", HINT));
+    return box;
+  }
+  /** The box of the open note, under its marked text. */
+  function peekBox() {
+    const note = noteOf(peek);
+    const conv = one.buffer.firstElementChild;
+    const anchor = (note && markOf(conv, note.id)) ?? conv.querySelector(".conv-head");
+    if (!note) return;
+    const box = make("div", "peek");
+    const foot = make("div", "card-foot");
+    foot.append(make("a", "where", where(note)), make("span", "keys", "e edit · RET notes page · ESC close"));
+    box.append(noteTitle(note), noteBody(note), foot);
+    conv.append(box);
+    const from = conv.getBoundingClientRect();
+    const rects = anchor.classList.contains("noted") ? [...conv.querySelectorAll(`.noted[data-notes~="${note.id}"]`)].map((e) => e.getBoundingClientRect()) : [anchor.getBoundingClientRect()];
+    box.style.top = `${Math.max(...rects.map((r) => r.bottom)) - from.top + 6}px`;
+    box.style.left = `${Math.max(12, Math.min(rects[0].left - from.left, conv.clientWidth - box.offsetWidth - 12))}px`;
+  }
+  function draw() {
+    const notes = tiedNotes();
+    const button = Object.assign(make("span", "right", `↗ ${plural(notes.length, "note")}`), { id: "list" });
+    const top = one.buffer.scrollTop;
+    one.buffer.replaceChildren(conversationElement({ notes, pending: draft && !draft.edit ? draft : null, selected, marks: true, head: [button], tail: draft ? captureBox() : null }));
+    one.buffer.scrollTop = top;
+    light(one.buffer, lit);
+    if (peek) peekBox();
+    const field = one.buffer.querySelector("pre.note-edit");
+    if (field) focusEnd(field);
+    modeline();
+  }
+  function modeline() {
+    if (view === "doc") bar(one.line, [doc.file.path, doc.editing ? "Editing" : "Rendered"], message);
+    else bar(one.line, [CONV.name, plural(tiedNotes().length, "note")], message);
+  }
+  function showPeek(id) {
+    lit = peek = id;
+    draw();
+    const mark = markOf(one.buffer, id);
+    if (mark) reveal(one.buffer, mark);
+    else one.buffer.scrollTop = 0;
+  }
+  /** The notes of the conversation as a list to pick from. */
+  function openList() {
+    if (list) return;
+    list = make("div", "palette");
+    const input = make("input", "find");
+    input.placeholder = "A note of this conversation";
+    const rows = make("div", "list");
+    list.append(input, rows);
+    let at = 0;
+    let found = [];
+    const fill = () => {
+      const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      found = tiedNotes().filter((n) => terms.every((term) => `${n.h.title} ${n.h.todo ?? ""} ${where(n)} ${fromOf(n.block)}`.toLowerCase().includes(term)));
+      at = Math.max(0, Math.min(at, found.length - 1));
+      rows.replaceChildren(
+        ...found.map((n, k) => {
+          const row = make("div", `result${k === at ? " selected" : ""}`);
+          row.dataset.at = k;
+          const line = make("div", "line");
+          if (n.h.todo) line.append(make("span", `word ${n.h.done ? "done" : "open"}`, n.h.todo));
+          line.append(n.h.title, make("span", "from", fromOf(n.block)));
+          row.append(line, make("div", "path", where(n)));
+          return row;
+        }),
+      );
+    };
+    const close = (id) => {
+      list.remove();
+      list = null;
+      one.buffer.focus({ preventScroll: true });
+      if (id) showPeek(id);
+    };
+    input.addEventListener("input", fill);
+    input.addEventListener("keydown", (e) => {
+      const key = keyName(e);
+      e.stopPropagation();
+      if (key === "ArrowDown" || key === "C-n") at++;
+      else if (key === "ArrowUp" || key === "C-p") at--;
+      else if (key === "Enter") return close(found[at]?.id);
+      else if (key === "Escape" || key === "C-g") return close(null);
+      else return;
+      e.preventDefault();
+      fill();
+    });
+    rows.addEventListener("click", (e) => {
+      const row = e.target.closest(".result");
+      if (row) close(found[Number(row.dataset.at)].id);
+    });
+    one.win.append(list);
+    fill();
+    input.focus({ preventScroll: true });
+  }
+  one.buffer.addEventListener("mouseup", (e) => {
+    const at = e.target.closest?.(".block[data-at]")?.dataset.at;
+    if (view !== "conversation" || !at) return;
+    selected = at;
+    for (const row of one.buffer.querySelectorAll(".block")) row.classList.toggle("selected", row.dataset.at === at);
+  }, { signal });
+  one.buffer.addEventListener("click", (e) => {
+    if (e.target.closest?.(".back")) return back();
+    if (view !== "conversation" || !selection().isCollapsed || e.target.closest?.(".capture")) return;
+    const id = e.target.closest?.(".mark")?.dataset.note ?? e.target.closest?.(".noted")?.dataset.notes.split(" ")[0];
+    if (e.target.closest?.("#list")) openList();
+    else if (e.target.closest?.(".peek .where")) visit({ view: "doc", path: noteOf(peek).file.path, id: peek });
+    else if (e.target.closest?.(".peek")) return;
+    else if (id && id !== "pending") showPeek(id === peek ? null : id);
+    else if (peek) showPeek(null);
+  }, { signal });
+  draw();
+  return {
+    doc,
+    modeline,
+    note() {
+      if (view !== "conversation" || draft) return;
+      draft = { ...selectionTie(one.buffer, selected), file: fileAt("inbox.org"), edit: null };
+      selection().removeAllRanges();
+      peek = null;
+      draw();
+      // The marked text stays in view above the box.
+      const mark = one.buffer.querySelector(".pending");
+      const box = one.buffer.querySelector(".capture").getBoundingClientRect();
+      if (mark && (mark.getBoundingClientRect().bottom > box.top - 12 || mark.getBoundingClientRect().top < one.buffer.getBoundingClientRect().top + 40))
+        one.buffer.scrollTop += mark.getBoundingClientRect().bottom - box.top + 60;
+    },
+    go(place) {
+      if (doc.editing) doc.finish(true);
+      if (place.view === "doc") {
+        if (view === "conversation") kept = one.buffer.scrollTop;
+        view = "doc";
+        peek = null;
+        doc.show(fileAt(place.path), place.id, true);
+        return modeline();
+      }
+      view = "conversation";
+      one.buffer.scrollTop = 0;
+      draw();
+      one.buffer.scrollTop = kept;
+      one.buffer.focus({ preventScroll: true });
+      if (place.note) return showPeek(place.note);
+      const body = place.block && one.buffer.querySelector(`.block[data-at="${place.block}"] .body`);
+      if (!body) return;
+      reveal(one.buffer, body);
+      flash(body);
+    },
+    sequence: (keys, ctx) => doc.sequence(keys, ctx),
+    key(key, e, ctx) {
+      if (view === "doc") return key === "e" && ctx.rendered ? doc.edit() : false;
+      if (key === "N") this.note();
+      else if (key === "l") openList();
+      else if (key === "Escape" && peek) showPeek(null);
+      else if (key === "e" && peek && !draft) {
+        draft = { edit: peek };
+        peek = null;
+        draw();
+      } else if (key === "Enter" && peek) visit({ view: "doc", path: noteOf(peek).file.path, id: peek });
+      else if (key === "n" || key === "p") {
+        const notes = tiedNotes();
+        const at = notes.findIndex((n) => n.id === lit);
+        showPeek(notes[Math.max(0, Math.min(notes.length - 1, at < 0 ? 0 : at + (key === "n" ? 1 : -1)))].id);
+      } else return false;
+    },
+  };
+}
+
+// The page: the tabs, the keys, and the browser's history.
+const TABS = { margin, windows, capture };
+let tab = "";
+let current = null;
+let abort = null;
+let message = "";
+let prefix = "";
+function say(text) {
+  message = text;
+  current.modeline();
+}
+function show(name) {
+  abort?.abort();
+  abort = new AbortController();
+  frame.replaceChildren();
+  frame.className = "frame";
+  tab = name;
+  message = "";
+  for (const b of document.querySelectorAll("#tabs [data-tab]")) b.setAttribute("aria-pressed", String(b.dataset.tab === name));
+  document.getElementById("about").innerHTML = ABOUT[name];
+  document.getElementById("legend").innerHTML = LEGEND[name];
+  current = TABS[name](abort.signal);
+  // A sandboxed frame may refuse the history. The pages still work then, with their own way back.
+  try {
+    window.history.replaceState({ tab, view: "conversation" }, "");
+  } catch {}
+}
+/** Goes to a place as a step of the browser's history, so that Back comes back. */
+function visit(place) {
+  try {
+    window.history.pushState({ tab, ...place }, "");
+  } catch {}
+  current.go(place);
+}
+function back() {
+  if (window.history.state?.tab === tab && window.history.state.view === "doc") window.history.back();
+  else current.go({ view: "conversation" });
+}
+window.addEventListener("popstate", (e) => {
+  if (e.state?.tab === tab) current.go(e.state);
+});
+
+const MOVES = {
+  "C-f": ["forward", "character"],
+  "C-b": ["backward", "character"],
+  "C-n": ["forward", "line"],
+  "C-p": ["backward", "line"],
+  "C-a": ["backward", "lineboundary"],
+  "C-e": ["forward", "lineboundary"],
+  "M-f": ["forward", "word"],
+  "M-b": ["backward", "word"],
+};
+function keyName(e) {
+  const key = e.code.startsWith("Key") && (e.ctrlKey || e.altKey) ? e.code.slice(3).toLowerCase() : e.key;
+  return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${key}`;
+}
+frame.addEventListener("keydown", (e) => {
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key) || e.target.matches?.("select, input")) return;
+  const key = keyName(e);
+  const ctx = {
+    note: e.target.closest?.("pre.note-edit"),
+    src: e.target.closest?.("pre.src"),
+    rendered: e.target.closest?.('.doc[contenteditable="true"]'),
+  };
+  const field = ctx.note ?? ctx.src;
+  message = "";
+  if (prefix) {
+    const keys = `${prefix} ${key}`;
+    prefix = "";
+    e.preventDefault();
+    if (key === "Escape" || key === "C-g") return current.modeline();
+    if (ctx.note && (keys === "C-c C-c" || keys === "C-c C-k")) return ctx.note.finish(keys === "C-c C-c");
+    if (current.sequence(keys, ctx) === false) say(`${keys} does nothing here`);
+    return;
+  }
+  if (key === "C-x" || (key === "C-c" && selection().isCollapsed)) {
+    prefix = key;
+    e.preventDefault();
+    return say(`${key}-`);
+  }
+  let taken = true;
+  if ((field || ctx.rendered) && MOVES[key]) selection().modify(e.shiftKey ? "extend" : "move", ...MOVES[key]);
+  else if (field && key === "Escape") ctx.note ? ctx.note.finish(true) : current.doc.finish(true);
+  else if (field && key === "C-d") document.execCommand("forwardDelete");
+  else if (field && key === "C-k") {
+    selection().modify("extend", "forward", "lineboundary");
+    if (selection().isCollapsed) selection().modify("extend", "forward", "character");
+    document.execCommand("delete");
+  } else if (field) taken = key === "Tab";
+  else taken = current.key(key, e, ctx) !== false;
+  if (taken) e.preventDefault();
+  else current.modeline();
+});
+// A rendered document takes the cursor and no text.
+for (const type of ["beforeinput", "paste", "cut", "drop"])
+  frame.addEventListener(type, (e) => {
+    if (!e.target.closest?.("pre.src, pre.note-edit, input")) e.preventDefault();
+  });
+document.getElementById("tabs").addEventListener("mousedown", (e) => {
+  // The button must not take the selection that it works on.
+  if (e.target.id === "note") e.preventDefault();
+});
+document.getElementById("tabs").addEventListener("click", (e) => {
+  if (e.target.id === "note") current.note();
+  else if (e.target.dataset.tab) show(e.target.dataset.tab);
+});
+show("margin");
+</script>
+<script>
+// A check of the mockups, for `#test` in the address, and `#margin`, `#windows`, `#capture`, with `=peek`,
+// `=new`, or `=doc` for a state, for a screenshot.
+const hash = location.hash.slice(1);
+const press = (key, more = {}) => {
+  const target = frame.contains(document.activeElement) ? document.activeElement : frame;
+  const code = /^[a-zA-Z]$/.test(key) ? `Key${key.toUpperCase()}` : { "'": "Quote" }[key] ?? key;
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true, ...more }));
+};
+const chord = (...keys) => keys.forEach((k) => (k.length > 2 && k.startsWith("C-") ? press(k.slice(2), { ctrlKey: true }) : press(k)));
+/** Selects `words` in the text of the block of `time`. */
+function selectWords(time, words) {
+  const b = CONV.blocks.find((x) => x.time === time);
+  const body = frame.querySelector(`.block[data-at="${b.at}"] .body`);
+  const start = body.textContent.indexOf(words);
+  const from = placeIn(body, start);
+  const to = placeIn(body, start + words.length);
+  selection().setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+  body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+}
+const write = (text) => {
+  frame.querySelector("pre.note-edit").textContent = text;
+};
+const [name, state] = hash.split("=");
+if (TABS[name]) {
+  show(name);
+  frame.querySelector(".buffer").focus();
+  if (state === "new") {
+    selectWords("14:35", "I would start with a constant.");
+    current.note();
+    write("A constant for the margin\nNo setting until a deployment needs one.");
+  }
+  if (state === "peek") frame.querySelector(name === "capture" ? '.noted[data-notes^="replay-speed"]' : ".noted").click();
+  if (state === "doc") {
+    current.go({ view: "doc", path: "reports/eviction-report.org", id: "eviction-summary-q2w8e" });
+    frame.querySelector(".doc > .tie").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  }
+}
+if (hash === "test")
+  (async () => {
+    const out = [];
+    let failed = 0;
+    const check = (label, ok, detail = "") => {
+      if (!ok) failed++;
+      out.push(`${ok ? "ok  " : "FAIL"} ${label}${detail ? `: ${detail}` : ""}`);
+    };
+    const tick = () => new Promise((done) => setTimeout(done, 60));
+    const popped = () => new Promise((done) => window.addEventListener("popstate", () => setTimeout(done, 30), { once: true }));
+    const marked = (id) => [...frame.querySelectorAll(`.noted[data-notes~="${id}"]`)].map((e) => e.textContent).join("");
+    const count = () => tiedNotes().length;
+    try {
+      // A: the margin.
+      check("A: each note of the conversation has a card", frame.querySelectorAll(".card").length === 6 && count() === 6, String(frame.querySelectorAll(".card").length));
+      check("A: AMA_RANGE marks the text", marked("eviction-summary-q2w8e").startsWith("Tidepool evicts too late") && marked("eviction-summary-q2w8e").endsWith("only every 100 ms."));
+      check("A: a note on a whole block marks the block", frame.querySelector('.body.noted-block[data-notes="write-the-patch-u7i3o"]') !== null);
+      frame.querySelector(".buffer").focus();
+      selectWords("14:35", "I would start with a constant.");
+      press("N");
+      check("A: N opens a card with a field beside the text", document.activeElement?.matches("pre.note-edit") && frame.querySelector(".noted.pending")?.textContent === "I would start with a constant.");
+      write("A constant for the margin\nNo setting until a deployment needs one.");
+      chord("C-c", "C-c");
+      const a = tiedNotes().find((n) => n.h.title === "A constant for the margin");
+      check("A: C-c C-c files it in the file of the newest note", a?.file.path === "projects/tidepool.org" && a.file.text.includes(":AMA_SOURCE: ama:storm:cache-eviction-k3p9x#63012.0.mx7n1e8f") && /:AMA_RANGE: {2}0-30\n/.test(a.file.text), a?.file.path);
+      check("A: the new note has its card and its mark", frame.querySelectorAll(".card").length === 7 && marked(a.id) === "I would start with a constant.");
+      press("e");
+      write("A constant for the margin\nA setting can come later.");
+      press("Escape");
+      check("A: e edits the note in its card, and ESC keeps the edit", tiedNotes().find((n) => n.id === a.id).file.text.includes("A setting can come later.\n") && a.file.text.includes(`:ID:         ${a.id}`));
+      selectWords("14:12", "The values are not in the trace.");
+      press("N");
+      write("Dropped");
+      chord("C-c", "C-k");
+      check("A: C-c C-k drops a new note", count() === 7 && !frame.querySelector(".pending"));
+      frame.querySelector('.card[data-note="eviction-summary-q2w8e"] .where').click();
+      check("A: a card's file opens the notes page at the note", frame.querySelector(".doc .flash")?.textContent.includes("Summary") && history.state.view === "doc");
+      window.history.back();
+      await popped();
+      check("A: Back comes back to the conversation", frame.querySelector(".conv.margin") !== null);
+
+      // B: two windows.
+      show("windows");
+      const [left, right] = frame.querySelectorAll(".buffer");
+      left.querySelector('.noted[data-notes~="replay-speed-h4j6k"]').click();
+      check("B: a click on a mark shows the note in its file", right.querySelector(".flash")?.textContent.includes("How does the replay tool pick its speed?") && right.querySelector('.strip [aria-pressed="true"]').dataset.path === "inbox.org");
+      current.doc.show(fileAt("reports/eviction-report.org"), null, true);
+      const patch = fileAt("reports/eviction-report.org").text.indexOf("The same in =handle_append=");
+      setCaret(Org.caretFromSrc(right.querySelector(".doc"), patch));
+      await tick();
+      check("B: the cursor in a note lights its text in the conversation", left.querySelector('.body.noted-block.lit[data-notes="write-the-patch-u7i3o"]') !== null);
+      right.querySelector(".doc > .tie").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      check("B: a click on a note's chip shows its text in the conversation", left.querySelector(".noted.flash") !== null);
+      left.focus();
+      selectWords("14:12", "The values are not in the trace.");
+      press("N");
+      check("B: N opens a field at the end of the file in the other window", document.activeElement?.matches("pre.note-edit") && right.contains(document.activeElement));
+      write("Traces hold no values\nThe tool writes bytes of the right length.");
+      chord("C-c", "C-c");
+      const b = tiedNotes().find((n) => n.h.title === "Traces hold no values");
+      check("B: the note goes into the file that the window shows", b?.file.path === "reports/eviction-report.org" && right.querySelector(".flash")?.textContent.includes("Traces hold no values") && marked(b.id) === "The values are not in the trace.", b?.file.path);
+      press("e");
+      check("B: e opens the whole document as source", right.querySelector("pre.src") !== null);
+      chord("C-c", "C-k");
+      check("B: C-c C-k drops the edit", right.querySelector(".doc") !== null && !right.querySelector("pre.src"));
+
+      // C: capture and look.
+      show("capture");
+      frame.querySelector(".buffer").focus();
+      check("C: no note shows until asked for", !frame.querySelector(".peek, .card") && frame.querySelectorAll(".noted").length > 3);
+      frame.querySelector('.noted[data-notes~="replay-speed-h4j6k"]').click();
+      check("C: a click on a mark shows its note in a box", frame.querySelector(".peek")?.textContent.includes("How does the replay tool pick its speed?"));
+      press("Escape");
+      check("C: ESC closes the box", !frame.querySelector(".peek"));
+      selectWords("14:02", "The overshoot grows with the write rate");
+      press("N");
+      check("C: N opens the capture box, which names the text", document.activeElement?.matches("pre.note-edit") && frame.querySelector(".capture .on").textContent.includes("The overshoot grows with the write rate"));
+      write("Overshoot follows the write rate");
+      chord("C-c", "C-c");
+      const c = tiedNotes().find((n) => n.h.title === "Overshoot follows the write rate");
+      check("C: the capture goes into inbox.org", c?.file.path === "inbox.org" && marked(c.id) === "The overshoot grows with the write rate", c?.file.path);
+      press("l");
+      check("C: l lists the notes of the conversation", frame.querySelectorAll(".result").length === count());
+      press("Enter");
+      await tick();
+      check("C: RET in the list shows the note's box", frame.querySelector(".peek") !== null);
+      frame.querySelector('.noted[data-notes~="eviction-summary-q2w8e"]').click();
+      press("Enter");
+      check("C: RET in a box opens the notes page at the note", frame.querySelector(".doc .flash")?.textContent.includes("Summary"));
+      frame.querySelector(".doc > .tie").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      check("C: a click on the chip shows the text that the note is about", frame.querySelector(".source-peek .noted")?.textContent.startsWith("Tidepool evicts too late"));
+      frame.querySelector(".source-peek .where").click();
+      check("C: from there back to the conversation, at the note", frame.querySelector(".conv .peek")?.textContent.includes("Summary"));
+    } catch (err) {
+      failed++;
+      out.push(`FAIL threw: ${err.stack ?? err}`);
+    }
+    const box = document.getElementById("test-out");
+    box.hidden = false;
+    box.textContent = `${failed ? "FAILED" : "PASSED"} ${out.length - failed}/${out.length}\n${out.join("\n")}`;
+  })();
+</script>
+</body>
+</html>

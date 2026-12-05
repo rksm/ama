@@ -1,0 +1,18 @@
+#+title: Kiln log
+
+* Target without tags
+Fire the test tiles at cone 6.
+
+* TODO Target with other tags                                      :old:kiln:
+** DONE Target with tags close by :old:
+CLOSED: [2026-12-01 Tue 09:15]
+*** Target at the third level
+Mix 2 kg of the base glaze.
+
+* Other note                                                          :kiln:
+It stays as it is.
+
+* TODO Target with a long title that runs on and on until it meets the tags, and then some
+* Target mit Umlauten: Öfen prüfen · größer
+* [#A] Target with a priority and a count [1/3]                       :old:
+* Target, the last one

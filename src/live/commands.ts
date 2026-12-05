@@ -51,8 +51,9 @@ export const USAGE = `Usage:
       object, and print the result as JSON. COMPONENT is server, page/ID,
       app/ID, or runner/SESSION/ID as ama live status lists them, or runner/ID
       in this machine's session.
-  ama live log
-      Each apply, undo, and evaluation, with its result.
+  ama live log [--json]
+      Each apply, undo, and evaluation, with its result. With --json, prints
+      the entries as a JSON array.
   ama live merge
       Merge the branch live into main with a merge commit, and push main.
       The merge runs in the repo's worktree of main, from any of its worktrees.
@@ -95,8 +96,13 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
       case "status":
         await status(service, env, say);
         return 0;
-      case "log":
-        for (const e of await readLog(env)) {
+      case "log": {
+        const entries = await readLog(env);
+        if (flags.json) {
+          say(JSON.stringify(entries));
+          return 0;
+        }
+        for (const e of entries) {
           const when = new Date(e.at)
             .toISOString()
             .slice(0, 19)
@@ -109,6 +115,7 @@ export async function liveCommand(args: string[], env: Env): Promise<number> {
           );
         }
         return 0;
+      }
       case "merge": {
         const commit = await merge(dir, env);
         say(
@@ -144,6 +151,7 @@ function parse(command: string | undefined, args: string[]) {
       unit: { type: "string" },
       url: { type: "string" },
       here: { type: "boolean", default: false },
+      json: { type: "boolean", default: false },
       // A dashboard's machine client names its session in every command.
       session: { type: "string" },
     },
@@ -151,6 +159,9 @@ function parse(command: string | undefined, args: string[]) {
   });
   if (values.here && command !== "apply" && command !== "undo") {
     throw new Error("--here goes with apply and undo");
+  }
+  if (values.json && command !== "log") {
+    throw new Error("--json goes with log");
   }
   const wanted = command === "eval" ? 2 : command === "take" ? 1 : 0;
   if (positionals.length !== wanted) {

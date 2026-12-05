@@ -23,7 +23,7 @@ import {
   toStint,
 } from "./chain.ts";
 import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
-import { markerText } from "./marker.ts";
+import { branchStartPrefix, branchStartText, markerText } from "./marker.ts";
 import type { Agent, ConversationRef, Page, Ssh } from "./read.ts";
 
 // The fixtures in fixtures/chain are one conversation of three stints: it
@@ -627,9 +627,20 @@ test("a compaction right after a switch keeps lines of the imported part too", a
   ]);
 });
 
-test("Codex's kept copies find the newest prompt of their text, also with an image or a view block", async () => {
+test("Codex's kept copies find the newest prompt of their text, also with an image, a view block, or the marker of a branch's start", async () => {
   const path = join(home, "codex-kept.jsonl");
-  const view = viewPrefix('{"tab":"x"}');
+  // A branch's first prompt from Clippy's box: the marker, then the block.
+  const view =
+    branchStartPrefix(
+      branchStartText({
+        agent: "b2",
+        name: "try b",
+        parent: "a1",
+        parentName: "relay",
+        turns: 2,
+        folder: "/tmp/relay",
+      }),
+    ) + viewPrefix('{"tab":"x"}');
   const prompt = (ordinal: number, turn: string, text: string) => ({
     ordinal,
     type: "event_msg",

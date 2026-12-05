@@ -1,7 +1,8 @@
-import { describe, expect, setSystemTime, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NoAnswer } from "../conversation/read.ts";
 import {
   type QuotaAccount,
   type QuotaJson,
@@ -969,6 +970,63 @@ describe("QuotaPusher and pushQuotaSnapshot", () => {
     await pusher.flushed();
     expect(sent[2]).toEqual({ target: "agent-1", error: "third" });
     pusher.stop();
+  });
+
+  test("warns when a machine does not answer, and pushes the newest snapshot once it is online again", async () => {
+    // A Mac that sleeps while its watch still shows it online.
+    const airy: Target = { id: "airy", label: "airy", ssh: ["ssh", "airy"] };
+    let asleep = true;
+    const sent: (string | null)[] = [];
+    const pusher = new QuotaPusher(async (_target, snapshot) => {
+      if (asleep)
+        throw new NoAnswer(
+          "pushing quota to airy took more than 10 s, or the server stopped",
+        );
+      sent.push(snapshot.error);
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      pusher.update({ quota: null, error: "first" }, [airy]);
+      await pusher.flushed();
+      // The watch then finds airy offline, so the next update leaves it out.
+      pusher.update({ quota: null, error: "second" }, []);
+      asleep = false;
+      // airy wakes, and the server syncs it as it comes online.
+      pusher.sync(airy);
+      await pusher.flushed();
+      expect(sent).toEqual(["second"]);
+      expect(warn.mock.calls.map(String)).toEqual([
+        "ama: airy did not answer the quota's push: pushing quota to airy took more than 10 s, or the server stopped",
+      ]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      pusher.stop();
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  test("logs an error when a machine that answers fails the push", async () => {
+    const pusher = new QuotaPusher(async () => {
+      throw new Error("could not write quota.json on airy");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      pusher.update({ quota: null, error: null }, [
+        { id: "airy", label: "airy", ssh: ["ssh", "airy"] },
+      ]);
+      await pusher.flushed();
+      expect(error.mock.calls.map(String)).toEqual([
+        "ama: pushing quota to airy failed: could not write quota.json on airy",
+      ]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      pusher.stop();
+      warn.mockRestore();
+      error.mockRestore();
+    }
   });
 
   test("Quota.start fetches immediately when active() holds", async () => {

@@ -54,6 +54,11 @@ export interface TurnFold {
   turns: Turn[];
   last: Spent | null;
   named: { model: string; effort: string | null } | null;
+  /**
+   * Inside a merge of turns as history, whose turns are the source's: they
+   * count nowhere here (BRIEF.org, "Merges").
+   */
+  merging?: boolean;
 }
 
 export const emptyFold = (): TurnFold => ({
@@ -75,14 +80,30 @@ export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
       fold.named = { model: item.model, effort: item.effort };
       continue;
     }
-    const starts = item.kind === "prompt" || (whole && fold.turns.length === 0);
+    // lessismore: a merge whose end never came, as when its runner died
+    // during it, hides the turns after it. Revisit when one shows up.
+    if (item.kind === "divider" && item.merge?.as === "history") {
+      fold.merging = true;
+      continue;
+    }
+    if (item.kind === "divider" && item.mergeEnd !== undefined) {
+      fold.merging = false;
+      continue;
+    }
+    if (fold.merging) continue;
+    // A merge as a prompt is a divider, and the target's turn on it.
+    const prompt =
+      item.kind === "prompt" || (item.kind === "divider" && item.merge)
+        ? item.text
+        : null;
+    const starts = prompt !== null || (whole && fold.turns.length === 0);
     if (starts) {
       if (Number.isNaN(time)) continue;
       fold.turns.push({
         at: time,
         took: 0,
         first: null,
-        chars: item.kind === "prompt" ? item.text.length : 0,
+        chars: prompt?.length ?? 0,
         model: null,
         effort: null,
         input: 0,
@@ -95,7 +116,7 @@ export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
         errors: [],
         interrupted: false,
       });
-      if (item.kind === "prompt") continue;
+      if (prompt !== null) continue;
     }
     const turn = fold.turns.at(-1);
     if (!turn) continue;

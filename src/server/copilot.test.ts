@@ -3,7 +3,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG } from "./config.ts";
-import { askCopilot, insertedTexts, stopCopilot, suggest } from "./copilot.ts";
+import {
+  askCopilot,
+  copilotStatus,
+  insertedTexts,
+  setCopilotLog,
+  stopCopilot,
+  suggest,
+} from "./copilot.ts";
+import { LogBuffer } from "./log-buffer.ts";
 import type { Store } from "./state.ts";
 
 test("Copilot's items give the texts that only add at the cursor", () => {
@@ -121,4 +129,26 @@ test("The route checks the body and the switch", async () => {
   expect((await post({ ...body, cursor: 3 })).status).toBe(400);
   expect((await post({ ...body, more: 1 })).status).toBe(400);
   expect((await post("x")).status).toBe(400);
+});
+
+test("setCopilotLog and copilotStatus track lifecycle, pid, and completion count", async () => {
+  stopCopilot();
+  const log = new LogBuffer(50);
+  setCopilotLog(log);
+  try {
+    const server = standIn("status-hook");
+    const before = copilotStatus().completions;
+    expect(await ask(server.command, "hello")).toEqual([" done"]);
+    const st = copilotStatus();
+    expect(st.running).toBe(true);
+    expect(typeof st.pid).toBe("number");
+    expect(st.completions).toBe(before + 1);
+    expect(log.slice().entries.some((e) => e.text.includes("ready"))).toBe(
+      true,
+    );
+  } finally {
+    stopCopilot();
+    setCopilotLog(null);
+  }
+  expect(copilotStatus().running).toBe(false);
 });

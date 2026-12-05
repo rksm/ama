@@ -1,0 +1,14 @@
+#+title: Kiln log
+
+* Target without tags
+Fire the test tiles at cone 6.
+
+* TODO Target with tags                                            :old:kiln:
+** DONE Target with tags close by :old:
+CLOSED: [2026-12-01 Tue 09:15]
+
+* Other note                                                          :kiln:
+It stays as it is.
+
+* TODO Target with a long title that runs on and on until it meets the tags, and then some :old:
+* Target, the last one                                                 :old:

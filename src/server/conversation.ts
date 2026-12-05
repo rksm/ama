@@ -235,14 +235,15 @@ export async function handleConversationRequest(
   }
   if (path.action === "subagents") {
     try {
+      const harness =
+        agent.record.harness ?? agent.record.conversation?.agent ?? "";
+      const subagents = (
+        await reader.listSubagents(agent.record, target.ssh, req.signal)
+      ).map((s) => fillSubagentWindow(s, harness, store));
       const list: SubagentList = {
         machine: target.label,
         ...store.labels(target.id, agent.record),
-        subagents: await reader.listSubagents(
-          agent.record,
-          target.ssh,
-          req.signal,
-        ),
+        subagents,
       };
       return Response.json(list, { headers: NO_STORE });
     } catch (err) {
@@ -658,4 +659,23 @@ function byteOffset(text: string | null): number | null {
   if (text === null || !/^\d+$/.test(text)) return null;
   const offset = Number(text);
   return Number.isSafeInteger(offset) ? offset : null;
+}
+
+/**
+ * Fills in a subagent's context window from the store's learned model windows
+ * when the transcript did not name one (as in Antigravity), or refines Claude's
+ * 1M default when a record named another window for that model.
+ */
+function fillSubagentWindow(
+  subagent: Subagent,
+  harness: string,
+  store: Store,
+): Subagent {
+  const { context, model } = subagent;
+  if (!harness || !context || !model?.model) return subagent;
+  if (context.window !== null && harness !== "claude") return subagent;
+  const id = model.effort ? `${model.model}-${model.effort}` : model.model;
+  const known = store.modelWindow(harness, { id, model: model.model });
+  if (known === null || known === context.window) return subagent;
+  return { ...subagent, context: { ...context, window: known } };
 }

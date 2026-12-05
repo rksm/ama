@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { cannedUsage } from "./fixtures/quota.ts";
+import { LogBuffer } from "./log-buffer.ts";
 import type { Target } from "./machine.ts";
 import { ProxySessions, watchUsage } from "./quota-sessions.ts";
 
@@ -86,6 +87,30 @@ test("starts the stream once, and again after it ended", async () => {
   sessions.start(config, here);
   expect(starts).toBe(2);
   sessions.stop();
+});
+
+test("tracks connected state and records stream connect and disconnect in its log buffer", async () => {
+  const log = new LogBuffer(20);
+  let end = () => {};
+  const sessions = new ProxySessions(
+    async (_config, _target, signal) => {
+      await new Promise<void>((resolve) => {
+        end = resolve;
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+    () => null,
+    log,
+  );
+  expect(sessions.connected).toBe(false);
+  sessions.start({} as Config["quota"], { ...here, label: "storm" });
+  expect(sessions.connected).toBe(true);
+  end();
+  await Bun.sleep(0);
+  expect(sessions.connected).toBe(false);
+  const texts = log.slice().entries.map((e) => e.text);
+  expect(texts.some((t) => t.includes("Connecting"))).toBe(true);
+  expect(texts.some((t) => t.includes("disconnected"))).toBe(true);
 });
 
 test("subscribes with the key over the Redis protocol and reads each record", async () => {

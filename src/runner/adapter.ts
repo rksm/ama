@@ -55,7 +55,7 @@ export interface AdapterOptions {
    * before the start is done, since the runner drops the exit meanwhile.
    */
   from:
-    | { conversation: Conversation; fork: boolean }
+    | { conversation: Conversation; fork: boolean; cut?: ForkCut }
     | { history: History }
     | null;
   model: string | null;
@@ -68,6 +68,17 @@ export interface AdapterOptions {
 }
 
 /**
+ * Where a fork at a block ends (BRIEF.org, "Branches"): the harness's IDs of
+ * the prompt of the last turn that the fork keeps, and of the next turn's
+ * prompt, the first that it drops. Each adapter takes the one that its
+ * harness forks or rewinds at.
+ */
+export interface ForkCut {
+  last: string;
+  next: string;
+}
+
+/**
  * What a harness switch hands to the next harness (BRIEF.org, "The harness
  * switch"): the received conversation, and the marker that
  * ends the imported part.
@@ -77,6 +88,43 @@ export interface History {
   marker: { id: string; text: string };
   /** The source stint's harness and conversation ID, for route-specific converters such as OmniSession. */
   source?: { harness: Harness; id: string };
+}
+
+/**
+ * A merge of turns as history (BRIEF.org, "Merges"): the source's
+ * received conversation, which goes after the opening marker and before
+ * the end marker (marker.ts).
+ */
+export interface MergeHistory {
+  id: string;
+  items: readonly Received[];
+  /** The opening marker's text (mergeMarkerText). */
+  marker: string;
+  /** The end marker's text (mergeEndText). */
+  end: string;
+}
+
+/**
+ * How long each step of an adapter's merge may take. The runner sets no
+ * limit on a whole merge, so that its queue does not move on while the
+ * adapter still writes the merge, and the adapter stops at the first step
+ * that runs out.
+ */
+export const MERGE_STEP_MS = 30_000;
+
+/** Rejects with `what` when the promise takes longer than `ms`. */
+export function inTime<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(what)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 export interface Attach {
@@ -215,6 +263,14 @@ export interface Adapter {
    * changes no files. It runs also during a turn and while a request waits.
    */
   side(question: string, history: SideExchange[]): Promise<string>;
+  /**
+   * Appends a merge's turns to the end of the conversation's history,
+   * between its two markers. The runner calls it only while no turn runs.
+   * It starts no turn, the conversation keeps its ID, and it resolves once
+   * the harness holds the turns. An adapter without it takes a merge as one
+   * prompt with the turns as text.
+   */
+  merge?(merge: MergeHistory): Promise<void>;
   /** Lists the conversations in the harness's data folder, when the runner supplies them. */
   sessions?(): Promise<HarnessSession[]>;
   /**

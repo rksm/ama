@@ -141,7 +141,24 @@ async function writeSubagent(id: string, meta: object) {
   const sidechain = { isSidechain: true, agentId: id };
   await Bun.write(
     join(SUBAGENTS, `agent-${id}.jsonl`),
-    user(`The task of ${id}.`, sidechain) + reply(`${id} is done.`),
+    user(`The task of ${id}.`, sidechain) +
+      line({
+        type: "assistant",
+        ...sidechain,
+        effort: "xhigh",
+        message: {
+          role: "assistant",
+          model: "claude-opus-5-5",
+          content: [{ type: "text", text: `${id} is done.` }],
+          stop_reason: "end_turn",
+          usage: {
+            input_tokens: 10,
+            cache_creation_input_tokens: 990,
+            cache_read_input_tokens: 249_000,
+            output_tokens: 0,
+          },
+        },
+      }),
   );
   await Bun.write(
     join(SUBAGENTS, `agent-${id}.meta.json`),
@@ -326,6 +343,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the agent's linkw I",
     "Copy the session IDw s",
     "Copy the folderw d",
+    "View runner log",
     "Refresh the summaryg",
     "✓Show summaryt s",
     "Show contextt c",
@@ -1733,13 +1751,11 @@ test("C-c f, as F, with an open side chat forks with its questions as the first 
   await type("/btw Why the cap?");
   await press("RET");
   await waitFor(async () => (await answers()) === 1, "the answer");
-  expect(await text("#dock .side-fork")).toBe("Keep as fork");
+  expect(await text("#dock .side-fork")).toBe("Keep as a branch");
   // C-c f forks from the prompt box, where F types (as in "First?" above).
   await press("C-c f");
   await until(`document.getElementById("fork-dialog").open`);
-  expect(await text("#fork-title")).toBe(
-    "Fork this agent with the side questions",
-  );
+  expect(await text("#fork-title")).toBe("New branch with the side questions");
   expect(await js<boolean>(`document.getElementById("fork-side").hidden`)).toBe(
     false,
   );
@@ -2321,7 +2337,7 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
     expect(await text("#dock .copilot")).toBeNull();
     // copilot-mode turns the suggestions off for this browser.
     await press("M-x");
-    await type("Turn Copilot");
+    await type("copilot-mode");
     await press("RET");
     await waitFor(
       async () =>
@@ -2602,7 +2618,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   // insert-snippet lists all of them, and the pick replaces the selected text.
   await press("C-x h");
   await press("M-x");
-  await type("insert a snippet");
+  await type("snippet-insert");
   await press("RET");
   await until(
     `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
@@ -2621,7 +2637,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   // new-snippet asks for a name and makes a file with the box's text as its
   // body. The server opens it in the editor, here a stand-in.
   await press("M-x");
-  await type("make a new snippet");
+  await type("snippet-new");
   await press("RET");
   await until(
     `document.getElementById("palette-input").placeholder === "Name of the new snippet"`,
@@ -3997,6 +4013,19 @@ test("a subagent's page is read-only, lists the agent's subagents, and q goes ba
   expect(await js<boolean>(`document.getElementById("status").disabled`)).toBe(
     true,
   );
+  expect(await js<boolean>(`document.getElementById("model").hidden`)).toBe(
+    false,
+  );
+  expect(await js<boolean>(`document.getElementById("model").disabled`)).toBe(
+    true,
+  );
+  expect(await text("#model .model-name")).toBe("claude-opus-5-5");
+  expect(await text("#model .effort")).toBe(" xhigh");
+  expect(await js<boolean>(`document.getElementById("context").hidden`)).toBe(
+    false,
+  );
+  expect(await text("#context")).toContain("25%");
+  expect(await text("#context")).toContain("250k of 1000k");
   expect(await text("#back")).toBe("◀");
   expect(await js<string>(`document.getElementById("back").ariaLabel`)).toBe(
     "Parent agent",
@@ -4041,6 +4070,12 @@ test("s opens the list of subagents with the focus on its first row, and RET ope
   expect(await listOpen()).toBe(true);
   expect(await js<string>("document.activeElement.pathname")).toBe(
     subagentPath(),
+  );
+  expect(await text("#subagents .subagent .subagent-model")).toBe(
+    "claude-opus-5-5 xhigh",
+  );
+  expect(await text("#subagents .subagent .subagent-context")).toContain(
+    "25% (250k of 1000k)",
   );
   await press("ESC");
   await until(`!document.getElementById("subagents").matches(":popover-open")`);
@@ -4101,7 +4136,7 @@ test("the conversation mounts again in the same document after a subagent's and 
 
   // The Recently closed page, and Back to the agent and the subagent.
   await press("M-x");
-  await type("Open the Recently closed page");
+  await type("closed-open");
   await press("RET");
   await until(`!!document.querySelector(".buffer.recently-closed")`);
   expect(await openStreams()).toBe(1);
@@ -5079,7 +5114,7 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
   expect(await text("#fork-where")).toContain(`"chat"`);
   // The name is selected, so typing replaces it.
   expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
-    "chat fork",
+    "chat branch",
   );
   expect(await js<string>("document.activeElement.id")).toBe("fork-tab");
   await press("C-g");

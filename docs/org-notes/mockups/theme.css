@@ -1,0 +1,133 @@
+/* The look of ama's pages, cut down for the mockups: its colors, its two
+   fonts, a window with a mode line, and a rendered org document. */
+@font-face { font-family: "Iosevka"; src: url("../../../src/page/fonts/iosevka-400.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Iosevka"; src: url("../../../src/page/fonts/iosevka-600.woff2") format("woff2"); font-weight: 600; }
+@font-face { font-family: "Ama Sans"; src: url("../../../src/page/fonts/ama-sans-400.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Ama Sans"; src: url("../../../src/page/fonts/ama-sans-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Ama Sans"; src: url("../../../src/page/fonts/ama-sans-600.woff2") format("woff2"); font-weight: 600; }
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f8fa, #1f2329);
+  --text: light-dark(#1c222a, #d5dbe2);
+  --dim: light-dark(#5f6874, #868f9b);
+  --ml: light-dark(#a6bcd5, #2e4057);
+  --ml-text: light-dark(#0f1a26, #e8eef5);
+  --ml-dim: light-dark(#27384b, #b4c1d0);
+  --ml-sep: light-dark(#859fbe, #46607f);
+  --hdr: light-dark(#e8ecf1, #272c33);
+  --hdr-sep: light-dark(#cdd4dd, #3a424c);
+  --sel: light-dark(#e1e8f1, #2a3441);
+  --rule: light-dark(#dce1e7, #2e343c);
+  --edge: light-dark(#a3adb9, #4e5864);
+  --menu: light-dark(#ffffff, #262c34);
+  --focus: light-dark(#14202e, #e8eef5);
+  --code: light-dark(#edf0f4, #181c21);
+  --inline: light-dark(#e2e7ee, #2e353e);
+  --needs: light-dark(#8f5200, #f0b35c);
+  --working: light-dark(#1a65a8, #6cb6ff);
+  --done: light-dark(#276b43, #8ccb7e);
+  --note: light-dark(#6f6500, #dccf6a);
+  --note-wash: color-mix(in srgb, var(--note) 13%, transparent);
+  --mono: "Iosevka", ui-monospace, monospace;
+  --prose: "Ama Sans", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 14px/1.45 var(--mono); padding: 10px; }
+
+/* The mockup's own frame: tabs and the lines that explain a tab. */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.tabs button {
+  font: 600 13px var(--mono); color: var(--text); background: var(--hdr);
+  border: 1px solid var(--edge); border-radius: 4px; padding: 5px 10px; cursor: pointer;
+}
+.tabs button[aria-pressed="true"] { background: var(--ml); color: var(--ml-text); border-color: var(--ml-sep); }
+.about { font: 14px/1.45 var(--prose); color: var(--dim); margin: 0 0 8px; max-width: 900px; }
+.about kbd, .legend kbd {
+  font: 12px var(--mono); color: var(--text); background: var(--inline);
+  border-radius: 3px; padding: 1px 4px;
+}
+.legend { font: 13px/1.6 var(--prose); color: var(--dim); margin: 8px 0 0; }
+
+/* A window of ama: a buffer that scrolls, and a mode line under it. */
+.frame { display: flex; gap: 0; border: 1px solid var(--hdr-sep); border-radius: 4px; overflow: hidden; }
+.frame.stacked { flex-direction: column; }
+.window { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.window + .window { border-left: 1px solid var(--hdr-sep); }
+.frame.stacked .window + .window { border-left: 0; border-top: 1px solid var(--hdr-sep); }
+.buffer { flex: 1 1 0; min-height: 0; overflow: auto; position: relative; outline: none; }
+.modeline {
+  display: flex; gap: 0; background: var(--ml); color: var(--ml-text);
+  font: 13px/22px var(--mono); white-space: nowrap; overflow: hidden;
+}
+.window:not(.active) .modeline { background: var(--hdr); color: var(--dim); }
+.modeline span { padding: 0 9px; border-right: 1px solid var(--ml-sep); }
+.window:not(.active) .modeline span { border-color: var(--hdr-sep); }
+.modeline .name { font-weight: 600; }
+.modeline .grow { flex: 1; border-right: 0; }
+.modeline span:empty:not(.grow) { display: none; }
+
+/* A rendered org document. */
+.doc { font: 16px/25px var(--prose); padding: 18px 26px 60px; max-width: 760px; outline: none; caret-color: var(--focus); }
+.doc h1.title { font: 600 27px/34px var(--prose); margin: 0 0 4px; }
+.doc .h { font-family: var(--prose); font-weight: 600; margin: 22px 0 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.doc .h.l1 { font-size: 22px; line-height: 30px; border-bottom: 1px solid var(--rule); padding-bottom: 3px; }
+.doc .h.l2 { font-size: 18px; line-height: 26px; }
+.doc .h.l3, .doc .h.l4 { font-size: 16px; line-height: 25px; }
+.doc .h .todo { font: 600 13px var(--mono); padding: 1px 6px; border-radius: 3px; align-self: center; }
+.doc .h .todo.open { color: var(--needs); background: color-mix(in srgb, var(--needs) 14%, transparent); }
+.doc .h .todo.done { color: var(--done); background: color-mix(in srgb, var(--done) 14%, transparent); }
+.doc .h.is-done .title-text { color: var(--dim); }
+.doc .h .tags { margin-left: auto; display: flex; gap: 4px; align-self: center; }
+.doc .tag { font: 12px var(--mono); color: var(--dim); background: var(--hdr); border-radius: 3px; padding: 0 5px; }
+.doc p { margin: 0 0 12px; }
+.doc .kw, .doc .planning { font: 12px/20px var(--mono); color: var(--dim); margin: 0 0 2px; }
+.doc .tie, .doc .drawer {
+  display: block; width: fit-content; font: 12px/20px var(--mono); border-radius: 3px; padding: 0 7px; margin: 0 0 8px;
+  cursor: pointer; user-select: none;
+}
+.doc .tie { color: var(--note); background: var(--note-wash); }
+.doc .drawer { color: var(--dim); background: var(--hdr); }
+.doc .list { margin: 0 0 12px; }
+.doc .li { display: flex; gap: 8px; }
+.doc .li .bullet { color: var(--dim); flex: none; min-width: 12px; user-select: none; }
+.doc .li .box {
+  flex: none; width: 15px; height: 15px; margin-top: 5px; border: 1.5px solid var(--working); border-radius: 3px;
+  cursor: pointer; user-select: none; position: relative;
+}
+.doc .li.checked .box { background: var(--working); }
+.doc .li.checked .box::after {
+  content: ""; position: absolute; left: 3.5px; top: 0.5px; width: 4px; height: 8px;
+  border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.doc .li.checked .item-text { color: var(--dim); text-decoration: line-through; text-decoration-color: var(--edge); }
+.doc table { border-collapse: collapse; margin: 4px 0 14px; font-size: 15px; }
+.doc th, .doc td { border: 1px solid var(--rule); padding: 3px 12px; text-align: left; }
+.doc th { background: var(--hdr); font-weight: 600; }
+.doc pre.code {
+  font: 14px/21px var(--mono); background: var(--code); border-radius: 4px;
+  padding: 10px 12px; margin: 4px 0 14px; overflow-x: auto; position: relative; white-space: pre;
+}
+.doc pre.code .lang { position: absolute; right: 8px; top: 4px; font-size: 11px; color: var(--dim); user-select: none; }
+.doc blockquote { margin: 4px 0 14px; padding: 2px 14px; border-left: 3px solid var(--edge); color: var(--dim); font-style: italic; }
+.doc blockquote p { margin: 0; }
+.doc code { font: 14px var(--mono); background: var(--inline); border-radius: 3px; padding: 1px 4px; }
+.doc a.link { color: var(--working); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--working) 40%, transparent); cursor: pointer; }
+.doc hr { border: 0; border-top: 1px solid var(--rule); margin: 16px 0; }
+.doc .fold { font: 13px var(--mono); color: var(--dim); cursor: pointer; user-select: none; width: 12px; flex: none; }
+.doc .h.selected, .row.selected { background: var(--sel); box-shadow: inset 3px 0 0 var(--focus); }
+.doc .flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { background: var(--note-wash); } to { background: transparent; } }
+
+/* Org source: the text as the file has it, in the prompt box's font. */
+pre.src {
+  font: 15px/25px var(--mono); margin: 0; padding: 18px 26px 60px; white-space: pre-wrap; overflow-wrap: anywhere;
+  outline: none; caret-color: var(--focus); max-width: 860px; font-variant-ligatures: none;
+}
+pre.src.block-src { padding: 6px 10px; margin: 0 -11px 12px; border: 1px solid var(--edge); border-radius: 4px; background: var(--menu); }
+::highlight(org-dim) { color: var(--dim); }
+::highlight(org-head) { color: var(--working); }
+::highlight(org-todo) { color: var(--needs); }
+.ghost { position: absolute; width: 2px; background: var(--needs); pointer-events: none; border-radius: 1px; }
+.ghost-line { position: absolute; left: 0; right: 0; background: var(--note-wash); pointer-events: none; }

@@ -7,6 +7,9 @@
 @import "./quota.css";
 @import "./search.css";
 @import "./notes.css";
+@import "./old-notes.css";
 @import "./overview.css";
 @import "./conversation.css";
+@import "./log.css";
 @import "./mcp.css";
+@import "./status.css";

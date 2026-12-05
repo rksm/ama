@@ -1,0 +1,781 @@
+// Keyboard & UI check of the Internal Status & Logs page (/status and
+// /status/log/...) in headless Chrome. `just keys` runs it with the other
+// key checks once merged with the server's /api/status routes.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  js,
+  keysOf,
+  load,
+  press,
+  selected,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+} from "./browser.ts";
+import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
+
+const session = fakeSession("keys-status");
+
+setDefaultTimeout(CHECK_MS);
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+
+const rows = () => keysOf("#status-sections .comp-row[data-key]");
+
+async function startAgent(id: string): Promise<void> {
+  await session.ama(
+    [
+      "agent",
+      "start",
+      "--id",
+      id,
+      "--name",
+      id,
+      "--profile",
+      "-",
+      "--folder",
+      session.dir,
+      "--workspace",
+      "status-ws",
+    ],
+    JSON.stringify(fakeProfile()),
+  );
+}
+
+beforeAll(async () => {
+  await session.start();
+  await session.workspace("status-ws", "status-ws");
+  await startAgent("alpha");
+  dashboard = await startTestDashboard(session, 0);
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+async function statusPage(): Promise<void> {
+  await load(new URL("status", base).href);
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length > 0`,
+  );
+}
+
+test("/status lists servers, machines, subsystems, and runners and navigates with n/p/RET/o/q", async () => {
+  await statusPage();
+  const keys = await rows();
+  expect(keys.length).toBeGreaterThan(0);
+  expect(keys.some((k) => Boolean(k?.startsWith("ama:log:runner:")))).toBe(
+    true,
+  );
+  expect(await text("#status-sections")).toContain("Machines & Servers");
+  expect(await text("#status-sections")).toContain("Subsystems");
+  expect(await text("#status-sections")).toContain("Runners");
+  expect(await text("#status-sections")).toContain("alpha");
+
+  // Select first component and open inline log pane with RET.
+  await press("n");
+  const first = (await selected())[0];
+  expect(first).toBeTruthy();
+  await press("RET");
+  await until(`!document.getElementById("status-detail").hidden`);
+  expect(await text("#status-detail .log-title")).toBeTruthy();
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+
+  // Toggle line wrap (W) and Follow (f) in inline pane.
+  await press("W");
+  expect(
+    await js<boolean>(
+      `document.querySelector("#status-detail .log-body").classList.contains("wrap")`,
+    ),
+  ).toBe(true);
+  await press("f");
+  expect(
+    await js<string>(
+      `document.querySelector('#status-detail [data-act="follow"]').textContent`,
+    ),
+  ).toBeTruthy();
+
+  // Close inline log pane with q.
+  await press("q");
+  await until(`document.getElementById("status-detail").hidden`);
+
+  // Pop out into standalone /status/log/... buffer in other window with M-RET.
+  await press("M-RET");
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
+  await until(`document.querySelector(".status-log-page") !== null`);
+  expect(await js<string>("location.pathname")).toStartWith("/status/log/");
+
+  // Close the popped-out window, open alpha's inline log, switch to Unit journal,
+  // and verify pressing M-RET preserves ?source=unit in the standalone window.
+  await press("C-x");
+  await press("0");
+  await until(`document.querySelectorAll(".windows > .window").length === 1`);
+  await js(
+    `document.querySelector('#status-sections .comp-row[data-key="ama:log:runner:local:alpha"]').click()`,
+  );
+  await until(`!document.getElementById("status-detail").hidden`);
+  await js(
+    `document.querySelector('#status-detail .log-tab[data-source="unit"]').click()`,
+  );
+  await until(
+    `document.querySelector('#status-detail .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  await press("M-RET");
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
+  await until(`document.querySelector(".status-log-page") !== null`);
+  expect(await js<string>("location.pathname")).toBe(
+    "/status/log/runner/local/alpha",
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+});
+
+test("o opens a target menu for any status item, including going to a runner's agent", async () => {
+  await statusPage();
+
+  // Select the first row (server) and press o: target menu lists server log targets.
+  await press("n");
+  await press("o");
+  await until(`document.getElementById("palette")?.open === true`);
+  const serverChoices = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((el) => el.textContent ?? "")`,
+  );
+  expect(serverChoices.some((t) => t.includes("Log in other window"))).toBe(
+    true,
+  );
+  expect(serverChoices.some((t) => t.includes("Service journal"))).toBe(true);
+  expect(serverChoices.some((t) => t.includes("Live log"))).toBe(true);
+  await press("ESC");
+  await until(`document.getElementById("palette")?.open === false`);
+
+  // Filter to runner alpha, select it, and press o: first option is Open agent.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  await press("o");
+  await until(`document.getElementById("palette")?.open === true`);
+  const runnerChoices = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((el) => el.textContent ?? "")`,
+  );
+  expect(runnerChoices[0]).toContain("Open agent:");
+  expect(runnerChoices.some((t) => t.includes("Unit journal"))).toBe(true);
+  expect(runnerChoices.some((t) => t.includes("Merged log"))).toBe(true);
+
+  // Pressing RET on the first option navigates to the runner's agent page.
+  await press("RET");
+  await until(`location.pathname.startsWith("/agents/")`);
+  expect(await js<string>("location.pathname")).toContain("/alpha");
+});
+
+test("standalone /status/log/... switches runner sources and returns to /status with q", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelector(".status-log-page .log-viewer") !== null`,
+  );
+  expect(await text(".status-log-page #log-page-title")).toContain(
+    "local:alpha",
+  );
+
+  // Default source is runner.log; cycle through Unit journal and Merged with s.
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  await press("s");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+
+  await press("s");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="merged"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("?source=merged");
+
+  // Click runner.log tab directly to switch back.
+  await js(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]').click()`,
+  );
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("");
+
+  // Press q to return to /status.
+  await press("q");
+  await until(`location.pathname === "/status"`);
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length > 0`,
+  );
+});
+
+test("clicking an ama:log:... link opens the standalone /status/log/... buffer", async () => {
+  const origin = new URL(base).origin;
+  const createRes = await fetch(new URL("api/notes", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({
+      body: "# Log link check\n\nInspect [alpha unit log](ama:log:runner:local:alpha?source=unit).",
+    }),
+  });
+  expect(createRes.ok).toBe(true);
+
+  // The note is a Markdown one, which the old notes page shows.
+  await load(new URL("old-notes", base).href);
+  await until(`document.querySelector('a[data-ama-log]') !== null`);
+  await js(`document.querySelector('a[data-ama-log]').click()`);
+  await until(
+    `document.querySelector(".status-log-page .log-viewer") !== null`,
+  );
+  expect(await js<string>("location.pathname")).toBe(
+    "/status/log/runner/local/alpha",
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+});
+
+test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
+  const origin = new URL(base).origin;
+  // Clear any pre-existing transient issues from earlier tests in the shared dashboard.
+  const initAck = await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({}),
+  });
+  expect(initAck.ok).toBe(true);
+
+  await load(new URL("/", base).href);
+  await until(`document.querySelector("#mode-line") !== null`);
+  await until(`document.querySelector('[data-ctl="status-health"]') === null`);
+
+  // Ingest a page error and verify the ambient badge appears on the overview.
+  const ingestRes = await fetch(new URL("api/pages/test-page-1/logs", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({
+      path: "/",
+      items: [
+        {
+          level: "error",
+          source: "window.onerror",
+          text: "Synthetic browser error for badge check",
+        },
+      ],
+    }),
+  });
+  expect(ingestRes.ok).toBe(true);
+  await until(
+    `document.querySelector('[data-ctl="status-health"]')?.textContent?.includes("1 issue")`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector('[data-ctl="status-health"]')?.getAttribute("title") ?? ""`,
+    ),
+  ).toContain("test-page-1");
+
+  // Acknowledge transient errors and verify the badge clears.
+  const ackRes = await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({}),
+  });
+  expect(ackRes.ok).toBe(true);
+  await until(`document.querySelector('[data-ctl="status-health"]') === null`);
+});
+
+test("issues can be dismissed individually with × on /status", async () => {
+  const origin = new URL(base).origin;
+  await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ all: true }),
+  });
+  await Bun.sleep(5);
+
+  // Ingest errors from two distinct pages so two pills appear.
+  for (const id of ["dismiss-p1", "dismiss-p2"]) {
+    const res = await fetch(new URL(`api/pages/${id}/logs`, base), {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({
+        path: "/",
+        items: [{ level: "error", source: "window", text: `err ${id}` }],
+      }),
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  await statusPage();
+  await until(`document.querySelectorAll(".issue-pill").length === 2`);
+
+  // Dismiss just the first pill using its × button.
+  await js(
+    `document.querySelector('.issue-dismiss[data-issue-id="page-error:dismiss-p1"]').click()`,
+  );
+  await until(`document.querySelectorAll(".issue-pill").length === 1`);
+  expect(
+    await js<string>(
+      `document.querySelector(".issue-pill")?.dataset.issueId ?? ""`,
+    ),
+  ).toBe("page-error:dismiss-p2");
+
+  // Dismiss the remaining pill with a.
+  await press("a");
+  await until(`document.querySelectorAll(".issue-pill").length === 0`);
+  await until(`document.getElementById("issues-strip")?.hidden === true`);
+});
+
+test("confirm dialog cancels cleanly on n and / filters components on /status", async () => {
+  await statusPage();
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  expect(await text("#status-sections")).toContain("alpha");
+
+  // Leave the search box keeping the "alpha" filter, select alpha, trigger Restart (R), and cancel with n.
+  await press("RET");
+  await press("n");
+  await press("R");
+  await until(`document.getElementById("status-confirm").open`);
+  await press("n");
+  await until(`!document.getElementById("status-confirm").open`);
+
+  // Switch via C-x b buffer menu and confirm Status is listed.
+  await press("C-x");
+  await press("b");
+  await until(`document.querySelector("#palette[open]") !== null`);
+  await type("Status");
+  expect(await text("#palette")).toContain(
+    "Runtime components, health, and logs",
+  );
+  await press("ESC");
+});
+
+test("RET focuses inline log pane; arrow/M-</M-> move line selection while C-v/M-v only scroll", async () => {
+  const logFile = join(
+    session.dir,
+    "ama-state",
+    "sessions",
+    session.name,
+    "agents",
+    "alpha",
+    "runner.log",
+  );
+  const extra = Array.from(
+    { length: 140 },
+    (_, i) =>
+      `2026-12-05T18:00:${String(i % 60).padStart(2, "0")}.000Z synthetic line ${String(i + 1).padStart(3, "0")} ${"x".repeat(40)}`,
+  ).join("\n");
+  await appendFile(logFile, `\n${extra}\n`);
+
+  await statusPage();
+  // Filter to alpha so pressing n selects alpha cleanly.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+
+  // RET opens inline log pane and focuses .log-body.
+  await press("RET");
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+
+  // M-< jumps to top and selects the first log line.
+  await press("M-<");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop === 0`,
+  );
+  const firstUid = await js<string>(
+    `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(firstUid).toBeTruthy();
+
+  // Arrow down / up move selected log line without moving the component list.
+  await press("<down>");
+  const secondUid = await js<string>(
+    `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(secondUid).not.toBe(firstUid);
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+  await press("<up>");
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(firstUid);
+  await press("<down>");
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // C-v scrolls down without changing the selected log line.
+  const scrollBefore = await js<number>(
+    `document.querySelector("#status-detail .log-body").scrollTop`,
+  );
+  await press("C-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop > ${scrollBefore}`,
+  );
+  const scrollAfterDown = await js<number>(
+    `document.querySelector("#status-detail .log-body").scrollTop`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // M-v scrolls back up without changing the selected log line.
+  await press("M-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop < ${scrollAfterDown}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // M-> jumps to bottom and selects the last log line.
+  await press("M->");
+  const lastUid = await js<string>(
+    `document.querySelector("#status-detail .log-line:last-child")?.dataset.uid ?? ""`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(lastUid);
+
+  // ESC returns focus to the component list while keeping the inline log open.
+  await press("ESC");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").hidden && !document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+
+  // s-n steps from component list into inline log pane; s-p steps back to component list.
+  await press("s-n");
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused") && document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+  await press("s-p");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").hidden && !document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+  // s-f and s-b also step side-by-side between component list and inline log pane.
+  await press("s-f");
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+  await press("s-b");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+
+  // Same behavior on standalone /status/log/... buffer: C-v/M-v scroll only.
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector(".status-log-page .log-body")`,
+    ),
+  ).toBe(true);
+  await press("M-<");
+  await press("<down>");
+  const standaloneSel = await js<string>(
+    `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(standaloneSel).toBeTruthy();
+  const sBefore = await js<number>(
+    `document.querySelector(".status-log-page .log-body").scrollTop`,
+  );
+  await press("C-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop > ${sBefore}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(standaloneSel);
+  const sAfter = await js<number>(
+    `document.querySelector(".status-log-page .log-body").scrollTop`,
+  );
+  await press("M-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop < ${sAfter}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(standaloneSel);
+});
+
+test("C-SPC toggles log line region selection, C-x h selects all, C-g unselects, and w w copies selected or all lines", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+
+  // Stub clipboard.writeText to capture copied output deterministically.
+  await js(`(() => {
+    window.__copiedLog = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (t) => {
+          window.__copiedLog = t;
+          return Promise.resolve();
+        },
+      },
+    });
+  })()`);
+
+  const totalLines = await js<number>(
+    `document.querySelectorAll(".status-log-page .log-line").length`,
+  );
+
+  // Without a line selection, w w copies all visible lines.
+  await press("w");
+  await press("w");
+  await until(`window.__copiedLog.length > 0`);
+  expect(await js<number>(`window.__copiedLog.split("\\n").length`)).toBe(
+    totalLines,
+  );
+
+  // Move to top, start region with C-SPC, extend 2 lines down (3 lines selected).
+  await press("M-<");
+  await press("C-SPC");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(1);
+  await press("<down>");
+  await press("<down>");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(3);
+
+  // w w copies only the 3 selected lines.
+  await js(`window.__copiedLog = ""`);
+  await press("w");
+  await press("w");
+  await until(`window.__copiedLog.length > 0`);
+  expect(await js<number>(`window.__copiedLog.split("\\n").length`)).toBe(3);
+
+  // C-g clears the selection.
+  await press("C-g");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(0);
+
+  // C-x h selects all visible lines, and C-SPC toggles selection off.
+  await press("C-x");
+  await press("h");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(totalLines);
+  await press("C-SPC");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(0);
+});
+
+test("browser back restores /status and /status/log/... selection, filter, focus, and scroll state", async () => {
+  await statusPage();
+
+  // Filter to alpha, select it, and open its inline log pane with RET.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+  await press("RET");
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+
+  // Customize inline log state: wrap on, select a 3-line region, scroll down via C-v.
+  await press("W");
+  await press("M-<");
+  await press("<down>");
+  await press("C-SPC");
+  await press("<down>");
+  await press("<down>");
+  await press("C-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop > 0`,
+  );
+
+  const beforeInline = await js<{
+    scrollTop: number;
+    wrap: boolean;
+    paused: boolean;
+    selectedText: string;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector("#status-detail .log-body").scrollTop,
+    wrap: document.querySelector("#status-detail .log-body").classList.contains("wrap"),
+    paused: document.querySelector('#status-detail [data-act="follow"]').classList.contains("is-paused"),
+    selectedText: document.querySelector("#status-detail .log-line.selected .log-text")?.textContent ?? "",
+    regionTexts: [...document.querySelectorAll("#status-detail .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(beforeInline.scrollTop).toBeGreaterThan(0);
+  expect(beforeInline.wrap).toBe(true);
+  expect(beforeInline.regionTexts.length).toBe(3);
+
+  // Click the runner's Open button to navigate to its conversation buffer.
+  await js(
+    `document.querySelector('#status-sections .comp-row[data-key="ama:log:runner:local:alpha"] button[data-act="open-agent"]').click()`,
+  );
+  await until(`location.pathname.startsWith("/agents/")`);
+
+  // Navigate back with browser Back and verify /status + inline log state are restored.
+  await js(`history.back()`);
+  await until(`location.pathname === "/status"`);
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+  await until(
+    `document.querySelectorAll("#status-detail .log-line.in-region").length === 3`,
+  );
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+
+  const afterInline = await js<{
+    search: string;
+    selectedRow: string;
+    detailFocused: boolean;
+    bodyFocused: boolean;
+    scrollTop: number;
+    wrap: boolean;
+    paused: boolean;
+    selectedText: string;
+    regionTexts: string[];
+  }>(`(() => ({
+    search: document.getElementById("status-search").value,
+    selectedRow: document.querySelector('#status-sections .comp-row.selected')?.dataset.key ?? "",
+    detailFocused: document.getElementById("status-detail").classList.contains("is-focused"),
+    bodyFocused: document.activeElement === document.querySelector("#status-detail .log-body"),
+    scrollTop: document.querySelector("#status-detail .log-body").scrollTop,
+    wrap: document.querySelector("#status-detail .log-body").classList.contains("wrap"),
+    paused: document.querySelector('#status-detail [data-act="follow"]').classList.contains("is-paused"),
+    selectedText: document.querySelector("#status-detail .log-line.selected .log-text")?.textContent ?? "",
+    regionTexts: [...document.querySelectorAll("#status-detail .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+
+  expect(afterInline.search).toBe("alpha");
+  expect(afterInline.selectedRow).toBe("ama:log:runner:local:alpha");
+  expect(afterInline.detailFocused).toBe(true);
+  expect(afterInline.bodyFocused).toBe(true);
+  expect(afterInline.wrap).toBe(true);
+  expect(afterInline.paused).toBe(beforeInline.paused);
+  expect(afterInline.scrollTop).toBe(beforeInline.scrollTop);
+  expect(afterInline.selectedText).toBe(beforeInline.selectedText);
+  expect(afterInline.regionTexts).toEqual(beforeInline.regionTexts);
+
+  // Also verify standalone /status/log/... restores region and scroll on browser Back.
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  await press("M-<");
+  await press("C-SPC");
+  await press("<down>");
+  await press("<down>");
+  await press("C-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop > 0`,
+  );
+  const beforeStandalone = await js<{
+    scrollTop: number;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector(".status-log-page .log-body").scrollTop,
+    regionTexts: [...document.querySelectorAll(".status-log-page .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(beforeStandalone.regionTexts.length).toBe(3);
+
+  await press("q");
+  await until(`location.pathname === "/status"`);
+  await js(`history.back()`);
+  await until(`location.pathname === "/status/log/runner/local/alpha"`);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line.in-region").length === 3`,
+  );
+
+  const afterStandalone = await js<{
+    scrollTop: number;
+    regionTexts: string[];
+  }>(`(() => ({
+    scrollTop: document.querySelector(".status-log-page .log-body").scrollTop,
+    regionTexts: [...document.querySelectorAll(".status-log-page .log-line.in-region .log-text")].map((el) => el.textContent ?? ""),
+  }))()`);
+  expect(afterStandalone.scrollTop).toBe(beforeStandalone.scrollTop);
+  expect(afterStandalone.regionTexts).toEqual(beforeStandalone.regionTexts);
+});

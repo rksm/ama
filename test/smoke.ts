@@ -8,7 +8,9 @@
 //
 // It also runs the CLI against the dashboard: GET /api/agents, a refresh
 // that waits for its summary, and `ama notes`, which takes a note on the
-// agent into the state folder's notes. Then it closes agents through the dashboard
+// agent into the state folder's notes. An org note that POST /api/org/notes
+// writes, its change by hand, and a change of notes-dir reach the SSE
+// stream. Then it closes agents through the dashboard
 // and finds them in GET /api/closed and in `ama closed`. `ama search` finds
 // a closed agent's and an outside session's text through GET /api/search
 // and the machine's own `ama agent search`, in a home folder of the test's.
@@ -46,6 +48,7 @@ import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
 import type { Note } from "../src/view/notes.ts";
+import type { OrgChangeAnswer, OrgHead } from "../src/view/org.ts";
 import type { SearchAnswerJson } from "../src/view/search.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
@@ -64,6 +67,8 @@ const seen = {
   workspaces: [] as WorkspaceView[],
   agents: new Map<string, AgentView>(),
   notes: new Map<string, Note>(),
+  /** The tied org notes. */
+  org: [] as OrgHead[],
 };
 function apply(change: Change) {
   if (change.type === "state") {
@@ -79,6 +84,11 @@ function apply(change: Change) {
     if (change.full) seen.notes.clear();
     for (const note of change.notes) seen.notes.set(note.id, note);
     for (const id of change.gone) seen.notes.delete(id);
+  } else if (change.type === "org") {
+    const kept = change.full
+      ? []
+      : seen.org.filter((h) => !change.files.includes(h.file));
+    seen.org = [...kept, ...change.heads];
   }
 }
 
@@ -444,6 +454,69 @@ test("ama notes takes a note on the agent, which the SSE stream and the notes' f
   expect(file).toContain("done: true");
   expect(file).toEndWith("Echo works.\n");
   await waitFor(() => seen.notes.get(id)?.done === true, "the done note");
+}, 30_000);
+
+test("an org note that a route writes, and its change by hand, reach the SSE stream, as the notes of a new notes-dir do", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  const res = await fetch(new URL("api/org/notes", base), {
+    method: "POST",
+    headers: { Origin: base.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "Smoke org note",
+      text: "Does it echo?",
+      todo: "TODO",
+      tie: { source: `ama:${paneId}`, range: null, what: "reply at 14:12" },
+    }),
+  });
+  const made = (await res.json()) as OrgChangeAnswer;
+  expect([res.status, made.kind]).toEqual([200, "done"]);
+  // The conversation's first note goes into inbox.org of the state folder.
+  const [inbox] = made.files;
+  expect(inbox?.path).toBe("inbox.org");
+  const file = join(STATE_DIR, "notes", "inbox.org");
+  expect(readFileSync(file, "utf8")).toBe(inbox?.text ?? "");
+  // With the date of its making (D51).
+  expect(inbox?.text).toMatch(
+    /\n:CREATED: {2}\[\d{4}-\d\d-\d\d [A-Z][a-z]{2} \d\d:\d\d\]\n/,
+  );
+  const head = (title: string) => seen.org.find((h) => h.title === title);
+  await waitFor(() => head("Smoke org note") !== undefined, "the org note");
+  expect(head("Smoke org note")?.tie).toEqual({
+    source: `ama:${MACHINE}:${paneId}`,
+    range: null,
+    from: "reply at 14:12 · smoke worker",
+  });
+
+  // A write by hand, as Emacs saves it.
+  writeFileSync(
+    file,
+    (inbox?.text ?? "").replace("org note", "org note, by hand"),
+  );
+  await waitFor(
+    () => head("Smoke org note, by hand") !== undefined,
+    "the org note changed by hand",
+  );
+  expect(head("Smoke org note")).toBeUndefined();
+
+  // Another notes-dir: the stream gets its notes in place of the others.
+  const other = join(session.dir, "org-notes");
+  mkdirSync(join(other, "projects"), { recursive: true });
+  writeFileSync(
+    join(other, "projects", "moved.org"),
+    `* Moved\n:PROPERTIES:\n:AMA_SOURCE: ama:${MACHINE}:${paneId}\n:END:\n`,
+  );
+  const config = `profiles:\n  pi: ${fakeConfigProfile()}\n`;
+  await Bun.write(CONFIG_FILE, `${config}notes-dir: ${other}\n`);
+  await waitFor(
+    () => seen.org.map((h) => h.title).join() === "Moved",
+    "the notes of the new notes-dir",
+  );
+  await Bun.write(CONFIG_FILE, config);
+  await waitFor(
+    () => head("Smoke org note, by hand") !== undefined,
+    "the notes of the state folder again",
+  );
 }, 30_000);
 
 test("closed agents show in GET /api/closed and in the CLI", async () => {

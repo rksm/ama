@@ -13,6 +13,7 @@ import {
   isUnread,
   statusOf,
 } from "../view/view.ts";
+import { logSpecOfBufferPath } from "./agent-links.ts";
 
 /** What a buffer shows, read from its address. */
 export type BufferKind =
@@ -22,9 +23,13 @@ export type BufferKind =
   | "quota"
   | "search"
   | "notes"
+  | "old-notes"
+  | "status"
+  | "status-log"
   | "agent"
   | "subagent"
-  | "closed-agent";
+  | "closed-agent"
+  | "log";
 
 const KINDS: [RegExp, BufferKind][] = [
   [/^\/$/, "overview"],
@@ -33,14 +38,27 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/quota$/, "quota"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
+  [/^\/old-notes$/, "old-notes"],
+  [/^\/status$/, "status"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
+  [/^\/branches\/[^/]+\/[^/]+$/, "log"],
 ];
 
 /** The kind of the buffer at `address`, or undefined when it names none. */
 export function bufferKind(address: string): BufferKind | undefined {
-  return KINDS.find(([pattern]) => pattern.test(address))?.[1];
+  const direct = KINDS.find(([pattern]) => pattern.test(address))?.[1];
+  if (direct) return direct;
+  if (
+    address.startsWith("/status/log/") &&
+    !address.includes("?") &&
+    !address.includes("#") &&
+    logSpecOfBufferPath(address) !== null
+  ) {
+    return "status-log";
+  }
+  return undefined;
 }
 
 /**
@@ -424,11 +442,14 @@ export function rankBuffers({
     "/quota",
     "/search",
     "/notes",
+    "/old-notes",
+    "/status",
     ...open,
     ...closed,
   ]);
   const isListed = (address: string) =>
     listed.has(address) ||
+    bufferKind(address) === "status-log" ||
     (bufferKind(address) === "subagent" &&
       open.includes(address.slice(0, address.indexOf("/subagents/"))));
   const order = [...new Set([...recent.filter(isListed), ...listed])];

@@ -2,11 +2,19 @@
 // test fills and a fake for Codex and the transcript reads.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentSummary } from "../ai/summary.ts";
+import { DEFAULT_TODO } from "../shared/org.ts";
 import { NOTE_MAX } from "../view/notes.ts";
+import type { OrgChangeJson } from "../view/org.ts";
 import type { PinsJson } from "../view/pins.ts";
 import type { SearchAnswerJson, SearchQuery } from "../view/search.ts";
 import { parseSnippet } from "../view/snippets.ts";
@@ -21,6 +29,7 @@ import { Switcher } from "./harness.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { McpManager } from "./mcp.ts";
 import { Notes } from "./notes.ts";
+import { OrgNotes } from "./org.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { type RefreshClient, Refresher } from "./refresh.ts";
 import type { SearchSessions } from "./search.ts";
@@ -138,6 +147,8 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
     () => join(home, "notes"),
     (change) => store.notesChanged(change),
   );
+  // The test follows a folder of the org notes when it needs one.
+  const org = new OrgNotes((change) => store.orgChanged(change));
   const server = serve({
     port: 0,
     tailnet,
@@ -156,10 +167,12 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
     searchSessions,
     mcp,
     notes,
+    org,
   });
   stop = () => {
     refresher.stop();
     mcp.stop();
+    org.stop();
     server.stop(true);
     rmSync(home, { recursive: true, force: true });
   };
@@ -172,7 +185,7 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
       body: JSON.stringify(body),
       signal,
     });
-  return { store, gate, base, get, post, saves, sent, notes, home };
+  return { store, gate, base, get, post, saves, sent, notes, org, home };
 }
 
 const agentIds = (view: AgentsJson) =>
@@ -238,7 +251,7 @@ test("bad filters get a 400 that names them", async () => {
   expect(post.status).toBe(405);
 });
 
-test("the SSE stream sends the state, then the config, the snippets' problems, the quota, and the notes, then each change", async () => {
+test("the SSE stream sends the state, then the config, the snippets' problems, the quota, the notes, and the org notes, then each change", async () => {
   const { store, get } = setup();
   const res = await get("/api/events");
   if (!res.body) throw new Error("no body");
@@ -254,23 +267,71 @@ test("the SSE stream sends the state, then the config, the snippets' problems, t
       .slice(0, count)
       .map((m) => JSON.parse(m.slice("data: ".length)));
   };
-  expect((await messages(5)).map((m) => m.type)).toEqual([
+  expect((await messages(6)).map((m) => m.type)).toEqual([
     "state",
     "config",
     "snippets",
     "quota",
     "notes",
+    "org",
   ]);
   const config = {
     ...DEFAULT_CONFIG,
     maxWidth: { overview: null },
   };
   store.setConfig(config, "config.yaml: unknown key");
-  expect((await messages(6))[5]).toEqual({
+  expect((await messages(7))[6]).toEqual({
     type: "config",
     config,
     error: "config.yaml: unknown key",
   });
+  await reader.cancel();
+});
+
+test("the stream carries the tied org notes at its start, and then those of each file that changed by hand", async () => {
+  const { get, org, home } = setup();
+  const folder = join(home, "org");
+  /** Writes a file whose last write is long ago, so the watch takes it at once. */
+  const putOld = (path: string, title: string) => {
+    const file = join(folder, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      `* TODO ${title}\n:PROPERTIES:\n:AMA_SOURCE: ama:storm:fox-k7m2x\n:END:\n`,
+    );
+    const before = Date.now() / 1000 - 3600;
+    utimesSync(file, before, before);
+  };
+  putOld("inbox.org", "Speed");
+  await org.follow(folder, DEFAULT_TODO);
+  const res = await get("/api/events");
+  if (!res.body) throw new Error("no body");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  /** The stream's next event "org". */
+  const nextOrg = async (): Promise<OrgChangeJson & { type: "org" }> => {
+    for (;;) {
+      const end = text.indexOf("\n\n");
+      if (end < 0) {
+        text += decoder.decode((await reader.read()).value);
+        continue;
+      }
+      const message = JSON.parse(text.slice("data: ".length, end));
+      text = text.slice(end + 2);
+      if (message.type === "org") return message;
+    }
+  };
+  const heads = (change: OrgChangeJson) =>
+    change.heads.map((h) => [h.file, h.title]);
+  const first = await nextOrg();
+  expect(first).toMatchObject({ files: [], problems: [], full: true });
+  expect(heads(first)).toEqual([["inbox.org", "Speed"]]);
+  putOld("projects/tide.org", "Tide");
+  const change = await nextOrg();
+  expect(change).toMatchObject({ files: ["projects/tide.org"], problems: [] });
+  expect(change.full).toBeUndefined();
+  expect(heads(change)).toEqual([["projects/tide.org", "Tide"]]);
   await reader.cancel();
 });
 
@@ -354,6 +415,23 @@ test("every route with data refuses another Host", async () => {
     ["/api/notes/n1", "POST"],
     ["/api/notes/n1/editor", "POST"],
     ["/api/sections/rename", "POST"],
+    ["/api/org/tree", "GET"],
+    ["/api/org/file?path=inbox.org", "GET"],
+    ["/api/org/notes?agent=storm:fox-k7m2x", "GET"],
+    ["/api/status", "GET"],
+    ["/api/status/runners", "GET"],
+    ["/api/status/events", "GET"],
+    ["/api/status/issues/ack", "POST"],
+    ["/api/status/logs/server/storm", "GET"],
+    ["/api/status/logs/server/storm/stream", "GET"],
+    ["/api/status/logs/server/storm/editor", "POST"],
+    ["/api/status/runners/storm/a1/reload", "POST"],
+    ["/api/status/machines/agent-1/reconnect", "POST"],
+    ["/api/status/machines/agent-1/sync", "POST"],
+    ["/api/status/servers/storm/restart", "POST"],
+    ["/api/status/live/undo", "POST"],
+    ["/api/pages/p1/logs", "POST"],
+    ["/api/app/a1/logs", "POST"],
   ] as const) {
     const res = await fetch(`${base}${path}`, {
       method,

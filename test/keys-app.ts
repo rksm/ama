@@ -369,13 +369,13 @@ test("without the bridge, app-only keys stay with the browser and the palette sa
   // Running an app-only command from the palette says it needs the Ama app.
   await press("M-x");
   await until(`document.getElementById("palette")?.open`);
-  await type("Go to the next tab");
+  await type("tab-next");
   await press("RET");
   expect(await text("#echo")).toBe("This command needs the Ama app");
 
   await press("M-x");
   await until(`document.getElementById("palette")?.open`);
-  await type("Go back in the tab's history");
+  await type("tab-history-back");
   await press("RET");
   expect(await text("#echo")).toBe("This command needs the Ama app");
 });

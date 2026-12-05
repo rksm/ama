@@ -22,6 +22,7 @@ import {
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
+  type ContextUse,
   clip,
   type Entry,
   forPage,
@@ -34,6 +35,7 @@ import {
   withoutView,
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
+import { promptBranch, promptMerge } from "./marker.ts";
 import { activeBranch, piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -59,7 +61,16 @@ export interface Page {
   chain?: string[];
   /** After a harness switch, the conversation's stints, oldest first (chain.ts). */
   stints?: StintStart[];
+  /**
+   * How full the context was after each model call of the page, at the
+   * offset of the line that says it, for the branches' turns
+   * (src/conversation/turns.ts). The conversation page does not get it.
+   */
+  usage?: UsageAt[];
 }
+
+/** How full the context was at a line of the transcript. */
+export type UsageAt = ContextUse & { at: number };
 
 /**
  * A stint of a conversation, for the page: where its own part starts in the
@@ -153,7 +164,11 @@ export type Ssh = readonly string[] | null;
  */
 type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
-/** Each harness's parser, with the view blocks of Clippy's prompts split off (entries.ts). */
+/**
+ * Each harness's parser, with the view blocks of Clippy's prompts split off
+ * (entries.ts), the marker of a branch's start split off its first prompt
+ * (promptBranch), and a prompt that a merge sent as its divider (promptMerge).
+ */
 export const PARSERS: Record<string, Parse> = Object.fromEntries(
   Object.entries({
     claude: claudeItems,
@@ -163,7 +178,9 @@ export const PARSERS: Record<string, Parse> = Object.fromEntries(
     antigravity: antigravityItems,
   }).map(([format, parse]): [string, Parse] => [
     format,
-    (line, previous, at) => withoutView(parse(line, previous, at)),
+    (line, previous, at) =>
+      // The runner's marker comes first in the text, before Clippy's block.
+      withoutView(parse(line, previous, at).map(promptBranch)).map(promptMerge),
   ]),
 );
 
@@ -747,19 +764,29 @@ async function readPage(
       signal,
     );
     const entries: Entry[] = [];
+    const usage: UsageAt[] = [];
     const parsed: { line: unknown; entries: Entry[] }[] = [];
     for (const line of collected) {
       const one = await reader(line.at, line.text, line.bytes);
       const clipped = one.entries.map(clip);
       entries.push(...clipped);
       parsed.push({ line: one.line, entries: clipped });
+      for (const item of one.items)
+        if (item.kind === "usage")
+          usage.push({ at: line.at, tokens: item.tokens, window: item.window });
     }
     await loadAntigravityImages(file, parsed, ssh, signal, {
       maxBytes: LINE_BYTES,
       pageBytes: PAGE_BYTES,
       defer: true,
     });
-    return { entries, before, end, ...(file.chain && { chain: file.chain }) };
+    return {
+      entries,
+      usage,
+      before,
+      end,
+      ...(file.chain && { chain: file.chain }),
+    };
   };
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;
@@ -1114,11 +1141,17 @@ export async function summaryItems(
     : "";
   const numbered = "LC_ALL=C grep -a -b ''";
   const head = `bytes 0 "$size" | ${numbered}${filter} | head -c 256000`;
+  // Claude's records of API requests fill a fifth of a tail and make no
+  // items. They have no uuid, so the history walk needs none of them.
+  const skip =
+    file.format === "claude"
+      ? ` | LC_ALL=C grep -a -v '^[0-9]*:{"type":"api-request'`
+      : "";
   // A leading blank row survives an uncut tail. Otherwise, discard the cut
   // first row, whose offset may be incomplete even when its JSON is whole.
   const tail = patterns
     ? `{ echo; bytes 0 "$size" | ${numbered}${filter}; } | tail -c 8000001 | sed '1d'`
-    : `bytes "$start" "$((size - start))" | ${numbered}`;
+    : `bytes "$start" "$((size - start))" | ${numbered}${skip}`;
   const text = await runScript(
     `${sourceScript(file)}
 start=$((size > 8000000 ? size - 8000000 : 0))
@@ -1155,11 +1188,13 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
   const reader = await branchReader(file, base, ssh, signal);
   const items: (Item & { at: number })[] = [];
   const rows = text.slice(split + "\n--- tail ---\n".length).split("\n");
-  if (!patterns && start > 0) rows.shift();
   for (const row of rows) {
     const colon = row.indexOf(":");
     if (colon < 0 || !/^\d+$/.test(row.slice(0, colon))) continue;
-    const at = Number(row.slice(0, colon)) + (patterns ? 0 : start);
+    const offset = Number(row.slice(0, colon));
+    // The line that the 8 MB tail cut starts at its offset 0.
+    if (!patterns && start > 0 && offset === 0) continue;
+    const at = offset + (patterns ? 0 : start);
     const parsed = await reader(at, row.slice(colon + 1), 0);
     items.push(
       ...parsed.items
@@ -1618,16 +1653,15 @@ export function piSessionsRoot(path: string): string {
 }
 
 /**
- * The context window of a Pi model, `<provider>/<id>`, from Pi's model
- * catalog on the agent's machine, or null when the catalog does not list
- * it. The catalog sits in Pi's agent folder, above its sessions folder.
+ * The context windows of all Pi models (`<provider>/<id>`) from Pi's model
+ * catalog on the agent's machine. The catalog sits in Pi's agent folder,
+ * above its sessions folder.
  */
-export async function piContextWindow(
+export async function piContextWindows(
   sessionPath: string,
-  model: string,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<Map<string, number>> {
   const folder = piSessionsRoot(sessionPath).split("/").slice(0, -1).join("/");
   const file = shellQuote(`${folder}/models-store.json`);
   // lessismore: reads the whole catalog, 600 kB, at each read. Revisit when
@@ -1637,7 +1671,8 @@ export async function piContextWindow(
     ssh,
     signal,
   );
-  if (text === null) return null;
+  const windows = new Map<string, number>();
+  if (text === null) return windows;
   type Catalog = Record<
     string,
     { models?: { id?: unknown; contextWindow?: unknown }[] }
@@ -1646,15 +1681,34 @@ export async function piContextWindow(
     for (const [provider, { models }] of Object.entries(
       JSON.parse(text) as Catalog,
     )) {
-      const found = models?.find((m) => `${provider}/${m.id}` === model);
-      const window = found?.contextWindow;
-      if (found)
-        return typeof window === "number" && window > 0 ? window : null;
+      for (const m of models ?? []) {
+        if (
+          typeof m.id === "string" &&
+          typeof m.contextWindow === "number" &&
+          m.contextWindow > 0
+        ) {
+          windows.set(`${provider}/${m.id}`, m.contextWindow);
+        }
+      }
     }
   } catch {
-    // A catalog that does not fit this shape gives no window.
+    // A catalog that does not fit this shape gives no windows.
   }
-  return null;
+  return windows;
+}
+
+/**
+ * The context window of a Pi model, `<provider>/<id>`, from Pi's model
+ * catalog on the agent's machine, or null when the catalog does not list
+ * it.
+ */
+export async function piContextWindow(
+  sessionPath: string,
+  model: string,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  return (await piContextWindows(sessionPath, ssh, signal)).get(model) ?? null;
 }
 
 /** The text of the line where a Codex child's own conversation starts (subagentBase). */
@@ -1790,11 +1844,18 @@ ${fallback}
 }
 
 /**
+ * A script that got no answer: SSH could not reach the machine, or the
+ * script ran past its deadline, as on a machine that sleeps or went away.
+ */
+export class NoAnswer extends Error {}
+
+/**
  * Runs a transcript script here, or on a remote machine through `ssh`, and
  * returns its output. The script exits with 1 when it finds no transcript:
  * then the answer is null. The server's check of a new workspace's folder,
  * and its save of a prompt's images, run their scripts here too, and name
- * them in `what` for the errors.
+ * them in `what` for the errors. It throws NoAnswer when the machine gave
+ * none.
  */
 export async function runScript(
   script: string,
@@ -1803,43 +1864,63 @@ export async function runScript(
   what = "reading the transcript",
   timeout = READ_TIMEOUT_MS,
 ): Promise<string | null> {
-  // A stuck command would otherwise hold a refresh slot or a request for
-  // good. Every wait races this deadline: after a kill, a child of `sh`, or
-  // the shared SSH master of a remote machine, can keep the pipes open.
-  const deadline = AbortSignal.any([
-    AbortSignal.timeout(timeout),
-    ...(signal ? [signal] : []),
-  ]);
+  signal?.throwIfAborted();
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
     stderr: "pipe",
-    signal: deadline,
   });
-  // Made after the spawn: a spawn that throws must not leave it unhandled.
-  const late = new Promise<never>((_, reject) =>
-    deadline.addEventListener("abort", () =>
-      reject(
-        new Error(
-          `${what} took more than ${timeout / 1000} s, or the server stopped`,
-        ),
+  // A stuck command would otherwise hold a refresh slot or a request for
+  // good. Every wait races `late`: after a kill, a child of `sh`, or the
+  // shared SSH master of a remote machine, can keep the pipes open. The
+  // finally drops the timer and the listener: while either lives, it holds
+  // `late`, whose races hold the output.
+  const { promise: late, reject } = Promise.withResolvers<never>();
+  const stop = () => {
+    proc.kill();
+    reject(
+      new NoAnswer(
+        `${what} took more than ${timeout / 1000} s, or the server stopped`,
       ),
-    ),
-  );
-  const output = Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const [text, stderr] = await Promise.race([output, late]);
-  const code = await Promise.race([proc.exited, late]);
-  if (code === 1) return null;
-  if (code !== 0) {
-    throw new Error(`${what} failed (${code}): ${stderr.trim()}`);
+    );
+  };
+  // Bun's timers run on CLOCK_MONOTONIC, which on macOS counts time asleep:
+  // a Mac that slept past the deadline fires it as it wakes, while the
+  // command had no time to answer. A deadline that fires that late gives
+  // the command a new one instead.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    const due = Date.now() + timeout;
+    timer = setTimeout(
+      () => (Date.now() - due > ASLEEP_MS ? arm() : stop()),
+      timeout,
+    );
+  };
+  arm();
+  signal?.addEventListener("abort", stop);
+  try {
+    const output = Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const [text, stderr] = await Promise.race([output, late]);
+    const code = await Promise.race([proc.exited, late]);
+    if (code === 1) return null;
+    if (code !== 0) {
+      const message = `${what} failed (${code}): ${stderr.trim()}`;
+      // ssh ends with 255 when it cannot reach the machine.
+      throw ssh && code === 255 ? new NoAnswer(message) : new Error(message);
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
-  return text;
 }
 
 const READ_TIMEOUT_MS = 30_000;
+/** How late a deadline fires when the machine slept through it. A busy event loop runs timers well within this. */
+const ASLEEP_MS = 5_000;
 
 export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;

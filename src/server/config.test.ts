@@ -447,7 +447,14 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     quota: {},
     search: {},
     notes: {},
+    "old-notes": {},
+    status: {},
+    "status-log": {},
+    log: {},
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 
@@ -471,7 +478,14 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     quota: { help: ["F1"], "next-row": ["j"] },
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
+    "old-notes": { help: ["F1"], "next-row": ["j"] },
+    status: { help: ["F1"], "next-row": ["j"] },
+    "status-log": { help: ["F1"], "next-row": ["j"] },
+    log: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
+    "branch-menu": {},
+    "merge-menu": {},
+    "side-menu": {},
   });
 });
 
@@ -707,6 +721,30 @@ test("notes-dir names an absolute path, one from ~/, or null", () => {
   expect(parseConfig("notes-dir: null\n").notesDir).toBeNull();
   for (const bad of ["notes", "/", "~other/x", "3"])
     expect(() => parseConfig(`notes-dir: ${bad}\n`)).toThrow("notes-dir");
+});
+
+test("notes.todo-words reads as an org #+TODO line, with a done word", () => {
+  expect(DEFAULT_CONFIG.notes.todoWords).toEqual({
+    open: ["TODO"],
+    done: ["DONE"],
+  });
+  const words = (value: string) =>
+    parseConfig(`notes:\n  todo-words: ${value}\n`).notes.todoWords;
+  expect(words("TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE")).toEqual({
+    open: ["TODO", "NEXT", "WAIT", "REVIEW"],
+    done: ["MAYBE", "CANCELED", "DONE"],
+  });
+  expect(words("TODO WAIT(w@/!) FIXED")).toEqual({
+    open: ["TODO", "WAIT"],
+    done: ["FIXED"],
+  });
+  for (const bad of ["TODO |", "A | B | C", "''", "[TODO]"])
+    expect(() => parseConfig(`notes:\n  todo-words: ${bad}\n`)).toThrow(
+      "notes.todo-words",
+    );
+  expect(() => parseConfig("notes:\n  todo: TODO\n")).toThrow(
+    "unknown key notes.todo",
+  );
 });
 
 test("meta-repo names an absolute path and needs a profile meta", () => {

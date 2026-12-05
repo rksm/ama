@@ -569,7 +569,7 @@ test("M-← and M-→ step back and forward in the selected tab only, and prefix
     inPage<boolean>(third, `document.getElementById("palette")?.open ?? false`);
   await gnome.press("M-x");
   await until("palette", palette);
-  await gnome.type("open the recently closed");
+  await gnome.type("closed-open");
   await gnome.press("RET");
   await untilIs("third tab on /closed", paths, [
     conversation("a1"),

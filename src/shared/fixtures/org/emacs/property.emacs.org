@@ -1,0 +1,64 @@
+#+title: Kiln log
+
+* Target without a drawer
+:PROPERTIES:
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+Fire the test tiles at cone 6.
+
+* DONE Target with a date
+CLOSED: [2026-12-01 Tue 09:15]
+:PROPERTIES:
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+The tiles came out well.
+
+* TODO Target with a drawer                                           :glaze:
+:PROPERTIES:
+:CATEGORY: kiln
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+The supplier ships the cobalt next week.
+
+** Target with the key
+:PROPERTIES:
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:AMA_SOURCE: ama:storm:glaze-tests-k3p9x#1200.0.mx7l3b2c
+:END:
+Mix 2 kg of the base glaze.
+
+** Target with the key in small letters
+:PROPERTIES:
+:AMA_FROM: reply at 14:12 · glaze tests
+:ID:       target-k7m2x
+:END:
+
+** Target with an indented drawer
+   SCHEDULED: <2026-12-07 Mon>
+   :PROPERTIES:
+   :CATEGORY: kiln
+   :ID:       target-k7m2x
+   :AMA_FROM: reply at 14:12 · glaze tests
+   :END:
+   Weigh the oxides.
+
+* Other note
+:PROPERTIES:
+:ID:       other-note-j2k4l
+:END:
+It stays as it is.
+
+* Target with an empty drawer
+:PROPERTIES:
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:
+* Target, the last one
+:PROPERTIES:
+:ID:       target-k7m2x
+:AMA_FROM: reply at 14:12 · glaze tests
+:END:

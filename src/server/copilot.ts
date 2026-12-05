@@ -19,6 +19,7 @@ import { MAX_BEFORE } from "../page/copilot.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { errorResponse } from "./checks.ts";
 import { askLlama } from "./llama.ts";
+import { type LogBuffer, readBoundedLines } from "./log-buffer.ts";
 import type { Store } from "./state.ts";
 
 /** What the page asks about: the document before and after the draft, the draft, and the cursor's place in it. */
@@ -153,9 +154,22 @@ export function insertedTexts(
   return [...new Set(texts)];
 }
 
+/** Runtime status of the Copilot language server, for /status. */
+export interface CopilotStatus {
+  running: boolean;
+  pid: number | null;
+  command: string | null;
+  completions: number;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  startedAt: number | null;
+}
+
 /** A running language server. */
 interface Running {
   command: string;
+  pid: number | null;
+  startedAt: number;
   /** Sends a request and answers its result. An aborted signal cancels it. */
   request(
     method: string,
@@ -171,6 +185,18 @@ interface Running {
 let running: Running | null = null;
 /** Numbers the documents, so each request has its own. */
 let documents = 0;
+let completions = 0;
+let lastError: string | null = null;
+let lastErrorAt: number | null = null;
+const copilotLogs = new Set<LogBuffer>();
+let legacyCopilotLog: LogBuffer | null = null;
+
+function logCopilot(level: "info" | "error", text: string): void {
+  for (const buf of copilotLogs) {
+    if (level === "error") buf.error("copilot", text);
+    else buf.info("copilot", text);
+  }
+}
 /**
  * The last start or setup that failed, such as without a login. The page
  * asks after each pause in the typing, so the same command fails at once
@@ -180,6 +206,39 @@ let failure: { command: string; at: number; error: unknown } | null = null;
 const RETRY_MS = 60_000;
 /** How long the program may take to answer its setup. */
 const SETUP_MS = 20_000;
+
+/** Directs Copilot LSP lifecycle and stderr logs into `buffer` (or null to disable). */
+export function setCopilotLog(buffer: LogBuffer | null): void {
+  if (legacyCopilotLog) {
+    copilotLogs.delete(legacyCopilotLog);
+    legacyCopilotLog = null;
+  }
+  if (buffer) {
+    legacyCopilotLog = buffer;
+    copilotLogs.add(buffer);
+  }
+}
+
+/** Adds a Copilot log subscriber and returns an idempotent unsubscribe function. */
+export function addCopilotLog(buffer: LogBuffer): () => void {
+  copilotLogs.add(buffer);
+  return () => {
+    copilotLogs.delete(buffer);
+  };
+}
+
+/** Current Copilot language server status for /status. */
+export function copilotStatus(): CopilotStatus {
+  return {
+    running: running !== null,
+    pid: running?.pid ?? null,
+    command: running?.command ?? null,
+    completions,
+    lastError,
+    lastErrorAt,
+    startedAt: running?.startedAt ?? null,
+  };
+}
 
 /** Asks the Copilot language server, which it starts when none runs with this command. */
 export async function askCopilot(
@@ -191,15 +250,23 @@ export async function askCopilot(
   if (failure?.command === line && Date.now() - failure.at < RETRY_MS)
     throw failure.error;
   let server: Running;
+  let started = false;
   try {
     if (running?.command !== line) {
       running?.stop();
       running = null;
       running = start(command, line);
     }
+    started = true;
     server = running;
     await server.ready;
   } catch (error) {
+    if (!started) {
+      const msg = errorMessage(error);
+      lastError = msg;
+      lastErrorAt = Date.now();
+      logCopilot("error", `Copilot start failed: ${msg}`);
+    }
     failure = { command: line, at: Date.now(), error };
     throw error;
   }
@@ -223,6 +290,7 @@ export async function askCopilot(
       },
       signal,
     )) as { items?: InlineItem[] } | null;
+    completions += 1;
     return insertedTexts(text, cursor, answer?.items ?? []);
   } finally {
     server.notify("textDocument/didClose", { textDocument: { uri } });
@@ -251,8 +319,24 @@ function start(command: string[], line: string): Running {
   const child = Bun.spawn(command, {
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
+  const startedAt = Date.now();
+  logCopilot(
+    "info",
+    `Starting Copilot language server: ${command[0]} (pid ${child.pid})`,
+  );
+
+  void (async () => {
+    try {
+      await readBoundedLines(child.stderr, (text) => {
+        const trimmed = text.trimEnd();
+        if (trimmed) logCopilot("info", trimmed);
+      });
+    } catch {
+      // Child stderr closed when process exited or was killed.
+    }
+  })();
 
   function send(message: object): void {
     if (stopped) return;
@@ -268,6 +352,7 @@ function start(command: string[], line: string): Running {
     if (stopped) return;
     stopped = true;
     if (running === server) running = null;
+    logCopilot("info", why);
     child.kill();
     for (const { reject } of waiting.values()) reject(new Error(why));
     waiting.clear();
@@ -310,6 +395,8 @@ function start(command: string[], line: string): Running {
 
   const server: Running = {
     command: line,
+    pid: child.pid ?? null,
+    startedAt,
     stop,
     notify: (method, params) => send({ method, params }),
     request(method, params, signal) {
@@ -360,8 +447,18 @@ function start(command: string[], line: string): Running {
       throw new Error(
         `Copilot is not signed in (${login?.status}): sign in with Emacs's copilot-login`,
       );
+    lastError = null;
+    logCopilot("info", `Copilot language server ready (pid ${child.pid})`);
   })();
   // A failed setup stops the program, so a later request starts it again.
-  server.ready.catch(() => stop()).finally(() => clearTimeout(timer));
+  server.ready
+    .catch((err) => {
+      const msg = errorMessage(err);
+      lastError = msg;
+      lastErrorAt = Date.now();
+      logCopilot("error", `Copilot setup failed: ${msg}`);
+      stop();
+    })
+    .finally(() => clearTimeout(timer));
   return server;
 }

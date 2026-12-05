@@ -38,6 +38,7 @@ import {
   STRIP_IPC,
   titleBarOverlayOptions,
 } from "./host.ts";
+import { APP_ID_SYMBOL, installAppLogCapture } from "./logs.ts";
 import { installMenu } from "./menu.ts";
 import {
   checkStripSender,
@@ -107,8 +108,36 @@ const GESTURE_INPUT_TYPES = new Set<InputEvent["type"]>([
   "pointerDown",
 ]);
 
+const APP_FALLBACK_ID_SYMBOL = Symbol.for("ama.app.fallbackId");
+
+/**
+ * Reads the bootstrap's appId from globalThis (set by bootstrap.ts or an eval
+ * handshake), or caches a fallback ID for older bootstrap 2 processes.
+ * lessismore: an older bootstrap 2 process keeps its appId private, so its
+ * uploads arrive under a fallback ID rather than matching its /api/app/events
+ * stream. Revisit when the server sends the app ID through the eval handshake
+ * or when BOOTSTRAP rises to 3.
+ */
+function resolveAppId(): string {
+  const g = globalThis as Record<symbol, unknown>;
+  const existing = g[APP_ID_SYMBOL];
+  if (typeof existing === "string" && existing.length > 0) return existing;
+  const fallback = g[APP_FALLBACK_ID_SYMBOL];
+  if (typeof fallback === "string" && fallback.length > 0) return fallback;
+  const generated = randomUUID().slice(0, 8);
+  g[APP_FALLBACK_ID_SYMBOL] = generated;
+  return generated;
+}
+
 /** Attaches the logic to the bootstrap's host, until `signal` aborts. */
 export function attach(host: AppHost, signal: AbortSignal): void {
+  const appLogs = installAppLogCapture({
+    dataDir: host.dataDir,
+    backendUrl: host.backend,
+    appId: resolveAppId,
+  });
+  // Register dispose immediately so any throw during attach() detaches cleanly.
+  signal.addEventListener("abort", () => appLogs.dispose(), { once: true });
   const tabSession = session.fromPartition(host.partition);
   const sessionPath = sessionFilePath(host.dataDir, host.backend);
   const retryTimers = new Map<string, ReturnType<typeof setInterval>>();
@@ -176,6 +205,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   );
 
   // Strip view: block navigation and popups, reload with this logic's strip HTML.
+  appLogs.attachWebContents(host.strip.webContents, "strip", { console: true });
   host.strip.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   host.on(host.strip.webContents, "will-navigate", (event: Event) => {
     event.preventDefault();
@@ -559,6 +589,11 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     const wc = view.webContents;
     const cleanups: (() => void)[] = [];
     tabCleanups.set(tabId, cleanups);
+    // Tabs have their own browser page capture for console.warn/error; capture
+    // only renderer crashes and failed loads at the desktop app level.
+    cleanups.push(
+      appLogs.attachWebContents(wc, `tab:${tabId}`, { console: false }),
+    );
 
     const onTab = <Args extends unknown[]>(
       event: string,

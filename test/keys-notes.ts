@@ -1,31 +1,27 @@
-// Browser check of the notes (BRIEF.org, "Notes"), in headless Chrome. Run
-// it with `just keys`.
+// Browser check of the notes page (ORG-NOTES.org, "The notes page"), in
+// headless Chrome. Run it with `just keys`.
 //
-// It starts a session of fake agents (test/fake-session.ts): "work", whose
-// Claude conversation the check writes, and "old", which closes. Notes come
-// through the API: one on a reply of each, with a link and check boxes, and
-// one without a conversation. A conversation shows its notes beside their
-// blocks, right of the column in a wide window and under the block in a
-// narrow one. s-f steps into a note and s-b back, C-' jumps into a note's
-// text and out of it, the note keys mark it done, check its boxes, and
-// edit it, N writes a note that marks the selected text, which its block
-// highlights, M-. goes to that text and M-, back, j shows a note on the notes
-// page, an edit keeps a change that comes from elsewhere meanwhile, and
-// C-c n b and C-c n l hide and list the notes. A note's ⋯ opens its
-// actions on both pages. The notes page lists every note in groups, with
-// each note's head on its title's row, adds sections and notes, moves the
-// cursor through the headings and renames a section, edits and deletes
-// notes, filters, groups, and sorts them through the palette, and goes to a
-// note's block. It stops only its own units.
+// A test dashboard reads made-up org files from its own notes folder: the
+// folder "notes" of its state folder, since its config sets no notes-dir.
+// The check walks the tree with its keys, opens and closes folders and
+// files, and goes into the document and back, which follows the selected
+// row. It changes a file on disk and sees the tree and the document follow
+// without a reload, reloads the page and comes back to the same place, and
+// shows one part at a time in a narrow window.
+//
+// In the rendered document it moves the cursor and reads its place in the
+// source, folds, ticks a task, follows each kind of link and comes back
+// with Back, and runs each command of a heading, with the file on disk
+// after it. A long file of 2 MB checks the cursor, a jump, the scrollbar,
+// and a change on disk, and logs how long they take.
+// It starts one fake agent, which an agent link and a tie name.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ClosedAgentJson } from "../src/view/closed.ts";
-import type { Note } from "../src/view/notes.ts";
-import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
+  FITS,
   js,
   load,
   press,
@@ -33,6 +29,7 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
+  text,
   type,
   until,
   untilClipboard,
@@ -40,83 +37,109 @@ import {
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("notes");
-const CLAUDE_DIR = join(session.dir, "claude");
-const workSession = crypto.randomUUID();
-const oldSession = crypto.randomUUID();
+const FOLDER = join(session.dir, "state", "notes");
 
 setDefaultTimeout(CHECK_MS);
 
-let clock = Date.parse("2026-12-03T07:00:00Z");
-const line = (record: object) => {
-  clock += 1000;
-  return `${JSON.stringify({ timestamp: new Date(clock).toISOString(), ...record })}\n`;
-};
-const prompt = (text: string) =>
-  line({ type: "user", message: { role: "user", content: text } });
-const reply = (text: string) =>
-  line({
-    type: "assistant",
-    message: {
-      role: "assistant",
-      content: [{ type: "text", text }],
-      stop_reason: "end_turn",
-    },
-  });
+/** Lines of filler, so that the document scrolls. */
+const filler = (n: number) =>
+  Array.from({ length: n }, (_, k) => `Line ${k + 1} of the notes.`).join("\n");
 
-/** The address of the block that starts the line at `index`: its offset, its place, and its time in base 36. */
-const addressOf = (lines: string[], index: number) => {
-  const at = Buffer.byteLength(lines.slice(0, index).join(""));
-  const time = Date.parse(JSON.parse(lines[index] as string).timestamp);
-  return `${at}.0.${time.toString(36)}`;
-};
+const INBOX = `#+TITLE: Inbox
 
-const WORK = [
-  prompt("Plan the relay"),
-  reply("The relay waits for the token, and then it sends."),
-  prompt("And the tests?"),
-  reply("The tests run on the fake harness, one by one."),
-  prompt("Thanks"),
-  reply("Done."),
-];
-const OLD = [prompt("Old question"), reply("Old answer to keep")];
-const RELAY = addressOf(WORK, 1);
-const TESTS = addressOf(WORK, 3);
+* TODO Call the plumber
+* DONE Return the books
+CLOSED: [2026-12-04 Fri 10:00]
+* Ideas                                                               :idea:
+** A kiln timer
+`;
 
-const PLAN = `# Relay plan
+const TIDEPOOL = `#+TITLE: Tidepool
 
-The relay waits. See [the RFC](https://example.com/rfc).
+* Replay speed                                                      :replay:
+:PROPERTIES:
+:ID:       replay-speed-a1b2c
+:AMA_SOURCE: ama:local:work#52040.0.mx7l3b2c
+:AMA_FROM: reply at 14:12 · tidepool
+:END:
+Does it sleep through the gaps?
+${filler(60)}
+* Cache eviction
+Evict on the write path.
+${filler(60)}
+* Cache eviction
+The second heading of that title.
+${filler(60)}
+`;
 
-- [ ] Write the ticket
-- [ ] Ping the team
+const SUMMARY = `* TODO Write the summary
 `;
 
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
-let origin = "";
-let closedPage = "";
-let plan = "";
-/** The note that N wrote on the text "the fake harness". */
-let marked = "";
 
-/** Sends a request to the dashboard's API, as a page of its own would. */
-async function api<T>(path: string, body?: object): Promise<T> {
-  const res = await fetch(new URL(path, base), {
-    method: body ? "POST" : "GET",
-    headers: { "content-type": "application/json", origin },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
-  return (await res.json()) as T;
+/** The rows of the tree, by their keys. */
+const rows = () => js<string[]>(ROWS);
+const ROWS = `[...document.querySelectorAll("#rows .row")].map((r) => r.dataset.key)`;
+/** The text of the row with the key `key`. */
+const rowText = (key: string) =>
+  js<string>(
+    `document.querySelector('#rows .row[data-key=${JSON.stringify(key)}]')?.textContent ?? ""`,
+  );
+/** The address's hash, which names the document's file and heading. */
+const place = () =>
+  js<Record<string, string>>(
+    "Object.fromEntries(new URLSearchParams(location.hash.slice(1)))",
+  );
+/**
+ * Where the document shows the row `key`'s place: the top of its heading's
+ * line, or of the file, from the document's top, with the line's text, and
+ * whether the document is scrolled to its end.
+ */
+const placeShown = (key: string) =>
+  js<{ y: number; line: string; end: boolean } | null>(`(() => {
+    const doc = document.querySelector("#doc");
+    const block = doc.querySelector(\`[data-key="\${CSS.escape(${JSON.stringify(key)})}"]\`);
+    const line = block?.matches(".org-section") ? block.querySelector(":scope > .org-h") : doc.querySelector(".org-file");
+    if (!line) return null;
+    return {
+      y: line.getBoundingClientRect().top - doc.getBoundingClientRect().top,
+      line: line.matches(".org-h") ? line.textContent : "",
+      end: doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 1,
+    };
+  })()`);
+const inDocument = () =>
+  js<boolean>(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+const shows = (selector: string) =>
+  js<boolean>(`!!document.querySelector("${selector}")?.checkVisibility()`);
+
+/**
+ * Waits until the selected row is `key` and the document shows its place
+ * at its top, or as far up as the document scrolls. A heading's line holds
+ * `line`, as the document renders it.
+ */
+async function untilShows(key: string, line = "") {
+  await until(
+    `document.querySelector("#rows .row.selected")?.dataset.key === ${JSON.stringify(key)}`,
+  );
+  await waitFor(async () => {
+    const top = await placeShown(key);
+    return (
+      top !== null &&
+      top.line === line &&
+      top.y >= -1 &&
+      (top.y < 30 || (top.end && top.y < 600))
+    );
+  }, `the document at ${key}`);
 }
-const notes = async () =>
-  (await api<{ notes: Note[] }>("api/notes?state=all")).notes;
-const noteById = async (id: string) => (await notes()).find((n) => n.id === id);
 
 /** Gives the page a window of this width, and waits until it rendered twice. */
 async function setWidth(width: number) {
   await cdp("Emulation.setDeviceMetricsOverride", {
     width,
-    height: 900,
+    height: 700,
     deviceScaleFactor: 1,
     mobile: false,
   });
@@ -125,53 +148,38 @@ async function setWidth(width: number) {
   );
 }
 
+/** Where the file-opener of the check's config writes its arguments, in place of Emacs. */
+const EMACS = join(session.dir, "emacs");
+
 beforeAll(async () => {
   session.start();
+  // A link to another site goes to the server's opener, a stand-in that
+  // writes it down, and the file-opener is a command that writes its
+  // arguments down.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `open-links: desktop\nfile-opener: "printf '%s\\n' >>${EMACS}"\n`,
+  );
   const workspace = await session.workspace("notes", "notes", "/tmp");
-  for (const [id, conversation] of [
-    ["work", workSession],
-    ["old", oldSession],
-  ] as const)
-    await session.agent(id, workspace, {
-      folder: "/tmp",
-      continue: conversation,
-      transcript: { agent: "claude", configDir: CLAUDE_DIR },
-    });
-  const transcripts = join(CLAUDE_DIR, "projects", "-tmp");
-  mkdirSync(transcripts, { recursive: true });
-  await Bun.write(join(transcripts, `${workSession}.jsonl`), WORK.join(""));
-  await Bun.write(join(transcripts, `${oldSession}.jsonl`), OLD.join(""));
+  await session.agent("work", workspace, { folder: "/tmp" });
+  mkdirSync(join(FOLDER, "projects"), { recursive: true });
+  mkdirSync(join(FOLDER, "reports", "q4"), { recursive: true });
+  await Bun.write(join(FOLDER, "inbox.org"), INBOX);
+  await Bun.write(join(FOLDER, "projects", "tidepool.org"), TIDEPOOL);
+  await Bun.write(join(FOLDER, "reports", "q4", "summary.org"), SUMMARY);
+  // A conflict copy of Syncthing, which the tree lists as a problem.
+  await Bun.write(
+    join(FOLDER, "inbox.sync-conflict-20261205-101010-ABCDEFG.org"),
+    INBOX,
+  );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
-  origin = dashboard.url.origin;
   await waitFor(async () => {
-    const view = await api<AgentsJson>("api/agents");
-    const agents = view.groups.flatMap((g) => g.agents);
-    return ["work", "old"].every(
-      (id) => agents.find((a) => a.agentId === id)?.session?.agent === "claude",
-    );
-  }, "the agents");
-  ({
-    note: { id: plan },
-  } = await api<{ note: Note }>("api/notes", {
-    body: PLAN,
-    labels: ["relay"],
-    sources: [{ link: `ama:local:work#${RELAY}`, what: "reply at 08:00" }],
-  }));
-  await api("api/notes", { body: "# Groceries\n\nMilk\n" });
-  await api("api/notes", {
-    body: "# Keep the old answer\n",
-    sources: [
-      { link: `ama:local:old#${addressOf(OLD, 1)}`, what: "reply at 08:00" },
-    ],
-  });
-  await session.ama(["agent", "close", "old"]);
-  await waitFor(async () => {
-    const { entries } = await api<{ entries: ClosedAgentJson[] }>("api/closed");
-    closedPage = entries.find((e) => e.name === "old")?.conversation ?? "";
-    return closedPage !== "";
-  }, "the closed agent");
-  await startChrome(join(session.dir, "chrome"), origin);
+    const res = await fetch(new URL("api/org/tree", base));
+    const tree = (await res.json()) as { files: unknown[] };
+    return tree.files.length === 3;
+  }, "the notes folder");
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
   await setWidth(1400);
 }, 60_000);
 
@@ -181,1167 +189,1487 @@ afterAll(async () => {
   await session.stop();
 }, 30_000);
 
-const entryOf = (address: string) =>
-  `document.querySelector('#entries > .entry[data-block="${address}"]')`;
-const keyOf = (address: string) =>
-  js<string>(`${entryOf(address)}.dataset.key`);
-/** The note element of the note with the ID `id`. */
-const noteEl = (id: string) =>
-  `document.querySelector('.mnote[data-key="note:${id}"]')`;
-const FIELD = `document.querySelector("textarea.note-src")`;
-/** The text of the point's node, and whether a note holds it. */
-const POINT = `(() => { const s = getSelection(); const node = s.focusNode; const el = node instanceof Element ? node : node?.parentElement; return { text: node instanceof Text ? node.data : "", inNote: !!el?.closest(".mnote"), link: el?.closest("a")?.textContent ?? null }; })()`;
-const point = () =>
-  js<{ text: string; inNote: boolean; link: string | null }>(POINT);
-/** The text after the cursor in its node. */
-const AFTER_POINT = `(() => { const s = getSelection(); return s.focusNode instanceof Text ? s.focusNode.data.slice(s.focusOffset) : null; })()`;
-/** The texts that the page highlights as noted. */
-const NOTED = `[...(CSS.highlights.get("ama-noted") ?? [])].map((r) => r.toString())`;
-/** Whether the palette is open and asks for `placeholder`. */
-const asks = (placeholder: string) =>
-  `document.getElementById("palette").open && document.getElementById("palette-input").placeholder === ${JSON.stringify(placeholder)}`;
-/** Whether a confirmation dialog is open, one that says `text` when given. */
-const confirming = (text = "") =>
-  `[...document.querySelectorAll("dialog.confirm")].some((d) => d.open && d.textContent.includes(${JSON.stringify(text)}))`;
-
-/** A note's ⋯ menu, on both pages, for an active note. */
-const MENU = [
-  "Edit",
-  "Mark it done",
-  "Labels…",
-  "Go to its block",
-  "Open its file in $EDITOR",
-  "Delete…",
-];
-const menuLabels = () =>
-  js<string[]>(
-    `[...document.querySelectorAll(".menu .menu-item .label")].map((l) => l.textContent)`,
-  );
-/** Opens the ⋯ menu of the note element that `note` finds, and picks the item `label`. */
-async function pickFromMenu(note: string, label: string) {
-  // A mouse's press first: the margin picks its note on mousedown.
-  await js(`(() => {
-    const button = ${note}.querySelector('button[data-act="more"]');
-    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-    button.click();
-  })()`);
-  await until(`document.querySelector(".menu") !== null`);
-  expect(await menuLabels()).toEqual(MENU);
-  await js(
-    `[...document.querySelectorAll(".menu .menu-item")].find((b) => b.querySelector(".label").textContent === ${JSON.stringify(label)}).click()`,
-  );
-}
-
-/** Selects the conversation's block at `address`, with the keys in the blocks. */
-async function selectBlock(address: string) {
-  const key = await keyOf(address);
-  await press("M->");
-  for (let i = 0; i < 12 && (await selected())[0] !== key; i++)
-    await press("p");
-  expect(await selected()).toEqual([key]);
-}
-
-test("a conversation shows each note beside its block, right of the column in a wide window", async () => {
-  await load(new URL("/agents/local/work", base).href);
-  await until(`!!${noteEl(plan)}`);
+test("the tree shows the folders and the files, each file with its counts, and a problem", async () => {
+  await load(new URL("/notes", base).href);
+  await until(`document.querySelectorAll("#rows .row").length === 4`);
+  expect(await rows()).toEqual([
+    "d:projects",
+    "d:reports",
+    "f:inbox.org",
+    "f:inbox.sync-conflict-20261205-101010-ABCDEFG.org",
+  ]);
+  expect(await rowText("f:inbox.org")).toBe("▸inbox.org4");
   expect(
-    await js<string | undefined>(
-      `${noteEl(plan)}.closest(".entry")?.dataset.block`,
-    ),
-  ).toBe(RELAY);
-  await until(
-    `document.querySelector(".buffer").classList.contains("with-margin")`,
+    await rowText("f:inbox.sync-conflict-20261205-101010-ABCDEFG.org"),
+  ).toContain("conflict");
+  expect(await js<string>(`document.querySelector("#doc").textContent`)).toBe(
+    "Pick a file in the tree.",
   );
-  // The note stands right of the reply's text, and the entry holds it.
-  const box = await js<{
-    text: number;
-    note: number;
-    bottom: number;
-    entry: number;
-  }>(`(() => {
-    const entry = ${entryOf(RELAY)};
-    const text = entry.querySelector(".markdown").getBoundingClientRect();
-    const note = ${noteEl(plan)}.getBoundingClientRect();
-    return { text: text.right, note: note.left, bottom: note.bottom, entry: entry.getBoundingClientRect().bottom };
-  })()`);
-  expect(box.note).toBeGreaterThanOrEqual(box.text);
-  expect(box.entry).toBeGreaterThanOrEqual(box.bottom);
-  expect(await js<string>(`document.getElementById("notes").textContent`)).toBe(
-    "1 note",
-  );
-  // The note renders its text: its title, its link, and its boxes.
-  expect(
-    await js<string>(`${noteEl(plan)}.querySelector("h1").textContent`),
-  ).toBe("Relay plan");
-  expect(
-    await js<number>(
-      `${noteEl(plan)}.querySelectorAll("li.task > input[type=checkbox]").length`,
-    ),
-  ).toBe(2);
 });
 
-test("s-f steps into the note beside the selected block, TAB goes to its link, and ESC goes back to the block", async () => {
-  await until(`document.activeElement.matches("#dock textarea")`);
-  await press("ESC");
-  await selectBlock(RELAY);
-  const key = await keyOf(RELAY);
-  await press("s-f");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  expect((await point()).inNote).toBe(true);
-  expect(await selected()).toEqual([key, `note:${plan}`]);
+test("n, p, and the arrows move, → and TAB open, ← closes, and the document follows", async () => {
+  await press("n");
+  expect(await selected()).toEqual(["d:projects"]);
+  await press("<right>");
+  await until(`document.querySelectorAll("#rows .row").length === 5`);
+  await press("<down>");
+  // The file's row: its count of headings, and of those with a tie.
+  expect(await selected()).toEqual(["f:projects/tidepool.org"]);
+  expect(await rowText("f:projects/tidepool.org")).toBe("▸tidepool.org3 ↗1");
+  await untilShows("f:projects/tidepool.org");
+  expect(await text("#doc h1.org-title")).toBe("Tidepool");
+  expect(await place()).toEqual({ file: "projects/tidepool.org" });
+  // TAB opens the file: its headings, each with its tags and its tie.
   await press("TAB");
-  await until(`${JSON.stringify(POINT)} && (${POINT}).link === "the RFC"`);
-  await press("ESC");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-  expect(await selected()).toEqual([key]);
-  expect((await point()).inNote).toBe(false);
-  // s-b goes back too.
-  await press("s-f");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  await press("s-b");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-  expect(await selected()).toEqual([key]);
-});
-
-test("C-' jumps from a block into a note's text and back, and from a note's edit, which keeps the note marked", async () => {
-  // "Ping" shows only in the plan beside the relay's reply, and "harness"
-  // only in the reply on the tests.
-  await press("C-'");
-  await type("Ping");
-  await press("RET");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  expect((await point()).text).toContain("Ping the team");
-  await press("C-'");
-  await type("harness");
-  await press("RET");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-  expect(await selected()).toEqual([await keyOf(TESTS)]);
-  expect((await point()).text).toContain("harness");
-  await selectBlock(RELAY);
-  await press("s-f");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("C-'");
-  await type("Ping");
-  await press("RET");
+  await until(`document.querySelectorAll("#rows .row").length === 8`);
+  await press("n");
+  await untilShows(
+    "h:projects/tidepool.org::id:replay-speed-a1b2c",
+    "Replay speed",
+  );
+  expect(await rowText("h:projects/tidepool.org::id:replay-speed-a1b2c")).toBe(
+    "Replay speed↗replay",
+  );
+  expect(await place()).toEqual({
+    file: "projects/tidepool.org",
+    heading: "id:replay-speed-a1b2c",
+  });
+  // A heading without an ID is named by its title, and the second of a
+  // title by its count too.
+  await press("n n");
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction::2",
+    "Cache eviction",
+  );
+  expect(await place()).toEqual({
+    file: "projects/tidepool.org",
+    heading: "*Cache eviction::2",
+  });
+  await press("<up>");
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction",
+    "Cache eviction",
+  );
+  // ← on a heading goes to the file, and ← there closes it.
+  await press("<left>");
+  expect(await selected()).toEqual(["f:projects/tidepool.org"]);
+  await press("<left>");
+  await until(`document.querySelectorAll("#rows .row").length === 5`);
+  // ← on a closed file goes to its folder, and ← there closes it.
+  await press("<left>");
+  expect(await selected()).toEqual(["d:projects"]);
+  await press("<left>");
+  await until(`document.querySelectorAll("#rows .row").length === 4`);
+  // The TODO words of the inbox.
+  await press("M->");
+  await press("p TAB");
+  await until(`document.querySelectorAll("#rows .row").length === 8`);
+  expect(await rowText("h:inbox.org::*Call the plumber")).toBe(
+    "TODOCall the plumber",
+  );
   expect(
     await js<string>(
-      `${FIELD}.value.slice(${FIELD}.selectionStart, ${FIELD}.selectionStart + 4)`,
+      `document.querySelector('#rows .row[data-key="h:inbox.org::*Return the books"] .word').className`,
     ),
-  ).toBe("Ping");
-  expect(
-    await js<boolean>(`${noteEl(plan)}.classList.contains("selected")`),
-  ).toBe(true);
-  // A jump out of the edit ends it.
-  await press("C-'");
-  await type("harness");
-  await press("RET");
-  await until(`!${FIELD}`);
-  expect(await selected()).toEqual([await keyOf(TESTS)]);
-  await selectBlock(RELAY);
+  ).toBe("word done");
 });
 
-test("x marks the note done and active again, and C-c C-c checks the box on the cursor's line", async () => {
+test("RET goes into the document, where n and p step through the headings, and u and s-b go back to the tree", async () => {
+  await press("n");
+  await untilShows("h:inbox.org::*Call the plumber", "TODOCall the plumber");
+  await press("RET");
+  expect(await inDocument()).toBe(true);
+  await press("n n");
+  await untilShows("h:inbox.org::*Ideas", "Ideas");
+  await press("p");
+  await untilShows("h:inbox.org::*Return the books", "DONEReturn the books");
+  expect(await inDocument()).toBe(true);
+  await press("u");
+  expect(await inDocument()).toBe(false);
+  // n moves the tree's selection again.
+  await press("n");
+  await untilShows("h:inbox.org::*Ideas", "Ideas");
   await press("s-f");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  await press("x");
-  await waitFor(async () => (await noteById(plan))?.done === true, "done");
-  await until(`${noteEl(plan)}.classList.contains("is-done")`);
-  await press("x");
-  await waitFor(async () => (await noteById(plan))?.done === false, "active");
-  for (let i = 0; i < 8 && !(await point()).text.includes("Write"); i++)
-    await press("C-n");
-  expect((await point()).text).toContain("Write the ticket");
-  // The arrows move the cursor in the note's text too, as in a block's.
+  expect(await inDocument()).toBe(true);
+  await press("s-b");
+  expect(await inDocument()).toBe(false);
+});
+
+test("a change of a file on disk shows without a reload, and the tree keeps its selection and its open folders, and the document its line at the top", async () => {
+  await press("M-<");
+  await press("<right> <down> <right>");
+  await press("<down> <down>");
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction",
+    "Cache eviction",
+  );
+  const before = await placeShown("h:projects/tidepool.org::*Cache eviction");
+  // A new heading at the top of the file, and a new file in the open folder.
+  await Bun.write(
+    join(FOLDER, "projects", "tidepool.org"),
+    TIDEPOOL.replace(
+      "* Replay speed",
+      "* TODO New first heading\n* Replay speed",
+    ),
+  );
+  await Bun.write(join(FOLDER, "projects", "alpha.org"), "* Alpha\n");
+  await until(
+    `!!document.querySelector('#rows .row[data-key="h:projects/tidepool.org::*New first heading"]')`,
+  );
+  await until(
+    `!!document.querySelector('#rows .row[data-key="f:projects/alpha.org"]')`,
+  );
+  expect(await selected()).toEqual([
+    "h:projects/tidepool.org::*Cache eviction",
+  ]);
+  expect(await rowText("f:projects/tidepool.org")).toBe("▾tidepool.org4 ↗1");
+  // The document shows the new text, and the heading's line stays where
+  // it stood.
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("New first heading")`,
+  );
+  const now = await placeShown("h:projects/tidepool.org::*Cache eviction");
+  expect(Math.abs((now?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(2);
+  expect(await rows()).toContain("d:reports");
+});
+
+test("a reload comes back to the same file, heading, open folders, and part", async () => {
+  await press("RET");
+  const before = await place();
+  const opened = await rows();
+  await js("window.old = true; location.reload()");
+  await until(`!window.old && !!document.querySelector("#rows .row.selected")`);
+  expect(await place()).toEqual(before);
+  expect(await rows()).toEqual(opened);
+  expect(await selected()).toEqual([
+    "h:projects/tidepool.org::*Cache eviction",
+  ]);
+  expect(await inDocument()).toBe(true);
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction",
+    "Cache eviction",
+  );
+  // From another page and back, the window comes back to its place too.
+  await press("q");
+  await until(`location.pathname === "/"`);
+  await press("C-c n a");
+  await until(`location.pathname === "/notes"`);
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction",
+    "Cache eviction",
+  );
+  expect(await place()).toEqual(before);
+});
+
+test("a link to a place opens the file at its heading", async () => {
+  await load(
+    new URL(
+      `/notes#file=projects%2Ftidepool.org&heading=id%3Areplay-speed-a1b2c`,
+      base,
+    ).href,
+  );
+  await untilShows(
+    "h:projects/tidepool.org::id:replay-speed-a1b2c",
+    "Replay speed",
+  );
+  expect(await rows()).toContain("f:projects/alpha.org");
+});
+
+test("a narrow window shows the tree or the document, and RET, a tap, and ◀ Tree switch between them", async () => {
+  await setWidth(400);
+  try {
+    expect(await shows(".tree")).toBe(true);
+    expect(await shows(".doc")).toBe(false);
+    await press("RET");
+    expect(await shows(".tree")).toBe(false);
+    expect(await shows(".doc")).toBe(true);
+    await js(`document.querySelector(".to-tree").click()`);
+    expect(await shows(".tree")).toBe(true);
+    expect(await shows(".doc")).toBe(false);
+    // A tap on a heading goes into the document there.
+    await js(
+      `document.querySelector('#rows .row[data-key="h:projects/tidepool.org::*Cache eviction"]').click()`,
+    );
+    expect(await shows(".doc")).toBe(true);
+    await untilShows(
+      "h:projects/tidepool.org::*Cache eviction",
+      "Cache eviction",
+    );
+    await press("u");
+    expect(await shows(".tree")).toBe(true);
+    // A tap on the file's name in the mode line goes into the document.
+    await js(`document.querySelector("#file").click()`);
+    expect(await shows(".doc")).toBe(true);
+  } finally {
+    await setWidth(1400);
+  }
+});
+
+test("the palette opens the old notes page", async () => {
+  await press("M-x");
+  await type("old notes page");
+  await press("RET");
+  await until(`location.pathname === "/old-notes"`);
+});
+
+// ---------------------------------------------------------------------------
+// The rendered document
+
+const JOURNAL = `#+TITLE: Journal
+
+Some words before the first heading.
+* TODO Kiln timer                                                      :kiln:
+:PROPERTIES:
+:ID:       kiln-timer-x1y2z
+:AMA_SOURCE: ama:local:work#52040.0.mx7l3b2c
+:AMA_FROM: reply at 14:12 · work
+:END:
+The timer counts down from the firing's start.
+- [ ] Read the clock
+- [X] Wire the relay
+** The relay
+It clicks.
+* Links
+See [[id:replay-speed-a1b2c][the replay note]], [[file:projects/tidepool.org::*Cache eviction][the cache]], [[*Kiln timer][the timer]], [[https://example.com/kiln][a site]], [[ama:local:work][the agent]], [[ama:note:old-note][an old note]], and [[elisp:(beep)][a command]].
+* Plain heading
+Without an ID.
+${filler(40)}
+`;
+
+const disk = (path: string) => Bun.file(join(FOLDER, path)).text();
+/** The place of `part` in the file on disk, plus `plus`. */
+const sourceAt = async (path: string, part: string, plus = 0) => {
+  const at = (await disk(path)).indexOf(part);
+  if (at < 0) throw new Error(`${path} holds no ${part}`);
+  return at + plus;
+};
+
+/** The cursor's place in the source, which the piece that holds it names. */
+const cursor = () =>
+  js<number | null>(`(() => {
+    const s = getSelection();
+    const piece = s.focusNode?.parentElement?.closest("#doc [data-s]");
+    return piece && s.focusNode.nodeType === 3 ? Number(piece.dataset.s) + s.focusOffset : null;
+  })()`);
+const untilCursor = async (pos: number) =>
+  waitFor(async () => (await cursor()) === pos, `the cursor at ${pos}`);
+
+/** Puts the cursor into the text of the piece that holds `part`, `offset` characters in. */
+const putCursor = (part: string, offset = 0) =>
+  js(`(() => {
+    const piece = [...document.querySelectorAll("#doc [data-s]")].find((p) => p.textContent.includes(${JSON.stringify(part)}));
+    const node = piece.firstChild;
+    getSelection().collapse(node, node.data.indexOf(${JSON.stringify(part)}) + ${offset});
+  })()`);
+
+const echoText = () =>
+  js<string>(`document.querySelector("#echo").textContent`);
+const section = (key: string) =>
+  `document.querySelector('#doc .org-section[data-key=${JSON.stringify(key)}]')`;
+
+const KILN = "h:journal.org::id:kiln-timer-x1y2z";
+const LINKS = "h:journal.org::*Links";
+
+/** Opens the journal in the document, at `heading`, with the document's keys. */
+async function openJournal(heading: string) {
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "journal.org", heading })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(KILN)}`);
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+}
+
+test("the document shows the file rendered: its title, headings, tags, tie, tasks, and links", async () => {
+  await Bun.write(join(FOLDER, "journal.org"), JOURNAL);
+  await openJournal("id:kiln-timer-x1y2z");
+  await untilShows(KILN, "TODOKiln timer");
+  expect(await text("#doc h1.org-title")).toBe("Journal");
+  expect(
+    await js<string>(
+      `getComputedStyle(${section(KILN)}.querySelector(".org-tie"), "::before").content`,
+    ),
+  ).toBe('"↗ reply at 14:12 · work"');
+  expect(
+    await js<string[]>(
+      `[...${section(KILN)}.querySelectorAll(".org-box")].map((b) => b.dataset.box)`,
+    ),
+  ).toEqual([" ", "X"]);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#doc a.org-link")].map((a) => a.dataset.kind)`,
+    ),
+  ).toEqual(["note", "file", "other", "url", "agent", "note", "url"]);
+  // The selected heading is marked, and the window's address names it.
+  expect(
+    await js<boolean>(`${section(KILN)}.classList.contains("current")`),
+  ).toBe(true);
+  expect(await place()).toEqual({
+    file: "journal.org",
+    heading: "id:kiln-timer-x1y2z",
+  });
+});
+
+test("the cursor moves through the text, its place names the source, and the tree follows its heading", async () => {
+  // Into the document at a heading: the cursor at its line's start.
+  await untilCursor(await sourceAt("journal.org", "TODO Kiln timer"));
+  // Past the tie, which is no line of text, into the text.
+  await press("C-n C-a");
+  await untilCursor(await sourceAt("journal.org", "The timer counts"));
+  await press("C-e");
+  await untilCursor(
+    await sourceAt(
+      "journal.org",
+      "The timer counts down from the firing's start.",
+      46,
+    ),
+  );
   await press("<down>");
-  const below = await point();
-  expect(below.inNote).toBe(true);
-  expect(below.text).toContain("Ping the team");
-  await press("<up>");
-  expect((await point()).text).toContain("Write the ticket");
+  await untilCursor(await sourceAt("journal.org", "Read the clock", 14));
+  await press("C-a M-f");
+  await untilCursor(await sourceAt("journal.org", "Read the clock", 4));
+  // Into the child heading: the tree selects it, and the address names it.
+  await press("C-n C-n C-a");
+  await waitFor(
+    async () => (await selected())[0] === "h:journal.org::*The relay",
+    "the tree at The relay",
+  );
+  expect(await place()).toEqual({
+    file: "journal.org",
+    heading: "*The relay",
+  });
+  expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
+  // Up again, and before the first heading: the file's row.
+  await press("C-u 5 C-p C-a");
+  await waitFor(
+    async () => (await selected())[0] === "f:journal.org",
+    "the tree at the file",
+  );
+  expect(await cursor()).toBe(
+    await sourceAt("journal.org", "Some words before"),
+  );
+  await press("C-n");
+  await waitFor(async () => (await selected())[0] === KILN, "the tree at Kiln");
+});
+
+test("TAB folds the heading at the cursor, its children, or all of it, and S-TAB cycles the file", async () => {
+  const fold = () => js<string>(`${section(KILN)}.dataset.fold`);
+  const showsText = () =>
+    js<boolean>(
+      `[...${section(KILN)}.querySelectorAll(":scope > .org-text p")].some((p) => p.checkVisibility())`,
+    );
+  const showsChild = () =>
+    js<boolean>(
+      `${section(KILN)}.querySelector(":scope > .org-section > .org-h").checkVisibility()`,
+    );
+  await press("TAB");
+  expect(await fold()).toBe("folded");
+  expect(await showsText()).toBe(false);
+  expect(await showsChild()).toBe(false);
+  await press("TAB");
+  expect(await fold()).toBe("children");
+  expect(await showsText()).toBe(false);
+  expect(await showsChild()).toBe(true);
+  await press("TAB");
+  expect(await fold()).toBe("open");
+  expect(await showsText()).toBe(true);
+  // The cursor stays on the heading's line through the folds.
+  expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
+  const cycle = () =>
+    js<string>(`document.querySelector("#doc .org-file").dataset.cycle`);
+  await press("S-TAB");
+  expect(await cycle()).toBe("overview");
+  expect(await showsChild()).toBe(false);
+  await press("S-TAB");
+  expect(await cycle()).toBe("contents");
+  expect(await showsChild()).toBe(true);
+  expect(await showsText()).toBe(false);
+  await press("S-TAB");
+  expect(await cycle()).toBe("all");
+  expect(await showsText()).toBe(true);
+});
+
+test("n and p step through the headings in the document, and the tree follows", async () => {
+  await press("n");
+  await untilShows("h:journal.org::*The relay", "The relay");
+  await press("n");
+  await untilShows(LINKS, "Links");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "Links"));
+  await press("C-n p");
+  await untilShows(LINKS, "Links");
+  await press("p p");
+  await untilShows(KILN, "TODOKiln timer");
+});
+
+test("C-c C-c and a click on a box tick a task or clear it, in the file on disk", async () => {
+  await putCursor("Read the clock", 3);
   await press("C-c C-c");
   await waitFor(
-    async () =>
-      !!(await noteById(plan))?.body.includes("- [x] Write the ticket"),
-    "the checked box",
+    async () => (await disk("journal.org")).includes("- [X] Read the clock"),
+    "the tick on disk",
   );
-  await until(
-    `${noteEl(plan)}.querySelector("li.task > input").checked === true`,
+  await until(`${section(KILN)}.querySelector(".org-box").dataset.box === "X"`);
+  // The cursor keeps its character in the new text.
+  expect(await cursor()).toBe(
+    await sourceAt("journal.org", "Read the clock", 3),
   );
-});
-
-test("k in a note beside its block asks to delete the note, not to close the agent", async () => {
-  await press("k");
-  await until(confirming("Relay plan"));
-  expect(
-    await js<boolean>(`document.getElementById("close-dialog").open`),
-  ).toBe(false);
-  await press("n");
-  await until(`!${confirming()}`);
-  expect(await noteById(plan)).toBeDefined();
-});
-
-test("e edits the note at the cursor, it saves as you type, and ESC renders it with the cursor in place", async () => {
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  // The caret stands on the line of the cursor.
-  const caret = await js<string>(
-    `(() => { const f = ${FIELD}; const at = f.selectionStart; return f.value.slice(f.value.lastIndexOf("\\n", at - 1) + 1, f.value.indexOf("\\n", at)); })()`,
-  );
-  expect(caret).toBe("- [x] Write the ticket");
-  await press("C-e");
-  await type(" now");
+  await js(`${section(KILN)}.querySelectorAll(".org-box")[1].click()`);
   await waitFor(
-    async () => !!(await noteById(plan))?.body.includes("Write the ticket now"),
-    "the saved edit",
+    async () => (await disk("journal.org")).includes("- [ ] Wire the relay"),
+    "the cleared box on disk",
   );
-  await press("ESC");
-  await until(`!${FIELD}`);
-  // The keys stay in the note, with the point where the caret stood.
-  expect(
-    await js<boolean>(`${noteEl(plan)}.classList.contains("selected")`),
-  ).toBe(true);
-  const at = await point();
-  expect(at.inNote).toBe(true);
-  expect(at.text).toContain("Write the ticket now");
-});
-
-test("an edit keeps a change from elsewhere in the meantime, with the addition at its end", async () => {
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  await type("!");
-  await api(`api/notes/${plan}`, {
-    action: "append",
-    text: "From the agent.",
-    sources: [],
-  });
-  await waitFor(async () => {
-    const body = (await noteById(plan))?.body ?? "";
-    return body.includes("now!") && body.trimEnd().endsWith("From the agent.");
-  }, "both changes");
-  await until(`${FIELD}.value.trimEnd().endsWith("From the agent.")`);
-  await press("ESC");
-  await until(`!${FIELD}`);
-});
-
-test("a change of the same text elsewhere asks at ESC, and the other text, once taken, stays through the next edit", async () => {
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  const before = await noteById(plan);
-  if (!before) throw new Error("no note");
-  // One key, the change elsewhere, and ESC, well within the field's pause.
-  await type("?");
-  const other = before.body.replace("The relay waits.", "The relay goes.");
-  await api(`api/notes/${plan}`, {
-    action: "edit",
-    rev: before.rev,
-    body: other,
-  });
-  await press("ESC");
-  await until(`document.getElementById("palette").open`);
-  await type("take the other");
-  await press("RET");
-  await until(`!document.getElementById("palette").open`);
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  expect(await js<string>(`${FIELD}.value`)).toBe(other);
-  await press("ESC");
-  await until(`!${FIELD}`);
-  await Bun.sleep(300);
-  expect((await noteById(plan))?.body).toBe(other);
-});
-
-test("N writes a note that marks the selected text, and the block highlights the text", async () => {
-  await press("ESC");
-  await until(`!document.querySelector(".mnote.selected")`);
-  await selectBlock(TESTS);
-  // The first text of the block, so the offset in it is the offset in the block's text.
-  const at = await js<number>(`(() => {
-    const walker = document.createTreeWalker(${entryOf(TESTS)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT);
-    const node = walker.nextNode();
-    const at = node.data.indexOf("the fake harness");
-    getSelection().setBaseAndExtent(node, at, node, at + "the fake harness".length);
-    return at;
-  })()`);
-  const before = (await notes()).length;
-  await press("N");
-  await until(`document.activeElement === ${FIELD}`);
-  // No quote: the highlight shows the text.
-  expect(await js<string>(`${FIELD}.value`)).toBe("");
-  expect(
-    await js<string | undefined>(`${FIELD}.closest(".entry")?.dataset.block`),
-  ).toBe(TESTS);
-  await type("Check it.");
-  await press("ESC");
-  await until(`!${FIELD}`);
-  await waitFor(async () => {
-    const all = await notes();
-    const made = all.find((n) => n.body.includes("Check it."));
-    marked = made?.id ?? "";
-    return (
-      all.length === before + 1 &&
-      made?.body === "Check it." &&
-      made.sources[0]?.link === `ama:local:work#${TESTS}` &&
-      made.sources[0]?.agent === "work" &&
-      made.sources[0]?.range?.join() === `${at},${at + 16}`
-    );
-  }, "the new note");
-  await until(`${NOTED}.join() === "the fake harness"`);
-  expect(await js<string>(`document.getElementById("notes").textContent`)).toBe(
-    "2 notes",
-  );
-});
-
-test("N without selected text starts an empty note, which goes again when it stays empty", async () => {
-  await press("ESC");
-  await until(`!document.querySelector(".mnote.selected")`);
-  const before = (await notes()).length;
-  await selectBlock(addressOf(WORK, 5));
-  await press("N");
-  await until(`document.activeElement === ${FIELD}`);
-  expect(await js<string>(`${FIELD}.value`)).toBe("");
-  await waitFor(async () => (await notes()).length === before + 1, "the note");
-  await press("ESC");
-  await until(`!${FIELD}`);
+  await press("C-c C-c");
   await waitFor(
-    async () => (await notes()).length === before,
-    "the empty note gone",
+    async () => (await disk("journal.org")).includes("- [ ] Read the clock"),
+    "the cleared tick on disk",
   );
-  await until(`!${entryOf(addressOf(WORK, 5))}.querySelector(".mnote")`);
+  // A line without a task says so.
+  await putCursor("The timer counts");
+  await press("C-c C-c");
+  expect(await echoText()).toBe("The cursor's line has no task");
 });
 
-test("with emacs-selection, C-c n n starts no copy but a note on the selected text", async () => {
-  // The session has no config file: the check writes one, and then the default.
-  const file = join(session.dir, "config.yaml");
-  const savedSetting = () =>
-    js<unknown>(
-      `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").emacsSelection`,
+test("a change on disk under the cursor keeps its character and its line's height", async () => {
+  await putCursor("The timer counts", 4);
+  const before = await cursor();
+  const line = () =>
+    js<number>(
+      `getSelection().getRangeAt(0).getClientRects()[0].top - document.querySelector("#doc").getBoundingClientRect().top`,
     );
-  await Bun.write(file, "emacs-selection: true\n");
-  try {
-    await waitFor(
-      async () => (await savedSetting()) === true,
-      "the page with emacs-selection",
-    );
-    const done = addressOf(WORK, 5);
-    await selectBlock(done);
-    await js(`(() => {
-      const node = document.createTreeWalker(${entryOf(done)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
-      getSelection().setBaseAndExtent(node, 0, node, 4);
-      return true;
-    })()`);
-    await press("C-c n n");
-    await until(`document.activeElement === ${FIELD}`);
-    expect(
-      await js<string | undefined>(`${FIELD}.closest(".entry")?.dataset.block`),
-    ).toBe(done);
-    await type("Done how?");
-    await press("ESC");
-    await until(`!${FIELD}`);
-    let made: Note | undefined;
-    await waitFor(async () => {
-      made = (await notes()).find((n) => n.body === "Done how?");
-      return made?.sources[0]?.range?.join() === "0,4";
-    }, "the note on Done");
-    await until(`${NOTED}.includes("Done")`);
-    await api(`api/notes/${made?.id}`, { action: "delete" });
-    await until(`!${entryOf(done)}.querySelector(".mnote")`);
-  } finally {
-    await Bun.write(file, "emacs-selection: false\n");
-  }
-  await waitFor(
-    async () => (await savedSetting()) === false,
-    "the page without emacs-selection",
+  const height = await line();
+  const inserted = "* TODO A heading from Emacs\nIts text.\n";
+  const now = await disk("journal.org");
+  await Bun.write(
+    join(FOLDER, "journal.org"),
+    now.replace("* TODO Kiln timer", `${inserted}* TODO Kiln timer`),
+  );
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("A heading from Emacs")`,
+  );
+  await untilCursor((before ?? 0) + inserted.length);
+  expect(Math.abs((await line()) - height)).toBeLessThan(2);
+  expect(await selected()).toEqual([KILN]);
+  await Bun.write(join(FOLDER, "journal.org"), now);
+  await until(
+    `!document.querySelector("#doc .org-file").textContent.includes("A heading from Emacs")`,
   );
 });
 
-test("C-c n b hides the notes, and a block with one says so under its time", async () => {
-  await press("ESC");
-  await press("C-c n b");
-  await until(`!document.querySelector(".mnote")`);
-  expect(
-    await js<boolean>(
-      `document.querySelector(".buffer").classList.contains("with-margin")`,
-    ),
-  ).toBe(false);
-  expect(
-    await js<string | null>(
-      `${entryOf(RELAY)}.querySelector(".head > .noted")?.textContent ?? null`,
-    ),
-  ).toBe("noted");
-  await press("C-c n b");
-  await until(`!!${noteEl(plan)}`);
-  expect(await js<boolean>(`!!document.querySelector(".head > .noted")`)).toBe(
-    false,
+/** Selects the row of `key` in the tree by a click. */
+const clickRow = (key: string) =>
+  js(
+    `document.querySelector('#rows .row[data-key=${JSON.stringify(key)}]').click()`,
   );
-});
 
-test("C-c n l lists the conversation's notes, and a pick steps into its note", async () => {
-  await press("C-c n l");
-  await until(`document.getElementById("palette").open`);
-  const labels = await js<string[]>(
-    `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
-  );
-  expect(labels.some((l) => l.startsWith("Relay plan"))).toBe(true);
-  await type("relay plan");
+/** Follows the link with the text `label` by RET, with the cursor in it. */
+async function followByKey(label: string) {
+  await putCursor(label, 2);
   await press("RET");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  await press("ESC");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-});
+}
 
-test("a pick of C-c n l far above scrolls to its note, and C-l there recenters the cursor's line", async () => {
-  // Tall blocks, so that the note's block lies far above the bottom.
-  await js(`(() => {
-    const style = document.createElement("style");
-    style.id = "tall-blocks";
-    style.textContent = "#entries > .entry { min-height: 1500px }";
-    document.head.append(style);
-    const view = document.querySelector(".buffer");
-    view.scrollTop = view.scrollHeight;
-  })()`);
-  /** The middle of the cursor's line, as a share of the window's height. */
-  const pointAt = () =>
-    js<number>(`(() => {
-      const s = getSelection();
-      const r = document.createRange();
-      r.setStart(s.focusNode, s.focusOffset);
-      r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
-      const box = r.getBoundingClientRect();
-      return (box.top + box.bottom) / 2 / innerHeight;
-    })()`);
-  await press("C-c n l");
-  await until(`document.getElementById("palette").open`);
-  await type("relay plan");
-  await press("RET");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  // The note's block holds the selection, and the cursor shows near the top.
-  expect(await selected()).toEqual([await keyOf(RELAY), `note:${plan}`]);
-  const shown = await pointAt();
-  expect(shown).toBeGreaterThan(0);
-  expect(shown).toBeLessThan(0.4);
-  await press("C-l");
-  expect(Math.abs((await pointAt()) - 0.45)).toBeLessThan(0.15);
-  await press("ESC");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-  await js(`document.getElementById("tall-blocks").remove()`);
-});
-
-test("the C-c n keys work in the prompt box too", async () => {
-  // From the top: the last block holds the cursor at its end, where M->
-  // would go on into the prompt box.
-  const relay = await keyOf(RELAY);
-  await press("M-<");
-  for (let i = 0; i < 6 && (await selected())[0] !== relay; i++)
-    await press("n");
-  expect(await selected()).toEqual([relay]);
-  const BOX = `document.querySelector("#dock textarea")`;
-  await js(`${BOX}.focus()`);
-  await until(`document.activeElement === ${BOX}`);
-  await press("C-c n b");
-  await until(`!document.querySelector(".mnote")`);
-  await press("C-c n b");
-  await until(`!!${noteEl(plan)}`);
-  // The keys go from the box into the note beside the selected block.
-  await press("C-c n o");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  expect(await js<boolean>(`document.activeElement === ${BOX}`)).toBe(false);
-  await press("ESC");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-});
-
-test("in a note beside its block, w l copies its link, w < its quote, and w > puts the quote into the prompt box, where C-c n i inserts a note's link", async () => {
-  const BOX = `document.querySelector("#dock textarea")`;
-  await selectBlock(RELAY);
-  await press("C-c n o");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  const body = ((await noteById(plan))?.body ?? "").replace(/\n+$/, "");
-  const quote = `From [Relay plan](ama:note:${plan}):\n\n\`\`\`quote\n${body}\n\`\`\`\n\n`;
-  await js(`navigator.clipboard.writeText("")`);
-  await press("w l");
-  await untilClipboard(`[Relay plan](ama:note:${plan})`);
-  await press("w <");
-  await untilClipboard(quote);
-  await press("w >");
-  await until(`${BOX}.value.includes(${JSON.stringify(quote.trim())})`);
-  await press("ESC");
-  await until(`!${noteEl(plan)}.classList.contains("selected")`);
-  // C-c n i in the box lists the notes, and inserts the picked one's link.
-  await js(`${BOX}.focus()`);
-  await until(`document.activeElement === ${BOX}`);
-  await press("C-c n i");
-  await until(asks("Insert links to notes"));
-  await type("Groceries");
-  await press("RET");
-  await until(`/\\[Groceries\\]\\(ama:note:[a-z0-9-]+\\)$/.test(${BOX}.value)`);
-  await js(`(() => { ${BOX}.select(); document.execCommand("delete"); })()`);
-  await until(`${BOX}.value === ""`);
-  // Out of the box, to the last prompt.
-  await press("M-p");
-  await until(`document.activeElement !== ${BOX}`);
-});
-
-test("M-. in a note goes to the text that it marks, and M-, back to the same place in the note", async () => {
-  await selectBlock(TESTS);
-  await press("C-c n o");
-  await until(`${noteEl(marked)}.classList.contains("selected")`);
-  await press("C-f");
-  await press("C-f");
-  const there = await js<string | null>(AFTER_POINT);
-  expect(there).toBe("eck it.");
-  await press("M-.");
-  await until(`!document.querySelector(".mnote.selected")`);
-  expect(await js<string | null>(AFTER_POINT)).toStartWith("the fake harness");
-  expect(await selected()).toEqual([await keyOf(TESTS)]);
-  await press("M-,");
-  await until(`${noteEl(marked)}.classList.contains("selected")`);
-  expect(await js<string | null>(AFTER_POINT)).toBe(there);
-  expect((await point()).inNote).toBe(true);
-  await press("ESC");
-  await until(`!${noteEl(marked)}.classList.contains("selected")`);
-});
-
-test("C-c n o and s-f in marked text step into the note that marks it, and elsewhere into the first note, and the pointer over marked text lights its note", async () => {
-  const text = await js<string>(
-    `${entryOf(TESTS)}.querySelector(".markdown").textContent`,
+/** Waits until the window's address names `file` and `heading`. */
+const untilPlace = (want: Record<string, string>) =>
+  waitFor(
+    async () => JSON.stringify(await place()) === JSON.stringify(want),
+    `the place ${JSON.stringify(want)}`,
   );
-  const at = text.indexOf("one by one");
-  const {
-    note: { id: second },
-  } = await api<{ note: Note }>("api/notes", {
-    body: "One at a time\n",
-    sources: [
-      {
-        link: `ama:local:work#${TESTS}`,
-        what: "reply at 07:00",
-        range: [at, at + "one by one".length],
-      },
-    ],
+
+test("a note's link opens its note, also in a file not read yet, and Back and Forward step between the two", async () => {
+  await openJournal("*Links");
+  await untilShows(LINKS, "Links");
+  await followByKey("the replay note");
+  // The page asks the server which file holds the ID.
+  await untilPlace({
+    file: "projects/tidepool.org",
+    heading: "id:replay-speed-a1b2c",
   });
-  await until(`!!${noteEl(second)}`);
-  /** Puts the cursor `offset` characters into the block's text, which one text node holds. */
-  const cursorAt = (offset: number) =>
-    js(`(() => {
-      const node = document.createTreeWalker(${entryOf(TESTS)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
-      getSelection().collapse(node, ${offset});
-      return true;
-    })()`);
-  const into = async (offset: number, key: string, id: string) => {
-    await selectBlock(TESTS);
-    await cursorAt(offset);
-    await press(key);
-    await until(`${noteEl(id)}.classList.contains("selected")`);
-    await press("ESC");
-    await until(`!${noteEl(id)}.classList.contains("selected")`);
-  };
-  await into(at + 4, "C-c n o", second);
-  await into(at + 4, "s-f", second);
-  await into(text.indexOf("the fake harness") + 4, "C-c n o", marked);
-  // Outside the marked texts: the first note beside the block.
-  await into(0, "C-c n o", marked);
-  /** Moves the pointer onto the character `offset` of the block's text, or else onto the block's head. */
-  const hover = async (offset?: number) => {
-    const { x, y } = await js<{ x: number; y: number }>(`(() => {
-      const entry = ${entryOf(TESTS)};
-      let box = entry.querySelector(".head").getBoundingClientRect();
-      if (${offset ?? -1} >= 0) {
-        const node = document.createTreeWalker(entry.querySelector(".markdown"), NodeFilter.SHOW_TEXT).nextNode();
-        const r = document.createRange();
-        r.setStart(node, ${offset ?? 0});
-        r.setEnd(node, ${(offset ?? 0) + 1});
-        box = r.getBoundingClientRect();
-      }
-      return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
-    })()`);
-    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-  };
-  const lit = (id: string) => `${noteEl(id)}.classList.contains("lit")`;
-  await hover(at + 4);
-  await until(`${lit(second)} && !${lit(marked)}`);
-  await hover(text.indexOf("the fake harness") + 4);
-  await until(`${lit(marked)} && !${lit(second)}`);
-  await hover();
-  await until(`!${lit(marked)} && !${lit(second)}`);
-  await api(`api/notes/${second}`, { action: "delete" });
-  await until(`!${noteEl(second)}`);
-});
-
-test("a note's ⋯ beside its block holds its actions, and Edit edits it", async () => {
-  // The ⋯ stands for the buttons: no edit button is left.
-  expect(
-    await js<boolean>(`!!${noteEl(plan)}.querySelector('[data-act="edit"]')`),
-  ).toBe(false);
-  await pickFromMenu(noteEl(plan), "Edit");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("ESC");
-  await until(`!${FIELD}`);
-});
-
-test("in a narrow window, a note stands under its block's text", async () => {
-  await setWidth(820);
-  await until(
-    `!document.querySelector(".buffer").classList.contains("with-margin")`,
+  await untilShows(
+    "h:projects/tidepool.org::id:replay-speed-a1b2c",
+    "Replay speed",
   );
-  const box = await js<{ text: number; note: number }>(`(() => {
-    const entry = ${entryOf(RELAY)};
-    return {
-      text: entry.querySelector(".markdown").getBoundingClientRect().bottom,
-      note: ${noteEl(plan)}.getBoundingClientRect().top,
-    };
-  })()`);
-  expect(box.note).toBeGreaterThanOrEqual(box.text);
-  await setWidth(1400);
-  await until(
-    `document.querySelector(".buffer").classList.contains("with-margin")`,
-  );
-});
-
-test("j in a note beside its block shows the note on the notes page, and back the cursor is in the note again", async () => {
-  await selectBlock(RELAY);
-  await press("C-c n o");
-  await until(`${noteEl(plan)}.classList.contains("selected")`);
-  await press("C-f");
-  await press("C-f");
-  const there = await js<string | null>(AFTER_POINT);
-  await press("j");
-  await until(`location.pathname === "/notes"`);
-  await until(
-    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
-  );
-  // Back, as M-← in the app.
   await js("history.back()");
-  await until(`location.pathname === "/agents/local/work"`);
-  await until(`${noteEl(plan)}?.classList.contains("selected")`);
-  expect((await point()).inNote).toBe(true);
-  expect(await js<string | null>(AFTER_POINT)).toBe(there);
-});
-
-test("a closed agent's conversation shows its notes too", async () => {
-  await load(new URL(closedPage, base).href);
-  await until(
-    `[...document.querySelectorAll(".mnote h1")].some((h) => h.textContent === "Keep the old answer")`,
-  );
-});
-
-test("the notes page lists every note in groups, and RET edits the note at the cursor", async () => {
-  await load(new URL("/notes", base).href);
-  // The plan, the quote that N wrote, the old agent's note, and the groceries.
-  await until(`document.querySelectorAll(".np-note").length === 4`);
-  const groups = await js<string[]>(
-    `[...document.querySelectorAll(".np-group .title")].map((g) => g.textContent)`,
-  );
-  expect(groups.length).toBe(3);
-  // The first note, below its group's heading, and RET in its text.
-  for (
-    let i = 0;
-    i < 4 &&
-    !(await js<boolean>(`!!document.querySelector(".np-note.selected")`));
-    i++
-  )
-    await press("n");
-  await until(`!!document.querySelector(".np-note.selected")`);
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  const id = await js<string>(
-    `document.querySelector(".np-note.selected").dataset.key.split("|").at(-1)`,
-  );
-  await press("M->");
-  await type("More.");
-  await waitFor(
-    async () => !!(await noteById(id))?.body.includes("More."),
-    "the edit",
-  );
-  await press("ESC");
-  await until(`!${FIELD}`);
-});
-
-test("C-' on the notes page jumps into a note's text, and from a note's edit into another note", async () => {
-  const selectedHas = (text: string) =>
-    `!!document.querySelector(".np-note.selected")?.textContent.includes(${JSON.stringify(text)})`;
-  await press("C-'");
-  await type("Ping");
-  await press("RET");
-  await until(selectedHas("Ping the team"));
-  expect((await point()).text).toContain("Ping the team");
-  await press("e");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("C-'");
-  await type("Milk");
-  await press("RET");
-  await until(`!${FIELD}`);
-  await until(selectedHas("Milk"));
-  expect((await point()).text).toContain("Milk");
-});
-
-const headings = () =>
-  js<string[]>(
-    `[...document.querySelectorAll(".np-group .title")].map((g) => g.textContent)`,
-  );
-
-test("A adds a section with its first note, and a adds a note to the section at the cursor", async () => {
-  await press("A");
-  await until(asks("The new section's name"));
-  await type("Ideas");
-  await press("RET");
-  await until(asks("The new note's title"));
-  await type("Fresh note");
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  expect(await js<string>(`${FIELD}.value`)).toBe("# Fresh note\n\n");
-  await type("Body");
-  await waitFor(
-    async () =>
-      (await notes()).some(
-        (n) => n.section === "Ideas" && n.body === "# Fresh note\n\nBody",
-      ),
-    "the section's first note",
-  );
-  await press("ESC");
-  await until(`!${FIELD}`);
-  expect(await headings()).toContain("Ideas");
-  await press("a");
-  await until(asks("The new note's title"));
-  await type("Second");
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("ESC");
-  await until(`!${FIELD}`);
-  await waitFor(
-    async () =>
-      (await notes()).filter((n) => n.section === "Ideas").length === 2,
-    "the section's second note",
-  );
-  await until(
-    `document.querySelectorAll('.np-note[data-group="n:Ideas"]').length === 2`,
-  );
-});
-
-test("a note deleted elsewhere during its edit keeps its field on the notes page", async () => {
-  const before = (await notes()).length;
-  await press("a");
-  await until(asks("The new note's title"));
-  await type("Doomed");
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  let doomed: Note | undefined;
-  await waitFor(async () => {
-    doomed = (await notes()).find((n) => n.body.startsWith("# Doomed"));
-    return !!doomed;
-  }, "the new note");
-  await api(`api/notes/${doomed?.id}`, { action: "delete" });
-  await until(
-    `document.getElementById("echo").textContent.includes("deleted elsewhere")`,
-  );
-  // The field stays, with the focus, and takes more keys.
-  await type("still here");
-  expect(await js<string>(`${FIELD}.value`)).toBe("# Doomed\n\nstill here");
-  expect(await js<boolean>(`document.activeElement === ${FIELD}`)).toBe(true);
-  await press("ESC");
-  await until(`!${FIELD}`);
-  expect((await notes()).length).toBe(before);
-});
-
-test("a note's head stands on its title's row, and its ⋯ holds its actions", async () => {
-  const groceries = (await notes()).find((n) =>
-    n.body.startsWith("# Groceries"),
-  );
-  const el = `document.querySelector('.np-note[data-key$="|${groceries?.id}"]')`;
-  const rows = await js<{ meta: number; title: number; text: string }>(`(() => {
-    const meta = ${el}.querySelector(".np-meta");
-    const m = meta.getBoundingClientRect();
-    const t = ${el}.querySelector(".note-md .ln").getBoundingClientRect();
-    return { meta: m.top + m.height / 2, title: t.top + t.height / 2, text: meta.textContent };
-  })()`);
-  expect(Math.abs(rows.meta - rows.title)).toBeLessThan(3);
-  expect(rows.text).not.toContain("conversation");
-  await pickFromMenu(el, "Edit");
-  await until(`document.activeElement === ${FIELD}`);
-  expect(await js<string>(`${FIELD}.value`)).toStartWith("# Groceries");
-  await press("ESC");
-  await until(`!${FIELD}`);
-});
-
-test("the cursor moves onto a section's heading, and RET there renames the section", async () => {
-  await press("M-<");
-  for (
-    let i = 0;
-    i < 30 &&
-    !(await js<boolean>(
-      `!!document.querySelector('.np-group.selected[data-key="g|n:Ideas"]')`,
-    ));
-    i++
-  )
-    await press("C-n");
-  expect((await point()).text).toBe("Ideas");
-  await press("RET");
-  await until(asks("The new name of the section Ideas"));
-  await type("Plans");
-  await press("RET");
-  await waitFor(
-    async () =>
-      (await notes()).filter((n) => n.section === "Plans").length === 2,
-    "the renamed section",
-  );
-  await until(
-    `!!document.querySelector('.np-group.selected[data-key="g|n:Plans"]')`,
-  );
-  expect(await headings()).not.toContain("Ideas");
-  // A conversation's section has its agent's name.
-  await press("M-<");
-  for (
-    let i = 0;
-    i < 30 &&
-    !(await js<boolean>(
-      `!!document.querySelector('.np-group.selected[data-key^="g|c:"]')`,
-    ));
-    i++
-  )
-    await press("n");
-  await press("RET");
-  await until(
-    `document.getElementById("echo").textContent.includes("agent's name")`,
-  );
-});
-
-test("k on a section's heading asks to delete the notes that the section lists, and y deletes them", async () => {
-  for (const title of ["One", "Two"])
-    await api("api/notes", { body: `# ${title}\n`, section: "Scratch" });
-  const SCRATCH = `document.querySelector('.np-group[data-key="g|n:Scratch"]')`;
-  await until(`!!${SCRATCH}`);
-  await press("M-<");
-  for (
-    let i = 0;
-    i < 30 && !(await js<boolean>(`${SCRATCH}.classList.contains("selected")`));
-    i++
-  )
-    await press("n");
-  const question = () =>
-    js<string>(
-      `[...document.querySelectorAll("dialog.confirm")].find((d) => d.open)?.querySelector("strong").textContent ?? ""`,
-    );
-  await press("k");
-  await until(confirming("Scratch"));
-  expect(await question()).toBe("Delete the section's 2 notes?");
-  await press("n");
-  await until(`!${confirming()}`);
-  expect((await notes()).filter((n) => n.section === "Scratch")).toHaveLength(
-    2,
-  );
-  await press("k");
-  await until(confirming("Scratch"));
-  await press("y");
-  await waitFor(
-    async () => !(await notes()).some((n) => n.section === "Scratch"),
-    "the section's notes gone",
-  );
-  await until(`!${SCRATCH}`);
-});
-
-test("← and → fold and unfold a group on its heading, and elsewhere move the cursor", async () => {
-  const HEADING = `document.querySelector(".np-group.selected")`;
-  await press("M-<");
-  await until(`!!${HEADING}`);
-  await press("<left>");
-  await until(`${HEADING}?.classList.contains("folded")`);
-  await press("<right>");
-  await until(`${HEADING}?.classList.contains("folded") === false`);
-  // On an open heading, → moves the cursor: the heading keeps the selection.
-  await press("<right>");
-  expect(await js<boolean>(`${HEADING}?.classList.contains("folded")`)).toBe(
-    false,
-  );
-  await press("n");
-  await until(`!!document.querySelector(".np-note.selected")`);
-  const start = await js<string>(AFTER_POINT);
-  await press("<right>");
-  expect(await js<string>(AFTER_POINT)).toBe(start.slice(1));
-  await press("<left>");
-  expect(await js<string>(AFTER_POINT)).toBe(start);
-});
-
-test("↑ and ↓ stop once on a heading whose row holds several parts", async () => {
-  // The slides of the fold before end first, so each row is in its place.
-  await js("document.getAnimations().forEach((a) => a.finish())");
-  const SELECTED = `document.querySelector(".np-doc .selected")?.dataset.key ?? ""`;
-  const items = await js<string[]>(
-    `[...document.querySelectorAll(".np-doc [data-key]")].map((e) => e.dataset.key)`,
-  );
-  // A conversation's heading: the agent's name, and its workspace and machine.
-  const heading = "g|c:local:work";
-  const at = items.indexOf(heading);
-  const [above, below] = [items[at - 1], items[at + 1]];
-  expect(above?.startsWith("c:local:old|")).toBe(true);
-  await press("M-<");
-  for (let i = 0; i < 30 && (await js<string>(SELECTED)) !== below; i++)
-    await press("n");
-  const stops: string[] = [];
-  for (const key of ["<up>", "<up>", "<down>", "<down>"]) {
-    await press(key);
-    stops.push(await js<string>(SELECTED));
-  }
-  expect(stops).toEqual([heading, above, heading, below] as string[]);
-});
-
-test("a note link shows its note on the notes page, which says which notes link it, and C-c n i in a note's edit inserts a link", async () => {
-  const {
-    note: { id: linker },
-  } = await api<{ note: Note }>("api/notes", {
-    body: `# Linker\n\nSee [the plan](ama:note:${plan}).\n`,
-    section: "Links",
+  await untilPlace({ file: "journal.org", heading: "*Links" });
+  await untilShows(LINKS, "Links");
+  await js("history.forward()");
+  await untilPlace({
+    file: "projects/tidepool.org",
+    heading: "id:replay-speed-a1b2c",
   });
-  await load(new URL("/notes", base).href);
-  const NOTE = (id: string) =>
-    `document.querySelector('.np-note[data-key$="|${id}"]')`;
-  await until(
-    `${NOTE(plan)}?.querySelector(".note-backlinks a")?.textContent === "Linker"`,
+  await untilShows(
+    "h:projects/tidepool.org::id:replay-speed-a1b2c",
+    "Replay speed",
   );
-  // A click on the link shows the note that it links, and one on the line
-  // under that note the note that links it.
-  await js(`${NOTE(linker)}.querySelector("a[data-note]").click()`);
-  await until(`${NOTE(plan)}.classList.contains("selected")`);
-  await js(`${NOTE(plan)}.querySelector(".note-backlinks a").click()`);
-  await until(`${NOTE(linker)}.classList.contains("selected")`);
-  // RET on the link at the cursor follows it too.
-  await press("TAB");
-  expect((await point()).link).toBe("the plan");
-  await press("RET");
-  await until(`${NOTE(plan)}.classList.contains("selected")`);
-  await js(`navigator.clipboard.writeText("")`);
-  await press("w l");
-  await untilClipboard(`[Relay plan](ama:note:${plan})`);
-  // In the edit, C-c n i inserts the picked note's link at the cursor.
-  await js(`${NOTE(plan)}.querySelector(".note-backlinks a").click()`);
-  await until(`${NOTE(linker)}.classList.contains("selected")`);
-  await press("e");
-  await until(`!!${FIELD}`);
-  await press("M->");
-  await press("C-c n i");
-  await until(asks("Insert links to notes"));
-  await type("Groceries");
-  await press("RET");
-  await until(
-    `/\\[Groceries\\]\\(ama:note:[a-z0-9-]+\\)/.test(${FIELD}.value)`,
-  );
-  await press("ESC");
-  await until(`!${FIELD}`);
-  const groceries = (await notes()).find((n) =>
-    n.body.startsWith("# Groceries"),
-  );
-  await until(
-    `${NOTE(groceries?.id ?? "")}?.querySelector(".note-backlinks a")?.textContent === "Linker"`,
-  );
-  await api(`api/notes/${linker}`, { action: "delete" });
-  await until(`!${NOTE(plan)}.querySelector(".note-backlinks")`);
+  await js("history.back()");
+  await untilShows(LINKS, "Links");
 });
 
-test("M-> puts the cursor at the end of the last note's text", async () => {
-  await press("M-<");
-  await press("M->");
-  const at = await js<{ selected: boolean; rest: string }>(`(() => {
-    const s = getSelection();
-    const last = [...document.querySelectorAll(".np-note")].at(-1);
-    const rest = document.createRange();
-    rest.setStart(s.focusNode, s.focusOffset);
-    rest.setEndAfter(last.querySelector(".note-md").lastChild);
-    return { selected: last.classList.contains("selected"), rest: rest.toString() };
-  })()`);
-  expect(at.selected).toBe(true);
-  expect(at.rest.trim()).toBe("");
+test("an address with a note's ID and no file shows the note's file at the note", async () => {
+  await load(new URL("/notes#heading=id%3Areplay-speed-a1b2c", base).href);
+  await untilPlace({
+    file: "projects/tidepool.org",
+    heading: "id:replay-speed-a1b2c",
+  });
+  await untilShows(
+    "h:projects/tidepool.org::id:replay-speed-a1b2c",
+    "Replay speed",
+  );
+  await load(new URL("/notes#heading=id%3Agone-k1l2m", base).href);
+  await until(
+    `document.querySelector("#doc").textContent.includes("no note has the ID gone-k1l2m")`,
+  );
 });
 
-test("C-c C-n and C-c C-p go from note to note, and M-j jumps to a note, also in a folded group", async () => {
-  const selectedKey = () =>
-    js<string>(
-      `document.querySelector(".np-note.selected, .np-group.selected")?.dataset.key ?? ""`,
-    );
-  /** Whether the point stands at the start of the selected note's text. */
-  const atStart = () =>
-    js<boolean>(`(() => {
-      const s = getSelection();
-      const before = document.createRange();
-      before.setStart(document.querySelector(".np-note.selected .note-md"), 0);
-      before.setEnd(s.focusNode, s.focusOffset);
-      return before.toString().trim() === "";
-    })()`);
-  await press("M-<");
-  await press("C-c C-n");
-  const first = await selectedKey();
-  expect(first).not.toStartWith("g|");
-  expect(await atStart()).toBe(true);
-  await press("C-n");
-  await press("C-c C-p");
-  expect(await selectedKey()).toBe(first);
-  expect(await atStart()).toBe(true);
-  await press("C-c C-n");
-  expect(await selectedKey()).not.toBe(first);
-
-  await press("S-TAB");
-  await until(`!document.querySelector(".np-note")`);
-  await press("M-j");
-  await until(asks("Jump to a group or a note"));
-  await type("groceries");
-  await press("RET");
-  await until(
-    `!!document.querySelector(".np-note.selected")?.textContent.includes("Groceries")`,
+test("a link to a file of the folder, and to a heading of the same file, open there, and Back comes back", async () => {
+  await openJournal("*Links");
+  await untilShows(LINKS, "Links");
+  // A click follows a link too.
+  await js(
+    `[...document.querySelectorAll("#doc a.org-link")].find((a) => a.textContent === "the cache").click()`,
   );
-  expect((await point()).text).toBe("Groceries");
-  // On a heading, S-TAB folds all, and unfolds all again.
-  await press("M-<");
-  await press("S-TAB");
-  await press("S-TAB");
-  await until(`!document.querySelector(".np-group.folded")`);
+  await untilPlace({
+    file: "projects/tidepool.org",
+    heading: "*Cache eviction",
+  });
+  await untilShows(
+    "h:projects/tidepool.org::*Cache eviction",
+    "Cache eviction",
+  );
+  await js("history.back()");
+  await untilShows(LINKS, "Links");
+  await followByKey("the timer");
+  await untilPlace({ file: "journal.org", heading: "id:kiln-timer-x1y2z" });
+  await untilShows(KILN, "TODOKiln timer");
+  await js("history.back()");
+  await untilPlace({ file: "journal.org", heading: "*Links" });
 });
 
-test("t d, t g, and t s pick in the palette, and / searches the notes", async () => {
-  const fresh = (await notes()).find((n) => n.body.startsWith("# Fresh note"));
-  if (!fresh) throw new Error("no fresh note");
-  await api(`api/notes/${fresh.id}`, { action: "done", done: true });
-  const all = (await notes()).length;
-  await until(`document.querySelectorAll(".np-note").length === ${all - 1}`);
-  const pick = async (keys: string, placeholder: string, typed: string) => {
-    await press(keys);
-    await until(asks(placeholder));
-    await type(typed);
-    await press("RET");
-    await until(`!document.getElementById("palette").open`);
-  };
-  await pick("t d", "Show the notes", "done");
-  await until(`location.search.includes("state=done")`);
-  await until(`document.querySelectorAll(".np-note").length === 1`);
-  await pick("t d", "Show the notes", "all");
-  await until(`location.search.includes("state=all")`);
-  await until(`document.querySelectorAll(".np-note").length === ${all}`);
-  // The palette starts on the grouping that shows.
-  await press("t g");
-  await until(asks("Group by"));
-  expect(
-    await js<string>(
-      `document.querySelector("#palette-list li[aria-selected=true] .label").textContent`,
-    ),
-  ).toBe("Section");
-  await press("C-g");
-  await until(`!document.getElementById("palette").open`);
-  await pick("t g", "Group by", "label");
-  await until(`location.search.includes("group=label")`);
-  await pick("t s", "Sort by", "title");
-  await until(`location.search.includes("sort=title")`);
-  await pick("t g", "Group by", "section");
-  await pick("t s", "Sort by", "place");
-  await until(
-    `!location.search.includes("group=") && !location.search.includes("sort=")`,
-  );
-  await press("/");
-  await type("groceries");
-  await until(`document.querySelectorAll(".np-note").length === 1`);
-  await press("RET");
-  await press("ESC");
-});
-
-test("a on a conversation's note adds a note on the conversation, and k deletes it after the dialog", async () => {
-  await load(new URL(`/notes#note=${plan}`, base).href);
-  await until(
-    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
-  );
-  const group = await js<string>(
-    `document.querySelector(".np-note.selected").dataset.group`,
-  );
-  await press("a");
-  await until(asks("The new note's title"));
-  await type("On the relay");
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("ESC");
-  await until(`!${FIELD}`);
-  let made: Note | undefined;
-  await waitFor(async () => {
-    made = (await notes()).find((n) => n.body === "# On the relay\n\n");
-    return !!made;
-  }, "the note on the conversation");
-  const link = (await noteById(plan))?.sources[0]?.link.split("#")[0];
-  expect(made?.section).toBe(null);
-  expect(made?.sources.map((s) => s.link)).toEqual([link as string]);
-  expect(
-    await js<string>(
-      `document.querySelector(".np-note.selected").dataset.group`,
-    ),
-  ).toBe(group);
-  // k asks first: n keeps the note, and y deletes it.
-  await press("k");
-  await until(confirming("On the relay"));
-  await press("n");
-  await until(`!${confirming()}`);
-  expect(await noteById(made?.id ?? "")).toBeDefined();
-  await press("k");
-  await until(confirming("On the relay"));
-  await press("y");
+test("a link to another site goes to the server's opener, an agent link to the agent, an old note's link to the old notes, and another link stays", async () => {
+  await untilShows(LINKS, "Links");
+  await followByKey("a site");
   await waitFor(
-    async () => !(await noteById(made?.id ?? "")),
-    "the deleted note",
+    async () =>
+      (
+        await Bun.file(join(session.dir, "opened"))
+          .text()
+          .catch(() => "")
+      ).includes("https://example.com/kiln"),
+    "the site at the opener",
+  );
+  expect(await place()).toEqual({ file: "journal.org", heading: "*Links" });
+  await followByKey("the agent");
+  await until(`location.pathname === "/agents/local/work"`);
+  await js("history.back()");
+  await until(`location.pathname === "/notes"`);
+  await untilShows(LINKS, "Links");
+  if (!(await inDocument())) await press("RET");
+  await followByKey("an old note");
+  await until(`location.pathname === "/old-notes"`);
+  await js("history.back()");
+  await until(`location.pathname === "/notes"`);
+  await untilShows(LINKS, "Links");
+  if (!(await inDocument())) await press("RET");
+  await followByKey("a command");
+  expect(await echoText()).toBe(
+    "The notes page does not follow the link elisp:(beep)",
   );
 });
 
-test("M-. goes from a note on the notes page to its block in its conversation, and M-, back to the same place in the note", async () => {
-  await load(new URL(`/notes#note=${plan}`, base).href);
-  await until(
-    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
+// ---------------------------------------------------------------------------
+// A heading's commands
+
+test("x marks the heading done and open again, as the file on disk shows", async () => {
+  await openJournal("id:kiln-timer-x1y2z");
+  await untilShows(KILN, "TODOKiln timer");
+  const before = await disk("journal.org");
+  await press("x");
+  await waitFor(
+    async () =>
+      /\* DONE Kiln timer.*\nCLOSED: \[/.test(await disk("journal.org")),
+    "DONE on disk",
   );
-  await press("C-n");
-  await press("C-n");
-  await press("C-f");
-  const there = await point();
-  const after = await js<string | null>(AFTER_POINT);
+  await until(
+    `${section(KILN)}.querySelector(".org-todo").textContent === "DONE"`,
+  );
+  await press("C-c C-t");
+  await waitFor(
+    async () => (await disk("journal.org")) === before,
+    "TODO again on disk",
+  );
+});
+
+test("l edits the heading's tags in the label picker", async () => {
+  await press("l");
+  await until(`!!document.querySelector("#palette[open]")`);
+  await type("relay");
+  await press("RET");
+  await waitFor(
+    async () => (await disk("journal.org")).includes(":kiln:relay:\n"),
+    "the new tag on disk",
+  );
+  await press("ESC");
+  await until(`!document.querySelector("#palette[open]")`);
+});
+
+test("w l copies the heading's link, and writes an ID into a heading without one first", async () => {
+  await press("w l");
+  await untilClipboard("[Kiln timer](ama:note:kiln-timer-x1y2z)");
+  await press("u");
+  // The tree's row of a heading without an ID.
+  await until(
+    `!!document.querySelector('#rows .row[data-key="h:journal.org::*Plain heading"]')`,
+  );
+  await js(
+    `document.querySelector('#rows .row[data-key="h:journal.org::*Plain heading"]').click()`,
+  );
+  await waitFor(
+    async () => (await selected())[0] === "h:journal.org::*Plain heading",
+    "the plain heading's row",
+  );
+  await press("w l");
+  await waitFor(
+    async () =>
+      /\* Plain heading\n:PROPERTIES:\n:ID: {7}plain-heading-[a-z0-9]+\n:END:\n/.test(
+        await disk("journal.org"),
+      ),
+    "the new ID on disk",
+  );
+  const id = /:ID: {7}(plain-heading-[a-z0-9]+)/.exec(
+    await disk("journal.org"),
+  )?.[1];
+  await untilClipboard(`[Plain heading](ama:note:${id})`);
+});
+
+test("C-u C-c ' opens the file in Emacs at the cursor's line, and the tree's heading's line", async () => {
+  await openJournal("id:kiln-timer-x1y2z");
+  await putCursor("Read the clock");
+  await press("C-u C-c '");
+  const file = join(FOLDER, "journal.org");
+  const line =
+    (await disk("journal.org"))
+      .split("\n")
+      .findIndex((l) => l.includes("Read the clock")) + 1;
+  await waitFor(
+    async () =>
+      (await Bun.file(EMACS)
+        .text()
+        .catch(() => "")) === `+${line}\n${file}\n`,
+    "Emacs at the cursor's line",
+  );
+  await press("u C-u C-c '");
+  const heading =
+    (await disk("journal.org"))
+      .split("\n")
+      .findIndex((l) => l.startsWith("* TODO Kiln timer")) + 1;
+  await waitFor(
+    async () =>
+      (
+        await Bun.file(EMACS)
+          .text()
+          .catch(() => "")
+      ).endsWith(`+${heading}\n${file}\n`),
+    "Emacs at the heading's line",
+  );
+  await press("RET");
+});
+
+test("M-. goes to the block that the tie names, and Back comes back", async () => {
+  await untilShows(KILN, "TODOKiln timer");
   await press("M-.");
   await until(`location.pathname === "/agents/local/work"`);
-  await until(
-    `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(RELAY)}`,
-  );
-  await press("M-,");
+  await js("history.back()");
   await until(`location.pathname === "/notes"`);
-  await until(
-    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
-  );
-  expect(await point()).toEqual(there);
-  expect(await js<string | null>(AFTER_POINT)).toBe(after);
+  await untilShows(KILN, "TODOKiln timer");
 });
 
-test("C-c n s on the overview opens the notes page and asks for a section, also a new one", async () => {
-  await load(new URL("/", base).href);
-  await until(`!!document.querySelector(".overview")`);
-  await press("C-c n s");
-  await until(`location.pathname === "/notes"`);
-  await until(asks("The note's section, or a new section's name"));
-  const entries = await js<string[]>(
-    `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,
+test("the ⋯ menu lists the heading's commands, and runs them", async () => {
+  await js(
+    `${section(KILN)}.querySelector(":scope > .org-h .org-actions").click()`,
   );
-  expect(entries).toContain("Plans");
-  await type("Errands");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".menu:popover-open button")].map((b) => b.textContent)`,
+    ),
+  ).toEqual([
+    "Donex",
+    "Tags…l",
+    "Delete…k",
+    "Go to its blockM-.",
+    "Copy its linkw l",
+    "Open in EmacsC-u C-c '",
+  ]);
+  await js(
+    `[...document.querySelectorAll(".menu:popover-open button")].find((b) => b.textContent.startsWith("Done")).click()`,
+  );
+  await waitFor(
+    async () => (await disk("journal.org")).includes("* DONE Kiln timer"),
+    "DONE on disk",
+  );
+});
+
+test("k moves the heading into trash.org after the dialog's question, and n keeps it", async () => {
+  await clickRow(LINKS);
+  await untilShows(LINKS, "Links");
+  await press("k");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] .close-work")).toBe("Links");
+  await press("n");
+  await until(`!document.querySelector("dialog.confirm[open]")`);
+  expect(await disk("journal.org")).toContain("* Links\n");
+  await press("C-c C-d");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("y");
+  await waitFor(
+    async () => !(await disk("journal.org")).includes("* Links\n"),
+    "the heading gone from its file",
+  );
+  expect(await disk("trash.org")).toMatch(
+    /^\* Links\n:PROPERTIES:\n:AMA_DELETED_FROM: journal.org \[/,
+  );
+  await until(`!${section(LINKS)}`);
+});
+
+test("a change that fails shows its message, and the document shows the file as it is", async () => {
+  // The plain heading, which w l gave an ID.
+  const now = await disk("journal.org");
+  const id = /:ID: {7}(plain-heading-[a-z0-9]+)/.exec(now)?.[1];
+  const plain = `h:journal.org::id:${id}`;
+  await clickRow(plain);
+  await untilShows(plain, "Plain heading");
+  // Two headings with one ID, as a failed move leaves them (O18).
+  await Bun.write(
+    join(FOLDER, "journal.org"),
+    `${now}* Plain copy\n:PROPERTIES:\n:ID:       ${id}\n:END:\n`,
+  );
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("Plain copy")`,
+  );
+  expect(await selected()).toEqual([plain]);
+  await press("x");
+  await until(
+    `document.querySelector("#notice").textContent.includes("2 headings have the ID ${id}")`,
+  );
+  expect(await disk("journal.org")).not.toContain("* DONE Plain heading");
+});
+
+// ---------------------------------------------------------------------------
+// The edit of the document's org source
+
+const EDIT = `#+TITLE: Edit
+
+Words before the first heading.
+* Preface
+${filler(50)}
+* TODO Kiln log                                                        :kiln:
+The kiln reached its cone at noon, and cooled overnight.
+- [ ] Note the cone
+| cone | time  |
+|------+-------|
+|    6 | 12:00 |
+#+begin_src sh
+kiln --log
+#+end_src
+#+begin_quote
+Slow cooling keeps the glaze.
+#+end_quote
+** The relay
+It clicks twice.
+* Glaze tests
+${filler(80)}
+* Last heading
+The end of the file.
+`;
+const FIELD = `document.querySelector(".edit textarea")`;
+const editing = () => js<boolean>(`!!${FIELD}`);
+const untilEditing = (on: boolean) =>
+  until(
+    `${on ? "!!" : "!"}${FIELD} && !document.querySelector("dialog.confirm[open]")`,
+  );
+/** The edit's text and its cursor. */
+const fieldValue = () => js<string>(`${FIELD}.value`);
+const fieldCursor = () => js<number>(`${FIELD}.selectionStart`);
+const modeLine = () =>
+  js<string>(
+    `(() => { const s = document.querySelector("#editing"); return s.checkVisibility() ? s.textContent : ""; })()`,
+  );
+/** The top of the document's cursor's character, from the document's top. */
+const docTop = () =>
+  js<number>(`(() => {
+    const s = getSelection();
+    const r = document.createRange();
+    r.setStart(s.focusNode, s.focusOffset);
+    r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+    return r.getClientRects()[0].top - document.querySelector("#doc").getBoundingClientRect().top;
+  })()`);
+/** The top of the edit's cursor's character in its copy, from the document's top. */
+const fieldTop = () =>
+  js<number>(`(() => {
+    const f = ${FIELD};
+    const rows = [...document.querySelectorAll(".edit .overtype-preview .org-group > div")];
+    const at = f.selectionStart;
+    const before = f.value.slice(0, at);
+    const row = rows[before.split("\\n").length - 1];
+    const top = document.querySelector("#doc").getBoundingClientRect().top;
+    let c = at - (before.lastIndexOf("\\n") + 1);
+    const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      if (c < n.data.length) {
+        const r = document.createRange();
+        r.setStart(n, c);
+        r.setEnd(n, c + 1);
+        return r.getBoundingClientRect().top - top;
+      }
+      c -= n.data.length;
+    }
+    return row.getBoundingClientRect().top - top;
+  })()`);
+const docScroll = () => js<number>(`document.querySelector("#doc").scrollTop`);
+/** Inserts text at the edit's cursor, as typing does, also characters that press() does not know. */
+const insert = (text: string) =>
+  js(`document.execCommand("insertText", false, ${JSON.stringify(text)})`);
+/** Puts the document's cursor `offset` characters into `part`, with its line in the middle of the window. */
+async function placeCursor(part: string, offset = 0) {
+  await putCursor(part, offset);
+  await js(
+    `getSelection().focusNode.parentElement.scrollIntoView({ block: "center" })`,
+  );
+}
+const EDIT_KEY = "h:edit.org::*Kiln log";
+
+/** Opens edit.org in the document at the Kiln log, with the document's keys. */
+async function openEdit() {
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "edit.org", heading: "*Kiln log" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(EDIT_KEY)}`);
   await press("RET");
-  await until(asks("The new note's title"));
-  await type("From the overview");
-  await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("ESC");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+}
+
+test("e switches to the org source with the cursor on its character and its line at its height, and ESC comes back as it was", async () => {
+  await Bun.write(join(FOLDER, "edit.org"), EDIT);
+  await openEdit();
+  const places: [string, number][] = [
+    ["Kiln log", 2],
+    ["cone at noon", 3],
+    ["Note the cone", 5],
+    ["12:00", 1],
+    ["kiln --log", 4],
+    ["Slow cooling", 2],
+    ["It clicks", 3],
+    ["Line 40 of the notes.", 6],
+  ];
+  for (const [part, offset] of places) {
+    await placeCursor(part, offset);
+    const pos = await cursor();
+    const y = await docTop();
+    const scroll = await docScroll();
+    await press("e");
+    await untilEditing(true);
+    expect(await modeLine()).toBe("Editing");
+    expect(await fieldCursor()).toBe(pos as number);
+    expect(
+      (await fieldValue()).slice(pos as number).startsWith(part.slice(offset)),
+    ).toBe(true);
+    expect(Math.abs((await fieldTop()) - y)).toBeLessThan(4);
+    await press("ESC");
+    await untilEditing(false);
+    expect(await modeLine()).toBe("");
+    expect(await cursor()).toBe(pos);
+    expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  }
+  // C-c ' goes into the edit too, and in the edit it accepts: with no
+  // change, the document comes back at the edit's cursor, moved there.
+  await placeCursor("cone at noon", 3);
+  await press("C-c '");
+  await untilEditing(true);
+  await press("C-n C-e C-b");
+  const moved = await fieldCursor();
+  expect(
+    (await fieldValue()).slice(0, moved).endsWith("- [ ] Note the con"),
+  ).toBe(true);
+  const y = await fieldTop();
+  await press("C-c '");
+  await untilEditing(false);
+  expect(await echoText()).toBe("Nothing changed");
+  await untilCursor(moved);
+  expect(Math.abs((await docTop()) - y)).toBeLessThan(4);
+});
+
+test("C-c C-c writes the edit, the mode line marks the changed text, and the document shows the file at the edit's cursor", async () => {
+  await placeCursor("It clicks twice.", 16);
+  await press("e");
+  await untilEditing(true);
+  await type(" Then it stops");
+  expect(await modeLine()).toBe("Editing *");
+  const at = await fieldCursor();
+  const y = await fieldTop();
+  await press("C-c C-c");
+  await untilEditing(false);
   await waitFor(
     async () =>
-      (await notes()).some(
-        (n) => n.section === "Errands" && n.body === "# From the overview\n\n",
+      (await disk("edit.org")).includes("It clicks twice. Then it stops\n"),
+    "the edit on disk",
+  );
+  expect(await echoText()).toBe("Wrote edit.org");
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("Then it stops")`,
+  );
+  await untilCursor(at);
+  expect(Math.abs((await docTop()) - y)).toBeLessThan(4);
+  expect(await selected()).toEqual(["h:edit.org::*The relay"]);
+});
+
+test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("Slow cooling", 4);
+  const pos = await cursor();
+  const scroll = await docScroll();
+  await press("e");
+  await untilEditing(true);
+  await type("xy");
+  await press("ESC");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] .close-work")).toBe("edit.org");
+  await press("n");
+  await until(`!document.querySelector("dialog.confirm[open]")`);
+  expect(await editing()).toBe(true);
+  // The edit keeps the keys, and the typing goes on.
+  await type("z");
+  expect(await fieldValue()).toContain("Slowxyz cooling");
+  await press("C-g");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("y");
+  await untilEditing(false);
+  expect(await echoText()).toBe("Dropped the edit");
+  expect(await disk("edit.org")).toBe(before);
+  // The document as it was before the edit.
+  expect(await cursor()).toBe(pos);
+  expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  // Selected text goes first, and then ESC asks.
+  await press("e");
+  await untilEditing(true);
+  await type("q");
+  await js(`${FIELD}.setSelectionRange(10, 20)`);
+  await press("ESC");
+  expect(
+    await js<number>(`${FIELD}.selectionEnd - ${FIELD}.selectionStart`),
+  ).toBe(0);
+  expect(await editing()).toBe(true);
+  expect(
+    await js<boolean>(`!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(true);
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await disk("edit.org")).toBe(before);
+});
+
+test("an overlap keeps the edit open with both versions marked, C-c C-c refuses while a mark is left, and accepts once they are out", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("cone at noon", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-a C-k");
+  await insert("The kiln reached its cone at one.");
+  // The same line changes on disk, as in Emacs.
+  const theirs = before.replace(
+    "The kiln reached its cone at noon, and cooled overnight.",
+    "The kiln reached its cone at noon, and cooled for a day.",
+  );
+  await Bun.write(join(FOLDER, "edit.org"), theirs);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("cooled for a day")`,
+  );
+  // The edit keeps its text.
+  expect(await fieldValue()).toContain("The kiln reached its cone at one.\n");
+  await press("C-c C-c");
+  await until(`${FIELD}.value.includes("<<<<<<< yours")`);
+  expect(await editing()).toBe(true);
+  expect(await disk("edit.org")).toBe(theirs);
+  const value = await fieldValue();
+  expect(value).toContain(
+    "<<<<<<< yours\nThe kiln reached its cone at one.\n=======\nThe kiln reached its cone at noon, and cooled for a day.\n>>>>>>> the file\n",
+  );
+  const line = value.split("\n").indexOf("<<<<<<< yours") + 1;
+  expect(await echoText()).toContain(`marks from line ${line}`);
+  expect(await fieldCursor()).toBe(value.indexOf("<<<<<<< yours"));
+  expect(await modeLine()).toBe("Editing *");
+  // The three lines of the marks have a color of their own.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".edit .org-conflict")].map((s) => s.textContent)`,
+    ),
+  ).toEqual(["<<<<<<< yours", "=======", ">>>>>>> the file"]);
+  // A mark left: nothing goes out.
+  await press("C-c C-c");
+  expect(await echoText()).toContain(`Line ${line} holds a conflict mark`);
+  expect(await editing()).toBe(true);
+  expect(await disk("edit.org")).toBe(theirs);
+  // Robert keeps both lines, and a line of equal signs, which is no mark.
+  const resolved = value.replace(
+    "<<<<<<< yours\nThe kiln reached its cone at one.\n=======\nThe kiln reached its cone at noon, and cooled for a day.\n>>>>>>> the file\n",
+    "The kiln reached its cone at one.\n=======\nIt cooled for a day.\n",
+  );
+  await js(`${FIELD}.select()`);
+  await insert(resolved);
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("edit.org")) === resolved,
+    "the resolved text on disk",
+  );
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("cooled overnight")`,
+  );
+});
+
+test("a change on disk during an edit stays out of the edit, and the accept merges both", async () => {
+  const before = await disk("edit.org");
+  await placeCursor("It clicks twice.", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-e");
+  await type(" Loud");
+  const edited = await fieldValue();
+  await Bun.write(
+    join(FOLDER, "edit.org"),
+    before.replace("The end of the file.", "The end of the file, from Emacs."),
+  );
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("from Emacs")`,
+  );
+  expect(await fieldValue()).toBe(edited);
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(async () => {
+    const now = await disk("edit.org");
+    return (
+      now.includes("It clicks twice. Then it stops Loud\n") &&
+      now.includes("from Emacs.")
+    );
+  }, "both changes on disk");
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `!document.querySelector("#doc .org-file").textContent.includes("from Emacs")`,
+  );
+});
+
+test("during an edit the tree shows the edit's headings, a row of the file moves the cursor, another file and a heading's command wait for the edit's end", async () => {
+  await placeCursor("Words before", 0);
+  await press("e");
+  await untilEditing(true);
+  await press("C-e");
+  await insert("\n* A new heading\nIts text.");
+  // At a pause, the tree shows the new heading, at the cursor.
+  await waitFor(
+    async () => (await selected())[0] === "h:edit.org::*A new heading",
+    "the new heading in the tree",
+  );
+  expect(await rows()).toContain("h:edit.org::*Preface");
+  expect(await place()).toEqual({
+    file: "edit.org",
+    heading: "*A new heading",
+  });
+  // The tree takes the keys, and its moves move the edit's cursor.
+  await press("s-b");
+  expect(await inDocument()).toBe(false);
+  await press("n");
+  expect(await selected()).toEqual(["h:edit.org::*Preface"]);
+  await waitFor(
+    async () =>
+      (await fieldCursor()) === (await fieldValue()).indexOf("* Preface"),
+    "the cursor at Preface",
+  );
+  await press("x");
+  expect(await echoText()).toBe(
+    "Finish the edit of edit.org first: C-c C-c accepts it, C-c C-k drops it",
+  );
+  await clickRow("f:inbox.org");
+  expect(await echoText()).toBe(
+    "Finish the edit of edit.org first: C-c C-c accepts it, C-c C-k drops it",
+  );
+  expect((await place()).file).toBe("edit.org");
+  // RET goes back into the edit.
+  await press("RET");
+  await until(`document.activeElement === ${FIELD}`);
+  expect(await editing()).toBe(true);
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await rows()).not.toContain("h:edit.org::*A new heading");
+});
+
+test("new code during an edit comes back into the edit, with its text, its start, its cursor, and its scroll", async () => {
+  await placeCursor("Line 70 of the notes.", 5);
+  await press("e");
+  await untilEditing(true);
+  await type("seventy ");
+  // A change on disk after the edit's start, which the accept merges.
+  const before = await disk("edit.org");
+  const theirs = before.replace("The end of the file.", "The end, from disk.");
+  await Bun.write(join(FOLDER, "edit.org"), theirs);
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("from disk")`,
+  );
+  await press("C-n");
+  const value = await fieldValue();
+  const at = await fieldCursor();
+  const scroll = await js<number>(`${FIELD}.scrollTop`);
+  // The frame hears of new code, as at an apply, and reloads at a pause.
+  const pages = dashboard?.pages as unknown as {
+    open: Set<{ page: string; write(text: string): void }>;
+  };
+  await js("window.old = true");
+  for (const entry of pages.open)
+    if (entry.page === "frame")
+      entry.write(
+        `event: code\ndata: ${JSON.stringify({ script: "new", style: "new", styleUrl: "/new.css" })}\n\n`,
+      );
+  await until(`!window.old && !!${FIELD}`);
+  expect(await fieldValue()).toBe(value);
+  expect(await fieldCursor()).toBe(at);
+  expect(
+    Math.abs((await js<number>(`${FIELD}.scrollTop`)) - scroll),
+  ).toBeLessThan(2);
+  expect(await modeLine()).toBe("Editing *");
+  await until(`document.activeElement === ${FIELD}`);
+  // The start stayed the text before the change on disk, so both stay.
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(async () => {
+    const now = await disk("edit.org");
+    return (
+      now.includes("Line seventy 70 of the notes.") && now.includes("from disk")
+    );
+  }, "both changes on disk");
+});
+
+/** Shows the buffer whose entry in the buffer menu matches `words`. */
+async function pickBuffer(words: string) {
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type(words);
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+}
+/** Starts an edit at `part` and types `text`, and waits past the pause, after which the window remembers the edit. */
+async function typeInEdit(part: string, text: string) {
+  await placeCursor(part, 0);
+  await press("e");
+  await untilEditing(true);
+  await type(text);
+  await Bun.sleep(700);
+  return { value: await fieldValue(), at: await fieldCursor() };
+}
+/** Waits until the edit is back with `value` and its cursor at `at`, with the keys. */
+async function untilEditBack({ value, at }: { value: string; at: number }) {
+  await until(`location.pathname === "/notes" && !!${FIELD}`);
+  expect(await fieldValue()).toBe(value);
+  expect(await fieldCursor()).toBe(at);
+  expect(await modeLine()).toBe("Editing *");
+  await until(`document.activeElement === ${FIELD}`);
+}
+
+test("Back and Forward during an edit come back into it, with its text, its star, and its cursor, and after an accept to the document", async () => {
+  const before = await disk("edit.org");
+  await openEdit();
+  await pickBuffer("Overview");
+  await until(`location.pathname === "/"`);
+  await pickBuffer("Notes");
+  await until(`location.pathname === "/notes" && !!${section(EDIT_KEY)}`);
+  if (!(await inDocument())) await press("RET");
+  const kept = await typeInEdit("cone at noon", "hot ");
+  await js("history.back()");
+  await until(`location.pathname === "/"`);
+  await js("history.forward()");
+  await untilEditBack(kept);
+  // After an accept, the window remembers no edit.
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("edit.org")).includes("hot cone at noon"),
+    "the edit on disk",
+  );
+  await js("history.back()");
+  await until(`location.pathname === "/"`);
+  await js("history.forward()");
+  await until(
+    `location.pathname === "/notes" && !!document.querySelector("#doc .org-section")`,
+  );
+  await Bun.sleep(300);
+  expect(await editing()).toBe(false);
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `!document.querySelector("#doc .org-file").textContent.includes("hot cone")`,
+  );
+});
+
+test("a switch to another buffer during an edit and back comes back into the edit", async () => {
+  if (!(await inDocument())) await press("RET");
+  const kept = await typeInEdit("It clicks twice.", "Then ");
+  await pickBuffer("Overview");
+  await until(`location.pathname === "/"`);
+  await press("C-x <left>");
+  await untilEditBack(kept);
+});
+
+test("a reload during an edit comes back into the edit", async () => {
+  const kept = { value: await fieldValue(), at: await fieldCursor() };
+  await js("window.old = true; location.reload()");
+  await until(`!window.old`);
+  await untilEditBack(kept);
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
+test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
+  await setWidth(390);
+  /** The height of the page's mode line, one row is 36 px, when no segment that shows lies over the next. */
+  const modeLineHeight = () =>
+    js<number>(`(() => {
+      const line = document.querySelector(".notes-page .mode-line");
+      const shown = [...line.querySelectorAll(".segment")]
+        .filter((s) => s.checkVisibility())
+        .map((s) => s.getBoundingClientRect());
+      const apart = shown.every((r, i) => i === 0 || shown[i - 1].right <= r.left + 0.5);
+      return apart ? line.getBoundingClientRect().height : -1;
+    })()`);
+  try {
+    expect(await modeLineHeight()).toBeWithin(30, 40);
+    // A source block's language stands above its code, not over it.
+    expect(
+      await js<boolean>(`(() => {
+        const pre = document.querySelector("#doc pre.org-code");
+        const lang = pre.querySelector(".org-lang").getBoundingClientRect();
+        const code = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT).nextNode();
+        const r = document.createRange();
+        r.selectNodeContents(code);
+        return r.getClientRects()[0].top >= lang.bottom - 0.5;
+      })()`),
+    ).toBe(true);
+    await placeCursor("It clicks", 0);
+    await press("e");
+    await untilEditing(true);
+    await type("x");
+    expect(await modeLine()).toBe("Editing *");
+    expect(await modeLineHeight()).toBeWithin(30, 40);
+    // The file's path shortens only as far as the room asks.
+    expect(
+      await js<string>(
+        `(() => { const f = document.querySelector("#file"); return f.scrollWidth <= f.clientWidth ? "whole" : "short"; })()`,
       ),
-    "the note from the overview",
+    ).toBe("whole");
+    expect(await shows(".edit")).toBe(true);
+    expect(await shows(".tree")).toBe(false);
+    expect(
+      await js<boolean>(`document.querySelector(".to-tree").checkVisibility()`),
+    ).toBe(true);
+    expect(await js<boolean>(FITS)).toBe(true);
+    await press("s-b");
+    expect(await shows(".tree")).toBe(true);
+    expect(await shows(".edit")).toBe(false);
+    await press("RET");
+    await until(`document.activeElement === ${FIELD}`);
+    expect(await shows(".edit")).toBe(true);
+    await press("C-c C-k");
+    await untilEditing(false);
+    expect(await shows(".doc")).toBe(true);
+  } finally {
+    await setWidth(1400);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A long file
+
+const LONG_COUNT = 1500;
+/** Section k's text: lines of words, more in some sections than in others. */
+const longText = (k: number) =>
+  Array.from(
+    { length: 4 + ((k * 7) % 31) },
+    (_, n) =>
+      `Line ${n + 1} of section ${k}, with enough words to make it a long line of prose.`,
+  ).join("\n");
+const LONG = `#+TITLE: Long\n\n${Array.from(
+  { length: LONG_COUNT },
+  (_, k) => `* Section ${k + 1}\n${longText(k + 1)}\n`,
+).join("")}`;
+const longKey = (n: number) => `h:long.org::*Section ${n}`;
+/** Whether the cursor's line is inside the document's box. */
+const cursorInView = () =>
+  js<boolean>(`(() => {
+    const line = document.querySelector("#doc .point").getBoundingClientRect();
+    const doc = document.querySelector("#doc").getBoundingClientRect();
+    return line.height > 0 && line.top >= doc.top && line.bottom <= doc.bottom;
+  })()`);
+/** The top of the cursor's line in the document's content, as point.ts draws it there. */
+const cursorY = () =>
+  js<number>(`parseFloat(document.querySelector("#doc .point").style.top)`);
+
+/** Loads the long file at Section 1, with the document's keys and the cursor on its line. Returns the time until it showed. */
+async function openLong() {
+  const asked = Date.now();
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "long.org", heading: "*Section 1" })}`,
+      base,
+    ).href,
   );
-  // An existing section takes the next note.
-  await press("C-c n s");
-  await until(asks("The note's section, or a new section's name"));
-  await type("Plans");
+  await waitFor(() => js<boolean>(`!!${section(longKey(1))}`), "the long file");
+  const took = Date.now() - asked;
+  await untilShows(longKey(1), "Section 1");
   await press("RET");
-  await until(asks("The new note's title"));
-  await type("Third idea");
+  await untilCursor(await sourceAt("long.org", "Section 1\n"));
+  return took;
+}
+
+test("a long file of about 2 MB shows", async () => {
+  expect(LONG.length).toBeGreaterThan(1_900_000);
+  await load(new URL("/notes", base).href);
+  await Bun.write(join(FOLDER, "long.org"), LONG);
+  // The tree lists the new file before the page loads at it.
+  await until(`!!document.querySelector('#rows .row[data-key="f:long.org"]')`);
+  console.log(`The long file showed ${await openLong()} ms after the load.`);
+});
+
+test("the cursor moves line by line through the long file, one key at a time and with a count", async () => {
+  const steps: number[] = [];
+  let y = await cursorY();
+  for (let k = 0; k < 150; k++) {
+    await press("C-n");
+    const next = await cursorY();
+    steps.push(Math.round(next - y));
+    y = next;
+  }
+  // Each step goes one line down: a line of text, or to a heading's line.
+  expect(steps.filter((step) => step < 15 || step > 70)).toEqual([]);
+  const end = await cursor();
+  const key = (await selected())[0];
+  expect(await cursorInView()).toBe(true);
+  // The same moves in one go, from a new load, end at the same place.
+  await openLong();
+  const asked = Date.now();
+  await press("C-u 1 5 0 C-n");
+  console.log(`C-u 150 C-n took ${Date.now() - asked} ms.`);
+  await untilCursor(end ?? -1);
+  expect((await selected())[0]).toBe(key);
+  expect(await cursorInView()).toBe(true);
+  // A search far down puts the cursor at its match, which shows.
+  await press("C-s");
+  await type("Line 3 of section 900,");
   await press("RET");
-  await until(`document.activeElement === ${FIELD}`);
-  await press("ESC");
+  await untilCursor(await sourceAt("long.org", "Line 3 of section 900,", 22));
+  expect(await cursorInView()).toBe(true);
   await waitFor(
-    async () =>
-      (await notes()).filter((n) => n.section === "Plans").length === 3,
-    "the section's third note",
+    async () => (await selected())[0] === longKey(900),
+    "the tree at Section 900",
   );
+});
+
+test("a jump to a heading far down lands on it", async () => {
+  for (const n of [1400, 37, LONG_COUNT, 700]) {
+    const asked = Date.now();
+    await load(
+      new URL(
+        `/notes#${new URLSearchParams({ file: "long.org", heading: `*Section ${n}` })}`,
+        base,
+      ).href,
+    );
+    await untilShows(longKey(n), `Section ${n}`);
+    console.log(`Section ${n} showed ${Date.now() - asked} ms after the load.`);
+  }
+});
+
+test("the scrollbar stays steady while the document scrolls", async () => {
+  const step = () =>
+    js<{ top: number; height: number; client: number }>(`(() => {
+      const doc = document.querySelector("#doc");
+      return { top: doc.scrollTop, height: doc.scrollHeight, client: doc.clientHeight };
+    })()`);
+  await js(`document.querySelector("#doc").scrollTop = 0`);
+  const seen: { top: number; height: number; client: number }[] = [];
+  for (let k = 0; k < 40; k++) {
+    await js(
+      `document.querySelector("#doc").scrollBy(0, document.querySelector("#doc").clientHeight * 0.9)`,
+    );
+    await js(
+      "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
+    );
+    seen.push(await step());
+  }
+  const heights = seen.map((s) => s.height);
+  const spread =
+    (Math.max(...heights) - Math.min(...heights)) / Math.min(...heights);
+  expect(spread).toBeLessThan(0.02);
+  // The thumb moves down at each step, by about the same amount.
+  const thumb = seen.map((s) => s.top / (s.height - s.client));
+  for (let k = 1; k < thumb.length; k++)
+    expect(thumb[k]).toBeGreaterThan(thumb[k - 1] ?? 1);
+});
+
+test("a change of the long file on disk below the window shows, and the window keeps its scroll", async () => {
+  const scroll = () => js<number>(`document.querySelector("#doc").scrollTop`);
+  const before = await scroll();
+  const asked = Date.now();
+  await Bun.write(
+    join(FOLDER, "long.org"),
+    LONG.replace("Line 1 of section 700,", "Line 1 of section 700 changed,"),
+  );
+  await until(
+    `document.querySelector("#doc .org-file").textContent.includes("section 700 changed")`,
+  );
+  console.log(`The change showed ${Date.now() - asked} ms after the write.`);
+  expect(await scroll()).toBe(before);
+});
+
+test("into the edit and back far down the long file keeps the cursor's character and its line's height", async () => {
+  await openLong();
+  await press("C-s");
+  await type("Line 3 of section 1200,");
+  await press("RET");
+  const pos = await sourceAt("long.org", "Line 3 of section 1200,", 23);
+  await untilCursor(pos);
+  await js(
+    `getSelection().focusNode.parentElement.scrollIntoView({ block: "center" })`,
+  );
+  const y = await docTop();
+  const scroll = await docScroll();
+  let asked = Date.now();
+  await press("e");
+  await waitFor(
+    async () => (await editing()) && (await fieldCursor()) === pos,
+    "the edit at the cursor",
+  );
+  console.log(`The switch into the edit took ${Date.now() - asked} ms.`);
+  expect(Math.abs((await fieldTop()) - y)).toBeLessThan(4);
+  // Its two texts are too large for the window's memory.
+  expect(await echoText()).toContain(
+    "This file is too large to keep its edit when the window shows another page",
+  );
+  asked = Date.now();
+  await press("C-c C-k");
+  await untilEditing(false);
+  await untilCursor(pos);
+  console.log(`The switch back took ${Date.now() - asked} ms.`);
+  expect(Math.abs((await docScroll()) - scroll)).toBeLessThan(2);
+  // Out of the edit at another place: the cursor's line keeps its height.
+  await press("e");
+  await untilEditing(true);
+  await press("C-u 3 0 C-n C-a C-f C-f C-f");
+  const moved = await fieldCursor();
+  const top = await fieldTop();
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilCursor(moved);
+  expect(Math.abs((await docTop()) - top)).toBeLessThan(4);
 });

@@ -13,6 +13,7 @@
 // agent panel.
 
 import type { PendingQuestion } from "../conversation/question.ts";
+import type { MergeNote } from "../runner/record.ts";
 import type {
   AgentView,
   Change,
@@ -24,6 +25,15 @@ import type {
   WorkspaceView,
 } from "../server/state.ts";
 import { agentId, randomId } from "../shared/ids.ts";
+import {
+  ancestors,
+  descendants,
+  kindOf,
+  type OutlineNode,
+  outline,
+  parents,
+  turnOwner,
+} from "../view/outline.ts";
 import {
   ALL_STATUSES,
   age,
@@ -90,13 +100,17 @@ import {
   cancelWorkspaceCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { commandSlug } from "./commands.ts";
 import { completeFolders } from "./completion.ts";
+import { logAddress } from "./conversation-branches.ts";
 import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
+import { watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
   go,
+  goBeside,
   inActiveWindow,
   openAllNotes,
   openAllPins,
@@ -281,9 +295,11 @@ const MARKUP = `
 
 interface View extends Filters {
   /**
-   * Collapsed groups, keyed by grouping and group ID, such as "status done".
-   * lessismore: keys of closed workspaces stay in the list. Revisit when the
-   * list grows large or a new workspace starts out collapsed.
+   * Collapsed groups, keyed by grouping and group ID, such as "status done",
+   * and the agents whose branches and workers are folded away, by their
+   * rows' keys, such as "agent local/a1".
+   * lessismore: keys of closed workspaces and agents stay in the list.
+   * Revisit when the list grows large or a new workspace starts out collapsed.
    */
   collapsed: string[];
   /** One line per agent row, for small screens and long lists. */
@@ -338,6 +354,25 @@ function legacyMemory(): Memory {
 interface Saved {
   panel: { machine: string; pane: string } | null;
 }
+
+/** A row's place in its group's outline, as the last render drew it (src/view/outline.ts). */
+interface Placed {
+  node: OutlineNode;
+  /** The row that it hangs under, or null for a root. */
+  parent: Placed | null;
+  /**
+   * One entry per level above the row, the last one for its own level:
+   * whether a later row follows at that level, so that its guide goes on.
+   */
+  guides: boolean[];
+  /** The rows under it are folded away. */
+  folded: boolean;
+  /** The key of the group that draws the row. */
+  group: string;
+}
+
+/** What the row of an ancestor says that the filters hide. */
+const UNLISTED = `<span class="muted">hidden by the filters</span>`;
 
 /** What the buffer asks of each of its views. */
 interface Shows {
@@ -548,8 +583,150 @@ export function openOverview(
       return `<span class="labels">:${tags}:</span>`;
     }
 
-    function rowHtml(row: Row, group: string): string {
+    /**
+     * The guides of a row in the outline: a line for each level above that
+     * goes on below the row, and a tee at its own level, or an elbow for the
+     * last row under its parent.
+     */
+    function guidesHtml(guides: readonly boolean[]): string {
+      if (!guides.length) return "";
+      const own = guides.length - 1;
+      const lines = guides
+        .slice(0, own)
+        .map((on, i) => (on ? `<i style="--x: ${i}"></i>` : ""))
+        .join("");
+      return `<span class="guides" aria-hidden="true">${lines}<i class="${guides[own] ? "tee" : "elbow"}" style="--x: ${own}"></i></span>`;
+    }
+
+    /**
+     * What a branch's or a worker's row says of its parents: the mark before
+     * its name, and a line under its ID. A nested branch names the turn that
+     * it left at, and the agent of that turn's line where the log draws it
+     * from another one than its parent. A row that stands apart from its
+     * parent, as in the grouping by status, names its line of parents.
+     */
+    function lineageHtml(
+      row: Row,
+      at?: Placed,
+    ): { mark: string; lineage: string } {
+      const kind = kindOf(row);
+      if (!kind) return { mark: "", lineage: "" };
+      const nameOf = (r: Row) => r.agent.record.name || r.agent.record.id;
+      const chain = ancestors(row, parentOf);
+      const [parent] = chain;
+      const nested = at !== undefined && at.parent !== null;
+      const line = (html: string, title: string) =>
+        `<span class="meta lineage" title="${esc(title)}">${html}</span>`;
+      const path = chain
+        .toReversed()
+        .map((r) => `<b>${esc(nameOf(r))}</b>`)
+        .join(" › ");
+      if (kind === "worker") {
+        const title = parent
+          ? `A worker that ${nameOf(parent)} started`
+          : "A worker of an agent that is not open";
+        return {
+          mark: `<span class="tree-mark worker" title="${esc(title)}">↳</span>`,
+          lineage: parent && !nested ? line(`↳ ${path}`, title) : "",
+        };
+      }
+      const turns = row.agent.record.runner.branch?.turns ?? 0;
+      if (!parent) {
+        const title =
+          "Its parent is closed or forgotten, so it stands as a root";
+        return {
+          mark: `<span class="tree-mark orphan" title="${title}">⑂</span>`,
+          lineage: line("⑂ of an agent that is not open", title),
+        };
+      }
+      const owner = turnOwner(row, parentOf);
+      const shared = owner !== undefined && owner !== parent;
+      const title = shared
+        ? `Forked from ${nameOf(parent)} at turn ${turns}, a turn that it shares with ${nameOf(owner)}. The log draws this branch from ${nameOf(owner)}.`
+        : `Forked from ${nameOf(parent)} after its turn ${turns}`;
+      return {
+        mark: `<span class="tree-mark" title="${esc(title)}">⑂</span>`,
+        lineage: nested
+          ? line(
+              `⑂ turn ${turns}${shared ? ` of <b>${esc(nameOf(owner))}</b>` : ""}`,
+              title,
+            )
+          : line(`⑂ ${path}`, title),
+      };
+    }
+
+    /**
+     * The marks of a row's merges, from the records' notes: on a source, a
+     * tag, the agent that its turns went into, and how many turns it ended
+     * since, and on a target, its newest merge.
+     */
+    function mergeMarks(row: Row): { tag: string; lines: string } {
+      const now = Date.now();
+      const line = (html: string, title: string) =>
+        `<span class="meta lineage" title="${esc(title)}">${html}</span>`;
+      let tag = "";
+      let lines = "";
+      const into = mergedInto.get(agentKey(row));
+      if (into) {
+        const target =
+          into.target.agent.record.name || into.target.agent.record.id;
+        const since =
+          into.note.turns === null
+            ? 0
+            : row.agent.record.runner.turns - into.note.turns;
+        const title = `Merged into ${target} on ${when(into.note.at)}${since > 0 ? `, and ended ${since} ${since === 1 ? "turn" : "turns"} since` : ""}`;
+        tag = `<span class="merged-tag" title="${esc(title)}">⇢ merged</span>`;
+        lines += line(
+          `⇢ <b>${esc(target)}</b> ${esc(age(into.note.at, now))}${since > 0 ? ` · ${since} ${since === 1 ? "turn" : "turns"} since` : ""}`,
+          title,
+        );
+      }
+      const [newest] = (row.agent.record.runner.merges ?? []).toSorted(
+        (a, b) => b.at - a.at,
+      );
+      if (newest)
+        lines += line(
+          `⇠ merged <b>${esc(newest.name)}</b> ${esc(age(newest.at, now))}`,
+          `The newest merge into this conversation: ${newest.name}, on ${when(newest.at)}`,
+        );
+      return { tag, lines };
+    }
+
+    /**
+     * What a folded row shows of the rows below it: their number, a square
+     * in each one's status, and the unread dot when one of them is unread. A
+     * click unfolds them.
+     */
+    function foldSummary(row: Row, node: OutlineNode, inLink = false): string {
+      const below = descendants(node);
+      const squares = below
+        .map(
+          ({ row: r }) =>
+            `<span class="square s-${r.status}" title="${esc(r.agent.record.name || r.agent.record.id)}"></span>`,
+        )
+        .join("");
+      const unread = below.some((n) => n.listed && isUnread(n.row.agent));
+      const mark = below.every((n) => n.kind === "worker") ? "↳" : "⑂";
+      const names = below
+        .map((n) => n.row.agent.record.name || n.row.agent.record.id)
+        .join(", ");
+      const sum = `${unread ? UNREAD_DOT : ""}${mark} ${below.length} ▸ ${squares}`;
+      // A link holds no button: there, TAB and the row's ⋯ menu unfold.
+      return inLink
+        ? `<span class="fold-sum" title="Folded: ${esc(names)}">${sum}</span>`
+        : `<button type="button" class="fold-sum" data-act="unfold-agent" data-id="${esc(agentKey(row))}" title="Unfold: ${esc(names)}">${sum}</button>`;
+    }
+
+    function rowHtml(row: Row, group: string, at?: Placed): string {
       const { record, progress, error, outdated } = row.agent;
+      const { mark, lineage } = lineageHtml(row, at);
+      const merges = mergeMarks(row);
+      const guides = at ? guidesHtml(at.guides) : "";
+      const depth = at?.guides.length
+        ? ` style="--depth: ${at.guides.length}"`
+        : "";
+      const folded = at?.folded ? foldSummary(row, at.node) : "";
+      const foldedInLink = at?.folded ? foldSummary(row, at.node, true) : "";
       const stored = row.agent.summary;
       const summary = stored?.summary;
       const stale = row.stale;
@@ -657,7 +834,8 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}><td colspan="${columnCount()}"><div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${unread ? UNREAD_DOT : ""}${esc(name)}</span><span class="what">${work}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+        const what = at?.node.listed === false ? UNLISTED : work;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -673,6 +851,18 @@ export function openOverview(
         progressMark(progress),
       ].join("");
       const name = record.name || record.id;
+      // An ancestor that the filters hide: one dim line that keeps the tree's shape.
+      if (at?.node.listed === false)
+        return `<tr class="${classes} slim" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}>
+      <td data-label="Status" class="status"><span class="badge s-${row.status}">${status}</span></td>
+      ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}</td>`}
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${folded}</td>
+      <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
+      <td data-label="State and next step" class="note">${UNLISTED}</td>
+      <td class="text">${workLink(conversationUrl(row), `${foldedInLink}${UNLISTED}`, `data-act="conversation" data-id="${esc(id)}"`)}</td>
+      <td data-label="Last activity" class="when">${row.date === null ? "" : `<span class="meta">${esc(age(row.date, now))}</span>`}</td>
+      <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
+    </tr>`;
       // A narrow window shows one text in place of the work and the next step
       // (overview.css): what an agent that waits for Robert asks or needs, else
       // its work. Its title holds both in full.
@@ -687,14 +877,14 @@ export function openOverview(
         .join("\n");
       const text = workLink(
         conversationUrl(row),
-        shown ? fmt(shown) : `<span class="muted">—</span>`,
+        `${merges.tag}${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
-      return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${waiting}>
+      return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane"><span class="name">${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span></td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
@@ -800,13 +990,57 @@ export function openOverview(
       return view.group === "workspace" ? 6 : 7;
     }
 
-    function bodyHtml(groups: RowGroup[]): string {
+    /**
+     * A group's rows as an outline: a branch under the agent that it was
+     * forked from, and a worker under the agent that started it
+     * (src/view/outline.ts). The grouping by status sets a family's rows
+     * apart, so there each row names its line of parents instead.
+     */
+    function groupRowsHtml(group: RowGroup, all: readonly Row[]): string {
+      if (view.group === "status")
+        return group.rows.map((row) => rowHtml(row, group.key)).join("");
+      let html = "";
+      const draw = (
+        node: OutlineNode,
+        parent: Placed | null,
+        guides: boolean[],
+      ) => {
+        const key = agentKey(node.row);
+        const at: Placed = {
+          node,
+          parent,
+          guides,
+          folded: node.children.length > 0 && view.collapsed.includes(key),
+          group: group.key,
+        };
+        placed.set(key, at);
+        html += rowHtml(node.row, group.key, at);
+        if (at.folded) return;
+        for (const [i, child] of node.children.entries())
+          draw(child, at, [...guides, i < node.children.length - 1]);
+      };
+      for (const root of outline(group.rows, all, view.group))
+        draw(root, null, []);
+      return html;
+    }
+
+    function bodyHtml(groups: RowGroup[], all: readonly Row[]): string {
+      placed = new Map();
+      parentOf = parents(all);
+      // Each source's newest merge, with the agent that it went into.
+      mergedInto = new Map();
+      for (const target of all)
+        for (const note of target.agent.record.runner.merges ?? []) {
+          const key = `agent ${target.target.id}/${note.source}`;
+          const known = mergedInto.get(key);
+          if (!known || known.note.at < note.at)
+            mergedInto.set(key, { target, note });
+        }
       if (!groups.length)
         return `<tr><td colspan="${columnCount()}" class="empty">No agents match these filters.</td></tr>`;
       return groups
         .map((group) => {
-          const rows = () =>
-            group.rows.map((row) => rowHtml(row, group.key)).join("");
+          const rows = () => groupRowsHtml(group, all);
           // The one group of the grouping "none" has no header.
           if (group.label === null) return rows();
           const open = !view.collapsed.includes(group.key);
@@ -950,7 +1184,18 @@ export function openOverview(
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      const issues = store.statusIssues;
+      const healthBadge =
+        issues.length > 0
+          ? (() => {
+              const sev = issues.some((i) => i.severity === "error")
+                ? "error"
+                : "warn";
+              const tip = issues.map((i) => i.title).join("\n");
+              return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
+            })()
+          : "";
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1198,7 +1443,7 @@ export function openOverview(
         animate && !reducedMotion.matches
           ? rowTops()
           : new Map<string, number>();
-      byId("rows").innerHTML = bodyHtml(table.groups);
+      byId("rows").innerHTML = bodyHtml(table.groups, table.rows);
       if (before.size) animateMoves(before);
       if (focused?.act && focused.id) {
         const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
@@ -1367,6 +1612,21 @@ export function openOverview(
           run: () => go(root, "/search"),
         },
         { label: "Notes", key: keyOf("notes"), run: () => go(root, "/notes") },
+        {
+          label:
+            store.statusIssues.length > 0
+              ? `Status (${store.statusIssues.length})`
+              : "Status",
+          detail:
+            store.statusIssues.length > 0
+              ? store.statusIssues
+                  .map((i) => i.title)
+                  .slice(0, 2)
+                  .join(" · ")
+              : undefined,
+          key: keyOf("status"),
+          run: () => go(root, "/status"),
+        },
         {
           label: "Global MCP servers…",
           key: keyOf("manage-global-mcp"),
@@ -1905,6 +2165,8 @@ export function openOverview(
         if (button?.dataset.copy !== undefined) {
           return copy(button.dataset.copy, button);
         }
+        if (action === "unfold-agent" && button?.dataset.id)
+          return foldAgent(button.dataset.id, false);
         if (!machine) return;
         if (action === "workspace-more" && workspace && group) {
           return openMenu(`workspace-more ${machine}/${workspace}`, {
@@ -1997,7 +2259,19 @@ export function openOverview(
     function actionItems(machine: string, pane: string): MenuItem[] {
       const agent = targets.get(machine)?.agents.get(pane);
       const label = targets.get(machine)?.info.label ?? machine;
+      const key = `agent ${machine}/${pane}`;
+      const at = placed.get(key);
       return [
+        // The mouse's way to fold the rows under an agent.
+        ...(at?.node.children.length
+          ? [
+              {
+                label: at.folded ? "Unfold its branches" : "Fold its branches",
+                key: keyOf("toggle-fold"),
+                run: () => foldAgent(key),
+              },
+            ]
+          : []),
         {
           label:
             agent?.record.status === "blocked"
@@ -2850,6 +3124,12 @@ export function openOverview(
 
     /** The groups of the last render. */
     let shownGroups: RowGroup[] = [];
+    /** The outline's rows of the last render, by their keys: also the ancestors that the filters hide. */
+    let placed = new Map<string, Placed>();
+    /** Each row's parent among the agents of the last render. */
+    let parentOf = parents([]);
+    /** Each merged source's newest merge and its target, by the source's row key. */
+    let mergedInto = new Map<string, { target: Row; note: MergeNote }>();
     /** All listed agents of the last render, also those that the filters hide. */
     let listedRows: Row[] = [];
 
@@ -2916,9 +3196,84 @@ export function openOverview(
     }
 
     function selectedAgent(): Row | undefined {
-      return shownGroups
-        .flatMap((g) => g.rows)
-        .find((r) => agentKey(r) === selectedItem()?.key);
+      const key = selectedItem()?.key;
+      return (
+        (key === undefined ? undefined : placed.get(key)?.node.row) ??
+        shownGroups.flatMap((g) => g.rows).find((r) => agentKey(r) === key)
+      );
+    }
+
+    /** The selected row's place in the outline, when it has one. */
+    const selectedPlace = (): Placed | undefined => {
+      const key = selectedItem()?.key;
+      return key === undefined ? undefined : placed.get(key);
+    };
+
+    /** Folds or unfolds the branches and workers under the row of `key`. */
+    function foldAgent(key: string, fold?: boolean): void {
+      if (fold === view.collapsed.includes(key)) return;
+      setView({ collapsed: toggleGroup(view.collapsed, key, [], false) });
+    }
+
+    /** ^: selects the row that the selected branch or worker hangs under. */
+    function selectParent() {
+      const row = selectedAgent();
+      if (!row) return echo("No agent selected");
+      const at = selectedPlace();
+      if (at?.parent) return select(agentKey(at.parent.node.row), true);
+      const [parent] = ancestors(row, parentOf);
+      if (parent && placed.has(agentKey(parent)))
+        select(agentKey(parent), true);
+      else if (parent)
+        echo(
+          `${parent.agent.record.name || parent.agent.record.id} is not on the overview`,
+        );
+      else
+        echo(
+          kindOf(row)
+            ? "Its parent is closed or forgotten: this row is a root"
+            : "Not a branch or a worker",
+        );
+    }
+
+    /**
+     * M-N and M-P: selects the next or previous branch of the selected
+     * row's family, in the outline's order. Workers are no branches.
+     */
+    function stepBranch(by: 1 | -1) {
+      const at = selectedPlace();
+      if (!at) return echo("No agent selected");
+      let root = at;
+      while (root.parent) root = root.parent;
+      const family = [...placed.values()].filter((other) => {
+        let top = other;
+        while (top.parent) top = top.parent;
+        return top === root && (other.node.kind !== "worker" || other === at);
+      });
+      if (family.length < 2) return echo("This agent has no branches here");
+      const next = family[family.indexOf(at) + by];
+      if (!next)
+        return echo(by > 0 ? "The family's last branch" : "The family's root");
+      select(agentKey(next.node.row), true);
+    }
+
+    /** C-x g: shows the selected agent's conversation, with the log of its branches beside it. */
+    function openBranchLog(row: Row): void {
+      const agent = row.agent.record.id;
+      const page = conversationUrl(row);
+      const asked = new AbortController();
+      signal.addEventListener("abort", () => asked.abort(), { once: true });
+      echo("Reading the branches…");
+      watchFamily(`${row.target.label}:${agent}`, asked.signal, (heard) => {
+        // The first answer is enough. The watch ends after this call, since
+        // watchFamily listens for the abort only once it called.
+        if (asked.signal.aborted) return;
+        queueMicrotask(() => asked.abort());
+        if (!heard.family) return echo(`No branches: ${heard.error}`);
+        echo("");
+        const hash = new URLSearchParams({ from: agent, back: page });
+        goBeside(root, page, `${logAddress(heard.family)}#${hash}`);
+      });
     }
 
     /** For a selected workspace header, the first agent of its workspace. */
@@ -3024,6 +3379,38 @@ export function openOverview(
       }
       const others = view.collapsed.filter((g) => !groups.includes(g));
       setView({ collapsed: allFolded ? others : [...others, ...groups] });
+    }
+
+    /**
+     * Folds the rows under each root of the selected row's group, or
+     * unfolds every row of those families when all the roots are folded.
+     */
+    function foldFamilies(): void {
+      const group = selectedItem()?.group;
+      const roots = [...placed.values()].filter(
+        (at) => at.group === group && !at.parent && at.node.children.length,
+      );
+      if (!roots.length) return;
+      const keysOf = (nodes: OutlineNode[]) =>
+        nodes.map((node) => agentKey(node.row));
+      if (roots.every((at) => at.folded)) {
+        const family = new Set(
+          roots.flatMap((at) => keysOf([at.node, ...descendants(at.node)])),
+        );
+        setView({
+          collapsed: view.collapsed.filter((key) => !family.has(key)),
+        });
+        return;
+      }
+      // A row that the fold hides hands the selection to its family's root.
+      let top = selectedPlace();
+      while (top?.parent) top = top.parent;
+      if (top) select(agentKey(top.node.row), true);
+      const folded = new Set([
+        ...view.collapsed,
+        ...keysOf(roots.map((at) => at.node)),
+      ]);
+      setView({ collapsed: [...folded] });
     }
 
     /**
@@ -3146,17 +3533,42 @@ export function openOverview(
       recenter: () => recenter(),
       jump,
 
-      "toggle-fold": () => foldGroup(),
-      "toggle-fold-all": () => foldAll(),
+      "toggle-fold": () => {
+        // On a group's header, TAB folds the group. On a row with branches
+        // or workers, it folds those, as in the log. Another agent's row
+        // has nothing to fold.
+        const at = selectedPlace();
+        if (selectedItem()?.header) foldGroup();
+        else if (at?.node.children.length) foldAgent(agentKey(at.node.row));
+      },
+      "toggle-fold-all": () => {
+        // As TAB, for all: the groups from a header, and the families of
+        // its group from an agent's row.
+        if (selectedItem()?.header) foldAll();
+        else foldFamilies();
+      },
       fold: () => {
-        // On an agent, ← goes to its group header, as in a tree.
-        if (selectedItem()?.header === false) moveSelection("group-header");
+        // On an agent, ← goes up the tree: to its parent, or else to its
+        // group header.
+        const at = selectedPlace();
+        if (at?.parent) select(agentKey(at.parent.node.row), true);
+        else if (selectedItem()?.header === false)
+          moveSelection("group-header");
         else foldGroup(true);
       },
       unfold: () => {
-        // On an agent, → does nothing.
-        if (selectedItem()?.header !== false) foldGroup(false);
+        // On an agent, → goes down the tree: it unfolds the rows under it,
+        // and then goes to the first of them.
+        const at = selectedPlace();
+        const [first] = at?.node.children ?? [];
+        if (at?.folded) foldAgent(agentKey(at.node.row), false);
+        else if (first) select(agentKey(first.row), true);
+        else if (selectedItem()?.header !== false) foldGroup(false);
       },
+      "branch-parent": selectParent,
+      "next-branch": () => stepBranch(1),
+      "previous-branch": () => stepBranch(-1),
+      "branch-log": () => withAgent(openBranchLog),
 
       open: () => {
         if (selectedItem()?.header) foldGroup();
@@ -3255,17 +3667,20 @@ export function openOverview(
           agentPanel.steerQueued();
         else withAgent((r) => steerQueuedAgent(r.target.id, r.agent.record.id));
       },
-      fork: () =>
+      "new-branch": () =>
         withAgent((r) =>
-          askFork(
-            root,
+          askFork({
+            show: (address) => go(root, address),
             notice,
             signal,
-            r.target.id,
-            r.agent.record,
-            r.agent.record.name ?? null,
-            `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
-          ),
+            machine: r.target.id,
+            agent: {
+              id: r.agent.record.id,
+              name: r.agent.record.name ?? null,
+              conversation: r.agent.record.conversation !== undefined,
+            },
+            where: `In workspace "${r.workspaceLabel}" on ${r.target.label}.`,
+          }),
         ),
       resume: () =>
         withAgent((r) =>
@@ -3474,34 +3889,74 @@ export function openOverview(
      * without keys of their own.
      */
     function paletteEntries(): PaletteEntry[] {
-      // The choices of the chips' menus, and the switches. A choice works as if
-      // Robert made it there. Names keep their case; the other choices read as
-      // plain words, such as "Group by status" and "Theme: dark".
+      const SORT_DOCS: Record<Sort, string> = {
+        "date-desc": "Sort by newest activity",
+        "date-asc": "Sort by oldest activity",
+        "age-desc": "Sort by oldest agent",
+        "age-asc": "Sort by newest agent",
+        status: "Sort by status",
+        workspace: "Sort by workspace",
+        "workspace-order": "Sort by workspace order",
+        "workspace-activity": "Sort by workspace activity",
+      };
       const entries: PaletteEntry[] = [
         ...GROUPS.map((group) => ({
-          label: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          label: `view-group-by-${group}`,
+          doc:
+            group === "none"
+              ? "Ungroup overview"
+              : `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          section: "Settings & Quick Filters",
           run: () => setView({ group }),
         })),
         ...SORTS.map((sort) => ({
-          label: `Sort by ${SORT_NAMES[sort][1].toLowerCase()}`,
+          label: `view-sort-by-${sort}`,
+          doc: SORT_DOCS[sort],
+          section: "Settings & Quick Filters",
           run: () => setView({ sort }),
         })),
-        ...machineItems().map((item) => ({
-          label: `Machine: ${item.label === "All machines" ? "All" : item.label}`,
-          run: item.run,
-        })),
-        ...workspaceItems().map((item) => ({
-          label: `Workspace: ${item.label === "All workspaces" ? "All" : item.label}`,
-          run: item.run,
-        })),
+        ...machineItems().map((item) => {
+          const all = item.label === "All machines";
+          return {
+            label: all
+              ? "view-machine-all"
+              : `view-machine-${commandSlug(item.label)}`,
+            doc: all ? "Show all machines" : `Filter to machine ${item.label}`,
+            section: "Settings & Quick Filters",
+            run: item.run,
+          };
+        }),
+        ...workspaceItems().map((item) => {
+          const all = item.label === "All workspaces";
+          return {
+            label: all
+              ? "view-workspace-all"
+              : `view-workspace-${commandSlug(item.label)}`,
+            doc: all
+              ? "Show all workspaces"
+              : `Filter to workspace ${item.label}`,
+            section: "Settings & Quick Filters",
+            run: item.run,
+          };
+        }),
         ...THEMES.map((theme) => ({
-          label: `Theme: ${theme}`,
+          label: `config-theme-${theme}`,
+          doc: `Set theme to ${theme}`,
+          section: "Settings & Quick Filters",
           run: () => pickTheme(theme),
         })),
       ];
-      const switches: [string, boolean, (on: boolean) => void][] = [
+      const switches: [
+        name: string,
+        onDoc: string,
+        offDoc: string,
+        now: boolean,
+        set: (on: boolean) => void,
+      ][] = [
         [
-          "Force refresh",
+          "config-force-refresh",
+          "Enable force refresh",
+          "Disable force refresh",
           force,
           (on) => {
             force = on;
@@ -3509,20 +3964,26 @@ export function openOverview(
           },
         ],
         [
+          "config-sub-agents",
           "Show sub-agents",
+          "Hide sub-agents",
           store.settings.showSubAgents,
           (on) => setSetting("showSubAgents", on),
         ],
         [
-          "Auto summaries",
+          "config-auto-summaries",
+          "Enable auto summaries",
+          "Disable auto summaries",
           store.settings.autoSummaries,
           (on) => setSetting("autoSummaries", on),
         ],
       ];
-      for (const [setting, now, set] of switches) {
+      for (const [name, onDoc, offDoc, now, set] of switches) {
         for (const on of [true, false]) {
           entries.push({
-            label: `${setting}: ${on ? "on" : "off"}`,
+            label: `${name}-${on ? "on" : "off"}`,
+            doc: on ? onDoc : offDoc,
+            section: "Settings & Quick Filters",
             run: () => {
               if (now !== on) set(on);
             },
@@ -3532,20 +3993,40 @@ export function openOverview(
       const silenced = [...targets.values()].some((t) =>
         [...t.agents.values()].some((a) => a.silenced),
       );
-      if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
+      if (silenced)
+        entries.push({
+          label: "agent-unsilence-all",
+          doc: "Unsilence all agents",
+          section: "Agents",
+          run: unsilenceAll,
+        });
       entries.push(
         ...agentStartEntries(root, notice, signal),
-        { label: "Resume a session by its ID", run: askSession },
         {
-          label: "Rename a label",
+          label: "agent-resume-by-id",
+          doc: "Resume session by ID",
+          section: "Agents",
+          run: askSession,
+        },
+        {
+          label: "label-rename",
+          doc: "Rename label everywhere",
+          section: "Labels",
           run: () => renameLabel(notice, labelsInUse(), fixLabelFilters),
         },
         {
-          label: "Remove a label everywhere",
+          label: "label-remove",
+          doc: "Remove label everywhere",
+          section: "Labels",
           run: () =>
             removeLabel(notice, labelsInUse(), (l) => fixLabelFilters(l, null)),
         },
-        { label: "Copy the view link", run: () => copy(location.href) },
+        {
+          label: "copy-view-url",
+          doc: "Copy current view URL",
+          section: "Copy",
+          run: () => copy(location.href),
+        },
       );
       return entries;
     }

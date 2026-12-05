@@ -53,6 +53,8 @@ test("claude: the subagents by their meta files, a nested one with its parent", 
       depth: 1,
       parent: null,
       call: null,
+      model: null,
+      context: null,
     },
     {
       id: "a1111111111111111",
@@ -64,6 +66,8 @@ test("claude: the subagents by their meta files, a nested one with its parent", 
       depth: 1,
       parent: null,
       call: "toolu_explore",
+      model: null,
+      context: null,
     },
     {
       id: "a2222222222222222",
@@ -75,6 +79,8 @@ test("claude: the subagents by their meta files, a nested one with its parent", 
       depth: 2,
       parent: "a1111111111111111",
       call: "toolu_nested",
+      model: null,
+      context: null,
     },
     {
       id: "a5555555555555555",
@@ -87,6 +93,8 @@ test("claude: the subagents by their meta files, a nested one with its parent", 
       depth: 2,
       parent: "a1111111111111111",
       call: "toolu_fork",
+      model: null,
+      context: null,
     },
   ]);
   expect(await texts(parent, machine, "a1111111111111111")).toEqual([
@@ -117,6 +125,8 @@ test("codex: the children that the agent started and whose rollout names it", as
       depth: 1,
       parent: null,
       call: "call_settings",
+      model: null,
+      context: null,
     },
   ]);
   // Without the parent's copied history.
@@ -152,6 +162,8 @@ test("grok: the children with a meta file and a session", async () => {
       parent: null,
       // The first tool call result that names the child, not a later one.
       call: "call-spawn-1",
+      model: null,
+      context: null,
     },
   ]);
   expect(await texts(parent, machine, child)).toEqual([
@@ -347,6 +359,8 @@ test("pi: the sessions whose first line names the agent's session", async () => 
       depth: 1,
       parent: null,
       call: "call_one",
+      model: null,
+      context: null,
     },
     {
       id: "two",
@@ -358,6 +372,8 @@ test("pi: the sessions whose first line names the agent's session", async () => 
       depth: 1,
       parent: null,
       call: "call_two",
+      model: null,
+      context: null,
     },
   ]);
   expect(await texts(piAgent, machine, "one")).toEqual([
@@ -387,6 +403,8 @@ test("antigravity: subagents from invoke_subagent, verified by sender on line 1"
       depth: 1,
       parent: null,
       call: "28",
+      model: { model: "gemini-3.8-flash", effort: "high" },
+      context: { tokens: 2274 + 1587 + 35, window: null },
     },
   ]);
   expect(await texts(parent, machine, childId)).toEqual([
@@ -539,5 +557,310 @@ test("an agent without a transcript, or of an unknown format, has no subagents",
     { conversation: null },
   ]) {
     expect(await listSubagents(a, machine)).toEqual([]);
+  }
+});
+
+test("subagents report their model, reasoning effort, and context usage across Claude, Codex, and Pi", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ama-subagent-usage-"));
+  const lines = (...values: object[]) =>
+    values.map((v) => `${JSON.stringify(v)}\n`).join("");
+  try {
+    // Claude: assistant line, api-request fallback, meta fallback (ignoring "inherit"), and synthetic ignored.
+    const claudeSession = "11111111-1111-4111-8111-111111111111";
+    const claudeProj = join(root, ".claude", "projects", "-tmp-demo");
+    const claudeSubs = join(claudeProj, claudeSession, "subagents");
+    await mkdir(claudeSubs, { recursive: true });
+    await writeFile(join(claudeProj, `${claudeSession}.jsonl`), "{}\n");
+    await writeFile(
+      join(claudeSubs, "agent-asst1.meta.json"),
+      JSON.stringify({ agentType: "Explore", description: "Has assistant" }),
+    );
+    await writeFile(
+      join(claudeSubs, "agent-asst1.jsonl"),
+      lines(
+        {
+          type: "user",
+          timestamp: "2026-12-01T10:00:00.000Z",
+          message: { role: "user", content: "hi" },
+        },
+        {
+          type: "assistant",
+          timestamp: "2026-12-01T10:00:05.000Z",
+          effort: "xhigh",
+          message: {
+            role: "assistant",
+            model: "claude-opus-5-5",
+            content: [{ type: "text", text: "done" }],
+            usage: {
+              input_tokens: 10,
+              cache_creation_input_tokens: 1_000,
+              cache_read_input_tokens: 250_000,
+              output_tokens: 500,
+            },
+          },
+        },
+        {
+          type: "assistant",
+          timestamp: "2026-12-01T10:00:06.000Z",
+          isApiErrorMessage: true,
+          message: { role: "assistant", model: "<synthetic>", content: [] },
+        },
+      ),
+    );
+    await writeFile(
+      join(claudeSubs, "agent-req1.meta.json"),
+      JSON.stringify({
+        agentType: "Explore",
+        description: "In flight",
+        model: "inherit",
+      }),
+    );
+    await writeFile(
+      join(claudeSubs, "agent-req1.jsonl"),
+      lines(
+        {
+          type: "user",
+          timestamp: "2026-12-01T10:01:00.000Z",
+          message: { role: "user", content: "hi" },
+        },
+        {
+          type: "api-request",
+          timestamp: "2026-12-01T10:01:01.000Z",
+          querySource: "agent:builtin:Explore",
+          params: {
+            model: "claude-fable-5-2",
+            output_config: { effort: "high" },
+          },
+        },
+      ),
+    );
+    await writeFile(
+      join(claudeSubs, "agent-meta1.meta.json"),
+      JSON.stringify({
+        agentType: "Explore",
+        description: "Meta model only",
+        model: "claude-haiku-5-5",
+      }),
+    );
+    await writeFile(
+      join(claudeSubs, "agent-meta1.jsonl"),
+      lines({
+        type: "user",
+        timestamp: "2026-12-01T10:02:00.000Z",
+        message: { role: "user", content: "hi" },
+      }),
+    );
+    const claudeList = await listSubagents(
+      agent("claude", "id", claudeSession),
+      ["env", `HOME=${root}`],
+    );
+    expect(
+      claudeList.map((s) => ({
+        id: s.id,
+        model: s.model,
+        context: s.context,
+      })),
+    ).toEqual([
+      {
+        id: "asst1",
+        model: { model: "claude-opus-5-5", effort: "xhigh" },
+        context: { tokens: 251_510, window: 1_000_000 },
+      },
+      {
+        id: "req1",
+        model: { model: "claude-fable-5-2", effort: "high" },
+        context: null,
+      },
+      {
+        id: "meta1",
+        model: { model: "claude-haiku-5-5", effort: null },
+        context: null,
+      },
+    ]);
+
+    // Codex: turn_context, thread_settings_applied, and token_count.
+    const codexDay = join(root, ".codex", "sessions", "2026", "12", "01");
+    await mkdir(codexDay, { recursive: true });
+    const codexParent = "d0000000-0000-4000-8000-000000000000";
+    const codexChild = "d1000000-0000-4000-8000-000000000001";
+    await writeFile(
+      join(codexDay, `rollout-2026-12-01T10-00-00-${codexParent}.jsonl`),
+      lines(
+        { type: "session_meta", payload: { id: codexParent } },
+        {
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: {
+              type: "SubAgentActivity",
+              id: "call_1",
+              kind: "started",
+              agent_thread_id: codexChild,
+              agent_path: "/root/worker",
+            },
+          },
+        },
+      ),
+    );
+    await writeFile(
+      join(codexDay, `rollout-2026-12-01T10-00-01-${codexChild}.jsonl`),
+      lines(
+        {
+          timestamp: "2026-12-01T10:00:01.000Z",
+          type: "session_meta",
+          payload: {
+            id: codexChild,
+            parent_thread_id: codexParent,
+            agent_nickname: "Turing",
+          },
+        },
+        {
+          timestamp: "2026-12-01T10:00:02.000Z",
+          type: "turn_context",
+          payload: { model: "gpt-6-luna", effort: "medium" },
+        },
+        {
+          timestamp: "2026-12-01T10:00:03.000Z",
+          type: "event_msg",
+          payload: {
+            type: "thread_settings_applied",
+            thread_settings: {
+              model: "gpt-6.2-astra",
+              reasoning_effort: "high",
+            },
+          },
+        },
+        {
+          timestamp: "2026-12-01T10:00:04.000Z",
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: {
+              last_token_usage: { total_tokens: 82_939 },
+              model_context_window: 258_400,
+            },
+          },
+        },
+      ),
+    );
+    const codexList = await listSubagents(agent("codex", "id", codexParent), [
+      "env",
+      `HOME=${root}`,
+    ]);
+    expect(codexList[0]?.model).toEqual({
+      model: "gpt-6.2-astra",
+      effort: "high",
+    });
+    expect(codexList[0]?.context).toEqual({
+      tokens: 82_939,
+      window: 258_400,
+    });
+
+    // Pi: model_change, thinking_level_change, assistant usage, and models-store.json window.
+    const piAgentDir = join(root, "pi", "agent");
+    const piSessDir = join(piAgentDir, "sessions", "--tmp-demo--");
+    await mkdir(piSessDir, { recursive: true });
+    await writeFile(
+      join(piAgentDir, "models-store.json"),
+      JSON.stringify({
+        openrouter: {
+          models: [{ id: "z-ai/glm-5.3-flash", contextWindow: 1_048_576 }],
+        },
+      }),
+    );
+    const piParent = join(piSessDir, "2026-12-01T10-00-00-000Z_p1.jsonl");
+    const piChild = join(piSessDir, "2026-12-01T10-00-01-000Z_c1.jsonl");
+    await writeFile(
+      piParent,
+      lines(
+        { type: "session", version: 3, id: "p1", cwd: "/tmp/demo" },
+        {
+          type: "message",
+          id: "call_pi",
+          parentId: null,
+          timestamp: "2026-12-01T10:00:01.000Z",
+          message: {
+            role: "toolResult",
+            toolCallId: "call_pi",
+            toolName: "Agent",
+            content: [{ type: "text", text: "Started" }],
+            details: {
+              description: "Check Pi",
+              subagentType: "explore",
+              agentId: "a1a1a1a1-0000",
+            },
+          },
+        },
+      ),
+    );
+    await writeFile(
+      piChild,
+      lines(
+        {
+          type: "session",
+          version: 3,
+          id: "c1",
+          timestamp: "2026-12-01T10:00:01.000Z",
+          cwd: "/tmp/demo",
+          parentSession: piParent,
+        },
+        {
+          type: "session_info",
+          id: "i1",
+          parentId: null,
+          name: "explore#a1a1a1a1",
+        },
+        {
+          type: "model_change",
+          id: "m1",
+          parentId: "i1",
+          provider: "openrouter",
+          modelId: "z-ai/glm-5.3-flash",
+        },
+        {
+          type: "thinking_level_change",
+          id: "t1",
+          parentId: "m1",
+          thinkingLevel: "high",
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "t1",
+          message: {
+            role: "assistant",
+            provider: "openrouter",
+            model: "z-ai/glm-5.3-flash",
+            stopReason: "stop",
+            usage: { totalTokens: 79_548 },
+            content: [{ type: "text", text: "done" }],
+          },
+        },
+        {
+          type: "message",
+          id: "a2",
+          parentId: "a1",
+          message: {
+            role: "assistant",
+            provider: "openrouter",
+            model: "z-ai/glm-5.3-flash",
+            stopReason: "aborted",
+            usage: { totalTokens: 1 },
+            content: [],
+          },
+        },
+      ),
+    );
+    const piList = await listSubagents(agent("pi", "path", piParent), null);
+    expect(piList[0]?.model).toEqual({
+      model: "openrouter/z-ai/glm-5.3-flash",
+      effort: "high",
+    });
+    expect(piList[0]?.context).toEqual({
+      tokens: 79_548,
+      window: 1_048_576,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
