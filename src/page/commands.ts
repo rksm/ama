@@ -400,6 +400,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     section: "Branching",
     tag: "merge",
   },
+  "select-branch": { mx: "branch-log-select", section: "Branching" },
   visit: { mx: "branch-log-visit", section: "Branching" },
   "show-row": { mx: "branch-log-preview", section: "Branching" },
   "level-1": { mx: "branch-log-level-1", section: "Branching" },

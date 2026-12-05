@@ -9,10 +9,13 @@
 
 import type { AgentView } from "../server/state.ts";
 import type { BranchJson, EntryRef, FamilyJson } from "../view/branches.ts";
+import { closedApiPath } from "../view/closed.ts";
 import type { MergeWay } from "../view/merge.ts";
 import { findMachine } from "../view/view.ts";
+import { post } from "./agent-panel.ts";
 import { turnWords } from "./branch-page.ts";
 import { askClose } from "./close-dialog.ts";
+import { askFamilyWithout } from "./family.ts";
 import { askFork } from "./fork-dialog.ts";
 import { echo } from "./keyboard.ts";
 import {
@@ -179,8 +182,7 @@ export function closeBranch(at: BranchAt, forget: boolean): void {
   const branch = branchOf(at, at.branch);
   if (at.side) echo("A side chat is no branch: its menu drops it");
   else if (!branch?.agent) echo("A dropped part has no agent to close");
-  else if (!isOpen(branch)) echo(`${nameOf(branch)} is closed already`);
-  else
+  else if (isOpen(branch))
     void askClose(
       at.notice,
       at.signal,
@@ -190,6 +192,23 @@ export function closeBranch(at: BranchAt, forget: boolean): void {
       machineLabel(at),
       forget,
     );
+  else if (forget) void forgetBranch(at, branch);
+  else echo(`${nameOf(branch)} is closed already: C-u forgets it`);
+}
+
+/**
+ * Forgets a closed branch, as Forget on the Recently closed page does,
+ * without a question. The branch then leaves the log.
+ */
+async function forgetBranch(at: BranchAt, branch: BranchJson): Promise<void> {
+  const error = await post(
+    closedApiPath(at.family.machine, branch.id, "forget"),
+    {},
+  );
+  if (at.signal.aborted) return;
+  if (error) return at.notice(`Could not forget ${nameOf(branch)}: ${error}`);
+  echo(`Forgot ${nameOf(branch)}`);
+  askFamilyWithout(at.family.machine, branch.id);
 }
 
 /**

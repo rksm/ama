@@ -347,10 +347,20 @@ test("the levels show the branch points or the replies, and TAB folds a branch",
   expect(await count()).toBe(7);
 });
 
-test("RET goes to the row's conversation and makes it current, and q puts the windows back", async () => {
+test("RET makes the row's branch current and keeps the log active, M-RET goes to its conversation, and q puts the windows back", async () => {
   await openLog();
   await press("M-n");
   await press("RET");
+  await until(
+    `${LOG}.querySelector(".ref.current")?.textContent === "stateless token"`,
+  );
+  expect((await addresses())[1]).toStartWith(`/agents/local/${c}`);
+  expect(
+    await js<boolean>(
+      `document.querySelector(".window.active .buffer.log") !== null`,
+    ),
+  ).toBe(true);
+  await press("M-RET");
   await waitFor(
     async () =>
       (await activeAddress())?.startsWith(`/agents/local/${c}`) ?? false,
@@ -680,4 +690,35 @@ test("k closes the row's branch after the Close dialog, and C-u k also forgets i
   await until(
     `!${LOG}.textContent.includes(${JSON.stringify(String(C4[0]).slice(0, 20))})`,
   );
+});
+
+test("on a closed branch, k only says so, and C-u k forgets it at once, so it leaves the log", async () => {
+  await openLog();
+  const turn = JSON.stringify(String(B4[0]).slice(0, 20));
+  const row = `${LOG}.querySelector('.log-row[data-key="${await rowKey(b, "prompt", String(B4[0]))}"]')`;
+  await js(`${row}.click()`);
+  await until(`${row}.classList.contains("selected")`);
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  await press("y");
+  // The closed branch stays in the log, and a plain k closes nothing.
+  await until(
+    `[...${LOG}.querySelectorAll(".ref.closed")].some((r) => r.textContent.includes("reconnect B"))`,
+  );
+  await js(`${row}.click()`);
+  await until(`${row}.classList.contains("selected")`);
+  await press("k");
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("is closed already")`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("close-dialog").open`),
+  ).toBe(false);
+  expect(await js<boolean>(`${LOG}.textContent.includes(${turn})`)).toBe(true);
+  await press("C-u");
+  await press("k");
+  await until(`!${LOG}.textContent.includes(${turn})`);
+  expect(
+    await js<boolean>(`document.getElementById("close-dialog").open`),
+  ).toBe(false);
 });

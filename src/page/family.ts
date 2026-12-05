@@ -134,6 +134,8 @@ function ask(family: Family): void {
             drop(other);
           }
     } catch (err) {
+      // Another ask took this one's place (askFamilyWithout).
+      if (family.asking !== asking) return;
       family.error = errorMessage(err);
       family.digest = null;
     }
@@ -210,6 +212,23 @@ export function askFamilyOf(machine: string, agent: string): void {
       // No digest of an open agent is empty, so an ask that runs asks again.
       family.digest = "";
       if (!family.asking) ask(family);
+    }
+}
+
+/**
+ * Asks again for the family of an agent that the server forgot. The ask
+ * names another agent of the family, since the server no longer knows the
+ * forgotten one, and it takes the place of an ask that runs, whose answer
+ * could still hold that agent.
+ */
+export function askFamilyWithout(machine: string, agent: string): void {
+  const label = machineOf(machine)?.label ?? machine;
+  for (const family of families)
+    if (family.machine === label && family.agents.has(agent)) {
+      if (family.agents.size > 1) family.agents.delete(agent);
+      family.asking?.abort();
+      family.asking = null;
+      ask(family);
     }
 }
 

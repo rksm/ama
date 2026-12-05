@@ -3282,9 +3282,14 @@ export const LOG = [
     context: "list",
     commands: [
       {
+        name: "select-branch",
+        label: "Make selected branch current and show it (keep focus)",
+        keys: ["RET"],
+      },
+      {
         name: "visit",
         label: "Switch to selected branch and focus conversation",
-        keys: ["RET"],
+        keys: ["M-RET"],
       },
       {
         name: "show-row",

@@ -10,11 +10,12 @@
 // The log shows in a window beside the conversation (C-x g,
 // conversation-branches.ts), and the conversation in the other window
 // follows the log's cursor: it shows the row's branch at the row's block.
-// RET makes the row's branch the current one and moves to its
-// conversation, and q puts the windows back as they were before the log. In
-// a window too narrow for two (style.css), only the active window shows, so
-// the log shows in place of the conversation, and the cursor's moves do not
-// follow.
+// RET makes the row's branch the current one and shows it there, and the
+// log keeps the keys. M-RET also moves to its conversation, and q puts the
+// windows back as they were before the log. In a window too narrow for two
+// (style.css), only the active window shows, so the log shows in place of
+// the conversation, the cursor's moves do not follow, and RET moves to the
+// conversation as M-RET does.
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
 // and block, with the current branch, and on a side chat's row its agent's
@@ -117,6 +118,7 @@ const MARKUP = `
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="next-branch"></kbd> <kbd data-key="previous-branch"></kbd> branches</span>
   <span><kbd data-key="branch-point"></kbd> branch point</span>
+  <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="visit"></kbd> go there</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
@@ -494,11 +496,15 @@ export function openLog(
       }
     }
 
-    function visit(): void {
+    /**
+     * Makes the row's branch the current one and shows it in the other
+     * window, or with `go` moves to its conversation.
+     */
+    function choose(go: boolean): void {
       const row = selectedRow();
       if (!row) return;
       setCurrent(row.lane.agent ? row.lane.id : row.lane.conversation);
-      show(row, true);
+      show(row, go);
     }
 
     /**
@@ -557,9 +563,10 @@ export function openLog(
         goTo(row.lane.from);
         echo(`Where "${row.lane.name}" left "${row.lane.parent.name}"`);
       },
-      visit,
+      "select-branch": () => choose(matchMedia(ONE_WINDOW).matches),
+      visit: () => choose(true),
       "show-row": () => {
-        if (matchMedia(ONE_WINDOW).matches) visit();
+        if (matchMedia(ONE_WINDOW).matches) choose(true);
         else show(selectedRow(), false);
       },
       "toggle-fold": fold,
@@ -621,7 +628,7 @@ export function openLog(
       },
       { signal },
     );
-    rowsBox.addEventListener("dblclick", visit, { signal });
+    rowsBox.addEventListener("dblclick", () => choose(true), { signal });
 
     const hooks = {
       render,
