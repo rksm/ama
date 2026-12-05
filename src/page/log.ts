@@ -44,6 +44,7 @@ import {
   type Status,
   statusOf,
 } from "../view/view.ts";
+import { startAvy } from "./avy-ui.ts";
 import {
   type BranchAt,
   closeBranch,
@@ -68,6 +69,7 @@ import {
 } from "./frame.ts";
 import { bindReferences, esc, UNREAD_TITLE } from "./html.ts";
 import {
+  type CursorText,
   type Run,
   registerKeys,
   restoreDialog,
@@ -88,6 +90,7 @@ import {
   type SideChats,
   tipOrder,
 } from "./log-graph.ts";
+import { rowsText } from "./log-text.ts";
 import { sideChat, watchSides } from "./side.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -567,6 +570,21 @@ export function openLog(
       });
     }
 
+    /** The rows as a text, whose cursor is the selected row, for a search and avy (log-text.ts). */
+    const text = (): CursorText =>
+      rowsText(rowsBox, {
+        selected: () => selectedItem()?.key,
+        select: (key) => select(key, true),
+        here: () => {
+          const focus = document.activeElement;
+          return (
+            inActiveWindow(root) &&
+            !(focus instanceof HTMLInputElement) &&
+            !(focus instanceof HTMLTextAreaElement)
+          );
+        },
+      });
+
     function quit(): void {
       if (way.followed && way.back) followInOtherWindow(root, way.back);
       quitWindow(root);
@@ -599,6 +617,9 @@ export function openLog(
         if (matchMedia(ONE_WINDOW).matches) choose(true, true);
         else show(selectedRow(), false);
       },
+      "avy-goto-char-timer": () => startAvy("timer", [text()]),
+      "avy-goto-char-2-above": () => startAvy("above", [text()]),
+      "avy-goto-char-2-below": () => startAvy("below", [text()]),
       "toggle-fold": fold,
       "branch-menu": () => menu(openBranchMenu),
       "reset-branch": () => menu(resetBranch),
@@ -628,6 +649,7 @@ export function openLog(
         place: start.place,
         run: RUN,
         items: "#rows .log-row[data-key]",
+        texts: () => [text()],
         // The keys of the dialogs that the log's commands open: C-g
         // cancels the branch dialog, and y and n answer the Close dialog.
         dialogKey: (name) => forkDialogKey(name) || closeDialogKey(name),

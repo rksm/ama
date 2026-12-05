@@ -369,6 +369,76 @@ test("the levels show the branch points or the replies, and TAB folds a branch",
   expect(await count()).toBe(7);
 });
 
+test("C-s and C-r search the rows' labels and texts: a match selects its row, C-g goes back, and RET stays", async () => {
+  await openLog();
+  const echoed = () =>
+    js<string>(`document.querySelector("#echo").textContent`);
+  const marked = () => js<string>(`getSelection().toString()`);
+  const keys = async (text: string) => {
+    for (const key of text) await press(key === " " ? "SPC" : key);
+  };
+  const row = (lane: string, turn: Turn) =>
+    rowKey(lane, "prompt", String(turn[0]));
+  await press("M-<");
+  await press("C-s");
+  // The search takes each key: k closes no branch, and n moves no cursor.
+  await keys("token");
+  expect(await echoed()).toBe("I-search: token");
+  expect(await logRow()).toBe(await row(b, B3));
+  expect(await marked()).toBe("token");
+  expect(
+    await js<boolean>(`document.getElementById("close-dialog").open`),
+  ).toBe(false);
+  // C-s goes on: c's label "stateless token" stands on C4's row.
+  await press("C-s");
+  expect(await logRow()).toBe(await row(c, C4));
+  await press("C-g");
+  expect(await echoed()).toBe("Quit");
+  expect(await logRow()).toBe(await row(root, R1));
+  expect(await marked()).toBe("");
+  // A label finds its branch's newest row, and RET ends the search there.
+  await press("C-s");
+  await keys("reconnect b");
+  expect(await logRow()).toBe(await row(b, B4));
+  await press("RET");
+  expect(await logRow()).toBe(await row(b, B4));
+  expect(await marked()).toBe("");
+  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  // Backward from there.
+  await press("C-r");
+  await keys("drain");
+  expect(await logRow()).toBe(await row(root, R4));
+  await press("RET");
+});
+
+test("avy jumps to a row by text that it shows", async () => {
+  await openLog();
+  await press("M-<");
+  await press("C-'");
+  for (const key of "flaky") await press(key);
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await logRow()) === (await rowKey(root, "prompt", String(R4[0]))),
+    "the cursor on R4",
+  );
+  // B3's row cuts its text before "resume": avy jumps only to text that shows.
+  await press("M-<");
+  const first = await logRow();
+  await press("C-'");
+  for (const key of "resume") await press(key);
+  await press("RET");
+  await Bun.sleep(300);
+  expect(await logRow()).toBe(first);
+  await press("C-'");
+  for (const key of "instead") await press(key);
+  await press("RET");
+  await waitFor(
+    async () => (await logRow()) === (await rowKey(b, "prompt", String(B3[0]))),
+    "the cursor on B3",
+  );
+});
+
 test("a row that the cursor reaches shows between the head and the hint, also the first and the last", async () => {
   // A window too low for the rows with their replies: the log scrolls
   // under its head and hint, and has room for some rows also where the
