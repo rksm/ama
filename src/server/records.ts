@@ -24,6 +24,7 @@ import { syncLive } from "../live/sync.ts";
 import { asksPermission } from "../runner/profiles.ts";
 import {
   type AgentRecord,
+  type BranchLink,
   type ConversationRef,
   restartReason,
   type Workspace,
@@ -129,6 +130,12 @@ export interface RunnerFields {
    * before 2026-11-30.
    */
   mcpIssues?: McpIssue[];
+  /**
+   * Where the agent's conversation left its parent's, for a branch (the
+   * record's branch). Absent for any other agent, and in closed.json
+   * entries from before 2026-12-05.
+   */
+  branch?: BranchLink;
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -375,6 +382,7 @@ export function agentOf(record: AgentRecord): RecordView {
       needsRestart: restartReason(record),
       background: record.background ?? [],
       ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
+      ...(record.branch && { branch: record.branch }),
     },
   };
 }

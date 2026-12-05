@@ -284,6 +284,7 @@ const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
   context: null,
   tasks: null,
   unread: false,
+  branch: null,
   session: null,
   cwd: null,
   work: "Ship the | parser",

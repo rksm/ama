@@ -90,8 +90,28 @@ export interface AgentRecord {
    * say, and in a record of an older runner.
    */
   mcpIssues?: McpIssue[];
+  /**
+   * Where the agent's conversation left another agent's, for a branch: an
+   * agent that a fork started (BRANCHES.org). Absent for any other agent,
+   * and in a record of an older runner.
+   */
+  branch?: BranchLink;
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/**
+ * A branch's link to its parent. The fork's copy names no block in the
+ * parent's offsets, since each harness writes its copy in a form of its
+ * own: the branch shares the parent's first `turns` turns, as long as
+ * their prompts read the same in both conversations (src/conversation/
+ * turns.ts).
+ */
+export interface BranchLink {
+  /** The ID of the agent whose conversation the fork copied, on this machine. */
+  parent: string;
+  /** How many of the parent's turns the fork kept: the branch point is after the parent's turn of this number, counted from 1. */
+  turns: number;
 }
 
 export const HARNESSES = [
@@ -440,6 +460,11 @@ export const isWorkspaceRef = hasFields({
   folder: isText,
 }) as (v: unknown) => v is WorkspaceRef;
 
+export const isBranchLink = hasFields({
+  parent: isText,
+  turns: isCount,
+}) as (v: unknown) => v is BranchLink;
+
 const isWorkspace = (v: unknown): v is Workspace =>
   isWorkspaceRef(v) && isNumber((v as Workspace).order);
 
@@ -506,6 +531,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
         error: (e) => e === undefined || isText(e),
       }),
     )(v),
+  branch: (v) => v === undefined || isBranchLink(v),
   closed: orNull(
     hasFields({
       at: isTime,
