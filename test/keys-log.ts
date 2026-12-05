@@ -508,9 +508,13 @@ test("the conversation beside the log narrows without a ResizeObserver loop", as
     mobile: false,
   });
   await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
   const conversation = `document.querySelector(".buffer.conversation")`;
-  // At the full width b's conversation fits without a scrollbar.
+  await until(`!!${conversation}?.querySelector("[data-prompt]")`);
+  // The narrow layout is taller than the wide one, as with a conversation
+  // that just fits: here a sheet of the check's own makes it so.
+  await js(
+    `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(".buffer.conversation.narrow main { min-height: 200vh }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })()`,
+  );
   expect(
     await js<boolean>(
       `${conversation}.scrollHeight <= ${conversation}.clientHeight`,
@@ -523,8 +527,8 @@ test("the conversation beside the log narrows without a ResizeObserver loop", as
   await press("M-p");
   await press("C-x g");
   await until(`!!${LOG}?.querySelector(".log-row.selected")`);
-  // The log's split leaves the conversation 768 px wide, where its narrow
-  // layout takes a scrollbar that the wide one did not need.
+  // The log's split leaves the conversation 768 px wide, under its frame,
+  // where the narrow layout takes a scrollbar.
   await until(
     `${conversation}.offsetWidth === 768 && ${conversation}.clientWidth < 768`,
   );
