@@ -3,6 +3,8 @@
 // agent's own AMA_ variables. Later ones win. See BRIEF.org, "The runner"
 // (step 4) and "direnv".
 
+import { readFile, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { Env } from "./paths.ts";
 import type { Profile } from "./record.ts";
 
@@ -56,6 +58,64 @@ export async function harnessSetup(options: {
   // After direnv, since an .envrc overwrites what was set before it runs.
   Object.assign(env, profile.env, agentEnv);
   return { command, env };
+}
+
+/**
+ * Returns true when `dir` (or an ancestor) is a git linked worktree, whose
+ * `.git` entry is a regular file pointing to `gitdir: .../worktrees/...`.
+ */
+export async function isGitWorktree(dir: string): Promise<boolean> {
+  let current = dir;
+  for (let depth = 0; depth < 32; depth++) {
+    const dotGit = join(current, ".git");
+    const info = await stat(dotGit).catch(() => null);
+    if (info) {
+      if (!info.isFile()) return false;
+      const text = await readFile(dotGit, "utf8").catch(() => "");
+      return /^gitdir:\s*.*[/\\]worktrees[/\\]/m.test(text);
+    }
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+  return false;
+}
+
+/**
+ * When `folder` sits inside a git worktree and direnv reports its `.envrc` as
+ * unallowed (`allowed === 1`, never overriding an explicit deny `allowed === 2`),
+ * runs `direnv allow` on that `.envrc` so CLI starts in freshly created
+ * worktrees succeed without failing on an unallowed `.envrc`.
+ */
+export async function allowWorktreeEnvrc(
+  folder: string,
+  env: Env,
+): Promise<boolean> {
+  const direnv = Bun.which("direnv", { PATH: env.PATH ?? "" });
+  if (!direnv) return false;
+  const runEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined) runEnv[k] = v;
+  }
+  try {
+    const stdout = await run(
+      [direnv, "status", "--json"],
+      folder,
+      runEnv,
+      () => {},
+    );
+    const status = JSON.parse(stdout);
+    const found = status?.state?.foundRC;
+    if (found?.allowed !== 1 || typeof found.path !== "string") {
+      return false;
+    }
+    const rcDir = dirname(found.path);
+    if (!(await isGitWorktree(rcDir))) return false;
+    await run([direnv, "allow", found.path], rcDir, runEnv, () => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The changes of the folder's .envrc, or none. */
