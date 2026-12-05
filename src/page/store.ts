@@ -13,6 +13,7 @@ import type {
   State,
   TargetInfo,
 } from "../server/state.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import { linksBetween, type Note } from "../view/notes.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import { findMachine } from "../view/view.ts";
@@ -55,6 +56,8 @@ export const store = {
   linkedFrom: new Map<string, string[]>(),
   /** The problems of the notes' folder, as the server words them. */
   noteProblems: [] as string[],
+  /** Active ambient health issues (STATUS.org). Empty when healthy or unsupported. */
+  statusIssues: [] as HealthIssue[],
   /** The theme that the overview's menu picked. */
   theme: savedTheme(),
 };
@@ -80,6 +83,10 @@ export function apply(change: Change): void {
     const { showSubAgents, autoSummaries } = change.state;
     store.settings = { showSubAgents, autoSummaries };
     store.clippy = change.state.clippy;
+    const maybeIssues = (
+      change.state as State & { statusIssues?: HealthIssue[] }
+    ).statusIssues;
+    if (Array.isArray(maybeIssues)) store.statusIssues = maybeIssues;
     store.targets.clear();
     for (const { agents, ...info } of change.state.targets) {
       store.targets.set(info.id, {
@@ -149,6 +156,11 @@ export function setUnread(machine: string, id: string, unread: boolean): void {
   const agent = target?.agents.get(id);
   if (target && agent)
     target.agents.set(id, { ...agent, record: { ...agent.record, unread } });
+}
+
+/** Updates the tab's copy of active ambient health issues (STATUS.org). */
+export function setStatusIssues(issues: HealthIssue[]): void {
+  store.statusIssues = issues;
 }
 
 /** Shows the theme "auto", "light", or "dark", and saves it for every page and the next load. */

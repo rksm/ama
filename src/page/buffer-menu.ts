@@ -23,6 +23,7 @@ import {
   STATUS,
   shortAge,
 } from "../view/view.ts";
+import { logSpecOfBufferPath, logTargetLabel } from "./agent-links.ts";
 import {
   type BufferKind,
   bufferKind,
@@ -39,7 +40,7 @@ export const line = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(" · ");
 
 /** The sections in their order: Recent, and then one per kind of buffer. */
-const SECTIONS = ["Recent", "Agents", "Pages", "Closed", "Subagents"];
+const SECTIONS = ["Recent", "Agents", "Pages", "Closed", "Subagents", "Logs"];
 const KIND_SECTION: Record<BufferKind, string> = {
   agent: "Agents",
   overview: "Pages",
@@ -48,6 +49,8 @@ const KIND_SECTION: Record<BufferKind, string> = {
   quota: "Pages",
   search: "Pages",
   notes: "Pages",
+  status: "Pages",
+  "status-log": "Logs",
   "closed-agent": "Closed",
   subagent: "Subagents",
 };
@@ -107,6 +110,14 @@ export function openBufferMenu(
         chip: page,
       },
     ],
+    [
+      "/status",
+      {
+        label: "Status",
+        detail: "Runtime components, health, and logs",
+        chip: page,
+      },
+    ],
   ]);
 
   const open: string[] = [];
@@ -115,17 +126,27 @@ export function openBufferMenu(
     entries.set(address, entry);
   }
 
-  // A subagent's conversation, named after its agent.
+  // A subagent's conversation, named after its agent, and standalone log buffers.
   for (const address of recent) {
-    if (bufferKind(address) !== "subagent") continue;
-    const [agent, id] = address.split("/subagents/");
-    const parent = entries.get(agent ?? "");
-    if (parent)
-      entries.set(address, {
-        label: line(parent.label, `subagent ${id}`),
-        chip: { text: "Subagent" },
-        aside: conversationAgent(address)?.machine,
-      });
+    const kind = bufferKind(address);
+    if (kind === "subagent") {
+      const [agent, id] = address.split("/subagents/");
+      const parent = entries.get(agent ?? "");
+      if (parent)
+        entries.set(address, {
+          label: line(parent.label, `subagent ${id}`),
+          chip: { text: "Subagent" },
+          aside: conversationAgent(address)?.machine,
+        });
+    } else if (kind === "status-log") {
+      const spec = logSpecOfBufferPath(address);
+      if (spec)
+        entries.set(address, {
+          label: `Log: ${logTargetLabel(spec)}`,
+          chip: { text: "Log" },
+          aside: "machine" in spec ? spec.machine : undefined,
+        });
+    }
   }
 
   // A buffer shown before is in Recent, and the buffers that a window shows

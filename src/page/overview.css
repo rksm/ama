@@ -136,6 +136,27 @@
     color: var(--bg);
     background: var(--blocked);
   }
+  /* Ambient health badge (STATUS.org): shown only while active issues exist. */
+  .mode-line .segment.health-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .mode-line .segment.health-badge.sev-warn {
+    color: var(--needs);
+  }
+  .mode-line .segment.health-badge.sev-error {
+    color: var(--blocked);
+  }
+  .mode-line .segment.health-badge .health-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+  }
   /* The lines under a cell's first line: the harness's state, the agent's ID,
      the model and folder, when the summary ran, and the age. */
   #agents .meta {

@@ -29,6 +29,7 @@ import {
 } from "../view/closed.ts";
 import { searchQueryParams } from "../view/search.ts";
 import { age, shortSession, when } from "../view/view.ts";
+import { logBufferPath } from "./agent-links.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import { toggleGroup } from "./clicks.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
@@ -109,7 +110,6 @@ const MARKUP = `
     show after a reload.
   </p>
   <p id="notice" class="notice" role="status"></p>
-  <pre id="log" hidden></pre>
   <table id="closed">
     <thead>
       <tr>
@@ -355,8 +355,9 @@ export function openClosed(
   const resuming = new Set<string>();
   const forgetting = new Set<string>();
   const refreshing = new Set<string>();
-  /** The notice above the list, which every view shows, such as a failed load. */
+  /** The notice above the list, which every view shows, such as a failed load, plus an optional runner log link. */
   let notice = "";
+  let noticeLogUrl: string | null = null;
 
   /** The views, one per window that shows the buffer. */
   const views = new Set<{
@@ -367,8 +368,9 @@ export function openClosed(
     for (const view of views) view.render();
   };
 
-  const say = (text: string) => {
+  const say = (text: string, logUrl: string | null = null) => {
     notice = text;
+    noticeLogUrl = text ? logUrl : null;
     update();
   };
 
@@ -494,6 +496,12 @@ export function openClosed(
       // A runner's agent that closed again at once has no page.
       if (!answer.conversation && !answer.folderGone && !answer.canceled) {
         notice = "The agent closed again at once. Its runner's log says why.";
+        noticeLogUrl = logBufferPath({
+          kind: "runner",
+          machine: entry.machine,
+          id: entry.agentId,
+          source: "merged",
+        });
         void load(false);
       }
       return answer;
@@ -501,6 +509,12 @@ export function openClosed(
       if (signal.aborted) return;
       echo("");
       notice = `Could not resume the agent: ${errorMessage(err)}`;
+      noticeLogUrl = logBufferPath({
+        kind: "runner",
+        machine: entry.machine,
+        id: entry.agentId,
+        source: "merged",
+      });
     } finally {
       resuming.delete(entry.id);
       update();
@@ -713,7 +727,19 @@ export function openClosed(
         `Showing ${entries.length} closed ${entries.length === 1 ? "agent" : "agents"}.`;
       olderButton.hidden = before === null;
       olderButton.disabled = loading;
-      find("notice").textContent = notice;
+      const noticeEl = find("notice");
+      noticeEl.replaceChildren();
+      if (notice) {
+        noticeEl.append(notice);
+        if (noticeLogUrl) {
+          noticeEl.append(" ");
+          const link = document.createElement("a");
+          link.href = noticeLogUrl;
+          link.className = "notice-log-link";
+          link.textContent = "View runner log";
+          noticeEl.append(link);
+        }
+      }
       // The box shows what Robert types into it, and else the buffer's search.
       if (document.activeElement !== searchBox)
         searchBox.value = filters.search;
@@ -921,7 +947,8 @@ export function openClosed(
         `Resuming ${group.label} (${resumable.length} ${resumable.length === 1 ? "agent" : "agents"})…`,
       );
       let resumed = priorResumed;
-      let closedAtOnce = 0;
+      const closedAtOnceEntries: ClosedAgentJson[] = [];
+      const failedEntries: ClosedAgentJson[] = [];
       let canceled = false;
       const errors: string[] = [];
       const missing: ClosedAgentJson[] = [];
@@ -944,10 +971,13 @@ export function openClosed(
             resumed++;
             return "ok";
           }
-          closedAtOnce++;
+          closedAtOnceEntries.push(entry);
           return "failed";
         } catch (err) {
-          if (!signal.aborted) errors.push(errorMessage(err));
+          if (!signal.aborted) {
+            failedEntries.push(entry);
+            errors.push(errorMessage(err));
+          }
           return "failed";
         }
       };
@@ -994,7 +1024,7 @@ export function openClosed(
       }
       if (resumed > 0) {
         echo(
-          errors.length || closedAtOnce > 0 || canceled
+          errors.length || closedAtOnceEntries.length > 0 || canceled
             ? `Resumed ${resumed} of ${total} agents in ${group.label}`
             : "",
         );
@@ -1002,30 +1032,51 @@ export function openClosed(
         return;
       }
       echo("");
-      if (closedAtOnce > 0) {
+      if (closedAtOnceEntries.length > 0) {
+        const firstClosed = closedAtOnceEntries[0];
+        const logUrl =
+          closedAtOnceEntries.length === 1 && firstClosed
+            ? logBufferPath({
+                kind: "runner",
+                machine: firstClosed.machine,
+                id: firstClosed.agentId,
+                source: "merged",
+              })
+            : "/status";
         say(
-          closedAtOnce === 1
+          closedAtOnceEntries.length === 1
             ? "The agent closed again at once. Its runner's log says why."
             : "The agents closed again at once. Their runners' logs say why.",
+          logUrl,
         );
         void load(false);
       } else if (errors.length) {
-        say(`Could not resume ${group.label}: ${errors[0]}`);
+        const first = failedEntries[0];
+        say(
+          `Could not resume ${group.label}: ${errors[0]}`,
+          first
+            ? logBufferPath({
+                kind: "runner",
+                machine: first.machine,
+                id: first.agentId,
+                source: "merged",
+              })
+            : "/status",
+        );
       }
     }
 
-    /** Shows the end of the log of the entry's runner above the list. */
-    async function showLog(entry: ClosedAgentJson): Promise<void> {
-      const shown = find("log");
-      try {
-        const res = await fetch(entry.log ?? "", { signal });
-        const reply = await res.json().catch(() => undefined);
-        if (!res.ok) throw new Error(reply?.error ?? `HTTP ${res.status}`);
-        shown.textContent = `The end of the runner's log of ${entry.name ?? entry.agent ?? "the agent"}:\n${reply.log}`;
-      } catch (err) {
-        shown.textContent = `Could not read the runner's log: ${errorMessage(err)}`;
-      }
-      shown.hidden = false;
+    /** Opens the entry's runner log in the standalone /status/log/... buffer in the other window. */
+    function showLog(entry: ClosedAgentJson): void {
+      displayOtherWindow(
+        root,
+        logBufferPath({
+          kind: "runner",
+          machine: entry.machine,
+          id: entry.agentId,
+        }),
+        true,
+      );
     }
 
     /** Copies a value. For a second, the button, if any, says "Copied". */
@@ -1194,7 +1245,7 @@ export function openClosed(
         }),
       "show-log": () =>
         withEntry((e) => {
-          if (e.log) void showLog(e);
+          if (e.log) showLog(e);
           else echo("Only an agent of a runner has a log");
         }),
       "copy-folder": () =>

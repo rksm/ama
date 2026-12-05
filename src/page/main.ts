@@ -950,7 +950,18 @@ export function openOverview(
       const connection = store.down
         ? `<span class="segment down" role="status">reconnecting…</span>`
         : `<span class="segment" role="status">${targets.size ? "live" : "connecting…"}</span>`;
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      const issues = store.statusIssues;
+      const healthBadge =
+        issues.length > 0
+          ? (() => {
+              const sev = issues.some((i) => i.severity === "error")
+                ? "error"
+                : "warn";
+              const tip = issues.map((i) => i.title).join("\n");
+              return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
+            })()
+          : "";
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1367,6 +1378,21 @@ export function openOverview(
           run: () => go(root, "/search"),
         },
         { label: "Notes", key: keyOf("notes"), run: () => go(root, "/notes") },
+        {
+          label:
+            store.statusIssues.length > 0
+              ? `Status (${store.statusIssues.length})`
+              : "Status",
+          detail:
+            store.statusIssues.length > 0
+              ? store.statusIssues
+                  .map((i) => i.title)
+                  .slice(0, 2)
+                  .join(" · ")
+              : undefined,
+          key: keyOf("status"),
+          run: () => go(root, "/status"),
+        },
         {
           label: "Global MCP servers…",
           key: keyOf("manage-global-mcp"),

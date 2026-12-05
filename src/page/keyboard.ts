@@ -17,6 +17,9 @@ import { webLinks } from "../view/view.ts";
 import {
   agentAddress,
   agentName,
+  logHref,
+  logOfLink,
+  logTargetLabel,
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
@@ -524,7 +527,18 @@ export function openLinks(
     const raw = agentName(link.url);
     const name = agentName(link.url, machine);
     const note = noteOfLink(link.url);
+    const log = logOfLink(link.url);
     if (!follow) return [];
+    if (log !== null)
+      return [
+        {
+          label: `${link.label === link.url ? "" : `${link.label}: `}log ${logTargetLabel(log)}`,
+          text: link.url,
+          open: () => follow(link.url),
+          openOther: () => follow(link.url, true),
+          browse: () => void window.open(logHref(log), "_blank", "noopener"),
+        },
+      ];
     if (note !== null)
       return [
         {

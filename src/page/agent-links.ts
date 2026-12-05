@@ -20,7 +20,13 @@
 // markdown.ts makes such a link an <a>, and the frame follows a click on it
 // (frame.ts), as o does (conversation.ts). No DOM code here.
 
-import { type Held, stamp } from "../view/agent-links.ts";
+import {
+  type Held,
+  type LogLinkSpec,
+  logBufferPath,
+  logOfLink,
+  stamp,
+} from "../view/agent-links.ts";
 import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
 import { splitName } from "../view/view.ts";
 
@@ -34,6 +40,12 @@ export {
   blockPart,
   type Held,
   type Linked,
+  type LogLinkSpec,
+  logApiPath,
+  logBufferPath,
+  logLink,
+  logMarkdownLink,
+  logOfLink,
   markdownLink,
   noteLink,
   noteOfLink,
@@ -42,6 +54,69 @@ export {
 
 /** The notes page at the note `id`, where a note link (noteLink) leads. */
 export const noteHref = (id: string) => `/notes#note=${encodeURIComponent(id)}`;
+
+/** The standalone log buffer path `/status/log/...`, where an `ama:log:...` link leads. */
+export const logHref = logBufferPath;
+
+/**
+ * Parses a standalone log buffer path (`/status/log/...`, with optional
+ * `?source=...`) back into its `LogLinkSpec`, or null when invalid.
+ */
+export function logSpecOfBufferPath(path: string): LogLinkSpec | null {
+  const noHash = path.split("#")[0] ?? path;
+  const qIndex = noHash.indexOf("?");
+  const pathname = qIndex === -1 ? noHash : noHash.slice(0, qIndex);
+  const rawQuery = qIndex === -1 ? undefined : noHash.slice(qIndex + 1);
+  if (!pathname.startsWith("/status/log/")) return null;
+  const rest = pathname.slice("/status/log/".length);
+  if (!rest) return null;
+  const rawSegments = rest.split("/");
+  const encoded: string[] = [];
+  for (const segment of rawSegments) {
+    if (!segment) return null;
+    try {
+      encoded.push(encodeURIComponent(decodeURIComponent(segment)));
+    } catch {
+      return null;
+    }
+  }
+  const query = rawQuery !== undefined ? `?${rawQuery}` : "";
+  return logOfLink(`ama:log:${encoded.join(":")}${query}`);
+}
+
+/** A readable short label for a `LogLinkSpec`, used in menus, titles, and link pickers. */
+export function logTargetLabel(spec: LogLinkSpec): string {
+  switch (spec.kind) {
+    case "runner": {
+      const src =
+        spec.source === "unit"
+          ? " · unit journal"
+          : spec.source === "merged"
+            ? " · merged"
+            : "";
+      return `${spec.machine}:${spec.id}${src}`;
+    }
+    case "server": {
+      const src =
+        spec.source === "journal"
+          ? " · OS service log"
+          : spec.source === "ring"
+            ? " · server ring"
+            : "";
+      return `${spec.machine} server${src}`;
+    }
+    case "watch":
+      return `${spec.machine} SSH watch`;
+    case "live":
+      return `${spec.machine} live history`;
+    case "app":
+      return `Ama app ${spec.id}`;
+    case "page":
+      return `Browser page ${spec.id}`;
+    case "subsystem":
+      return `${spec.name} subsystem`;
+  }
+}
 
 /**
  * The block that a conversation's hash #block=<block part> names: the

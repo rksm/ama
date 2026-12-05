@@ -94,6 +94,7 @@ import {
   blockLink,
   blockOfHash,
   blockPart,
+  logBufferPath,
   noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
@@ -147,6 +148,7 @@ import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
+  displayOtherWindow,
   followAgent,
   followLink,
   go,
@@ -733,12 +735,18 @@ export function openConversation(
     signal,
   });
 
-  /** The notice's text. A passing one goes when its timer ends. */
+  /** The notice's text and optional runner log link. A passing one goes when its timer ends. */
   let noticeText = "";
+  let noticeLogUrl: string | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-  function notice(text: string, persistent = false): void {
+  function notice(
+    text: string,
+    persistent = false,
+    logUrl: string | null = null,
+  ): void {
     clearTimeout(noticeTimer);
     noticeText = text;
+    noticeLogUrl = text ? logUrl : null;
     if (text && !persistent) {
       noticeTimer = setTimeout(() => notice(""), timerMs("notice", NOTICE_MS));
     }
@@ -2124,6 +2132,7 @@ export function openConversation(
           command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
+          command("show-runner-log", "View runner log", false),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
             ? []
@@ -2411,7 +2420,22 @@ export function openConversation(
       }
       const fromBottom = view.scrollHeight - view.scrollTop;
       const toast = byId("notice");
-      if (toast.textContent !== noticeText) toast.textContent = noticeText;
+      const toastSig = `${noticeText}\0${noticeLogUrl ?? ""}`;
+      if (toast.dataset.sig !== toastSig) {
+        toast.dataset.sig = toastSig;
+        toast.replaceChildren();
+        if (noticeText) {
+          toast.append(noticeText);
+          if (noticeLogUrl) {
+            toast.append(" ");
+            const link = document.createElement("a");
+            link.href = noticeLogUrl;
+            link.className = "notice-log-link";
+            link.textContent = "View runner log";
+            toast.append(link);
+          }
+        }
+      }
       byId("header-line").hidden = !summaryShown;
       const agent = [
         agentMessage,
@@ -3374,11 +3398,29 @@ export function openConversation(
         else if (answer.conversation) go(root, answer.conversation);
         // A runner's agent that closed again at once has no page.
         else
-          notice("The agent closed again at once. Its runner's log says why.");
+          notice(
+            "The agent closed again at once. Its runner's log says why.",
+            true,
+            logBufferPath({
+              kind: "runner",
+              machine: entry.machine,
+              id: entry.agentId,
+              source: "merged",
+            }),
+          );
       } catch (err) {
         if (signal.aborted) return;
         echo("");
-        notice(`Could not resume the agent: ${errorMessage(err)}`);
+        notice(
+          `Could not resume the agent: ${errorMessage(err)}`,
+          true,
+          logBufferPath({
+            kind: "runner",
+            machine: entry.machine,
+            id: entry.agentId,
+            source: "merged",
+          }),
+        );
       } finally {
         resumingClosed = false;
       }
@@ -6350,10 +6392,28 @@ export function openConversation(
       },
       "agent-link-other-window": () => {
         const link = linkAtCursor();
-        const { agent, note } = link?.dataset ?? {};
+        const { agent, note, amaLog } = link?.dataset ?? {};
         if (agent) void followAgent(view, agent, true, true);
         else if (note) followLink(view, noteLink(note), true, true);
-        else echo("No agent link or note link at the cursor");
+        else if (amaLog) followLink(view, amaLog, true, true);
+        else echo("No agent, note, or log link at the cursor");
+      },
+      "show-runner-log": () => {
+        const targetMachine = closed
+          ? (closedEntry?.machine ?? machine)
+          : (agentMessage?.machine ?? machine);
+        const targetId = closed
+          ? (closedEntry?.agentId ?? pane)
+          : (agentMessage?.agent?.record.id ?? pane);
+        displayOtherWindow(
+          root,
+          logBufferPath({
+            kind: "runner",
+            machine: targetMachine,
+            id: targetId,
+          }),
+          true,
+        );
       },
       back: goBack,
       "mark-unread": (arg) => markUnread(hasPrefixArg(arg)),

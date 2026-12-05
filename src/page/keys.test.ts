@@ -18,6 +18,8 @@ import {
   OVERVIEW,
   prefixNumericValue,
   type ShownRow,
+  STATUS,
+  STATUS_LOG,
   TABLES,
   type Table,
   typedChar,
@@ -1042,4 +1044,76 @@ test("the palette marks every place of every typed word, ignoring case", () => {
   );
   expect(marked("Theme: Dark", "")).toBe("Theme: Dark");
   expect(matchRuns("", "rev")).toEqual([]);
+});
+
+describe("STATUS and STATUS_LOG key tables", () => {
+  for (const [label, table] of [
+    ["STATUS", STATUS],
+    ["STATUS_LOG", STATUS_LOG],
+  ] as const) {
+    test(`${label}: zero key problems and valid key sequences`, () => {
+      expect(keyProblems(table)).toEqual([]);
+      const sequences = table.flatMap((s) => s.commands.flatMap((c) => c.keys));
+      expect(sequences.filter((k) => !isKeySequence(k))).toEqual([]);
+      const commands = (table as Table).flatMap((s) => s.commands);
+      const byName = new Map(commands.map((c) => [c.name, c]));
+      expect(commands.filter((c) => byName.get(c.name) !== c)).toEqual([]);
+    });
+  }
+
+  test("STATUS keys reach navigation, inline log, popout, copy link, wrap, follow, editor, restart, and close", () => {
+    const list: Context[] = ["list", "everywhere"];
+    expect(feed(STATUS, ["n"], list)).toMatchObject({ command: "next-row" });
+    expect(feed(STATUS, ["p"], list)).toMatchObject({
+      command: "previous-row",
+    });
+    expect(feed(STATUS, ["RET"], list)).toMatchObject({ command: "open-log" });
+    expect(feed(STATUS, ["o"], list)).toMatchObject({
+      command: "open-log-other-window",
+    });
+    expect(feed(STATUS, ["g"], list)).toMatchObject({ command: "reload" });
+    expect(feed(STATUS, ["/"], list)).toMatchObject({ command: "search" });
+    expect(feed(STATUS, ["f"], list)).toMatchObject({
+      command: "toggle-follow",
+    });
+    expect(feed(STATUS, ["t", "w"], list)).toMatchObject({
+      command: "toggle-wrap",
+    });
+    expect(feed(STATUS, ["W"], list)).toMatchObject({ command: "toggle-wrap" });
+    expect(feed(STATUS, ["C-c", "'"], list)).toMatchObject({
+      command: "open-in-editor",
+    });
+    expect(feed(STATUS, ["w", "I"], list)).toMatchObject({
+      command: "copy-log-link",
+    });
+    expect(feed(STATUS, ["R"], list)).toMatchObject({
+      command: "restart-component",
+    });
+    expect(feed(STATUS, ["q"], list)).toMatchObject({ command: "close-log" });
+  });
+
+  test("STATUS_LOG keys reach follow, wrap, source, level, editor, copy link, and back", () => {
+    const list: Context[] = ["list", "everywhere"];
+    expect(feed(STATUS_LOG, ["f"], list)).toMatchObject({
+      command: "toggle-follow",
+    });
+    expect(feed(STATUS_LOG, ["t", "w"], list)).toMatchObject({
+      command: "toggle-wrap",
+    });
+    expect(feed(STATUS_LOG, ["s"], list)).toMatchObject({
+      command: "cycle-source",
+    });
+    expect(feed(STATUS_LOG, ["l"], list)).toMatchObject({
+      command: "cycle-level",
+    });
+    expect(feed(STATUS_LOG, ["C-c", "'"], list)).toMatchObject({
+      command: "open-in-editor",
+    });
+    expect(feed(STATUS_LOG, ["w", "I"], list)).toMatchObject({
+      command: "copy-log-link",
+    });
+    expect(feed(STATUS_LOG, ["q"], list)).toMatchObject({
+      command: "back-to-status",
+    });
+  });
 });

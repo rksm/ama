@@ -1051,6 +1051,11 @@ a.work:focus-visible {
   /* A failed start ends with lines of the runner's log. */
   white-space: pre-wrap;
 }
+.notice .notice-log-link {
+  color: var(--working);
+  font-weight: 600;
+  text-decoration: underline;
+}
 .toast {
   position: fixed;
   top: 16px;
