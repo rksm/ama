@@ -44,6 +44,7 @@ import type {
   Adapter,
   AdapterEvent,
   AdapterOptions,
+  ForkCut,
   HarnessCommand,
   Settings,
   StartAdapter,
@@ -73,6 +74,7 @@ import { canSwitchHarness, isMetaProfile, switchedMode } from "./profiles.ts";
 import {
   type Activity,
   type AgentRecord,
+  type BranchLink,
   type Chain,
   type Closed,
   type Conversation,
@@ -188,8 +190,13 @@ export interface StartParams {
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
-  /** A conversation to continue or to fork, or null for a new one. */
-  from: { conversation: Conversation; fork: boolean } | null;
+  /**
+   * A conversation to continue or to fork, or null for a new one. A fork
+   * with a cut keeps the conversation only up to it.
+   */
+  from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
+  /** For a branch, where its conversation leaves its parent's. */
+  branch?: BranchLink;
 }
 
 /**
@@ -1980,6 +1987,7 @@ function newRecord(
     model: params.model,
     effort: params.effort,
     permissionMode: params.permissionMode,
+    ...(params.branch && { branch: params.branch }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",

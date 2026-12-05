@@ -3,9 +3,16 @@
 // "The Pi adapter" and "Pi's RPC mode", hold the spec and protocol facts.
 
 import { existsSync } from "node:fs";
-import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { piMessageId } from "../conversation/pi.ts";
 import { piSessionLines } from "../conversation/pi-writer.ts";
 import type { Answer } from "../conversation/question.ts";
@@ -126,7 +133,9 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const written =
     from && "history" in from
       ? await writeHistory(from.history, options, configDir)
-      : null;
+      : from?.fork && from.cut && !options.attach
+        ? await writeCut(from.conversation.value, from.cut.next)
+        : null;
   const child = options.spawn({
     argv: [...fixed, ...piArgs(options, written)],
     cwd: options.cwd,
@@ -894,6 +903,49 @@ async function writeHistory(
     await rm(temporary, { force: true });
     throw err;
   }
+  return file;
+}
+
+/**
+ * Writes the fork of the session file `source` that ends before the prompt
+ * entry `next`, as Pi's own /fork does: a new file next to it, with a new
+ * header that names it as the parent, and the entries of the path from the
+ * session's start to the prompt's parent. Returns its path.
+ */
+async function writeCut(source: string, next: string): Promise<string> {
+  const lines = (await readFile(source, "utf8"))
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const byId = new Map(
+    lines.flatMap((l) => (typeof l.id === "string" ? [[l.id, l]] : [])),
+  );
+  const prompt = byId.get(next);
+  if (!prompt) throw new Error(`the Pi session ${source} has no entry ${next}`);
+  const path: Record<string, unknown>[] = [];
+  for (
+    let line = byId.get(prompt.parentId as string);
+    line && !path.includes(line);
+    line = byId.get(line.parentId as string)
+  )
+    path.unshift(line);
+  const header = lines.find((l) => l.type === "session") ?? {};
+  const id = Bun.randomUUIDv7();
+  const time = new Date().toISOString();
+  const file = join(
+    dirname(source),
+    `${time.replace(/[:.]/g, "-")}_${id}.jsonl`,
+  );
+  const text = [
+    { ...header, id, timestamp: time, parentSession: source },
+    ...path,
+  ]
+    .map((line) => JSON.stringify(line))
+    .join("\n");
+  // Pi lists the folder's .jsonl files, so a half-written file must not end
+  // in .jsonl.
+  await writeFile(`${file}.tmp`, `${text}\n`, { mode: 0o600 });
+  await rename(`${file}.tmp`, file);
   return file;
 }
 

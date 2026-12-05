@@ -16,6 +16,7 @@
 // The page bundle imports this file, so, like view.ts, it imports only types
 // and page-safe code, and uses no server APIs.
 
+import type { MergeWay } from "../conversation/marker.ts";
 import type { Harness } from "../runner/record.ts";
 import {
   findMachine,
@@ -152,6 +153,3 @@ export interface MergeJson {
   /** The merge brought the source's line up to its turn of this number. */
   through: number;
 }
-
-export const MERGE_WAYS = ["message", "blocks", "turns"] as const;
-export type MergeWay = (typeof MERGE_WAYS)[number];

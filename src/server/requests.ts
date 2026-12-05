@@ -704,12 +704,18 @@ export async function runnerRoute(
           `prompt must hold up to ${MAX_TEXT} characters`,
         );
       }
+      // A block of the source, which the branch keeps up to its turn's end.
+      const at = body?.at ?? null;
+      if (at !== null && !(Number.isSafeInteger(at) && at >= 0)) {
+        return errorResponse(400, "at must be the byte offset of an entry");
+      }
       // The request's ID seeds the new agent's ID, so a fork that is sent
       // twice starts one agent.
       const id = agentId(name ?? "", { seed: String(made.id ?? "") });
       const forked = await forkRunner(
         found.agent.record,
         name?.trim() || null,
+        at,
         found.target,
         machine,
         store,

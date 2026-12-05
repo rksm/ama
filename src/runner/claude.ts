@@ -713,26 +713,28 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     let run = open(
       from === null
         ? { sessionId: current }
-        : from.fork
-          ? {
-              resume: from.conversation.value,
-              forkSession: true,
-              sessionId: current,
-              // lessismore: Claude forks the branch that the transcript's
-              // newest last-prompt line names, and a running Claude writes
-              // that line only with its next prompt or at its exit. So a fork
-              // right after a turn that followed a rewind copies the branch
-              // that the rewind dropped, and resumeSessionAt cannot pick
-              // another branch (S6.1). Revisit when that bites in use.
-            }
-          : rewound
-            ? await rewindAt(rewound.prompt)
-            : // Claude writes the transcript only with the first prompt, and
-              // refuses to resume a conversation without one. So an agent
-              // that closed before its first prompt starts again under its ID.
-              file
-              ? { resume: current }
-              : { sessionId: current },
+        : from.fork && from.cut
+          ? await forkBefore(from.conversation.value, from.cut.next)
+          : from.fork
+            ? {
+                resume: from.conversation.value,
+                forkSession: true,
+                sessionId: current,
+                // lessismore: Claude forks the branch that the transcript's
+                // newest last-prompt line names, and a running Claude writes
+                // that line only with its next prompt or at its exit. So a fork
+                // right after a turn that followed a rewind copies the branch
+                // that the rewind dropped, and resumeSessionAt cannot pick
+                // another branch (S6.1). Revisit when that bites in use.
+              }
+            : rewound
+              ? await rewindAt(rewound.prompt)
+              : // Claude writes the transcript only with the first prompt, and
+                // refuses to resume a conversation without one. So an agent
+                // that closed before its first prompt starts again under its ID.
+                file
+                ? { resume: current }
+                : { sessionId: current },
     );
     owner = run;
     await run.ready.catch(async (err) => {
@@ -831,6 +833,31 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     }
   }
   let rewinding: Promise<void> = Promise.resolve();
+
+  /**
+   * A fork of the conversation `source` that ends before the prompt `next`
+   * (BRANCHES.org): at the prompt's parent, as a rewind goes back, or for a
+   * prompt before a compaction, in a copy that ends there, which the fork
+   * then goes on in as its own.
+   */
+  async function forkBefore(
+    source: string,
+    next: string,
+  ): Promise<Partial<Options>> {
+    const { at, cut } = await rewindPoint(configDir, source, next);
+    if (at === null)
+      throw new Error(`the prompt ${next} starts the conversation`);
+    if (cut === null) {
+      return {
+        resume: source,
+        forkSession: true,
+        sessionId: current,
+        resumeSessionAt: at,
+      };
+    }
+    current = await writeCut(configDir, source, cut, at);
+    return { resume: current };
+  }
 
   /** Where a query resumes to go back to before the prompt. */
   async function rewindAt(promptId: string): Promise<Partial<Options>> {

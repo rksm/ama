@@ -446,6 +446,11 @@ export class Store {
     );
   }
 
+  /** The open agents of the machine, also those that the store hides as sub-agents. */
+  records(targetId: string): RecordView[] {
+    return this.targets.get(targetId)?.polled ?? [];
+  }
+
   /** The open agents that the agent started, also while the store hides them as sub-agents. */
   workers(targetId: string, agentId: string): RecordView[] {
     return this.entry(targetId).polled.filter(
