@@ -575,8 +575,15 @@ test("the pieces of a run: links and marked text without their markup", () => {
     "bold:three",
     "text:\n",
   ]);
+  // A link's target holds no bracket, and its description ends at "]]".
   expect(at("[[broken link] and [[a][b] and [[]]")).toEqual([
-    "text:[[broken link] and [[a][b] and [[]]",
+    "text:[[broken link] and ",
+    "link:b] and [[>a",
+  ]);
+  expect(at("[[a[b]][c]] and [[a][b[c]]] and [[a][b] and [[open")).toEqual([
+    "text:[[a[b]][c]] and ",
+    "link:b[c>a",
+    "text:] and [[a][b] and [[open",
   ]);
 });
 
@@ -752,8 +759,9 @@ test("the times of a parse, printed", () => {
   const lines = large.split("\n").length;
   const largeOrg = parseOrg(large);
   const pieces = shown(largeOrg).length;
-  // A long line of marks that never close costs no more than its length.
-  const open = `${'"/usr/bin '.repeat(100_000)}\n`;
+  // A long line of marks and links that never close costs no more than its
+  // length.
+  const open = `${'"/usr/bin [[a][b '.repeat(100_000)}\n`;
   const times = {
     folder: best(() => {
       for (const text of folder) parseOrg(text);
@@ -768,7 +776,7 @@ test("the times of a parse, printed", () => {
       `  ${folder.length} files, ${size(folder)}, ${count} headings: the headings in ${times.folder}`,
       `  one file, ${size([large])}, ${lines} lines, ${largeOrg.headings.length} headings: the headings in ${times.headings},`,
       `    and with them the ${pieces} pieces of its text in ${times.pieces}`,
-      `  one line of ${size([open])} with 100,000 marks that never close: its pieces in ${times.open}`,
+      `  one line of ${size([open])} with 100,000 marks and links that never close: its pieces in ${times.open}`,
     ].join("\n"),
   );
   expect(inline(open, 0)).toHaveLength(1);

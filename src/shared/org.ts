@@ -613,7 +613,8 @@ const MARKS: Record<
   "+": "strike",
 };
 const STARTS_INLINE = /[[*/=~+]/g;
-const LINK = /\[\[([^\][\n]+)\](?:\[([^\][\n]+)\])?\]/y;
+/** A link: its target holds no bracket, and its description ends at the first "]]" (org-link-bracket-re). */
+const LINK = /\[\[([^\][\n]+)\](?:\[([^\n]+?)\])?\]/y;
 /** What stands before an opening mark, and after a closing one (org-emphasis-regexp-components). */
 const BEFORE_MARK = /[\s\-('"{]/;
 const AFTER_MARK = /[\s\-.,:!?;'")}[\\]/;
@@ -646,6 +647,8 @@ export function inline(text: string, at: number): Inline[] {
   // that kind finds no end either, so the search for one runs once a line,
   // and a long line of open marks costs no more than its length.
   let unclosed = "";
+  /** Where the next "]]" stands, which a link needs before its line's end. */
+  let linkEnd = -1;
   let lineEnd = -1;
   for (let i = 0; i < text.length; i++) {
     // The next character that can start a piece.
@@ -659,6 +662,11 @@ export function inline(text: string, at: number): Inline[] {
     const c = text[i] ?? "";
     const kind = MARKS[c];
     if (c === "[") {
+      if (linkEnd < i) {
+        linkEnd = text.indexOf("]]", i);
+        if (linkEnd < 0) linkEnd = text.length;
+      }
+      if (linkEnd >= lineEnd) continue;
       LINK.lastIndex = i;
       const link = LINK.exec(text);
       if (!link) continue;
