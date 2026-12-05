@@ -2084,6 +2084,23 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
   );
   expect(localUnitErrMd).not.toContain("ama:log:runner:local:");
 
+  // Oversized multi-line needsRestart reasons stay concise in the Markdown table.
+  const longRestartSnap = {
+    ...STATUS_SNAPSHOT,
+    runners: STATUS_SNAPSHOT.runners.map((r) =>
+      r.id === "quiet-otter-k7m2x"
+        ? { ...r, needsRestart: `line1\n${"x".repeat(300)}` }
+        : r,
+    ),
+  };
+  const longRestartMd = statusMarkdown(
+    longRestartSnap,
+    new URL("http://127.0.0.1:4781"),
+    STATUS_NOW,
+  );
+  expect(longRestartMd).toContain(`restart: line1 ${"x".repeat(113)}…`);
+  expect(longRestartMd).not.toContain("x".repeat(200));
+
   // Filtering by remote machine drops local clients, subsystems, and null-machine issues.
   const remoteOnly = filterStatusByMachine(STATUS_SNAPSHOT, "agent-1");
   expect(remoteOnly.machines.map((m) => m.label)).toEqual(["agent-1"]);

@@ -1699,6 +1699,8 @@ function resultLines(r: SearchResultJson, now: number): string[] {
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const truncate = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
 /**
  * `text` as a Markdown code span: its fence is longer than any run of
@@ -2110,9 +2112,12 @@ function formatRunnerRow(r: StatusRunnerInfo, now: number): string {
   } else if (r.holderCommit || r.logicCommit) {
     commits = `\`${r.holderCommit ?? r.logicCommit}\``;
   }
+  const restartNote = r.needsRestart
+    ? `restart: ${truncate(oneLine(r.needsRestart), 120)}`
+    : "";
   const notes = [
     r.unitErrors > 0 ? `${r.unitErrors} unit err` : "",
-    r.needsRestart ? `restart: ${r.needsRestart}` : "",
+    restartNote,
     r.closeReason ? `reason: ${r.closeReason}` : "",
     r.metrics ? formatMetrics(r.metrics) : "",
   ].filter((n) => n && n !== "—");
