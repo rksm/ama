@@ -42,6 +42,8 @@ export interface Lane {
   agent: BranchAgentJson | null;
   /** The ID of the agent whose conversation page shows the lane's rows. */
   conversation: string;
+  /** That page, or null when the family names none. */
+  page: string | null;
   /** The lane that it left, or null for the root. */
   parent: Lane | null;
   /** The turn of its parent's line after which it left: 0 for the root, and the parent's newest for a side chat. */
@@ -223,6 +225,10 @@ export function buildGraph(
       id,
       kind,
       ...fields,
+      // A folded lane hides the lanes below it, so the page comes from the family.
+      page:
+        family.branches.find((b) => b.id === fields.conversation)?.agent
+          ?.address ?? null,
       color: kind === "branch" ? (age++ % 6) + 1 : 0,
       column: null,
       folded: kind !== "root" && folded.has(id),
@@ -517,10 +523,8 @@ export const tipOrder = (graph: Graph): Lane[] =>
  * (agent-links.ts). A row whose entry has no block part names the page
  * alone. Null when the family names no page for it.
  */
-export function rowAddress(graph: Graph, row: Row): string | null {
-  const page = graph.lanes.find(
-    (lane) => lane.id === row.lane.conversation && lane.agent,
-  )?.agent?.address;
+export function rowAddress(row: Row): string | null {
+  const { page } = row.lane;
   if (!page) return null;
   return row.entry?.block ? `${page}#block=${row.entry.block}` : page;
 }

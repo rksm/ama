@@ -382,7 +382,7 @@ test("rowAddress names the page of the row's conversation at its block", () => {
   const at = (key: string) => {
     const row = graph.rows.find((r) => r.key === key);
     if (!row) throw new Error(`no row ${key}`);
-    return rowAddress(graph, row);
+    return rowAddress(row);
   };
   expect(at("b#900.0")).toBe(
     `/agents/storm/b#block=900.0.${(2500).toString(36)}`,

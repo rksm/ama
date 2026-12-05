@@ -94,7 +94,7 @@ export function branchCommands(options: {
         const graph = buildGraph(family, new Map(), 2, new Set());
         const own = graph.lanes.find((lane) => lane.id === agent);
         const from = own?.from;
-        const address = from && rowAddress(graph, from);
+        const address = from && rowAddress(from);
         if (!own?.parent || !address)
           return echo("This conversation left no other one");
         echo(`Where "${own.name}" left "${own.parent.name}"`);

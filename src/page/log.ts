@@ -18,8 +18,9 @@
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
 // and block, with the current branch, and on a side chat's row its agent's
-// branch, whose merge menu then offers to keep the side chat as a branch. What a menu starts, such as a new
-// branch or a merge box, shows in the conversation's window.
+// branch, whose merge menu then offers to keep the side chat as a branch.
+// What a menu starts, such as a new branch or a merge box, shows in the
+// conversation's window.
 //
 // The address's hash names where the log's cursor starts: #from=<agent
 // ID>&block=<at>.<n>&back=<address>, the conversation that opened it, its
@@ -45,9 +46,11 @@ import {
   addressBeside,
   type BufferHandle,
   followInOtherWindow,
+  inActiveWindow,
   openAllNotes,
   openAllPins,
   quitWindow,
+  remember,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
@@ -122,7 +125,13 @@ interface SavedLog {
   level: Level;
   folded: string[];
   current: string;
+}
+
+/** What a window keeps of its view of the log (remember in frame.ts), also after a reload. */
+interface Remembered {
+  /** What q shows again in the conversation's window: the address that C-x g came from. */
   back: string | null;
+  /** Whether the cursor moved the conversation since the log opened. */
   followed: boolean;
 }
 
@@ -165,10 +174,6 @@ export function openLog(
   const folded = new Set<string>(kept?.folded ?? []);
   /** The agent of the current branch: the one whose conversation had the cursor last. */
   let current = kept?.current ?? startOf(address.hash)?.from ?? root;
-  /** What q shows again in the conversation's window: the address that C-x g came from. */
-  let back = kept?.back ?? null;
-  /** Whether the cursor moved the conversation since the log opened. */
-  let followed = kept?.followed ?? false;
   /** A menu's failure, which stays until the next menu opens. */
   let notice = "";
   let graph: Graph | null = null;
@@ -212,12 +217,10 @@ export function openLog(
 
   /**
    * C-x g's start (the address's hash): `from` becomes the current branch,
-   * q's way back is `way`, and the folds that hide `from` open.
+   * and the folds that hide it open.
    */
-  function begin(from: string, way: string | null): void {
+  function begin(from: string): void {
     current = from;
-    back = way;
-    followed = false;
     for (
       let id: string | null | undefined = from;
       id;
@@ -262,7 +265,13 @@ export function openLog(
     const echo = (text: string) => showEcho(text, false, signal);
     /** Where the cursor goes once the family came, from the address's hash. */
     let starting = startOf(start.address.hash);
-    if (starting) begin(starting.from, starting.back);
+    if (starting) begin(starting.from);
+    // q's way back belongs to the window, since two windows can show the log.
+    const memory = start.memory as Partial<Remembered> | undefined;
+    const way: Remembered = starting
+      ? { back: starting.back, followed: false }
+      : { back: memory?.back ?? null, followed: memory?.followed ?? false };
+    remember(root, way);
     // A reload starts at the view's place, not at the hash again.
     if (start.address.hash) setAddress(root, start.address.pathname);
     let resolveRestored: () => void = () => {};
@@ -391,9 +400,12 @@ export function openLog(
     /** Shows the row in the other window, or with `focus` goes there. */
     function show(row: Row | undefined, focus: boolean) {
       if (!row || !graph) return;
-      const address = rowAddress(graph, row);
+      const address = rowAddress(row);
       if (!address) return echo("No page shows this row");
-      followed = true;
+      if (!way.followed) {
+        way.followed = true;
+        remember(root, way);
+      }
       followInOtherWindow(root, address, focus);
     }
 
@@ -507,7 +519,8 @@ export function openLog(
         current,
         anchor: item,
         show: (address) => {
-          followed = true;
+          way.followed = true;
+          remember(root, way);
           followInOtherWindow(root, address, true);
         },
         notice: setNotice,
@@ -516,7 +529,7 @@ export function openLog(
     }
 
     function quit(): void {
-      if (followed && back) followInOtherWindow(root, back);
+      if (way.followed && way.back) followInOtherWindow(root, way.back);
       quitWindow(root);
     }
 
@@ -615,16 +628,20 @@ export function openLog(
       // Back in the log after the cursor was in the conversation beside
       // it: that conversation's branch is the current one.
       activated() {
-        const beside = addressBeside(root);
-        const [, page, , id = ""] = beside
-          ? new URL(beside, location.href).pathname.split("/")
+        const beside = inActiveWindow(root) && addressBeside(root);
+        const [, page, there = "", id = ""] = beside
+          ? new URL(beside, location.href).pathname
+              .split("/")
+              .map(decodeURIComponent)
           : [];
-        const agent = decodeURIComponent(id);
+        const known = family.family;
         if (
           page === "agents" &&
-          family.family?.branches.some((b) => b.id === agent && b.agent)
+          known &&
+          (there === machine || there === known.machine) &&
+          known.branches.some((b) => b.id === id && b.agent)
         )
-          setCurrent(agent);
+          setCurrent(id);
       },
     };
     views.add(hooks);
@@ -644,13 +661,7 @@ export function openLog(
     },
     view,
     live: () => ({ family, level, folded: [...folded], current, graph }),
-    snapshot: (): SavedLog => ({
-      level,
-      folded: [...folded],
-      current,
-      back,
-      followed,
-    }),
+    snapshot: (): SavedLog => ({ level, folded: [...folded], current }),
     changed: (change) => {
       for (const view of views) view.changed(change);
     },
