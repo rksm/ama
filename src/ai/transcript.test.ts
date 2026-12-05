@@ -3,6 +3,7 @@ import { cpSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mergeMarkerText } from "../conversation/marker.ts";
 import {
   type Agent,
   buildExcerpt,
@@ -92,6 +93,31 @@ test("a rewind filters the recent excerpt, while the head keeps its original fir
       firstPrompt: "Discard this task.",
       context: null,
     });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a merge as a prompt is a prompt of the excerpt, without its marker", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-merge-excerpt-"));
+  const path = join(dir, "session.jsonl");
+  const marker = mergeMarkerText({
+    id: "bm-00000000-0000-4000-8000-000000000000",
+    way: "message",
+    source: { agent: "b", name: "branch", harness: "claude", model: "opus" },
+    upto: 100,
+  });
+  try {
+    const line = {
+      type: "user",
+      uuid: "merge",
+      parentUuid: null,
+      timestamp: "2026-12-05T10:00:00.000Z",
+      message: { content: `${marker}\n\nThe branch found the bug.` },
+    };
+    await Bun.write(path, `${JSON.stringify(line)}\n`);
+    const t = await readTranscript(agent("claude", "path", path), null);
+    expect(t?.excerpt).toBe("User:\nThe branch found the bug.");
   } finally {
     await rm(dir, { recursive: true });
   }

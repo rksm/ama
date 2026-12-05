@@ -159,3 +159,59 @@ test("Codex names the model in a line of its own, before the calls", () => {
     took: 4,
   });
 });
+
+test("a merge of turns counts nowhere, and a merge as a prompt is a turn", () => {
+  const source = {
+    agent: "b",
+    name: "branch",
+    harness: "claude",
+    model: "opus",
+  };
+  const prompt = (text: string, s: number): Item => ({
+    kind: "prompt",
+    text,
+    absorbed: false,
+    images: [],
+    time: at(s),
+  });
+  const fold = emptyFold();
+  foldTurns(fold, [
+    prompt("first", 0),
+    { kind: "reply", text: "one", final: true, time: at(5) },
+    {
+      kind: "divider",
+      label: "Merged from branch",
+      text: "",
+      time: at(30),
+      merge: { id: "bm-1", way: "turns", source, upto: 9, as: "history" },
+    },
+  ]);
+  // A later read goes on inside the merge.
+  foldTurns(fold, [
+    prompt("merged", 30),
+    { kind: "call", id: "1", tool: "Bash", title: "", input: "", time: at(31) },
+    { kind: "reply", text: "merged reply", final: true, time: at(32) },
+    {
+      kind: "divider",
+      label: "End of the merge from branch",
+      text: "",
+      time: at(33),
+      mergeEnd: "bm-1",
+    },
+    {
+      kind: "divider",
+      label: "Merged from branch",
+      text: "the branch found it",
+      time: at(40),
+      merge: { id: "bm-2", way: "message", source, upto: 12, as: "prompt" },
+    },
+    { kind: "reply", text: "noted", final: true, time: at(42) },
+  ]);
+  expect(fold.turns).toHaveLength(2);
+  expect(fold.turns[0]).toMatchObject({ took: 5, tools: {} });
+  expect(fold.turns[1]).toMatchObject({
+    at: Date.parse(at(40)),
+    chars: "the branch found it".length,
+    first: 2,
+  });
+});
