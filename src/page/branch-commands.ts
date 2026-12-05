@@ -61,6 +61,9 @@ export interface BranchAt {
   signal: AbortSignal;
 }
 
+/** The menu's last showing, whose listener on its buffer's signal ends with it. */
+let lastShown: AbortController | null = null;
+
 /** Whether the merge menu's switch closes the source after a merge. It holds for the tab, as magit's switches do for a session. */
 let closeSource = false;
 
@@ -86,8 +89,11 @@ function openMenu<T extends Table>(
         : [];
     }),
   );
-  // The menu goes with the buffer that opened it.
+  // The menu goes with the buffer that opened it. A switch shows the menu
+  // again, which ends the listener of its last showing.
+  lastShown?.abort();
   const shows = new AbortController();
+  lastShown = shows;
   showMenu(at.anchor, shown, {
     note,
     transient: true,
@@ -132,7 +138,7 @@ function agentView(at: BranchAt, id: string): AgentView | undefined {
 
 /** What the block at point is, in words, such as "turn 3, …" or "its newest turn". */
 const blockWords = (at: BranchAt, branch: BranchJson): string =>
-  turnWords(branch, at.block?.at ?? null);
+  turnWords(branch, at.block?.at ?? null) ?? "the block";
 
 // ---------------------------------------------------------------------------
 // The branch menu

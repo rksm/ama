@@ -50,14 +50,18 @@ export function branchesLeaving(
 }
 
 /**
- * The turn of the branch's line that holds the entry at byte `at` of its
- * page, in words, such as `turn 2, "Start with A."`, or "its newest turn"
- * for null, as the branch dialog and the menus name a block.
+ * The turn of the branch that holds the entry at byte `at` of its page, in
+ * words, such as `turn 2, "Start with A."`, or "its newest turn" for null,
+ * as the branch dialog and the menus name a block. Null for a block before
+ * the branch's own turns, such as one that it shares with its parent.
  */
-export function turnWords(branch: BranchJson, at: number | null): string {
+export function turnWords(
+  branch: BranchJson,
+  at: number | null,
+): string | null {
   if (at === null) return "its newest turn";
   const turn = branch.turns.findLast((t) => t.prompt.at <= at);
-  return turn ? `turn ${turn.number}, "${turn.text}"` : "the block";
+  return turn ? `turn ${turn.number}, "${turn.text}"` : null;
 }
 
 /** The parent's name, as the fold of shared blocks names it. */

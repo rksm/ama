@@ -177,6 +177,7 @@ function ask(machine: string, agent: string): void {
       });
   }
   if (merge.way !== "message" || merge.drafted || known.drafting) return;
+  if (known.draft) return;
   if (known.draftError) return;
   known.drafting = true;
   const mine = known;
@@ -185,15 +186,10 @@ function ask(machine: string, agent: string): void {
       (draft) => {
         mine.draft = draft;
         const now = mergeOf(key);
-        // Robert's text stays: the draft goes after it.
-        // A merge on its way keeps the text that it sends.
-        if (now && asked.get(key) === mine) {
-          if (!mine.merging)
-            now.text = now.text?.trim()
-              ? `${now.text.trimEnd()}\n\n${draft.draft}`
-              : draft.draft;
-          now.drafted = true;
-        }
+        // A merge on its way keeps the text that it sends: the draft waits
+        // for a failure.
+        if (now && asked.get(key) === mine && !mine.merging)
+          takeDraft(now, draft);
       },
       (err) => {
         mine.draftError = errorMessage(err);
@@ -203,6 +199,14 @@ function ask(machine: string, agent: string): void {
       mine.drafting = false;
       if (asked.get(key) === mine) changed(key);
     });
+}
+
+/** Puts the draft into the message: after Robert's text, if he typed. */
+function takeDraft(merge: PendingMerge, draft: MergeDraft): void {
+  merge.text = merge.text?.trim()
+    ? `${merge.text.trimEnd()}\n\n${draft.draft}`
+    : draft.draft;
+  merge.drafted = true;
 }
 
 /** Why the box cannot merge now, or null. */
@@ -564,6 +568,7 @@ export function createMergeBox(options: {
       // A definite refusal is no lost answer: a retry is a new request.
       if (err instanceof AnswerError && err.status < 500)
         merge.sent = undefined;
+      if (known?.draft && !merge.drafted) takeDraft(merge, known.draft);
       changed(k);
       echo("", false, signal);
       if (!signal.aborted) {

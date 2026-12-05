@@ -3521,6 +3521,7 @@ export function openConversation(
       const side = agentPanel.sideFork();
       const at = side ? side.at : selectedPoint();
       const branch = ownBranch();
+      const words = branch && at && turnWords(branch, at.at);
       askFork({
         show: (address) => go(root, address),
         notice: lastingNotice,
@@ -3539,8 +3540,8 @@ export function openConversation(
             at: at.at,
             text: side
               ? `After ${at.what}.`
-              : branch
-                ? `After ${turnWords(branch, at.at)}.`
+              : words
+                ? `After ${words}.`
                 : `After the turn of the ${at.what}.`,
           },
         }),
@@ -3682,8 +3683,10 @@ export function openConversation(
     const mergeBox = createMergeBox({
       changed: () => scheduleFitDock(),
       notice: lastingNotice,
+      // Unless Robert went on in another field meanwhile.
       merged: () => {
-        if (inActiveWindow(root)) agentPanel.focus();
+        if (inActiveWindow(root) && document.activeElement === document.body)
+          agentPanel.focus();
       },
       signal,
     });

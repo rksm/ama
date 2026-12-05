@@ -90,5 +90,5 @@ test("a block's turn in words, as the branch dialog and the menus say it", () =>
   expect(turnWords(b, null)).toBe("its newest turn");
   expect(turnWords(b, 250)).toBe('turn 2, "turn 2"');
   expect(turnWords(b, 100)).toBe('turn 1, "turn 1"');
-  expect(turnWords(b, 50)).toBe("the block");
+  expect(turnWords(b, 50)).toBe(null);
 });
