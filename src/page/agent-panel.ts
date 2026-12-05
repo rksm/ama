@@ -108,6 +108,7 @@ import {
   askSide,
   closeSide,
   createSideBox,
+  type SideAt,
   sideAsking,
   sideForkPrompt,
   sideOpen,
@@ -807,11 +808,15 @@ export interface AgentPanel {
   /** Ends the agent's side chat. */
   closeSide(): void;
   /**
-   * The first prompt of a fork that keeps the agent's open side chat, and
-   * the end of the chat once the fork took it, or null when the side chat is
-   * not open or holds no answer.
+   * The first prompt of a branch that keeps the agent's open side chat, the
+   * block where the chat was asked, and the end of the chat once the branch
+   * took it, or null when the side chat is not open or holds no answer.
    */
-  sideFork(): { prompt: string; close: () => void } | null;
+  sideFork(): {
+    prompt: string;
+    close: () => void;
+    at: SideAt | null;
+  } | null;
 }
 
 /**
@@ -1368,7 +1373,7 @@ export function createAgentPanel(options: {
    * above it, whose open chat the box asks (side.ts).
    */
   side?: boolean;
-  /** Forks the agent, as the page's F does, for the side chat's Keep as fork. */
+  /** Starts a branch, as the page's F does, for the side chat's Keep as a branch. */
   forkSide?: () => void;
   /** Learns of each render of the side chat's box, whose blocks the page selects. */
   sideRendered?: () => void;
@@ -2995,8 +3000,8 @@ export function createAgentPanel(options: {
     sideFork() {
       if (!sideBox || !agent) return null;
       const key = agentKey();
-      const prompt = sideForkPrompt(key);
-      return prompt === null ? null : { prompt, close: () => closeSide(key) };
+      const kept = sideOpen(key) ? sideForkPrompt(key) : null;
+      return kept && { ...kept, close: () => closeSide(key) };
     },
   };
 }

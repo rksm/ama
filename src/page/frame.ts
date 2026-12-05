@@ -104,6 +104,7 @@ import {
 import { BOX, clippyCommand, startClippy, syncClippy } from "./clippy.ts";
 import { openClosed } from "./closed.ts";
 import { openConversation } from "./conversation.ts";
+import { familiesChanged } from "./family.ts";
 import {
   echo,
   focusPanelOf,
@@ -130,11 +131,13 @@ import {
   readLayout,
   replaceWindow,
   resize,
+  splitBefore,
   splitWindow,
   type Window,
   windmove,
   windows,
 } from "./layout.ts";
+import { openLog } from "./log.ts";
 import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
@@ -224,6 +227,7 @@ const OPENS: Record<BufferKind, Open> = {
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
+  log: openLog,
 };
 
 /** The page module of an address, or undefined for an address that is no buffer. */
@@ -1006,6 +1010,86 @@ export function displayOtherWindow(
   }
 }
 
+/** The address that the other window of `root`'s window shows, the one after it in the order of C-x o, or null in the only window. */
+export function addressBeside(root: HTMLElement): string | null {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id || windows(layout).length === 1) return null;
+  return windowById(otherWindow(layout, id))?.address ?? null;
+}
+
+/**
+ * Shows `address` beside the window of `root`, as C-x g shows a
+ * conversation's log (log.ts): in the window before root's that shows its
+ * buffer already, or else in a new window on the left of root's, which
+ * takes 40% of its width. That window becomes the active one.
+ */
+export function showBeside(root: HTMLElement, address: string): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id) return;
+  const url = addressOf(new URL(address, location.href));
+  // The log's window takes the address again only when root's window is
+  // the window after it, where its cursor shows the conversation.
+  const there = windows(layout).find(
+    (window) =>
+      bufferOf(window.address) === bufferOf(url) &&
+      otherWindow(layout, window.id) === id,
+  );
+  if (there) {
+    setWindows([showBuffer(there, url)]);
+    enter(there.id);
+    return;
+  }
+  const before = new Set(windows(layout).map((window) => window.id));
+  const next = splitBefore(layout, id, url, 0.4);
+  const made = windows(next).find((window) => !before.has(window.id));
+  setLayout(next);
+  if (made) enter(made.id);
+}
+
+/**
+ * Shows `address` in the other window of the window of `root` in place of
+ * what it shows, without a change of its lists, as the log's cursor moves
+ * the conversation beside it (log.ts). With `focus`, that window becomes
+ * the active one, as the log's RET does.
+ */
+export function followInOtherWindow(
+  root: HTMLElement,
+  address: string,
+  focus = false,
+): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id) return;
+  const target = otherWindowOf(id);
+  const window = windowById(target);
+  if (!window) return;
+  const url = addressOf(new URL(address, location.href));
+  if (window.address !== url) setWindows([replaceBuffer(window, url)]);
+  if (focus) enter(target);
+}
+
+/**
+ * The log's q, as Emacs's quit-window: the window of `root` shows its
+ * previous buffer, or else closes, unless it is the only window, and the
+ * window after it in the order of C-x o takes the keys.
+ */
+export function quitWindow(root: HTMLElement): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (!id || !window) return;
+  const rest = deleteWindow(layout, id);
+  if (window.back.length || !rest) {
+    if (window.back.length) setWindows([previousBuffer(window)]);
+    else echo("This is the only window");
+    return;
+  }
+  const next = otherWindow(layout, id);
+  layout = rest;
+  enter(next);
+}
+
 /**
  * Where a pick of the buffer menu shows the buffer `name` in the window
  * `id`: at the address that the window's lists hold for it, with its
@@ -1531,6 +1615,7 @@ queueMicrotask(() => {
       );
       apply(change);
       for (const address of closed) dropClosed(address);
+      familiesChanged();
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
       sendMarks();

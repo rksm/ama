@@ -50,6 +50,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   notes: "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
+  log: "Pages",
 };
 
 /**
@@ -124,6 +125,18 @@ export function openBufferMenu(
         chip: { text: "Subagent" },
         aside: conversationAgent(address)?.machine,
       });
+  }
+
+  // A conversation's log, named after the agent that its address names.
+  for (const address of recent) {
+    if (bufferKind(address) !== "log") continue;
+    const agent = entries.get(address.replace(/^\/branches\//, "/agents/"));
+    const id = decodeURIComponent(address.split("/").at(-1) ?? "");
+    entries.set(address, {
+      label: line("Branches", agent?.label ?? id),
+      detail: "The log of the conversation's branches",
+      chip: page,
+    });
   }
 
   // A buffer shown before is in Recent, and the buffers that a window shows

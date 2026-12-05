@@ -13,6 +13,7 @@ import {
   replaceWindow,
   resize,
   type Split,
+  splitBefore,
   splitWindow,
   type Window,
   windmove,
@@ -139,6 +140,26 @@ test("a split inside a split of the same direction adds a sibling", () => {
       [0.5, "1"],
       [0.25, "2"],
       [0.25, "3"],
+    ],
+  });
+});
+
+test("splitBefore puts a new window with empty lists on the left of one", () => {
+  const old = { ...win("1", "/agents/storm/a"), back: ["/"] };
+  const layout = splitBefore(old, "1", "/branches/storm/a", 0.4);
+  expect(shape(layout)).toEqual({
+    row: [
+      [0.4, "2"],
+      [0.6, "1"],
+    ],
+  });
+  expect(windows(layout)).toEqual([win("2", "/branches/storm/a"), old]);
+  const two = split("row", [0.5, win("1")], [0.5, win("2")]);
+  expect(shape(splitBefore(two, "2", "/x", 0.4))).toEqual({
+    row: [
+      [0.5, "1"],
+      [0.2, "3"],
+      [0.3, "2"],
     ],
   });
 });

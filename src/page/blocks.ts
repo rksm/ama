@@ -2,7 +2,11 @@
 // entries it loaded and derives the blocks from all of them on each change,
 // so older pages, live entries, and reloaded lines all take one path.
 
-import { type Entry, rewindRanges } from "../conversation/entries.ts";
+import {
+  type Entry,
+  markMerged,
+  rewindRanges,
+} from "../conversation/entries.ts";
 import { type ArtifactRef, artifactsIn } from "../shared/artifacts.ts";
 
 type Of<K extends Entry["kind"]> = Extract<Entry, { kind: K }>;
@@ -44,37 +48,59 @@ export interface RunBlock {
   items: (CallBlock | EntryBlock)[];
 }
 
-export interface RewindBlock {
-  kind: "rewind";
+/**
+ * Entries that fold into one line: what a rewind dropped, what a merge of
+ * turns brought as history (BRANCHES.org, "Merges"), or the blocks that a
+ * branch shares with its parent.
+ */
+export interface FoldBlock {
+  kind: "rewind" | "merged" | "shared";
   items: ItemBlock[];
 }
 
-export type Block = ItemBlock | RunBlock | RewindBlock;
+export type Block = ItemBlock | RunBlock | FoldBlock;
 
 export const keyOf = (entry: Entry) => `${entry.at} ${entry.n}`;
 
-/** Groups entries, sorted by place, into blocks. */
-export function blocks(entries: Entry[]): Block[] {
+/**
+ * Groups entries, sorted by place, into blocks. The entries before the byte
+ * offset `shared` fold as the blocks that a branch shares with its parent.
+ */
+export function blocks(entries: Entry[], shared = 0): Block[] {
+  // The page keeps its entries' objects across renders, so the marks of
+  // markMerged come apart from them.
+  const marks = markMerged(entries).map((e) => e.merged);
   const ranges = rewindRanges(entries);
   const out: Block[] = [];
   let group: Entry[] = [];
-  let range: (typeof ranges)[number] | undefined;
+  /** The fold of the group: its kind, and what tells it from the next one. */
+  let fold = null as { kind: FoldBlock["kind"]; of: unknown } | null;
   const flush = () => {
     const grouped = groupBlocks(group);
-    if (range && grouped.length)
+    if (fold && grouped.length)
       out.push({
-        kind: "rewind",
+        kind: fold.kind,
         items: grouped.flatMap((b) => (b.kind === "run" ? b.items : [b])),
       });
     else out.push(...grouped);
     group = [];
   };
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
     if (entry.kind === "rewind") continue;
-    const next = ranges.find((r) => r.after < entry.at && entry.at < r.at);
-    if (range !== next) {
+    const range = ranges.find((r) => r.after < entry.at && entry.at < r.at);
+    const merged =
+      marks[i] ?? (entry.kind === "divider" ? entry.mergeEnd : undefined);
+    const next =
+      entry.at < shared
+        ? { kind: "shared" as const, of: null }
+        : range
+          ? { kind: "rewind" as const, of: range }
+          : merged
+            ? { kind: "merged" as const, of: merged }
+            : null;
+    if (next?.kind !== fold?.kind || next?.of !== fold?.of) {
       flush();
-      range = next;
+      fold = next;
     }
     group.push(entry);
   }
@@ -199,7 +225,7 @@ export function pendingRewindPrompt(
 }
 
 /** A rewind fold's one line, with the counts that the Rewind dialog shows too. */
-export function rewindLabel(block: RewindBlock): string {
+export function rewindLabel(block: FoldBlock): string {
   return `Rewound · ${countLabel(entriesOf(block))} · not in the agent's context`;
 }
 

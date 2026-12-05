@@ -1,0 +1,341 @@
+/* The log of a conversation's branches (log.ts, BRANCHES.org, "The log"):
+   its rows with the rails of the graph, the branches' labels, and the bar
+   of its keys. style.css holds the mode line and the colors. */
+@import "./style.css";
+
+@scope (.log) {
+  :scope {
+    display: flex;
+    flex-direction: column;
+    /* The lanes' colors: the root's, then the branches' by age. A rewound
+       part and a side chat take the root's, dashed or dotted. */
+    --lane-0: light-dark(#44566b, #a9b8c9);
+    --lane-1: var(--progress);
+    --lane-2: var(--pin);
+    --lane-3: var(--needs);
+    --lane-4: light-dark(#b02e63, #f08fb5);
+    --lane-5: var(--done);
+    --lane-6: var(--working);
+    /* A column's width, and the middle of a row, where its dot sits. */
+    --col: 14px;
+    --mid: 12px;
+  }
+  .page-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  /* One line: the name shortens before the levels and back wrap. */
+  .mode-line {
+    flex-wrap: nowrap;
+  }
+  .mode-line .where {
+    flex: 0 1 auto;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  .mode-line .name {
+    gap: 0.6ch;
+    min-width: 0;
+  }
+  .levels {
+    gap: 2px;
+    padding-block: 0;
+  }
+  .levels button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5ch;
+    height: 26px;
+    padding: 0 0.8ch;
+    border: 0;
+    background: none;
+    color: var(--ml-dim);
+    font: inherit;
+    cursor: pointer;
+  }
+  .levels button[aria-pressed="true"] {
+    background: var(--ml-press);
+    color: var(--ml-text);
+  }
+  .levels kbd {
+    border: 0;
+    padding: 0;
+    color: inherit;
+  }
+  /* The rows fill the window down to the bar of keys. */
+  main {
+    flex: 1 0 auto;
+    max-width: none;
+    margin: 0;
+    padding: 8px 0 12px;
+  }
+  .notice:empty {
+    display: none;
+  }
+  .notice {
+    margin: 4px 2ch;
+    color: var(--dim);
+  }
+
+  .log-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    min-height: 24px;
+    padding: 0 10px 0 8px;
+    font: 13.5px / 24px var(--mono);
+    cursor: default;
+  }
+  .log-row > time {
+    flex: none;
+    width: 5ch;
+    color: var(--dim);
+    font-size: 12.5px;
+  }
+  .rails {
+    position: relative;
+    flex: none;
+    width: calc(var(--columns) * var(--col) + 2px);
+  }
+  .rails i {
+    position: absolute;
+    box-sizing: border-box;
+  }
+  .rails :is(.through, .up, .down) {
+    left: calc(var(--x) * var(--col) + 5px);
+    width: 2px;
+    background: var(--c);
+  }
+  .rails .through {
+    top: 0;
+    bottom: 0;
+  }
+  .rails .up {
+    top: 0;
+    height: var(--mid);
+  }
+  .rails .down {
+    top: var(--mid);
+    bottom: 0;
+  }
+  .rails :is(.through, .up, .down):is(.k-rewound, .k-side) {
+    width: 0;
+    background: none;
+    border-left: 2px dashed var(--c);
+  }
+  .rails :is(.through, .up, .down).k-side {
+    border-left-style: dotted;
+  }
+  /* A lane that leaves its parent's column at the row's middle and turns down into its own. */
+  .rails .leave {
+    top: calc(var(--mid) - 1px);
+    bottom: 0;
+    width: calc(var(--w) * var(--col) + 1px);
+    border-top: 2px solid var(--c);
+  }
+  .rails .leave.right {
+    left: calc(var(--x) * var(--col) + 6px);
+    border-right: 2px solid var(--c);
+    border-top-right-radius: 9px;
+  }
+  .rails .leave.left {
+    left: calc(var(--x) * var(--col) + 5px);
+    border-left: 2px solid var(--c);
+    border-top-left-radius: 9px;
+  }
+  .rails .leave:is(.k-rewound, .k-side) {
+    border-top-style: dashed;
+    border-inline-style: dashed;
+  }
+  .rails .leave.k-side {
+    border-top-style: dotted;
+    border-inline-style: dotted;
+  }
+  /* A merge: the source's rail from the row's top, which turns into the target's column. */
+  .rails .merge {
+    top: 0;
+    height: calc(var(--mid) + 1px);
+    width: calc(var(--w) * var(--col) + 1px);
+    border-bottom: 2px solid var(--c);
+  }
+  .rails .merge.right {
+    left: calc(var(--x) * var(--col) + 6px);
+    border-right: 2px solid var(--c);
+    border-bottom-right-radius: 9px;
+  }
+  .rails .merge.left {
+    left: calc(var(--x) * var(--col) + 5px);
+    border-left: 2px solid var(--c);
+    border-bottom-left-radius: 9px;
+  }
+  .rails .dot {
+    left: calc(var(--x) * var(--col) + 2px);
+    top: calc(var(--mid) - 4px);
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: 0 0 0 2px var(--bg);
+  }
+  .rails .dot.r-reply {
+    left: calc(var(--x) * var(--col) + 3px);
+    top: calc(var(--mid) - 3px);
+    width: 6px;
+    height: 6px;
+    background: var(--bg);
+    border: 1.5px solid var(--c);
+  }
+  .rails .dot.r-merge {
+    border-radius: 1px;
+    transform: rotate(45deg);
+    background: var(--bg);
+    border: 2px solid var(--c);
+  }
+  .rails .dot:is(.k-rewound, .k-side) {
+    background: var(--bg);
+    border: 2px solid var(--c);
+  }
+  .log-row.selected .dot {
+    box-shadow: 0 0 0 2px var(--sel);
+  }
+
+  .main {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .text {
+    font-family: var(--prose);
+    font-size: 14.5px;
+  }
+  .log-row:is(.r-reply, .k-rewound, .k-side) .text {
+    color: var(--dim);
+  }
+  .log-row.k-rewound .text {
+    text-decoration: line-through;
+  }
+  .log-row.k-side .text,
+  .log-row .text.none {
+    font-style: italic;
+  }
+  .log-row .text.none {
+    color: var(--dim);
+  }
+  .merged {
+    color: var(--dim);
+  }
+  /* A branch named in words takes the branch color of the conversation
+     page's chips and merge entries (style.css). */
+  .merged b,
+  .fork-icon {
+    color: var(--branch);
+  }
+  .merged b {
+    font-weight: 500;
+  }
+  .share {
+    flex: none;
+    color: var(--dim);
+    font-size: 12.5px;
+  }
+
+  /* A branch's label, as a ref in a git log: its status, and filled for the current branch. */
+  .ref {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    margin-right: 7px;
+    padding: 0 6px;
+    border: 1px solid var(--c);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--c) 9%, var(--bg));
+    color: var(--text);
+    font: 500 12.5px / 18px var(--mono);
+    vertical-align: 1px;
+  }
+  .ref.current {
+    background: var(--c);
+    color: var(--bg);
+    font-weight: 600;
+  }
+  .ref:is(.k-rewound, .k-side) {
+    border-style: dashed;
+    background: none;
+    color: var(--dim);
+  }
+  .ref.k-side {
+    border-style: dotted;
+  }
+  .ref.closed {
+    color: var(--dim);
+  }
+  .ref .square {
+    width: 8px;
+    height: 8px;
+    background: var(--dim);
+  }
+  .ref.current .square {
+    outline: 1px solid var(--bg);
+  }
+  .ref .square.s-blocked {
+    background: var(--blocked);
+  }
+  .ref .square.s-needs_you {
+    background: var(--needs);
+  }
+  .ref .square.s-working {
+    background: var(--working);
+  }
+  .ref .square.s-in_progress {
+    background: var(--progress);
+  }
+  .ref .square.s-done {
+    background: var(--done);
+  }
+  .ref .square.s-closed {
+    background: none;
+    border: 1px solid currentColor;
+  }
+  .ref .more {
+    color: var(--dim);
+  }
+  .ref.current .more {
+    color: inherit;
+    opacity: 0.75;
+  }
+
+  .log-hint {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 5px 10px;
+    border-top: 1px solid var(--rule);
+    background: var(--bg);
+    color: var(--dim);
+    font: 12.5px / 20px var(--mono);
+  }
+  .log-hint .tool {
+    margin-left: auto;
+  }
+}
+
+@container (max-width: 420px) {
+  .log .share {
+    display: none;
+  }
+  .log .levels button {
+    padding: 0 3px;
+  }
+  /* The levels keep their digits, so back stays on the line. */
+  .log .levels .word {
+    display: none;
+  }
+}

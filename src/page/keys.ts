@@ -131,20 +131,23 @@ export function typedChar(name: string): string | undefined {
  * focus is in the panel. "editor": the focus is in the conversation page's
  * block editor. "question": the focus is on a row of the panel's question
  * form, where "panel" applies too. "writing": in the panel or the block
- * editor, for the aids of the prompt box's text editor. "text": in every
- * text field, also in a modal dialog's, for the Emacs editing keys.
+ * editor, for the aids of the prompt box's text editor. "merge": the focus
+ * is in the conversation page's merge box, where "text" applies too.
+ * "text": in every text field, also in a modal dialog's, for the Emacs
+ * editing keys.
  * "everywhere": also in other text fields. Modal dialogs handle their own
  * keys, and leave the others to "text" in a text field. A sequence that
  * starts with C-x applies in every context, whatever its section, as
  * Emacs's C-x map is global (see GLOBAL). In a text field, a sequence whose
  * first key types its character, such as "F", never applies: the key types.
  * So a command can sit in the panel's section with keys of the list, as
- * fork's F and C-c f do, and only C-c f runs it there.
+ * new-branch's F and C-c f do, and only C-c f runs it there.
  */
 export type Context =
   | "list"
   | "note"
   | "note-editor"
+  | "merge"
   | "panel"
   | "question"
   | "editor"
@@ -824,14 +827,16 @@ export const RESUME = {
 } as const;
 
 /**
- * Forks the agent into a new agent of its workspace, after the Fork dialog
- * (fork-dialog.ts), and opens the new agent's conversation page. The
- * overview and the conversation page bind it.
+ * Starts a branch of the agent: a new agent of its workspace with a copy of
+ * its conversation and a link back, after the branch dialog
+ * (fork-dialog.ts), and opens the new agent's conversation page. On the
+ * conversation page, the branch leaves after the selected block's turn
+ * (BRANCHES.org). The overview and the conversation page bind it.
  */
 export const FORK = {
-  name: "fork",
+  name: "new-branch",
   label:
-    "Fork the agent into a new agent of its workspace, with the open side question, if any",
+    "New branch: a new agent with the conversation up to the selected block, and the open side question, if any",
   keys: ["F", "C-c f"],
 } as const;
 
@@ -1802,6 +1807,39 @@ const AVY = {
   ],
 } as const;
 
+/**
+ * The conversation's way into the log of its branches and between them
+ * (conversation-branches.ts, BRANCHES.org, "The log"). M-n and M-p move from
+ * prompt to prompt here, so the branches take M-N and M-P.
+ */
+export const BRANCH_MOVES = {
+  title: "Branches",
+  context: "list",
+  commands: [
+    {
+      name: "branch-log",
+      label: "Show the log of the conversation's branches, at this block",
+      keys: ["C-x g"],
+    },
+    {
+      name: "next-branch",
+      label: "Show the next branch of the conversation here",
+      keys: ["M-N"],
+    },
+    {
+      name: "previous-branch",
+      label: "Show the previous branch of the conversation here",
+      keys: ["M-P"],
+    },
+    {
+      name: "branch-point",
+      label:
+        "Go to the branch point of this conversation, in its parent's conversation",
+      keys: ["^"],
+    },
+  ],
+} as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   NOTE,
@@ -2066,6 +2104,7 @@ export const CONVERSATION = [
       },
     ],
   },
+  BRANCH_MOVES,
   {
     title: "The agent",
     context: "list",
@@ -2106,6 +2145,51 @@ export const CONVERSATION = [
       MARK_UNREAD,
       CLOSE,
       CLOSE_AND_CLEANUP,
+    ],
+  },
+  {
+    title: "Branches and merges, also in text fields",
+    context: "everywhere",
+    commands: [
+      {
+        name: "branch-menu",
+        label:
+          "The branch menu, for the selected block: new branch, rename, close",
+        keys: ["C-c g b"],
+      },
+      {
+        name: "merge-menu",
+        label:
+          "The merge menu: a branch into this one, or this one into another",
+        keys: ["C-c g m"],
+      },
+      {
+        name: "side-menu",
+        label:
+          "The side chat menu, for the selected block: ask, keep as a branch, drop",
+        keys: ["C-c g z"],
+      },
+    ],
+  },
+  {
+    title: "In the merge box",
+    context: "merge",
+    commands: [
+      {
+        name: "merge",
+        label: "Merge, as the merge box shows it",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "cancel-merge",
+        label: "Close the merge box without a merge",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "next-merge-way",
+        label: "The next way to merge: a message, picked blocks, all turns",
+        keys: ["C-c C-t"],
+      },
     ],
   },
   {
@@ -2785,6 +2869,196 @@ export const NOTES = [
 ] as const satisfies Table;
 
 /**
+ * The log's bindings (log.ts, BRANCHES.org, "The log"): a conversation's
+ * branches as a graph, whose cursor the conversation in the other window
+ * follows.
+ */
+export const LOG = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Next row: the conversation follows",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Previous row: the conversation follows",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "next-branch",
+        label: "The next branch's newest row",
+        keys: ["M-n"],
+      },
+      {
+        name: "previous-branch",
+        label: "The previous branch's newest row",
+        keys: ["M-p"],
+      },
+      {
+        name: "branch-point",
+        label: "The branch point of the row's branch, in its parent",
+        keys: ["^"],
+      },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The row",
+    context: "list",
+    commands: [
+      {
+        name: "visit",
+        label:
+          "Go there: the row's branch becomes the current one, and the cursor moves to its conversation",
+        keys: ["RET"],
+      },
+      {
+        name: "show-row",
+        label: "Show the row's block in the conversation, and stay in the log",
+        keys: ["SPC"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Fold the row's branch into one row, or unfold it",
+        keys: ["TAB"],
+      },
+      {
+        name: "branch-menu",
+        label: "The branch menu, for the row: new branch, rename, close",
+        keys: ["b"],
+      },
+      {
+        name: "merge-menu",
+        label:
+          "The merge menu: the row's branch into the current one, or the current one into another",
+        keys: ["m"],
+      },
+      {
+        name: "side-menu",
+        label: "The side chat menu, for the row: ask, keep as a branch, drop",
+        keys: ["z"],
+      },
+    ],
+  },
+  {
+    title: "The log",
+    context: "list",
+    commands: [
+      {
+        name: "level-1",
+        label: "Show only where branches start, part, meet, and end",
+        keys: ["1"],
+      },
+      { name: "level-2", label: "Show every turn", keys: ["2"] },
+      {
+        name: "level-3",
+        label: "Show every turn with its replies",
+        keys: ["3"],
+      },
+      {
+        name: "quit",
+        label:
+          "Back: the log's window goes, and the conversation shows what it showed before the log",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The keys of the branch, merge, and side chat menus (branch-commands.ts):
+ * transients, as magit's, whose single keys run their items. The log and
+ * the conversation page open them. Each menu is a table of its own, since
+ * the menus share keys, such as k.
+ */
+export const BRANCH_MENU = [
+  {
+    title: "The branch menu",
+    context: "list",
+    commands: [
+      {
+        name: "branch-new",
+        label: "New branch after the block",
+        keys: ["c"],
+      },
+      { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
+      { name: "branch-close", label: "Close the branch", keys: ["k"] },
+    ],
+  },
+] as const satisfies Table;
+
+export const MERGE_MENU = [
+  {
+    title: "The merge menu",
+    context: "list",
+    commands: [
+      {
+        name: "merge-message",
+        label: "The branch into the current one, as a message that it drafts",
+        keys: ["m"],
+      },
+      {
+        name: "merge-blocks",
+        label: "The branch into the current one, as picked blocks",
+        keys: ["p"],
+      },
+      {
+        name: "merge-turns",
+        label: "The branch into the current one, as all its turns",
+        keys: ["t"],
+      },
+      {
+        name: "merge-into-other",
+        label: "The current branch into another one",
+        keys: ["i"],
+      },
+      {
+        name: "merge-close-source",
+        label: "Switch: close the merged branch afterwards",
+        keys: ["- k"],
+      },
+    ],
+  },
+] as const satisfies Table;
+
+export const SIDE_MENU = [
+  {
+    title: "The side chat menu",
+    context: "list",
+    commands: [
+      {
+        name: "side-ask",
+        label: "Ask a side question at the block",
+        keys: ["z"],
+      },
+      {
+        name: "side-keep",
+        label: "Keep the side chat as a branch",
+        keys: ["b"],
+      },
+      { name: "side-drop", label: "Drop the side chat", keys: ["k"] },
+    ],
+  },
+] as const satisfies Table;
+
+/**
  * The keys of the palette (palette.ts), the same on every page. They apply
  * in the palette's text field, as an "everywhere" section does, so none may
  * type a character.
@@ -2876,7 +3150,11 @@ export const TABLES = {
   quota: QUOTA,
   search: SEARCH,
   notes: NOTES,
+  log: LOG,
   palette: PALETTE,
+  "branch-menu": BRANCH_MENU,
+  "merge-menu": MERGE_MENU,
+  "side-menu": SIDE_MENU,
 } as const;
 
 export type KeySection = keyof typeof TABLES;
@@ -3022,6 +3300,7 @@ export function keyProblems(table: Table): string[] {
     ["editor", "writing", "text", "everywhere"],
     ["note", "list", "everywhere"],
     ["note-editor", "writing", "text", "everywhere"],
+    ["merge", "text", "everywhere"],
   ];
   const found = new Set<string>();
   const isArgCommand = (name: string): boolean =>
