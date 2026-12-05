@@ -17,6 +17,7 @@ import {
   deleteNote,
   editNote,
   type Folder,
+  giveId,
   markDone,
   markOpen,
   moveNote,
@@ -398,6 +399,38 @@ describe("done, open again, and tags", () => {
     expect("message" in refused && refused.message).toContain(
       '"read-path" is no tag',
     );
+  });
+});
+
+describe("an ID for a link (D6)", () => {
+  test("a heading without one gets one from its title, and one with one keeps it", async () => {
+    putOld("journal.org", NOTES);
+    const made = await giveId(
+      folder,
+      "journal.org",
+      placeOf("journal.org", "Replay"),
+    );
+    expect(made).toEqual({
+      kind: "done",
+      id: expect.stringMatching(/^replay-[a-z0-9]+$/),
+      texts: { "journal.org": text("journal.org") },
+    });
+    const id = made.kind === "done" ? made.id : "";
+    expect(text("journal.org")).toBe(
+      NOTES.replace(
+        "* Replay\n",
+        `* Replay\n:PROPERTIES:\n:ID:       ${id}\n:END:\n`,
+      ),
+    );
+    // Asked again, it writes nothing.
+    expect(await giveId(folder, "journal.org", { id: id ?? "" })).toEqual({
+      kind: "done",
+      id,
+      texts: {},
+    });
+    expect(
+      await giveId(folder, "journal.org", { id: "eviction-k3p9x" }),
+    ).toEqual({ kind: "done", id: "eviction-k3p9x", texts: {} });
   });
 });
 

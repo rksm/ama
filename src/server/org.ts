@@ -19,6 +19,7 @@ import {
   deleteNote,
   editNote,
   type Folder,
+  giveId,
   INBOX,
   markDone,
   markOpen,
@@ -67,6 +68,8 @@ import {
 import { splitName } from "../view/view.ts";
 import type { Locate } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { editorCommand } from "./edit.ts";
+import { runOpener } from "./links.ts";
 
 /** config.yaml's notes-dir as a path, with "~/" from the home folder, or the state folder's "notes" for null. */
 export function notesFolder(notesDir: string | null, stateDir: string): string {
@@ -266,6 +269,26 @@ export class OrgNotes {
       : { status: 404, error: `there is no notes file ${path}` };
   }
 
+  /**
+   * The text of the file that holds the note with the ID `id` (D20), or why
+   * there is none. An ID in two files (O18) names both, and opens neither.
+   */
+  fileOfId(id: string): OrgFileTextJson | { status: number; error: string } {
+    const paths = [...this.files]
+      .filter(([, { org }]) => org.headings.some((h) => h.id === id))
+      .map(([path]) => path)
+      .sort();
+    const [path] = paths;
+    if (path === undefined)
+      return { status: 404, error: `no note has the ID ${id}` };
+    if (paths.length > 1)
+      return {
+        status: 409,
+        error: `the ID ${id} is in ${paths.join(" and ")}: delete one of the notes, or give it another ID`,
+      };
+    return this.file(path);
+  }
+
   /** The notes whose tie names `agent`, "<machine>:<agent ID>", in the form of a card's edit. */
   notesOf(agent: string): OrgNoteJson[] {
     const notes: OrgNoteJson[] = [];
@@ -336,7 +359,8 @@ async function readFiles(
 /**
  * The routes of /api/org (OrgChangeAnswer and the requests in
  * src/view/org.ts). GET reads the cache: `tree` with the filters of
- * OrgFilters as its query, `file?path=<path>` one file's text, and
+ * OrgFilters as its query, `file?path=<path>` one file's text, or
+ * `file?id=<ID>` the text of the file that holds that note, and
  * `notes?agent=<machine>:<agent ID>` the notes of one conversation. POST
  * changes the files: `notes` makes a note, `note` changes one, and `file`
  * accepts the edit of a whole file.
@@ -364,9 +388,13 @@ export async function orgRoute(
   }
   if (what === "file") {
     const path = params.get("path");
-    if (!path)
-      return errorResponse(400, "path names a file of the notes folder");
-    const file = org.file(path);
+    const id = params.get("id");
+    if (!path && !id)
+      return errorResponse(
+        400,
+        "path names a file of the notes folder, or id a note in one",
+      );
+    const file = path ? org.file(path) : org.fileOfId(id ?? "");
     return "error" in file
       ? errorResponse(file.status, file.error)
       : Response.json(file);
@@ -482,7 +510,46 @@ async function changeRoute(
       return answer(await moveNote(folder, file, heading, change.to));
     case "delete":
       return answer(await deleteNote(folder, file, heading, new Date()));
+    case "id":
+      return answer(await giveId(folder, file, heading));
   }
+}
+
+/**
+ * POST /api/org/open `{path, line?}`: opens a file of the notes folder with
+ * config.yaml's file-opener (D34). A command gets `+<line>` before the
+ * file, as `emacsclient -n +12 FILE` takes it. The value "desktop" opens
+ * the file with `opener`, the desktop's opener, which knows no line.
+ */
+export async function openNotesFile(
+  req: Request,
+  org: OrgNotes,
+  fileOpener: string,
+  opener: string[] | undefined,
+): Promise<Response> {
+  if (req.method !== "POST") return errorResponse(405, "use POST");
+  const body = (await req.json().catch(() => ({}))) as {
+    path?: unknown;
+    line?: unknown;
+  };
+  const { path, line } = body;
+  if (typeof path !== "string" || !isNotesFile(path))
+    return errorResponse(400, "path names a file of the notes folder");
+  if (line !== undefined && !(Number.isSafeInteger(line) && Number(line) >= 1))
+    return errorResponse(400, "line is a whole number from 1 on");
+  const dir = org.folder()?.dir;
+  const file = org.file(path);
+  if (!dir) return errorResponse(409, "the notes folder is not read yet");
+  if ("error" in file) return errorResponse(file.status, file.error);
+  const command =
+    fileOpener === "desktop"
+      ? opener
+      : [...editorCommand(fileOpener), ...(line ? [`+${line}`] : [])];
+  if (!command) return errorResponse(409, "the server has no opener for files");
+  const full = join(dir, path);
+  const error = await runOpener([...command, full]);
+  if (error) return errorResponse(502, `the opener failed: ${error}`);
+  return Response.json({ file: full });
 }
 
 /** The answer of a change (OrgChangeAnswer), with its status. */

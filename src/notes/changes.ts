@@ -144,6 +144,29 @@ export function acceptFile(
   });
 }
 
+/**
+ * The note's ID, which a link to it names (D6, D10): the one that it has,
+ * or else a new one, made from its title as a new note's is, and written
+ * into its drawer.
+ */
+export async function giveId(
+  folder: Folder,
+  file: string,
+  name: Name,
+): Promise<Result> {
+  /** The ID that the last try made, which is the one that it wrote. */
+  let made = "";
+  const result = await changeFile(folder, file, false, (org) => {
+    const heading = find(org, name);
+    if (heading.id) return { kind: "done", id: heading.id, texts: {} };
+    made = agentId(heading.title);
+    return setProperty(org, heading, "ID", made);
+  });
+  return result.kind === "done" && !result.id
+    ? { ...result, id: made }
+    : result;
+}
+
 /** The note done at `time` (D50). */
 export function markDone(
   folder: Folder,

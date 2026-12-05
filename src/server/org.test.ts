@@ -22,7 +22,7 @@ import type {
   OrgTreeJson,
 } from "../view/org.ts";
 import type { Locate } from "./actions.ts";
-import { notesFolder, OrgNotes, orgRoute } from "./org.ts";
+import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
 
 // Under load the watch's report can take long, so these tests get more than
 // bun's 5 s.
@@ -413,6 +413,103 @@ test(
     expect(put.status).toBe(405);
     expect((await post("tree", {}))[0]).toBe(405);
     expect((await get("other"))[0]).toBe(404);
+  },
+  SLOW,
+);
+
+test(
+  "a note's ID names its file, which a link opens, and an ID in two files names both",
+  async () => {
+    const text = tied("Speed");
+    putOld("projects/fox.org", text);
+    putOld("a.org", tied("Twice"));
+    putOld("b.org", tied("Twice"));
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    expect(await get("file", "id=speed")).toEqual([
+      200,
+      { path: "projects/fox.org", text, version: textVersion(text) },
+    ]);
+    expect(await get("file", "id=gone")).toEqual([
+      404,
+      { error: "no note has the ID gone" },
+    ]);
+    expect(await get("file", "id=twice")).toEqual([
+      409,
+      {
+        error:
+          "the ID twice is in a.org and b.org: delete one of the notes, or give it another ID",
+      },
+    ]);
+  },
+  SLOW,
+);
+
+test(
+  "the action id writes an ID into a heading without one, and answers it",
+  async () => {
+    putOld("journal.org", "* Replay\nIt sleeps.\n");
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    const now = read("journal.org");
+    const heading = { at: 0, version: textVersion(now) };
+    const [status, json] = await post("note", {
+      file: "journal.org",
+      heading,
+      action: "id",
+    });
+    expect([status, json]).toEqual([
+      200,
+      {
+        kind: "done",
+        id: expect.stringMatching(/^replay-[a-z0-9]+$/),
+        files: written("journal.org"),
+      },
+    ]);
+    expect(read("journal.org")).toStartWith(
+      `* Replay\n:PROPERTIES:\n:ID:       ${(json as { id: string }).id}\n:END:\n`,
+    );
+  },
+  SLOW,
+);
+
+test(
+  "the open route opens a notes file with the file-opener, at a line for a command",
+  async () => {
+    putOld("projects/fox.org", "* Fox\n");
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    const log = `${dir}-opened`;
+    const open = async (fileOpener: string, body: unknown) => {
+      const res = await openNotesFile(
+        new Request("http://127.0.0.1/api/org/open", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+        org,
+        fileOpener,
+        ["sh", "-c", 'printf "%s\\n" "$1" >>"$0"', log],
+      );
+      return [res.status, await res.json()];
+    };
+    const full = join(dir, "projects/fox.org");
+    // A command gets +LINE and the path.
+    const command = `printf '%s\\n' >>${log}`;
+    expect(await open(command, { path: "projects/fox.org", line: 12 })).toEqual(
+      [200, { file: full }],
+    );
+    // The desktop's opener gets the path alone.
+    expect(
+      await open("desktop", { path: "projects/fox.org", line: 3 }),
+    ).toEqual([200, { file: full }]);
+    expect(readFileSync(log, "utf8")).toBe(`+12\n${full}\n${full}\n`);
+    rmSync(log);
+    expect((await open("desktop", { path: "../fox.org" }))[0]).toBe(400);
+    expect((await open("desktop", { path: "fox.org", line: 0 }))[0]).toBe(400);
+    expect(await open("desktop", { path: "gone.org" })).toEqual([
+      404,
+      { error: "there is no notes file gone.org" },
+    ]);
   },
   SLOW,
 );

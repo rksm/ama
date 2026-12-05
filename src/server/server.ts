@@ -87,7 +87,7 @@ import {
   notesRoute,
   renameSectionRoute,
 } from "./notes.ts";
-import { notesFolder, OrgNotes, orgRoute } from "./org.ts";
+import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -810,6 +810,12 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (notes
           ? editNoteRoute(req, req.params.id, notes, editor)
+          : errorResponse(404, "Not found")),
+      "/api/org/open": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        (org
+          ? openNotesFile(req, org, store.getConfig().fileOpener, opener)
           : errorResponse(404, "Not found")),
       "/api/org/:what": (req, server) =>
         checkHost(req, server.port, tailnet) ??

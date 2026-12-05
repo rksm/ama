@@ -140,10 +140,14 @@ export interface NewNoteRequest {
   tie: TieRequest | null;
 }
 
-/** POST /api/org/note: a change of one note, which `heading` names in `file`. Tags change by ama's labels. */
+/**
+ * POST /api/org/note: a change of one note, which `heading` names in `file`.
+ * Tags change by ama's labels. "id" gives the note an ID when it has none
+ * (D6), and the answer names it.
+ */
 export type NoteChangeRequest = { file: string; heading: Name } & (
   | ({ action: "edit" } & Edit)
-  | { action: "done" | "open" | "delete" }
+  | { action: "done" | "open" | "delete" | "id" }
   | { action: "tags"; add: string[]; remove: string[] }
   | { action: "move"; to: Place }
 );
@@ -158,7 +162,8 @@ export interface AcceptRequest extends Edit {
  * that the change wrote. The cache and the stream get it only with the
  * watch's next report, so a page goes on with these texts.
  *
- * - done (200): the change is made. A new note has its `id`.
+ * - done (200): the change is made. A new note has its `id`, and so has
+ *   the answer of the action "id".
  * - overlap (409): the edit and the file changed the same lines. Nothing
  *   is written. `text` is the merge with its marks, and `base` the text
  *   that the next accept starts from.
@@ -353,6 +358,7 @@ export function readNoteChange(body: unknown): NoteChangeRequest | string {
     case "done":
     case "open":
     case "delete":
+    case "id":
       return { ...named, action: b.action };
     case "tags": {
       const add = readLabels(b.add, "add");
@@ -366,7 +372,7 @@ export function readNoteChange(body: unknown): NoteChangeRequest | string {
       return typeof to === "string" ? to : { ...named, action: "move", to };
     }
     default:
-      return 'the action is "edit", "done", "open", "tags", "move", or "delete"';
+      return 'the action is "edit", "done", "open", "tags", "move", "delete", or "id"';
   }
 }
 
