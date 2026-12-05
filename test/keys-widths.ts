@@ -227,20 +227,28 @@ beforeAll(async () => {
   store.changeLabels(summaryKey("local", second), ["urgent"], []);
   store.setError(summaryKey("local", second), LONG_ERROR);
   await session.reportAgent(pane, "fake", "blocked");
-  const noted = await fetch(new URL("api/org/notes", base), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      origin: dashboard.url.origin,
-    },
-    body: JSON.stringify({
-      title: NOTE_TITLE,
-      text: NOTE_TEXT,
-      todo: "TODO",
-      labels: LABELS,
-      to: null,
-      tie: { source: `ama:local:${pane}#${REPLY}`, range: null, what: "reply" },
-    }),
+  const post = (path: string, body: object) =>
+    fetch(new URL(path, base), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: dashboard?.url.origin ?? "",
+      },
+      body: JSON.stringify(body),
+    });
+  // A Markdown note for the old notes page, until step 5 removes it.
+  const old = await post("api/notes", {
+    body: `# ${NOTE_TITLE}\n\n${NOTE_TEXT}`,
+    labels: LABELS,
+  });
+  if (!old.ok) throw new Error(`no note: ${await old.text()}`);
+  const noted = await post("api/org/notes", {
+    title: NOTE_TITLE,
+    text: NOTE_TEXT,
+    todo: "TODO",
+    labels: LABELS,
+    to: null,
+    tie: { source: `ama:local:${pane}#${REPLY}`, range: null, what: "reply" },
   });
   if (!noted.ok) throw new Error(`no note: ${await noted.text()}`);
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
