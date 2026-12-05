@@ -1847,40 +1847,44 @@ export async function runScript(
   what = "reading the transcript",
   timeout = READ_TIMEOUT_MS,
 ): Promise<string | null> {
-  // A stuck command would otherwise hold a refresh slot or a request for
-  // good. Every wait races this deadline: after a kill, a child of `sh`, or
-  // the shared SSH master of a remote machine, can keep the pipes open.
-  const deadline = AbortSignal.any([
-    AbortSignal.timeout(timeout),
-    ...(signal ? [signal] : []),
-  ]);
+  signal?.throwIfAborted();
   const proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
     stdin: new Blob([script]),
     stdout: "pipe",
     stderr: "pipe",
-    signal: deadline,
   });
-  // Made after the spawn: a spawn that throws must not leave it unhandled.
-  const late = new Promise<never>((_, reject) =>
-    deadline.addEventListener("abort", () =>
-      reject(
-        new Error(
-          `${what} took more than ${timeout / 1000} s, or the server stopped`,
-        ),
+  // A stuck command would otherwise hold a refresh slot or a request for
+  // good. Every wait races `late`: after a kill, a child of `sh`, or the
+  // shared SSH master of a remote machine, can keep the pipes open. The
+  // finally drops the timer and the listener: while either lives, it holds
+  // `late`, whose races hold the output.
+  const { promise: late, reject } = Promise.withResolvers<never>();
+  const stop = () => {
+    proc.kill();
+    reject(
+      new Error(
+        `${what} took more than ${timeout / 1000} s, or the server stopped`,
       ),
-    ),
-  );
-  const output = Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const [text, stderr] = await Promise.race([output, late]);
-  const code = await Promise.race([proc.exited, late]);
-  if (code === 1) return null;
-  if (code !== 0) {
-    throw new Error(`${what} failed (${code}): ${stderr.trim()}`);
+    );
+  };
+  const timer = setTimeout(stop, timeout);
+  signal?.addEventListener("abort", stop);
+  try {
+    const output = Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    const [text, stderr] = await Promise.race([output, late]);
+    const code = await Promise.race([proc.exited, late]);
+    if (code === 1) return null;
+    if (code !== 0) {
+      throw new Error(`${what} failed (${code}): ${stderr.trim()}`);
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
   }
-  return text;
 }
 
 const READ_TIMEOUT_MS = 30_000;

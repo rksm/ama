@@ -591,7 +591,7 @@ async function askAntigravity(
   cwd: string | undefined,
   run: ProgramRun,
 ): Promise<ProgramInfo> {
-  const { proc, script, late } = spawnProgram("antigravity", ssh, cwd, {
+  const { proc, script, late, end } = spawnProgram("antigravity", ssh, cwd, {
     ...run,
     args: ["models"],
   });
@@ -613,7 +613,7 @@ async function askAntigravity(
   try {
     return antigravityInfo(await Promise.race([read(), late]));
   } finally {
-    proc.kill();
+    end();
   }
 }
 
@@ -715,17 +715,6 @@ function spawnProgram(
   cwd: string | undefined,
   run: ProgramRun,
 ) {
-  // A stuck command must not hold the request for good. After a kill, the
-  // shared SSH master of a remote machine can keep the pipes open, so every
-  // wait races this deadline.
-  const deadline = AbortSignal.timeout(PROBE_MS);
-  const late = new Promise<never>((_, reject) =>
-    deadline.addEventListener("abort", () =>
-      reject(
-        new Error(`${program} took more than ${PROBE_MS / 1000} s to answer`),
-      ),
-    ),
-  );
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("HERDR_")),
   );
@@ -744,9 +733,23 @@ function spawnProgram(
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    signal: deadline,
   });
-  return { proc, script, late };
+  // A stuck command must not hold the request for good. After a kill, the
+  // shared SSH master of a remote machine can keep the pipes open, so every
+  // wait races `late`. Callers call `end` when done: until then, the timer
+  // holds `late`, whose races hold the answer.
+  const { promise: late, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    proc.kill();
+    reject(
+      new Error(`${program} took more than ${PROBE_MS / 1000} s to answer`),
+    );
+  }, PROBE_MS);
+  const end = () => {
+    clearTimeout(timer);
+    proc.kill();
+  };
+  return { proc, script, late, end };
 }
 
 /**
@@ -763,7 +766,7 @@ export async function talk<T>(
   input: object[],
   answer: (line: Record<string, unknown>) => T | undefined,
 ): Promise<T> {
-  const { proc, script, late } = spawnProgram(program, ssh, cwd, run);
+  const { proc, script, late, end } = spawnProgram(program, ssh, cwd, run);
   // The write sits in read(): a write that fails before the race starts
   // would leave the deadline's rejection unhandled.
   const read = async (): Promise<T> => {
@@ -798,6 +801,6 @@ export async function talk<T>(
   try {
     return await Promise.race([read(), late]);
   } finally {
-    proc.kill();
+    end();
   }
 }

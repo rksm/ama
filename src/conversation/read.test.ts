@@ -1,3 +1,4 @@
+import { heapStats } from "bun:jsc";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -26,6 +27,7 @@ import {
   readsTranscript,
   readTaskOutput,
   readTasks,
+  runScript,
   shellQuote,
   transcriptPaths,
 } from "./read.ts";
@@ -236,6 +238,23 @@ test("a transcript that cannot be read is an error, not an empty page", async ()
   await expect(newestPage(pi(path), machine)).rejects.toThrow("cannot read");
   const { fresh } = await follow(pi(path), machine, 0, () => {}).ended;
   expect(fresh).toBe(false); // the browser tries again after the retry delay
+});
+
+test("a finished script's output is not held until its deadline", async () => {
+  // The deadline's timer and the caller's abort listener lived on after
+  // the script, and held its output through the race.
+  const request = new AbortController().signal;
+  const extra = () => {
+    Bun.gc(true);
+    return heapStats().extraMemorySize;
+  };
+  const before = extra();
+  for (let i = 0; i < 4; i++) {
+    const text = await runScript(`head -c ${8 * MB} /dev/zero`, null, request);
+    expect(text?.length).toBe(8 * MB);
+  }
+  // Before the fix, all four outputs stayed: 32 MB.
+  expect(extra() - before).toBeLessThan(16 * MB);
 });
 
 test("finds a Claude transcript by its session ID", async () => {
