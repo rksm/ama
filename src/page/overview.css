@@ -273,6 +273,20 @@
   td.text .merged-tag {
     margin: 0 1ch 0 0;
   }
+  /* How many closed branches an agent has that show no row of their own. */
+  .closed-count {
+    margin-left: 1ch;
+    color: var(--dim);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+  }
+  td.text .closed-count {
+    margin: 0 1ch 0 0;
+  }
+  /* A closed parent's row: its status reads "Closed". */
+  .s-closed {
+    color: var(--dim);
+  }
   /* What a folded row shows of the rows under it: their number and a
      square in each one's status. In the name's cell it is a button that
      unfolds them. */
@@ -324,7 +338,7 @@
     color: var(--dim);
     font-weight: 500;
   }
-  #agents tr.slim a.work {
+  #agents tr.slim:not(.compact) a.work {
     display: block;
     overflow: hidden;
     color: var(--dim);
@@ -616,7 +630,7 @@
     #agents .guides {
       --at: 50%;
     }
-    #agents td.pane :is(.fold-sum, .merged-tag) {
+    #agents td.pane :is(.fold-sum, .merged-tag, .closed-count) {
       display: none;
     }
   }
@@ -625,7 +639,8 @@
     #agents td.status {
       align-self: center;
     }
-    #agents td.status .badge {
+    #agents td.status .badge,
+    #agents tr.slim td.status .badge {
       display: block;
       width: 10px;
       height: 10px;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ClosedList } from "./closed.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import { agentOf, type RecordView, type RunnerFields } from "./records.ts";
@@ -746,4 +747,55 @@ test("The store remembers each model's window from the records, open and closed,
   expect(window("claude", "opus")).toBe(1_000_000);
   // A window belongs to its harness's model.
   expect(window("pi", "opus")).toBeNull();
+});
+
+test("a machine names its closed kin: each closed parent of a shown agent, up its line, and the closed branches of those and of shown agents", () => {
+  const closed = new ClosedList([]);
+  const store = new Store([{ id: "local", label: "storm" }], undefined, closed);
+  const ran = (id: string, fields: Parameters<typeof record>[0] = {}) =>
+    agentOf(record({ id, ...fields }));
+  const gone = {
+    at: 2000,
+    by: "exit" as const,
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  const close = (id: string, fields: Parameters<typeof record>[0] = {}) =>
+    store.recordClosedRunner(
+      "local",
+      ran(id, { ...fields, closed: gone }),
+      "one",
+    );
+  const kin = () =>
+    store.state().targets[0]?.closedKin?.map((a) => a.record.id);
+
+  // root (closed) > mid (closed) > leaf (open); open has a closed branch.
+  store.applySnapshot("local", {
+    workspaces: [],
+    agents: [ran("leaf", { branch: { parent: "mid", turns: 2 } }), ran("open")],
+  });
+  expect(kin()).toBeUndefined();
+  close("root");
+  close("mid", { branch: { parent: "root", turns: 1 } });
+  close("side", { branch: { parent: "open", turns: 1 } });
+  // A closed branch of a closed parent counts on that parent's row.
+  close("aside", { branch: { parent: "mid", turns: 1 } });
+  // Not kin: a closed agent on its own, a closed worker, and a closed
+  // branch of an agent that the machine does not list.
+  close("alone");
+  close("worker", { parent: "open" });
+  close("lost", { branch: { parent: "nobody", turns: 1 } });
+  expect(kin()).toEqual(["aside", "mid", "root", "side"]);
+  // What the dashboard knew at the close shows on the row.
+  expect(store.state().targets[0]?.closedKin?.[1]?.record.runner).toEqual(
+    expect.objectContaining({ branch: { parent: "root", turns: 1 } }),
+  );
+
+  // A forget takes an agent out, and the line above it with it.
+  closed.forget("local", "mid");
+  expect(kin()).toEqual(["side"]);
+  // Without the open agents, nothing is kin.
+  store.applySnapshot("local", { workspaces: [], agents: [] });
+  expect(kin()).toBeUndefined();
 });

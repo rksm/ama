@@ -379,3 +379,48 @@ test("a merge marks its source's row and its target's row", async () => {
   expect(await lines(b)).toEqual(["⑂ turn 2", "⇢ relay reconnect just now"]);
   expect(await lines("relay")).toEqual(["⇠ merged reconnect B just now"]);
 });
+
+test("a closed parent stays as a dim row over its open branches, RET shows its closed conversation, and a row counts its closed branches", async () => {
+  await session.ama(["agent", "close", b]);
+  await overview("?sort=age-desc");
+  await until(`${row(b)}?.classList.contains("slim")`);
+  // The closed branch keeps its place under the root, with its open rows under it.
+  const drawn = await rows();
+  const from = drawn.indexOf("relay 0");
+  expect(drawn.slice(from, from + 4)).toEqual([
+    "relay 0",
+    `${b} 1 slim`,
+    "review 2",
+    `${header} 2`,
+  ]);
+  expect(
+    await js<string>(`${row(b)}.querySelector(".badge").textContent`),
+  ).toBe("Closed");
+  expect(
+    await js<string>(`${row(b)}.querySelector("td.note").textContent`),
+  ).toBe("closed just now");
+  // A closed row takes no action on an agent, and no menu.
+  expect(await js<boolean>(`!${row(b)}.querySelector("button.more")`)).toBe(
+    true,
+  );
+  await select(b);
+  await press("S");
+  await press("u");
+  expect(await echo()).toBe("This agent is closed");
+  // ^ on a branch of the closed parent selects it, and RET shows what it did.
+  await select(header);
+  await press("^");
+  expect(await selected()).toEqual([`agent local/${b}`]);
+  await press("RET");
+  await until(`location.pathname.startsWith("/closed/")`);
+  expect(await js<string>("location.pathname")).toBe(`/closed/local/${b}`);
+
+  // A closed branch without open rows under it shows as a count on its parent.
+  await session.ama(["agent", "close", header]);
+  await overview("?sort=age-desc");
+  await until(`!!${row(b)}.querySelector(".closed-count")`);
+  expect(
+    await js<string>(`${row(b)}.querySelector(".closed-count").textContent`),
+  ).toBe("+1 closed");
+  expect((await rows()).includes(`${header} 2`)).toBe(false);
+});

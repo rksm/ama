@@ -41,6 +41,7 @@ import {
   aiOnly,
   buildView,
   canMarkUnread,
+  closedAddress,
   conversationAddress,
   countLabels,
   countStatuses,
@@ -619,7 +620,10 @@ export function openOverview(
         `<span class="meta lineage" title="${esc(title)}">${html}</span>`;
       const path = chain
         .toReversed()
-        .map((r) => `<b>${esc(nameOf(r))}</b>`)
+        .map(
+          (r) =>
+            `<b>${esc(nameOf(r))}</b>${r.agent.record.runner.closed ? " (closed)" : ""}`,
+        )
         .join(" › ");
       if (kind === "worker") {
         const title = parent
@@ -702,7 +706,7 @@ export function openOverview(
       const squares = below
         .map(
           ({ row: r }) =>
-            `<span class="square s-${r.status}" title="${esc(r.agent.record.name || r.agent.record.id)}"></span>`,
+            `<span class="square s-${r.agent.record.runner.closed ? "closed" : r.status}" title="${esc(r.agent.record.name || r.agent.record.id)}"></span>`,
         )
         .join("");
       const unread = below.some((n) => n.listed && isUnread(n.row.agent));
@@ -727,6 +731,13 @@ export function openOverview(
         : "";
       const folded = at?.folded ? foldSummary(row, at.node) : "";
       const foldedInLink = at?.folded ? foldSummary(row, at.node, true) : "";
+      // The closed branches that have no row of their own under this one.
+      const gone = (closedBranches.get(agentKey(row)) ?? []).filter(
+        (branch) => !at?.node.children.some((child) => child.row === branch),
+      );
+      const goneTag = gone.length
+        ? `<span class="closed-count" title="${esc(`${gone.length === 1 ? "A closed branch" : "Closed branches"}: ${gone.map((r) => r.agent.record.name || r.agent.record.id).join(", ")}. The log of branches (C-x g) shows ${gone.length === 1 ? "it" : "them"}.`)}">+${gone.length} closed</span>`
+        : "";
       const stored = row.agent.summary;
       const summary = stored?.summary;
       const stale = row.stale;
@@ -783,6 +794,12 @@ export function openOverview(
           : "";
       const id = `${row.target.id}/${record.id}`;
       const ids = `data-id="${esc(id)}" data-machine="${esc(row.target.id)}" data-pane="${esc(record.id)}"`;
+      // A slim row says why it shows though no filter lists it: a closed
+      // parent of an open agent, or an open one that the filters hide.
+      const { closed } = record.runner;
+      const unlisted = closed
+        ? `<span class="muted" title="Closed ${esc(when(closed.at))}">closed ${esc(age(closed.at, now))}</span>`
+        : UNLISTED;
       // A runner that was too old for an action, or did not answer.
       const restart = row.agent.restart
         ? `<div class="error">${esc(row.agent.restart)} <button type="button" class="button" data-act="restart" ${ids}>Restart</button></div>`
@@ -834,8 +851,11 @@ export function openOverview(
           row.date === null
             ? ""
             : `<span title="${esc(when(row.date))}">${shortAge(row.date, Date.now())}</span>`;
-        const what = at?.node.listed === false ? UNLISTED : work;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line"><button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
+        const what = at?.node.listed === false ? unlisted : work;
+        const dot = closed
+          ? `<span class="dot s-closed" title="Closed"></span>`
+          : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div></td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -854,14 +874,14 @@ export function openOverview(
       // An ancestor that the filters hide: one dim line that keeps the tree's shape.
       if (at?.node.listed === false)
         return `<tr class="${classes} slim" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}>
-      <td data-label="Status" class="status"><span class="badge s-${row.status}">${status}</span></td>
+      <td data-label="Status" class="status"><span class="badge s-${closed ? "closed" : row.status}">${closed ? "Closed" : status}</span></td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}</td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${folded}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${esc(name)}</span>${goneTag}${folded}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}</td>
-      <td data-label="State and next step" class="note">${UNLISTED}</td>
-      <td class="text">${workLink(conversationUrl(row), `${foldedInLink}${UNLISTED}`, `data-act="conversation" data-id="${esc(id)}"`)}</td>
+      <td data-label="State and next step" class="note">${unlisted}</td>
+      <td class="text">${workLink(conversationUrl(row), `${foldedInLink}${unlisted}`, `data-act="conversation" data-id="${esc(id)}"`)}</td>
       <td data-label="Last activity" class="when">${row.date === null ? "" : `<span class="meta">${esc(age(row.date, now))}</span>`}</td>
-      <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
+      <td class="more">${closed ? "" : `<button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button>`}</td>
     </tr>`;
       // A narrow window shows one text in place of the work and the next step
       // (overview.css): what an agent that waits for Robert asks or needs, else
@@ -877,14 +897,14 @@ export function openOverview(
         .join("\n");
       const text = workLink(
         conversationUrl(row),
-        `${merges.tag}${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
+        `${merges.tag}${goneTag}${foldedInLink}${shown ? fmt(shown) : `<span class="muted">—</span>`}`,
         `data-act="conversation" data-id="${esc(id)}"`,
         full || undefined,
       );
       return `<tr class="${classes}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${waiting}>
       <td data-label="Status" class="status"><button type="button" class="badge s-${row.status}" title="Set the status by hand, until the next summary" ${statusMenu}>${status}</button><span class="meta">${harness}</span>${flags ? `<span class="flags">${flags}</span>` : ""}</td>
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
-      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}</td>
+      <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
@@ -969,8 +989,13 @@ export function openOverview(
       return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
     }
 
+    /** The page of the row's conversation: a closed agent of the outline has the closed one's. */
     function conversationUrl(row: Row): string {
-      return conversationAddress(row.target.label, row.agent.record.id);
+      const { id, runner } = row.agent.record;
+      return (runner.closed ? closedAddress : conversationAddress)(
+        row.target.label,
+        id,
+      );
     }
 
     /**
@@ -1036,6 +1061,15 @@ export function openOverview(
           if (!known || known.note.at < note.at)
             mergedInto.set(key, { target, note });
         }
+      // The closed branches of each agent, which its row counts.
+      closedBranches = new Map();
+      for (const row of all) {
+        const parent = parentOf(row);
+        if (!row.agent.record.runner.closed || !parent) continue;
+        if (kindOf(row) !== "branch") continue;
+        const key = agentKey(parent);
+        closedBranches.set(key, [...(closedBranches.get(key) ?? []), row]);
+      }
       if (!groups.length)
         return `<tr><td colspan="${columnCount()}" class="empty">No agents match these filters.</td></tr>`;
       return groups
@@ -1443,7 +1477,10 @@ export function openOverview(
         animate && !reducedMotion.matches
           ? rowTops()
           : new Map<string, number>();
-      byId("rows").innerHTML = bodyHtml(table.groups, table.rows);
+      byId("rows").innerHTML = bodyHtml(table.groups, [
+        ...table.rows,
+        ...table.kin,
+      ]);
       if (before.size) animateMoves(before);
       if (focused?.act && focused.id) {
         const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
@@ -3130,6 +3167,8 @@ export function openOverview(
     let parentOf = parents([]);
     /** Each merged source's newest merge and its target, by the source's row key. */
     let mergedInto = new Map<string, { target: Row; note: MergeNote }>();
+    /** Each agent's closed branches of the last render, by the agent's row key. */
+    let closedBranches = new Map<string, Row[]>();
     /** All listed agents of the last render, also those that the filters hide. */
     let listedRows: Row[] = [];
 
@@ -3195,12 +3234,22 @@ export function openOverview(
       else setLabel(to, choice);
     }
 
-    function selectedAgent(): Row | undefined {
+    /** The selected row's agent, also a closed one of the outline. */
+    function selectedRow(): Row | undefined {
       const key = selectedItem()?.key;
       return (
         (key === undefined ? undefined : placed.get(key)?.node.row) ??
         shownGroups.flatMap((g) => g.rows).find((r) => agentKey(r) === key)
       );
+    }
+
+    /**
+     * The selected open agent. A closed row of the outline takes only the
+     * commands that read it: its conversation, its parent, and the log.
+     */
+    function selectedAgent(): Row | undefined {
+      const row = selectedRow();
+      return row?.agent.record.runner.closed ? undefined : row;
     }
 
     /** The selected row's place in the outline, when it has one. */
@@ -3217,7 +3266,7 @@ export function openOverview(
 
     /** ^: selects the row that the selected branch or worker hangs under. */
     function selectParent() {
-      const row = selectedAgent();
+      const row = selectedRow();
       if (!row) return echo("No agent selected");
       const at = selectedPlace();
       if (at?.parent) return select(agentKey(at.parent.node.row), true);
@@ -3313,6 +3362,13 @@ export function openOverview(
     /** Runs an action on the selected agent, or says why not. */
     function withAgent(action: (row: Row) => void): void {
       const row = selectedAgent();
+      if (row) action(row);
+      else echo(selectedRow() ? "This agent is closed" : "No agent selected");
+    }
+
+    /** As withAgent, for an action that a closed row of the outline takes too. */
+    function withRow(action: (row: Row) => void): void {
+      const row = selectedRow();
       if (row) action(row);
       else echo("No agent selected");
     }
@@ -3568,7 +3624,7 @@ export function openOverview(
       "branch-parent": selectParent,
       "next-branch": () => stepBranch(1),
       "previous-branch": () => stepBranch(-1),
-      "branch-log": () => withAgent(openBranchLog),
+      "branch-log": () => withRow(openBranchLog),
 
       open: () => {
         if (selectedItem()?.header) foldGroup();
@@ -3766,11 +3822,9 @@ export function openOverview(
         else echo("No row selected");
       },
       "copy-agent-id": () =>
-        withAgent((r) =>
-          copy(r.agent.record.id, copyButtonOf("copy-agent-id")),
-        ),
+        withRow((r) => copy(r.agent.record.id, copyButtonOf("copy-agent-id"))),
       "copy-agent-link": () =>
-        withAgent((r) =>
+        withRow((r) =>
           copy(
             agentMarkdownLink({
               machine: r.target.label,
@@ -3800,11 +3854,11 @@ export function openOverview(
           const cwd = openFiles ? r.agent.record.cwd : null;
           openLinks(summary?.links ?? [], files, cwd, r.target.label, signal);
         }),
-      conversation: () => withAgent((r) => go(root, conversationUrl(r))),
+      conversation: () => withRow((r) => go(root, conversationUrl(r))),
       "conversation-other-window": () =>
-        withAgent((r) => displayOtherWindow(root, conversationUrl(r), true)),
+        withRow((r) => displayOtherWindow(root, conversationUrl(r), true)),
       "display-other-window": () =>
-        withAgent((r) => displayOtherWindow(root, conversationUrl(r))),
+        withRow((r) => displayOtherWindow(root, conversationUrl(r))),
       narrow: () => {
         const row = selectedAgent() ?? selectedWorkspaceHeader();
         if (!row) return echo("Select an agent or a workspace header first");
