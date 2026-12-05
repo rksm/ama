@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   truncate,
   writeFile,
 } from "node:fs/promises";
@@ -700,12 +701,20 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       model: model ? `${model.provider}/${model.id}` : null,
     });
     const gap = text === "" || text.endsWith("\n") ? "" : "\n";
-    await appendFile(file, `${gap}${lines.join("\n")}\n`);
+    const appended = `${gap}${lines.join("\n")}\n`;
+    await appendFile(file, appended);
     // Pi did not load a merge whose switch failed or was cancelled, so the
-    // file must not hold it either, also when Pi answers after the limit.
-    // lessismore: after the limit without an answer, the file keeps the
-    // merge, and Pi may load it later. Revisit when a switch hangs in use.
-    const undo = () => truncate(file, Buffer.byteLength(text));
+    // file must not hold it either, also when Pi answers after the limit,
+    // but only while the merge's lines still end the file: after the limit,
+    // the next prompt may have run, and its entries stay.
+    // lessismore: after the limit without an answer, or after entries that
+    // followed the merge, the file keeps the merge. Revisit when a switch
+    // hangs in use.
+    const before = Buffer.byteLength(text);
+    const undo = async () => {
+      if ((await stat(file)).size === before + Buffer.byteLength(appended))
+        await truncate(file, before);
+    };
     const switching = call("switch_session", { sessionPath: file }).then(
       async (switched) => {
         if (switched.cancelled !== true) return;

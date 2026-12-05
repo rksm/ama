@@ -289,6 +289,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // query that goes on with the Claude that runs, at once. So the list
     // starts empty with each query. The runner empties it for a new harness.
     onEvent({ type: "background", tasks: [] });
+    // A new Claude owes no answer to the frames of a merge.
+    owed = 0;
     // The prompts, as the SDK reads them. Each one is taken once the SDK asks
     // for the next one, which it does after it wrote this one to Claude's
     // stdin. One that Claude never took fails, so that the runner keeps it in
@@ -593,6 +595,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             answered = null;
             return;
           }
+          // Claude takes its input in order, so after a real turn no frame
+          // of a merge still owes an answer: one that came during the turn
+          // went nowhere.
+          owed = 0;
           calls.clear();
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
@@ -854,6 +860,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   async function merge(history: MergeHistory) {
     const run = live;
     if (run.working) throw new Error("Claude works on a turn");
+    // A late answer to an earlier merge's frame would count as this one's.
+    if (owed > 0)
+      throw new Error("Claude has not answered an earlier merge's frames yet");
     const marker = (text: string): ClaudeMessage => ({
       type: "user",
       message: { role: "user", content: text },
