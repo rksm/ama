@@ -38,7 +38,11 @@ import {
   rewindRanges,
   viewPrefix,
 } from "../conversation/entries.ts";
-import { harnessName, sideName } from "../conversation/marker.ts";
+import {
+  harnessName,
+  readBranchStart,
+  sideName,
+} from "../conversation/marker.ts";
 import type { StintStart } from "../conversation/read.ts";
 import type { Subagent } from "../conversation/subagents.ts";
 import type { BackgroundTask, Tasks } from "../conversation/tasks.ts";
@@ -3012,6 +3016,21 @@ export function openConversation(
     }
 
     /**
+     * The marker of a branch's start that went before the branch's first
+     * prompt, folded into a line that names the parent: what ama told the
+     * agent there (BRIEF.org, "The start marker").
+     */
+    function branchStartDetails(marker: string | undefined): HTMLElement[] {
+      const start = marker === undefined ? null : readBranchStart(marker);
+      if (!start) return [];
+      const node = el("details", "view branch-start");
+      const summary = el("summary", "", `branch of ${start.parentName}`);
+      summary.title = "What ama told the agent here: that it is a branch";
+      node.append(summary, el("pre", "", start.note));
+      return [node];
+    }
+
+    /**
      * A page that the agent showed with ama show, in a frame that the
      * server's policy sandboxes (src/server/artifacts.ts). The frame's script
      * posts its page's height (see the message listener below).
@@ -3064,6 +3083,7 @@ export function openConversation(
               // A rewind goes back only to a prompt since the newest switch.
               ...(earlierStint(entry.at) ? [] : [rewindButton(entry.at)]),
             ),
+            ...branchStartDetails(entry.branchStart),
             ...viewDetails(entry.view),
             html("markdown", markdown.prompt(entry.text, machine)),
             ...images(entry.images),

@@ -166,7 +166,7 @@ type Parse = (line: unknown, previous: unknown, at?: number) => Item[];
 
 /**
  * Each harness's parser, with the view blocks of Clippy's prompts split off
- * (entries.ts), a branch's first prompt without the marker of its start
+ * (entries.ts), the marker of a branch's start split off its first prompt
  * (promptBranch), and a prompt that a merge sent as its divider (promptMerge).
  */
 export const PARSERS: Record<string, Parse> = Object.fromEntries(
@@ -179,9 +179,8 @@ export const PARSERS: Record<string, Parse> = Object.fromEntries(
   }).map(([format, parse]): [string, Parse] => [
     format,
     (line, previous, at) =>
-      withoutView(parse(line, previous, at)).map((item) =>
-        promptMerge(promptBranch(item)),
-      ),
+      // The runner's marker comes first in the text, before Clippy's block.
+      withoutView(parse(line, previous, at).map(promptBranch)).map(promptMerge),
   ]),
 );
 

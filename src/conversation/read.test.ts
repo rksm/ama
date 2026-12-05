@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
+import { branchStartPrefix, branchStartText } from "./marker.ts";
 import {
   type Agent,
   follow,
@@ -1826,6 +1827,28 @@ test("a prompt from Clippy's box comes without its view block, which the entry k
     kind: "prompt",
     text: "Which agents work on PRs?",
     view,
+  });
+  // A branch's first prompt holds the marker of its start before the block.
+  const start = branchStartText({
+    agent: "b2",
+    name: "try b",
+    parent: "a1",
+    parentName: "relay",
+    turns: 2,
+    folder: "/tmp/relay",
+  });
+  expect(
+    parseLines(
+      line(
+        `${branchStartPrefix(start)}${viewPrefix(view)}Which agents work on PRs?`,
+      ),
+      "claude",
+    )[0],
+  ).toMatchObject({
+    kind: "prompt",
+    text: "Which agents work on PRs?",
+    view,
+    branchStart: start,
   });
   // Text that only looks like a block, later in the prompt, stays.
   const quoted = `See this:\n${viewPrefix(view)}`;
