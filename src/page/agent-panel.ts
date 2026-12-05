@@ -79,7 +79,12 @@ import {
   createCompletion,
   recentMessages,
 } from "./completion.ts";
-import { createCopilot, DOCUMENT_AFTER, documentBefore } from "./copilot.ts";
+import {
+  createCopilot,
+  DOCUMENT_AFTER,
+  documentBefore,
+  draftWindow,
+} from "./copilot.ts";
 import { ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import {
@@ -1074,18 +1079,28 @@ export function createTextEditor(options: {
     box,
     preview: editor.preview,
     ask: async (draft, cursor, more, signal) => {
-      const before = documentBefore(
-        options.entries(),
-        options.completion().messages,
-        options.completion().copilotPrompt,
-      );
-      const body = { before, draft, after: DOCUMENT_AFTER, cursor, more };
+      // An org editor holds a file, which can be large, and no prompt: the
+      // model gets the file's text around the cursor, and nothing else.
+      const body = options.org
+        ? { before: "", after: "", ...draftWindow(draft, cursor), more }
+        : {
+            before: documentBefore(
+              options.entries(),
+              options.completion().messages,
+              options.completion().copilotPrompt,
+            ),
+            draft,
+            after: DOCUMENT_AFTER,
+            cursor,
+            more,
+          };
       return (await postJson<{ texts: string[] }>("/api/copilot", body, signal))
         .texts;
     },
     on: () => options.completion().copilot,
     delay: () => options.completion().copilotIdleDelay,
     insideText: () => options.completion().copilotInsideText,
+    org: options.org !== undefined,
     // The completion's list and a snippet's fields have the box's keys.
     busy: () => !completion.node.hidden || fields.active(),
     maxHeight: options.maxHeight,

@@ -6,7 +6,7 @@
 // tree's filters, and the match of a heading against them. It uses no Bun or
 // DOM APIs.
 
-import type { Heading, Tie } from "../shared/org.ts";
+import { type Heading, type Tie, tagError, tagOf } from "../shared/org.ts";
 import { agentName } from "./agent-links.ts";
 import { labelError } from "./view.ts";
 
@@ -142,8 +142,9 @@ export interface NewNoteRequest {
 
 /**
  * POST /api/org/note: a change of one note, which `heading` names in `file`.
- * Tags change by ama's labels. "id" gives the note an ID when it has none
- * (D6), and the answer names it.
+ * Tags change by org tags as written, in either case. A label's hyphen
+ * becomes "_" (tagOf), as in a new note's labels. "id" gives the note an
+ * ID when it has none (D6), and the answer names it.
  */
 export type NoteChangeRequest = { file: string; heading: Name } & (
   | ({ action: "edit" } & Edit)
@@ -290,6 +291,15 @@ function readPlace(value: unknown, key: string): Place | string {
   return typeof under === "string" ? under : { file: v.file, under };
 }
 
+/** The org tags of `value`, which may be missing, each label's hyphen as "_", or why it holds none. */
+function readTags(value: unknown, key: string): string[] | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string"))
+    return `${key} is a list of tags`;
+  const tags = value.map(tagOf);
+  return tags.map(tagError).find((e) => e !== null) ?? [...new Set(tags)];
+}
+
 /** The labels of `value`, which may be missing, or why it holds none. */
 function readLabels(value: unknown, key: string): string[] | string {
   if (value === undefined) return [];
@@ -378,9 +388,9 @@ export function readNoteChange(body: unknown): NoteChangeRequest | string {
     case "id":
       return { ...named, action: b.action };
     case "tags": {
-      const add = readLabels(b.add, "add");
+      const add = readTags(b.add, "add");
       if (typeof add === "string") return add;
-      const remove = readLabels(b.remove, "remove");
+      const remove = readTags(b.remove, "remove");
       if (typeof remove === "string") return remove;
       return { ...named, action: "tags", add, remove };
     }

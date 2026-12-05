@@ -117,6 +117,7 @@ export function apply(change: Change): void {
       openLinks: config.openLinks,
       filtersPerTab: config.filtersPerTab,
       completion: config.completion,
+      notesCopilot: config.notes.copilot,
       emacsSelection: config.emacsSelection,
       keyHints: config.keyHints,
       windmovePrompts: config.windmovePrompts,

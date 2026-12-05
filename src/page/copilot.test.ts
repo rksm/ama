@@ -3,7 +3,9 @@ import type { Entry } from "../conversation/entries.ts";
 import { DEFAULT_COMPLETION } from "./completion.ts";
 import {
   documentBefore,
+  draftWindow,
   follow,
+  MAX_BEFORE,
   nextPart,
   pauseAsks,
   type Suggestion,
@@ -77,10 +79,68 @@ test("A suggestion stays while it is typed on, and any other change drops it", (
   expect(follow(shown, "Please a no", 8)).toBeNull();
 });
 
-test("A pause asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
-  expect(pauseAsks("Say", 3, false)).toBe(true);
-  expect(pauseAsks("Say \n  ", 3, false)).toBe(true);
-  expect(pauseAsks("Say it", 3, false)).toBe(false);
-  expect(pauseAsks("Say it", 3, true)).toBe(true);
-  expect(pauseAsks("", 0, true)).toBe(false);
+test("A pause in the prompt box asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
+  expect(pauseAsks("Say", 3, false, false)).toBe(true);
+  expect(pauseAsks("Say \n  ", 3, false, false)).toBe(true);
+  expect(pauseAsks("Say it", 3, false, false)).toBe(false);
+  expect(pauseAsks("Say it\n\nmore", 6, false, false)).toBe(false);
+  expect(pauseAsks("Say it", 3, true, false)).toBe(true);
+  expect(pauseAsks("", 0, true, false)).toBe(false);
+});
+
+test("A pause in org source asks at the end of a paragraph, unless copilot-inside-text holds", () => {
+  const text = [
+    "* Kiln", // 0
+    "The timer counts", // 7
+    "down from the start. ", // 24
+    "", // 46
+    "- one", // 47
+    "- two", // 53
+    "* Glaze", // 59
+    "Slow cooling", // 67
+  ].join("\n");
+  const at = (line: string, offset = line.length) =>
+    text.indexOf(line) + offset;
+  const asks = (cursor: number, insideText = false) =>
+    pauseAsks(text, cursor, insideText, true);
+  // Before a blank line, white space after the cursor aside.
+  expect(asks(at("down from the start."))).toBe(true);
+  // Before a heading, and at the end of the text.
+  expect(asks(at("- two"))).toBe(true);
+  expect(asks(at("Slow cooling"))).toBe(true);
+  // In the middle of a paragraph and of a list, inside a line, and on a
+  // heading's line before its text.
+  expect(asks(at("The timer counts"))).toBe(false);
+  expect(asks(at("- one"))).toBe(false);
+  expect(asks(at("Slow cooling", 4))).toBe(false);
+  expect(asks(at("* Kiln"))).toBe(false);
+  // A line that only starts with stars is no heading.
+  expect(pauseAsks("one\n*bold*", 3, false, true)).toBe(false);
+  // copilot-inside-text asks anywhere, and an empty text never.
+  expect(asks(at("The timer counts", 3), true)).toBe(true);
+  expect(pauseAsks("", 0, false, true)).toBe(false);
+  expect(pauseAsks("", 0, true, true)).toBe(false);
+});
+
+test("An org editor sends the text around the cursor, cut at line starts, with the cursor's line whole", () => {
+  // A short text goes whole.
+  expect(draftWindow("* A\nb", 3)).toEqual({ draft: "* A\nb", cursor: 3 });
+  // A file of 200 kB: lines of 50 characters, the cursor inside a line.
+  const line = `${"x".repeat(49)}\n`;
+  const text = line.repeat(4_000);
+  const cursor = 100_000 + 7;
+  const { draft, cursor: at } = draftWindow(text, cursor);
+  expect(draft.length).toBeLessThanOrEqual(2 * MAX_BEFORE);
+  expect(draft.length).toBeGreaterThan(2 * MAX_BEFORE - 2 * line.length);
+  expect(draft.startsWith(line) && draft.endsWith("\n")).toBe(true);
+  expect(draft.slice(at)).toBe(text.slice(cursor, cursor + draft.length - at));
+  // A cursor's line longer than the window stays whole, at the file's
+  // start and at its end.
+  const long = "y".repeat(3 * MAX_BEFORE);
+  const longLine = `${long}\n${line}`;
+  expect(draftWindow(longLine, 2 * MAX_BEFORE).draft).toBe(`${long}\n`);
+  const lastLine = `${line.repeat(400)}${long}`;
+  const end = draftWindow(lastLine, lastLine.length - 5);
+  expect(end.draft).toBe(long);
+  expect(end.cursor).toBe(long.length - 5);
 });

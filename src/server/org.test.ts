@@ -748,6 +748,21 @@ test(
       remove: ["read-path"],
     });
     expect(read("journal.org")).toContain(" :cache:\n");
+    // Org tags go on and come off as written, in either case.
+    await post("note", {
+      ...eviction,
+      action: "tags",
+      add: ["URGENT", "Later"],
+      remove: [],
+    });
+    expect(read("journal.org")).toContain(" :cache:URGENT:Later:\n");
+    await post("note", {
+      ...eviction,
+      action: "tags",
+      add: [],
+      remove: ["URGENT", "cache"],
+    });
+    expect(read("journal.org")).toContain(" :Later:\n");
 
     // A card's edit of a heading without an ID: by its place in the text
     // that the page read, and that text's version.
@@ -853,7 +868,9 @@ test(
       { heading: { id: "x" }, action: "done" },
       { ...eviction, action: "edit", start: "x" },
       { ...eviction, action: "move", to: { file: "" } },
-      { ...eviction, action: "tags", add: ["No"] },
+      { ...eviction, action: "tags", add: ["no tag"] },
+      { ...eviction, action: "tags", remove: ["a:b"] },
+      { ...eviction, action: "tags", add: [3] },
       { ...eviction, file: "x.txt", action: "done" },
       { ...eviction, action: "move", to: { file: "../x.org", under: null } },
     ])

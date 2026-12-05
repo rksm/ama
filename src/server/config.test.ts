@@ -747,6 +747,17 @@ test("notes.todo-words reads as an org #+TODO line, with a done word", () => {
   );
 });
 
+test("notes.copilot is on by default and takes true or false", () => {
+  expect(DEFAULT_CONFIG.notes.copilot).toBe(true);
+  expect(parseConfig("notes:\n  copilot: false\n").notes).toEqual({
+    todoWords: DEFAULT_CONFIG.notes.todoWords,
+    copilot: false,
+  });
+  expect(() => parseConfig("notes:\n  copilot: sometimes\n")).toThrow(
+    "notes.copilot must be true or false",
+  );
+});
+
 test("meta-repo names an absolute path and needs a profile meta", () => {
   expect(DEFAULT_CONFIG.metaRepo).toBeNull();
   const config = parseConfig(
