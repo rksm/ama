@@ -791,6 +791,7 @@ keys:
     search: [/, C-s]
     show-log: []
     conversation: [v, RET]
+    conversation-other-window: [M-RET]
     forget: [k y]
   # The stats page at /stats.
   stats:

@@ -668,28 +668,28 @@ test("M-RET opens the archived conversation in the next window and focuses it, w
   expect(await selected()).toEqual(["local:resumable"]);
   // C-o opens in the other window (splitting side by side) and keeps window 1 active.
   await press("C-o");
-  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
   await until(
     `!!document.querySelector('.window[data-window="2"] #entries > [data-key]')`,
   );
   expect(
     await js<string | undefined>(
-      `document.querySelector(".window.active")?.dataset.window`,
+      `document.querySelector(".windows > .window.active")?.dataset.window`,
     ),
   ).toBe("1");
   expect(await js<string>("location.pathname")).toBe("/closed");
   // Close window 2, then M-RET splits side by side, opens the conversation, and focuses window 2.
   await press("C-x 1");
-  await until(`document.querySelectorAll(".window").length === 1`);
+  await until(`document.querySelectorAll(".windows > .window").length === 1`);
   await press("M-RET");
-  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
   await until(`location.pathname === "/closed/local/resumable"`);
   await until(
     `!!document.querySelector('.window[data-window="2"] #entries > [data-key]')`,
   );
   expect(
     await js<string | undefined>(
-      `document.querySelector(".window.active")?.dataset.window`,
+      `document.querySelector(".windows > .window.active")?.dataset.window`,
     ),
   ).toBe("2");
   // Back in window 1, M-RET reuses the existing next window and focuses it.
@@ -697,12 +697,12 @@ test("M-RET opens the archived conversation in the next window and focuses it, w
   await until(`location.pathname === "/closed"`);
   await press("M-RET");
   await until(`location.pathname === "/closed/local/resumable"`);
-  expect(await js<number>(`document.querySelectorAll(".window").length`)).toBe(
-    2,
-  );
+  expect(
+    await js<number>(`document.querySelectorAll(".windows > .window").length`),
+  ).toBe(2);
   expect(
     await js<string | undefined>(
-      `document.querySelector(".window.active")?.dataset.window`,
+      `document.querySelector(".windows > .window.active")?.dataset.window`,
     ),
   ).toBe("2");
 });
