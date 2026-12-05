@@ -3,9 +3,33 @@
 // Each menu is a transient, as magit's: one key opens the app's menu
 // (menu.ts) under an anchor, and a single key there runs an item or flips a
 // switch. The caller names where the commands act: the family, the branch
-// and the block at point, and the current branch.
+// and the block at point, and the current branch. The menus' keys are the
+// tables BRANCH_MENU, MERGE_MENU, and SIDE_MENU of keys.ts, with
+// config.yaml's keys.
 
-import type { EntryRef, FamilyJson } from "../view/branches.ts";
+import type { AgentView } from "../server/state.ts";
+import type { BranchJson, EntryRef, FamilyJson } from "../view/branches.ts";
+import type { MergeWay } from "../view/merge.ts";
+import { findMachine } from "../view/view.ts";
+import { askClose } from "./close-dialog.ts";
+import { askFork } from "./fork-dialog.ts";
+import { echo } from "./keyboard.ts";
+import {
+  BRANCH_MENU,
+  type Commands,
+  type KeySection,
+  MERGE_MENU,
+  SIDE_MENU,
+  type Table,
+  withKeys,
+} from "./keys.ts";
+import { type MenuItem, showMenu } from "./menu.ts";
+import { startMerge } from "./merge-box.ts";
+import { openPalette } from "./palette.ts";
+import { renameAgent } from "./runner-actions.ts";
+import { closeSide, hasSide, sideForkPrompt, toggleSide } from "./side.ts";
+import { savedKeys } from "./start.ts";
+import { store } from "./store.ts";
 
 /** Where the commands act: the log's row, or the conversation's selected block. */
 export interface BranchAt {
@@ -33,10 +57,135 @@ export interface BranchAt {
   signal: AbortSignal;
 }
 
+/** Whether the merge menu's switch closes the source after a merge. It holds for the tab, as magit's switches do for a session. */
+let closeSource = false;
+
+/**
+ * Shows a menu: each command of the table, with its configured key, and
+ * what `items` says it does now. A command without an item does not show.
+ */
+function openMenu<T extends Table>(
+  at: BranchAt,
+  table: T,
+  section: KeySection,
+  note: string,
+  items: Partial<
+    Record<Commands<T>, Omit<MenuItem, "key" | "label"> & { label?: string }>
+  >,
+): void {
+  const bound = withKeys(table, savedKeys(section));
+  const shown = bound.flatMap((s) =>
+    s.commands.flatMap((c) => {
+      const item = items[c.name as Commands<T>];
+      return item ? [{ label: c.label, ...item, key: c.keys[0] }] : [];
+    }),
+  );
+  showMenu(at.anchor, shown, { note, transient: true });
+}
+
+const branchOf = (at: BranchAt, key: string): BranchJson | undefined =>
+  at.family.branches.find((b) => b.id === key);
+
+/** A branch's name, as the menus and the merge box say it. */
+const nameOf = (branch: BranchJson): string =>
+  branch.agent?.name ?? `the part that ${branch.conversation} dropped`;
+
+const isOpen = (branch: BranchJson | undefined): boolean =>
+  !!branch?.agent && branch.agent.status !== "closed";
+
+/** The machine's label, as the side chats and merge boxes key their agents. */
+const machineLabel = (at: BranchAt): string => {
+  const machine = findMachine(
+    [...store.targets.values()].map((t) => t.info),
+    at.family.machine,
+  );
+  return machine?.label ?? at.family.machine;
+};
+
+/** The store's view of an open agent of the family. */
+function agentView(at: BranchAt, id: string): AgentView | undefined {
+  const machine = findMachine(
+    [...store.targets.values()].map((t) => t.info),
+    at.family.machine,
+  );
+  return machine ? store.targets.get(machine.id)?.agents.get(id) : undefined;
+}
+
+/** What the block at point is, in words, such as "turn 3" or "the newest turn". */
+function blockWords(at: BranchAt, branch: BranchJson): string {
+  const block = at.block;
+  if (!block) return "its newest turn";
+  const turn = branch.turns.findLast((t) => t.prompt.at <= block.at);
+  return turn ? `turn ${turn.number}, "${turn.text}"` : "the block";
+}
+
+// ---------------------------------------------------------------------------
+// The branch menu
+
 /** The branch menu: a new branch after the block at point, rename, close. */
 export function openBranchMenu(at: BranchAt): void {
-  void at;
+  const branch = branchOf(at, at.branch);
+  if (!branch) {
+    echo("The log does not know this branch yet");
+    return;
+  }
+  const open = isOpen(branch);
+  openMenu(at, BRANCH_MENU, "branch-menu", nameOf(branch), {
+    "branch-new": {
+      label: `New branch after ${blockWords(at, branch)}`,
+      run: () => newBranch(at, branch),
+    },
+    "branch-rename": {
+      disabled: !open,
+      ...(!open && { title: "Only an open branch takes a new name" }),
+      run: () => {
+        const view = agentView(at, branch.id);
+        if (view) renameAgent(at.notice, at.family.machine, view);
+        else echo("Only an open branch takes a new name");
+      },
+    },
+    "branch-close": {
+      disabled: !open,
+      run: () =>
+        void askClose(
+          at.notice,
+          at.signal,
+          at.family.machine,
+          branch.id,
+          "close",
+          machineLabel(at),
+        ),
+    },
+  });
 }
+
+/** Opens the branch dialog for a branch after the block at point. */
+function newBranch(at: BranchAt, branch: BranchJson): void {
+  const source = branchOf(at, branch.conversation);
+  if (!isOpen(source)) {
+    echo("A closed branch starts no branch. Resume it first, then branch it.");
+    return;
+  }
+  const block = at.block;
+  askFork({
+    show: at.show,
+    notice: at.notice,
+    signal: at.signal,
+    machine: at.family.machine,
+    agent: {
+      id: branch.conversation,
+      name: source?.agent?.name ?? null,
+      conversation: true,
+    },
+    where: `On ${machineLabel(at)}.`,
+    ...(block && {
+      at: { at: block.at, text: `After ${blockWords(at, branch)}.` },
+    }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The merge menu
 
 /**
  * The merge menu: the branch at point into the current one as a message,
@@ -44,10 +193,187 @@ export function openBranchMenu(at: BranchAt): void {
  * branch; and the switch that closes the source afterwards.
  */
 export function openMergeMenu(at: BranchAt): void {
-  void at;
+  const current = branchOf(at, at.current);
+  const point = branchOf(at, at.branch);
+  if (!current || !point) {
+    echo("The log does not know this branch yet");
+    return;
+  }
+  const source = point.id !== current.id ? nameOf(point) : "a branch";
+  const into = (way: MergeWay) => () => mergeInto(at, way);
+  openMenu(at, MERGE_MENU, "merge-menu", `Merge into ${nameOf(current)}`, {
+    "merge-message": {
+      label: `${source} into ${nameOf(current)}, as a message that it drafts`,
+      run: into("message"),
+    },
+    "merge-blocks": {
+      label: `${source} into ${nameOf(current)}, as picked blocks`,
+      run: into("blocks"),
+    },
+    "merge-turns": {
+      label: `${source} into ${nameOf(current)}, as all its turns`,
+      run: into("turns"),
+    },
+    "merge-into-other": {
+      label: `${nameOf(current)} into another branch`,
+      run: () => mergeOut(at),
+    },
+    "merge-close-source": {
+      checked: closeSource,
+      keepOpen: true,
+      run: () => {
+        closeSource = !closeSource;
+        openMergeMenu(at);
+      },
+    },
+  });
 }
+
+/** The branches that can be a merge's source: those with an agent, open or closed. */
+const sources = (at: BranchAt, not: string) =>
+  at.family.branches.filter((b) => b.agent && b.id !== not);
+
+/** Merges the branch at point into the current one, or a branch picked in the palette when the two are one. */
+function mergeInto(at: BranchAt, way: MergeWay): void {
+  const current = branchOf(at, at.current);
+  const point = branchOf(at, at.branch);
+  if (!current || !point) return;
+  if (point.id !== current.id) {
+    merge(at, point, current, way);
+    return;
+  }
+  pick(at, `Merge into ${nameOf(current)}`, sources(at, current.id), (b) =>
+    merge(at, b, current, way),
+  );
+}
+
+/** Merges the current branch into an open branch picked in the palette. */
+function mergeOut(at: BranchAt): void {
+  const current = branchOf(at, at.current);
+  if (!current) return;
+  pick(
+    at,
+    `Merge ${nameOf(current)} into`,
+    at.family.branches.filter((b) => b.id !== current.id && isOpen(b)),
+    (b) => merge(at, current, b, "message"),
+  );
+}
+
+/** Opens the merge box on the target's page. */
+function merge(
+  at: BranchAt,
+  source: BranchJson,
+  target: BranchJson,
+  way: MergeWay,
+): void {
+  if (!source.agent) {
+    echo("A dropped part has no agent to merge from. Make it a branch first.");
+    return;
+  }
+  if (!isOpen(target) || !target.agent) {
+    echo(`${nameOf(target)} takes no merge: its agent is closed`);
+    return;
+  }
+  startMerge(
+    machineLabel(at),
+    { id: target.id, name: target.agent.name },
+    { id: source.id, name: source.agent.name },
+    way,
+    closeSource,
+  );
+  at.show(target.agent.address);
+}
+
+/** Lists branches in the palette, and runs `run` with the picked one. */
+function pick(
+  at: BranchAt,
+  title: string,
+  branches: BranchJson[],
+  run: (branch: BranchJson) => void,
+): void {
+  if (!branches.length) {
+    echo("No other branch fits");
+    return;
+  }
+  openPalette(
+    branches.map((b) => ({
+      label: nameOf(b),
+      detail: `${b.agent?.harness ?? ""} · ${b.agent?.status ?? ""} · ${b.turns.length} own turns`,
+      run: () => run(b),
+    })),
+    title,
+    { signal: at.signal },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The side chat menu
 
 /** The side chat menu: ask at the block at point, keep the side chat as a branch, drop it. */
 export function openSideMenu(at: BranchAt): void {
-  void at;
+  const branch = branchOf(at, at.branch);
+  const agent = branch && branchOf(at, branch.conversation);
+  if (!branch || !agent?.agent) {
+    echo("The log does not know this branch yet");
+    return;
+  }
+  const key = `${machineLabel(at)}/${agent.id}`;
+  const has = hasSide(key);
+  const open = isOpen(agent);
+  openMenu(at, SIDE_MENU, "side-menu", `Side chat of ${nameOf(agent)}`, {
+    "side-ask": {
+      label: `Ask a side question at ${blockWords(at, branch)}`,
+      disabled: !open || has,
+      ...(has && { title: "This branch has a side chat already" }),
+      run: () => {
+        const turns =
+          agentView(at, agent.id)?.record.runner.turns ?? branch.turns.length;
+        toggleSide(
+          key,
+          turns,
+          at.block && {
+            at: at.block.at,
+            what: blockWords(at, branch),
+          },
+        );
+        if (agent.agent) at.show(agent.agent.address);
+      },
+    },
+    "side-keep": {
+      disabled: !has || !open,
+      run: () => keepSide(at, agent, key),
+    },
+    "side-drop": {
+      disabled: !has,
+      run: () => {
+        closeSide(key);
+        echo("Dropped the side chat");
+      },
+    },
+  });
+}
+
+/** Opens the branch dialog with the side chat as the branch's first prompt, after the block where it was asked. */
+function keepSide(at: BranchAt, agent: BranchJson, key: string): void {
+  const kept = sideForkPrompt(key);
+  if (!kept) {
+    echo("The side chat has no answer yet");
+    return;
+  }
+  askFork({
+    show: at.show,
+    notice: at.notice,
+    signal: at.signal,
+    machine: at.family.machine,
+    agent: {
+      id: agent.id,
+      name: agent.agent?.name ?? null,
+      conversation: true,
+    },
+    where: `On ${machineLabel(at)}.`,
+    ...(kept.at && {
+      at: { at: kept.at.at, text: `After ${kept.at.what}.` },
+    }),
+    side: { prompt: kept.prompt, close: () => closeSide(key) },
+  });
 }

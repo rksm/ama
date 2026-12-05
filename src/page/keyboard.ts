@@ -211,6 +211,8 @@ export interface KeyPage<T extends Table> {
   stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
+  /** The selector of the page's merge box (merge-box.ts). While the focus is in it, the "merge" bindings apply. */
+  merge?: string;
   /**
    * The page's notes (note.ts): while the focus is in a note's text field,
    * which `editor` selects, the "note-editor" bindings apply, and then the
@@ -4124,9 +4126,11 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
 /** The contexts of the bindings that apply where the focus is (see Context). */
 function contexts(): Context[] {
   const focus = document.activeElement;
-  const { panel, editor, notes } = active()?.page ?? {};
+  const { panel, editor, merge, notes } = active()?.page ?? {};
   // A row of the question form: an option's pick or its "Other" field
   // (question-form.ts).
+  // The merge box sits in the conversation's dock, its panel.
+  if (merge && focus?.closest(merge)) return ["merge", "text", "everywhere"];
   if (panel?.contains(focus) && focus?.closest(".question-page"))
     return ["question", "panel", "writing", "text", "everywhere"];
   if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
