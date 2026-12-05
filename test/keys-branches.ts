@@ -251,6 +251,30 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await press("M-<");
   await press("TAB");
   await until(`${blockWith("Start with A.")}?.hidden === false`);
+  // The open fold's line stays a block of the list: the moves by a block
+  // and by a line come back to it, and TAB closes it again.
+  const onFold = () =>
+    js<boolean>(
+      `document.querySelector("#entries > .selected")?.dataset.fold === "shared"`,
+    );
+  await press("n");
+  expect(await onFold()).toBe(false);
+  await press("p");
+  expect(await onFold()).toBe(true);
+  await press("<down>");
+  expect(await onFold()).toBe(false);
+  await press("<up>");
+  expect(await onFold()).toBe(true);
+  await press("TAB");
+  await until(`${blockWith("Start with A.")}?.hidden === true`);
+  expect(await onFold()).toBe(true);
+  // From the first block under the closed fold, a move by a line reaches it too.
+  await press("<down>");
+  expect(await onFold()).toBe(false);
+  await press("<up>");
+  expect(await onFold()).toBe(true);
+  await press("TAB");
+  await until(`${blockWith("Start with A.")}?.hidden === false`);
 
   await load(new URL("agents/local/root", base).href);
   await until(`!!document.querySelector(".branch-line")`);

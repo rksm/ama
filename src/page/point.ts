@@ -867,11 +867,32 @@ export function createPoint(options: {
     const from = focusBox();
     const scroller = areaOf(focusNode ?? null).scroller;
     const scrolled = scroller.scrollTop;
+    const block = options.block();
     move((selection) => lineStep(selection, direction));
     const to = focusBox();
     // The move scrolls, so the two boxes compare in the text's own place.
-    const lower =
-      to && from && to.top + scroller.scrollTop - scrolled > from.top + 1;
+    const toTop = to && to.top + scroller.scrollTop - scrolled;
+    const lower = to && from && (toTop as number) > from.top + 1;
+    const higher = to && from && (toTop as number) < from.top - 1;
+    // A block without text right after the block, as a fold's line, has no
+    // line for the browser's move, which went past it or stayed. A plain
+    // move stops on it, so every block of the list is in the keys' reach.
+    const all = allBlocks();
+    const beside = block && all[all.indexOf(block) + (down ? 1 : -1)];
+    const past = options.block() !== block || !(down ? lower : higher);
+    if (
+      beside &&
+      past &&
+      !marked &&
+      isCollapsed === true &&
+      focusNode &&
+      !blockEnds(beside)
+    ) {
+      document.getSelection()?.collapse(focusNode, focusOffset);
+      if (block.dataset.key !== undefined) options.select(block.dataset.key);
+      options.moveBlock(direction);
+      return undefined;
+    }
     if (!leaves || !focusNode || lower) return undefined;
     // No line below: the browser went to the line's end, or stayed.
     document.getSelection()?.collapse(focusNode, focusOffset);
@@ -945,8 +966,9 @@ export function createPoint(options: {
   }
 
   /** The first and the last text of the selected block. */
-  function blockEnds(): { first: Text; last: Text } | null {
-    const block = options.block();
+  function blockEnds(
+    block = options.block(),
+  ): { first: Text; last: Text } | null {
     const text = block && textOf(block);
     let first: Text | undefined;
     let last: Text | undefined;
