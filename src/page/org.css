@@ -1,0 +1,298 @@
+/*
+ * A rendered org text (org.ts): a file on the notes page, .org-file, and a
+ * note's card, .org-card. A page's sheet imports this one, as it imports
+ * note.css, and style.css holds the colors of both themes. Each mark that is
+ * no source text, such as a bullet, a box, a tag, a chip, or a fold mark, is
+ * an empty element whose text comes from CSS, so the cursor of point.ts and
+ * a selection pass it by (ORG-NOTES.org, F22).
+ */
+.org-doc {
+  font: 16px / 25px var(--prose);
+  caret-color: var(--focus);
+  overflow-wrap: anywhere;
+}
+.org-file {
+  padding: 18px 26px 60px;
+  max-width: 760px;
+}
+/* Chrome lays out only the top headings' subtrees in view: a file of 2 MB
+   then builds in 0.3 s and not in 1.4 s. Their paint stays inside their box,
+   so the box holds the margin of the fold marks. */
+.org-file > .org-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
+  margin-left: -20px;
+  padding-left: 20px;
+}
+.org-doc
+  :is(.org-fold, .org-bullet, .org-box, .org-tags, .org-chip, .org-lang) {
+  user-select: none;
+}
+.org-doc [data-mark]::before {
+  content: attr(data-mark);
+}
+
+.org-doc h1.org-title {
+  font: 600 27px / 34px var(--prose);
+  margin: 0 0 4px;
+}
+.org-doc :is(.org-kw, .org-planning, .org-subheading) {
+  font: 12px / 20px var(--mono);
+  color: var(--dim);
+  margin: 0 0 2px;
+}
+.org-doc .org-subheading {
+  font-weight: 600;
+}
+.org-doc .org-note-title {
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.org-doc p {
+  margin: 0 0 12px;
+}
+
+/* A heading's line. Its fold mark stands in the margin, so its text stays in
+   line with the text under it. */
+.org-doc .org-h {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  margin: 22px 0 6px;
+  font-weight: 600;
+}
+.org-doc .org-h.org-l1 {
+  font-size: 22px;
+  line-height: 30px;
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 3px;
+}
+.org-doc .org-h.org-l2 {
+  font-size: 18px;
+  line-height: 26px;
+}
+.org-doc .org-todo {
+  font: 600 13px var(--mono);
+  padding: 1px 6px;
+  border-radius: 3px;
+  align-self: center;
+}
+.org-doc .org-todo.org-open {
+  color: var(--needs);
+  background: color-mix(in srgb, var(--needs) 14%, transparent);
+}
+.org-doc .org-todo.org-done {
+  color: var(--done);
+  background: color-mix(in srgb, var(--done) 14%, transparent);
+}
+.org-doc .org-is-done .org-title {
+  color: var(--dim);
+}
+.org-doc .org-tags {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  align-self: center;
+}
+.org-doc .org-tag {
+  font: 400 12px var(--mono);
+  color: var(--dim);
+  background: var(--hdr);
+  border-radius: 3px;
+  padding: 0 5px;
+}
+
+/* A tie as a yellow chip, and another drawer as a gray one. */
+.org-doc .org-chip {
+  display: block;
+  width: fit-content;
+  font: 12px / 20px var(--mono);
+  border-radius: 3px;
+  padding: 0 7px;
+  margin: 0 0 8px;
+  cursor: pointer;
+}
+.org-doc .org-tie {
+  color: var(--note);
+  background: var(--note-wash);
+}
+.org-doc .org-drawer {
+  color: var(--dim);
+  background: var(--hdr);
+}
+
+.org-doc .org-list {
+  margin: 0 0 12px;
+}
+.org-doc .org-li {
+  display: flex;
+  gap: 8px;
+}
+.org-doc .org-bullet {
+  color: var(--dim);
+  flex: none;
+  min-width: 12px;
+}
+.org-doc .org-box {
+  flex: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin-top: 5px;
+  border: 1.5px solid var(--working);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.org-doc .org-box:is([data-box="X"], [data-box="-"]) {
+  background: var(--working);
+}
+.org-doc .org-box[data-box="X"]::after {
+  content: "";
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.org-doc .org-box[data-box="-"]::after {
+  content: "";
+  position: absolute;
+  left: 2.5px;
+  right: 2.5px;
+  top: 5px;
+  height: 2px;
+  background: var(--bg);
+}
+.org-doc .org-checked .org-item {
+  color: var(--dim);
+  text-decoration: line-through;
+  text-decoration-color: var(--edge);
+}
+
+.org-doc .org-table {
+  border-collapse: collapse;
+  margin: 4px 0 14px;
+  font-size: 15px;
+}
+.org-doc :is(th, td) {
+  border: 1px solid var(--rule);
+  padding: 3px 12px;
+  text-align: left;
+}
+.org-doc th {
+  background: var(--hdr);
+  font-weight: 600;
+}
+.org-doc pre.org-code {
+  position: relative;
+  font: 14px / 21px var(--mono);
+  background: var(--code);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin: 4px 0 14px;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.org-doc .org-lang {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.org-doc blockquote {
+  margin: 4px 0 14px;
+  padding: 2px 14px;
+  border-left: 3px solid var(--edge);
+  color: var(--dim);
+  font-style: italic;
+}
+.org-doc blockquote p {
+  margin: 0;
+}
+.org-doc code {
+  font: 14px var(--mono);
+  background: var(--inline);
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+.org-doc a.org-link {
+  color: var(--working);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--working) 40%, transparent);
+  cursor: pointer;
+}
+.org-doc hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 16px 0;
+}
+
+/* The folds (Fold and Cycle in org.ts). */
+.org-doc .org-fold {
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  font: 400 13px var(--mono);
+  color: var(--dim);
+  cursor: pointer;
+  opacity: 0;
+}
+.org-doc .org-fold::before {
+  content: "▾";
+}
+.org-doc .org-section:not([data-fold="open"]) > .org-h .org-fold::before {
+  content: "▸";
+}
+.org-doc .org-leaf > .org-h .org-fold {
+  display: none;
+}
+.org-doc .org-h:hover .org-fold,
+.org-doc .org-section:not([data-fold="open"]) > .org-h .org-fold,
+.org-doc.org-file:not([data-cycle="all"]) .org-h .org-fold {
+  opacity: 1;
+}
+.org-doc .org-section[data-fold="folded"] > :not(.org-h),
+.org-doc .org-section[data-fold="children"] > .org-text {
+  display: none;
+}
+.org-file[data-cycle="all"]
+  .org-section[data-fold="folded"]:not(.org-leaf)
+  > .org-h
+  .org-title::after {
+  content: " …";
+  color: var(--dim);
+  font-weight: 400;
+}
+/* Overview and Contents: the headings as an outline of tight rows, indented
+   by their level, under the title and the keywords. */
+.org-file:not([data-cycle="all"]) > .org-text > :not(.org-title, .org-kw) {
+  display: none;
+}
+.org-file:not([data-cycle="all"]) .org-h {
+  margin: 0;
+  padding: 2px 0;
+  border-bottom: 0;
+  font-size: 16px;
+  line-height: 25px;
+}
+.org-file:not([data-cycle="all"]) .org-h.org-l1 {
+  margin-top: 8px;
+  font-size: 18px;
+}
+.org-file:not([data-cycle="all"]) .org-section .org-section {
+  margin-left: 22px;
+}
+
+/* A card leaves out its .org-more while its root has .org-clip. */
+.org-clip .org-more {
+  display: none;
+}
