@@ -453,12 +453,41 @@ export function openStatus(
       confirmDialog.showModal();
     }
 
-    function openInlineLog(target: {
-      spec: LogLinkSpec;
-      title?: string;
-      running?: boolean;
-      unitErrors?: number;
-    }): LogViewerHandle {
+    let focusPane: "list" | "log" = "list";
+
+    function setFocusPane(pane: "list" | "log"): void {
+      focusPane = pane === "log" && viewer ? "log" : "list";
+      ledgerEl.classList.toggle("is-focused", focusPane === "list");
+      detailEl.classList.toggle("is-focused", focusPane === "log");
+    }
+
+    function focusLogPane(): void {
+      if (!viewer) return;
+      setFocusPane("log");
+      viewer.focus();
+    }
+
+    function focusListPane(): void {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        detailEl.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
+      setFocusPane("list");
+    }
+
+    setFocusPane("list");
+
+    function openInlineLog(
+      target: {
+        spec: LogLinkSpec;
+        title?: string;
+        running?: boolean;
+        unitErrors?: number;
+      },
+      focus = false,
+    ): LogViewerHandle {
       openLogLink = logLink(target.spec);
       layoutEl.classList.add("has-log");
       splitterEl.hidden = false;
@@ -488,10 +517,17 @@ export function openStatus(
         });
       }
       render();
+      if (focus) focusLogPane();
       return viewer;
     }
 
     function closeInlineLog(): void {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        detailEl.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
       openLogLink = null;
       viewer?.destroy();
       viewer = null;
@@ -499,10 +535,15 @@ export function openStatus(
       detailEl.hidden = true;
       splitterEl.hidden = true;
       layoutEl.classList.remove("has-log");
+      setFocusPane("list");
       render();
     }
 
-    function openLogByLink(rawLink: string, otherWindow = false): void {
+    function openLogByLink(
+      rawLink: string,
+      otherWindow = false,
+      focus = true,
+    ): void {
       const spec = logOfLink(rawLink);
       if (!spec) return;
       if (otherWindow) {
@@ -512,12 +553,15 @@ export function openStatus(
       const key = statusRowKey(spec);
       const target = rowTargets.get(key);
       select(key);
-      openInlineLog({
-        spec,
-        title: target?.title ?? logTargetLabel(spec),
-        running: target?.running ?? true,
-        unitErrors: target?.unitErrors,
-      });
+      openInlineLog(
+        {
+          spec,
+          title: target?.title ?? logTargetLabel(spec),
+          running: target?.running ?? true,
+          unitErrors: target?.unitErrors,
+        },
+        focus,
+      );
     }
 
     async function ackTransientIssues(): Promise<void> {
@@ -1220,24 +1264,54 @@ export function openStatus(
       return key ? rowTargets.get(key) : undefined;
     };
 
+    const logFocused = (): boolean => focusPane === "log" && viewer !== null;
+
     const RUN: Run<typeof STATUS> = {
-      "next-row": (arg) => moveSelection("next-row", arg),
-      "previous-row": (arg) => moveSelection("previous-row", arg),
-      "first-row": () => moveSelection("first-row"),
-      "last-row": () => moveSelection("last-row"),
-      "page-down": (arg) => moveSelection("page-down", arg),
-      "page-up": (arg) => moveSelection("page-up", arg),
-      recenter: () => recenter(),
+      "next-row": (arg) => {
+        if (logFocused()) viewer?.moveLine(1, arg);
+        else moveSelection("next-row", arg);
+      },
+      "previous-row": (arg) => {
+        if (logFocused()) viewer?.moveLine(-1, arg);
+        else moveSelection("previous-row", arg);
+      },
+      "scroll-left": (arg) => {
+        if (viewer) viewer.scrollHorizontal(-1, arg);
+      },
+      "scroll-right": (arg) => {
+        if (viewer) viewer.scrollHorizontal(1, arg);
+      },
+      "first-row": () => {
+        if (logFocused()) viewer?.scrollToTop();
+        else moveSelection("first-row");
+      },
+      "last-row": () => {
+        if (logFocused()) viewer?.scrollToBottom();
+        else moveSelection("last-row");
+      },
+      "page-down": (arg) => {
+        if (logFocused()) viewer?.scrollByPage(1, arg);
+        else moveSelection("page-down", arg);
+      },
+      "page-up": (arg) => {
+        if (logFocused()) viewer?.scrollByPage(-1, arg);
+        else moveSelection("page-up", arg);
+      },
+      recenter: () => {
+        if (logFocused()) viewer?.recenter();
+        else recenter();
+      },
       "open-log": () => {
+        if (logFocused()) return;
         const target = selectedRowTarget();
-        if (target) openInlineLog(target);
+        if (target) openInlineLog(target, true);
         else echo("No component selected");
       },
       "open-log-other-window": () => {
         const target = selectedRowTarget();
         const open = viewer?.currentSpec();
         const spec =
-          open && (!target || statusRowKey(open) === target.key)
+          open && (logFocused() || !target || statusRowKey(open) === target.key)
             ? open
             : target?.spec;
         if (spec) displayOtherWindow(root, logBufferPath(spec), true);
@@ -1249,6 +1323,18 @@ export function openStatus(
       },
       "toggle-wrap": () => {
         if (viewer) viewer.toggleWrap();
+        else echo("Open a log pane first (RET)");
+      },
+      "cycle-source": () => {
+        if (viewer) viewer.cycleSource();
+        else echo("Open a log pane first (RET)");
+      },
+      "cycle-level": () => {
+        if (viewer) viewer.cycleLevel();
+        else echo("Open a log pane first (RET)");
+      },
+      "load-earlier": () => {
+        if (viewer) viewer.loadEarlier();
         else echo("Open a log pane first (RET)");
       },
       "open-in-editor": () => {
@@ -1298,8 +1384,12 @@ export function openStatus(
         viewer?.reload();
       },
       search: () => {
-        searchInput.focus();
-        searchInput.select();
+        if (logFocused()) {
+          viewer?.focusFilter();
+        } else {
+          searchInput.focus();
+          searchInput.select();
+        }
       },
       "toggle-closed-runners": () => toggleAllClosed(),
       "ack-issues": () => {
@@ -1332,6 +1422,19 @@ export function openStatus(
         place: start.place,
         run: RUN,
         items: "#status-sections .comp-row[data-key]",
+        scrollTarget: () =>
+          logFocused() ? (viewer?.scrollElement() ?? ledgerEl) : ledgerEl,
+        closePanel: () => {
+          if (viewer?.isFilterFocused()) {
+            viewer.focus();
+            return true;
+          }
+          if (logFocused()) {
+            focusListPane();
+            return true;
+          }
+          return false;
+        },
       },
       signal,
     );
@@ -1530,6 +1633,14 @@ export function openStatus(
       },
       { signal },
     );
+
+    detailEl.addEventListener("focusin", () => setFocusPane("log"), { signal });
+    detailEl.addEventListener("pointerdown", () => setFocusPane("log"), {
+      signal,
+    });
+    ledgerEl.addEventListener("pointerdown", () => setFocusPane("list"), {
+      signal,
+    });
 
     // Resizable splitter between ledger and docked LogViewer (wide view)
     splitterEl.addEventListener(

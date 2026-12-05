@@ -3,6 +3,7 @@
 // key checks once merged with the server's /api/status routes.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   js,
@@ -89,6 +90,16 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
   await press("RET");
   await until(`!document.getElementById("status-detail").hidden`);
   expect(await text("#status-detail .log-title")).toBeTruthy();
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+  expect(
+    await js<boolean>(
+      `document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
 
   // Toggle line wrap (W) and Follow (f) in inline pane.
   await press("W");
@@ -281,4 +292,162 @@ test("confirm dialog cancels cleanly on n and / filters components on /status", 
     "Runtime components, health, and logs",
   );
   await press("ESC");
+});
+
+test("RET focuses inline log pane; arrow/M-</M-> move line selection while C-v/M-v only scroll", async () => {
+  const logFile = join(
+    session.dir,
+    "ama-state",
+    "sessions",
+    session.name,
+    "agents",
+    "alpha",
+    "runner.log",
+  );
+  const extra = Array.from(
+    { length: 140 },
+    (_, i) =>
+      `2026-12-05T18:00:${String(i % 60).padStart(2, "0")}.000Z synthetic line ${String(i + 1).padStart(3, "0")} ${"x".repeat(40)}`,
+  ).join("\n");
+  await appendFile(logFile, `\n${extra}\n`);
+
+  await statusPage();
+  // Filter to alpha so pressing n selects alpha cleanly.
+  await press("/");
+  await type("alpha");
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length === 1`,
+  );
+  await press("RET");
+  await press("n");
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+
+  // RET opens inline log pane and focuses .log-body.
+  await press("RET");
+  await until(
+    `document.querySelectorAll("#status-detail .log-line").length >= 140`,
+  );
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector("#status-detail .log-body")`,
+    ),
+  ).toBe(true);
+
+  // M-< jumps to top and selects the first log line.
+  await press("M-<");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop === 0`,
+  );
+  const firstUid = await js<string>(
+    `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(firstUid).toBeTruthy();
+
+  // Arrow down / up move selected log line without moving the component list.
+  await press("<down>");
+  const secondUid = await js<string>(
+    `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(secondUid).not.toBe(firstUid);
+  expect((await selected())[0]).toBe("ama:log:runner:local:alpha");
+  await press("<up>");
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(firstUid);
+  await press("<down>");
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // C-v scrolls down without changing the selected log line.
+  const scrollBefore = await js<number>(
+    `document.querySelector("#status-detail .log-body").scrollTop`,
+  );
+  await press("C-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop > ${scrollBefore}`,
+  );
+  const scrollAfterDown = await js<number>(
+    `document.querySelector("#status-detail .log-body").scrollTop`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // M-v scrolls back up without changing the selected log line.
+  await press("M-v");
+  await until(
+    `document.querySelector("#status-detail .log-body").scrollTop < ${scrollAfterDown}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(secondUid);
+
+  // M-> jumps to bottom and selects the last log line.
+  await press("M->");
+  const lastUid = await js<string>(
+    `document.querySelector("#status-detail .log-line:last-child")?.dataset.uid ?? ""`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#status-detail .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(lastUid);
+
+  // ESC returns focus to the component list while keeping the inline log open.
+  await press("ESC");
+  expect(
+    await js<boolean>(
+      `!document.getElementById("status-detail").hidden && !document.getElementById("status-detail").classList.contains("is-focused")`,
+    ),
+  ).toBe(true);
+
+  // Same behavior on standalone /status/log/... buffer: C-v/M-v scroll only.
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  expect(
+    await js<boolean>(
+      `document.activeElement === document.querySelector(".status-log-page .log-body")`,
+    ),
+  ).toBe(true);
+  await press("M-<");
+  await press("<down>");
+  const standaloneSel = await js<string>(
+    `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+  );
+  expect(standaloneSel).toBeTruthy();
+  const sBefore = await js<number>(
+    `document.querySelector(".status-log-page .log-body").scrollTop`,
+  );
+  await press("C-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop > ${sBefore}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(standaloneSel);
+  const sAfter = await js<number>(
+    `document.querySelector(".status-log-page .log-body").scrollTop`,
+  );
+  await press("M-v");
+  await until(
+    `document.querySelector(".status-log-page .log-body").scrollTop < ${sAfter}`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector(".status-log-page .log-line.selected")?.dataset.uid ?? ""`,
+    ),
+  ).toBe(standaloneSel);
 });

@@ -527,6 +527,11 @@ keys:
     status: []
     toggle-follow: [f]
     toggle-wrap: [t w, W]
+    scroll-left: [←, C-b]
+    scroll-right: [→, C-f]
+    cycle-source: [s]
+    cycle-level: [l]
+    load-earlier: ["["]
     open-in-editor: ["C-c '"]
     copy-log-link: [w I]
     copy-log-text: [w w]
@@ -888,12 +893,11 @@ keys:
     close-log: [q]
   # The standalone log viewer buffer at /status/log/....
   status-log:
+    next-row: [↓, C-n, n]
+    previous-row: [↑, C-p, p]
     first-line: [M-<, Home]
     last-line: [M->, End]
-    load-earlier: ["["]
     search: [/, C-s]
-    cycle-source: [s]
-    cycle-level: [l]
     open-status: [o]
     back-to-status: [q]
   # The log of a conversation's branches at /branches/<machine>/<agent>.

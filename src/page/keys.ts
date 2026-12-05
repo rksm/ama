@@ -2894,19 +2894,50 @@ export const STATUS = [
     title: "Moving",
     context: "list",
     commands: [
-      { name: "next-row", label: "Next component", keys: ["n", "C-n", "↓"] },
+      {
+        name: "next-row",
+        label: "Next component or log line",
+        keys: ["n", "C-n", "↓"],
+      },
       {
         name: "previous-row",
-        label: "Previous component",
+        label: "Previous component or log line",
         keys: ["p", "C-p", "↑"],
       },
-      { name: "first-row", label: "First component", keys: ["M-<", "Home"] },
-      { name: "last-row", label: "Last component", keys: ["M->", "End"] },
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "scroll-left",
+        label: "Scroll the focused log left",
+        keys: ["←", "C-b"],
+      },
+      {
+        name: "scroll-right",
+        label: "Scroll the focused log right",
+        keys: ["→", "C-f"],
+      },
+      {
+        name: "first-row",
+        label: "First component or top of focused log",
+        keys: ["M-<", "Home"],
+      },
+      {
+        name: "last-row",
+        label: "Last component or bottom of focused log",
+        keys: ["M->", "End"],
+      },
+      {
+        name: "page-down",
+        label: "One screen down",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "One screen up",
+        keys: ["M-v", "PgUp"],
+      },
       {
         name: "recenter",
-        label: "Scroll the component to the center, top, or bottom, in turn",
+        label:
+          "Scroll the selected component or log line to center, top, or bottom",
         keys: ["C-l"],
       },
     ],
@@ -2934,6 +2965,21 @@ export const STATUS = [
         name: "toggle-wrap",
         label: "Toggle line wrap in the active log",
         keys: ["t w", "W"],
+      },
+      {
+        name: "cycle-source",
+        label: "Switch log source (runner/unit/merged or ring/journal)",
+        keys: ["s"],
+      },
+      {
+        name: "cycle-level",
+        label: "Cycle level filter in the active log (All, Warn+, Error)",
+        keys: ["l"],
+      },
+      {
+        name: "load-earlier",
+        label: "Load earlier log lines in the active log",
+        keys: ["["],
       },
       {
         name: "open-in-editor",
@@ -2996,13 +3042,34 @@ export const STATUS_LOG = [
     title: "Scrolling",
     context: "list",
     commands: [
-      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
-      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      { name: "next-row", label: "Next log line", keys: ["↓", "C-n", "n"] },
+      {
+        name: "previous-row",
+        label: "Previous log line",
+        keys: ["↑", "C-p", "p"],
+      },
+      { name: "scroll-left", label: "Scroll log left", keys: ["←", "C-b"] },
+      { name: "scroll-right", label: "Scroll log right", keys: ["→", "C-f"] },
+      {
+        name: "page-down",
+        label: "Scroll log one screen down",
+        keys: ["C-v", "PgDn"],
+      },
+      {
+        name: "page-up",
+        label: "Scroll log one screen up",
+        keys: ["M-v", "PgUp"],
+      },
       { name: "first-line", label: "Top of loaded log", keys: ["M-<", "Home"] },
       {
         name: "last-line",
         label: "Bottom of loaded log",
         keys: ["M->", "End"],
+      },
+      {
+        name: "recenter",
+        label: "Scroll the selected log line to center, top, or bottom",
+        keys: ["C-l"],
       },
       {
         name: "load-earlier",

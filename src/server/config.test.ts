@@ -478,7 +478,7 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
     status: { help: ["F1"], "next-row": ["j"] },
-    "status-log": { help: ["F1"] },
+    "status-log": { help: ["F1"], "next-row": ["j"] },
     log: { help: ["F1"], "next-row": ["j"] },
     palette: { "next-entry": ["C-j"] },
     "branch-menu": {},

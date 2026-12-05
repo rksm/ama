@@ -29,8 +29,14 @@ import {
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
-import { copyToClipboard, echo, type Run, registerKeys } from "./keyboard.ts";
-import { STATUS_LOG } from "./keys.ts";
+import {
+  checkedCount,
+  copyToClipboard,
+  echo,
+  type Run,
+  registerKeys,
+} from "./keyboard.ts";
+import { type PrefixArg, STATUS_LOG } from "./keys.ts";
 import { savedKeys } from "./start.ts";
 import {
   buildLogChunkUrl,
@@ -109,12 +115,19 @@ export interface LogViewerHandle {
   cycleLevel(): void;
   loadEarlier(): void;
   focusFilter(): void;
+  focus(): void;
+  hasFocus(): boolean;
+  isFilterFocused(): boolean;
+  scrollElement(): HTMLElement;
   copyVisible(): Promise<void>;
   copyLink(): Promise<void>;
   openInEditor(): Promise<void>;
-  scrollByPage(direction: 1 | -1): void;
+  moveLine(direction: 1 | -1, arg?: PrefixArg): void;
+  scrollHorizontal(direction: 1 | -1, arg?: PrefixArg): void;
+  scrollByPage(direction: 1 | -1, arg?: PrefixArg): void;
   scrollToTop(): void;
   scrollToBottom(): void;
+  recenter(): void;
   currentSpec(): LogLinkSpec;
   state(): LogViewerState;
   destroy(): void;
@@ -152,7 +165,7 @@ const VIEWER_MARKUP = `
     <span class="log-filter-err" role="alert" hidden></span>
   </div>
   <div class="log-note" hidden></div>
-  <div class="log-body">
+  <div class="log-body" tabindex="0" role="region" aria-label="Log output">
     <div class="log-earlier-wrap" hidden>
       <button type="button" class="log-btn" data-act="earlier">Load earlier lines</button>
     </div>
@@ -232,6 +245,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let loadError: string | null = null;
   let destroyed = false;
   let programmaticScroll = false;
+  let selectedUid: number | null = null;
+  let recentered: { uid: number; scrollTop: number; step: number } | null =
+    null;
 
   let fetchController: AbortController | null = null;
   let earlierController: AbortController | null = null;
@@ -350,7 +366,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   function buildLineNode(item: NumberedEntry, now: number): HTMLElement {
     const { entry, uid } = item;
     const row = document.createElement("div");
-    row.className = `log-line lvl-${entry.level}`;
+    row.className = `log-line lvl-${entry.level}${uid === selectedUid ? " selected" : ""}`;
     row.dataset.uid = String(uid);
     const ts = document.createElement("span");
     ts.className = "log-ts";
@@ -363,6 +379,124 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     renderAnsi(text, entry.text);
     row.append(ts, src, text);
     return row;
+  }
+
+  function lineNodes(): HTMLElement[] {
+    return [...linesEl.querySelectorAll<HTMLElement>(".log-line[data-uid]")];
+  }
+
+  function setSelectedLine(node: HTMLElement | null): void {
+    const prev = linesEl.querySelector<HTMLElement>(".log-line.selected");
+    if (prev && prev !== node) prev.classList.remove("selected");
+    if (!node) {
+      selectedUid = null;
+      return;
+    }
+    const uid = Number(node.dataset.uid);
+    selectedUid = Number.isNaN(uid) ? null : uid;
+    node.classList.add("selected");
+  }
+
+  function scrollLineIntoView(node: HTMLElement): void {
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const rowRect = node.getBoundingClientRect();
+    if (rowRect.top < bodyRect.top) {
+      bodyEl.scrollTop -= bodyRect.top - rowRect.top;
+    } else if (rowRect.bottom > bodyRect.bottom) {
+      bodyEl.scrollTop += rowRect.bottom - bodyRect.bottom;
+    }
+  }
+
+  function moveLine(direction: 1 | -1, arg?: PrefixArg): void {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    const nodes = lineNodes();
+    if (!nodes.length) return;
+    const delta = direction * n;
+    const curIndex =
+      selectedUid === null
+        ? -1
+        : nodes.findIndex((el) => Number(el.dataset.uid) === selectedUid);
+    let nextIndex: number;
+    if (curIndex === -1) {
+      const bodyRect = bodyEl.getBoundingClientRect();
+      if (delta > 0) {
+        const firstVisible = nodes.findIndex(
+          (el) => el.getBoundingClientRect().bottom > bodyRect.top,
+        );
+        nextIndex = firstVisible === -1 ? 0 : firstVisible;
+      } else {
+        let lastVisible = -1;
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          if (
+            (nodes[i] as HTMLElement).getBoundingClientRect().top <
+            bodyRect.bottom
+          ) {
+            lastVisible = i;
+            break;
+          }
+        }
+        nextIndex = lastVisible === -1 ? nodes.length - 1 : lastVisible;
+      }
+    } else {
+      nextIndex = Math.max(0, Math.min(nodes.length - 1, curIndex + delta));
+    }
+    const target = nodes[nextIndex];
+    if (!target) return;
+    setSelectedLine(target);
+    scrollLineIntoView(target);
+    recentered = null;
+  }
+
+  function scrollHorizontal(direction: 1 | -1, arg?: PrefixArg): void {
+    const n = checkedCount(arg);
+    if (n === undefined || n === 0) return;
+    bodyEl.scrollLeft += direction * n * 80;
+  }
+
+  function recenterLine(): void {
+    const nodes = lineNodes();
+    if (!nodes.length) return;
+    let node =
+      selectedUid === null
+        ? null
+        : (nodes.find((el) => Number(el.dataset.uid) === selectedUid) ?? null);
+    if (!node) {
+      const bodyRect = bodyEl.getBoundingClientRect();
+      node =
+        nodes.find((el) => el.getBoundingClientRect().bottom > bodyRect.top) ??
+        nodes[0] ??
+        null;
+      if (node) setSelectedLine(node);
+    }
+    if (!node || selectedUid === null) return;
+    const step =
+      recentered &&
+      recentered.uid === selectedUid &&
+      Math.abs(recentered.scrollTop - bodyEl.scrollTop) < 2
+        ? (recentered.step + 1) % 3
+        : 0;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    const rowRect = node.getBoundingClientRect();
+    const rowTopInScroll = bodyEl.scrollTop + (rowRect.top - bodyRect.top);
+    if (step === 0) {
+      bodyEl.scrollTop = Math.max(
+        0,
+        rowTopInScroll - (bodyEl.clientHeight - rowRect.height) / 2,
+      );
+    } else if (step === 1) {
+      bodyEl.scrollTop = Math.max(0, rowTopInScroll);
+    } else {
+      bodyEl.scrollTop = Math.max(
+        0,
+        rowTopInScroll - bodyEl.clientHeight + rowRect.height,
+      );
+    }
+    recentered = { uid: selectedUid, scrollTop: bodyEl.scrollTop, step };
+  }
+
+  function focusBody(): void {
+    bodyEl.focus({ preventScroll: true });
   }
 
   function updateCountLabel(shown: number, total: number): void {
@@ -447,6 +581,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       const dropped = entries.shift();
       if (!dropped) break;
       if (dropped.entry.seq !== undefined) seenSeqs.delete(dropped.entry.seq);
+      if (selectedUid === dropped.uid) selectedUid = null;
       const firstNode = linesEl.firstElementChild;
       if (firstNode?.getAttribute("data-uid") === String(dropped.uid)) {
         firstNode.remove();
@@ -521,6 +656,8 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     loadError = null;
     entries = [];
     seenSeqs = new Set();
+    selectedUid = null;
+    recentered = null;
     hasMore = false;
     nextBefore = null;
     tailCursor = null;
@@ -776,6 +913,35 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     { signal },
   );
 
+  filterInput.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        filterInput.blur();
+        focusBody();
+      }
+    },
+    { signal },
+  );
+
+  linesEl.addEventListener(
+    "click",
+    (e) => {
+      // Preserve click-drag text selection inside log lines.
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+      const row = (e.target as Element).closest<HTMLElement>(
+        ".log-line[data-uid]",
+      );
+      if (!row) return;
+      setSelectedLine(row);
+      recentered = null;
+      focusBody();
+    },
+    { signal },
+  );
+
   regexBtn.addEventListener(
     "click",
     () => {
@@ -864,19 +1030,50 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       filterInput.focus();
       filterInput.select();
     },
+    focus: focusBody,
+    hasFocus: () =>
+      document.activeElement instanceof Node &&
+      container.contains(document.activeElement),
+    isFilterFocused: () => document.activeElement === filterInput,
+    scrollElement: () => bodyEl,
     copyVisible,
     copyLink,
     openInEditor,
-    scrollByPage(direction) {
-      const step = Math.max(120, bodyEl.clientHeight - 40);
-      bodyEl.scrollTop += direction * step;
+    moveLine,
+    scrollHorizontal,
+    scrollByPage(direction, arg) {
+      const n = checkedCount(arg);
+      if (n === undefined || n === 0) return;
+      const step = Math.max(120, Math.round(bodyEl.clientHeight * 0.875));
+      bodyEl.scrollTop += direction * n * step;
+      recentered = null;
     },
     scrollToTop() {
       bodyEl.scrollTop = 0;
+      const first = linesEl.querySelector<HTMLElement>(".log-line[data-uid]");
+      if (first) setSelectedLine(first);
+      recentered = null;
+      if (follow && !paused && !isAtBottom()) {
+        paused = true;
+        renderHeader();
+      }
     },
     scrollToBottom() {
+      if (follow && (paused || streamClosed)) {
+        paused = false;
+        streamClosed = false;
+        if (!stream || stream.readyState === EventSource.CLOSED) {
+          openFollowStream();
+        }
+        renderHeader();
+      }
       scrollToBottom();
+      const nodes = lineNodes();
+      const last = nodes.at(-1);
+      if (last) setSelectedLine(last);
+      recentered = null;
     },
+    recenter: recenterLine,
     currentSpec: () => spec,
     state: () => ({
       follow,
@@ -967,10 +1164,15 @@ export function openStatusLog(
     });
 
     const RUN: Run<typeof STATUS_LOG> = {
-      "page-down": () => viewer.scrollByPage(1),
-      "page-up": () => viewer.scrollByPage(-1),
+      "next-row": (arg) => viewer.moveLine(1, arg),
+      "previous-row": (arg) => viewer.moveLine(-1, arg),
+      "scroll-left": (arg) => viewer.scrollHorizontal(-1, arg),
+      "scroll-right": (arg) => viewer.scrollHorizontal(1, arg),
+      "page-down": (arg) => viewer.scrollByPage(1, arg),
+      "page-up": (arg) => viewer.scrollByPage(-1, arg),
       "first-line": () => viewer.scrollToTop(),
       "last-line": () => viewer.scrollToBottom(),
+      recenter: () => viewer.recenter(),
       "load-earlier": () => viewer.loadEarlier(),
       reload: () => viewer.reload(),
       search: () => viewer.focusFilter(),
@@ -994,11 +1196,20 @@ export function openStatusLog(
         place: start.place,
         run: RUN,
         items: ".log-line",
+        scrollTarget: () => viewer.scrollElement(),
+        closePanel: () => {
+          if (viewer.isFilterFocused()) {
+            viewer.focus();
+            return true;
+          }
+          return false;
+        },
       },
       signal,
     );
     bindKeys(savedKeys("status-log"), savedKeys("palette"));
     showCommandKeys();
+    viewer.focus();
 
     const onChanged = (change?: Change) => {
       if (change?.type === "config") {

@@ -252,6 +252,8 @@ export interface KeyPage<T extends Table> {
   texts?: () => CursorText[];
   /** The first step of cancel: closes the page's panel. Returns whether a panel was open. */
   closePanel?: () => boolean;
+  /** The inner scroller for unbound scroll keys (SPC, S-SPC, etc.), when the page scrolls an inner pane instead of `root`. */
+  scrollTarget?: () => HTMLElement | null;
   /** The keys of the page's own modal dialog while it is open. Returns whether the dialog took the key. */
   dialogKey?: (name: string) => boolean;
   /** Palette entries after the commands, such as the settings without keys of their own. */
@@ -4516,7 +4518,10 @@ function handleUnbound(
     if (!moveOnly) {
       const scroll = SCROLL_KEYS[name];
       if (scroll) {
-        scroll(page.root, hadPrefix ? arg : undefined);
+        scroll(
+          page.page.scrollTarget?.() ?? page.root,
+          hadPrefix ? arg : undefined,
+        );
         return true;
       }
     }
