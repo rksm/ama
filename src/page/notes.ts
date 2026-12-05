@@ -153,12 +153,15 @@ type Pane = "tree" | "document";
 /**
  * What a window remembers of its view (frame.ts, remember), also across a
  * reload: its document's place, which "/notes" without one shows, its open
- * folders and files, and the part that has the keys.
+ * folders and files, the part that has the keys, and an open edit as the
+ * last pause after a change left it, which the window's next view of the
+ * page comes back into.
  */
 interface Memory {
   place: Place | null;
   open: string[];
   pane: Pane;
+  edit: SavedEdit | null;
 }
 
 /** What a reload of new code keeps of a view besides: the scroll of each part, and an open edit. */
@@ -343,6 +346,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         : [],
     );
     let pane: Pane = memory?.pane === "document" ? "document" : "tree";
+    /** The open edit that the window remembers: an edit of the place's file. */
+    let keptEdit =
+      memory?.edit && memory.edit.path === place?.file ? memory.edit : null;
     /** Opens the folders that hold the place's file in the tree, and the file for a heading's row. */
     function openTo({ file, heading }: Place): void {
       for (const folder of foldersOf(file)) open.add(`d:${folder}`);
@@ -387,7 +393,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         const path = edit.path();
         const org = edit.org();
         if (path === null || !org) return;
-        if (parsed) render();
+        if (parsed) {
+          keptEdit = edit.kept();
+          rememberView();
+          render();
+        }
         const heading = index < 0 ? null : (headingNames(org)[index] ?? null);
         selectRow(rowKey({ file: path, heading }));
       },
@@ -396,6 +406,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       onEnd: ({ text, cursor, anchor }) => {
         const file = place && files.get(place.file);
         const moved = file ? movePlace(text, file.text) : (pos: number) => pos;
+        keptEdit = null;
+        rememberView();
         render();
         doc.putAt(
           cursor === null ? null : moved(cursor),
@@ -598,9 +610,15 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         }
         restore();
         restore = undefined;
-        const kept = saved?.edit;
-        if (kept && kept.path === place?.file) edit.restore(kept);
-        else if (pane === "document") doc.enter();
+        // The reload's snapshot of an edit is newer than the window's memory.
+        const kept = saved?.edit ?? keptEdit;
+        if (kept && kept.path === place?.file) {
+          edit.restore(kept);
+          keptEdit = edit.kept();
+          rememberView();
+          if (pane === "tree" && editEl.contains(document.activeElement))
+            (document.activeElement as HTMLElement).blur();
+        } else if (pane === "document") doc.enter();
       }
     }
 
@@ -730,7 +748,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     }
 
     const rememberView = () =>
-      remember(root, { place, open: [...open], pane } satisfies Memory);
+      remember(root, {
+        place,
+        open: [...open],
+        pane,
+        edit: keptEdit,
+      } satisfies Memory);
 
     const selectedRow = () => {
       const key = keys.selectedItem()?.key;

@@ -1348,6 +1348,84 @@ test("new code during an edit comes back into the edit, with its text, its start
   }, "both changes on disk");
 });
 
+/** Shows the buffer whose entry in the buffer menu matches `words`. */
+async function pickBuffer(words: string) {
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type(words);
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+}
+/** Starts an edit at `part` and types `text`, and waits past the pause, after which the window remembers the edit. */
+async function typeInEdit(part: string, text: string) {
+  await placeCursor(part, 0);
+  await press("e");
+  await untilEditing(true);
+  await type(text);
+  await Bun.sleep(700);
+  return { value: await fieldValue(), at: await fieldCursor() };
+}
+/** Waits until the edit is back with `value` and its cursor at `at`, with the keys. */
+async function untilEditBack({ value, at }: { value: string; at: number }) {
+  await until(`location.pathname === "/notes" && !!${FIELD}`);
+  expect(await fieldValue()).toBe(value);
+  expect(await fieldCursor()).toBe(at);
+  expect(await modeLine()).toBe("Editing *");
+  await until(`document.activeElement === ${FIELD}`);
+}
+
+test("Back and Forward during an edit come back into it, with its text, its star, and its cursor, and after an accept to the document", async () => {
+  const before = await disk("edit.org");
+  await openEdit();
+  await pickBuffer("Overview");
+  await until(`location.pathname === "/"`);
+  await pickBuffer("Notes");
+  await until(`location.pathname === "/notes" && !!${section(EDIT_KEY)}`);
+  if (!(await inDocument())) await press("RET");
+  const kept = await typeInEdit("cone at noon", "hot ");
+  await js("history.back()");
+  await until(`location.pathname === "/"`);
+  await js("history.forward()");
+  await untilEditBack(kept);
+  // After an accept, the window remembers no edit.
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("edit.org")).includes("hot cone at noon"),
+    "the edit on disk",
+  );
+  await js("history.back()");
+  await until(`location.pathname === "/"`);
+  await js("history.forward()");
+  await until(
+    `location.pathname === "/notes" && !!document.querySelector("#doc .org-section")`,
+  );
+  await Bun.sleep(300);
+  expect(await editing()).toBe(false);
+  await Bun.write(join(FOLDER, "edit.org"), before);
+  await until(
+    `!document.querySelector("#doc .org-file").textContent.includes("hot cone")`,
+  );
+});
+
+test("a switch to another buffer during an edit and back comes back into the edit", async () => {
+  if (!(await inDocument())) await press("RET");
+  const kept = await typeInEdit("It clicks twice.", "Then ");
+  await pickBuffer("Overview");
+  await until(`location.pathname === "/"`);
+  await press("C-x <left>");
+  await untilEditBack(kept);
+});
+
+test("a reload during an edit comes back into the edit", async () => {
+  const kept = { value: await fieldValue(), at: await fieldCursor() };
+  await js("window.old = true; location.reload()");
+  await until(`!window.old`);
+  await untilEditBack(kept);
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
 test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
   await setWidth(390);
   try {
@@ -1537,6 +1615,10 @@ test("into the edit and back far down the long file keeps the cursor's character
   );
   console.log(`The switch into the edit took ${Date.now() - asked} ms.`);
   expect(Math.abs((await fieldTop()) - y)).toBeLessThan(4);
+  // Its two texts are too large for the window's memory.
+  expect(await echoText()).toContain(
+    "This file is too large to keep its edit when the window shows another page",
+  );
   asked = Date.now();
   await press("C-c C-k");
   await untilEditing(false);

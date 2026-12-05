@@ -42,11 +42,11 @@ export interface EditEnd {
 }
 
 /**
- * What a reload of new code keeps of an open edit. The places of `before`
- * name the start's text, which the snapshot holds once.
- * lessismore: the snapshot holds the file twice, which for a file of 2 MB
- * nears sessionStorage's limit, and a snapshot that does not fit reloads
- * the page without one. Revisit when Robert loses such an edit.
+ * What a reload and the window's memory keep of an open edit. The places
+ * of `before` name the start's text, which it holds once.
+ * lessismore: the reload snapshot holds the file twice, which for a file of
+ * 2 MB nears sessionStorage's limit, and a snapshot that does not fit
+ * reloads the page without one. Revisit when Robert loses such an edit.
  */
 export interface SavedEdit {
   path: string;
@@ -83,10 +83,19 @@ export interface NotesEdit {
   /** ESC, C-g, and C-c C-k: ends the edit without a write. With `ask`, a selection goes first, and a changed text asks (D45). */
   reject(ask: boolean): Promise<void>;
   snapshot(): SavedEdit | null;
+  /** The open edit for the window's memory, or null when its two texts are too large for it (KEEP_LIMIT). */
+  kept(): SavedEdit | null;
 }
 
 /** A line of a conflict mark (D33). A line of equal signs alone is none, since a note can hold one. */
 const MARK = /^(?:<<<<<<< yours|>>>>>>> the file)$/m;
+
+/**
+ * The most characters that the two texts of an edit in the window's memory
+ * hold together. The memory lives in sessionStorage, whose limit is a few
+ * MB for the whole tab.
+ */
+const KEEP_LIMIT = 1_000_000;
 
 /** The pause in the typing and the moves after which the tree shows the edit, in ms. */
 const PAUSE_MS = 300;
@@ -323,7 +332,11 @@ export function createEdit(options: {
       const at = before.anchor ?? { pos: before.cursor ?? 0, y: PADDING.top };
       editor.box.setSelectionRange(at.pos, at.pos);
       scrollTo(editor, at.pos, at.y);
-      say("C-c C-c accepts the edit, ESC or C-c C-k rejects it");
+      say(
+        2 * before.text.length < KEEP_LIMIT
+          ? "C-c C-c accepts the edit, ESC or C-c C-k rejects it"
+          : "C-c C-c accepts the edit, ESC or C-c C-k rejects it. This file is too large to keep its edit when the window shows another page",
+      );
     },
     restore(saved) {
       if (edit) return;
@@ -376,6 +389,8 @@ export function createEdit(options: {
       current.stale = true;
       current.changed = true;
       showState();
+      // The pause gives the tree and the window's memory the new start.
+      schedule();
       focus();
       say(
         `The file changed the same lines as the edit. Both versions stand between marks from line ${toMark()}: keep one, take out the marks, and accept again`,
@@ -405,17 +420,25 @@ export function createEdit(options: {
       }
       end(current.before, changed ? "Dropped the edit" : "");
     },
-    snapshot() {
-      if (!edit) return null;
-      const { box } = edit.editor;
-      return {
-        path: edit.path,
-        start: edit.start,
-        text: box.value,
-        selection: [box.selectionStart, box.selectionEnd],
-        scroll: edit.editor.scrollTop,
-        before: { cursor: edit.before.cursor, anchor: edit.before.anchor },
-      };
+    snapshot,
+    kept() {
+      const saved = snapshot();
+      return saved && saved.start.length + saved.text.length < KEEP_LIMIT
+        ? saved
+        : null;
     },
   };
+
+  function snapshot(): SavedEdit | null {
+    if (!edit) return null;
+    const { box } = edit.editor;
+    return {
+      path: edit.path,
+      start: edit.start,
+      text: box.value,
+      selection: [box.selectionStart, box.selectionEnd],
+      scroll: edit.editor.scrollTop,
+      before: { cursor: edit.before.cursor, anchor: edit.before.anchor },
+    };
+  }
 }
