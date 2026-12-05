@@ -169,9 +169,6 @@ const HARNESS_LIMIT_MS = 10_000;
  */
 const SWITCH_START_MS = 60_000;
 
-/** How long the harness may take to append a merge's turns. */
-const MERGE_MS = 60_000;
-
 /** How long an MCP call may take: a reconnect waits for the server's handshake. */
 const MCP_MS = 30_000;
 
@@ -840,6 +837,16 @@ export async function startRunner(
   }
 
   /**
+   * Whether turns of `tokens` (received.ts's estimate) fit the context
+   * window as history: up to 90 % of it, with the context now. Without a
+   * known context, they count as fitting.
+   */
+  function fits(tokens: number): boolean {
+    const context = record.context;
+    return !context || context.tokens + tokens <= 0.9 * context.window;
+  }
+
+  /**
    * Runs a merge of turns as history (BRANCHES.org, "Merges"): reads the
    * source's turns that the conversation does not hold yet, and has the
    * harness append them between the merge's markers. It starts no turn, so
@@ -866,26 +873,30 @@ export async function startRunner(
         from,
         null,
       );
-      const { items } = mergedTurns(read.stints, merge.calls);
+      const { items, counts } = mergedTurns(read.stints, merge.calls);
       if (items.length === 0) {
         note(`the merge ${merge.id} found no new turns of ${source.name}`);
         return;
       }
+      // The turn that the merge waited for, or the source, may have grown.
+      if (!fits(counts.tokens))
+        throw new Error(
+          `the turns of ${source.name} no longer fit the context window: merge them as text`,
+        );
       const { conversation: _, ...named } = source;
-      await inTime(
-        harness.merge({
+      // The adapters bound each of their steps, and the queue must not move
+      // on while one still writes the merge.
+      await harness.merge({
+        id: merge.id,
+        items,
+        marker: mergeMarkerText({
           id: merge.id,
-          items,
-          marker: mergeMarkerText({
-            id: merge.id,
-            way: "turns",
-            source: named,
-            upto: read.upto,
-          }),
-          end: mergeEndText(merge.id, source.name),
+          way: "turns",
+          source: named,
+          upto: read.upto,
         }),
-        MERGE_MS,
-      );
+        end: mergeEndText(merge.id, source.name),
+      });
       record.seq += 1;
       log(`merged ${items.length} items of ${source.agent} as ${merge.id}`);
     } finally {
@@ -1944,10 +1955,8 @@ export async function startRunner(
         // Turns as history that would not fit the window go as text, which
         // leaves out the tool calls.
         const context = record.context;
-        const fits =
-          !context ||
-          context.tokens + turns.counts.tokens <= 0.9 * context.window;
-        const as = adapter?.merge && fits ? "history" : "prompt";
+        const as =
+          adapter?.merge && fits(turns.counts.tokens) ? "history" : "prompt";
         if (r.preview === true) {
           const all = calls ? turns : mergedTurns(read.stints, true);
           const bare = mergedTurns(read.stints, false);
@@ -1981,10 +1990,13 @@ export async function startRunner(
           const picked = blocks.filter((b) =>
             (picks as number[]).includes(b.at),
           );
-          if (picked.length === 0)
+          const gone = (picks as number[]).filter(
+            (at) => !blocks.some((b) => b.at === at),
+          );
+          if (gone.length > 0)
             return refuse(
               "bad_request",
-              `no picked block is one of ${source.name}'s that the merge can bring`,
+              `the blocks at ${gone.join(", ")} are none of ${source.name}'s that the merge can bring`,
             );
           return prompt(quotedBlocks(picked));
         }
@@ -2103,6 +2115,13 @@ export async function startRunner(
     // An MCP request can wait on a server's handshake, so it does not hold
     // the requests and the queue behind it. A reload still waits for it,
     // since it waits for every connection.
+    // A merge's preview reads whole transcripts and changes nothing, so a
+    // stop does not wait behind it.
+    if (type === "merge" && request.preview === true) {
+      return handler
+        .run(request)
+        .catch((err) => refuse("failed", errorMessage(err)));
+    }
     if (type.startsWith("mcp-")) {
       // Its harness stops, and its answer would hold up the close.
       if (closing) return refuse("closed", "the agent closed");

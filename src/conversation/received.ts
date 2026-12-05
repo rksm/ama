@@ -6,7 +6,7 @@
 
 import type { StintEntries } from "./chain.ts";
 import type { Entry, Image } from "./entries.ts";
-import { mergeMarkerText } from "./marker.ts";
+import { mergeEndText, mergeMarkerText } from "./marker.ts";
 
 /**
  * One item of the received conversation, with the harness and the model of
@@ -175,6 +175,8 @@ function stintItems(
     // As the page: a call's last result counts.
     if (e.kind === "result") results.set(e.id, e);
   }
+  /** The source's name of each merge of turns, for the note at its end. */
+  const sources = new Map<string, string>();
   return entries.flatMap((e) =>
     itemsOf(e).map((item) => ({ ...item, time: e.time })),
   );
@@ -190,9 +192,18 @@ function stintItems(
         // the turns that it brought, with its marker's words (marker.ts).
         if (e.merge) {
           const marker = mergeMarkerText(e.merge);
-          return e.merge.as === "prompt"
-            ? [{ kind: "prompt", text: `${marker}\n\n${e.text}`, images: [] }]
-            : [{ kind: "note", text: marker }];
+          if (e.merge.as === "prompt")
+            return [
+              { kind: "prompt", text: `${marker}\n\n${e.text}`, images: [] },
+            ];
+          sources.set(e.merge.id, e.merge.source.name);
+          return [{ kind: "note", text: marker }];
+        }
+        if (e.mergeEnd !== undefined) {
+          const name = sources.get(e.mergeEnd);
+          return name === undefined
+            ? []
+            : [{ kind: "note", text: mergeEndText(e.mergeEnd, name) }];
         }
         if (e.label === "Compacted") return [{ kind: "summary", text: e.text }];
         if (e.label === "Interrupted") return [{ kind: "note", text: STOPPED }];

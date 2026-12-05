@@ -269,6 +269,11 @@ export async function runnerRoute(
       } satisfies MergePlan);
     }
     if (!source.closed) {
+      // The side question is a model call, and a GET from another site's
+      // page, which checkAction keeps from the POST routes, reaches it too.
+      const site = req.headers.get("sec-fetch-site");
+      if (site !== null && site !== "same-origin")
+        return errorResponse(403, "forbidden origin");
       const asked = await callRunner(
         machine,
         source.request.agent,
