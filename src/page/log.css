@@ -87,6 +87,8 @@
     padding: 0 10px 0 8px;
     font: 13.5px / 24px var(--mono);
     cursor: default;
+    /* The head and the hint cover the scroller's edges (log.ts). */
+    scroll-margin-block: var(--head-height, 0px) var(--hint-height, 0px);
   }
   .log-row > time {
     flex: none;

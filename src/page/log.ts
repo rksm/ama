@@ -294,6 +294,18 @@ export function openLog(
     const find = <T extends HTMLElement = HTMLElement>(id: string) =>
       root.querySelector(`#${id}`) as T;
     const rowsBox = find("rows");
+    // The head and the hint stick to the window's edges, over the rows. A
+    // row that scrolls into view stops clear of them (log.css), and the
+    // hint's height changes with the window's width.
+    const edges = [".page-head", ".log-hint"].map(
+      (part) => root.querySelector(part) as HTMLElement,
+    );
+    const clear = new ResizeObserver(() => {
+      root.style.setProperty("--head-height", `${edges[0]?.offsetHeight}px`);
+      root.style.setProperty("--hint-height", `${edges[1]?.offsetHeight}px`);
+    });
+    for (const edge of edges) clear.observe(edge);
+    signal.addEventListener("abort", () => clear.disconnect());
     const echo = (text: string) => showEcho(text, false, signal);
     /** Where the cursor goes once the family came, from the address's hash. */
     let starting = startOf(start.address.hash);

@@ -369,6 +369,34 @@ test("the levels show the branch points or the replies, and TAB folds a branch",
   expect(await count()).toBe(7);
 });
 
+test("a row that the cursor reaches shows between the head and the hint, also the first and the last", async () => {
+  // A window too low for the rows: the log scrolls under its head and hint.
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 230,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await openLog();
+  const clear = () =>
+    js<boolean>(`(() => {
+      const row = ${LOG}.querySelector(".log-row.selected").getBoundingClientRect();
+      const head = ${LOG}.querySelector(".page-head").getBoundingClientRect();
+      const hint = ${LOG}.querySelector(".log-hint").getBoundingClientRect();
+      return row.top >= head.bottom - 1 && row.bottom <= hint.top + 1;
+    })()`);
+  expect(
+    await js<boolean>(`${LOG}.scrollHeight > ${LOG}.clientHeight + 24`),
+  ).toBe(true);
+  for (const key of ["M-<", "M->", "p", "p", "M-<", "n", "M->"]) {
+    await press(key);
+    await waitFor(
+      clear,
+      `the row after ${key}, clear of the head and the hint`,
+    );
+  }
+});
+
 test("RET makes the row's branch current and keeps the log active, M-RET goes to its conversation, and q puts the windows back", async () => {
   await openLog();
   await press("M-n");
