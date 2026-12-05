@@ -24,7 +24,7 @@ import {
   type MergePlan,
   type MergeWay,
 } from "../view/merge.ts";
-import { agentUrl, getJson, postJson } from "./agent-panel.ts";
+import { AnswerError, agentUrl, getJson, postJson } from "./agent-panel.ts";
 import { chip } from "./branch-page.ts";
 import { echo } from "./keyboard.ts";
 import {
@@ -111,6 +111,10 @@ export function startMerge(
   closeSource: boolean,
 ): void {
   const key = keyOf(machine, target.id);
+  if (asked.get(key)?.merging) {
+    echo(`A merge into ${target.name} is on its way`);
+    return;
+  }
   const waiting = mergeOf(key);
   // A message in the box stays: the new merge changes only its way, or,
   // from another source, waits until that one is merged or cancelled.
@@ -182,10 +186,12 @@ function ask(machine: string, agent: string): void {
         mine.draft = draft;
         const now = mergeOf(key);
         // Robert's text stays: the draft goes after it.
+        // A merge on its way keeps the text that it sends.
         if (now && asked.get(key) === mine) {
-          now.text = now.text?.trim()
-            ? `${now.text.trimEnd()}\n\n${draft.draft}`
-            : draft.draft;
+          if (!mine.merging)
+            now.text = now.text?.trim()
+              ? `${now.text.trimEnd()}\n\n${draft.draft}`
+              : draft.draft;
           now.drafted = true;
         }
       },
@@ -254,6 +260,8 @@ export interface MergeBox {
 export function createMergeBox(options: {
   changed: () => void;
   notice: (text: string) => void;
+  /** After a merge: the page gives the focus back to its prompt box. */
+  merged: () => void;
   signal: AbortSignal;
 }): MergeBox {
   const node = document.createElement("section");
@@ -456,7 +464,7 @@ export function createMergeBox(options: {
     // While the merge's POST runs, the box shows what it sends.
     for (const field of node.querySelectorAll<
       HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement
-    >("textarea, input, .merge-way, .merge-ok"))
+    >("textarea, input, button"))
       field.disabled = !!known?.merging;
 
     renderShare = () => {
@@ -486,7 +494,15 @@ export function createMergeBox(options: {
     field?.focus();
   }
 
+  /** Whether the merge's POST runs, which no change may cross; says so. */
+  function onItsWay(): boolean {
+    if (!asked.get(key())?.merging) return false;
+    echo("The merge is on its way", false, options.signal);
+    return true;
+  }
+
   function setWay(way: MergeWay): void {
+    if (onItsWay()) return;
     set((m) => {
       m.way = way;
     });
@@ -494,7 +510,7 @@ export function createMergeBox(options: {
   }
 
   function cancel(): void {
-    if (!mergeOf(key())) return;
+    if (!mergeOf(key()) || onItsWay()) return;
     merges.delete(key());
     changed(key());
     echo("No merge");
@@ -542,8 +558,12 @@ export function createMergeBox(options: {
         changed(k);
       }
       echo(mergedText(merge, answer), false, signal);
+      if (!signal.aborted) options.merged();
     } catch (err) {
       if (known) known.merging = false;
+      // A definite refusal is no lost answer: a retry is a new request.
+      if (err instanceof AnswerError && err.status < 500)
+        merge.sent = undefined;
       changed(k);
       echo("", false, signal);
       if (!signal.aborted) {

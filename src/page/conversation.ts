@@ -140,6 +140,7 @@ import {
   chip,
   parentName,
   sharedBefore,
+  turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
@@ -588,6 +589,9 @@ export function openConversation(
    */
   let family: FamilyJson | null = null;
   let familyError: string | null = null;
+  /** The page's own branch in its family, once the family came. */
+  const ownBranch = (): BranchJson | undefined =>
+    family?.branches.find((b) => b.id === pane);
 
   // ---------------------------------------------------------------------------
   // The live stream
@@ -2638,7 +2642,7 @@ export function openConversation(
           (thinking && !showThinking);
         order.add(node);
       };
-      const branch = family?.branches.find((b) => b.id === pane);
+      const branch = ownBranch();
       const leaving =
         family && branch
           ? branchesLeaving(family, branch)
@@ -2650,7 +2654,11 @@ export function openConversation(
           if (line) {
             // A line stays while its branches do, so it keeps its focus and a menu its anchor.
             const shows = JSON.stringify(
-              line.map((b) => [b.id, b.agent?.name, b.agent?.status]),
+              line.map((b) => [
+                b.id,
+                b.agent?.name,
+                b.agent?.status === "closed",
+              ]),
             );
             const old = lines.get(block.key);
             const node =
@@ -3512,6 +3520,7 @@ export function openConversation(
       }
       const side = agentPanel.sideFork();
       const at = side ? side.at : selectedPoint();
+      const branch = ownBranch();
       askFork({
         show: (address) => go(root, address),
         notice: lastingNotice,
@@ -3523,13 +3532,16 @@ export function openConversation(
           conversation: message.agent.record.conversation !== undefined,
         },
         where: `In workspace "${message.workspace}" on ${message.machine}.`,
-        // A side chat names its block as the menus do ("turn 2, …").
+        // The dialog names the block's turn as the menus do ("turn 2, …"),
+        // and the page's block while the family is still on its way.
         ...(at && {
           at: {
             at: at.at,
             text: side
               ? `After ${at.what}.`
-              : `After the turn of the ${at.what}.`,
+              : branch
+                ? `After ${turnWords(branch, at.at)}.`
+                : `After the turn of the ${at.what}.`,
           },
         }),
         side,
@@ -3670,6 +3682,9 @@ export function openConversation(
     const mergeBox = createMergeBox({
       changed: () => scheduleFitDock(),
       notice: lastingNotice,
+      merged: () => {
+        if (inActiveWindow(root)) agentPanel.focus();
+      },
       signal,
     });
     agentPanel.node.before(mergeBox.node);

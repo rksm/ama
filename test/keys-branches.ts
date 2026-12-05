@@ -188,7 +188,9 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await press("F");
   await until(`document.getElementById("fork-dialog").open`);
   expect(await text("#fork-title")).toBe("New branch");
-  expect(await text("#fork-after")).toMatch(/^After the turn of the reply at /);
+  expect(await text("#fork-after")).toBe(
+    'After turn 2, "Start with A. Keep the patch small.".',
+  );
   await js(`document.getElementById("fork-tab").select()`);
   await type("try b");
   await press("RET");
@@ -326,6 +328,8 @@ test("a merge by message keeps its draft once over a reload, a second merge keep
   await until(
     `(document.getElementById("echo").textContent ?? "").startsWith("Merged try b into root as a message")`,
   );
+  // The prompt box takes the focus back.
+  await until(`!!document.activeElement?.closest("#dock .prompt-box")`);
 });
 
 test("the merge box shows each way, steps with C-c C-t, and merges all of the branch's turns as history, which fold under the merge's entry", async () => {
