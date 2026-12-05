@@ -747,6 +747,10 @@ export function serve(options: ServeOptions): Server<undefined> {
   return Bun.serve({
     hostname: "127.0.0.1",
     port: options.port,
+    // Bun's default 10 s idle timeout is shorter than remote SSH calls such as
+    // log reads (15 s) and transcript reads (30 s), which otherwise drop the
+    // HTTP socket before the server can return an error or chunk.
+    idleTimeout: 60,
     // Bun lets this server share a taken port by default, and then a stray
     // second server takes some of the first one's requests. So a second one
     // fails instead.

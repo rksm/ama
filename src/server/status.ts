@@ -1498,6 +1498,8 @@ export class StatusService {
           }
           return chunk;
         }
+        const offline = this.offlineResponse(target);
+        if (offline) return offline;
         return this.readRemoteRunnerLog(target, targetSpec.id, {
           source,
           lines,
@@ -1538,6 +1540,8 @@ export class StatusService {
             note: "In-memory server ring is only available on the local dashboard; use source=journal for remote servers",
           };
         }
+        const offline = this.offlineResponse(target);
+        if (offline) return offline;
         return this.readRemoteServiceLog(target, { lines, before });
       }
 
@@ -1568,6 +1572,8 @@ export class StatusService {
           const entries = this.readLocalLiveLog(false).map(formatLiveEntry);
           return sliceIndexedEntries(entries, lines, before);
         }
+        const offline = this.offlineResponse(target);
+        if (offline) return offline;
         return this.readRemoteLiveLog(target, { lines, before });
       }
 
@@ -1601,6 +1607,20 @@ export class StatusService {
         });
       }
     }
+  }
+
+  /**
+   * Returns a 503 error response immediately when a remote machine is already
+   * known offline, so log requests do not stall waiting on an SSH timeout.
+   */
+  private offlineResponse(target: Target): Response | null {
+    if (target.ssh === null) return null;
+    const info = this.opts.store
+      .state()
+      .targets.find((t) => t.id === target.id);
+    if (info?.status !== "offline") return null;
+    const detail = info.error ? `: ${info.error}` : "";
+    return errorResponse(503, `machine ${target.label} is offline${detail}`);
   }
 
   private async readRemoteRunnerLog(
@@ -1844,6 +1864,8 @@ export class StatusService {
                     ),
           };
         } else {
+          const offline = this.offlineResponse(target);
+          if (offline) return offline;
           const client = this.opts.machines.get(target.id);
           if (!client) {
             return errorResponse(404, `no client for ${target.label}`);
@@ -1909,6 +1931,8 @@ export class StatusService {
             note: "In-memory server ring is only available on the local dashboard; use source=journal for remote servers",
           };
         } else {
+          const offline = this.offlineResponse(target);
+          if (offline) return offline;
           const client = this.opts.machines.get(target.id);
           if (!client) {
             return errorResponse(404, `no client for ${target.label}`);

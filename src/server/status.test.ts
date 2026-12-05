@@ -1206,6 +1206,39 @@ test("remote runner/service/live logs handle JSON, older ama fallback, and SSE a
   expect(legacyService.note).toContain("older ama");
 });
 
+test("remote log reads and streams fail fast with 503 when machine is offline, while watch stays readable", async () => {
+  let sshCalls = 0;
+  const ctx = setup({
+    remoteRun: async () => {
+      sshCalls++;
+      return "";
+    },
+    remoteRunStream: async () => {
+      sshCalls++;
+      return { code: 0, stderr: "" };
+    },
+  });
+
+  for (const path of [
+    "/api/status/logs/live/airy",
+    "/api/status/logs/runner/airy/alpha-1?source=runner",
+    "/api/status/logs/server/airy?source=journal",
+    "/api/status/logs/runner/airy/alpha-1/stream?source=runner",
+    "/api/status/logs/server/airy/stream?source=journal",
+  ]) {
+    const res = await ctx.get(path);
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toContain("machine airy is offline");
+    expect(body.error).toContain("ssh: no route");
+  }
+  expect(sshCalls).toBe(0);
+
+  // Watch logs live locally on the dashboard and stay readable even when offline.
+  const watchRes = await ctx.get("/api/status/logs/watch/airy");
+  expect(watchRes.status).toBe(200);
+});
+
 // ---------------------------------------------------------------------------
 // $EDITOR Opener & Operational Actions
 // ---------------------------------------------------------------------------
