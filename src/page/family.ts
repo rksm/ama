@@ -117,16 +117,18 @@ function ask(family: Family): void {
         asked,
         ...body.branches.flatMap((branch) => (branch.agent ? [branch.id] : [])),
       ]);
-      // A family that another watch made before this answer joins this one.
-      for (const other of families)
-        if (
-          other !== family &&
-          other.machine === family.machine &&
-          [...other.agents].some((id) => family.agents.has(id))
-        ) {
-          for (const heard of other.watchers) family.watchers.add(heard);
-          drop(other);
-        }
+      // A family that another watch made before this answer joins this
+      // one, unless that one joined this one first.
+      if (families.has(family))
+        for (const other of families)
+          if (
+            other !== family &&
+            other.machine === family.machine &&
+            [...other.agents].some((id) => family.agents.has(id))
+          ) {
+            for (const heard of other.watchers) family.watchers.add(heard);
+            drop(other);
+          }
     } catch (err) {
       family.error = errorMessage(err);
       family.digest = null;
@@ -134,8 +136,10 @@ function ask(family: Family): void {
     family.asking = null;
     if (!families.has(family)) return;
     tell(family);
-    // The family changed while the ask ran.
-    if (digestOf(family) !== family.digest) ask(family);
+    // The family changed while the ask ran. After a failure, the next
+    // change of the store asks again (familiesChanged).
+    if (family.digest !== null && digestOf(family) !== family.digest)
+      ask(family);
   })();
 }
 
