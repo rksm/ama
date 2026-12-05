@@ -1981,6 +1981,7 @@ In the list:
 | =w= then =i=, =I=, =s=, or =d= | copy the agent's ID, the agent's link, the session ID, or the working directory |
 | =o= | open the summary's link or file, or the working directory (see [[*Files]]). With several, pick one in the palette |
 | =RET= | open the agent's conversation page |
+| =M-RET= | open the agent's conversation in the other window, and focus it |
 | =C-o= | show the agent's conversation in the other window, and keep the row selected |
 | =C-x n s= | narrow: set the Workspace filter to the selected row's workspace |
 | =C-x n w= | widen: Machine and Workspace back to All, and no search |
@@ -2342,6 +2343,7 @@ The selected item is a line of the grep buffer: a session's heading, a match, th
 | =TAB= | fold or unfold the session |
 | =S-TAB= | fold all sessions, or unfold all when all are folded |
 | =v=, =RET= | open the session at the match, show all of a session's matches or fewer, or copy an outside session's resume command |
+| =M-RET= | open the session at the match in the other window, and focus it |
 | =C-o= | show the session in the other window |
 | =o= | the palette with the session file, which opens with ~file-opener~ at the match's line, and, for a session of ama, the match, which opens in the other window; =M-w= there copies the path or the link |
 | =w= then =f= | copy the path of the session file that holds the match |
@@ -2521,6 +2523,7 @@ The selected item is a stat's row, or an agent's row under "Agents in this span"
 | =S-TAB= | close all charts, or open all when all are closed |
 | =→=, =←= | open or close the selected stat's chart |
 | =v=, =RET= | open the selected agent's page, or the selected stat's chart |
+| =M-RET= | open the selected agent's page in the other window, and focus it |
 | =C-o= | show the selected agent's page in the other window |
 | =t= then =r= | pick the range |
 | =f= | add a filter: a dimension, then one of its values |
@@ -2856,7 +2859,7 @@ The conversation page (=src/page/pins.ts=, =src/page/conversation.ts=):
 - The box shows a pin whose block the page did not load from its line, which it loads once (~GET entry?at=~).
 - =C-x r l= lists the pins in the palette, with Show it in the pin box (=RET=), Go to the block, Rename, and Unpin. The list starts on the pin that the box shows.
 - =C-x r n= and =C-x r p= show the next and the previous pin in the box, round from the last to the first, and leave the box open or folded.
-- =C-x r L= lists the pins of all agents, open and closed, the newest block first (~GET /api/pins~): Open shows the conversation at the pinned block in the active window, and Unpin takes the pin off, also a closed agent's. Each pin keeps its block's first words as its title from when it was pinned, which this list shows without reading the block. A pin from before titles shows as "A pinned block" until a name.
+- =C-x r L= lists the pins of all agents, open and closed, the newest block first (~GET /api/pins~), on every page and also in text fields: Open shows the conversation at the pinned block in the active window, and Unpin takes the pin off, also a closed agent's. Outside a conversation page, =C-x r l= opens the same list of all pins. Each pin keeps its block's first words as its title from when it was pinned, which this list shows without reading the block. A pin from before titles shows as "A pinned block" until a name.
 
 ** Notes
 
@@ -2910,7 +2913,7 @@ The notes page (=/notes=, =src/page/notes.ts=):
 - A note that changes keeps its place while the cursor is in it, and slides to its new place in the sort when the cursor leaves it.
 - In a window as narrow as a phone, the chip line scrolls sideways, and the notes' heads leave out their age.
 
-On every page, =C-c n a= (~notes~) shows the notes page, and =C-c n s= (~new-note~) starts a new note there: the palette lists the sections, Robert's own and then the conversations', the newest change first, and takes a new section's name too, and then asks for the note's title. The overview's =ama ▾= menu and the buffer menu list the notes page too.
+On every page and also in text fields, =C-c n a= (~notes~) shows the notes page, =C-c n s= (~new-note~) starts a new note there (listing the sections, Robert's own and then the conversations', the newest change first, and taking a new section's name too, and then asking for the note's title), and =C-c n L= (~all-notes~) lists all notes in the palette, active and newest first, with Open, Open in other window, and Go to source. Outside a conversation page, =C-c n l= opens the same list of all notes; on a conversation page, =C-c n l= lists that conversation's notes and =C-c n b= toggles margin notes, in text fields and editors too. The overview's =ama ▾= menu and the buffer menu list the notes page too.
 
 The API, the CLI, and the agents:
 - ~GET /api/notes~ lists the notes that its filters pass, and ~POST /api/notes~ makes one. ~/api/notes/<id>~ reads and changes one note, and ~POST /api/sections/rename~ renames a section ([[*HTTP API]]).

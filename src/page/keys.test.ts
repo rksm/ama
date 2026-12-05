@@ -218,6 +218,7 @@ describe("configured keys", () => {
       '"n" is bound twice, to next-row and refresh',
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
+      '"C-x" (refresh) starts "C-x r l" (pins)',
       '"C-x" (refresh) starts "C-x t 2" (new-tab)',
       '"C-x" (refresh) starts "C-x t 0" (close-tab)',
       '"C-x" (refresh) starts "C-x t r" (rename-tab)',
@@ -553,6 +554,10 @@ describe("lookup", () => {
           key: "C-x",
           label: "Swap the cursor and the mark, and select the region",
         },
+        {
+          key: "r l",
+          label: "List the pins of all agents, the newest block first",
+        },
         { key: "t 2", label: "Open the overview in a new tab" },
         { key: "t 0", label: "Close the tab or window" },
         {
@@ -614,8 +619,8 @@ describe("lookup", () => {
       command: "send",
     });
     // C-c in the list starts C-c C-k, C-c s, which apply in the panel too,
-    // C-c f, the notes' C-c n a and C-c n s, and the window commands C-c ←,
-    // C-c →, and C-c c, which opens Clippy everywhere.
+    // C-c f, the global note commands C-c n l/L/a/s, and the window commands
+    // C-c ←, C-c →, and C-c c, which opens Clippy everywhere.
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
@@ -628,6 +633,14 @@ describe("lookup", () => {
           key: "f",
           label:
             "Fork the agent into a new agent of its workspace, with the open side question, if any",
+        },
+        {
+          key: "n l",
+          label: "List all notes, active and newest first",
+        },
+        {
+          key: "n L",
+          label: "List all notes, active and newest first, to open one",
         },
         { key: "n a", label: "Open the notes page" },
         {
@@ -650,6 +663,52 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "s-RET", PANEL)).toMatchObject({
       command: "send",
     });
+  });
+
+  test("global pin, note, and search shortcuts work on every page in list, text, panel, and editor contexts", () => {
+    const pages = Object.entries(TABLES).filter(([name]) => name !== "palette");
+    const contextSets: Context[][] = [
+      ["list", "everywhere"],
+      ["text", "everywhere"],
+      ["panel", "writing", "text", "everywhere"],
+      ["editor", "writing", "text", "everywhere"],
+      ["note-editor", "writing", "text", "everywhere"],
+    ];
+    const globals: [string[], string][] = [
+      [["C-x", "r", "L"], "all-pins"],
+      [["C-x", "r", "l"], "pins"],
+      [["C-c", "n", "a"], "notes"],
+      [["C-c", "n", "s"], "new-note"],
+      [["C-c", "n", "l"], "list-notes"],
+      [["C-c", "n", "L"], "all-notes"],
+      [["M-s", "r"], "search-sessions"],
+      [["C-c", "c"], "clippy"],
+    ];
+    for (const [name, table] of pages) {
+      for (const ctxs of contextSets) {
+        for (const [seq, cmd] of globals) {
+          expect(
+            feed(table, seq, ctxs),
+            `${name} (${ctxs[0]}) ${seq.join(" ")}`,
+          ).toMatchObject({ type: "run", command: cmd });
+        }
+      }
+    }
+    // Overview panel also runs fork via C-c f, while F types in the panel.
+    expect(feed(OVERVIEW, ["C-c", "f"], PANEL)).toEqual({
+      type: "run",
+      command: "fork",
+    });
+    // Conversation's C-c n b works in block editor and note editor too.
+    for (const ctxs of [
+      ["editor", "writing", "text", "everywhere"] as Context[],
+      ["note-editor", "writing", "text", "everywhere"] as Context[],
+    ]) {
+      expect(feed(CONVERSATION, ["C-c", "n", "b"], ctxs)).toEqual({
+        type: "run",
+        command: "toggle-margin",
+      });
+    }
   });
 
   test("in a text field, a key that types its character runs no command, also of a section that applies there", () => {

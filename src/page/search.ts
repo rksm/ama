@@ -38,6 +38,8 @@ import {
   displayOtherWindow,
   go,
   inActiveWindow,
+  openAllNotes,
+  openAllPins,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
@@ -52,9 +54,7 @@ import {
   showTitle,
 } from "./keyboard.ts";
 import { keyName, SEARCH } from "./keys.ts";
-import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openActions, type PaletteEntry } from "./palette.ts";
 import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
@@ -929,7 +929,7 @@ export function openSearch(
      * no page, so its resume command is copied. On the line under a
      * session's matches, they show all, or only the preview again.
      */
-    function open(other: boolean) {
+    function open(other: boolean, focus = false) {
       const line = selectedLine();
       if (!line) return echo("No line selected", false, signal);
       const { result, snippet } = line;
@@ -939,7 +939,7 @@ export function openSearch(
       const found = snippet?.address ?? result.address;
       if (!found) return echo("This session has no page", false, signal);
       const address = matchAddress(found, ran);
-      if (other) displayOtherWindow(root, address);
+      if (other) displayOtherWindow(root, address, focus);
       else go(root, address);
     }
 
@@ -1076,6 +1076,7 @@ export function openSearch(
         toggleFoldAll();
       },
       conversation: () => open(false),
+      "conversation-other-window": () => open(true, true),
       "display-other-window": () => open(true),
       "open-link": () => openChoice(),
       "copy-file": () => copyFile(false),
@@ -1125,12 +1126,8 @@ export function openSearch(
         input.focus();
       },
       overview: () => go(root, "/"),
-      "recently-closed": () => go(root, "/closed"),
-      stats: () => go(root, "/stats"),
-      quota: () => go(root, "/quota"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
     };
 
     /** The palette's entries after the commands: the scope's choices. */

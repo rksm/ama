@@ -47,6 +47,8 @@ import {
   type BufferHandle,
   go,
   inActiveWindow,
+  openAllNotes,
+  openAllPins,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
@@ -62,7 +64,6 @@ import {
   showTitle,
 } from "./keyboard.ts";
 import { COPILOT, NOTES, type PrefixArg } from "./keys.ts";
-import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
   copyNoteLink,
@@ -378,7 +379,11 @@ export function openNotes(
     root: HTMLElement,
     signal: AbortSignal,
     start: ViewStart,
-  ): { snapshot(): { scrollY: number }; restored: Promise<void> } {
+  ): {
+    snapshot(): { scrollY: number };
+    restored: Promise<void>;
+    newNote(): void;
+  } {
     root.classList.add("notes-page");
     root.innerHTML = MARKUP;
     bindReferences(root);
@@ -1468,7 +1473,6 @@ export function openNotes(
       "rename-section": () => renameSection(),
       "add-note": () => addNote(),
       "add-section": () => addSection(),
-      "new-note": () => newNote(),
       search: () => {
         input.focus();
         input.select();
@@ -1484,10 +1488,8 @@ export function openNotes(
         ),
       "sort-by": () => pickOption(chipMenus.sort(), "Sort by", signal),
       overview: () => go(root, "/"),
-      "recently-closed": () => go(root, "/closed"),
-      stats: () => go(root, "/stats"),
-      quota: () => go(root, "/quota"),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
       // The writing keys apply only in a note's field, as in the prompt box.
       // Its C-c ' opens the note's file (note-in-editor).
       newline: (arg) => writing()?.newline(arg),
@@ -1602,6 +1604,7 @@ export function openNotes(
     return {
       snapshot: () => ({ scrollY: root.scrollTop }),
       restored: Promise.resolve(),
+      newNote,
     };
   }
 

@@ -136,6 +136,9 @@ import {
   windows,
 } from "./layout.ts";
 import { openOverview } from "./main.ts";
+import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { NEW_NOTE_ADDRESS } from "./note.ts";
+import { openNoteList } from "./note-list.ts";
 import { openNotes } from "./notes.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
@@ -199,6 +202,8 @@ export interface ViewHandle {
   snapshot(): unknown;
   /** Settles once the view restored its part of the snapshot. */
   restored: Promise<unknown>;
+  /** On /notes, opens the new-note-in-section palette in place without remounting. */
+  newNote?(): void;
 }
 
 /** Opens the buffer of `address` until `signal` aborts (see the contract above). */
@@ -1101,15 +1106,46 @@ function winnerRedo(): void {
   echo("Winner undid undo");
 }
 
-/** C-x r L: the list of all pins, whose Open shows the pin's conversation at its block in the active window. */
-function allPins(): void {
-  void openPinList((address) => show(active, address), allPins);
+/** C-x r L (and C-x r l outside a conversation): the list of all pins. */
+export function openAllPins(): void {
+  void openPinList((address) => show(active, address), openAllPins);
+}
+
+/** C-c n L (and C-c n l outside a conversation): the list of all notes. */
+export function openAllNotes(): void {
+  openNoteList(
+    (address) => show(active, address),
+    (address) =>
+      showInWindow(
+        otherWindowOf(active),
+        addressOf(new URL(address, location.href)),
+        true,
+      ),
+    openAllNotes,
+  );
 }
 
 /** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
 const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "switch-to-buffer": switchToBuffer,
-  "all-pins": allPins,
+  "all-pins": openAllPins,
+  "all-notes": openAllNotes,
+  notes: () => {
+    const window = activeWindow();
+    if (!window || bufferOf(window.address) !== "/notes")
+      return show(active, "/notes");
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+  },
+  "new-note": () => {
+    const shownView = shown.get(active);
+    if (shownView?.view.newNote) shownView.view.newNote();
+    else show(active, NEW_NOTE_ADDRESS);
+  },
+  "recently-closed": () => show(active, "/closed"),
+  stats: () => show(active, "/stats"),
+  quota: () => show(active, "/quota"),
+  "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
   "winner-redo": winnerRedo,

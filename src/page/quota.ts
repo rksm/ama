@@ -41,14 +41,14 @@ import { age, shortAge } from "../view/view.ts";
 import {
   type BufferHandle,
   go,
+  openAllNotes,
+  openAllPins,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { QUOTA } from "./keys.ts";
-import { openGlobalMcpDialog } from "./mcp-dialog.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
 import {
   mountRoutingSection,
   routingRulesMarkup,
@@ -992,11 +992,8 @@ export function openQuota(
       "windows-now": () => setSpan(span),
       "fetch-quota": () => void fetchNow(),
       overview: () => go(root, "/"),
-      "recently-closed": () => go(root, "/closed"),
-      stats: () => go(root, "/stats"),
-      notes: () => go(root, "/notes"),
-      "new-note": () => go(root, NEW_NOTE_ADDRESS),
-      "manage-global-mcp": () => openGlobalMcpDialog({ signal }),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
     };
 
     const {

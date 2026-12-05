@@ -1214,3 +1214,41 @@ test("R on a workspace header resurrects all of its agents and opens the overvie
     .sort();
   expect(team).toEqual(["ws-one", "ws-two"]);
 }, 45_000);
+
+test("global pin and note shortcuts work on /closed, also from the search field", async () => {
+  // Create a note via the API so C-c n l / C-c n L list it in the palette.
+  const created = await fetch(new URL("api/notes", base), {
+    method: "POST",
+    headers: {
+      Origin: new URL(base).origin,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ body: "# Closed view note\nBody text\n" }),
+  });
+  expect(created.status).toBe(201);
+  // Wait for the note to reach the page over SSE.
+  await waitFor(async () => {
+    await press("C-c n l");
+    if (await isOpen("palette")) return true;
+    return false;
+  }, "note list palette via C-c n l");
+  expect(await text("#palette-list li .label")).toBe("Closed view note");
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
+
+  // In the search field (#q), C-x r l, C-c n L, and C-c n a all work.
+  await press("/");
+  expect(await focused()).toBe("q");
+  await press("C-x r l");
+  await until(
+    `document.getElementById("echo").textContent.includes("No pins.")`,
+  );
+  await press("C-c n L");
+  await until(`document.getElementById("palette").open`);
+  expect(await text("#palette-list li .label")).toBe("Closed view note");
+  await press("C-g");
+  await press("/");
+  expect(await focused()).toBe("q");
+  await press("C-c n a");
+  await until(`location.pathname === "/notes"`);
+});
