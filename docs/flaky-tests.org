@@ -32,6 +32,10 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =src/runner/holder.test.ts=, in ~just test~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just test~ at a load of about 3.6, right after three ~just keys~ runs, on =meta-1-opus-xcz29= with a change to the margin notes only (no change to the runner). It failed after 23 ms; the run's output was not kept. The file passed alone right after, 4 of 4, and the next full run passed, 1714 of 1714.
 
+** "a row that the cursor reaches shows between the head and the hint, also the first and the last"
+
+- Seen :: [2026-12-06 Sun], once, in =test/keys-log.ts= when it ran in one ~just keys~ process after =test/keys-outline.ts=: "timed out waiting for the row after M->, clear of the head and the hint". Load average 1.6. The check passed alone and in a run of its whole file. In the usual order, =keys-log.ts= runs before =keys-outline.ts=.
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
