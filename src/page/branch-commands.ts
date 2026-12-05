@@ -1,5 +1,5 @@
-// The branch, merge, and side chat commands (BRANCHES.org, "The log" and
-// "The conversation page"), which the log and the conversation page share.
+// The branch, merge, and side chat commands (BRIEF.org, "The menus"),
+// which the log and the conversation page share.
 // Each menu is a transient, as magit's: one key opens the app's menu
 // (menu.ts) under an anchor, and a single key there runs an item or flips a
 // switch. The caller names where the commands act: the family, the branch

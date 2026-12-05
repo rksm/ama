@@ -1442,10 +1442,10 @@ async function startParams(
 
 /**
  * The parent's record, the branch's link, and the fork's cut, for a branch
- * of the agent `parent` (BRANCHES.org). With `at`, the byte offset of an
- * entry of the parent's conversation as its page names it, the branch keeps
- * the parent's turns up to and with the one that holds the entry; else all
- * of them.
+ * of the agent `parent` (BRIEF.org, "Branches"). With `at`, the byte offset
+ * of an entry of the parent's conversation as its page names it, the branch
+ * keeps the parent's turns up to and with the one that holds the entry; else
+ * all of them.
  */
 async function branchFrom(
   paths: SessionPaths,

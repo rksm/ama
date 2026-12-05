@@ -1,4 +1,4 @@
-// What a conversation's page shows of its family (BRANCHES.org, "The
+// What a conversation's page shows of its family (BRIEF.org, "On the
 // conversation page"): on a branch's page, the blocks that it shares with
 // its parent fold into one line at the top, and after a block that branches
 // leave from, a line names them, each as a chip that opens the branch.

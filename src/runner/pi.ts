@@ -676,7 +676,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
 
   /**
    * Appends a merge's turns to the live session file, and has Pi load the
-   * same file again with switch_session (BRANCHES.org, "Merges"). The file
+   * same file again with switch_session (BRIEF.org, "Merges"). The file
    * only grows and keeps its ID, and the process stays, but the session's
    * extensions start again. During a turn, the switch would end it, so the
    * runner calls it only between turns.

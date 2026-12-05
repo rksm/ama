@@ -68,8 +68,8 @@ export interface AdapterOptions {
 }
 
 /**
- * Where a fork at a block ends (BRANCHES.org): the harness's IDs of the
- * prompt of the last turn that the fork keeps, and of the next turn's
+ * Where a fork at a block ends (BRIEF.org, "Branches"): the harness's IDs of
+ * the prompt of the last turn that the fork keeps, and of the next turn's
  * prompt, the first that it drops. Each adapter takes the one that its
  * harness forks or rewinds at.
  */
@@ -91,7 +91,7 @@ export interface History {
 }
 
 /**
- * A merge of turns as history (BRANCHES.org, "Merges"): the source's
+ * A merge of turns as history (BRIEF.org, "Merges"): the source's
  * received conversation, which goes after the opening marker and before
  * the end marker (marker.ts).
  */

@@ -56,7 +56,7 @@ export interface TurnFold {
   named: { model: string; effort: string | null } | null;
   /**
    * Inside a merge of turns as history, whose turns are the source's: they
-   * count nowhere here (BRANCHES.org, "Merges").
+   * count nowhere here (BRIEF.org, "Merges").
    */
   merging?: boolean;
 }

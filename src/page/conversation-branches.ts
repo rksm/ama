@@ -1,8 +1,8 @@
 // The conversation page's way into the log of its branches and between them
-// (BRANCHES.org, "The log"): C-x g shows the log beside the conversation,
-// with its cursor on the row of the selected block; M-N and M-P show the
-// next and previous branch of the family in this window; ^ goes to the
-// branch point in the parent's conversation. M-n and M-p move from prompt
+// (BRIEF.org, "On the conversation page"): C-x g shows the log beside the
+// conversation, with its cursor on the row of the selected block; M-N and M-P
+// show the next and previous branch of the family in this window; ^ goes to
+// the branch point in the parent's conversation. M-n and M-p move from prompt
 // to prompt on this page, so the branches take M-N and M-P.
 //
 // A view watches its agent's family (family.ts) only from its first use of

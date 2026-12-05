@@ -1846,7 +1846,7 @@ test("Rewind and Edit refuse an entry of an earlier stint, and turn the page's o
   expect(calls.map((c) => c.request.type)).toEqual(["switch", "rewind"]);
 });
 
-// Merges (BRANCHES.org, "Merges"): the target is a1, the source src.
+// Merges (BRIEF.org, "Merges"): the target is a1, the source src.
 
 /** A setup whose machine also lists the open agent src with a conversation. */
 function mergeSetup(answer: Parameters<typeof setup>[1]) {

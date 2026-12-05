@@ -1,4 +1,4 @@
-// What a merge sends (BRANCHES.org, "Merges"), from the entries that
+// What a merge sends (BRIEF.org, "Merges"), from the entries that
 // branchEntries (chain.ts) reads of its source: the blocks that the merge
 // box offers, the text of picked blocks or of all turns as a prompt, and the
 // received conversation of a merge of turns as history.

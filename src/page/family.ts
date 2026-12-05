@@ -1,4 +1,4 @@
-// The family of a conversation on the page (BRANCHES.org, "The log"): the
+// The family of a conversation on the page (BRIEF.org, "The family"): the
 // answer of GET /api/branches (src/view/branches.ts), which the tab keeps
 // once per family for every buffer that needs it, the log and the
 // conversations of its branches.

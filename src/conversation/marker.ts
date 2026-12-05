@@ -13,7 +13,7 @@
 // turns that line into a divider with markerDivider.
 //
 // A merge brings a source branch's turns into a target's conversation
-// (BRANCHES.org, "Merges"). Its opening marker names the merge, the way, the
+// (BRIEF.org, "Merges"). Its opening marker names the merge, the way, the
 // source with its harness and model, and how far the source was merged:
 //
 //   <branch-merge id="bm-<UUID>" way="turns" agent="<ID>" name="<name>"

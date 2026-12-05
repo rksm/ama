@@ -13,8 +13,8 @@
 // Each question with its answer is a block, which the conversation page
 // selects and copies as it does the conversation's blocks (sideExchangeOf).
 //
-// A side chat is a branch without an agent (BRANCHES.org). One asked at a
-// block remembers it, and keeping the chat as a branch leaves there.
+// A side chat is a branch without an agent (BRIEF.org, "Branches"). One asked
+// at a block remembers it, and keeping the chat as a branch leaves there.
 
 import type { SideExchange } from "../shared/side.ts";
 import { ICONS } from "./html.ts";

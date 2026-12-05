@@ -13,9 +13,10 @@
 // owns what a menu shows: it calls showMenu again after a render, with the
 // anchor's new element and the items as they are now.
 //
-// A transient, as magit's (BRANCHES.org), is a menu whose items' keys run
-// them: a single key, or a switch's two keys, such as "- k". A switch keeps
-// the menu open, and its page shows the menu again with the switch flipped.
+// A transient, as magit's (BRIEF.org, "The menus"), is a menu whose items'
+// keys run them: a single key, or a switch's two keys, such as "- k". A
+// switch keeps the menu open, and its page shows the menu again with the
+// switch flipped.
 
 import { keyName } from "./keys.ts";
 

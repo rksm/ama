@@ -1,4 +1,4 @@
-// What the server, the page, and the CLI share about a merge (BRANCHES.org,
+// What the server, the page, and the CLI share about a merge (BRIEF.org,
 // "Merges"): the bodies and the JSON of the merge routes of a target agent,
 // and the checks of a merge's body.
 //

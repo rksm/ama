@@ -848,7 +848,7 @@ export async function startRunner(
   }
 
   /**
-   * Runs a merge of turns as history (BRANCHES.org, "Merges"): reads the
+   * Runs a merge of turns as history (BRIEF.org, "Merges"): reads the
    * source's turns that the conversation does not hold yet, and has the
    * harness append them between the merge's markers. It starts no turn, so
    * it raises seq, and the pages learn of it. The merge leaves the queue
@@ -1468,7 +1468,7 @@ export async function startRunner(
         if (!adapter) return refuse("busy", "the harness is starting");
         // A merge, also one as a prompt, goes in only between turns: the
         // family would count a steered one as a turn of its own, though the
-        // harness took it into the running turn (BRANCHES.org).
+        // harness took it into the running turn (BRIEF.org, "Branches").
         const prompts = record.queue.filter(
           (p) => !p.held && !p.merge && readMergeMarker(p.text) === null,
         );
@@ -1896,7 +1896,7 @@ export async function startRunner(
         return accept(r, answer);
       },
     },
-    // BRANCHES.org, "Merges": a merge from another agent of the family on
+    // BRIEF.org, "Merges": a merge from another agent of the family on
     // this machine. A merge by message or by blocks, and one of turns as
     // text, is a prompt with the merge's marker. A merge of turns as history
     // waits for the turn's end, ahead of the prompts. With preview, it

@@ -2456,7 +2456,7 @@ test("the MCP requests ask the harness, keep its servers' issues in the record, 
   ).toMatchObject({ ok: false, error: "failed" });
 });
 
-// Merges (BRANCHES.org, "Merges"), from a source's Claude Code transcript
+// Merges (BRIEF.org, "Merges"), from a source's Claude Code transcript
 // into a fake agent on one of its own, which the fake appends to.
 
 test("a merge of turns appends the source's new turns as history, and starts no turn", async () => {

@@ -1,6 +1,6 @@
-// The turns of a conversation, for its branches (BRANCHES.org): a branch
-// shares its parent's first turns, a fork at a block keeps the turns up to
-// that block's, and the family's answer lists each branch's own turns.
+// The turns of a conversation, for its branches (BRIEF.org, "Branches"): a
+// branch shares its parent's first turns, a fork at a block keeps the turns
+// up to that block's, and the family's answer lists each branch's own turns.
 //
 // A turn is a prompt and what follows it, up to the next prompt. A prompt
 // that the agent took in during its turn (Claude's absorbed prompt), or a

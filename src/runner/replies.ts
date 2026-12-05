@@ -44,7 +44,7 @@ export async function newestReplies(
   let promptAt = Number.NaN;
   for (const item of kept) {
     // A merge as a prompt starts a turn too, unless it went into a running
-    // one (BRANCHES.org, "Merges").
+    // one (BRIEF.org, "Merges").
     const starts =
       item.kind === "prompt" ||
       (item.kind === "divider" && item.merge?.as === "prompt");

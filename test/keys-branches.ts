@@ -1,5 +1,6 @@
 // Browser check of the conversation page's side of branches and merges
-// (BRANCHES.org, chunk D). Run it with `just keys ./test/keys-branches.ts`.
+// (BRIEF.org, "On the conversation page" and "The menus"). Run it with
+// `just keys ./test/keys-branches.ts`.
 //
 // A fake agent "root" continues a Claude Code conversation that the check
 // writes: three turns, and a merge by message from an earlier branch. F on

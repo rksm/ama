@@ -188,7 +188,7 @@ export function piSessionLines(
 
 /**
  * The entries that a merge of turns appends to a live Pi session file
- * (BRANCHES.org, "Merges"), as JSON texts: the opening marker, the merged
+ * (BRIEF.org, "Merges"), as JSON texts: the opening marker, the merged
  * messages, the end marker, and a model_change to the model that Pi runs,
  * `model` as provider/ID, since Pi takes its model from the newest
  * assistant message otherwise, which names the source's. The entries hang

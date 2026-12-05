@@ -1,5 +1,5 @@
-// The family of an agent (BRANCHES.org): GET /api/branches, and the place
-// where two branches' lines part, which a merge needs.
+// The family of an agent (BRIEF.org, "The family"): GET /api/branches, and
+// the place where two branches' lines part, which a merge needs.
 //
 // Each agent's conversation holds its whole line: its parents' turns that
 // it shares, and its own. So the family reads each agent's conversation

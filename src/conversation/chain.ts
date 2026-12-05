@@ -479,7 +479,7 @@ async function chainEntries(
 }
 
 /**
- * What a merge brings of a source's conversation (BRANCHES.org, "Merges"):
+ * What a merge brings of a source's conversation (BRIEF.org, "Merges"):
  * its active entries from byte `from` of its page's transcript on, per
  * stint, without what it got by a merge itself, the merges' dividers, and
  * its compactions' dividers, since the turns before a compaction stay in

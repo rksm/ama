@@ -607,10 +607,10 @@ export function copyAntigravityConversation(options: {
 }
 
 /**
- * Cuts a fork's fresh copy before the prompt step `promptId` (BRANCHES.org):
- * the store as a rewind cuts it, and the transcript before the newest line
- * of that step, which is in the active walk, so that the copy shows none of
- * what it dropped. Runs before any agy opens the copy.
+ * Cuts a fork's fresh copy before the prompt step `promptId` (BRIEF.org,
+ * "Branches"): the store as a rewind cuts it, and the transcript before the
+ * newest line of that step, which is in the active walk, so that the copy
+ * shows none of what it dropped. Runs before any agy opens the copy.
  */
 export function cutAntigravityCopy(
   dataDir: string,

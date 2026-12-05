@@ -594,7 +594,7 @@ test("a call keeps its tool's arguments as the rollout holds them", () => {
   });
 });
 
-// A merge of turns (BRANCHES.org, "Merges") in Codex 0.172: the response
+// A merge of turns (BRIEF.org, "Merges") in Codex 0.172: the response
 // item of the target's own reply, which repeats an item_completed line and
 // makes nothing, and then the items that thread/inject_items wrote between
 // the markers.

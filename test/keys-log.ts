@@ -1,5 +1,5 @@
 // Keyboard check of the log of a conversation's branches in headless Chrome
-// (src/page/log.ts, BRANCHES.org, "The log"). `just keys` runs it with the
+// (src/page/log.ts, BRIEF.org, "The log"). `just keys` runs it with the
 // other key checks.
 //
 // The family is real: a fake agent on a Claude Code transcript that the

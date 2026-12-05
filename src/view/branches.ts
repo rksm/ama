@@ -1,6 +1,6 @@
-// The branches of a conversation (BRANCHES.org), as the server, the pages,
-// and the CLI share them: the query of GET /api/branches and its checks, and
-// its JSON, the family of an agent.
+// The branches of a conversation (BRIEF.org, "The family"), as the server,
+// the pages, and the CLI share them: the query of GET /api/branches and its
+// checks, and its JSON, the family of an agent.
 //
 // A branch is an agent whose record says where its conversation left
 // another agent's (BranchLink in src/runner/record.ts). Its conversation

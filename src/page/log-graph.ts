@@ -1,4 +1,4 @@
-// The graph of the log (BRANCHES.org, "The log"), without DOM code, as
+// The graph of the log (BRIEF.org, "The log"), without DOM code, as
 // layout.ts is: it turns a family's answer (src/view/branches.ts), the
 // tab's side chats, the level, and the folds into rows and lanes.
 //

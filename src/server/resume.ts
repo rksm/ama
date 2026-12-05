@@ -82,7 +82,7 @@ export async function reopenRunner(
 /**
  * Starts a branch of the agent: a new agent on a fork of its conversation,
  * named `name` or after its folder, whose record names the agent as its
- * parent (BRANCHES.org). With `at`, the byte offset of an entry of the
+ * parent (BRIEF.org, "Branches"). With `at`, the byte offset of an entry of the
  * agent's conversation as its page names it, the branch keeps the
  * conversation up to the end of that entry's turn. The profile is the
  * agent's as config.yaml has it now, with that profile's permission mode. A

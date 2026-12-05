@@ -92,8 +92,8 @@ export interface AgentRecord {
   mcpIssues?: McpIssue[];
   /**
    * Where the agent's conversation left another agent's, for a branch: an
-   * agent that a fork started (BRANCHES.org). Absent for any other agent,
-   * and in a record of an older runner.
+   * agent that a fork started (BRIEF.org, "Branches"). Absent for any other
+   * agent, and in a record of an older runner.
    */
   branch?: BranchLink;
   /** Null while the agent is open. */
@@ -225,7 +225,7 @@ export interface QueuedPrompt {
   held: boolean;
   /**
    * A merge of turns as history that waits for the turn's end, ahead of the
-   * prompts (BRANCHES.org, "Merges"). Its text says what it brings. A new
+   * prompts (BRIEF.org, "Merges"). Its text says what it brings. A new
    * runner drops it.
    */
   merge?: QueuedMerge;

@@ -847,7 +847,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
   /**
    * Appends a merge's turns to the running Claude's conversation, as frames
-   * on its input, one at a time (BRANCHES.org, "Merges"). Claude takes a
+   * on its input, one at a time (BRIEF.org, "Merges"). Claude takes a
    * user frame with shouldQuery false into the transcript and answers it
    * with a result of no turn. It takes an assistant frame as an assistant
    * message without an answer, and writes it with the next user frame, so
@@ -986,9 +986,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
 
   /**
    * A fork of the conversation `source` that ends before the prompt `next`
-   * (BRANCHES.org): at the prompt's parent, as a rewind goes back, or for a
-   * prompt before a compaction, in a copy that ends there, which the fork
-   * then goes on in as its own.
+   * (BRIEF.org, "Branches"): at the prompt's parent, as a rewind goes back,
+   * or for a prompt before a compaction, in a copy that ends there, which the
+   * fork then goes on in as its own.
    */
   async function forkBefore(
     source: string,

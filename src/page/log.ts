@@ -1,5 +1,5 @@
 // The log of a conversation's branches, the frame's buffer at
-// /branches/<machine>/<root agent ID> (BRANCHES.org, "The log"). It shows
+// /branches/<machine>/<root agent ID> (BRIEF.org, "The log"). It shows
 // the family of the conversation as a graph, as magit's log does: one row
 // per turn, oldest first across all branches, with the rails of the
 // branches, the first line of each prompt, and what the turn took of the

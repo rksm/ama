@@ -3108,7 +3108,7 @@ export function openConversation(
     }
 
     /**
-     * A merge's divider (BRANCHES.org, "Merges"): "Merged from" the source,
+     * A merge's divider (BRIEF.org, "Merges"): "Merged from" the source,
      * as a chip that opens it, and how; for a merge as a prompt, its body.
      * The turns of a merge as history fold under it (blocks.ts).
      */

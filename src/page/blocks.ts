@@ -50,7 +50,7 @@ export interface RunBlock {
 
 /**
  * Entries that fold into one line: what a rewind dropped, what a merge of
- * turns brought as history (BRANCHES.org, "Merges"), or the blocks that a
+ * turns brought as history (BRIEF.org, "Merges"), or the blocks that a
  * branch shares with its parent.
  */
 export interface FoldBlock {

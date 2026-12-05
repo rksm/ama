@@ -831,7 +831,7 @@ export const RESUME = {
  * its conversation and a link back, after the branch dialog
  * (fork-dialog.ts), and opens the new agent's conversation page. On the
  * conversation page, the branch leaves after the selected block's turn
- * (BRANCHES.org). The overview and the conversation page bind it.
+ * (BRIEF.org, "Branches"). The overview and the conversation page bind it.
  */
 export const FORK = {
   name: "new-branch",
@@ -1809,8 +1809,8 @@ const AVY = {
 
 /**
  * The conversation's way into the log of its branches and between them
- * (conversation-branches.ts, BRANCHES.org, "The log"). M-n and M-p move from
- * prompt to prompt here, so the branches take M-N and M-P.
+ * (conversation-branches.ts, BRIEF.org, "On the conversation page"). M-n and
+ * M-p move from prompt to prompt here, so the branches take M-N and M-P.
  */
 export const BRANCH_MOVES = {
   title: "Branches",
@@ -2869,9 +2869,9 @@ export const NOTES = [
 ] as const satisfies Table;
 
 /**
- * The log's bindings (log.ts, BRANCHES.org, "The log"): a conversation's
- * branches as a graph, whose cursor the conversation in the other window
- * follows.
+ * The log's bindings (log.ts, BRIEF.org, "The log of branches"): a
+ * conversation's branches as a graph, whose cursor the conversation in the
+ * other window follows.
  */
 export const LOG = [
   {

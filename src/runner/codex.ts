@@ -1024,7 +1024,7 @@ export async function startCodex(
   /**
    * Appends a merge's turns to the thread's history with
    * thread/inject_items, between the merge's markers as developer messages
-   * (BRANCHES.org, "Merges"). During a turn, Codex would put them into that
+   * (BRIEF.org, "Merges"). During a turn, Codex would put them into that
    * turn, so the runner calls it only between turns. It resolves once the
    * rollout holds the end marker, where the page and a resume read them.
    */

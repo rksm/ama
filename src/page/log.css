@@ -1,4 +1,4 @@
-/* The log of a conversation's branches (log.ts, BRANCHES.org, "The log"):
+/* The log of a conversation's branches (log.ts, BRIEF.org, "The log"):
    its rows with the rails of the graph, the branches' labels, and the bar
    of its keys. style.css holds the mode line and the colors. */
 @import "./style.css";

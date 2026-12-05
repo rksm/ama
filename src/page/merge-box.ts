@@ -1,4 +1,4 @@
-// The merge box of the conversation page (BRANCHES.org, "Merges"): a merge
+// The merge box of the conversation page (BRIEF.org, "Merges"): a merge
 // that waits on its target's page, above the prompt box, in the row of the
 // pin box and the side chat's box. It names the source and the target, and
 // offers the three ways to merge in one row: a message that the source

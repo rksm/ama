@@ -2,11 +2,11 @@
 // menus (branch-commands.ts). A branch is a fork with a link back: a second
 // agent with a copy of the agent's conversation, in its workspace, whose
 // record names the agent and where it left (forkRunner in
-// src/server/resume.ts; BRANCHES.org). The dialog names the block after
-// whose turn the branch leaves, and asks for the new agent's name. The
-// caller then shows the new agent's conversation. A branch can keep the
-// open side chat, as its first prompt. This module adds the dialog to the
-// page, so no page holds its markup.
+// src/server/resume.ts; BRIEF.org, "On the conversation page"). The dialog
+// names the block after whose turn the branch leaves, and asks for the new
+// agent's name. The caller then shows the new agent's conversation. A branch
+// can keep the open side chat, as its first prompt. This module adds the
+// dialog to the page, so no page holds its markup.
 
 import { agentUrl, postJson } from "./agent-panel.ts";
 import { askAllowEnvrc, envrcOf } from "./envrc-dialog.ts";

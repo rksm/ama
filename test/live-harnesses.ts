@@ -396,7 +396,7 @@ async function checkClear(id: string): Promise<void> {
 
 /**
  * Starts a branch of the agent at its first reply, which keeps only the
- * first turn (BRANCHES.org): the branch's model names WORD, and its
+ * first turn (BRIEF.org, "Branches"): the branch's model names WORD, and its
  * conversation holds the first prompt and its own, and no later prompt of
  * the agent's.
  */
@@ -493,9 +493,9 @@ async function branchAfter(
 
 /**
  * Merges a message from `source` into the agent, a merge as a prompt and so
- * a turn of its own (BRANCHES.org), and one more turn after it. A branch
- * that leaves before the merge holds no merge, and one that leaves after
- * it holds the merge and no later turn.
+ * a turn of its own (BRIEF.org, "Branches"), and one more turn after it. A
+ * branch that leaves before the merge holds no merge, and one that leaves
+ * after it holds the merge and no later turn.
  */
 async function checkMergeAsPrompt(id: string, source: string) {
   const merged = JSON.parse(
@@ -695,7 +695,7 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
   }, 600_000);
 }
 
-/** A made-up word that only the merged turns hold (BRANCHES.org, "Merges"). */
+/** A made-up word that only the merged turns hold (BRIEF.org, "Merges"). */
 const MERGE_WORD = "sorrelgate";
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {

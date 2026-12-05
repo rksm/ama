@@ -256,7 +256,7 @@ export function codexItems(line: unknown, previous: unknown): Item[] {
 
 /**
  * An item that `thread/inject_items` wrote between turns, as the turns of a
- * merge (BRANCHES.org, "Merges"): no item_completed line repeats it, so its
+ * merge (BRIEF.org, "Merges"): no item_completed line repeats it, so its
  * own line is its only record. Codex 0.172 names the turn of such an item
  * "auto-compact-<n>", and no item of a turn had such a turn in Robert's
  * rollouts. A harness switch's injected history lies before its marker,
