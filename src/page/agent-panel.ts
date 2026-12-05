@@ -910,8 +910,11 @@ export function createTextEditor(options: {
     padding: options.padding ?? `${padding}px ${padding + 2}px`,
     autoResize: !options.org,
     placeholder: options.placeholder,
-    // RET sends in the panel, so it does not continue a list. newline() does.
+    // RET sends in the panel, so it does not continue a list. newline() does,
+    // but not in org source: org's own RET starts a plain line, and "* " is
+    // a heading there, which OverType would continue as a Markdown item.
     smartLists: false,
+    disable: options.org ? ["lists"] : [],
     // OverType turns these off. The box keeps a plain textarea's.
     spellcheck: true,
     textareaProps: {
