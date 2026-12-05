@@ -88,8 +88,6 @@ export async function reopenRunner(
  * agent's as config.yaml has it now, with that profile's permission mode. A
  * start with the ID `id` of an agent that exists starts nothing, so a fork
  * that the page sends again under one ID starts one agent.
- * lessismore: a fork of a Claude agent with a rewind that no turn followed
- * yet forks the whole conversation. Revisit when Robert forks such an agent.
  */
 export async function forkRunner(
   agent: RecordView,

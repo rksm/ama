@@ -348,6 +348,31 @@ test("ama agent start --branch-of starts a branch that runs as its parent, kept 
   ]);
   expect(bad.code).not.toBe(0);
   expect(bad.stderr).toContain("no turn");
+  const branchAt = (at: string) =>
+    ama([
+      "agent",
+      "start",
+      "--id",
+      name(),
+      "--workspace",
+      "w1",
+      "--branch-of",
+      parent.id,
+      "--at",
+      at,
+    ]);
+  expect((await branchAt("0x10")).stderr).toContain("must be a byte offset");
+
+  // After a harness switch, the next harness knows none of the earlier
+  // stint's prompts, so a branch cannot end in it.
+  const switched = await ama(
+    ["agent", "harness", parent.id, "--profile", "-"],
+    JSON.stringify({ harness: "fake", ...claudeFake(root, "fake-b") }),
+  );
+  expect(switched.json()).toEqual({ ok: true });
+  expect((await branchAt(String(reply?.at))).stderr).toContain(
+    "after the agent's last harness switch",
+  );
 });
 
 test("a logic that dies comes back to the harness: idle, in a turn, and with a request", async () => {

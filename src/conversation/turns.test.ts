@@ -7,6 +7,7 @@ import {
   sameTurns,
   splitRewinds,
   turnAt,
+  type Whole,
 } from "./turns.ts";
 
 const prompt = (at: number, text: string, more: object = {}): Entry => ({
@@ -82,22 +83,34 @@ test("a merge sits after its turn, and what a merge of turns brought is no turn"
   expect(merges.map((m) => [m.entry.at, m.after])).toEqual([[20, 1]]);
 });
 
-test("a rewind's dropped entries make a part, and a pending rewind drops from its prompt", () => {
+test("each rewind leaves the history before it, with its usage, and a pending rewind drops from its prompt", () => {
+  // a, b, c, a rewind to before c, d, a rewind to before b, e, f, and a
+  // rewind to before f that no turn followed yet.
   const entries = [
-    prompt(10, "one"),
-    prompt(20, "dropped"),
-    reply(30, "x"),
-    { kind: "rewind", after: 15, time: null, at: 40, n: 0 },
-    prompt(40, "again"),
-    prompt(50, "pending"),
+    prompt(10, "a"),
+    prompt(20, "b"),
+    prompt(30, "c"),
+    { kind: "rewind", after: 25, time: null, at: 40, n: 0 },
+    prompt(40, "d"),
+    { kind: "rewind", after: 15, time: null, at: 50, n: 0 },
+    prompt(50, "e"),
+    prompt(60, "f"),
   ] as Entry[];
-  const { active, dropped } = splitRewinds(entries, "p50");
-  expect(active.map((e) => e.at)).toEqual([10, 40]);
-  expect(
-    dropped.map((d) => [d.at, d.after, d.entries.map((e) => e.at)]),
-  ).toEqual([
-    [40, 15, [20, 30]],
-    [50, 49, [50]],
+  const usage = [12, 22, 32, 42, 52, 62].map((at) => ({
+    at,
+    tokens: at,
+    window: 100,
+  }));
+  const { active, dropped } = splitRewinds({ entries, usage }, "p60");
+  const texts = (w: Whole) =>
+    foldTurns(w.entries, w.usage).turns.map(
+      (t) => `${t.prompt.text}${t.context?.tokens}`,
+    );
+  expect(texts(active)).toEqual(["a12", "e52"]);
+  expect(dropped.map((d) => [d.at, d.after, texts(d.history)])).toEqual([
+    [40, 25, ["a12", "b22", "c32"]],
+    [50, 15, ["a12", "b22", "d42"]],
+    [60, 59, ["a12", "e52", "f62"]],
   ]);
 });
 
@@ -133,4 +146,20 @@ test("readWhole reads every page back to the start, the older page's line at the
   ).toEqual(["prompt", "older parse", "z"]);
   expect(whole?.usage.map((u) => u.at)).toEqual([10, 110]);
   expect(await readWhole(async () => null)).toBeNull();
+});
+
+test("readWhole keeps the first line of a stint, which the page of the stint before does not repeat", async () => {
+  const pages: Record<string, Page> = {
+    newest: {
+      entries: [prompt(100, "after the switch")],
+      before: 100,
+      end: 120,
+    },
+    100: { entries: [prompt(10, "before")], before: null, end: 100 },
+  };
+  const whole = await readWhole(
+    async (before) =>
+      pages[before === null ? "newest" : String(before)] ?? null,
+  );
+  expect(whole?.entries.map((e) => e.at)).toEqual([10, 100]);
 });

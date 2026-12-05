@@ -51,54 +51,70 @@ export async function readWhole(
     const older = await page(before);
     if (!older) break;
     // An older page ends with the line at `before` again, parsed with the
-    // line before it, which the newer page's first line lacked.
-    entries = [...older.entries, ...entries.filter((e) => e.at !== before)];
-    usage = [...(older.usage ?? []), ...usage.filter((u) => u.at !== before)];
+    // line before it, which the newer page's first line lacked. The page of
+    // an earlier stint of a harness switch ends before it instead.
+    const again = (x: { at: number }) =>
+      x.at !== before || !older.entries.some((e) => e.at === before);
+    entries = [...older.entries, ...entries.filter(again)];
+    usage = [...(older.usage ?? []), ...usage.filter(again)];
     newer = older;
   }
   return { entries: markMerged(entries), usage };
 }
 
-/** A part of a conversation that a rewind dropped. */
+/** A history that a rewind left: the conversation as it stood right before the rewind. */
 export interface Dropped {
   /** The offset of the rewind's entry, or of the dropped prompt for a rewind that no turn followed yet. */
   at: number;
-  /** The entries before this offset stayed: the active turns up to it are the part's shared ones. */
+  /** The rewind kept the entries up to this offset: the history's turns up to it are its shared ones. */
   after: number;
-  entries: Entry[];
+  history: Whole;
 }
 
 /**
- * The active entries, as the page shows them, and the parts that rewinds
- * dropped, oldest first. `pending` is the harness's ID of the prompt that a
+ * The active history, as the page shows it, and each history that a rewind
+ * left, oldest first. `pending` is the harness's ID of the prompt that a
  * rewind went back to before, which no turn followed yet (the record's
  * conversation.rewind): it drops that prompt and what follows.
  */
 export function splitRewinds(
-  entries: readonly Entry[],
+  whole: Whole,
   pending: string | null = null,
-): { active: Entry[]; dropped: Dropped[] } {
-  const ranges = rewindRanges(entries);
-  const dropped: Dropped[] = ranges.map((r) => ({
-    at: r.at,
-    after: r.after,
-    entries: entries.filter(
-      (e) => e.kind !== "rewind" && r.after < e.at && e.at < r.at,
-    ),
-  }));
-  let active = entries.filter(
-    (e) =>
-      e.kind !== "rewind" && !ranges.some((r) => r.after < e.at && e.at < r.at),
-  );
-  const cut = pending
-    ? active.findIndex((e) => e.kind === "prompt" && e.id === pending)
-    : -1;
-  if (cut !== -1) {
-    const at = (active[cut] as Entry).at;
-    dropped.push({ at, after: at - 1, entries: active.slice(cut) });
-    active = active.slice(0, cut);
+): { active: Whole; dropped: Dropped[] } {
+  const dropped: Dropped[] = [];
+  for (const rewind of whole.entries) {
+    if (rewind.kind !== "rewind" || rewind.after === undefined) continue;
+    const history = historyBefore(whole, rewind.at);
+    if (history.entries.some((e) => e.at > (rewind.after as number))) {
+      dropped.push({ at: rewind.at, after: rewind.after, history });
+    }
   }
-  return { active, dropped: dropped.filter((d) => d.entries.length > 0) };
+  const active = historyBefore(whole, Infinity);
+  const cut = pending
+    ? active.entries.findIndex((e) => e.kind === "prompt" && e.id === pending)
+    : -1;
+  if (cut === -1) return { active, dropped };
+  const at = (active.entries[cut] as Entry).at;
+  dropped.push({ at, after: at - 1, history: active });
+  return {
+    active: {
+      entries: active.entries.slice(0, cut),
+      usage: active.usage.filter((u) => u.at < at),
+    },
+    dropped,
+  };
+}
+
+/** The history as it stood before the offset: what the rewinds before it left, its usage too. */
+function historyBefore(whole: Whole, upto: number): Whole {
+  const before = whole.entries.filter((e) => e.at < upto);
+  const ranges = rewindRanges(before);
+  const kept = (x: { at: number }) =>
+    x.at < upto && !ranges.some((r) => r.after < x.at && x.at < r.at);
+  return {
+    entries: before.filter((e) => e.kind !== "rewind" && kept(e)),
+    usage: whole.usage.filter(kept),
+  };
 }
 
 /** A turn of a conversation. */
@@ -115,7 +131,7 @@ export interface MergeAt {
   after: number;
 }
 
-/** The turns and merges of entries in their order, as splitRewinds leaves them. */
+/** The turns and merges of a history, as splitRewinds leaves it. */
 export function foldTurns(
   entries: readonly Entry[],
   usage: readonly UsageAt[] = [],

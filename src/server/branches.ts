@@ -155,17 +155,13 @@ async function readLine(
         before === null
           ? reader.newestPage(record, target.ssh, signal)
           : reader.olderPage(record, target.ssh, before, signal),
-      ).catch((err) => {
-        if (signal?.aborted) throw err;
-        return null;
-      })
+      )
     : null;
   const { active, dropped } = splitRewinds(
-    whole?.entries ?? [],
+    whole ?? { entries: [], usage: [] },
     record.runner.rewind,
   );
-  const usage = whole?.usage ?? [];
-  const { turns, merges } = foldTurns(active, usage);
+  const { turns, merges } = foldTurns(active.entries, active.usage);
   const line: Line = {
     id: record.id,
     member,
@@ -178,18 +174,18 @@ async function readLine(
     parent: null,
     shared: 0,
   };
-  line.dropped = dropped.map((part) => {
-    const kept = turns.filter((t) => t.prompt.at <= part.after).length;
-    const own = foldTurns(part.entries, usage);
+  line.dropped = dropped.map(({ at, after, history }) => {
+    const own = foldTurns(history.entries, history.usage);
+    const kept = own.turns.filter((t) => t.prompt.at <= after).length;
     return {
-      id: `${record.id}@${part.at}`,
+      id: `${record.id}@${at}`,
       member: null,
       conversation: record.id,
-      turns: [...turns.slice(0, kept), ...own.turns],
-      merges: own.merges.map((m) => ({ ...m, after: m.after + kept })),
+      turns: own.turns,
+      merges: own.merges,
       link: { parent: record.id, turns: kept },
       dropped: [],
-      since: Date.parse(own.turns[0]?.prompt.time ?? "") || 0,
+      since: Date.parse(own.turns[kept]?.prompt.time ?? "") || 0,
       parent: null,
       shared: 0,
     };
@@ -266,7 +262,10 @@ export function familyJson(family: Family, asked: string): FamilyJson {
   const { target, lines } = family;
   const branches = [...lines.values()].map((line): BranchJson => {
     const record = line.member?.record;
-    const window = record?.runner.context?.window ?? null;
+    // A dropped part takes the window of the agent that rewound.
+    const window =
+      lines.get(line.conversation)?.member?.record.runner.context?.window ??
+      null;
     const inherited = new Set(line.parent?.merges.map((m) => m.entry.merge.id));
     return {
       id: line.id,
