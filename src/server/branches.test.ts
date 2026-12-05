@@ -122,7 +122,7 @@ const conversations: Record<string, Entry[]> = {
   ],
 };
 
-function family() {
+function family(failing?: string) {
   const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [{ id: "w1", label: "one", number: 1 }],
@@ -149,12 +149,15 @@ function family() {
       outdated: false,
     },
   ]);
-  const page = async (a: { conversation?: { value: string } | null }) => ({
-    entries: conversations[a.conversation?.value ?? ""] ?? [],
-    usage: [{ at: 10, tokens: 25, window: null }],
-    before: null,
-    end: 100,
-  });
+  const page = async (a: { conversation?: { value: string } | null }) => {
+    if (a.conversation?.value === failing) throw new Error("SSH timed out");
+    return {
+      entries: conversations[a.conversation?.value ?? ""] ?? [],
+      usage: [{ at: 10, tokens: 25, window: null }],
+      before: null,
+      end: 100,
+    };
+  };
   return readFamily(
     {
       store,
@@ -228,4 +231,8 @@ test("lineSplit says where the source's line leaves the target's", async () => {
   expect(lineSplit(found, "left", "deep")).toEqual({ turn: 1, from: 20 });
   expect(lineSplit(found, "fresh", "root")).toEqual({ turn: 2, from: 40 });
   expect(lineSplit(found, "left", "nobody")).toBeNull();
+});
+
+test("a member whose conversation fails to read fails the family", async () => {
+  await expect(family("left")).rejects.toThrow("SSH timed out");
 });

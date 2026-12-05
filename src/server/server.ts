@@ -598,6 +598,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       switcher,
       save,
       conversations,
+      closed,
       list,
       ask,
     );

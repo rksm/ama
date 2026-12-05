@@ -276,8 +276,9 @@ export function openLog(
     }
 
     function textHtml(row: Row): string {
+      // A merge as a prompt shows its message after the merge.
       if (row.merge)
-        return `<span class="merged">⑂ merged from <b>${esc(row.merge.name)}</b> <span class="way">(${esc(row.merge.way)})</span></span>`;
+        return `<span class="merged">⑂ merged from <b>${esc(row.merge.name)}</b> <span class="way">(${esc(row.merge.way)})</span></span>${row.text ? ` <span class="text">${esc(row.text)}</span>` : ""}`;
       return `<span class="text">${esc(row.text)}</span>`;
     }
 

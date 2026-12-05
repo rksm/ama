@@ -24,6 +24,8 @@ import type {
   BranchJson,
   EntryRef,
   FamilyJson,
+  MergeJson,
+  TurnJson,
 } from "../view/branches.ts";
 
 export type Level = 1 | 2 | 3;
@@ -134,28 +136,39 @@ function laneRows(
     index: -1,
   });
   const rows: Row[] = [];
+  const sameEntry = (a: EntryRef, b: EntryRef) => a.at === b.at && a.n === b.n;
+  const edge = (merge: MergeJson): Row["merge"] => ({
+    from: merge.source,
+    source: null,
+    name: merge.sourceName,
+    way: merge.way,
+  });
+  // A merge as a prompt is its turn's row (TurnJson.merge); a merge of turns
+  // as history is a row of its own after the turn before it.
+  const asPrompt = (turn: TurnJson) =>
+    turn.merge === null
+      ? undefined
+      : branch.merges.find((merge) => sameEntry(merge.entry, turn.prompt));
+  const prompts = new Set(branch.turns.map(asPrompt));
   const mergesAfter = (number: number) =>
     branch.merges
-      .filter((merge) => merge.after === number)
+      .filter((merge) => merge.after === number && !prompts.has(merge))
       .map((merge) => ({
         ...row("merge", number, merge.entry, merge.time, ""),
-        merge: {
-          from: merge.source,
-          source: null,
-          name: merge.sourceName,
-          way: merge.way,
-        },
+        merge: edge(merge),
       }));
   rows.push(...mergesAfter(branch.shared));
   let before = contextBefore;
   for (const turn of branch.turns) {
+    const merge = asPrompt(turn);
     const prompt = row(
-      "prompt",
+      merge ? "merge" : "prompt",
       turn.number,
       turn.prompt,
       turn.time,
       turn.text,
     );
+    if (merge) prompt.merge = edge(merge);
     if (turn.context !== null && before !== null)
       prompt.context = turn.context - before;
     before = turn.context;

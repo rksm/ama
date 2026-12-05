@@ -6,6 +6,7 @@ import { branchesLeaving, parentName, sharedBefore } from "./branch-page.ts";
 const turn = (number: number, at: number, replies: number[]): TurnJson => ({
   number,
   prompt: { at, n: 0, block: null },
+  merge: null,
   time: null,
   text: `turn ${number}`,
   replies: replies.map((r, i) => ({

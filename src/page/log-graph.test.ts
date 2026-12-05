@@ -26,6 +26,7 @@ const turn = (
 ): TurnJson => ({
   number,
   prompt: { at, n: 0, block: `${at}.0.${time.toString(36)}` },
+  merge: null,
   time,
   text: `prompt ${number} at ${at}\nmore`,
   replies: [
@@ -227,6 +228,43 @@ describe("buildGraph", () => {
     expect(graph.rows.at(-2)?.text).toBe("why?");
     expect(side.column).toBe(2);
   });
+});
+
+test("a merge as a prompt is its turn's row, from which a branch can leave", () => {
+  const [root, , b] = FAMILY.branches as [BranchJson, BranchJson, BranchJson];
+  const merged: FamilyJson = {
+    ...FAMILY,
+    branches: [
+      {
+        ...root,
+        turns: [...root.turns, { ...turn(4, 700, 4000), merge: "m1" }],
+      },
+      b,
+      {
+        id: "d",
+        agent: agent("d"),
+        conversation: "d",
+        parent: "root",
+        shared: 4,
+        turns: [turn(5, 1300, 5000)],
+        merges: [],
+      },
+    ],
+  };
+  const graph = buildGraph(merged, NONE, 2, new Set());
+  expect(keys(graph).filter((key) => key.startsWith("root "))).toEqual([
+    "root prompt 1",
+    "root prompt 2",
+    "root prompt 3",
+    "root merge 4",
+  ]);
+  const row = graph.rows.find((r) => r.kind === "merge");
+  expect(row?.merge?.source?.id).toBe("b");
+  expect(row?.text).toStartWith("prompt 4 at 700");
+  expect(lane(graph, "d").from?.key).toBe(row?.key);
+  expect(keys(buildGraph(merged, NONE, 1, new Set()))).toContain(
+    "root merge 4",
+  );
 });
 
 describe("railsOf", () => {

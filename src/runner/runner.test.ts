@@ -2479,6 +2479,14 @@ test("a merge of turns appends the source's new turns as history, and starts no 
   });
   const upto = preview.upto as number;
   expect(upto).toBeGreaterThan(0);
+  // A source without a turn after where its line left brings nothing.
+  expect(
+    await call(agent, { ...merge, from: null, preview: true }),
+  ).toMatchObject({ ok: true, from: upto, upto, blocks: [] });
+  expect(await call(agent, { ...merge, from: null })).toMatchObject({
+    ok: false,
+    error: "nothing_new",
+  });
 
   const merged = await call(agent, merge);
   expect(merged).toMatchObject({ ok: true, as: "history", queued: false });
