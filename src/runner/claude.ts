@@ -87,6 +87,29 @@ export const CLAUDE_MODE_ASKS_NOTHING =
 const MCP_PROBES = 12;
 const MCP_PROBE_MS = 5000;
 
+/**
+ * Runs `start`, the SDK's query(), without the SDK's warning
+ * CLAUDE_SDK_CAN_USE_TOOL_SHADOWED. The SDK emits it at each query() that
+ * starts in bypassPermissions with a canUseTool, and says the callback will
+ * not run. It does run: Claude asks AskUserQuestion through it in that mode,
+ * and permissions and ExitPlanMode through it after a switch of mode.
+ * Without it, Claude offers none of those tools (E2, again with 2.1.337).
+ * query() emits the warning before it returns, so only that call loses it.
+ */
+function withoutShadowedWarning<T>(start: () => T): T {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = ((...args: unknown[]) => {
+    const options = args[1] as { code?: unknown } | null | undefined;
+    if (options?.code === "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED") return;
+    Reflect.apply(emitWarning, process, args);
+  }) as typeof process.emitWarning;
+  try {
+    return start();
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
 export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
   // imports this module, but only a Claude agent's runner needs the SDK.
@@ -453,43 +476,46 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       }
     }
 
-    const q = query({
-      prompt: prompts(),
-      options: {
-        pathToClaudeCodeExecutable: options.command,
-        spawnClaudeCodeProcess: spawnClaude,
-        cwd: options.cwd,
-        env,
-        // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
-        settingSources: ["user", "project", "local"],
-        // The app's own skills, as ama:spawn (skills.ts).
-        plugins: [{ type: "local", path: pluginDir(options.dir) }],
-        // Claude Code's own prompt, and what every agent of ama gets.
-        systemPrompt: {
-          type: "preset",
-          preset: "claude_code",
-          append: INSTRUCTIONS,
+    const q = withoutShadowedWarning(() =>
+      query({
+        prompt: prompts(),
+        options: {
+          pathToClaudeCodeExecutable: options.command,
+          spawnClaudeCodeProcess: spawnClaude,
+          cwd: options.cwd,
+          env,
+          // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
+          settingSources: ["user", "project", "local"],
+          // The app's own skills, as ama:spawn (skills.ts).
+          plugins: [{ type: "local", path: pluginDir(options.dir) }],
+          // Claude Code's own prompt, and what every agent of ama gets.
+          systemPrompt: {
+            type: "preset",
+            preset: "claude_code",
+            append: INSTRUCTIONS,
+          },
+          // The settings files may not hold the effort that the record names (E1).
+          model: known.model ?? undefined,
+          effort: (known.effort ?? undefined) as EffortLevel | undefined,
+          permissionMode: (known.permissionMode ?? undefined) as
+            | PermissionMode
+            | undefined,
+          // So that an agent can switch into the mode that asks nothing.
+          allowDangerouslySkipPermissions: true,
+          // For the rewind with the files (E9).
+          enableFileCheckpointing: true,
+          // The reply while Claude writes it, as stream_event messages. A
+          // Claude that an older logic started has no such flag, and streams
+          // nothing (OWN_FLAGS).
+          includePartialMessages: true,
+          // Without it Claude has no AskUserQuestion and no plan mode, also
+          // in bypassPermissions (E2).
+          canUseTool,
+          onElicitation,
+          ...where,
         },
-        // The settings files may not hold the effort that the record names (E1).
-        model: known.model ?? undefined,
-        effort: (known.effort ?? undefined) as EffortLevel | undefined,
-        permissionMode: (known.permissionMode ?? undefined) as
-          | PermissionMode
-          | undefined,
-        // So that an agent can switch into the mode that asks nothing.
-        allowDangerouslySkipPermissions: true,
-        // For the rewind with the files (E9).
-        enableFileCheckpointing: true,
-        // The reply while Claude writes it, as stream_event messages. A
-        // Claude that an older logic started has no such flag, and streams
-        // nothing (OWN_FLAGS).
-        includePartialMessages: true,
-        // Without it Claude has no AskUserQuestion and no plan mode (E2).
-        canUseTool,
-        onElicitation,
-        ...where,
-      },
-    });
+      }),
+    );
 
     /** The tool calls of the main thread that run, by their IDs. */
     const calls = new Set<string>();

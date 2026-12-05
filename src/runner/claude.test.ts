@@ -2,7 +2,7 @@
 // the lines that a real Claude Code 2.1.327 wrote in a live run, and 2.1.329
 // in stream.jsonl. No test starts a real Claude.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   appendFile,
   mkdir,
@@ -225,6 +225,33 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   );
   await adapter.stop();
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
+});
+
+test("a start in bypassPermissions keeps canUseTool, without the SDK's warning that it never runs", async () => {
+  // Claude asks AskUserQuestion through canUseTool in that mode, and
+  // permissions and ExitPlanMode after a switch of mode (E2).
+  const emitWarning = spyOn(process, "emitWarning").mockImplementation(
+    () => {},
+  );
+  try {
+    const { adapter } = await start(await lines([[1, 7]]));
+    expect(await args()).toEqual(
+      expect.arrayContaining([
+        "--permission-mode=bypassPermissions",
+        "--permission-prompt-tool=stdio",
+      ]),
+    );
+    expect(
+      emitWarning.mock.calls.map(
+        (call) => (call[1] as { code?: string })?.code,
+      ),
+    ).not.toContain("CLAUDE_SDK_CAN_USE_TOOL_SHADOWED");
+    // The swap ended with the query's start.
+    expect(process.emitWarning as unknown).toBe(emitWarning);
+    await adapter.stop();
+  } finally {
+    emitWarning.mockRestore();
+  }
 });
 
 test("a new agent names its model, its effort, and its context before the first prompt", async () => {

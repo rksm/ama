@@ -469,6 +469,7 @@ From the typings of =@anthropic-ai/claude-agent-sdk= 0.3.327 and the docs under 
   - Claude 2.1.327 offers its task tools to a Claude 5 model only with ~CLAUDE_CODE_ENABLE_TODO_TOOLS=1~, in the SDK and in the terminal alike. Robert's transcripts hold no ~TaskCreate~ since 2.1.318.
 - Checked on 2026-11-18 (E2):
   - ~AskUserQuestion~ and ~ExitPlanMode~ come through ~canUseTool~, also in the mode ~bypassPermissions~. Without ~canUseTool~, the session has neither tool and no plan mode at all.
+  - Checked again on 2026-12-05 with Claude Code 2.1.337 and the SDK 0.3.337: a query that started in ~bypassPermissions~ sent ~AskUserQuestion~ to ~canUseTool~ and ran Bash without it, then sent Bash after ~setPermissionMode('default')~ and ~ExitPlanMode~ after ~setPermissionMode('plan')~. Without ~canUseTool~, the ~init~ message named none of ~AskUserQuestion~, ~ExitPlanMode~, and ~EnterPlanMode~. The SDK's ~query()~ still warns ~CLAUDE_SDK_CAN_USE_TOOL_SHADOWED~ in ~bypassPermissions~: the check reads only the start's mode and ~allowedTools~, emits the warning before ~query()~ returns, and changes nothing.
   - ~ExitPlanMode~ reaches the host only in plan mode, with the plan's text and its file. Its ~allow~ returns to the mode from before, or to the mode of a ~setMode~ in ~updatedPermissions~.
   - "Chat about this" is an ~allow~ with empty answers and ~unanswered: 'replied_in_chat'~ for each question. Claude then asks in its reply and ends the turn.
   - In the mode ~default~, allow, deny, deny with ~interrupt~, and a remembered suggestion all work. Claude gets a deny's message but ignores an instruction in it, as a live test of a hook on 2026-11-10 found. A deny with ~interrupt~ ends the turn, and the query stays open for the next prompt.
@@ -1110,7 +1111,7 @@ An adapter reports the reply's text only for a message of the agent's own whose 
 - Every prompt and every message during a turn goes in with ~origin: {kind: 'human'}~, so the transcript counts it as Robert's prompt.
 - A turn ends with each ~result~ message. A turn can start without a prompt, from a task notification, so the runner does not count prompts.
 - A new conversation gets its ID from the runner (~sessionId~), so the record names it before the first prompt.
-- ~canUseTool~ makes the requests, in every mode. The runner always passes it, since without it Claude has no ~AskUserQuestion~ and no plan mode. A request ends when the callback's ~signal~ aborts.
+- ~canUseTool~ makes the requests, in every mode. The runner always passes it, since without it Claude has no ~AskUserQuestion~ and no plan mode. A request ends when the callback's ~signal~ aborts. The SDK warns at each ~query()~ that starts in ~bypassPermissions~ with the callback that it will not run (~CLAUDE_SDK_CAN_USE_TOOL_SHADOWED~), which E2 found untrue, so the adapter drops that one warning of the call.
 - "Chat about this" answers ~allow~ with empty answers and ~replied_in_chat~ for each question.
 - A plan approval offers the modes to go on in, as the terminal does, through a ~setMode~ in ~updatedPermissions~.
 - "Allow and remember" keeps the rule for the session only. The other choice would write into the settings of Robert's project.
