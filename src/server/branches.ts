@@ -1,23 +1,30 @@
 // The family of an agent (BRIEF.org, "The family"): GET /api/branches, and
 // the place where two branches' lines part, which a merge needs.
 //
-// Each agent's conversation holds its whole line: its parents' turns that
-// it shares, and its own. So the family reads each agent's conversation
-// once, and a branch shares the leading turns that read the same as its
-// parent's, up to the turns that its record's link names
-// (src/conversation/turns.ts). A part that a rewind dropped is a line too:
-// the turns before the rewind, then the dropped ones. A branch whose shared
-// turns lie in a part that its parent dropped later hangs off that part.
+// Each agent's conversation holds its line: its parents' turns that it
+// shares, and its own. So the family reads each agent's conversation once,
+// and a branch shares the leading turns that read the same as its parent's,
+// up to the turns that its record's link names (src/conversation/turns.ts).
+// A part that a rewind dropped is a line too: the turns before the rewind,
+// then the dropped ones. A branch whose shared turns lie in a part that its
+// parent dropped later hangs off that part.
+//
+// A conversation can start late in its line: Claude Code forks a
+// conversation after a compaction into a copy that starts at the
+// compaction. Such a line lacks its first turns (`skipped`), and shares
+// them with its parent on the word of its record's link.
 //
 // A turn belongs to the line that owns it: the topmost line that holds it.
 // So a branch's parent in the answer is the line that owns its branch point,
 // which for a fork at a shared turn is an ancestor of its record's parent.
 
+import type { Entry } from "../conversation/entries.ts";
 import type { Turn } from "../conversation/turns.ts";
 import {
   foldTurns,
   type MergeAt,
   readWhole,
+  sameTurn,
   sameTurns,
   splitRewinds,
 } from "../conversation/turns.ts";
@@ -63,18 +70,58 @@ interface Line {
   member: Member | null;
   /** The agent whose conversation holds the turns. */
   conversation: string;
-  /** All turns of the line, the shared ones first, in the offsets of `conversation`. */
+  /**
+   * The turns of the line that its conversation holds, the shared ones
+   * first, in the offsets of `conversation`: all of them, but for the first
+   * `skipped` of a line that starts late.
+   */
   turns: Turn[];
+  /** Whether the conversation starts with a compaction, so in the middle of its line. */
+  late: boolean;
   merges: MergeAt[];
-  /** The line it left and how many turns it may share: the record's link, or the rewound agent. */
+  /**
+   * The line it left and how many turns of that line's conversation it may
+   * share: the record's link, or the rewound agent.
+   */
   link: BranchLink | null;
   /** Its dropped parts, which a branch can hang off. */
   dropped: Line[];
   /** When it began, for the order of siblings. */
   since: number;
-  /** Filled by resolve(). */
+  /** Filled by resolve(). The turns count from the line's first, also those that `conversation` lacks. */
   parent: Line | null;
   shared: number;
+  skipped: number;
+}
+
+/** The line's turn of that number, from 1, or undefined when it has none or its conversation lacks it. */
+const turnOf = (line: Line, number: number): Turn | undefined =>
+  line.turns[number - 1 - line.skipped];
+
+/** How many turns the line holds, with those that its conversation lacks. */
+const turnsOf = (line: Line): number => line.skipped + line.turns.length;
+
+/** Whether a compaction comes before the first of the turns. */
+const startsLate = (entries: readonly Entry[], turns: readonly Turn[]) => {
+  const first = turns[0]?.prompt.at ?? Number.POSITIVE_INFINITY;
+  // Each parser labels a compaction's divider "Compacted".
+  return entries.some(
+    (e) => e.at < first && e.kind === "divider" && e.label === "Compacted",
+  );
+};
+
+/** The turns that the part's rewind dropped. */
+const droppedTurns = (part: Line): Turn[] =>
+  part.turns.slice(part.link?.turns ?? 0);
+
+/** Whether two dropped parts are one rewind, as a branch's copy of its parent's conversation holds the parent's. */
+function samePart(a: Line, b: Line): boolean {
+  const [da, db] = [droppedTurns(a), droppedTurns(b)];
+  return (
+    a.since === b.since &&
+    da.length === db.length &&
+    sameTurns(da, db, da.length) === da.length
+  );
 }
 
 /** A family as the server reads it: its lines by key, the root first. */
@@ -112,6 +159,16 @@ export async function readFamily(
   const lines = await Promise.all(
     family.map((m) => readLine(deps, target, m, signal)),
   );
+  // A branch's conversation is a copy of its parent's, with the parts that
+  // the parent dropped before the fork: those are the parent's alone.
+  const agents = new Map(lines.map((line) => [line.id, line]));
+  const own = lines.map((line) => {
+    const theirs = agents.get(line.link?.parent ?? "")?.dropped ?? [];
+    return line.dropped.filter((p) => !theirs.some((t) => samePart(p, t)));
+  });
+  lines.forEach((line, i) => {
+    line.dropped = own[i] ?? [];
+  });
   const byId = new Map<string, Line>();
   for (const line of lines) {
     byId.set(line.id, line);
@@ -167,12 +224,14 @@ async function readLine(
     member,
     conversation: record.id,
     turns,
+    late: startsLate(active.entries, turns),
     merges,
     link: record.runner.branch ?? null,
     dropped: [],
     since: record.createdAt ?? 0,
     parent: null,
     shared: 0,
+    skipped: 0,
   };
   line.dropped = dropped.map(({ at, after, history }) => {
     const own = foldTurns(history.entries, history.usage);
@@ -182,12 +241,14 @@ async function readLine(
       member: null,
       conversation: record.id,
       turns: own.turns,
+      late: startsLate(history.entries, own.turns),
       merges: own.merges,
       link: { parent: record.id, turns: kept },
       dropped: [],
       since: Date.parse(own.turns[kept]?.prompt.time ?? "") || 0,
       parent: null,
       shared: 0,
+      skipped: 0,
     };
   });
   return line;
@@ -197,6 +258,11 @@ async function readLine(
  * Finds the line's parent and its shared turns: the record's parent, or the
  * part that the parent dropped which shares more, and then the line that
  * owns the turn after which it left.
+ *
+ * A line that starts late holds its shared turns only from some turn on.
+ * Its first turns then read as the base's turns from that one on, and the
+ * place with the most such turns says how many the line lacks. With no such
+ * turn, the line lacks all that its link names.
  */
 function resolve(line: Line, lines: Map<string, Line>, seen = new Set<Line>()) {
   if (line.parent || !line.link || seen.has(line)) return;
@@ -204,17 +270,25 @@ function resolve(line: Line, lines: Map<string, Line>, seen = new Set<Line>()) {
   const parent = lines.get(line.link.parent);
   if (!parent) return;
   resolve(parent, lines, seen);
-  const most = line.link.turns;
-  let base = parent;
-  let shared = sameTurns(line.turns, parent.turns, most);
-  for (const part of parent.dropped) {
-    if (part === line) continue;
-    resolve(part, lines, seen);
-    const n = sameTurns(line.turns, part.turns, most);
-    if (n > shared) [base, shared] = [part, n];
+  // The link counts the turns of the parent's conversation.
+  const most = parent.skipped + line.link.turns;
+  let best = { base: parent, skipped: 0, same: 0 };
+  for (const base of [parent, ...parent.dropped]) {
+    if (base === line) continue;
+    resolve(base, lines, seen);
+    for (let skipped = line.late ? most : 0; skipped >= 0; skipped--) {
+      let same = 0;
+      while (
+        skipped + same < most &&
+        sameTurn(line.turns[same], turnOf(base, skipped + same + 1))
+      )
+        same++;
+      if (same > best.same) best = { base, skipped, same };
+    }
   }
-  line.shared = shared;
-  line.parent = ownerOf(base, shared);
+  line.skipped = best.same || !line.late ? best.skipped : most;
+  line.shared = line.skipped + best.same;
+  line.parent = ownerOf(best.base, line.shared);
 }
 
 /** The line that owns the turn `n` of the line: the topmost that holds it. */
@@ -246,14 +320,15 @@ function ordered(lines: Map<string, Line>): Map<string, Line> {
  */
 function ownTurns(line: Line): { turn: Turn; number: number }[] {
   const since = line.member && line.link ? line.since : 0;
-  const theirs = line.parent?.turns ?? [];
+  const { parent } = line;
   return line.turns
-    .map((turn, i) => ({ turn, number: i + 1 }))
-    .slice(line.shared)
+    .map((turn, i) => ({ turn, number: line.skipped + i + 1 }))
+    .slice(line.shared - line.skipped)
     .filter(
       ({ turn, number }) =>
         !(Date.parse(turn.prompt.time ?? "") < since) ||
-        theirs[number - 1]?.prompt.text.trim() !== turn.prompt.text.trim(),
+        (parent && turnOf(parent, number))?.prompt.text.trim() !==
+          turn.prompt.text.trim(),
     );
 }
 
@@ -295,12 +370,13 @@ export function familyJson(family: Family, asked: string): FamilyJson {
           return {
             entry: entryRef(entry),
             time: Date.parse(entry.time ?? "") || null,
-            after,
+            after: line.skipped + after,
             source: from ? from.id : null,
             sourceName: source.name,
             way,
             through: from
-              ? from.turns.filter((t) => t.prompt.at < upto).length
+              ? from.skipped +
+                from.turns.filter((t) => t.prompt.at < upto).length
               : 0,
           };
         }),
@@ -342,7 +418,8 @@ const firstLine = (text: string) =>
  * source into the target: the source's turn number after which its turns
  * are not in the target's conversation, and the byte of the source's page
  * transcript where its next turn starts, or null when the source has no
- * turn after it. Null when the family holds either agent not.
+ * turn after it. Null when the family holds either agent not. A source
+ * that starts late brings at most what its conversation holds.
  */
 export function lineSplit(
   family: Family,
@@ -353,7 +430,8 @@ export function lineSplit(
   const t = family.lines.get(target);
   if (!s || !t) return null;
   const turn = commonTurns(s, t);
-  return { turn, from: s.turns[turn]?.prompt.at ?? null };
+  const next = s.turns[Math.max(0, turn - s.skipped)];
+  return { turn, from: next?.prompt.at ?? null };
 }
 
 /** How many leading turns two lines of a family hold both. */
@@ -371,7 +449,7 @@ function commonTurns(a: Line, b: Line): number {
   // pa[i - 1] is the lowest common line. A line below it leaves it after
   // its shared turns; the line itself holds all of its own turns.
   const leaves = (path: Line[]) =>
-    path[i] ? (path[i] as Line).shared : (path[i - 1] as Line).turns.length;
+    path[i] ? (path[i] as Line).shared : turnsOf(path[i - 1] as Line);
   return Math.min(leaves(pa), leaves(pb));
 }
 

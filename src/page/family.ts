@@ -6,7 +6,8 @@
 // A buffer watches the family of its agent until its signal aborts. The tab
 // asks the server when the first buffer watches, and again, at most once a
 // second, when the store says that the family changed: an agent of the
-// family took a turn (its seq grew), rewound, opened, or closed, or an agent
+// family took a turn (its seq grew), rewound, got its conversation, as a new
+// branch does a moment after it appears, opened, or closed, or an agent
 // appeared whose branch names one of the family as its parent. The frame calls
 // familiesChanged after each change of the store, which also asks again
 // after a failed ask. The answer reads transcripts, so the tab asks no more
@@ -59,20 +60,20 @@ const machineOf = (name: string) =>
 
 /**
  * What the store holds of the family: each of its agents that is open,
- * with its seq and the rewind that no turn followed yet, and each open
- * agent whose branch names one of the family. A change of it is a change
- * of the family.
+ * with its seq, its conversation, and the rewind that no turn followed
+ * yet, and each open agent whose branch names one of the family. A change
+ * of it is a change of the family.
  */
 function digestOf(family: Family): string {
   const machine = machineOf(family.machine);
   const agents = machine ? store.targets.get(machine.id)?.agents : undefined;
   const parts: string[] = [];
   for (const agent of agents?.values() ?? []) {
-    const { id, seq, name, runner } = agent.record;
+    const { id, seq, name, runner, conversation } = agent.record;
     const parent = runner.branch?.parent;
     if (family.agents.has(id) || (parent && family.agents.has(parent)))
       parts.push(
-        `${id}.${seq}.${runner.rewindBytes ?? ""}.${runner.rewind ?? ""}.${name ?? ""}`,
+        `${id}.${seq}.${conversation?.value ?? ""}.${runner.rewindBytes ?? ""}.${runner.rewind ?? ""}.${name ?? ""}`,
       );
   }
   return parts.sort().join(" ");

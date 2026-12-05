@@ -113,6 +113,24 @@ const conversations: Record<string, Entry[]> = {
   edited: [prompt(10, "a"), prompt(20, "B"), prompt(30, "c", LATE)],
   // A Claude fork before its first prompt shows its parent's whole file.
   fresh: [prompt(10, "a"), prompt(20, "b"), prompt(40, "c"), prompt(60, "d")],
+  // A Claude fork after a compaction: a copy from the compaction on, which
+  // lacks a and b.
+  cut: [
+    { kind: "divider", label: "Compacted", text: "", time: EARLY, at: 5, n: 0 },
+    prompt(10, "c"),
+    prompt(20, "d", LATE),
+    prompt(30, "i", LATE),
+  ],
+  // A whole copy of the root's file, with the part that the root dropped.
+  copy: [
+    prompt(10, "a"),
+    prompt(20, "b"),
+    prompt(30, "x"),
+    { kind: "rewind", after: 25, time: EARLY, at: 40, n: 0 },
+    prompt(40, "c"),
+    prompt(60, "d", LATE),
+    prompt(70, "j", LATE),
+  ],
   // Kept a, b, and x, which the root's rewind dropped later.
   hangs: [
     prompt(10, "a"),
@@ -132,6 +150,8 @@ function family(failing?: string) {
       agent("deep", { parent: "left", turns: 1 }),
       agent("fresh", { parent: "root", turns: 2 }),
       agent("hangs", { parent: "root", turns: 3 }),
+      agent("cut", { parent: "root", turns: 4 }),
+      agent("copy", { parent: "root", turns: 4 }),
       agent("stranger"),
     ],
   });
@@ -183,6 +203,8 @@ test("the family holds every branch, each after the line that owns its branch po
     ["root", null, 0, "1a 2b 3c 4d"],
     ["root@40", "root", 2, "3x"],
     ["hangs", "root@40", 3, "4h"],
+    ["copy", "root", 4, "5j"],
+    ["cut", "root", 4, "5i"],
     ["deep", "root", 1, "2g"],
     ["edited", "root", 1, "2B 3c"],
     ["fresh", "root", 2, ""],
@@ -230,6 +252,10 @@ test("lineSplit says where the source's line leaves the target's", async () => {
   expect(lineSplit(found, "deep", "left")).toEqual({ turn: 1, from: 20 });
   expect(lineSplit(found, "left", "deep")).toEqual({ turn: 1, from: 20 });
   expect(lineSplit(found, "fresh", "root")).toEqual({ turn: 2, from: 40 });
+  // A source that starts late names its turns in its own short file.
+  expect(lineSplit(found, "cut", "root")).toEqual({ turn: 4, from: 30 });
+  expect(lineSplit(found, "root", "cut")).toEqual({ turn: 4, from: null });
+  expect(lineSplit(found, "cut", "left")).toEqual({ turn: 2, from: 10 });
   expect(lineSplit(found, "left", "nobody")).toBeNull();
 });
 

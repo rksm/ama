@@ -202,6 +202,10 @@ export function turnAt(
   return n > 0 ? n : null;
 }
 
+/** Whether both are turns that hold the same prompt. */
+export const sameTurn = (a: Turn | undefined, b: Turn | undefined): boolean =>
+  !!a && !!b && a.prompt.text.trim() === b.prompt.text.trim();
+
 /** How many leading turns hold the same prompts in both, up to `most`. */
 export function sameTurns(
   a: readonly Turn[],
@@ -209,12 +213,6 @@ export function sameTurns(
   most: number,
 ): number {
   let n = 0;
-  while (
-    n < most &&
-    n < a.length &&
-    n < b.length &&
-    (a[n] as Turn).prompt.text.trim() === (b[n] as Turn).prompt.text.trim()
-  )
-    n++;
+  while (n < most && sameTurn(a[n], b[n])) n++;
   return n;
 }
