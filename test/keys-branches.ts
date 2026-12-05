@@ -16,7 +16,10 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { mergeMarkerText } from "../src/conversation/marker.ts";
+import {
+  branchStartText,
+  mergeMarkerText,
+} from "../src/conversation/marker.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   cdp,
@@ -213,7 +216,7 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await until(`location.pathname !== "/agents/local/root"`);
   branchId = await js<string>(`location.pathname.split("/").at(-1)`);
   const branch = (await agents()).find((a) => a.agentId === branchId);
-  expect(branch?.branch).toEqual({ parent: "root", turns: 2 });
+  expect(branch?.branch).toEqual({ parent: "root", turns: 2, told: false });
 
   // The fake writes no transcript: the check writes the branch's, with the
   // shared turns and one of its own.
@@ -228,7 +231,11 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
     join(TRANSCRIPTS, `${own}.jsonl`),
     [
       ...SHARED,
-      prompt("Build B instead of A."),
+      // The branch's first prompt, as the runner sends it: with the marker
+      // of its start.
+      prompt(
+        `${branchStartText({ agent: branchId, name: "try b", parent: "root", parentName: "root", turns: 2, folder: "/tmp" })}\n\nBuild B instead of A.`,
+      ),
       reply("B is in: a going-away frame."),
     ].join(""),
   );
@@ -239,6 +246,26 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await until(
     `document.querySelector("#entries > .run[data-fold='shared']")?.textContent === "4 blocks from root"`,
   );
+  // The branch's first prompt reads as typed, with the marker of its start
+  // folded above it, closed.
+  const START = `${blockWith("Build B instead of A.")}.querySelector("details.branch-start")`;
+  expect(
+    await js<string>(`${START}.querySelector("summary").textContent`),
+  ).toBe("branch of root");
+  expect(await js<boolean>(`${START}.open`)).toBe(false);
+  expect(
+    await js<string>(`${START}.querySelector("pre").textContent`),
+  ).toStartWith('You are a new agent from here on: "try b"');
+  expect(
+    await js<string>(
+      `${blockWith("Build B instead of A.")}.querySelector(".markdown").textContent.trim()`,
+    ),
+  ).toBe("Build B instead of A.");
+  // A click on its line opens it, and another closes it.
+  await js(`${START}.querySelector("summary").click()`);
+  expect(await js<boolean>(`${START}.open`)).toBe(true);
+  await js(`${START}.querySelector("summary").click()`);
+  expect(await js<boolean>(`${START}.open`)).toBe(false);
   // The shared blocks hide until TAB opens their fold: they take no room.
   expect(
     await js<boolean>(`${blockWith("Start with A.")}?.hidden ?? true`),
@@ -284,8 +311,11 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
     ),
   ).toBe(true);
   expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
-  // From the first block under the closed fold, a move by a line reaches it too.
+  // From the first block under the closed fold, a move by a line reaches it
+  // too, over the line of the marker's fold.
   await press("<down>");
+  expect(await onFold()).toBe(false);
+  await press("<up>");
   expect(await onFold()).toBe(false);
   await press("<up>");
   expect(await onFold()).toBe(true);

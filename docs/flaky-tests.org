@@ -26,6 +26,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys.ts=, in ~just keys~.
 - Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at =live= 69d22709, at a load of about 2 to 3, with no other check beside it: after =C-c C-k= the agent panel did not open within the wait. The file passed alone right after, 78 of 78.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: the status menu of the working agent held no Stop (line 1092). The file passed alone right after, 78 of 78.
 
 ** "notes add, edit, and finish notes through the dashboard"
 
@@ -44,6 +45,18 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 ** "a row that the cursor reaches shows between the head and the hint, also the first and the last"
 
 - Seen :: [2026-12-06 Sun], once, in =test/keys-log.ts= when it ran in one ~just keys~ process after =test/keys-outline.ts=: "timed out waiting for the row after M->, clear of the head and the hint". Load average 1.6. The check passed alone and in a run of its whole file. In the usual order, =keys-log.ts= runs before =keys-outline.ts=.
+- Since :: [2026-12-06 Sun], one run of both files in that order passed, so the cause is not found. The check was tight: at 230 px of height, a hint that wraps to more lines left no room for a row. It now runs at 400 px with the replies' rows, and the log measures its head and hint as its view starts, not only in the observer's first call.
+- Seen :: [2026-12-06 Sun], once more, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, in the usual order of the files: the check failed after 25 s. The file passed alone right after, 21 of 21.
+
+** "two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll"
+
+- File :: =test/keys-closed.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 10b3ccc3, at a load of 2.5 that rose to 7 during the run: after the summary's refresh, the second window's selection was ~local:older-4~ where the check wants ~local:older-6~ (line 419). The file passed alone right after, 28 of 28, and in the next full run.
+
+** "after a key move, new entries keep the selected block in view"
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: after the new entry, the selected block was not in view (line 3059). The file passed alone right after, 97 of 97.
 
 * Failing every run, not flaky
 

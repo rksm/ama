@@ -1464,12 +1464,13 @@ export const OVERVIEW = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Toggle fold of agent's branches, or of group",
+        label: "Toggle fold of group (on its header), or of agent's branches",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups (or unfold all if all folded)",
+        label:
+          "Fold all groups (on a header), or all branches of agent's group; unfold if all folded",
         keys: ["S-TAB"],
       },
       {
@@ -1869,9 +1870,13 @@ const PROMPT_MOVES = [
   },
 ] as const;
 
+/** The search's commands of EDITING, for a page whose list is a text without a cursor of its own, as the log's rows (log-text.ts). */
+const ISEARCH: readonly string[] = ["isearch-forward", "isearch-backward"];
+
 /**
- * Avy (avy-ui.ts), on the conversation page and the notes page: a jump to
- * text on screen, in the blocks, the notes, and the text fields.
+ * Avy (avy-ui.ts), on the conversation page, the notes page, and the log: a
+ * jump to text on screen, in the blocks, the notes, the log's rows, and the
+ * text fields.
  */
 const AVY = {
   title: "Avy: jump to text on screen, in the text and the text fields",
@@ -3035,8 +3040,8 @@ export const OLD_NOTES = [
  * the rows, and in the document the cursor. The document's own keys are in
  * the context "note", which comes first while it has the keys. While the
  * edit's text field has the focus, the keys of "note-editor" and the
- * writing aids apply there, without Copilot, which would send the whole
- * file, and without the aids that need an agent.
+ * writing aids apply there, with Copilot while config.yaml's
+ * notes.copilot holds, and without the aids that need an agent.
  */
 export const NOTES = [
   // The edit's keys come first, while its text field has the focus.
@@ -3066,7 +3071,14 @@ export const NOTES = [
   {
     title: "Writing in the edit",
     context: "writing",
-    commands: [NEWLINE, COMPLETE_WORD, INSERT_SNIPPET, INSERT_DATE, ...INDENT],
+    commands: [
+      NEWLINE,
+      COMPLETE_WORD,
+      ...COPILOT,
+      INSERT_SNIPPET,
+      INSERT_DATE,
+      ...INDENT,
+    ],
   },
   MULTIPLE_CURSORS,
   LINES,
@@ -3550,12 +3562,12 @@ export const LOG = [
       {
         name: "select-branch",
         label: "Make selected branch current and show it (keep focus)",
-        keys: ["RET"],
+        keys: ["M-RET"],
       },
       {
         name: "visit",
         label: "Switch to selected branch and focus conversation",
-        keys: ["M-RET"],
+        keys: ["RET"],
       },
       {
         name: "show-row",
@@ -3593,6 +3605,13 @@ export const LOG = [
       },
     ],
   },
+  {
+    title:
+      "Search in the rows' labels and texts: a match selects its row (also C-s and C-r again, Backspace, RET)",
+    context: "list",
+    commands: EDITING.commands.filter((c) => ISEARCH.includes(c.name)),
+  },
+  AVY,
   {
     title: "The log",
     context: "list",

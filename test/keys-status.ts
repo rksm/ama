@@ -243,7 +243,8 @@ test("clicking an ama:log:... link opens the standalone /status/log/... buffer",
   });
   expect(createRes.ok).toBe(true);
 
-  await load(new URL("notes", base).href);
+  // The note is a Markdown one, which the old notes page shows.
+  await load(new URL("old-notes", base).href);
   await until(`document.querySelector('a[data-ama-log]') !== null`);
   await js(`document.querySelector('a[data-ama-log]').click()`);
   await until(

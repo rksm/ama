@@ -129,6 +129,12 @@ export interface BranchLink {
   parent: string;
   /** How many of the parent's turns the fork kept: the branch point is after the parent's turn of this number, counted from 1. */
   turns: number;
+  /**
+   * Whether a prompt to the branch carried the marker of its start
+   * (marker.ts). Absent in a record from before the marker, whose branch
+   * gets none.
+   */
+  told?: boolean;
 }
 
 export const HARNESSES = [
@@ -512,6 +518,7 @@ export const isWorkspaceRef = hasFields({
 export const isBranchLink = hasFields({
   parent: isText,
   turns: isCount,
+  told: (v) => v === undefined || typeof v === "boolean",
 }) as (v: unknown) => v is BranchLink;
 
 const isWorkspace = (v: unknown): v is Workspace =>

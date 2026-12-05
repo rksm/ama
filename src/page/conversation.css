@@ -1865,7 +1865,8 @@
     min-width: 30px;
     justify-content: center;
   }
-  /* The view block of a prompt from Clippy's box, folded into a chip. */
+  /* The view block of a prompt from Clippy's box, and the marker of a
+     branch's start before its first prompt, each folded into a chip. */
   #entries .prompt > details.view > summary {
     width: fit-content;
     list-style: none;

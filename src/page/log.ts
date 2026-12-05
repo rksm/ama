@@ -10,14 +10,14 @@
 // The log shows in a window beside the conversation (C-x g,
 // conversation-branches.ts). A move of its cursor changes nothing in the
 // other window. SPC shows the row there: its branch's conversation at the
-// row's block. RET does the same and makes the row's branch the current
-// one, and the log keeps the keys. M-RET also moves to that conversation,
+// row's block. M-RET does the same and makes the row's branch the current
+// one, and the log keeps the keys. RET also moves to that conversation,
 // and q puts the windows back as they were before the log. On a branch's
 // newest row, RET and M-RET show the end of the conversation, its last
 // block, since the agent went on after the row's prompt. In a window too
 // narrow for two (style.css), only the active window shows, so the log
-// shows in place of the conversation, and SPC and RET move to the
-// conversation as M-RET does.
+// shows in place of the conversation, and SPC and M-RET move to the
+// conversation as RET does.
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
 // and block, with the current branch, and on a side chat's row its agent's
@@ -44,6 +44,7 @@ import {
   type Status,
   statusOf,
 } from "../view/view.ts";
+import { startAvy } from "./avy-ui.ts";
 import {
   type BranchAt,
   closeBranch,
@@ -68,6 +69,7 @@ import {
 } from "./frame.ts";
 import { bindReferences, esc, UNREAD_TITLE } from "./html.ts";
 import {
+  type CursorText,
   type Run,
   registerKeys,
   restoreDialog,
@@ -88,6 +90,7 @@ import {
   type SideChats,
   tipOrder,
 } from "./log-graph.ts";
+import { rowsText } from "./log-text.ts";
 import { sideChat, watchSides } from "./side.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -122,13 +125,14 @@ const MARKUP = `
   <p id="notice" class="notice" role="status"></p>
   <div id="rows" class="log-rows" role="list"></div>
 </main>
-<footer class="log-hint">
+<!-- A line of keys: config.yaml's key-hints false hides it as a whole (.hints in style.css). -->
+<footer class="log-hint hints">
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="next-branch"></kbd> <kbd data-key="previous-branch"></kbd> branches</span>
   <span><kbd data-key="branch-point"></kbd> branch point</span>
   <span><kbd data-key="show-row"></kbd> show</span>
-  <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="visit"></kbd> go there</span>
+  <span><kbd data-key="select-branch"></kbd> select</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
   <span><kbd data-key="reset-branch"></kbd> reset</span>
@@ -300,10 +304,14 @@ export function openLog(
     const edges = [".page-head", ".log-hint"].map(
       (part) => root.querySelector(part) as HTMLElement,
     );
-    const clear = new ResizeObserver(() => {
+    const measure = () => {
       root.style.setProperty("--head-height", `${edges[0]?.offsetHeight}px`);
       root.style.setProperty("--hint-height", `${edges[1]?.offsetHeight}px`);
-    });
+    };
+    // At once too: the first row can scroll into view before the
+    // observer's first call.
+    measure();
+    const clear = new ResizeObserver(measure);
     for (const edge of edges) clear.observe(edge);
     signal.addEventListener("abort", () => clear.disconnect());
     const echo = (text: string) => showEcho(text, false, signal);
@@ -563,6 +571,21 @@ export function openLog(
       });
     }
 
+    /** The rows as a text, whose cursor is the selected row, for a search and avy (log-text.ts). */
+    const text = (): CursorText =>
+      rowsText(rowsBox, {
+        selected: () => selectedItem()?.key,
+        select: (key) => select(key, true),
+        here: () => {
+          const focus = document.activeElement;
+          return (
+            inActiveWindow(root) &&
+            !(focus instanceof HTMLInputElement) &&
+            !(focus instanceof HTMLTextAreaElement)
+          );
+        },
+      });
+
     function quit(): void {
       if (way.followed && way.back) followInOtherWindow(root, way.back);
       quitWindow(root);
@@ -595,6 +618,9 @@ export function openLog(
         if (matchMedia(ONE_WINDOW).matches) choose(true, true);
         else show(selectedRow(), false);
       },
+      "avy-goto-char-timer": () => startAvy("timer", [text()]),
+      "avy-goto-char-2-above": () => startAvy("above", [text()]),
+      "avy-goto-char-2-below": () => startAvy("below", [text()]),
       "toggle-fold": fold,
       "branch-menu": () => menu(openBranchMenu),
       "reset-branch": () => menu(resetBranch),
@@ -624,6 +650,7 @@ export function openLog(
         place: start.place,
         run: RUN,
         items: "#rows .log-row[data-key]",
+        texts: () => [text()],
         // The keys of the dialogs that the log's commands open: C-g
         // cancels the branch dialog, and y and n answer the Close dialog.
         dialogKey: (name) => forkDialogKey(name) || closeDialogKey(name),

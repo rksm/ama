@@ -1889,3 +1889,37 @@ test("a synthetic line whose parent is no marker stays the point of a rewind", a
     "--resume-drops-turn=5a1e0000-0000-4000-8000-000000000003",
   );
 });
+
+test("stopping Claude right on turn-end logs no state or MCP close race", async () => {
+  const file = await lines([
+    [1, 1],
+    [3, 8],
+  ]);
+  const logs: string[] = [];
+  let stopPromise: Promise<void> | null = null;
+  let adapter: Adapter | null = null;
+  adapter = await startClaude({
+    spawn: holderHere().link().spawn,
+    attach: null,
+    command: process.execPath,
+    args: [FAKE_CLAUDE, "--profile-arg"],
+    cwd: root,
+    dir: root,
+    env: fakeEnv(file),
+    from: null,
+    model: "claude-haiku-5-5",
+    effort: "low",
+    permissionMode: "bypassPermissions",
+    onEvent: (event) => {
+      // Mirrors a self-closing agent whose runner calls adapter.stop() on turn-end.
+      if (event.type === "turn-end" && adapter && !stopPromise) {
+        stopPromise = adapter.stop();
+      }
+    },
+    log: (line) => logs.push(line),
+  });
+  await adapter.prompt({ text: "bye", images: [] });
+  await until(() => stopPromise !== null);
+  await stopPromise;
+  expect(logs.filter((l) => l.includes("cannot read Claude's"))).toEqual([]);
+});

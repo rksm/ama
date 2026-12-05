@@ -234,8 +234,22 @@ test("an agent runs in its own unit, with its variables and its parent", async (
   });
   expect(child.parent).toBe(first.id);
 
-  expect((await ama(["agent", "prompt", first.id, "work 300"])).code).toBe(0);
+  // Another agent that prompts the worker hears whose worker it is. Its
+  // starter hears nothing, and neither does the worker that reports to it.
+  const other = await start();
+  const promptAs = (agent: string, to: string) =>
+    ama(["agent", "prompt", to, "hi"], "", { AMA_AGENT: agent });
+  const foreign = await promptAs(other.id, child.id);
+  expect(foreign.code).toBe(0);
+  expect(foreign.stderr).toContain(
+    `warning: ${child.id} is a worker of ${first.id}, not of you (${other.id})`,
+  );
+  expect((await promptAs(first.id, child.id)).stderr).toBe("");
+  expect((await promptAs(child.id, first.id)).stderr).toBe("");
   expect((await ama(["agent", "wait", first.id])).json().turns).toBe(1);
+
+  expect((await ama(["agent", "prompt", first.id, "work 300"])).code).toBe(0);
+  expect((await ama(["agent", "wait", first.id])).json().turns).toBe(2);
   expect((await ama(["agent", "close", first.id])).code).toBe(0);
   expect((await ama(["agent", "wait", first.id])).json().closed.by).toBe(
     "request",
@@ -338,6 +352,33 @@ test("ama agent start --branch-of starts a branch that runs as its parent, kept 
     model: "m1",
     effort: "high",
   });
+  // A command for the harness goes as it is. The first plain prompt
+  // carries the marker of the branch's start, and the next one none.
+  const got = async () =>
+    (await ama(["agent", "log", id])).stdout
+      .split("\n")
+      .filter((line) => line.includes("got: "))
+      .map((line) => line.slice(line.indexOf("got: ") + 5));
+  for (const text of ["/compact", "First to you.", "Second."]) {
+    expect((await ama(["agent", "prompt", id, text])).code).toBe(0);
+    expect((await ama(["agent", "wait", id])).code).toBe(0);
+  }
+  const [command, first, second] = await got();
+  expect(command).toBe("/compact");
+  expect(first).toStartWith(
+    `<branch-start agent="${id}" name="${branch.json().name}" parent="${parent.id}" parent-name="${parent.name}">`,
+  );
+  expect(second).toBe("Second.");
+  const log = (await ama(["agent", "log", id])).stdout;
+  expect(log).toContain(`You are a new agent from here on`);
+  expect(log).toContain("</branch-start>");
+  expect(log).toContain("First to you.");
+  expect((await recordOf(id))?.branch).toEqual({
+    parent: parent.id,
+    turns: 1,
+    told: true,
+  });
+
   // An offset that names no entry starts nothing.
   const bad = await ama([
     "agent",

@@ -281,7 +281,8 @@ test("M-j lists the headers and agents from the selected row, words filter them,
   const all = await rows();
   const panes = await agentPanes();
   const last = panes.at(-1) ?? "";
-  await select(all[1] ?? "");
+  // On a group's header, S-TAB folds all groups.
+  await select(all[0] ?? "");
   await press("S-TAB");
   await press("M-j");
   expect(await isOpen("palette")).toBe(true);
@@ -295,7 +296,7 @@ test("M-j lists the headers and agents from the selected row, words filter them,
     js<number>(
       `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
     );
-  // The header of the selected row's group, which S-TAB selected.
+  // The selected header.
   expect(await active()).toBe(0);
   // The words match the agent, and its workspace's heading shows above it.
   // The agent starts active, since the words do not match the heading.
@@ -3679,7 +3680,9 @@ test("two windows on the overview each keep their own filters, folds, search, se
     await selectIn(other, agentKey(pane.other));
     expect(await selectedIn("1")).toEqual([agentKey(pane.idle)]);
 
-    // A fold in one window leaves the other's rows and selection.
+    // A fold in one window leaves the other's rows and selection. TAB
+    // folds a group on its header.
+    await press("u");
     await press("TAB");
     await until(`!${rootIn(other)}.querySelector('${rowOf(pane.other)}')`);
     expect(await rowsIn("1")).toContain(agentKey(pane.other));

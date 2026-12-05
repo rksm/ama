@@ -369,15 +369,106 @@ test("the levels show the branch points or the replies, and TAB folds a branch",
   expect(await count()).toBe(7);
 });
 
+test("C-s and C-r search the rows' labels and texts: a match selects its row, C-g goes back, and RET stays", async () => {
+  await openLog();
+  const echoed = () =>
+    js<string>(`document.querySelector("#echo").textContent`);
+  const marked = () => js<string>(`getSelection().toString()`);
+  const keys = async (text: string) => {
+    for (const key of text) await press(key === " " ? "SPC" : key);
+  };
+  const row = (lane: string, turn: Turn) =>
+    rowKey(lane, "prompt", String(turn[0]));
+  await press("M-<");
+  await press("C-s");
+  // The search takes each key: k closes no branch, and n moves no cursor.
+  await keys("token");
+  expect(await echoed()).toBe("I-search: token");
+  expect(await logRow()).toBe(await row(b, B3));
+  expect(await marked()).toBe("token");
+  expect(
+    await js<boolean>(`document.getElementById("close-dialog").open`),
+  ).toBe(false);
+  // C-s goes on: c's label "stateless token" stands on C4's row.
+  await press("C-s");
+  expect(await logRow()).toBe(await row(c, C4));
+  await press("C-g");
+  expect(await echoed()).toBe("Quit");
+  expect(await logRow()).toBe(await row(root, R1));
+  expect(await marked()).toBe("");
+  // A label finds its branch's newest row, and RET ends the search there.
+  await press("C-s");
+  await keys("reconnect b");
+  expect(await logRow()).toBe(await row(b, B4));
+  await press("RET");
+  expect(await logRow()).toBe(await row(b, B4));
+  expect(await marked()).toBe("");
+  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  // Backward from there.
+  await press("C-r");
+  await keys("drain");
+  expect(await logRow()).toBe(await row(root, R4));
+  await press("RET");
+});
+
+test("with key-hints off, the line of keys under the rows hides, and the rows take its room", async () => {
+  await openLog();
+  const hint = () =>
+    js<string>(
+      `${LOG}.querySelector(".log-hint").offsetHeight + " " + ${LOG}.style.getPropertyValue("--hint-height")`,
+    );
+  expect(await hint()).not.toStartWith("0 ");
+  // What config.yaml's key-hints false sets (showKeyHints in start.ts).
+  await js(
+    `document.documentElement.toggleAttribute("data-hide-key-hints", true)`,
+  );
+  await waitFor(async () => (await hint()) === "0 0px", "no hint");
+  await js(
+    `document.documentElement.toggleAttribute("data-hide-key-hints", false)`,
+  );
+  await waitFor(async () => !(await hint()).startsWith("0 "), "the hint again");
+});
+
+test("avy jumps to a row by text that it shows", async () => {
+  await openLog();
+  await press("M-<");
+  await press("C-'");
+  for (const key of "flaky") await press(key);
+  await press("RET");
+  await waitFor(
+    async () =>
+      (await logRow()) === (await rowKey(root, "prompt", String(R4[0]))),
+    "the cursor on R4",
+  );
+  // B3's row cuts its text before "resume": avy jumps only to text that shows.
+  await press("M-<");
+  const first = await logRow();
+  await press("C-'");
+  for (const key of "resume") await press(key);
+  await press("RET");
+  await Bun.sleep(300);
+  expect(await logRow()).toBe(first);
+  await press("C-'");
+  for (const key of "instead") await press(key);
+  await press("RET");
+  await waitFor(
+    async () => (await logRow()) === (await rowKey(b, "prompt", String(B3[0]))),
+    "the cursor on B3",
+  );
+});
+
 test("a row that the cursor reaches shows between the head and the hint, also the first and the last", async () => {
-  // A window too low for the rows: the log scrolls under its head and hint.
+  // A window too low for the rows with their replies: the log scrolls
+  // under its head and hint, and has room for some rows also where the
+  // hint wraps to more lines.
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 1280,
-    height: 230,
+    height: 400,
     deviceScaleFactor: 1,
     mobile: false,
   });
   await openLog();
+  await press("3");
   const clear = () =>
     js<boolean>(`(() => {
       const row = ${LOG}.querySelector(".log-row.selected").getBoundingClientRect();
@@ -395,12 +486,13 @@ test("a row that the cursor reaches shows between the head and the hint, also th
       `the row after ${key}, clear of the head and the hint`,
     );
   }
+  await press("2");
 });
 
-test("RET makes the row's branch current and keeps the log active, M-RET goes to its conversation, and q puts the windows back", async () => {
+test("M-RET makes the row's branch current and keeps the log active, RET goes to its conversation, and q puts the windows back", async () => {
   await openLog();
   await press("M-n");
-  await press("RET");
+  await press("M-RET");
   await until(
     `${LOG}.querySelector(".ref.current")?.textContent === "stateless token"`,
   );
@@ -410,7 +502,7 @@ test("RET makes the row's branch current and keeps the log active, M-RET goes to
       `document.querySelector(".window.active .buffer.log") !== null`,
     ),
   ).toBe(true);
-  await press("M-RET");
+  await press("RET");
   await waitFor(
     async () =>
       (await activeAddress())?.startsWith(`/agents/local/${c}`) ?? false,
@@ -445,19 +537,19 @@ test("on a branch's newest row, RET and M-RET show the end of its conversation, 
   const reply = await entryOf(b, "reply", `Done: ${B4[0]}`);
   const shows = (entry: { at: number }, what: string) =>
     waitFor(async () => (await conversationBlock()) === `${entry.at} 0`, what);
-  await press("RET");
-  await shows(reply, "b's last block after RET");
+  await press("M-RET");
+  await shows(reply, "b's last block after M-RET");
   expect(await activeAddress()).toBe(`/branches/local/${root}`);
   await press("SPC");
   await shows(prompt, "B4's prompt after SPC");
-  await press("M-RET");
-  await shows(reply, "b's last block after M-RET");
+  await press("RET");
+  await shows(reply, "b's last block after RET");
   expect((await activeAddress())?.split("#")[0]).toBe(`/agents/local/${b}`);
   // The prompt box does not take the keys from the selected block.
   expect(
     await js<boolean>(`document.activeElement instanceof HTMLTextAreaElement`),
   ).toBe(false);
-  // On a row before the newest one, RET shows the row's prompt.
+  // On a row before the newest one, RET goes to the row's prompt.
   await press("C-x o");
   await until(`document.querySelector(".window.active .buffer.log") !== null`);
   await js(
@@ -869,7 +961,11 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
   await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
   await press("C-x g");
   await until(`!!${LOG}?.querySelector(".log-row.selected")`);
-  /** Whether the conversation's selected block is the prompt and lies in its window. */
+  /**
+   * Whether the conversation's selected block is the prompt and lies in the
+   * middle of the reading area, between the bar and the dock, or starts at
+   * the area's top when it is taller than the area.
+   */
   const inView = (text: string) =>
     js<boolean>(`(() => {
       const view = document.querySelector(".window .buffer.conversation");
@@ -877,7 +973,12 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
       if (!block?.textContent.includes(${JSON.stringify(text)})) return false;
       const box = view.getBoundingClientRect();
       const at = block.getBoundingClientRect();
-      return at.top >= box.top && at.top < box.bottom - 40;
+      const style = getComputedStyle(block);
+      const top = box.top + parseFloat(style.scrollMarginTop);
+      const bottom = box.bottom - parseFloat(style.scrollMarginBottom);
+      return at.height > bottom - top
+        ? Math.abs(at.top - top) < 4
+        : Math.abs((at.top + at.bottom) / 2 - (top + bottom) / 2) < 4;
     })()`);
   for (const n of [5, 7, 3, 2]) {
     const text = `Tall turn ${n}.`;

@@ -224,6 +224,67 @@ function queue<T>() {
   };
 }
 
+/** Summarize argv diffs when any argument is multi-line/long or the full diff exceeds this. */
+const MAX_ARG_LEN = 160;
+const MAX_ARGV_DIFF = 500;
+
+/** Groups an argv list into flag-value entries so long flag values can be summarized by flag name. */
+function flagValues(argv: readonly string[]): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (let i = 1; i < argv.length; i++) {
+    const token = argv[i] as string;
+    if (!token.startsWith("-")) continue;
+    const eq = token.indexOf("=");
+    if (eq > 0) {
+      const flag = token.slice(0, eq);
+      const list = map.get(flag) ?? [];
+      list.push(token.slice(eq + 1));
+      map.set(flag, list);
+      continue;
+    }
+    const next = argv[i + 1];
+    const hasVal = next !== undefined && !next.startsWith("-");
+    const list = map.get(token) ?? [];
+    list.push(hasVal ? next : "");
+    map.set(token, list);
+    if (hasVal) i++;
+  }
+  return map;
+}
+
+/**
+ * Summarizes a long or multi-line argv difference (such as Pi's
+ * `--append-system-prompt`) by the changed flag names rather than dumping both
+ * full command lines into `record.needsRestart`, logs, and `ama status`.
+ */
+function summarizeArgvDiff(
+  running: readonly string[],
+  built: readonly string[],
+): string {
+  const hasLongArg = [...running, ...built].some(
+    (arg) => arg.length > MAX_ARG_LEN || arg.includes("\n"),
+  );
+  const full = `the harness would start as ${built.join(" ")}, not as ${running.join(" ")}`;
+  if (!hasLongArg && full.length <= MAX_ARGV_DIFF) return full;
+  if (running[0] !== built[0]) {
+    return `the harness would start as ${built[0] ?? ""}, not as ${running[0] ?? ""}`;
+  }
+  const oldFlags = flagValues(running);
+  const newFlags = flagValues(built);
+  const allFlags = new Set([...oldFlags.keys(), ...newFlags.keys()]);
+  const changed = [...allFlags].filter(
+    (flag) =>
+      JSON.stringify(oldFlags.get(flag)) !== JSON.stringify(newFlags.get(flag)),
+  );
+  if (changed.length === 1) {
+    return `the harness would start with a different ${changed[0]}`;
+  }
+  if (changed.length > 1) {
+    return `the harness would start with different ${changed.sort().join(", ")}`;
+  }
+  return "the harness's command line changed";
+}
+
 /**
  * How the harness that runs would start otherwise, by the spec that a new
  * logic builds for it from the running one's environment, or null when it
@@ -237,7 +298,7 @@ export function startsOtherwise(
   built: HarnessSpec,
 ): string | null {
   if (running.fixed.join("\0") !== built.fixed.join("\0")) {
-    return `the harness would start as ${built.fixed.join(" ")}, not as ${running.fixed.join(" ")}`;
+    return summarizeArgvDiff(running.fixed, built.fixed);
   }
   if (running.cwd !== built.cwd) {
     return `the harness would start in ${built.cwd}, not in ${running.cwd}`;

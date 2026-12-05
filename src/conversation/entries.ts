@@ -51,6 +51,11 @@ export type Item = { time: string | null } & (
       id?: string;
       /** The view block that Clippy's box put before the text (withoutView). */
       view?: string;
+      /**
+       * The marker of a branch's start that the runner put before the text
+       * of the branch's first prompt, whole (promptBranch in marker.ts).
+       */
+      branchStart?: string;
     }
   /** Markdown. `final` is false for a progress note, such as Codex's commentary. */
   | {

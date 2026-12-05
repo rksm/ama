@@ -850,7 +850,7 @@ test("a fork at a block starts a branch that keeps the turns up to the block's, 
   expect(
     view.groups.flatMap((g) => g.agents).find((a) => a.agentId === pane)
       ?.branch,
-  ).toEqual({ parent: "tree", turns: 2 });
+  ).toEqual({ parent: "tree", turns: 2, told: false });
 }, 60_000);
 
 test("New conversation goes on in a new conversation of the agent's harness", async () => {

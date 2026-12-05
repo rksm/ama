@@ -249,7 +249,7 @@ test("→ and ← move down and up the tree, ^ selects the parent, and M-N and M
   expect(await selected()).toEqual(["agent local/relay"]);
 });
 
-test("TAB folds the rows under an agent into a summary, a click on it unfolds them, and TAB on a plain row folds its group", async () => {
+test("TAB folds the rows under an agent into a summary, a click on it unfolds them, and TAB on a plain row does nothing", async () => {
   await overview("?sort=age-desc");
   await select(b);
   await press("TAB");
@@ -275,11 +275,51 @@ test("TAB folds the rows under an agent into a summary, a click on it unfolds th
   await until(`${ROWS}.length === 3`);
   await press("<right>");
   await until(`${ROWS}.length === 5`);
+  // A row without rows under it has nothing to fold: its group stays open.
   await select("docs");
+  await press("TAB");
+  await select(header);
+  await press("TAB");
+  expect(await rows()).toHaveLength(5);
+  expect(await selected()).toEqual([`agent local/${header}`]);
+  // On the group's header, TAB folds the group.
+  await press("u");
   await press("TAB");
   await until(`${ROWS}.length === 0`);
   await press("TAB");
   await until(`${ROWS}.length === 5`);
+});
+
+test("S-TAB on an agent folds the families of its group and unfolds them again, and on a header folds the groups", async () => {
+  await overview("?sort=age-desc");
+  // From a row deep in a family: its root folds and takes the selection.
+  await select(header);
+  await press("S-TAB");
+  expect(await rows()).toEqual(["relay 0", "docs 0"]);
+  expect(await selected()).toEqual(["agent local/relay"]);
+  // From a row without a family, the group's families unfold, down to their last row.
+  await select("docs");
+  await press("S-TAB");
+  expect(await rows()).toHaveLength(5);
+  // A fold below the roots counts as not all folded: the roots fold.
+  await select(b);
+  await press("TAB");
+  expect(await rows()).toHaveLength(3);
+  await press("S-TAB");
+  expect(await rows()).toEqual(["relay 0", "docs 0"]);
+  await press("S-TAB");
+  expect(await rows()).toHaveLength(5);
+  // On the header, S-TAB folds all groups, and unfolds them.
+  await press("u");
+  await press("S-TAB");
+  await until(`${ROWS}.length === 0`);
+  await press("S-TAB");
+  await until(`${ROWS}.length === 5`);
+  // Flat rows, as in the grouping by status, have no family to fold.
+  await overview("?sort=age-desc&group=status");
+  await select("relay");
+  await press("S-TAB");
+  expect(await rows()).toHaveLength(5);
 });
 
 test("a parent that the filters hide stays as a slim row, so the tree keeps its shape", async () => {
