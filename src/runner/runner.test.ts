@@ -16,7 +16,12 @@ import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activeEntries, branchEntries } from "../conversation/chain.ts";
-import { MARKER_ID, MERGE_ID } from "../conversation/marker.ts";
+import {
+  MARKER_ID,
+  MERGE_ID,
+  mergeMarkerText,
+  newMergeId,
+} from "../conversation/marker.ts";
 import { nextReply, type Streamed } from "../page/streamed.ts";
 import { FAKE_HARNESS } from "./fake.ts";
 import {
@@ -2479,6 +2484,14 @@ test("a merge of turns appends the source's new turns as history, and starts no 
   });
   const upto = preview.upto as number;
   expect(upto).toBeGreaterThan(0);
+  // A source without a turn after where its line left brings nothing.
+  expect(
+    await call(agent, { ...merge, from: null, preview: true }),
+  ).toMatchObject({ ok: true, from: upto, upto, blocks: [] });
+  expect(await call(agent, { ...merge, from: null })).toMatchObject({
+    ok: false,
+    error: "nothing_new",
+  });
 
   const merged = await call(agent, merge);
   expect(merged).toMatchObject({ ok: true, as: "history", queued: false });
@@ -2518,6 +2531,51 @@ test("a merge of turns appends the source's new turns as history, and starts no 
     error: "nothing_new",
   });
   await nextTurnIsOurs(agent, record.turns);
+});
+
+test("a merge of turns that stopped before its end counts as none", async () => {
+  const { agent, transcript } = await switchable();
+  const sourceId = crypto.randomUUID();
+  await claudeTranscript(root, "fake-src", sourceId);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  // The opening marker of a merge from the source, up to far beyond its
+  // end, without the end marker: the harness took none of its turns.
+  const lines = readFileSync(transcript, "utf8").trim().split("\n");
+  const last = JSON.parse(lines.at(-1) ?? "{}");
+  const { conversation: _, ...named } = source;
+  const opening = mergeMarkerText({
+    id: newMergeId(),
+    way: "turns",
+    source: named,
+    upto: 1_000_000,
+  });
+  writeFileSync(
+    transcript,
+    `${JSON.stringify({
+      type: "user",
+      uuid: crypto.randomUUID(),
+      parentUuid: last.uuid,
+      sessionId: last.sessionId,
+      timestamp: "2026-11-25T10:01:00.000Z",
+      message: { role: "user", content: opening },
+    })}\n`,
+    { flag: "a" },
+  );
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "turns",
+      preview: true,
+    }),
+  ).toMatchObject({ ok: true, from: 0, turns: { prompts: 1, replies: 1 } });
 });
 
 test("a merge of turns waits for the turn's end, ahead of the queued prompts", async () => {
@@ -2610,9 +2668,13 @@ test("a merge by message or by blocks is a prompt with the merge's marker", asyn
       source,
       from: 0,
       way: "blocks",
-      blocks: [1],
+      blocks: [reply?.at, 1],
     }),
-  ).toMatchObject({ ok: false, error: "bad_request" });
+  ).toMatchObject({
+    ok: false,
+    error: "bad_request",
+    message: expect.stringContaining("the blocks at 1 are none"),
+  });
   expect(
     await call(agent, { type: "merge", source, from: 0, way: "message" }),
   ).toMatchObject({ ok: false, error: "bad_request" });

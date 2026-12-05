@@ -168,16 +168,17 @@ export const USAGE = `Usage:
       JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
-  ama agent merge TARGET SOURCE --way message|blocks|turns [--text TEXT]
-      [--block AT]... [--no-calls] [--from AT] [--close-source]
-      Brings what the agent SOURCE, open or closed, did since its line left
-      TARGET's, or since the last merge from it, into TARGET's conversation:
-      a message, TEXT or stdin without it; the prompts and replies at the
-      byte offsets AT of SOURCE's transcript, word for word; or all its
-      turns as TARGET's history, which starts no turn and waits for the end
-      of a running one. FROM stands in for the byte where SOURCE's line
-      left TARGET's. With --close-source, SOURCE closes afterwards.
-  ama agent merge-plan TARGET SOURCE [--from AT] [--draft]
+  ama agent merge TARGET SOURCE --from FROM --way message|blocks|turns
+      [--text TEXT] [--block AT]... [--no-calls] [--close-source]
+      Brings what the agent SOURCE, open or closed, did from the byte FROM
+      of its transcript on, or since the last merge from it, into TARGET's
+      conversation: a message, TEXT or stdin without it; the prompts and
+      replies at the byte offsets AT of SOURCE's transcript, word for word;
+      or all its turns as TARGET's history, which starts no turn and waits
+      for the end of a running one. FROM is where SOURCE's first turn after
+      its line left TARGET's starts: the dashboard reads it from the family.
+      With --close-source, SOURCE closes afterwards.
+  ama agent merge-plan TARGET SOURCE --from FROM [--draft]
       Prints what a merge from SOURCE into TARGET would bring, as JSON: the
       prompts and replies with their offsets, the turns' counts, and the
       tokens. With --draft, prints a draft of the message instead: SOURCE's
@@ -617,7 +618,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const answer = await send(paths, target, {
       type: "merge",
       source: mergeSourceOf(source),
-      from: Number(values.from ?? 0),
+      from: fromFlag(values.from),
       way,
       ...(way === "message" && {
         text: values.text ?? (await Bun.stdin.text()),
@@ -655,7 +656,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const plan = await send(paths, target, {
       type: "merge",
       source: mergeSourceOf(source),
-      from: Number(values.from ?? 0),
+      from: fromFlag(values.from),
       way: "turns",
       preview: true,
     });
@@ -1759,6 +1760,14 @@ function printWorkspace(workspace: Workspace): number {
 }
 
 type RunnerAnswer = { ok: boolean } & Record<string, unknown>;
+
+/** A merge's --from: a byte offset, which only the dashboard's family knows. */
+function fromFlag(value: string | undefined): number {
+  const from = Number(value);
+  if (value === undefined || !Number.isInteger(from) || from < 0)
+    throw new UsageError("a merge needs --from FROM, a byte offset");
+  return from;
+}
 
 function printAnswer(answer: RunnerAnswer): number {
   console.log(JSON.stringify(answer, null, 1));

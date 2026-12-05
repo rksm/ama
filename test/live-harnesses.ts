@@ -653,7 +653,9 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     // the plan names the branch's end after a turn of its own.
     await ama(["agent", "prompt", branch], "Reply with exactly one word: ping");
     expect((await settle(branch)).activity).toBe("idle");
-    const before = JSON.parse(await ama(["agent", "merge-plan", id, branch]));
+    const before = JSON.parse(
+      await ama(["agent", "merge-plan", id, branch, "--from", "0"]),
+    );
     await writeFile(join(folder, "merge-check.txt"), `${MERGE_WORD}\n`);
     await ama(
       ["agent", "prompt", branch],

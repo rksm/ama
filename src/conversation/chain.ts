@@ -515,7 +515,13 @@ export async function branchEntries(
  * Where the next merge from the agent `source` into this conversation
  * starts in the source's page transcript: the newest `upto` of a merge
  * from it that the conversation still holds, or 0. A rewind back before a
- * merge drops it.
+ * merge drops it, and a merge of turns without its end, which stopped
+ * partway, counts as none, as markMerged counts it, so a retry brings its
+ * turns again.
+ * lessismore: `upto` is a byte of the source's page transcript, so after
+ * an edit of the source or a rewind of Claude's to before a compaction,
+ * which go on in a copy with other offsets, the next merge can skip turns
+ * or bring them twice. Revisit when merges name the source's turns.
  */
 export async function mergedUpto(
   conversation: ConversationRef,
@@ -524,9 +530,19 @@ export async function mergedUpto(
   signal?: AbortSignal,
 ): Promise<number> {
   const { stints } = await chainEntries(conversation, null, ssh, signal);
+  const entries = stints.flatMap((s) => s.entries);
+  const ended = new Set(
+    entries.flatMap((e) =>
+      e.kind === "divider" && e.mergeEnd ? [e.mergeEnd] : [],
+    ),
+  );
   let upto = 0;
-  for (const e of stints.flatMap((s) => s.entries)) {
-    if (e.kind === "divider" && e.merge?.source.agent === source)
+  for (const e of entries) {
+    if (
+      e.kind === "divider" &&
+      e.merge?.source.agent === source &&
+      (e.merge.as === "prompt" || ended.has(e.merge.id))
+    )
       upto = Math.max(upto, e.merge.upto);
   }
   return upto;

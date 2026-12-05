@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -695,8 +696,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     const gap = text === "" || text.endsWith("\n") ? "" : "\n";
     await appendFile(file, `${gap}${lines.join("\n")}\n`);
     const switched = await call("switch_session", { sessionPath: file });
-    if (switched.cancelled === true)
+    if (switched.cancelled === true) {
+      // Pi did not load the merge, so the file must not hold it either.
+      await truncate(file, Buffer.byteLength(text));
       throw new Error("an extension of Pi cancelled the merge's reload");
+    }
     await readContext();
   }
 
