@@ -11,6 +11,7 @@ import type { AgentView } from "../server/state.ts";
 import type { BranchJson, EntryRef, FamilyJson } from "../view/branches.ts";
 import type { MergeWay } from "../view/merge.ts";
 import { findMachine } from "../view/view.ts";
+import { turnWords } from "./branch-page.ts";
 import { askClose } from "./close-dialog.ts";
 import { askFork } from "./fork-dialog.ts";
 import { echo } from "./keyboard.ts";
@@ -85,14 +86,19 @@ function openMenu<T extends Table>(
         : [];
     }),
   );
-  showMenu(at.anchor, shown, { note, transient: true });
   // The menu goes with the buffer that opened it.
+  const shows = new AbortController();
+  showMenu(at.anchor, shown, {
+    note,
+    transient: true,
+    onClose: () => shows.abort(),
+  });
   at.signal.addEventListener(
     "abort",
     () => {
       if (menuAnchor() === at.anchor) closeMenu(false);
     },
-    { once: true },
+    { once: true, signal: shows.signal },
   );
 }
 
@@ -124,13 +130,9 @@ function agentView(at: BranchAt, id: string): AgentView | undefined {
   return machine ? store.targets.get(machine.id)?.agents.get(id) : undefined;
 }
 
-/** What the block at point is, in words, such as "turn 3" or "the newest turn". */
-function blockWords(at: BranchAt, branch: BranchJson): string {
-  const block = at.block;
-  if (!block) return "its newest turn";
-  const turn = branch.turns.findLast((t) => t.prompt.at <= block.at);
-  return turn ? `turn ${turn.number}, "${turn.text}"` : "the block";
-}
+/** What the block at point is, in words, such as "turn 3, …" or "its newest turn". */
+const blockWords = (at: BranchAt, branch: BranchJson): string =>
+  turnWords(branch, at.block?.at ?? null);
 
 // ---------------------------------------------------------------------------
 // The branch menu
