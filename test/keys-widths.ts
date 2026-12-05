@@ -94,9 +94,9 @@ const TRANSCRIPT = LINES.join("");
 /** The reply's block address, which a note names: its offset, its place, and its time in base 36. */
 const REPLY = `${Buffer.byteLength(LINES.slice(0, 2).join(""))}.0.${Date.parse(JSON.parse(LINES[2] as string).timestamp).toString(36)}`;
 /** A note with long values, beside the reply and on the notes page. */
-const NOTE = `# ${"a-note-title-without-any-place-to-break-".repeat(3)}
-
-See https://example.com/${"a-long-path-segment/".repeat(8)} and the list:
+/** An org note on a reply, as a card beside it (cards.ts). */
+const NOTE_TITLE = "a-note-title-without-any-place-to-break-".repeat(3);
+const NOTE_TEXT = `See https://example.com/${"a-long-path-segment/".repeat(8)} and the list:
 
 - [ ] ${"a-task-without-any-place-to-break-".repeat(3)}
 `;
@@ -227,16 +227,19 @@ beforeAll(async () => {
   store.changeLabels(summaryKey("local", second), ["urgent"], []);
   store.setError(summaryKey("local", second), LONG_ERROR);
   await session.reportAgent(pane, "fake", "blocked");
-  const noted = await fetch(new URL("api/notes", base), {
+  const noted = await fetch(new URL("api/org/notes", base), {
     method: "POST",
     headers: {
       "content-type": "application/json",
       origin: dashboard.url.origin,
     },
     body: JSON.stringify({
-      body: NOTE,
+      title: NOTE_TITLE,
+      text: NOTE_TEXT,
+      todo: "TODO",
       labels: LABELS,
-      sources: [{ link: `ama:local:${pane}#${REPLY}`, what: "reply" }],
+      to: null,
+      tie: { source: `ama:local:${pane}#${REPLY}`, range: null, what: "reply" },
     }),
   });
   if (!noted.ok) throw new Error(`no note: ${await noted.text()}`);
@@ -291,7 +294,7 @@ const PAGES: [string, () => string, string][] = [
   [
     "the conversation page",
     () => `/agents/local/${pane}`,
-    `!document.getElementById("context").hidden && document.getElementById("status").textContent.includes("Blocked") && !!document.querySelector("#entries .mnote")`,
+    `!document.getElementById("context").hidden && document.getElementById("status").textContent.includes("Blocked") && !!document.querySelector("#entries .card")`,
   ],
   [
     "a conversation after two harness switches",

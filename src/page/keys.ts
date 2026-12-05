@@ -1929,11 +1929,28 @@ export const BRANCH_MOVES = {
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
-  NOTE,
   {
     title: "In a note beside its block",
     context: "note",
     commands: [
+      { name: "open-note", label: "Follow link at cursor", keys: ["RET"] },
+      { name: "next-note", label: "Select next note", keys: ["n"] },
+      { name: "previous-note", label: "Select previous note", keys: ["p"] },
+      {
+        name: "next-link",
+        label: "Jump to next link in notes",
+        keys: ["TAB"],
+      },
+      {
+        name: "previous-link",
+        label: "Jump to previous link in notes",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "note-source",
+        label: "Jump to note's block",
+        keys: ["M-."],
+      },
       {
         name: "leave-notes",
         label: "Return from margin note to block",
@@ -1944,14 +1961,8 @@ export const CONVERSATION = [
         label: "Open note on notes page",
         keys: ["j"],
       },
-      {
-        name: "note-quote-into-prompt",
-        label: "Insert linked quote of note into prompt",
-        keys: ["w >"],
-      },
     ],
   },
-  NOTE_EDITOR,
   {
     title: "Notes beside the blocks",
     context: "list",

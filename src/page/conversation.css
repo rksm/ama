@@ -1,11 +1,11 @@
 /* The conversation page. style.css holds the colors, the themes, the badges,
    the tags, the buttons, the mode lines, and the menus that it shares with
-   the overview, and note.css the look of the notes beside its blocks. The
+   the overview, and org.css the text of the cards beside its blocks. The
    imports put them first. @scope keeps the rules here inside
    the page's root, and makes them win over style.css's at the same
    specificity. */
 @import "./style.css";
-@import "./note.css";
+@import "./org.css";
 
 @scope (.conversation) {
   /*
@@ -270,6 +270,7 @@
   #streamed > *,
   #sent > *,
   #top,
+  #conversation-notes,
   #tasks,
   #end {
     padding-left: var(--gutter);
@@ -335,64 +336,84 @@
   }
 
   /*
-   * The notes beside a block (margin-notes.ts; style.css holds a note's own
-   * look): under the block's text, and right of the column where the window
-   * has room. There the view has the class with-margin, which widens the
-   * frame by the margin's room, an entry is at least as tall as its notes
-   * (margin-notes.ts measures them), and the selected block's commands
-   * follow its notes, as a row.
+   * The notes beside a block, as cards (cards.ts; org.css draws a card's
+   * text), right of the column where the window has room. There the view
+   * has the class with-margin, which widens the frame by the margin's room,
+   * each card stands at the height of the text that it marks, an entry is at
+   * least as tall as its cards (cards.ts measures them), and the selected
+   * block's commands follow its cards, as a row. The notes on the whole
+   * conversation stand in a row above the first block.
    */
-  .margin {
-    margin-top: 8px;
+  .card {
+    min-width: 0;
+    padding: 5px 9px 6px;
+    background: var(--menu);
+    border: 1px solid var(--rule);
+    border-left: 3px solid color-mix(in srgb, var(--note) 60%, transparent);
+    border-radius: 4px;
   }
-  .mnote {
-    margin-bottom: 6px;
-    background: var(--note-wash);
-    border-left: 2px solid var(--note);
-    border-radius: 0 3px 3px 0;
-  }
-  .mnote.is-done {
-    background: none;
-    border-left-color: var(--edge);
-  }
-  .mnote.selected {
+  .card.selected {
     outline: 1px solid color-mix(in srgb, var(--note) 70%, transparent);
     outline-offset: -1px;
   }
-  /* The pointer is over the text that the note marks: the note takes the
-     color of that text's highlight (style.css). */
-  .mnote.lit {
-    background: color-mix(in srgb, var(--note) 28%, transparent);
+  /* The pointer is over the card, or over the text that it marks. */
+  .card.lit {
+    border-color: var(--note);
+    box-shadow: 0 0 0 1px var(--note);
   }
-  .mnote .note-text {
-    --size: 15px;
-    --lh: 23px;
+  .card .org-card {
+    font: 14px / 21px var(--prose);
   }
-  .mn-head {
+  .card .org-note-title {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 8px;
-    min-height: 24px;
-    margin: 0;
-    padding: 4px 8px 0;
-    font: 13px / 1.5 var(--mono);
+    align-items: baseline;
+    gap: 2px 6px;
+    margin: 0 0 4px;
+  }
+  .card-foot {
+    display: flex;
+    gap: 8px;
+    font: 12px / 18px var(--mono);
     color: var(--dim);
   }
-  .mn-head .spacer {
-    flex: 1;
+  .card-file {
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
   }
-  /* A done note shows its first row, and all of it once the keys are in it. */
-  .mnote.is-done:not(.selected) .note-backlinks {
+  .card-file:hover {
+    color: var(--note);
+  }
+  /* The card with the keys shows all of its text (D32). */
+  .card.selected .card-more {
     display: none;
   }
-  .mnote.is-done:not(.selected) .note-md {
-    max-height: calc(var(--lh) + 6px);
-    margin-bottom: 6px;
-    padding-bottom: 0;
-    overflow: hidden;
+  /* A done note shows its title, and all of it once the keys are in it. */
+  .card.is-done:not(.selected) {
+    background: none;
   }
-  /* With the margin hidden, a block with notes says so under its time. */
+  .card.is-done:not(.selected)
+    :is(.org-card > :not(.org-note-title), .card-more) {
+    display: none;
+  }
+  .card-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .card-row[hidden] {
+    display: none;
+  }
+  .card-row > .card {
+    flex: 1 1 230px;
+    max-width: 380px;
+  }
+  /* Where the cards go, a block with notes that mark nothing says so under its time. */
   .entry > .head > .noted {
     flex-basis: 100%;
     color: var(--note);
@@ -419,18 +440,6 @@
   }
   :scope.with-margin .prompt > .margin {
     top: 12px;
-  }
-  :scope.with-margin .mnote .note-text {
-    --size: 14px;
-    --lh: 21px;
-  }
-  /* On a phone, a field's text is 16 px, so the page does not zoom (style.css). */
-  @media (pointer: coarse) {
-    .mnote .note-text,
-    :scope.with-margin .mnote .note-text {
-      --size: 16px;
-      --lh: 24px;
-    }
   }
   :scope.with-margin:not(.narrow)
     main:has(#entries > .selected)
