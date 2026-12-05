@@ -1,5 +1,5 @@
 import { heapStats } from "bun:jsc";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import {
   appendFile,
@@ -255,6 +255,24 @@ test("a finished script's output is not held until its deadline", async () => {
   }
   // Before the fix, all four outputs stayed: 32 MB.
   expect(extra() - before).toBeLessThan(16 * MB);
+});
+
+test("a deadline that the machine slept through gives the command a new one", async () => {
+  // The clock jumps a minute ahead, as a Mac's does across a sleep. The
+  // deadline then fires a minute late, so the command gets another 300 ms.
+  const read = runScript("sleep 0.45; echo done", null, undefined, "x", 300);
+  setSystemTime(new Date(Date.now() + 60_000));
+  try {
+    expect(await read).toBe("done\n");
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a command that hangs while the machine is awake meets its deadline", async () => {
+  await expect(
+    runScript("sleep 0.45; echo done", null, undefined, "x", 300),
+  ).rejects.toThrow("x took more than 0.3 s");
 });
 
 test("finds a Claude transcript by its session ID", async () => {

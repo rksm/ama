@@ -1875,7 +1875,19 @@ export async function runScript(
       ),
     );
   };
-  const timer = setTimeout(stop, timeout);
+  // Bun's timers run on CLOCK_MONOTONIC, which on macOS counts time asleep:
+  // a Mac that slept past the deadline fires it as it wakes, while the
+  // command had no time to answer. A deadline that fires that late gives
+  // the command a new one instead.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    const due = Date.now() + timeout;
+    timer = setTimeout(
+      () => (Date.now() - due > ASLEEP_MS ? arm() : stop()),
+      timeout,
+    );
+  };
+  arm();
   signal?.addEventListener("abort", stop);
   try {
     const output = Promise.all([
@@ -1896,6 +1908,8 @@ export async function runScript(
 }
 
 const READ_TIMEOUT_MS = 30_000;
+/** How late a deadline fires when the machine slept through it. A busy event loop runs timers well within this. */
+const ASLEEP_MS = 5_000;
 
 export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
