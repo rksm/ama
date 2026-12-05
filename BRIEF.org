@@ -197,6 +197,7 @@ Robert made the decisions on branches and merges on 2026-12-05, from a clickable
 | Branches, Antigravity | 2026-12-05: Antigravity as a merge's target takes turns as one prompt with the turns as text. A writer for agy's store is on the backlog (=docs/backlog.org=). |
 | Branches, workers | 2026-12-05: workers, the agents that an agent started, are no branches: they share no history. |
 | Branches, delivery | 2026-12-05: the parts without a visible change go live as each is done and reviewed. The pages go live once Robert saw screenshots of the real pages and said yes. |
+| Branches, the overview | 2026-12-05: the overview shows an agent's branches as an outline under it, which folds. Robert picked it from three mockups (the outline, a graph in the gutter, one row per family with chips). A branch nests under its record's parent, the agent that it was forked from, not under the log's parent. =TAB= on a row with branches folds them. Workers nest under the agent that started them. =C-x g= opens the conversation with the log. |
 
 Robert confirmed these defaults, which follow from the decisions on the runners:
 
@@ -2010,9 +2011,12 @@ In the list:
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected row to the center, then the top, then the bottom. A move or scroll in between restarts the cycle |
 | =M-j= | pick a group header or an agent of the list in the palette and jump to it, as Emacs's imenu does. Unfolds its group. Each group is a heading with its fold mark, its status counts and unread agents, a workspace's labels as chips, a workspace's machine and AI line, and its last activity. Each agent shows as in the buffer menu, under a workspace without the workspace's name and without the labels that the heading shows, and with its ID in muted text under its machine and age, at the end of the work's line, when the ID differs from its name |
-| =TAB= | fold or unfold the selected group. On an agent row, fold its group and select the header |
+| =TAB= | fold or unfold the selected group. On an agent row with branches or workers under it, fold or unfold those ([[*On the overview]]). On another agent row, fold its group and select the header |
 | =S-TAB= | fold all groups, or unfold all when all are folded |
-| =←=, =→= | fold or unfold. On an agent row, =←= selects its group header |
+| =←=, =→= | fold or unfold the selected group. On an agent row, =←= selects its parent in the outline, or else its group header, and =→= unfolds the rows under it, and then selects the first of them |
+| =^= | select the row that the branch or worker hangs under |
+| =M-N=, =M-P= | select the next or previous branch of the row's family, in the outline's order |
+| =C-x g= | show the agent's conversation, with the log of its branches beside it |
 | =C-RET= | agent: open the agent panel, Prompt or Answer. Group header: fold or unfold |
 | =r= | refresh the agent's summary, or on a workspace header the workspace's |
 | =S= then =y= =i= =d= =s= | set the status by hand: Needs you, In progress, Done, Silenced. On a workspace header, for all the workspace's agents |
@@ -3166,6 +3170,20 @@ The merge box (=src/page/merge-box.ts=) sits in the conversation page's dock abo
 - By turns :: the count of turns, prompts, and replies, and a switch for the tool calls and their results. When the plan says ~as: "prompt"~, a note says that the turns go in as one prompt of text, since the target's harness takes no history or the turns would overfill its context.
 - The share :: "about N % of <target>'s context, which is M % full", from the plan's estimate and the target's context, or "about N tokens" without a window (=src/page/merge-plan.ts=, the box's arithmetic without the DOM).
 - The waiting merge :: it holds per target agent for the tab in ~sessionStorage~, as the side chat does, so every window of the agent shows the same box, also after a reload, and what Robert types in one shows in the others. It remembers that its draft came, so a reload asks for none again. A new merge into the same target keeps a message that waits there: from the same source it changes only the way, and from another source it says to merge or cancel the waiting one first. The plan and the draft are kept once per target, so two windows ask once. While the merge's POST runs, the box takes no edits, and a retry of the same merge sends the same ID, as a prompt's retry does, so the server merges it once.
+
+*** On the overview
+
+The overview shows a family as an outline (=src/view/outline.ts=, drawn by ~groupRowsHtml~ in =src/page/main.ts=): a branch's row stands under the row of the agent that it was forked from, one step to the right, and guides join them, as in a file tree. Robert picked this on 2026-12-05 from three mockups.
+
+- The parent :: a branch nests under its record's parent, the agent whose conversation the fork copied. The record never changes, and the overview needs no transcript for it. The log can draw the branch from another line: a fork of B at a turn that B shares with its parent A leaves A's line there. Then the row says so, as "⑂ turn 2 of A" (~turnOwner~, from the records' turn counts). Else it says "⑂ turn 2", the parent's turn that the branch left after.
+- Workers :: a worker, an agent that another agent started, nests under that agent in the same way, with the mark ↳, before the agent's branches. Workers show only while "Show sub-agents" is on, as before.
+- The order :: a tree stands where its first listed row would stand in the view's sort, so with the newest first a family stands where its newest member does. Under one parent, the workers come first, oldest first, and then the branches by the turn that they left at.
+- The groups :: a row nests under its parent only within its group. A branch in another workspace than its parent, and every row in the grouping by status, which sets a family's rows apart, stands flat and names its line of parents, as "⑂ A › B".
+- A hidden parent :: an ancestor that the filters hide stays as a slim, dim row that says "hidden by the filters", so the tree keeps its shape. It is its agent's row for the keys and the ⋯ menu. The footer and the groups' counts leave it out.
+- An unknown parent :: a branch whose parent the overview does not know stands as a root and says so.
+- The fold :: =TAB= on a row with rows under it folds them, as in the log, and the row then shows their number, a square in each one's status, and the unread dot when one of them is unread. A click on that summary unfolds them, and so does =→=. The row's ⋯ menu has "Fold its branches" for the mouse. The view keeps the folded agents with its folded groups (~collapsed~).
+- The moves :: =←= selects a row's parent, and =→= its first child. =^= selects the parent too, and says why when there is none. =M-N= and =M-P= select the next and the previous branch of the row's family in the outline's order, without its workers. =C-x g= shows the selected agent's conversation in the overview's window and the log beside it (~goBeside~ in =frame.ts=).
+- The widths :: in the narrow layout of one line per agent, the steps are smaller, and a folded row's summary stands before its text. In the phone's cards, a card stands to the right of its parent's, without guides. The compact rows draw the guides too.
 
 *** Known limits of branches and merges
 

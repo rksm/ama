@@ -1056,7 +1056,25 @@ export function addressBeside(root: HTMLElement): string | null {
 export function showBeside(root: HTMLElement, address: string): void {
   const own = windowOf(root);
   const id = own === BOX ? active : own;
-  if (!id) return;
+  if (id) showBesideWindow(id, address);
+}
+
+/**
+ * Shows `address` in the window of `root`, as go does, and `beside` beside
+ * it, as the overview's C-x g shows a conversation with its log.
+ */
+export function goBeside(
+  root: HTMLElement,
+  address: string,
+  beside: string,
+): void {
+  const id = windowOf(root);
+  if (!id || id === BOX) return;
+  go(root, address);
+  showBesideWindow(id, beside);
+}
+
+function showBesideWindow(id: string, address: string): void {
   const url = addressOf(new URL(address, location.href));
   // The log's window takes the address again only when root's window is
   // the window after it, where its cursor shows the conversation.

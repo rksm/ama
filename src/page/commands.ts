@@ -396,6 +396,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "next-branch": { mx: "branch-next", section: "Branching" },
   "previous-branch": { mx: "branch-previous", section: "Branching" },
   "branch-point": { mx: "branch-point", section: "Branching" },
+  "branch-parent": { mx: "branch-parent", section: "Branching" },
   "branch-menu": { mx: "branch-menu", section: "Branching" },
   "merge-menu": { mx: "merge-menu", section: "Branching" },
   merge: { mx: "merge-run", section: "Branching", tag: "merge" },

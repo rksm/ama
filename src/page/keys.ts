@@ -1457,7 +1457,7 @@ export const OVERVIEW = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Toggle group fold",
+        label: "Toggle fold of agent's branches, or of group",
         keys: ["TAB"],
       },
       {
@@ -1467,10 +1467,40 @@ export const OVERVIEW = [
       },
       {
         name: "fold",
-        label: "Fold group, or jump to group header",
+        label: "Fold group, or jump to parent row or group header",
         keys: ["←"],
       },
-      { name: "unfold", label: "Unfold group", keys: ["→"] },
+      {
+        name: "unfold",
+        label: "Unfold group or agent's branches, or jump to first branch",
+        keys: ["→"],
+      },
+    ],
+  },
+  {
+    title: "Branches",
+    context: "list",
+    commands: [
+      {
+        name: "branch-parent",
+        label: "Select parent of branch or worker",
+        keys: ["^"],
+      },
+      {
+        name: "next-branch",
+        label: "Select next branch of family",
+        keys: ["M-N"],
+      },
+      {
+        name: "previous-branch",
+        label: "Select previous branch of family",
+        keys: ["M-P"],
+      },
+      {
+        name: "branch-log",
+        label: "Open conversation with branch graph log",
+        keys: ["C-x g"],
+      },
     ],
   },
   {

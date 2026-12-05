@@ -187,6 +187,136 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  /* The outline (src/view/outline.ts): the row of a branch or a worker
+     stands --depth steps to the right of its parent's, and guides join
+     them: a line for each level that goes on below the row, and a tee at
+     its own level, or an elbow for the last row under its parent. */
+  #agents {
+    --step: 18px;
+    --guide-pad: 10px;
+  }
+  #agents td.pane,
+  tr.agent.compact > td {
+    position: relative;
+  }
+  #agents td.pane {
+    padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+  }
+  .guides {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--guide-pad) - 2px);
+    pointer-events: none;
+    /* Where the tee and the elbow meet the row: its first line's middle. */
+    --at: 18px;
+  }
+  .guides i {
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: calc(var(--x) * var(--step) + 6px);
+    border-left: 1.5px solid var(--edge);
+  }
+  .guides i.elbow {
+    bottom: auto;
+    height: var(--at);
+    width: calc(var(--step) - 8px);
+    border-bottom: 1.5px solid var(--edge);
+    border-bottom-left-radius: 6px;
+  }
+  .guides i.tee::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: var(--at);
+    width: calc(var(--step) - 8px);
+    border-top: 1.5px solid var(--edge);
+  }
+  tr.agent.compact > td {
+    --step: 14px;
+    padding-left: calc(10px + var(--depth, 0) * var(--step));
+  }
+  tr.agent.compact .guides {
+    left: 8px;
+    --at: 50%;
+  }
+  /* The mark of a branch (⑂) or a worker (↳) before its name, and the line
+     under its ID that names where it left its parent. */
+  .tree-mark {
+    margin-right: 5px;
+    color: var(--branch);
+    font-weight: 500;
+  }
+  .tree-mark:is(.worker, .orphan) {
+    color: var(--dim);
+  }
+  #agents .lineage {
+    white-space: nowrap;
+  }
+  .lineage b {
+    color: var(--branch);
+    font-weight: 500;
+  }
+  /* What a folded row shows of the rows under it: their number and a
+     square in each one's status. In the name's cell it is a button that
+     unfolds them. */
+  .fold-sum {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 1ch;
+    padding: 0 5px;
+    border: 1px dashed var(--branch);
+    border-radius: 3px;
+    background: none;
+    color: var(--branch);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+    vertical-align: 1px;
+  }
+  button.fold-sum {
+    cursor: pointer;
+  }
+  .fold-sum .square {
+    width: 7px;
+    height: 7px;
+  }
+  .fold-sum .unread-dot {
+    margin-right: 3px;
+  }
+  td.text .fold-sum,
+  tr.compact .fold-sum {
+    margin: 0 1ch 0 0;
+  }
+  /* An ancestor that the filters hide: one dim line, which keeps the
+     tree's shape. */
+  #agents tr.slim > td {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  #agents tr.slim .guides {
+    --at: 12px;
+  }
+  #agents tr.slim td.status .badge {
+    font-weight: 400;
+    font-size: 13px;
+  }
+  #agents tr.slim td.pane .name,
+  tr.compact.slim .line .who {
+    color: var(--dim);
+    font-weight: 500;
+  }
+  #agents tr.slim a.work {
+    display: block;
+    overflow: hidden;
+    color: var(--dim);
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* An agent's labels, as Org writes tags: ":ama:urgent:". */
   #agents .labels {
     color: var(--dim);
@@ -459,6 +589,21 @@
       flex: 0 1000 auto;
       min-width: 3ch;
     }
+    /* The outline in one line per agent: smaller steps, and a folded
+       row's summary stands before the text, since the name's cell is short. */
+    #agents {
+      --step: 14px;
+      --guide-pad: 0.75ch;
+    }
+    .top + main #agents tr.agent:not(.compact) > td.pane {
+      padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+    }
+    #agents .guides {
+      --at: 50%;
+    }
+    #agents td.pane .fold-sum {
+      display: none;
+    }
   }
   @container (min-width: 481px) and (max-width: 800px) {
     /* The status word becomes a dot in its color, which still opens the status menu. */
@@ -595,6 +740,14 @@
       grid-area: name;
       width: auto;
       min-width: 0;
+    }
+    /* The outline in cards: a card stands to the right of its parent's,
+       without guides. */
+    #agents tr.agent:not(.compact) {
+      padding-left: calc(2ch + var(--depth, 0) * 12px);
+    }
+    #agents tr.agent:not(.compact) .guides {
+      display: none;
     }
     /* Long labels wrap, as the name does. */
     #agents td.pane .labels {

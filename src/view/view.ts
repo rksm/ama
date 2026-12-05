@@ -656,6 +656,10 @@ const GROUP: Record<
   machine: (row) => ({ id: row.target.id, label: row.target.label }),
 };
 
+/** The ID of the group that holds `row` in the grouping `group`. */
+export const groupId = (group: Exclude<Group, "none">, row: Row): string =>
+  GROUP[group](row).id;
+
 /** Whether the agent `agent` of the machine `target` is Clippy. */
 export const isClippy = (
   clippy: Clippy | null,

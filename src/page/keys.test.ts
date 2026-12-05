@@ -232,6 +232,7 @@ describe("configured keys", () => {
     });
     expect(keyProblems(withKeys(OVERVIEW, { refresh: ["n", "C-x"] }))).toEqual([
       '"n" is bound twice, to next-row and refresh',
+      '"C-x" (refresh) starts "C-x g" (branch-log)',
       '"C-x" (refresh) starts "C-x n s" (narrow)',
       '"C-x" (refresh) starts "C-x n w" (widen)',
       '"C-x" (refresh) starts "C-x r l" (pins)',
@@ -564,6 +565,7 @@ describe("lookup", () => {
       type: "prefix",
       state: { pending: ["C-x"], reading: false, argKeys: [] },
       next: [
+        { key: "g", label: "Open conversation with branch graph log" },
         { key: "n s", label: "Narrow overview to selected workspace" },
         {
           key: "n w",

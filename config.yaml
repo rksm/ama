@@ -499,6 +499,7 @@ keys:
     toggle-fold-all: [S-TAB]
     fold: [←]
     unfold: [→]
+    branch-log: [C-x g]
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
@@ -757,6 +758,9 @@ keys:
     sort-by: [t o]
     next-agent: [M-n]
     previous-agent: [M-p]
+    branch-parent: [^]
+    next-branch: [M-N]
+    previous-branch: [M-P]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     leave-notes: [ESC]
@@ -812,7 +816,6 @@ keys:
     cancel-edit: [ESC, C-c k, C-c C-k]
     fetch-quota: []
     quota-window: []
-    branch-log: [C-x g]
     next-branch: [M-N]
     previous-branch: [M-P]
   # The Recently closed page at /closed.
