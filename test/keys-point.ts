@@ -1106,9 +1106,15 @@ test("C-l during isearch recenters the current match line through center, top, a
   await press("C-l");
   expect(await place()).toBe("center");
   // Ending at bottom keeps the match where C-l placed it without jumping.
+  // The line's place tells, not scrollTop: blocks that render late move
+  // scrollTop through the browser's scroll anchoring, but not the line.
   await press("C-l C-l");
   expect(await place()).toBe("bottom");
-  const beforeRet = await js<number>(`${SCROLLER}.scrollTop`);
+  const lineTop = () =>
+    js<number>(
+      "getSelection().focusNode.parentElement.getBoundingClientRect().top",
+    );
+  const beforeRet = await lineTop();
   await press("RET");
   expect(await text("#echo")).toBe("");
   expect(await point()).toMatchObject({
@@ -1116,7 +1122,5 @@ test("C-l during isearch recenters the current match line through center, top, a
     region: "",
     cursor: true,
   });
-  expect(
-    Math.abs((await js<number>(`${SCROLLER}.scrollTop`)) - beforeRet),
-  ).toBeLessThanOrEqual(2);
+  expect(Math.abs((await lineTop()) - beforeRet)).toBeLessThanOrEqual(2);
 });
