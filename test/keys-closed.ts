@@ -608,7 +608,7 @@ test("keys act at once after C-g or ESC closes the palette, or RET runs an entry
   for (const [i, key] of rounds.entries()) {
     await press("M-x");
     // An entry that leaves the focus alone, unlike a move.
-    if (key === "RET") await type("load the list");
+    if (key === "RET") await type("view-reload");
     expect(await isOpen("palette")).toBe(true);
     await press(key);
     await press("n");
@@ -710,7 +710,7 @@ test("M-RET opens the archived conversation in the next window and focuses it, w
 test("rename-tab names the browser tab on each page of the tab, and an empty name brings the page's own title back", async () => {
   const title = () => js<string>("document.title");
   await press("M-x");
-  await type("name the browser tab");
+  await type("tab-rename");
   await press("RET");
   await type("Reviews");
   await press("RET");
@@ -725,7 +725,7 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await until(`!!document.querySelector("#entries > [data-key]")`);
   expect(await title()).toBe("Reviews");
   await press("M-x");
-  await type("name the browser tab");
+  await type("tab-rename");
   await press("RET");
   await press("RET");
   expect(await title()).not.toBe("Reviews");
@@ -784,7 +784,7 @@ test("a link to the closed page with a filter mounts it again in the same docume
   const nextInHelp = async () => {
     await press("?");
     const count = await js<number>(
-      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Next entry").length`,
+      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Select next entry").length`,
     );
     await press("ESC");
     return count;
@@ -864,7 +864,7 @@ test("a link with a modifier key, or to an address that is no buffer, loads its 
 
 test("rename-tab's name wins over the title of a buffer that mounts", async () => {
   await press("M-x");
-  await type("name the browser tab");
+  await type("tab-rename");
   await press("RET");
   await type("Reviews");
   await press("RET");

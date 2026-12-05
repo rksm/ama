@@ -2337,7 +2337,7 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
     expect(await text("#dock .copilot")).toBeNull();
     // copilot-mode turns the suggestions off for this browser.
     await press("M-x");
-    await type("Turn Copilot");
+    await type("copilot-mode");
     await press("RET");
     await waitFor(
       async () =>
@@ -2618,7 +2618,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   // insert-snippet lists all of them, and the pick replaces the selected text.
   await press("C-x h");
   await press("M-x");
-  await type("insert a snippet");
+  await type("snippet-insert");
   await press("RET");
   await until(
     `document.getElementById("palette-input").placeholder === "Insert a snippet"`,
@@ -2637,7 +2637,7 @@ test("TAB expands a snippet's key, TAB and S-TAB move through its fields, a mirr
   // new-snippet asks for a name and makes a file with the box's text as its
   // body. The server opens it in the editor, here a stand-in.
   await press("M-x");
-  await type("make a new snippet");
+  await type("snippet-new");
   await press("RET");
   await until(
     `document.getElementById("palette-input").placeholder === "Name of the new snippet"`,
@@ -4136,7 +4136,7 @@ test("the conversation mounts again in the same document after a subagent's and 
 
   // The Recently closed page, and Back to the agent and the subagent.
   await press("M-x");
-  await type("Open the Recently closed page");
+  await type("closed-open");
   await press("RET");
   await until(`!!document.querySelector(".buffer.recently-closed")`);
   expect(await openStreams()).toBe(1);

@@ -2104,6 +2104,49 @@ a.work:focus-visible {
   color: var(--dim);
   font-size: 12px;
 }
+/* A command entry (M-x): monospace command name on the left, Marginalia
+   description in the middle, and keybinding on the right. */
+#palette-list li:has(> .doc) {
+  align-items: baseline;
+  gap: 1.5ch;
+}
+#palette-list li:has(> .doc) .label {
+  display: block;
+  flex: 0 1 34ch;
+  min-width: 24ch;
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#palette-list li:has(> .doc) .label .tag {
+  font-family: var(--sans);
+}
+#palette-list .doc {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  #palette-list li:has(> .doc) {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  #palette-list li:has(> .doc) .label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #palette-list .doc {
+    flex: 1 0 100%;
+    order: 3;
+    white-space: normal;
+    font-size: 13px;
+  }
+}
 /* A heading (palette.ts), as the overview's group header: a row in the mode
    line's colors, with its status counts, and its entries indented under it. */
 #palette-list li.heading {

@@ -66,6 +66,7 @@ import {
   workingSeries,
 } from "../view/stats.ts";
 import { agentStartEntries } from "./agent-starts.ts";
+import { commandSlug } from "./commands.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
@@ -1428,11 +1429,21 @@ export function openStats(
     /** The palette's entries after the commands. */
     function paletteEntries(): PaletteEntry[] {
       return [
-        ...RANGES.map((days) => ({
-          label: `Range: ${spanLabel({ ...DEFAULT_FILTER, days })}`,
-          run: () => setFilter({ ...filter, days, span: null }),
-        })),
-        { label: "Agents in this span: show all", run: () => setShare(100) },
+        ...RANGES.map((days) => {
+          const span = spanLabel({ ...DEFAULT_FILTER, days });
+          return {
+            label: `stats-range-${commandSlug(span)}`,
+            doc: `Set range to ${span}`,
+            section: "Settings & Quick Filters",
+            run: () => setFilter({ ...filter, days, span: null }),
+          };
+        }),
+        {
+          label: "stats-show-all-agents",
+          doc: "Show all agents in span",
+          section: "Stats",
+          run: () => setShare(100),
+        },
         ...agentStartEntries(root, (text) => echo(text), signal),
       ];
     }

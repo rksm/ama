@@ -541,7 +541,7 @@ test("two windows on one conversation share its stream, keep their own selection
 
   // The help lists the window commands.
   await press("?");
-  expect(await text("#help")).toContain("Split the window side by side");
+  expect(await text("#help")).toContain("Split window right");
   await press("?");
 
   // Window 2 closes: its listeners end, and the buffer's stream stays.

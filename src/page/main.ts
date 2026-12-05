@@ -90,6 +90,7 @@ import {
   cancelWorkspaceCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { commandSlug } from "./commands.ts";
 import { completeFolders } from "./completion.ts";
 import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
@@ -3503,34 +3504,74 @@ export function openOverview(
      * without keys of their own.
      */
     function paletteEntries(): PaletteEntry[] {
-      // The choices of the chips' menus, and the switches. A choice works as if
-      // Robert made it there. Names keep their case; the other choices read as
-      // plain words, such as "Group by status" and "Theme: dark".
+      const SORT_DOCS: Record<Sort, string> = {
+        "date-desc": "Sort by newest activity",
+        "date-asc": "Sort by oldest activity",
+        "age-desc": "Sort by oldest agent",
+        "age-asc": "Sort by newest agent",
+        status: "Sort by status",
+        workspace: "Sort by workspace",
+        "workspace-order": "Sort by workspace order",
+        "workspace-activity": "Sort by workspace activity",
+      };
       const entries: PaletteEntry[] = [
         ...GROUPS.map((group) => ({
-          label: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          label: `view-group-by-${group}`,
+          doc:
+            group === "none"
+              ? "Ungroup overview"
+              : `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          section: "Settings & Quick Filters",
           run: () => setView({ group }),
         })),
         ...SORTS.map((sort) => ({
-          label: `Sort by ${SORT_NAMES[sort][1].toLowerCase()}`,
+          label: `view-sort-by-${sort}`,
+          doc: SORT_DOCS[sort],
+          section: "Settings & Quick Filters",
           run: () => setView({ sort }),
         })),
-        ...machineItems().map((item) => ({
-          label: `Machine: ${item.label === "All machines" ? "All" : item.label}`,
-          run: item.run,
-        })),
-        ...workspaceItems().map((item) => ({
-          label: `Workspace: ${item.label === "All workspaces" ? "All" : item.label}`,
-          run: item.run,
-        })),
+        ...machineItems().map((item) => {
+          const all = item.label === "All machines";
+          return {
+            label: all
+              ? "view-machine-all"
+              : `view-machine-${commandSlug(item.label)}`,
+            doc: all ? "Show all machines" : `Filter to machine ${item.label}`,
+            section: "Settings & Quick Filters",
+            run: item.run,
+          };
+        }),
+        ...workspaceItems().map((item) => {
+          const all = item.label === "All workspaces";
+          return {
+            label: all
+              ? "view-workspace-all"
+              : `view-workspace-${commandSlug(item.label)}`,
+            doc: all
+              ? "Show all workspaces"
+              : `Filter to workspace ${item.label}`,
+            section: "Settings & Quick Filters",
+            run: item.run,
+          };
+        }),
         ...THEMES.map((theme) => ({
-          label: `Theme: ${theme}`,
+          label: `config-theme-${theme}`,
+          doc: `Set theme to ${theme}`,
+          section: "Settings & Quick Filters",
           run: () => pickTheme(theme),
         })),
       ];
-      const switches: [string, boolean, (on: boolean) => void][] = [
+      const switches: [
+        name: string,
+        onDoc: string,
+        offDoc: string,
+        now: boolean,
+        set: (on: boolean) => void,
+      ][] = [
         [
-          "Force refresh",
+          "config-force-refresh",
+          "Enable force refresh",
+          "Disable force refresh",
           force,
           (on) => {
             force = on;
@@ -3538,20 +3579,26 @@ export function openOverview(
           },
         ],
         [
+          "config-sub-agents",
           "Show sub-agents",
+          "Hide sub-agents",
           store.settings.showSubAgents,
           (on) => setSetting("showSubAgents", on),
         ],
         [
-          "Auto summaries",
+          "config-auto-summaries",
+          "Enable auto summaries",
+          "Disable auto summaries",
           store.settings.autoSummaries,
           (on) => setSetting("autoSummaries", on),
         ],
       ];
-      for (const [setting, now, set] of switches) {
+      for (const [name, onDoc, offDoc, now, set] of switches) {
         for (const on of [true, false]) {
           entries.push({
-            label: `${setting}: ${on ? "on" : "off"}`,
+            label: `${name}-${on ? "on" : "off"}`,
+            doc: on ? onDoc : offDoc,
+            section: "Settings & Quick Filters",
             run: () => {
               if (now !== on) set(on);
             },
@@ -3561,20 +3608,40 @@ export function openOverview(
       const silenced = [...targets.values()].some((t) =>
         [...t.agents.values()].some((a) => a.silenced),
       );
-      if (silenced) entries.push({ label: "Unsilence all", run: unsilenceAll });
+      if (silenced)
+        entries.push({
+          label: "agent-unsilence-all",
+          doc: "Unsilence all agents",
+          section: "Agents",
+          run: unsilenceAll,
+        });
       entries.push(
         ...agentStartEntries(root, notice, signal),
-        { label: "Resume a session by its ID", run: askSession },
         {
-          label: "Rename a label",
+          label: "agent-resume-by-id",
+          doc: "Resume session by ID",
+          section: "Agents",
+          run: askSession,
+        },
+        {
+          label: "label-rename",
+          doc: "Rename label everywhere",
+          section: "Labels",
           run: () => renameLabel(notice, labelsInUse(), fixLabelFilters),
         },
         {
-          label: "Remove a label everywhere",
+          label: "label-remove",
+          doc: "Remove label everywhere",
+          section: "Labels",
           run: () =>
             removeLabel(notice, labelsInUse(), (l) => fixLabelFilters(l, null)),
         },
-        { label: "Copy the view link", run: () => copy(location.href) },
+        {
+          label: "copy-view-url",
+          doc: "Copy current view URL",
+          section: "Copy",
+          run: () => copy(location.href),
+        },
       );
       return entries;
     }

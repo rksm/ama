@@ -357,7 +357,7 @@ test("→ and ← go to the first entry of the next and the previous section, an
   await press("<left>");
   expect(await activeEntry()).toBe("Recently closed");
   await press("C-g");
-  await press("M-x");
+  await press("t g");
   await until(`document.getElementById("palette").open`);
   await type("ab");
   await press("<left>");

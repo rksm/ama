@@ -397,7 +397,7 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await focused()).toBe("palette-input");
   await type("group status");
   const entries = await js<string[]>(
-    `[...document.querySelectorAll("#palette-list li")].filter((li) => li.checkVisibility()).map((li) => li.textContent.toLowerCase())`,
+    `[...document.querySelectorAll('#palette-list li[role="option"]')].filter((li) => li.checkVisibility()).map((li) => li.textContent.toLowerCase())`,
   );
   expect(entries.length).toBeGreaterThan(0);
   for (const entry of entries) {
@@ -408,7 +408,7 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
     await js<string | null>(
       `document.querySelector('#palette-list li[aria-selected="true"]')?.textContent ?? null`,
     ),
-  ).toContain("Group by status");
+  ).toContain("view-group-by-status");
   await press("RET");
   expect(await isOpen("palette")).toBe(false);
   await until(`location.search.includes("group=status")`);
@@ -417,10 +417,10 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(true);
   const active = () =>
     js<number>(
-      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].findIndex((li) => li.ariaSelected === "true")`,
     );
   const count = await js<number>(
-    `document.querySelectorAll("#palette-list li").length`,
+    `document.querySelectorAll('#palette-list li[role="option"]').length`,
   );
   // One page: past the next entry, but short of the last one.
   await press("PgDn");
@@ -461,25 +461,25 @@ test("M-x opens the palette, words filter it, RET runs an entry, PgDn and PgUp p
   expect(await isOpen("palette")).toBe(false);
 });
 
-test("the palette marks what the typed words match in each entry, and RET still runs the active one", async () => {
+test("the palette marks what the typed words match in each entry, groups commands by domain section, and RET still runs the active one", async () => {
   await press("M-x");
   await type("group by status");
   expect(
     await js<string[]>(
-      `[...document.querySelectorAll('#palette-list li[aria-selected="true"] .label mark')].map((m) => m.textContent)`,
+      `[...document.querySelectorAll('#palette-list li[aria-selected="true"] .doc mark')].map((m) => m.textContent)`,
     ),
   ).toEqual(["Group", "by", "status"]);
-  // Every entry shows the words it matches, and the list has no sections.
+  // Every matching option shows the words it matches, inside a domain section.
   expect(
     await js<boolean>(
-      `[...document.querySelectorAll("#palette-list li")].every((li) => li.querySelector("mark"))`,
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].every((li) => li.querySelector("mark"))`,
     ),
   ).toBe(true);
   expect(
     await js<number>(
       `document.querySelectorAll("#palette-list .section").length`,
     ),
-  ).toBe(0);
+  ).toBeGreaterThan(0);
   await press("RET");
   expect(await isOpen("palette")).toBe(false);
   await until(`location.search.includes("group=status")`);
@@ -504,7 +504,7 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
 
   await press("M-x");
   await type("group");
-  const at = (await labels()).indexOf("Group by status");
+  const at = (await labels()).indexOf("view-group-by-status");
   expect(at).toBeGreaterThan(0);
   for (let i = 0; i < at; i++) await press("C-n");
   await press("RET");
@@ -512,7 +512,7 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("s-R");
   expect(await isOpen("palette")).toBe(true);
   expect(await field()).toEqual(["group", "M-x"]);
-  expect(await activeLabel()).toBe("Group by status");
+  expect(await activeLabel()).toBe("view-group-by-status");
   await press("C-g");
 
   await press("M-j");
@@ -530,7 +530,7 @@ test("s-R opens the last list of M-x or M-j again with its typed words and entry
   await press("C-n");
   await press("RET");
   expect(await field()).toEqual(["group", "M-x"]);
-  expect(await activeLabel()).toBe("Group by status");
+  expect(await activeLabel()).toBe("view-group-by-status");
   await press("C-g");
 });
 
@@ -812,7 +812,7 @@ test("C-x n s narrows to the selected row's workspace, C-x n w widens, and reset
   await press("4");
   expect(await js<string>("location.search")).toContain("show=done");
   await press("M-x");
-  await type("reset the filters");
+  await type("view-reset-filters");
   await press("RET");
   await until(
     `location.search.includes("show=all") && !location.search.includes("workspace=")`,
@@ -2264,7 +2264,7 @@ test("the palette's Start scratch agent asks for the profile, starts the agent i
 
 test("the palette's Resume a session by its ID sends the typed ID, and says why a session that no profile's folder holds does not resume", async () => {
   await press("M-x");
-  await type("resume a session by its id");
+  await type("agent-resume-by-id");
   await press("RET");
   await until(
     `document.getElementById("palette-input").placeholder.startsWith("The ID of a Claude")`,
@@ -2446,7 +2446,7 @@ test("config.yaml's keys rebind the overview and the palette without a reload", 
   };
   const activeEntry = () =>
     js<number>(
-      `[...document.querySelectorAll("#palette-list li")].findIndex((li) => li.ariaSelected === "true")`,
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].findIndex((li) => li.ariaSelected === "true")`,
     );
   try {
     await waitFor(() => moves("j"), "j to move the selection");
@@ -2461,7 +2461,7 @@ test("config.yaml's keys rebind the overview and the palette without a reload", 
     expect(await isOpen("palette")).toBe(false);
     // The help shows them too.
     await press("?");
-    expect(await text("#help")).toContain("C-jNext entry");
+    expect(await text("#help")).toContain("C-jSelect next entry");
     await press("ESC");
   } finally {
     await Bun.write(file, AGENT_COMMANDS);
@@ -3474,7 +3474,7 @@ test("l labels an agent and a workspace, M-j shows the labels, the label chip's 
 
   // A rename changes the label everywhere, and in the filter.
   await press("M-x");
-  await type("rename a label");
+  await type("label-rename");
   await press("RET");
   expect(await entries()).toEqual(["front", "urgent"]);
   await press("RET");
@@ -3493,7 +3493,7 @@ test("l labels an agent and a workspace, M-j shows the labels, the label chip's 
   // A removal asks once more, and the filter drops the label.
   for (const label of ["fe", "urgent"]) {
     await press("M-x");
-    await type("remove a label everywhere");
+    await type("label-remove");
     await press("RET");
     await type(label);
     await press("RET");
@@ -3542,7 +3542,7 @@ test("the overview and the closed page switch both ways in one document, Back an
   const nextRowInHelp = async () => {
     await press("?");
     const count = await js<number>(
-      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Next row").length`,
+      `[...document.querySelectorAll("#help dd")].filter((dd) => dd.textContent === "Select next row").length`,
     );
     await press("ESC");
     return count;
@@ -3849,7 +3849,7 @@ test("restart-all restarts the agents that offer Restart, and asks first when on
       `document.querySelectorAll('#rows [data-act="restart"]').length === 2`,
     );
     await press("M-x");
-    await type("restart every agent");
+    await type("agent-restart-all");
     await press("RET");
     await until(
       `document.getElementById("palette-input").placeholder.startsWith("1 of the 2 agents")`,

@@ -32,6 +32,7 @@ import { age, shortSession, when } from "../view/view.ts";
 import { logBufferPath } from "./agent-links.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import { toggleGroup } from "./clicks.ts";
+import { commandSlug } from "./commands.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import {
   type BufferHandle,
@@ -1297,19 +1298,35 @@ export function openClosed(
     function paletteEntries(): PaletteEntry[] {
       const choices: PaletteEntry[] = [
         ...CLOSED_GROUPS.map((group) => ({
-          label: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          label: `closed-group-by-${group}`,
+          doc: `Group by ${GROUP_NAMES[group].toLowerCase()}`,
+          section: "Settings & Quick Filters",
           run: () => setGroup(group),
         })),
-        ...machineChoices().map(({ label, machine }) => ({
-          label: `Machine: ${label}`,
-          run: () => setFilter("machine", machine),
-        })),
+        ...machineChoices().map(({ label, machine }) => {
+          const all = !machine;
+          return {
+            label: all
+              ? "closed-machine-all"
+              : `closed-machine-${commandSlug(label)}`,
+            doc: all ? "Show all machines" : `Filter to machine ${label}`,
+            section: "Settings & Quick Filters",
+            run: () => setFilter("machine", machine),
+          };
+        }),
       ];
       if (before !== null)
-        choices.push({ label: "Load older", run: loadOlder });
+        choices.push({
+          label: "closed-load-older",
+          doc: "Load older closed agents",
+          section: "Closed",
+          run: loadOlder,
+        });
       if (searchBox.value.trim())
         choices.push({
-          label: `Search transcripts for “${searchBox.value.trim()}”`,
+          label: "closed-search-transcripts",
+          doc: `Search all transcripts for “${searchBox.value.trim()}”`,
+          section: "Closed",
           run: searchTranscripts,
         });
       return [...choices, ...agentStartEntries(root, say, signal)];

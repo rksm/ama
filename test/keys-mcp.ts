@@ -176,7 +176,7 @@ const segment = () =>
 async function openAgentDialog() {
   await press("M-x");
   await until(`document.getElementById("palette").open`);
-  await type("Manage MCP servers for this");
+  await type("mcp-agent");
   await press("RET");
   await until(`${DIALOG}.open`);
   await waitFor(async () => !!(await js(`!!${card("search")}`)), "the cards");
@@ -449,7 +449,7 @@ test("C-g closes the dialog without passing the key to the page, and ESC closes 
 test("the global dialog lists the servers across the harnesses, and syncs the missing ones", async () => {
   await press("M-x");
   await until(`document.getElementById("palette").open`);
-  await type("Manage global MCP");
+  await type("mcp-global");
   await press("RET");
   await until(`${DIALOG}.open`);
   expect(await text("#mcp-title")).toBe("Global MCP servers");
@@ -566,7 +566,7 @@ test("both dialogs fit at 1280 and 390 px", async () => {
 
       await press("M-x");
       await until(`document.getElementById("palette").open`);
-      await type("Manage global MCP");
+      await type("mcp-global");
       await press("RET");
       await until(`${DIALOG}.open`);
       await waitFor(async () => !!(await js(`!!${row("github")}`)), "the rows");

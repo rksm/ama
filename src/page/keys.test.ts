@@ -404,11 +404,11 @@ describe("configured keys", () => {
     ).toMatchObject({
       type: "prefix",
       next: [
-        { key: "2", label: "Open the overview in a new tab" },
-        { key: "0", label: "Close the tab or window" },
+        { key: "2", label: "Open new tab on overview" },
+        { key: "0", label: "Close current tab" },
         {
           key: "r",
-          label: "Name the browser tab, or empty: the page's own title",
+          label: "Rename tab (empty resets to page title)",
         },
       ],
     });
@@ -546,73 +546,73 @@ describe("lookup", () => {
       type: "prefix",
       state: { pending: ["C-x"], reading: false, argKeys: [] },
       next: [
-        { key: "n s", label: "Narrow to the row's workspace" },
-        { key: "n w", label: "Widen: all machines and workspaces, no search" },
-        { key: "i", label: "Insert links to agents into the prompt" },
+        { key: "n s", label: "Narrow overview to selected workspace" },
+        {
+          key: "n w",
+          label: "Widen overview (clear machine, workspace, and search)",
+        },
+        { key: "i", label: "Insert agent links at cursor" },
         // The text fields' C-x keys are global too, and do nothing here.
         {
           key: "C-f",
-          label: "List the agent's files and put in the picked path",
+          label: "Complete file path from working directory",
         },
-        { key: "R", label: "Add a cursor to each line of the region" },
+        { key: "R", label: "Add cursor to each selected line" },
         { key: "h", label: "Select all text" },
         {
           key: "C-x",
-          label: "Swap the cursor and the mark, and select the region",
+          label: "Swap cursor and mark",
         },
         {
           key: "r l",
-          label: "List the pins of all agents, the newest block first",
+          label: "List all pinned blocks",
         },
-        { key: "t 2", label: "Open the overview in a new tab" },
-        { key: "t 0", label: "Close the tab or window" },
+        { key: "t 2", label: "Open new tab on overview" },
+        { key: "t 0", label: "Close current tab" },
         {
           key: "t r",
-          label: "Name the browser tab, or empty: the page's own title",
+          label: "Rename tab (empty resets to page title)",
         },
-        { key: "t o", label: "Go to the next tab" },
-        { key: "t O", label: "Go to the previous tab" },
-        { key: "t m", label: "Move the tab right" },
-        { key: "t u", label: "Reopen the last closed tab" },
-        { key: "t RET", label: "Switch to a tab by name" },
-        { key: "t 1", label: "Close every other tab" },
-        { key: "3", label: "Split the window side by side" },
-        { key: "2", label: "Split the window one above the other" },
-        { key: "0", label: "Close the window" },
-        { key: "1", label: "Keep only this window" },
-        { key: "+", label: "Give each window an equal share" },
-        { key: "o", label: "Go to the next window" },
+        { key: "t o", label: "Go to next tab" },
+        { key: "t O", label: "Go to previous tab" },
+        { key: "t m", label: "Move tab right" },
+        { key: "t u", label: "Reopen last closed tab" },
+        { key: "t RET", label: "Switch to tab by name" },
+        { key: "t 1", label: "Close other tabs" },
+        { key: "3", label: "Split window right" },
+        { key: "2", label: "Split window below" },
+        { key: "0", label: "Close current window" },
+        { key: "1", label: "Close other windows" },
+        { key: "+", label: "Balance window sizes" },
+        { key: "o", label: "Focus next window" },
         {
           key: "b",
-          label: "Pick a buffer for the window from the buffer menu",
+          label: "Switch buffer in current window",
         },
         {
           key: "4 b",
-          label:
-            "Pick a buffer for the other window, which a split makes if needed",
+          label: "Switch buffer in other window",
         },
         {
           key: "r L",
-          label:
-            "List the pins of all agents, the newest block first, to open one in the window or unpin it",
+          label: "List all pinned blocks",
         },
-        { key: "←", label: "Show the window's previous buffer" },
-        {
-          key: "→",
-          label: "Show the window's next buffer, after previous-buffer",
-        },
+        { key: "←", label: "Switch to previous buffer" },
+        { key: "→", label: "Switch to next buffer" },
         {
           key: "k",
-          label:
-            "Kill the buffer: each window that shows it shows its previous one",
+          label: "Close current buffer",
         },
       ],
     });
     expect(lookup(OVERVIEW, pending("C-x"), "n", LIST)).toMatchObject({
       type: "prefix",
       next: [
-        { key: "s", label: "Narrow to the row's workspace" },
-        { key: "w", label: "Widen: all machines and workspaces, no search" },
+        { key: "s", label: "Narrow overview to selected workspace" },
+        {
+          key: "w",
+          label: "Widen overview (clear machine, workspace, and search)",
+        },
       ],
     });
     expect(lookup(OVERVIEW, pending("C-x", "n"), "s", LIST)).toMatchObject({
@@ -630,36 +630,33 @@ describe("lookup", () => {
     expect(lookup(OVERVIEW, EMPTY_KEY_STATE, "C-c", LIST)).toMatchObject({
       type: "prefix",
       next: [
-        { key: "C-k", label: "Stop the agent's turn" },
+        { key: "C-k", label: "Stop current agent turn" },
         {
           key: "s",
-          label: "Steer all queued prompts into the running turn",
+          label: "Steer all queued prompts into running turn",
         },
         {
           key: "f",
-          label:
-            "New branch: a new agent with the conversation up to the selected block, and the open side question, if any",
+          label: "Create branch from agent",
         },
         {
           key: "n l",
-          label: "List all notes, active and newest first",
+          label: "List all notes",
         },
         {
           key: "n L",
-          label: "List all notes, active and newest first, to open one",
+          label: "List all notes",
         },
-        { key: "n a", label: "Open the notes page" },
+        { key: "n a", label: "Open notes page" },
         {
           key: "n s",
-          label:
-            "Write a new note on the notes page, in a section that you pick or name",
+          label: "Create note in chosen section",
         },
         { key: "←" },
         { key: "→" },
         {
           key: "c",
-          label:
-            "Open Clippy, start it first if it does not run, or minimize it",
+          label: "Toggle Clippy (starts if stopped)",
         },
       ],
     });

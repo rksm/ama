@@ -34,6 +34,7 @@ import {
 } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
+import { buildMxEntries, pageTableName } from "./commands.ts";
 import {
   type Caret,
   type Carets,
@@ -4198,38 +4199,22 @@ document
   .getElementById("palette-button")
   ?.addEventListener("click", () => sharedCommands.palette());
 
-const ARG_COMMAND_SET = new Set<string>(ARG_COMMANDS);
-
 /**
- * M-x: every command of the active page's table once, then the page's own
- * entries. The sections that apply where the focus is come first, so words
- * that fit commands of several places, as "copy as a quote" fits a block's
- * and a note's, pick the one for here.
+ * M-x: every command of the active page's table once, with its Emacs-style
+ * prefixed name, Marginalia description, and domain section, merged with the
+ * page's own dynamic entries. Focus-local sections float to the top so words
+ * that fit several contexts pick the local command first.
  */
 function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
   const page = active();
   if (!page) return [];
-  const here = contexts();
-  const sections = [
-    ...page.table.filter((s) => here.includes(s.context)),
-    ...page.table.filter((s) => !here.includes(s.context)),
-  ];
-  const entries: PaletteEntry[] = [];
-  const listed = new Set<string>();
-  for (const { commands } of sections) {
-    for (const { name, label, keys } of commands) {
-      // Argument introducers construct input for a following key, not for M-x.
-      // A command of the list and the panel, such as stop, shows once.
-      if (ARG_COMMAND_SET.has(name) || listed.has(name)) continue;
-      listed.add(name);
-      entries.push({
-        label,
-        keys: keys.join(", "),
-        run: () => run(page, name, arg),
-      });
-    }
-  }
-  return [...entries, ...(page.page.paletteEntries?.() ?? [])];
+  return buildMxEntries({
+    table: page.table,
+    page: pageTableName(page.page.table),
+    contexts: contexts(),
+    run: (name) => () => run(page, name, arg),
+    extra: page.page.paletteEntries?.(),
+  });
 }
 
 /** The contexts of the bindings that apply where the focus is (see Context). */

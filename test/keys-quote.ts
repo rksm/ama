@@ -244,7 +244,7 @@ const copyQuoteFromPalette = () =>
   copied(async () => {
     await press("M-x");
     await until(`document.getElementById("palette").open`);
-    await type("copy as a quote");
+    await type("copy-quote");
     await press("RET");
   });
 

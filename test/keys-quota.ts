@@ -585,7 +585,7 @@ test("the quota command opens the page from another page", async () => {
   await until(`document.querySelector("#mode-line")`);
   await press("M-x");
   await until(`document.getElementById("palette").open`);
-  await type("open the quota page");
+  await type("quota-open");
   await press("RET");
   await until(`location.pathname === "/quota"`);
   await until(`document.querySelectorAll("#rows .stat").length > 0`);
@@ -641,7 +641,7 @@ test("the segment's menu, and quota-window, pick the window that it shows", asyn
   // The palette's quota-window opens the same menu, without a key.
   await press("M-x");
   await until(`document.getElementById("palette").open`);
-  await type("pick the quota window");
+  await type("quota-mode-line-window");
   await press("RET");
   await until(
     `document.getElementById("quota").getAttribute("aria-expanded") === "true"`,

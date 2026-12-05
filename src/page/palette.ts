@@ -39,6 +39,11 @@ export interface ShownEntry {
   /** The keys of the same command, shown next to the label. */
   keys?: string;
   /**
+   * Muted Marginalia description beside a command name (M-x). Typed words
+   * match it too.
+   */
+  doc?: string;
+  /**
    * A muted line under the label, such as when a prompt was sent, or a
    * conversation's first prompt. Typed words match it too.
    */
@@ -175,7 +180,7 @@ let items: HTMLLIElement[] = [];
 // the others. Building thousands of entries, such as the prompts of all
 // folders, took half a second per key. Revisit when a list needs to scroll
 // past them.
-const SHOWN = 200;
+const SHOWN = 300;
 
 let shown: List = {
   entries: [],
@@ -478,6 +483,7 @@ const matchText = (entry: ShownEntry) =>
     entry.chip?.text,
     entry.label,
     ...(entry.labels ?? []).map((l) => l.name),
+    entry.doc,
     entry.note,
     entry.aside,
     entry.detail,
@@ -589,6 +595,11 @@ function showMatching(): void {
     }
     if (entry.detail) label.append(withMatches("small", entry.detail));
     li.append(label);
+    if (entry.doc) {
+      const doc = withMatches("span", entry.doc);
+      doc.className = "doc";
+      li.append(doc);
+    }
     if (entry.aside || entry.note) {
       const aside = withMatches("span", entry.aside ?? "");
       aside.className = "aside";
