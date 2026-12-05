@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { mergeMarkerText } from "../src/conversation/marker.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   js,
   load,
   press,
@@ -150,6 +151,20 @@ const menuItems = () =>
     `[...document.querySelectorAll(".menu:popover-open .menu-item")].map((b) => b.textContent)`,
   );
 
+/**
+ * Whether the open menu shows each item whole within its width, with the
+ * item's key in sight, without scrolling sideways.
+ */
+const menuFits = () =>
+  js<boolean>(`(() => {
+    const menu = document.querySelector(".menu:popover-open");
+    const right = menu.getBoundingClientRect().right;
+    return menu.scrollWidth <= menu.clientWidth &&
+      [...menu.querySelectorAll(".menu-item kbd")].every(
+        (k) => k.getClientRects().length === 0 || k.getBoundingClientRect().right <= right,
+      );
+  })()`);
+
 /** Selects the block that holds `words`, by n and p from the top. */
 async function selectBlock(words: string): Promise<void> {
   await press("M-<");
@@ -257,6 +272,17 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   const items = await menuItems();
   expect(items[0]).toMatch(/^New branch after turn 2, .*c$/);
   expect(items.slice(1)).toEqual(["Rename the branchm", "Close the branchk"]);
+  // The block's long quote ends in an ellipsis, so the key stays in sight,
+  // also in a phone's bottom sheet.
+  expect(await menuFits()).toBe(true);
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  expect(await menuFits()).toBe(true);
+  await cdp("Emulation.clearDeviceMetricsOverride");
   await press("c");
   await until(`document.getElementById("fork-dialog").open`);
   await press("ESC");
@@ -264,6 +290,7 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
 
   await press("C-c g z");
   await until(`!!document.querySelector(".menu:popover-open")`);
+  expect(await menuFits()).toBe(true);
   await press("z");
   await until(`!!document.querySelector(".side-box:not([hidden])")`);
   expect(await text(".side-box .side-title .muted")).toMatch(
@@ -338,6 +365,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
   await press("ESC");
   await press("C-c g m");
   await until(`!!document.querySelector(".menu:popover-open")`);
+  expect(await menuFits()).toBe(true);
   // The switch flips, and the menu stays.
   await press("- k");
   await until(
