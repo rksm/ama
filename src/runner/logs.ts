@@ -70,6 +70,10 @@ export interface MachineProbe {
   } | null;
   processes: Record<number, ProcessMetrics>;
   runnerUnitErrors: Record<string, number>;
+  /** Epoch ms timestamp of the newest counted OS unit error per runner ID. */
+  runnerUnitErrorAt?: Record<string, number>;
+  /** Error-level entries counted in the machine's dashboard OS service log. */
+  serviceErrors?: number;
 }
 
 export interface ReadLogOptions {
@@ -120,6 +124,8 @@ const ERROR_PATTERN =
   /\b(?:error|failed|exception|crash(?:ed)?|killed|sigkill|sigterm|enoent|eacces|exited)\b/i;
 const SYSTEMD_FAILURE_PATTERN =
   /failed with result|failed to start|main process exited.*status=[1-9]/i;
+const JOURNAL_OUTPUT_FIELDS =
+  "PRIORITY,MESSAGE,_TRANSPORT,SYSLOG_IDENTIFIER,COREDUMP_COMM,COREDUMP_PID,COREDUMP_SIGNAL_NAME,COREDUMP_EXE,_SYSTEMD_USER_UNIT,USER_UNIT,_SYSTEMD_INVOCATION_ID,USER_INVOCATION_ID";
 
 /**
  * Validates that a log cursor matches the strict shell-safe grammar before it
@@ -427,12 +433,17 @@ function decodeJournalMessage(value: unknown): string {
  * Systemd's own lifecycle messages (`_TRANSPORT === "journal"`) at priority 5–7
  * stay "info", while unit stdout/stderr (`_TRANSPORT === "stdout"`) uses text
  * inference so stderr crashes at priority 6 show and count as errors.
+ * Child-process `systemd-coredump` records stay "warn" so a crashing test
+ * binary inside a runner's cgroup is visible without triggering a runner crash
+ * alert (if the runner itself dumps core, systemd logs its own failure line).
  */
 export function journalEntryLevel(
   priorityRaw: unknown,
   transport: unknown,
   plain: string,
+  isCoredump = false,
 ): LogLevel {
+  if (isCoredump) return "warn";
   const p =
     priorityRaw !== undefined && priorityRaw !== null
       ? Number(priorityRaw)
@@ -450,6 +461,47 @@ interface ParsedJournalLine {
   cursor: string | null;
   rawUnit: string;
   userUnit: string;
+  isCoredump: boolean;
+  invocationId: string;
+}
+
+/** Formats a readable line for `systemd-coredump` entries whose MESSAGE is null. */
+function formatCoredumpMessage(obj: Record<string, unknown>): string {
+  const comm =
+    typeof obj.COREDUMP_COMM === "string" && obj.COREDUMP_COMM
+      ? obj.COREDUMP_COMM
+      : typeof obj.COREDUMP_EXE === "string" && obj.COREDUMP_EXE
+        ? basename(obj.COREDUMP_EXE)
+        : "process";
+  const pid =
+    typeof obj.COREDUMP_PID === "string" && obj.COREDUMP_PID
+      ? ` ${obj.COREDUMP_PID}`
+      : typeof obj.COREDUMP_PID === "number"
+        ? ` ${obj.COREDUMP_PID}`
+        : "";
+  const signal =
+    typeof obj.COREDUMP_SIGNAL_NAME === "string" && obj.COREDUMP_SIGNAL_NAME
+      ? ` (${obj.COREDUMP_SIGNAL_NAME})`
+      : "";
+  return `Process${pid} (${comm}) dumped core${signal}`;
+}
+
+/** Keeps only entries from the latest non-coredump systemd invocation in `items`. */
+function filterLatestInvocation(
+  items: ParsedJournalLine[],
+): ParsedJournalLine[] {
+  let latest = "";
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i] as ParsedJournalLine;
+    if (!item.isCoredump && item.invocationId) {
+      latest = item.invocationId;
+      break;
+    }
+  }
+  if (!latest) return items;
+  return items.filter(
+    (item) => !item.invocationId || item.invocationId === latest,
+  );
 }
 
 /** Parses one JSON line from `journalctl -o json`. */
@@ -470,14 +522,29 @@ function parseJournalJsonLine(
   }
   const us = Number(obj.__REALTIME_TIMESTAMP);
   const ts = Number.isFinite(us) && us > 0 ? Math.floor(us / 1000) : null;
-  const rawMessage = decodeJournalMessage(obj.MESSAGE);
+  const syslogId =
+    typeof obj.SYSLOG_IDENTIFIER === "string" ? obj.SYSLOG_IDENTIFIER : "";
+  const isCoredump =
+    syslogId === "systemd-coredump" ||
+    (typeof obj.COREDUMP_COMM === "string" && obj.COREDUMP_COMM.length > 0);
+  let rawMessage = decodeJournalMessage(obj.MESSAGE);
+  if (!rawMessage && isCoredump) {
+    rawMessage = formatCoredumpMessage(obj);
+  }
   const plain = stripVTControlCharacters(rawMessage);
   const cursor =
     typeof obj.__CURSOR === "string" ? encodeJournalCursor(obj.__CURSOR) : null;
+  const invocationId =
+    typeof obj.USER_INVOCATION_ID === "string" && obj.USER_INVOCATION_ID
+      ? obj.USER_INVOCATION_ID
+      : typeof obj._SYSTEMD_INVOCATION_ID === "string" &&
+          obj._SYSTEMD_INVOCATION_ID
+        ? obj._SYSTEMD_INVOCATION_ID
+        : "";
   return {
     entry: {
       ts,
-      level: journalEntryLevel(obj.PRIORITY, obj._TRANSPORT, plain),
+      level: journalEntryLevel(obj.PRIORITY, obj._TRANSPORT, plain, isCoredump),
       source,
       text: ansi ? rawMessage : plain,
     },
@@ -485,6 +552,8 @@ function parseJournalJsonLine(
     rawUnit:
       typeof obj._SYSTEMD_USER_UNIT === "string" ? obj._SYSTEMD_USER_UNIT : "",
     userUnit: typeof obj.USER_UNIT === "string" ? obj.USER_UNIT : "",
+    isCoredump,
+    invocationId,
   };
 }
 
@@ -524,7 +593,7 @@ async function readSystemdJournalIndexed(
     String(limit + 1),
     "-o",
     "json",
-    "--output-fields=PRIORITY,MESSAGE,_TRANSPORT",
+    `--output-fields=${JOURNAL_OUTPUT_FIELDS}`,
     "--no-pager",
   );
 
@@ -604,21 +673,24 @@ export async function readServiceLog(
 }
 
 /**
- * Counts error-level entries in each named runner's OS unit journal using the
- * exact same classification rule as `readUnitJournal`. Queries each unit's own
- * bounded window (`UNIT_ERROR_LINES`) with bounded concurrency so one noisy
- * runner never crowds out another runner's errors. Only runners with >= 1
- * error appear in the result.
+ * Counts error-level entries and tracks the newest error timestamp in each
+ * named runner's OS unit journal, scoped to the current boot and latest unit
+ * invocation on systemd so errors from older boots or earlier restarts do not
+ * persist forever. Only runners with >= 1 error appear in the result.
  */
-export async function countUnitErrorsBatch(
+async function countUnitErrorsWithTimeBatch(
   session: string,
   ids: string[],
   env: Env,
-): Promise<Record<string, number>> {
+): Promise<{
+  counts: Record<string, number>;
+  lastAt: Record<string, number>;
+}> {
   const unique = [...new Set(ids)].slice(0, MAX_ERROR_CHECK_RUNNERS);
-  if (unique.length === 0) return {};
+  if (unique.length === 0) return { counts: {}, lastAt: {} };
 
   const counts: Record<string, number> = {};
+  const lastAt: Record<string, number> = {};
   if (LAUNCHD) {
     await runBounded(unique, SCAN_CONCURRENCY, async (id) => {
       const chunk = await readFileLog(runnerJobLog(session, id, env), "unit", {
@@ -626,14 +698,23 @@ export async function countUnitErrorsBatch(
         ansi: false,
       }).catch(() => null);
       if (!chunk) return;
-      const n = chunk.entries.filter((e) => e.level === "error").length;
-      if (n > 0) counts[id] = n;
+      let n = 0;
+      let newest: number | null = null;
+      for (const e of chunk.entries) {
+        if (e.level !== "error") continue;
+        n++;
+        if (e.ts !== null && (newest === null || e.ts > newest)) newest = e.ts;
+      }
+      if (n > 0) {
+        counts[id] = n;
+        if (newest !== null) lastAt[id] = newest;
+      }
     });
-    return counts;
+    return { counts, lastAt };
   }
 
   const journalctl = Bun.which("journalctl", { PATH: env.PATH ?? "" });
-  if (!journalctl) return {};
+  if (!journalctl) return { counts: {}, lastAt: {} };
 
   await runBounded(unique, UNIT_ERROR_CONCURRENCY, async (id) => {
     const u = unitName(session, id);
@@ -642,13 +723,14 @@ export async function countUnitErrorsBatch(
         [
           journalctl,
           "--user",
+          "-b",
           "-u",
           u,
           "-n",
           String(UNIT_ERROR_LINES),
           "-o",
           "json",
-          "--output-fields=PRIORITY,MESSAGE,_TRANSPORT",
+          `--output-fields=${JOURNAL_OUTPUT_FIELDS}`,
           "--no-pager",
         ],
         {
@@ -665,17 +747,48 @@ export async function countUnitErrorsBatch(
         child.exited,
       ]);
       if (code !== 0) return;
-      let errCount = 0;
+      const items: ParsedJournalLine[] = [];
       for (const line of stdout.split("\n")) {
         const parsed = parseJournalJsonLine(line, "unit", false);
-        if (parsed?.entry.level === "error") errCount++;
+        if (parsed) items.push(parsed);
       }
-      if (errCount > 0) counts[id] = errCount;
+      const scoped = filterLatestInvocation(items);
+      let errCount = 0;
+      let newest: number | null = null;
+      for (const item of scoped) {
+        if (item.entry.level !== "error") continue;
+        errCount++;
+        if (
+          item.entry.ts !== null &&
+          (newest === null || item.entry.ts > newest)
+        ) {
+          newest = item.entry.ts;
+        }
+      }
+      if (errCount > 0) {
+        counts[id] = errCount;
+        if (newest !== null) lastAt[id] = newest;
+      }
     } catch {
       // Ignore timeouts or missing systemd user bus.
     }
   });
-  return counts;
+  return { counts, lastAt };
+}
+
+/**
+ * Counts error-level entries in each named runner's OS unit journal using the
+ * exact same classification rule as `readUnitJournal`. Queries each unit's own
+ * bounded window (`UNIT_ERROR_LINES`) with bounded concurrency so one noisy
+ * runner never crowds out another runner's errors. Only runners with >= 1
+ * error appear in the result.
+ */
+export async function countUnitErrorsBatch(
+  session: string,
+  ids: string[],
+  env: Env,
+): Promise<Record<string, number>> {
+  return (await countUnitErrorsWithTimeBatch(session, ids, env)).counts;
 }
 
 /** Fast check for error-level entries in a single runner's OS unit journal. */
@@ -1009,7 +1122,7 @@ async function followSystemdJournal(
   args.push(
     "-o",
     "json",
-    "--output-fields=PRIORITY,MESSAGE,_TRANSPORT",
+    `--output-fields=${JOURNAL_OUTPUT_FIELDS}`,
     "--no-pager",
   );
 
@@ -1330,6 +1443,178 @@ async function probePsProcessMetrics(
   }
 }
 
+/**
+ * Counts error-level entries for a dashboard service log, scoped to the
+ * service's current run (or last run when stopped) so errors from earlier runs
+ * before a restart do not persist forever in an append-only launchd log file.
+ */
+export function countServiceLogErrors(
+  entries: readonly LogEntry[],
+  opts: { running: boolean; startedAt: number | null },
+): number {
+  let lastStartupIdx = -1;
+  let hasAnyTs = false;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i] as LogEntry;
+    if (e.ts !== null) hasAnyTs = true;
+    if (/\bama:\s+https?:\/\//.test(e.text)) lastStartupIdx = i;
+  }
+  const slice = lastStartupIdx >= 0 ? entries.slice(lastStartupIdx) : entries;
+  if (!opts.running) {
+    return slice.filter((e) => e.level === "error").length;
+  }
+  const since = opts.startedAt !== null ? opts.startedAt - 2000 : null;
+  let count = 0;
+  for (const e of slice) {
+    if (e.level !== "error") continue;
+    if (since !== null) {
+      if (e.ts !== null) {
+        if (e.ts < since) continue;
+      } else if (lastStartupIdx < 0 && hasAnyTs) {
+        continue;
+      }
+    }
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Counts error-level entries in this machine's dashboard OS service log
+ * (`~/Library/Logs/all-my-agents.log` on macOS, systemd user journal on Linux),
+ * scoped to the current run so remote server `errorCount` reflects real errors.
+ */
+export async function countServiceErrors(
+  unit: string,
+  service: MachineProbe["service"],
+  env: Env,
+): Promise<number> {
+  if (!service) return 0;
+  checkUnitName(unit);
+  if (LAUNCHD) {
+    const chunk = await readFileLog(serviceLogFile(env), "journal", {
+      lines: UNIT_ERROR_LINES,
+      ansi: false,
+    }).catch(() => null);
+    if (!chunk) return 0;
+    return countServiceLogErrors(chunk.entries, service);
+  }
+  const journalctl = Bun.which("journalctl", { PATH: env.PATH ?? "" });
+  if (!journalctl) return 0;
+  try {
+    const child = Bun.spawn(
+      [
+        journalctl,
+        "--user",
+        "-b",
+        "-u",
+        unit,
+        "-n",
+        String(UNIT_ERROR_LINES),
+        "-o",
+        "json",
+        `--output-fields=${JOURNAL_OUTPUT_FIELDS}`,
+        "--no-pager",
+      ],
+      {
+        env: env as Record<string, string>,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+        timeout: 3000,
+        killSignal: "SIGKILL",
+      },
+    );
+    const [stdout, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      child.exited,
+    ]);
+    if (code !== 0) return 0;
+    const items: ParsedJournalLine[] = [];
+    for (const line of stdout.split("\n")) {
+      const parsed = parseJournalJsonLine(line, "journal", false);
+      if (parsed) items.push(parsed);
+    }
+    return countServiceLogErrors(
+      filterLatestInvocation(items).map((p) => p.entry),
+      service,
+    );
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Given `ps -eo pid=,ppid=,args=` output and a launchd wrapper shell PID
+ * (`launchd-serve`), finds the descendant `ama serve` / `bun` server PID so
+ * process metrics report the real server's RSS and CPU instead of the 6 MB
+ * bash wrapper. Falls back to `rootPid` if no matching child exists.
+ */
+export function findServiceChildPid(psOutput: string, rootPid: number): number {
+  const byParent = new Map<number, { pid: number; args: string }[]>();
+  for (const line of psOutput.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!m?.[1] || !m[2] || !m[3]) continue;
+    const pid = Number(m[1]);
+    const ppid = Number(m[2]);
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(ppid)) continue;
+    let list = byParent.get(ppid);
+    if (!list) {
+      list = [];
+      byParent.set(ppid, list);
+    }
+    list.push({ pid, args: m[3].trim() });
+  }
+
+  // BFS from rootPid so the shallowest `serve` process wins (and we never
+  // descend past the server into its `agent watch` child).
+  const queue: number[] = [rootPid];
+  const seen = new Set<number>([rootPid]);
+  let fallbackBun: number | null = null;
+  while (queue.length > 0) {
+    const parent = queue.shift() as number;
+    for (const child of byParent.get(parent) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      if (/\bagent\s+watch\b/.test(child.args)) continue;
+      if (!/launchd-serve/.test(child.args) && /\bserve\b/.test(child.args)) {
+        return child.pid;
+      }
+      if (fallbackBun === null && /\bbun\b/.test(child.args)) {
+        fallbackBun = child.pid;
+      }
+      queue.push(child.pid);
+    }
+  }
+  return fallbackBun ?? rootPid;
+}
+
+/** Resolves a launchd wrapper PID to its child `bun` server PID on macOS. */
+async function resolveServiceChildPid(
+  rootPid: number,
+  env: Env,
+): Promise<number> {
+  const ps = Bun.which("ps", { PATH: env.PATH ?? "" });
+  if (!ps) return rootPid;
+  try {
+    const child = Bun.spawn([ps, "-eo", "pid=,ppid=,args="], {
+      env: { ...(env as Record<string, string>), LC_ALL: "C" },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000,
+    });
+    const [stdout, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      child.exited,
+    ]);
+    if (code !== 0) return rootPid;
+    return findServiceChildPid(stdout, rootPid);
+  } catch {
+    return rootPid;
+  }
+}
+
 /** Reads disk free & total bytes for `dir` (walking up to an existing parent if needed). */
 async function probeDiskSpace(
   dir: string,
@@ -1365,7 +1650,11 @@ async function probeDiskSpace(
 export async function probeMachineStatus(
   session: string,
   env: Env,
-  opts: { unit?: string; runnerIds?: string[] } = {},
+  opts: {
+    unit?: string;
+    runnerIds?: string[];
+    skipServiceErrors?: boolean;
+  } = {},
 ): Promise<MachineProbe> {
   const unit = checkUnitName(opts.unit ?? env.AMA_UNIT ?? DEFAULT_SERVICE_UNIT);
   const rawLoad = loadavg();
@@ -1374,11 +1663,21 @@ export async function probeMachineStatus(
       ? [rawLoad[0] as number, rawLoad[1] as number, rawLoad[2] as number]
       : null;
 
-  const [disk, service, candidates] = await Promise.all([
+  const [disk, rawService, candidates] = await Promise.all([
     probeDiskSpace(stateDir(env)),
     serviceStatus(unit, env),
     collectRunnerCandidates(session, env, opts.runnerIds),
   ]);
+
+  // Under launchd, the job's root PID is `launchd-serve` (a thin bash wrapper);
+  // resolve it to the child `bun` server PID so PID and RSS reflect the server.
+  const service =
+    LAUNCHD && rawService?.running && rawService.pid !== null
+      ? {
+          ...rawService,
+          pid: await resolveServiceChildPid(rawService.pid, env),
+        }
+      : rawService;
 
   const pids: number[] = [];
   if (service?.running && service.pid !== null) {
@@ -1388,9 +1687,12 @@ export async function probeMachineStatus(
     pids.push(pid);
   }
 
-  const [processes, runnerUnitErrors] = await Promise.all([
+  const [processes, unitErrors, serviceErrors] = await Promise.all([
     probeProcessMetrics(pids, env),
-    countUnitErrorsBatch(session, candidates.errorCheckIds, env),
+    countUnitErrorsWithTimeBatch(session, candidates.errorCheckIds, env),
+    opts.skipServiceErrors
+      ? Promise.resolve(0)
+      : countServiceErrors(unit, service, env),
   ]);
 
   return {
@@ -1402,7 +1704,11 @@ export async function probeMachineStatus(
     liveLastGood: readPointer(env, "last-good"),
     service,
     processes,
-    runnerUnitErrors,
+    runnerUnitErrors: unitErrors.counts,
+    ...(Object.keys(unitErrors.lastAt).length > 0
+      ? { runnerUnitErrorAt: unitErrors.lastAt }
+      : {}),
+    ...(opts.skipServiceErrors ? {} : { serviceErrors }),
   };
 }
 

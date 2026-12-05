@@ -14,8 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   checkLogCursor,
+  countServiceLogErrors,
   countUnitErrors,
   countUnitErrorsBatch,
+  findServiceChildPid,
   followMergedRunnerLog,
   followRunnerLog,
   followUnitJournal,
@@ -851,4 +853,176 @@ test("probeMachineStatus inspects temp state dir and finds old open runners with
   expect(probe.service).toBeNull();
   expect(probe.processes[process.pid]?.rssBytes).toBeGreaterThan(0);
   expect(probe.runnerUnitErrors).toEqual({});
+});
+
+test("findServiceChildPid resolves launchd-serve wrapper to bun serve child and ignores agent watch", () => {
+  const psOutput = [
+    "86589     1 /nix/store/bash/bin/bash /nix/store/ama/libexec/all-my-agents/.launchd-serve-wrapped /nix/store/ama/bin/ama serve --session=airy",
+    "86592 86589 /nix/store/bun/bin/bun /Users/sample/.local/state/all-my-agents/code/abc/src/main.ts serve --session=airy",
+    "86594 86592 /nix/store/bun/bin/bun /Users/sample/.local/state/all-my-agents/code/abc/src/main.ts agent watch --session airy",
+    "90000     1 /nix/store/bun/bin/bun /Users/sample/.local/state/all-my-agents/code/abc/src/main.ts agent watch --session other",
+  ].join("\n");
+  expect(findServiceChildPid(psOutput, 86589)).toBe(86592);
+  // Falls back to rootPid when no matching child exists.
+  expect(findServiceChildPid(psOutput, 99999)).toBe(99999);
+});
+
+test("countServiceLogErrors scopes to current run on running services and last run when stopped", () => {
+  const startedAt = Date.parse("2026-12-05T21:54:02.000Z");
+  const entries: LogEntry[] = [
+    {
+      ts: null,
+      level: "error",
+      source: "journal",
+      text: "old error before upgrade",
+    },
+    {
+      ts: startedAt - 60_000,
+      level: "error",
+      source: "journal",
+      text: "error from previous run",
+    },
+    {
+      ts: startedAt,
+      level: "info",
+      source: "journal",
+      text: "ama: http://127.0.0.1:4781/ (airy, storm)",
+    },
+    {
+      ts: startedAt + 5_000,
+      level: "warn",
+      source: "journal",
+      text: "ama: warning only",
+    },
+    {
+      ts: startedAt + 10_000,
+      level: "error",
+      source: "journal",
+      text: "ama: real server error",
+    },
+  ];
+  expect(countServiceLogErrors(entries, { running: true, startedAt })).toBe(1);
+  // When running and no errors occurred after the startup line: 0.
+  expect(
+    countServiceLogErrors(entries.slice(0, 4), { running: true, startedAt }),
+  ).toBe(0);
+  // When stopped, counts errors from the last run after the startup line.
+  expect(
+    countServiceLogErrors(entries, { running: false, startedAt: null }),
+  ).toBe(1);
+});
+
+test("systemd-coredump renders readable warn text and unit errors scope to current boot and latest invocation with timestamps", async () => {
+  if (LAUNCHD) return;
+  const id = "coredump-runner";
+  const uName = unitName(session, id);
+  const oldErrTs = Date.parse("2026-12-04T10:00:00.000Z");
+  const coredumpTs = Date.parse("2026-12-05T14:00:01.000Z");
+  const newErrTs = Date.parse("2026-12-05T14:05:00.000Z");
+  const journalFile = join(root, "coredump-journal.json");
+  await writeFile(
+    journalFile,
+    JSON.stringify([
+      // Entry from a previous boot (should be excluded by -b).
+      {
+        __CURSOR: "b0",
+        __REALTIME_TIMESTAMP: String(oldErrTs * 1000),
+        _BOOT_ID: "boot-old",
+        PRIORITY: "3",
+        _TRANSPORT: "journal",
+        USER_UNIT: uName,
+        USER_INVOCATION_ID: "inv-0",
+        MESSAGE: "old boot failure",
+      },
+      // Entry from an earlier invocation in the current boot (should be excluded once restarted).
+      {
+        __CURSOR: "b1-inv1",
+        __REALTIME_TIMESTAMP: String((coredumpTs - 60_000) * 1000),
+        _BOOT_ID: "boot-now",
+        PRIORITY: "3",
+        _TRANSPORT: "stdout",
+        _SYSTEMD_USER_UNIT: uName,
+        _SYSTEMD_INVOCATION_ID: "inv-1",
+        MESSAGE: "previous invocation crash",
+      },
+      // Restart into inv-2.
+      {
+        __CURSOR: "b1-inv2-start",
+        __REALTIME_TIMESTAMP: String((coredumpTs - 10_000) * 1000),
+        _BOOT_ID: "boot-now",
+        PRIORITY: "6",
+        _TRANSPORT: "journal",
+        SYSLOG_IDENTIFIER: "systemd",
+        USER_UNIT: uName,
+        USER_INVOCATION_ID: "inv-2",
+        MESSAGE: `Started ${uName}.`,
+      },
+      // Child test binary coredump inside the cgroup: MESSAGE is null, PRIORITY is 2.
+      {
+        __CURSOR: "b1-cd",
+        __REALTIME_TIMESTAMP: String(coredumpTs * 1000),
+        _BOOT_ID: "boot-now",
+        PRIORITY: "2",
+        _TRANSPORT: "journal",
+        SYSLOG_IDENTIFIER: "systemd-coredump",
+        COREDUMP_COMM: "hyper_video_app",
+        COREDUMP_PID: "2298004",
+        COREDUMP_SIGNAL_NAME: "SIGABRT",
+        COREDUMP_USER_UNIT: uName,
+        _SYSTEMD_INVOCATION_ID: "coredump-svc-inv",
+        MESSAGE: null,
+      },
+      // Genuine runner error in inv-2.
+      {
+        __CURSOR: "b1-inv2-err",
+        __REALTIME_TIMESTAMP: String(newErrTs * 1000),
+        _BOOT_ID: "boot-now",
+        PRIORITY: "6",
+        _TRANSPORT: "stdout",
+        _SYSTEMD_USER_UNIT: uName,
+        _SYSTEMD_INVOCATION_ID: "inv-2",
+        MESSAGE: "fatal: runner failed",
+      },
+    ]),
+  );
+
+  const bin = await installFakeBin(
+    "journalctl",
+    `#!${process.execPath}
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const entries = JSON.parse(readFileSync(${JSON.stringify(journalFile)}, "utf8"));
+let list = entries.slice();
+if (args.includes("-b")) {
+  list = list.filter((e) => e._BOOT_ID === "boot-now");
+}
+for (const item of list) console.log(JSON.stringify(item));
+`,
+  );
+  const testEnv: Env = { ...env, PATH: bin };
+
+  // Unit journal read renders the coredump as readable WARN text (never blank ERROR).
+  const chunk = await readUnitJournal(session, id, testEnv);
+  const cd = chunk.entries.find((e) => e.ts === coredumpTs);
+  expect(cd).toEqual({
+    ts: coredumpTs,
+    level: "warn",
+    source: "unit",
+    text: "Process 2298004 (hyper_video_app) dumped core (SIGABRT)",
+  });
+
+  // Only the genuine inv-2 error in the current boot is counted (not old boot, not inv-1, not coredump).
+  expect(await countUnitErrors(session, id, testEnv)).toBe(1);
+
+  // probeMachineStatus captures runnerUnitErrorAt for the newest counted error.
+  const dir = join(root, "state", "sessions", session, "agents", id);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, RECORD), JSON.stringify(fakeRecord(id)));
+  const probe = await probeMachineStatus(session, testEnv, {
+    runnerIds: [id],
+    skipServiceErrors: true,
+  });
+  expect(probe.runnerUnitErrors).toEqual({ [id]: 1 });
+  expect(probe.runnerUnitErrorAt).toEqual({ [id]: newErrTs });
+  expect(probe.serviceErrors).toBeUndefined();
 });

@@ -1973,9 +1973,10 @@ export function statusMarkdown(
     }
     for (const r of snapshot.runners) {
       const label = r.name ? `${r.id} (${r.name})` : r.id;
+      const machine = r.machineLabel || r.machine;
       lines.push(`- ${markdownLink(`runner ${label}`, r.logLink)}`);
       lines.push(
-        `- ${markdownLink(`runner ${label} · unit`, logLink({ kind: "runner", machine: r.machine, id: r.id, source: "unit" }))}`,
+        `- ${markdownLink(`runner ${label} · unit`, logLink({ kind: "runner", machine, id: r.id, source: "unit" }))}`,
       );
     }
   }
@@ -2115,13 +2116,14 @@ function formatRunnerRow(r: StatusRunnerInfo, now: number): string {
     r.closeReason ? `reason: ${r.closeReason}` : "",
     r.metrics ? formatMetrics(r.metrics) : "",
   ].filter((n) => n && n !== "—");
+  const machine = r.machineLabel || r.machine;
   const logCell =
     r.unitErrors > 0
-      ? `${codeSpan(r.logLink)} ${codeSpan(logLink({ kind: "runner", machine: r.machine, id: r.id, source: "unit" }))}`
+      ? `${codeSpan(r.logLink)} ${codeSpan(logLink({ kind: "runner", machine, id: r.id, source: "unit" }))}`
       : codeSpan(r.logLink);
   const row = [
     runner,
-    r.machineLabel || r.machine,
+    machine,
     state,
     r.harness ?? "—",
     commits,

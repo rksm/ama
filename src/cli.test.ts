@@ -2061,6 +2061,28 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
   expect(md).toContain(
     "[runner crashed-1 · unit](ama:log:runner:agent-1:crashed-1?source=unit)",
   );
+  // Local runners (machine: "local", machineLabel: "storm") use machineLabel in unit log links.
+  const localUnitErrSnap = {
+    ...STATUS_SNAPSHOT,
+    runners: STATUS_SNAPSHOT.runners.map((r) =>
+      r.id === "quiet-otter-k7m2x"
+        ? { ...r, machine: "local", machineLabel: "storm", unitErrors: 2 }
+        : r,
+    ),
+  };
+  const localUnitErrMd = statusMarkdown(
+    localUnitErrSnap,
+    new URL("http://127.0.0.1:4781"),
+    STATUS_NOW,
+    { links: true },
+  );
+  expect(localUnitErrMd).toContain(
+    "`ama:log:runner:storm:quiet-otter-k7m2x` `ama:log:runner:storm:quiet-otter-k7m2x?source=unit`",
+  );
+  expect(localUnitErrMd).toContain(
+    "[runner quiet-otter-k7m2x (status worker) · unit](ama:log:runner:storm:quiet-otter-k7m2x?source=unit)",
+  );
+  expect(localUnitErrMd).not.toContain("ama:log:runner:local:");
 
   // Filtering by remote machine drops local clients, subsystems, and null-machine issues.
   const remoteOnly = filterStatusByMachine(STATUS_SNAPSHOT, "agent-1");

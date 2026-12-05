@@ -94,6 +94,10 @@ export interface MachineProbe {
   service: MachineServiceProbe | null;
   processes: Record<number, ProcessMetrics>;
   runnerUnitErrors: Record<string, number>;
+  /** Epoch ms timestamp of the newest counted OS unit error per runner ID. */
+  runnerUnitErrorAt?: Record<string, number>;
+  /** Error-level entries counted in the machine's dashboard OS service log. */
+  serviceErrors?: number;
 }
 
 /** Kinds of health issues surfaced in /status and the ambient health badge. */

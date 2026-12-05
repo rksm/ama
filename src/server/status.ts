@@ -2514,16 +2514,26 @@ export class StatusService {
         const runnerIds = refreshUnitErrors
           ? this.localRunnerIdsForErrorCheck(target.id, now)
           : [];
-        probe = await probeMachineStatus(session, this.env, { runnerIds });
+        probe = await probeMachineStatus(session, this.env, {
+          runnerIds,
+          skipServiceErrors: true,
+        });
         if (refreshUnitErrors) {
           unitErrorsAt = now;
         } else if (prev?.probe) {
+          const prunedErrors = this.pruneUnitErrors(
+            target.id,
+            prev.probe.runnerUnitErrors,
+          );
+          const prunedAt = prev.probe.runnerUnitErrorAt
+            ? this.pruneUnitErrors(target.id, prev.probe.runnerUnitErrorAt)
+            : undefined;
           probe = {
             ...probe,
-            runnerUnitErrors: this.pruneUnitErrors(
-              target.id,
-              prev.probe.runnerUnitErrors,
-            ),
+            runnerUnitErrors: prunedErrors,
+            ...(prunedAt && Object.keys(prunedAt).length > 0
+              ? { runnerUnitErrorAt: prunedAt }
+              : {}),
           };
         }
 
@@ -2779,7 +2789,7 @@ export class StatusService {
           probe.service.pid !== null
             ? (probe.processes?.[probe.service.pid] ?? null)
             : null,
-        errorCount: 0,
+        errorCount: probe.serviceErrors ?? 0,
         logLink: logLink({
           kind: "server",
           machine: target.label,
@@ -3143,7 +3153,9 @@ export class StatusService {
     for (const target of this.opts.targets) {
       const machine = onlineMachines.get(target.id);
       if (!machine) continue;
-      const unitErrorsMap = this.probes.get(target.id)?.probe?.runnerUnitErrors;
+      const probe = this.probes.get(target.id)?.probe;
+      const unitErrorsMap = probe?.runnerUnitErrors;
+      const unitErrorAtMap = probe?.runnerUnitErrorAt;
       for (const rec of this.opts.store.openRecords(target.id)) {
         openKeys.add(`${target.id}\0${rec.id}`);
         const unitErrors = unitErrorsMap?.[rec.id] ?? 0;
@@ -3157,7 +3169,7 @@ export class StatusService {
           machine: machine.label,
           title: `Runner unit errors: ${label}`,
           detail: `${unitErrors} error${unitErrors === 1 ? "" : "s"} in OS unit journal`,
-          at: rec.createdAt ?? 0,
+          at: unitErrorAtMap?.[rec.id] ?? rec.createdAt ?? 0,
           logLink: logLink({
             kind: "runner",
             machine: machine.label,
@@ -3176,10 +3188,9 @@ export class StatusService {
       if (openKeys.has(`${entry.target}\0${entry.record.id}`)) continue;
       const closed = entry.record.runner.closed;
       const crashed = isAbnormalClose(closed);
-      const unitErrors =
-        this.probes.get(entry.target)?.probe?.runnerUnitErrors?.[
-          entry.record.id
-        ] ?? 0;
+      const closedProbe = this.probes.get(entry.target)?.probe;
+      const unitErrors = closedProbe?.runnerUnitErrors?.[entry.record.id] ?? 0;
+      const unitErrorAt = closedProbe?.runnerUnitErrorAt?.[entry.record.id];
       if (!crashed && unitErrors <= 0) continue;
 
       const label = entry.record.name || entry.record.id;
@@ -3204,7 +3215,7 @@ export class StatusService {
           ? `Runner crashed: ${label}`
           : `Runner unit errors: ${label}`,
         detail: detailParts.join("; "),
-        at: entry.closedAt,
+        at: crashed ? entry.closedAt : (unitErrorAt ?? entry.closedAt),
         logLink:
           !crashed && unitErrors > 0
             ? logLink({
@@ -3980,6 +3991,26 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
       }
     }
 
+    let runnerUnitErrorAt: Record<string, number> | undefined;
+    if (isPlainRecord(parsed.runnerUnitErrorAt)) {
+      const timestamps: Record<string, number> = {};
+      for (const [id, ts] of Object.entries(parsed.runnerUnitErrorAt)) {
+        if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) {
+          timestamps[id] = ts;
+        }
+      }
+      if (Object.keys(timestamps).length > 0) {
+        runnerUnitErrorAt = timestamps;
+      }
+    }
+
+    const serviceErrors =
+      typeof parsed.serviceErrors === "number" &&
+      Number.isFinite(parsed.serviceErrors) &&
+      parsed.serviceErrors >= 0
+        ? Math.floor(parsed.serviceErrors)
+        : undefined;
+
     return {
       platform: parsed.platform,
       load,
@@ -3990,6 +4021,8 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
       service,
       processes,
       runnerUnitErrors,
+      ...(runnerUnitErrorAt ? { runnerUnitErrorAt } : {}),
+      ...(serviceErrors !== undefined ? { serviceErrors } : {}),
     };
   } catch {
     return null;

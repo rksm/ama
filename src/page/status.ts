@@ -1323,7 +1323,10 @@ export function openStatus(
         .join(" · ");
       const unitLink = logLink({
         kind: "runner",
-        machine: spec.kind === "runner" ? spec.machine : runner.machine,
+        machine:
+          spec.kind === "runner"
+            ? spec.machine
+            : runner.machineLabel || runner.machine,
         id: runner.id,
         source: "unit",
       });

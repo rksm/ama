@@ -2313,3 +2313,71 @@ test("dismisses individual and all persistent issues, persists across restarts, 
   ]);
   expect(moreUnitErrs.issues[0]?.count).toBe(3);
 });
+
+test("remote server errorCount uses probe.serviceErrors and runner unit-error issues use probe.runnerUnitErrorAt", async () => {
+  const now = 1_796_500_000_000;
+  const unitErrTs = now - 45_000;
+
+  const ctx = setup({
+    now: () => now,
+    probeLocal: async () => ({
+      platform: "linux",
+      load: [0.2, 0.2, 0.2],
+      diskFreeBytes: 100_000,
+      diskTotalBytes: 200_000,
+      liveCurrent: "aaaa111",
+      liveLastGood: "aaaa111",
+      service: {
+        unit: "all-my-agents.service",
+        running: true,
+        pid: process.pid,
+        startedAt: now - 60_000,
+      },
+      processes: {},
+      runnerUnitErrors: { "alpha-1": 2 },
+      runnerUnitErrorAt: { "alpha-1": unitErrTs },
+    }),
+    remoteRun: async (args) => {
+      if (args[0] === "agent" && args[1] === "machine-status") {
+        return JSON.stringify({
+          platform: "darwin",
+          load: [1.0, 0.8, 0.5],
+          diskFreeBytes: 50_000,
+          diskTotalBytes: 100_000,
+          liveCurrent: "aaaa111",
+          liveLastGood: "aaaa111",
+          service: {
+            unit: "org.nix-community.home.all-my-agents",
+            running: true,
+            pid: 86592,
+            startedAt: now - 30_000,
+          },
+          processes: {
+            86592: { cpuPct: 0.4, rssBytes: 260 * 1024 * 1024 },
+          },
+          runnerUnitErrors: {},
+          serviceErrors: 7,
+        });
+      }
+      return "";
+    },
+  });
+  try {
+    const snap = (await (
+      await ctx.get("/api/status?probe=1")
+    ).json()) as StatusSnapshot;
+
+    const remoteServer = snap.servers.find((s) => !s.local);
+    expect(remoteServer?.errorCount).toBe(7);
+    expect(remoteServer?.pid).toBe(86592);
+    expect(remoteServer?.metrics?.rssBytes).toBe(260 * 1024 * 1024);
+
+    const unitIssue = snap.issues.find(
+      (i) => i.id === "runner-crashed:local:alpha-1",
+    );
+    expect(unitIssue?.at).toBe(unitErrTs);
+    expect(unitIssue?.count).toBe(2);
+  } finally {
+    ctx.status.stop();
+  }
+});
