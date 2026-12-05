@@ -162,10 +162,10 @@ function savedConversation(): {
  * last. A page binds them at load. The saved view may come from an older
  * page, so only lists of strings count.
  */
-export function savedKeys(section: KeySection): KeyConfig {
-  const all = savedView().keys as
-    | Partial<Record<KeySection, unknown>>
-    | undefined;
+export function savedKeys(
+  section: KeySection | "status" | "status-log",
+): KeyConfig {
+  const all = savedView().keys as Partial<Record<string, unknown>> | undefined;
   const keys = all?.[section];
   if (typeof keys !== "object" || keys === null) return {};
   return Object.fromEntries(

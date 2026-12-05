@@ -4,7 +4,7 @@
 // read its table, so they cannot drift from the keys. This module has no DOM
 // code, so tests can run it. keyboard.ts runs it on a page. See docs/keys.org.
 
-import { STATUS } from "../view/view.ts";
+import { STATUS as AGENT_STATUS } from "../view/view.ts";
 
 // ---------------------------------------------------------------------------
 // Key names
@@ -455,6 +455,11 @@ export const WINDOWS = {
     {
       name: "quota",
       label: "Open the quota page",
+      keys: [],
+    },
+    {
+      name: "status",
+      label: "Open the internal status and logs page",
       keys: [],
     },
     {
@@ -1447,17 +1452,17 @@ export const OVERVIEW = [
       },
       {
         name: "status-needs_you",
-        label: `Set the status to ${STATUS.needs_you.label}`,
+        label: `Set the status to ${AGENT_STATUS.needs_you.label}`,
         keys: ["S y"],
       },
       {
         name: "status-in_progress",
-        label: `Set the status to ${STATUS.in_progress.label}`,
+        label: `Set the status to ${AGENT_STATUS.in_progress.label}`,
         keys: ["S i"],
       },
       {
         name: "status-done",
-        label: `Set the status to ${STATUS.done.label}`,
+        label: `Set the status to ${AGENT_STATUS.done.label}`,
         keys: ["S d"],
       },
       {
@@ -1566,32 +1571,32 @@ export const OVERVIEW = [
       { name: "show-you", label: "Show needs attention", keys: ["5"] },
       {
         name: "chip-blocked",
-        label: `Toggle ${STATUS.blocked.label}`,
+        label: `Toggle ${AGENT_STATUS.blocked.label}`,
         keys: ["t b"],
       },
       {
         name: "chip-working",
-        label: `Toggle ${STATUS.working.label}`,
+        label: `Toggle ${AGENT_STATUS.working.label}`,
         keys: ["t w"],
       },
       {
         name: "chip-needs_you",
-        label: `Toggle ${STATUS.needs_you.label}`,
+        label: `Toggle ${AGENT_STATUS.needs_you.label}`,
         keys: ["t y"],
       },
       {
         name: "chip-in_progress",
-        label: `Toggle ${STATUS.in_progress.label}`,
+        label: `Toggle ${AGENT_STATUS.in_progress.label}`,
         keys: ["t i"],
       },
       {
         name: "chip-done",
-        label: `Toggle ${STATUS.done.label}`,
+        label: `Toggle ${AGENT_STATUS.done.label}`,
         keys: ["t d"],
       },
       {
         name: "chip-unsummarized",
-        label: `Toggle ${STATUS.unsummarized.label}`,
+        label: `Toggle ${AGENT_STATUS.unsummarized.label}`,
         keys: ["t u"],
       },
       {
@@ -2002,6 +2007,11 @@ export const CONVERSATION = [
         label:
           "Open the block's text read-only, with config.yaml's conversation.block-viewer",
         keys: ["C-c '"],
+      },
+      {
+        name: "show-runner-log",
+        label: "Open the agent's runner log in the other window",
+        keys: [],
       },
     ],
   },
@@ -2781,6 +2791,185 @@ export const NOTES = [
   WRITING,
   MULTIPLE_CURSORS,
   LINES,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The internal status and logs page's bindings (status.ts). See STATUS.org.
+ * Uses `t w` and `W` for line-wrap toggle so `w` stays a clean copy prefix
+ * (`w I` for Markdown `ama:log:...` link, `w w` for visible log lines).
+ */
+export const STATUS = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Next component", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Previous component",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "First component", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last component", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the component to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "Components and logs",
+    context: "list",
+    commands: [
+      {
+        name: "open-log",
+        label: "Open the selected component's log in the inline pane",
+        keys: ["RET"],
+      },
+      {
+        name: "open-log-other-window",
+        label: "Open the selected component's log in the other window",
+        keys: ["o"],
+      },
+      {
+        name: "toggle-follow",
+        label: "Toggle live Follow in the active log",
+        keys: ["f"],
+      },
+      {
+        name: "toggle-wrap",
+        label: "Toggle line wrap in the active log",
+        keys: ["t w", "W"],
+      },
+      {
+        name: "open-in-editor",
+        label: "Open the active log in $EDITOR",
+        keys: ["C-c '"],
+      },
+      {
+        name: "copy-log-link",
+        label: "Copy the Markdown ama:log: link for the active component",
+        keys: ["w I"],
+      },
+      {
+        name: "copy-log-text",
+        label: "Copy the visible log lines",
+        keys: ["w w"],
+      },
+      {
+        name: "restart-component",
+        label: "Restart the selected component (with confirmation)",
+        keys: ["R"],
+      },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Refresh status now", keys: ["g"] },
+      { name: "search", label: "Filter components", keys: ["/", "C-s"] },
+      {
+        name: "toggle-closed-runners",
+        label: "Show all closed runners, or only recent and failed ones",
+        keys: ["t c"],
+      },
+      {
+        name: "ack-issues",
+        label: "Acknowledge transient health issues",
+        keys: ["a"],
+      },
+      {
+        name: "close-log",
+        label: "Close the inline log pane, or go back to the overview",
+        keys: ["q"],
+      },
+      SUB_AGENTS,
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The standalone log viewer buffer's bindings (status-log.ts, /status/log/...).
+ */
+export const STATUS_LOG = [
+  {
+    title: "Scrolling",
+    context: "list",
+    commands: [
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      { name: "first-line", label: "Top of loaded log", keys: ["M-<", "Home"] },
+      {
+        name: "last-line",
+        label: "Bottom of loaded log",
+        keys: ["M->", "End"],
+      },
+      {
+        name: "load-earlier",
+        label: "Load earlier log lines",
+        keys: ["["],
+      },
+    ],
+  },
+  {
+    title: "The log",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Reload log tail", keys: ["g"] },
+      { name: "search", label: "Filter log lines", keys: ["/", "C-s"] },
+      { name: "toggle-follow", label: "Toggle live Follow", keys: ["f"] },
+      { name: "toggle-wrap", label: "Toggle line wrap", keys: ["t w", "W"] },
+      {
+        name: "cycle-source",
+        label: "Switch log source (runner/unit/merged or ring/journal)",
+        keys: ["s"],
+      },
+      {
+        name: "cycle-level",
+        label: "Cycle level filter (All, Warn+, Error)",
+        keys: ["l"],
+      },
+      {
+        name: "open-in-editor",
+        label: "Open the log in $EDITOR",
+        keys: ["C-c '"],
+      },
+      {
+        name: "copy-log-link",
+        label: "Copy the Markdown ama:log: link",
+        keys: ["w I"],
+      },
+      {
+        name: "copy-log-text",
+        label: "Copy the visible log lines",
+        keys: ["w w"],
+      },
+      {
+        name: "open-status",
+        label: "Open the Status page in the other window",
+        keys: ["o"],
+      },
+      {
+        name: "back-to-status",
+        label: "Back to the Status page",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
   EDITING,
 ] as const satisfies Table;
 

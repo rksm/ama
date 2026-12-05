@@ -1,0 +1,732 @@
+/* Internal Status & Logs (/status and /status/log/..., status.ts &
+   status-log.ts). Imports style.css first and scopes rules to .status-page
+   so they coexist cleanly with every other frame buffer. */
+@import "./style.css";
+
+@scope (.status-page) {
+  :scope {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .top {
+    flex: none;
+    z-index: 3;
+  }
+
+  .mode-line h1 {
+    margin: 0;
+  }
+
+  .mode-line .commit-pill {
+    font: 500 12px / 18px var(--mono);
+    color: var(--ml-dim);
+  }
+
+  .mode-line .issues-pill {
+    font-weight: 600;
+  }
+
+  .mode-line .issues-pill.sev-error {
+    color: var(--bg);
+    background: var(--blocked);
+  }
+
+  .mode-line .issues-pill.sev-warn {
+    color: var(--bg);
+    background: var(--needs);
+  }
+
+  .mode-line .warn-btn {
+    color: var(--needs);
+  }
+
+  /* Dismissable active issues strip */
+  .issues-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 12px;
+    background: color-mix(in srgb, var(--needs) 10%, var(--hdr));
+    border-bottom: 1px solid var(--hdr-sep);
+  }
+
+  .issues-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .issue-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--menu);
+    color: var(--text);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .issue-pill.sev-error {
+    border-color: color-mix(in srgb, var(--blocked) 55%, var(--edge));
+  }
+
+  .issue-pill.sev-warn {
+    border-color: color-mix(in srgb, var(--needs) 55%, var(--edge));
+  }
+
+  .issue-pill:hover {
+    background: var(--sel);
+  }
+
+  .issue-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .issue-count {
+    font-weight: 600;
+    color: var(--dim);
+  }
+
+  .issue-kind {
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  /* Machine chips & component filter bar */
+  .chip-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 12px;
+    background: var(--hdr);
+    border-bottom: 1px solid var(--hdr-sep);
+  }
+
+  .machine-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .m-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+  }
+
+  .m-chip[aria-pressed="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    border-color: var(--ml-sep);
+    font-weight: 600;
+  }
+
+  .status-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .status-search {
+    width: min(260px, 100%);
+    min-width: 140px;
+    padding: 3px 8px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px / 18px var(--mono);
+  }
+
+  .status-btn,
+  .log-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .status-btn:hover,
+  .log-btn:hover {
+    background: var(--sel);
+  }
+
+  .status-btn[aria-pressed="true"],
+  .log-btn[aria-pressed="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    border-color: var(--ml-sep);
+    font-weight: 600;
+  }
+
+  .status-btn.danger-btn {
+    color: var(--blocked);
+    border-color: color-mix(in srgb, var(--blocked) 45%, var(--edge));
+  }
+
+  .status-btn.warn-btn {
+    color: var(--needs);
+    border-color: color-mix(in srgb, var(--needs) 45%, var(--edge));
+  }
+
+  /* Hybrid layout: ledger + optional docked LogViewer */
+  .status-layout {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: row;
+    overflow: hidden;
+  }
+
+  .status-ledger {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 0 36px;
+  }
+
+  .status-layout.has-log .status-ledger {
+    flex: 0 0 var(--split, 48%);
+  }
+
+  .status-splitter {
+    flex: 0 0 5px;
+    cursor: col-resize;
+    background: var(--hdr-sep);
+  }
+
+  .status-splitter:hover {
+    background: var(--ml-sep);
+  }
+
+  .status-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  @container (max-width: 959px) {
+    .status-layout.has-log {
+      flex-direction: column;
+    }
+
+    .status-layout.has-log .status-ledger {
+      flex: 1 1 50%;
+    }
+
+    .status-splitter {
+      display: none;
+    }
+
+    .status-detail {
+      flex: 1 1 50%;
+      border-top: 2px solid var(--hdr-sep);
+    }
+  }
+
+  /* Component ledger sections and rows */
+  .notice {
+    margin: 6px 12px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .notice:empty {
+    display: none;
+  }
+
+  .status-section {
+    margin-bottom: 4px;
+  }
+
+  .section {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 5px 12px;
+    font: 600 14px / 20px var(--prose);
+    background: var(--hdr);
+    border-block: 1px solid var(--hdr-sep);
+  }
+
+  .section .what {
+    font: 400 12px / 18px var(--mono);
+    color: var(--dim-raised);
+  }
+
+  .empty-sec {
+    margin: 0;
+    padding: 10px 14px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .closed-more {
+    padding: 10px 12px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
+  .closed-more.is-err {
+    color: var(--blocked);
+  }
+
+  .comp-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+  }
+
+  .comp-row:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+
+  .comp-row.is-open {
+    background: color-mix(in oklab, var(--sel) 70%, transparent);
+  }
+
+  .comp-row.selected {
+    background: var(--sel);
+    box-shadow: inset 3px 0 0 var(--selected-bar);
+  }
+
+  .comp-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+
+  .comp-info {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .comp-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .comp-name {
+    font: 600 14px / 20px var(--prose);
+    overflow-wrap: anywhere;
+  }
+
+  .comp-meta {
+    margin-top: 2px;
+    font: 12px / 17px var(--mono);
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+
+  .row-note {
+    margin-top: 2px;
+    font: 12px / 17px var(--prose);
+    color: var(--dim);
+  }
+
+  .row-note.is-err {
+    color: var(--blocked);
+  }
+
+  .comp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  /* Status dots and compact pills */
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: none;
+    margin-top: 6px;
+    background: var(--dim);
+  }
+
+  .m-chip .dot,
+  .issue-pill .dot {
+    margin-top: 0;
+  }
+
+  .dot.ok {
+    background: var(--done);
+  }
+
+  .dot.idle {
+    background: var(--working);
+  }
+
+  .dot.warn {
+    background: var(--needs);
+  }
+
+  .dot.err {
+    background: var(--blocked);
+  }
+
+  .dot.off {
+    background: var(--dim);
+    opacity: 0.55;
+  }
+
+  .stat-pill {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 3px;
+    font: 11px / 17px var(--mono);
+    background: var(--inline);
+    color: var(--text);
+  }
+
+  .stat-pill.dim {
+    color: var(--dim);
+  }
+
+  .stat-pill.warn {
+    color: var(--needs);
+    background: color-mix(in srgb, var(--needs) 15%, transparent);
+  }
+
+  .stat-pill.err {
+    color: var(--blocked);
+    background: color-mix(in srgb, var(--blocked) 15%, transparent);
+  }
+
+  /* Standalone /status/log/... container */
+  .standalone-log-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* LogViewer (shared by inline pane and standalone buffer) */
+  .log-viewer {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .log-head {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    background: var(--hdr);
+    border-bottom: 1px solid var(--hdr-sep);
+  }
+
+  .log-title-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin-right: auto;
+  }
+
+  .log-title {
+    font: 600 14px / 19px var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .log-link-tag {
+    font: 11px / 15px var(--mono);
+    color: var(--dim-raised);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .log-sources {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .log-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--text);
+    font: 12px / 18px var(--mono);
+    cursor: pointer;
+  }
+
+  .log-tab:last-child {
+    border-right: 0;
+  }
+
+  .log-tab[aria-selected="true"] {
+    background: var(--ml);
+    color: var(--ml-text);
+    font-weight: 600;
+  }
+
+  .unit-err-dot {
+    display: inline-block;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--blocked);
+    color: var(--bg);
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 600;
+  }
+
+  .log-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .log-btn.is-following {
+    color: var(--done);
+    border-color: color-mix(in srgb, var(--done) 50%, var(--edge));
+    background: color-mix(in srgb, var(--done) 12%, var(--bg));
+  }
+
+  .log-btn.is-paused {
+    color: var(--needs);
+    border-color: color-mix(in srgb, var(--needs) 50%, var(--edge));
+    background: color-mix(in srgb, var(--needs) 12%, var(--bg));
+  }
+
+  .log-btn.icon-close {
+    font-size: 15px;
+    padding: 1px 7px;
+  }
+
+  .log-tools {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 5px 10px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .log-filter-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 180px;
+    min-width: 120px;
+  }
+
+  .log-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 3px 7px;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 12px / 18px var(--mono);
+  }
+
+  .log-levels {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .log-count {
+    font: 12px / 18px var(--mono);
+    color: var(--dim);
+    margin-left: auto;
+  }
+
+  .log-filter-err {
+    width: 100%;
+    font: 12px / 16px var(--mono);
+    color: var(--blocked);
+  }
+
+  .log-note {
+    flex: none;
+    padding: 5px 10px;
+    background: color-mix(in srgb, var(--working) 10%, var(--hdr));
+    border-bottom: 1px solid var(--hdr-sep);
+    color: var(--dim-raised);
+    font: 12px / 17px var(--prose);
+  }
+
+  .log-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    background: var(--code);
+    color: var(--ansi-fg);
+    font: 12.5px / 18px var(--mono);
+    padding: 6px 0 18px;
+  }
+
+  .log-earlier-wrap {
+    padding: 2px 10px 8px;
+  }
+
+  .log-lines {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .log-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 1px 10px;
+    white-space: pre;
+  }
+
+  .log-body.wrap .log-line {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .log-line:hover {
+    background: color-mix(in srgb, var(--sel) 45%, transparent);
+  }
+
+  .log-line.lvl-warn {
+    background: color-mix(in srgb, var(--needs) 10%, transparent);
+  }
+
+  .log-line.lvl-error {
+    background: color-mix(in srgb, var(--blocked) 13%, transparent);
+  }
+
+  .log-ts {
+    flex: none;
+    color: var(--dim);
+    user-select: none;
+  }
+
+  .log-src {
+    flex: none;
+    padding: 0 4px;
+    border-radius: 2px;
+    background: var(--inline);
+    color: var(--dim);
+    font-size: 11px;
+    user-select: none;
+  }
+
+  .log-line.lvl-warn .log-src {
+    color: var(--needs);
+  }
+
+  .log-line.lvl-error .log-src {
+    color: var(--blocked);
+  }
+
+  .log-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .log-empty {
+    padding: 18px 14px;
+    color: var(--dim);
+    font: 13px / 20px var(--prose);
+  }
+
+  .log-empty.is-error {
+    color: var(--blocked);
+  }
+
+  /* Compact phones & narrow split windows (360px+) */
+  @container (max-width: 520px) {
+    .chip-line {
+      padding: 6px 8px;
+    }
+
+    .status-controls {
+      margin-left: 0;
+      width: 100%;
+    }
+
+    .status-search {
+      flex: 1 1 auto;
+    }
+
+    .comp-row {
+      padding: 7px 8px;
+    }
+
+    .log-head,
+    .log-tools {
+      padding: 5px 8px;
+    }
+
+    .log-line {
+      gap: 5px;
+      padding: 1px 8px;
+    }
+  }
+}

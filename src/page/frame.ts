@@ -76,6 +76,8 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   agentAddress,
   agentName,
+  logHref,
+  logOfLink,
   noteHref,
   noteOfLink,
 } from "./agent-links.ts";
@@ -140,6 +142,7 @@ import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openNoteList } from "./note-list.ts";
 import { openNotes } from "./notes.ts";
+import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
@@ -152,7 +155,9 @@ import {
   showTheme,
 } from "./start.ts";
 import { openStats } from "./stats.ts";
-import { apply, store } from "./store.ts";
+import { openStatus } from "./status.ts";
+import { openStatusLog } from "./status-log.ts";
+import { apply, setStatusIssues, store } from "./store.ts";
 import { openStream, pageId } from "./stream.ts";
 
 /** What a buffer tells the frame (see the contract above). */
@@ -221,6 +226,8 @@ const OPENS: Record<BufferKind, Open> = {
   quota: openQuota,
   search: openSearch,
   notes: openNotes,
+  status: openStatus,
+  "status-log": openStatusLog,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
@@ -367,8 +374,9 @@ export async function followAgent(
 }
 
 /**
- * Follows an agent link (followAgent) or a note link, which shows the note
- * on the notes page, as a click on the link does, or in the other window.
+ * Follows an agent link (followAgent), a note link (notes page), or a log
+ * link (standalone /status/log/... buffer), as a click on the link does, or
+ * in the other window.
  */
 export function followLink(
   element: Element,
@@ -376,6 +384,11 @@ export function followLink(
   otherWindow = false,
   focus = false,
 ): void {
+  const log = logOfLink(link);
+  if (log !== null) {
+    showFrom(element, logHref(log), otherWindow, focus);
+    return;
+  }
   const note = noteOfLink(link);
   const agent = agentName(link);
   if (note !== null) showFrom(element, noteHref(note), otherWindow, focus);
@@ -1146,6 +1159,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
+  status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,
   "winner-undo": winnerUndo,
@@ -1380,6 +1394,7 @@ document.addEventListener("click", (e) => {
     return;
   e.preventDefault();
   if (link.dataset.agent) void followAgent(link, link.dataset.agent);
+  else if (link.dataset.amaLog) followLink(link, link.dataset.amaLog);
   else show(linkWindow(link), addressOf(new URL(link.href)));
 });
 
@@ -1520,6 +1535,12 @@ queueMicrotask(() => {
   );
   bridge?.on("rename", runRenameTab);
 
+  // Capture browser errors/warnings and upload batched entries to the server.
+  installPageLogCapture({
+    pageId,
+    getPath: () => activeWindow()?.address ?? location.pathname,
+  });
+
   // The stream of the store. It comes back by itself, and the server then
   // sends the full state again. It also names the frame's code, for the
   // live reload, and takes ama live eval page/<id> for the active window's
@@ -1550,6 +1571,10 @@ queueMicrotask(() => {
       store.down = !up;
       for (const { buffer } of opened.values()) buffer.changed?.();
       syncClippy();
+    },
+    statusIssues: (issues) => {
+      setStatusIssues(issues);
+      for (const { buffer } of opened.values()) buffer.changed?.();
     },
     live: () => bufferIn(keysWindow())?.live(),
   });

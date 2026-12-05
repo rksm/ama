@@ -14,6 +14,7 @@
 // "code" to reload.ts and its event "eval" to eval.ts.
 
 import type { PageCode } from "../server/page-streams.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import { evaluate } from "./eval.ts";
 import { runningScript, takeCode } from "./reload.ts";
 import { timerMs } from "./timers.ts";
@@ -40,6 +41,8 @@ export function openStream(
     state: (up: boolean) => void;
     /** The page's live object, which ama live eval hands to a module. */
     live: () => unknown;
+    /** Ambient health issues pushed on `/api/events` as `event: status-issues`. */
+    statusIssues?: (issues: HealthIssue[]) => void;
   },
 ): PageStream {
   let source: EventSource | undefined;
@@ -74,6 +77,19 @@ export function openStream(
     opened.addEventListener("eval", (event) => {
       void evaluate((event as MessageEvent<string>).data, on.live);
     });
+    if (on.statusIssues) {
+      const handleIssues = on.statusIssues;
+      opened.addEventListener("status-issues", (event) => {
+        try {
+          const parsed = JSON.parse(
+            (event as MessageEvent<string>).data,
+          ) as unknown;
+          if (Array.isArray(parsed)) handleIssues(parsed as HealthIssue[]);
+        } catch {
+          // Ignore malformed issue payloads.
+        }
+      });
+    }
     opened.onerror = () => {
       down ??= setTimeout(
         () => on.state(false),
