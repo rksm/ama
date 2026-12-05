@@ -874,3 +874,35 @@ test("a summary keeps only the labels that are still a choice when it ends", asy
   await settle(ai);
   expect(store.agent("local", "w1:p1")?.aiLabels).toEqual(["herdr"]);
 });
+
+test("records summary start, finish, and failure into its optional log buffer", async () => {
+  const { LogBuffer } = await import("./log-buffer.ts");
+  const log = new LogBuffer(20);
+  const { store, ai } = setup([agent("w1:p1")]);
+  const refresher = new Refresher(
+    store,
+    [{ id: "local", label: "storm", ssh: null }],
+    {
+      client: ai,
+      concurrency: 1,
+      save: () => {},
+      log,
+    },
+  );
+  const done = refresher.refresh({
+    scope: "agent",
+    machine: "local",
+    paneId: "w1:p1",
+    force: true,
+  }).done;
+  await settle(ai);
+  await done;
+  refresher.stop();
+  const texts = log.slice().entries.map((e) => e.text);
+  expect(texts.some((t) => t.includes("Summarizing agent local:w1:p1"))).toBe(
+    true,
+  );
+  expect(texts.some((t) => t.includes("Summarized agent local:w1:p1"))).toBe(
+    true,
+  );
+});

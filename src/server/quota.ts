@@ -32,6 +32,7 @@ import {
 } from "../view/quota-policy.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Config } from "./config.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import type { Target } from "./machine.ts";
 import type { QuotaHistory } from "./quota-history.ts";
 import {
@@ -127,8 +128,19 @@ async function askProxy(
   return JSON.parse(text);
 }
 
+export interface QuotaStatus {
+  on: boolean;
+  polling: boolean;
+  lastFetchedAt: number | null;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  usageStreamConnected: boolean;
+}
+
 export class Quota {
   private last: QuotaJson | null = null;
+  private lastError: string | null = null;
+  private lastErrorAt: number | null = null;
   private running: Promise<QuotaJson> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -151,10 +163,24 @@ export class Quota {
     private readonly policy: QuotaPolicyManager = new QuotaPolicyManager(),
     /** Which account served each session last; without it, an answer names no sessions. */
     private readonly sessions: ProxySessions | null = null,
+    /** Optional log buffer for quota poll and seed events. */
+    private readonly log: LogBuffer | null = null,
   ) {}
 
   get on(): boolean {
     return this.config().keyFile !== null;
+  }
+
+  /** Runtime status of the quota poller and usage stream, for /status. */
+  status(): QuotaStatus {
+    return {
+      on: this.on,
+      polling: this.running !== null,
+      lastFetchedAt: this.last?.fetchedAt ?? null,
+      lastError: this.lastError,
+      lastErrorAt: this.lastErrorAt,
+      usageStreamConnected: this.sessions?.connected ?? false,
+    };
   }
 
   /**
@@ -227,12 +253,29 @@ export class Quota {
       .then(
         (quota) => {
           this.last = quota;
+          this.lastError = null;
+          const errored = quota.accounts.filter((a) => a.error).length;
+          if (errored > 0) {
+            this.log?.warn(
+              "quota",
+              `Polled ${quota.accounts.length} account(s) (${errored} with errors)`,
+            );
+          } else {
+            this.log?.info(
+              "quota",
+              `Polled ${quota.accounts.length} account(s)`,
+            );
+          }
           this.publish(quota, null);
           this.scheduleWake();
           this.seed(quota);
           return quota;
         },
         (err) => {
+          const msg = errorMessage(err);
+          this.lastError = msg;
+          this.lastErrorAt = Date.now();
+          this.log?.error("quota", `Quota poll failed: ${msg}`);
           // The policy has not applied since the last answer, so its pools
           // may have turned stale.
           if (this.last?.policy)
@@ -247,7 +290,7 @@ export class Quota {
                 proxyRouting: this.last.policy.proxyRouting ?? null,
               },
             };
-          this.publish(this.last, errorMessage(err));
+          this.publish(this.last, msg);
           throw err;
         },
       )
@@ -266,8 +309,11 @@ export class Quota {
         this.last = { ...this.last, history: history.summaries(this.last) };
         this.publish(this.last, null);
       },
-      (err) =>
-        console.error(`ama: the quota's seed failed: ${errorMessage(err)}`),
+      (err) => {
+        const msg = errorMessage(err);
+        this.log?.error("quota", `Quota seed failed: ${msg}`);
+        console.error(`ama: the quota's seed failed: ${msg}`);
+      },
     );
   }
 
