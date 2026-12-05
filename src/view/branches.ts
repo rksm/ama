@@ -161,7 +161,8 @@ export interface MergeJson {
   time: number | null;
   /**
    * The merge sits after the turn of this number along the branch's line.
-   * A merge as a prompt is the turn after it (TurnJson.merge).
+   * A merge as a prompt is the turn after it (TurnJson.merge), unless it
+   * was steered into turn `after`, which then holds it.
    */
   after: number;
   /** The source's key in the family, or null when the source is no branch of it. */
