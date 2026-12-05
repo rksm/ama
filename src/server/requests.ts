@@ -48,6 +48,8 @@
 import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
+import type { MergeSource } from "../conversation/marker.ts";
+import { draftQuestion } from "../conversation/merge.ts";
 import { PERMISSION_MODES, switchedMode } from "../runner/profiles.ts";
 import {
   type AgentRecord,
@@ -62,6 +64,13 @@ import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
 import { sideError } from "../shared/side.ts";
 import { placeholder } from "../view/attachments.ts";
+import {
+  type MergeAnswer,
+  type MergeBody,
+  type MergeDraft,
+  type MergePlan,
+  mergeBodyError,
+} from "../view/merge.ts";
 import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
@@ -122,6 +131,8 @@ const ACTIONS = new Set([
   "harness",
   "cancel-cleanup",
   "cancel-switch",
+  "merge",
+  "merge-draft",
 ]);
 
 /** How long a rewind waits for a working agent to end its turn. */
@@ -221,6 +232,60 @@ export async function runnerRoute(
       refused: previewed.ok ? null : answer.error,
     };
     return Response.json(plan);
+  }
+  if (
+    (path.action === "merge" || path.action === "merge-draft") &&
+    req.method === "GET"
+  ) {
+    // The runner reads the source's transcripts, and a draft asks the
+    // source a side question, which can take minutes.
+    server.timeout(req, 0);
+    const query = new URL(req.url).searchParams;
+    const source = mergeSource(
+      store,
+      found.target.id,
+      query.get("source"),
+      path.pane,
+    );
+    if (source instanceof Response) return source;
+    const from = Number(query.get("from") ?? 0);
+    const planned = () =>
+      preview({ type: "merge", source: source.request, from, way: "turns" });
+    if (path.action === "merge") {
+      const previewed = await planned();
+      if (!previewed.ok) return previewed;
+      const { ok: _, ...plan } = await previewed.json();
+      const { conversation: __, ...named } = source.request;
+      return Response.json({
+        source: { ...named, closed: source.closed },
+        ...plan,
+      } satisfies MergePlan);
+    }
+    if (!source.closed) {
+      const asked = await callRunner(
+        machine,
+        source.request.agent,
+        {
+          type: "side",
+          question: draftQuestion(found.agent.record.name ?? path.pane),
+          history: [],
+        },
+        () => {},
+      );
+      if (!asked.ok) return asked;
+      const { answer } = await asked.json();
+      return Response.json({ draft: answer, by: "side" } satisfies MergeDraft);
+    }
+    const previewed = await planned();
+    if (!previewed.ok) return previewed;
+    const { blocks } = (await previewed.json()) as MergePlan;
+    const last = blocks.findLast((b) => b.kind === "reply");
+    if (!last)
+      return errorResponse(409, `${source.request.name} has no reply to merge`);
+    return Response.json({
+      draft: last.text,
+      by: "last-reply",
+    } satisfies MergeDraft);
   }
   const rejected = checkAction(req);
   if (rejected) return rejected;
@@ -800,6 +865,41 @@ export async function runnerRoute(
         body?.allowEnvrc === true,
       );
     }
+    case "merge": {
+      const error = mergeBodyError(body);
+      if (error) return errorResponse(400, error);
+      const merge = body as MergeBody;
+      const source = mergeSource(store, found.target.id, merge.source, pane);
+      if (source instanceof Response) return source;
+      // The runner reads the source's transcripts first.
+      server.timeout(req, 0);
+      const sent = await call({
+        type: "merge",
+        source: source.request,
+        from: merge.from ?? 0,
+        way: merge.way,
+        ...(merge.way === "message" && { text: merge.text }),
+        ...(merge.way === "blocks" && { blocks: merge.blocks }),
+        calls: merge.calls ?? true,
+      });
+      if (!sent.ok) return sent;
+      const merged = await sent.json();
+      let sourceClosed: boolean | undefined;
+      if (merge.closeSource) {
+        sourceClosed =
+          source.closed ||
+          (await callRunner(machine, merge.source, { type: "close" }, () => {}))
+            .ok;
+      }
+      return Response.json({
+        ok: true,
+        merge: merged.merge,
+        as: merged.as,
+        // A prompt that waits names its place in the queue.
+        queued: merged.queued !== undefined && merged.queued !== false,
+        ...(sourceClosed !== undefined && { sourceClosed }),
+      } satisfies MergeAnswer);
+    }
     case "side": {
       const { question, history } = body ?? {};
       const error = sideError(question, history);
@@ -834,6 +934,41 @@ export async function runnerRoute(
     );
   }
   return call({ type: "unread" });
+}
+
+/**
+ * The source of a merge into the agent `target`, from the agent's ID on the
+ * target's machine: an open or a closed agent with a conversation, as the
+ * runner's request merge takes it.
+ * lessismore: any other agent of the machine can be the source, also one
+ * of another family. Revisit when the family's answer (chunk A) lands.
+ */
+function mergeSource(
+  store: Store,
+  targetId: string,
+  id: string | null,
+  target: string,
+):
+  | { request: MergeSource & { conversation: Conversation }; closed: boolean }
+  | Response {
+  if (!id) return errorResponse(400, "source names no agent");
+  if (id === target)
+    return errorResponse(400, "an agent merges nothing of its own");
+  const record = store.findRecord(targetId, id);
+  if (!record) return errorResponse(404, `no agent ${id} on this machine`);
+  // The record's whole conversation, as forkRunner reads it.
+  const conversation = record.conversation as Conversation | undefined;
+  if (!conversation) return errorResponse(409, `${id} names no conversation`);
+  return {
+    request: {
+      agent: record.id,
+      name: record.name ?? record.id,
+      harness: record.harness ?? conversation.agent,
+      model: record.runner.model,
+      conversation,
+    },
+    closed: record.runner.closed !== null,
+  };
 }
 
 /**

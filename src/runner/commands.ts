@@ -30,6 +30,8 @@ import {
 } from "../conversation/antigravity-store.ts";
 import { chainPage } from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
+import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
+import { draftQuestion } from "../conversation/merge.ts";
 import type { Answer } from "../conversation/question.ts";
 import {
   SearchQueryError,
@@ -76,6 +78,7 @@ import {
   isObject,
   isProfile,
   type Profile,
+  type QueuedMerge,
   readRecord,
   readWorkspaces,
   shareable,
@@ -165,6 +168,20 @@ export const USAGE = `Usage:
       JSON: [{"question": Q, "response": A}, ...].
   ama agent stop ID
       Ends the turn, and prints the queued prompts that it took out.
+  ama agent merge TARGET SOURCE --way message|blocks|turns [--text TEXT]
+      [--block AT]... [--no-calls] [--from AT] [--close-source]
+      Brings what the agent SOURCE, open or closed, did since its line left
+      TARGET's, or since the last merge from it, into TARGET's conversation:
+      a message, TEXT or stdin without it; the prompts and replies at the
+      byte offsets AT of SOURCE's transcript, word for word; or all its
+      turns as TARGET's history, which starts no turn and waits for the end
+      of a running one. FROM stands in for the byte where SOURCE's line
+      left TARGET's. With --close-source, SOURCE closes afterwards.
+  ama agent merge-plan TARGET SOURCE [--from AT] [--draft]
+      Prints what a merge from SOURCE into TARGET would bring, as JSON: the
+      prompts and replies with their offsets, the turns' counts, and the
+      tokens. With --draft, prints a draft of the message instead: SOURCE's
+      answer to a side question, or a closed SOURCE's last reply.
   ama agent harness ID --profile NAME|- [--model M] [--effort E] [--preview]
       Switches the agent to another profile, and so to another harness or
       account, with the model and the effort, or else the harness's own,
@@ -578,6 +595,73 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const answer = await send(paths, id, { type: "side", question, history });
     if (!answer.ok) return printAnswer(answer);
     console.log(answer.answer);
+    return 0;
+  },
+
+  async merge(args, env) {
+    const { values, positionals } = parse(args, {
+      way: { type: "string" },
+      text: { type: "string" },
+      block: { type: "string", multiple: true },
+      "no-calls": { type: "boolean" },
+      from: { type: "string" },
+      "close-source": { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const way = values.way;
+    if (!MERGE_WAYS.includes(way as MergeWay))
+      throw new UsageError(`--way is one of ${MERGE_WAYS.join(", ")}`);
+    const source = await recordOf(paths, sourceId);
+    const answer = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: Number(values.from ?? 0),
+      way,
+      ...(way === "message" && {
+        text: values.text ?? (await Bun.stdin.text()),
+      }),
+      ...(way === "blocks" && { blocks: (values.block ?? []).map(Number) }),
+      calls: !values["no-calls"],
+    });
+    if (answer.ok && values["close-source"] && !source.closed)
+      printAnswer(await send(paths, sourceId, { type: "close" }));
+    return printAnswer(answer);
+  },
+
+  async "merge-plan"(args, env) {
+    const { values, positionals } = parse(args, {
+      from: { type: "string" },
+      draft: { type: "boolean" },
+    });
+    const { paths } = sessionOf(values, env);
+    const [target, sourceId] = positionals;
+    if (!target || !sourceId) throw new UsageError("give TARGET and SOURCE");
+    const source = await recordOf(paths, sourceId);
+    if (values.draft && !source.closed) {
+      const name = (await recordOf(paths, target)).name;
+      const answer = await send(paths, sourceId, {
+        type: "side",
+        question: draftQuestion(name),
+        history: [],
+      });
+      if (!answer.ok) return printAnswer(answer);
+      console.log(answer.answer);
+      return 0;
+    }
+    const plan = await send(paths, target, {
+      type: "merge",
+      source: mergeSourceOf(source),
+      from: Number(values.from ?? 0),
+      way: "turns",
+      preview: true,
+    });
+    if (!values.draft || !plan.ok) return printAnswer(plan);
+    const blocks = plan.blocks as { kind: string; text: string }[];
+    const last = blocks.findLast((b) => b.kind === "reply");
+    if (!last) throw new Error(`${source.name} has no reply to merge`);
+    console.log(last.text);
     return 0;
   },
 
@@ -1788,6 +1872,19 @@ function firstAnswer(line: string): RunnerAnswer {
   } catch {
     return { ok: false, message: `the runner's answer is no JSON: ${line}` };
   }
+}
+
+/** An agent's record as the source of the runner's request merge. */
+function mergeSourceOf(record: AgentRecord): QueuedMerge["source"] {
+  if (!record.conversation)
+    throw new Error(`${record.id} names no conversation`);
+  return {
+    agent: record.id,
+    name: record.name,
+    harness: record.harness,
+    model: record.model,
+    conversation: record.conversation,
+  };
 }
 
 async function recordOf(paths: SessionPaths, id: string): Promise<AgentRecord> {
