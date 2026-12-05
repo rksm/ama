@@ -1,0 +1,22 @@
+#+TITLE: Mockups of the notes in org files
+#+DATE: [2026-12-05 Sat]
+
+Robert tried these pages on 2026-12-05. They are the model of the pages that =ORG-NOTES.org= plans. All their notes and the conversation are made up.
+
+| File | Holds |
+|------+-------|
+| =notes.html= | The notes page that Robert approved: the tree, the rendered document, the folds, and the edit of the whole document. |
+| =ties.html= | Three ways to show a conversation with its notes. Robert picked A, the cards in the margin, and C's box for a narrow window. He did not pick B. |
+| =org.js= | The parser and the renderer, in which each piece of rendered text knows its place in the source. |
+| =data.js= | The made-up org files. |
+| =conversation.js= | The made-up conversation that the notes are tied to. |
+| =theme.css= | ama's colors and fonts. It loads the fonts of =src/page/fonts/=. |
+
+Open a page in a browser from this folder. With =#test= after the address, a page runs its own checks and lists them at its end.
+
+Where the decisions differ from the pages:
+
+- In the pages, =ESC= accepts an edit. D42 changed that: =ESC= rejects, and only =C-c C-c= accepts.
+- The pages copy no quote into a new note (D25), and take no heading from the first line (D26).
+- A card shows its whole note. D32 cuts it to about ten lines.
+- A card's edit shows the title and the text, as D41 decided later.

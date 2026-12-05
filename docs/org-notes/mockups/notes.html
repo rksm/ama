@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Org in ama: the notes page</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+.tree { padding: 6px 0 30px; user-select: none; }
+.row { display: flex; gap: 6px; align-items: baseline; padding: 0 8px; font: 13px/23px var(--mono); white-space: nowrap; cursor: pointer; }
+.row .arrow { width: 10px; flex: none; color: var(--dim); }
+.row .label { overflow: hidden; text-overflow: ellipsis; }
+.row.folder .label { font-weight: 600; }
+.row.heading .label { font-family: var(--prose); font-size: 14px; }
+.row .count { margin-left: auto; color: var(--dim); font-size: 12px; padding-left: 6px; }
+.tiemark { color: var(--note); }
+.word { font: 600 11px var(--mono); border-radius: 3px; padding: 0 4px; flex: none; }
+.word.open { color: var(--needs); background: color-mix(in srgb, var(--needs) 14%, transparent); }
+.word.done { color: var(--done); background: color-mix(in srgb, var(--done) 14%, transparent); }
+
+/* The fold mark stands in the margin, so a heading's text stays in line with the text under it. */
+.doc [hidden] { display: none !important; }
+.doc .h { position: relative; }
+.doc .h .fold { position: absolute; left: -18px; top: 50%; transform: translateY(-50%); width: 14px; opacity: 0; }
+.doc .h:hover .fold, .doc .h.folded .fold, .doc.outline .h .fold { opacity: 1; }
+.doc:not(.outline) .h.folded .title-text::after { content: " …"; color: var(--dim); font-weight: 400; }
+/* Overview and Contents: the headings as tight rows, indented by level. */
+.doc.outline .h { margin-top: 0; margin-bottom: 0; padding: 2px 0; border-bottom: 0; font-size: 16px; line-height: 25px; }
+.doc.outline .h.l1 { margin-top: 8px; font-size: 18px; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 0; }
+.keys dt { font: 600 13px/1.6 var(--prose); color: var(--text); }
+.keys dd { margin: 0; font: 13px/1.6 var(--prose); color: var(--dim); }
+.keys kbd { font: 12px var(--mono); color: var(--text); background: var(--inline); border-radius: 3px; padding: 1px 4px; font-variant-ligatures: none; }
+</style>
+</head>
+<body>
+<div class="tabs">
+  <span class="about" style="margin: 0; align-self: center">
+    The notes page as you picked it: the folder and each file's outline in a tree, the document rendered beside it,
+    and the whole document as org source for an edit.
+  </span>
+  <button id="reset" style="margin-left: auto">Reset the text</button>
+</div>
+<div class="frame" id="frame"></div>
+<dl class="keys">
+  <dt>Tree</dt>
+  <dd><kbd>n</kbd> <kbd>p</kbd> or the arrows move, and the document follows. <kbd>→</kbd> or <kbd>TAB</kbd> opens, <kbd>←</kbd> closes, <kbd>RET</kbd> goes into the document, <kbd>e</kbd> edits there.</dd>
+  <dt>Document</dt>
+  <dd><kbd>e</kbd> or <kbd>C-c '</kbd> edits. <kbd>TAB</kbd> folds the heading at the cursor, <kbd>S-TAB</kbd> cycles the file, <kbd>n</kbd> <kbd>p</kbd> step through the headings. <kbd>C-c C-c</kbd> or a click ticks a task. <kbd>RET</kbd> or a click follows a link, and the browser's Back comes back. <kbd>o</kbd> is for Emacs.</dd>
+  <dt>Edit</dt>
+  <dd><kbd>C-c C-c</kbd> or <kbd>ESC</kbd> keeps the edit, <kbd>C-c C-k</kbd> drops it and puts the cursor and the scroll back.</dd>
+  <dt>Both</dt>
+  <dd><kbd>C-x o</kbd> goes to the other window. The cursor moves with the arrows and <kbd>C-n</kbd> <kbd>C-p</kbd> <kbd>C-f</kbd> <kbd>C-b</kbd> <kbd>C-a</kbd> <kbd>C-e</kbd> <kbd>M-f</kbd> <kbd>M-b</kbd> <kbd>C-v</kbd> <kbd>M-v</kbd> <kbd>M-&lt;</kbd> <kbd>M-&gt;</kbd>.</dd>
+</dl>
+<pre id="test-out" hidden></pre>
+<script src="data.js"></script>
+<script src="org.js"></script>
+<script>
+// The notes page of the picks: a tree of the folder with each file's
+// outline, and beside it the document, rendered, or as org source while an
+// edit is open. Two numbers keep the two forms in step: the cursor's place
+// in the source, and the height of its line in the window.
+const FILES = Org.load(NOTES);
+const STATES = ["Overview", "Contents", "All"];
+const frame = document.getElementById("frame");
+frame.style.height = window.self !== window.top ? "600px" : "calc(100vh - 215px)";
+
+const make = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+function makeWindow() {
+  const win = make("div", "window");
+  const buffer = make("div", "buffer");
+  const line = make("div", "modeline");
+  win.append(buffer, line);
+  frame.append(win);
+  return { win, buffer, line };
+}
+const tree = makeWindow();
+const main = makeWindow();
+tree.win.style.flex = "0 0 clamp(200px, 31%, 290px)";
+tree.buffer.tabIndex = 0;
+
+/** The file that the document window shows. */
+let file = FILES.find((f) => f.path === "reports/eviction-report.org");
+/** Its rendered document. */
+let view = null;
+/** Its source field, while an edit is open. */
+let source = null;
+/** Where the open edit began: the cursor's place and the scroll. */
+let before = null;
+/** The headings of the open edit's text, which the tree shows. */
+let draft = null;
+/** The tree's selected row, and its open folders and files. */
+let selected = `f:${file.path}`;
+const open = new Set(["d:projects", "d:reports", selected]);
+/** Each file's fold state: the cycle, and the headings that differ from it, by their number. */
+const folds = new Map();
+/** The cursor's last place in the document, for a way back from the tree. */
+let lastPos = null;
+let message = "";
+let prefix = "";
+
+const selection = () => window.getSelection();
+const normalize = (text) => text.replace(/\n*$/, "\n");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const titleStart = (h) => (h.todo ? h.todoAt : h.titleAt);
+const headingsOf = (f) => (f === file && draft ? draft : f.headings);
+const reparse = (f, text) => Object.assign(f, Org.load([{ path: f.path, changed: "just now", text }])[0]);
+
+/** The cursor, when it stands inside `root`. */
+function caretIn(root) {
+  const s = selection();
+  return root?.isConnected && s.rangeCount && s.focusNode && root.contains(s.focusNode) ? { node: s.focusNode, offset: s.focusOffset } : null;
+}
+const setCaret = ({ node, offset }) => selection().collapse(node, offset);
+/** Where a place in the text shows in the window. A place without a box of its own takes the character beside it. */
+function rectAt(node, offset) {
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  let rect = range.getClientRects()[0];
+  if (rect) return rect;
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (offset < node.length) {
+      range.setEnd(node, offset + 1);
+      rect = range.getClientRects()[0];
+      if (rect) return rect;
+    }
+    if (offset > 0) {
+      range.setStart(node, offset - 1);
+      range.setEnd(node, offset);
+      rect = [...range.getClientRects()].at(-1);
+      if (rect) return rect;
+    }
+  }
+  return (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).getBoundingClientRect();
+}
+function caretRect() {
+  const s = selection();
+  return s.rangeCount && s.focusNode ? rectAt(s.focusNode, s.focusOffset) : null;
+}
+/** Scrolls the document window so that the cursor's line stands at the height `y` again. */
+function keep(y) {
+  const rect = caretRect();
+  if (rect && y != null) main.buffer.scrollTop += rect.top - y;
+}
+/** Scrolls `buffer` just enough to show the box `rect`. */
+function intoView(buffer, rect) {
+  const box = buffer.getBoundingClientRect();
+  if (rect.top < box.top + 8) buffer.scrollTop -= box.top + 8 - rect.top;
+  else if (rect.bottom > box.bottom - 8) buffer.scrollTop += rect.bottom - box.bottom + 8;
+}
+/** Scrolls the document window so that `place` stands near its top. */
+function toTop(place) {
+  main.buffer.scrollTop += rectAt(place.node, place.offset).top - main.buffer.getBoundingClientRect().top - 60;
+}
+
+/** The cursor's place in the text of the source field, and back. */
+function offsetIn(pre, node, offset) {
+  const range = document.createRange();
+  range.selectNodeContents(pre);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+function placeIn(pre, pos) {
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+  let last = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (pos <= n.length) return { node: n, offset: pos };
+    pos -= n.length;
+    last = n;
+  }
+  return last ? { node: last, offset: last.length } : { node: pre, offset: 0 };
+}
+/** The cursor's place in the source, in whichever form shows, or null. */
+function position() {
+  const c = caretIn(source ?? view);
+  if (!c) return null;
+  return source ? offsetIn(source, c.node, c.offset) : Org.srcFromCaret(view, c.node, c.offset);
+}
+
+function say(text) {
+  message = text;
+  modeline();
+}
+function modeline() {
+  const bar = (line, parts, last) =>
+    line.replaceChildren(...parts.map((text, k) => make("span", k ? "" : "name", text)), make("span", "grow", last));
+  const inTree = tree.win.contains(document.activeElement);
+  tree.win.classList.toggle("active", inTree);
+  main.win.classList.toggle("active", !inTree);
+  bar(tree.line, ["notes/", plural(FILES.length, "file"), plural(FILES.reduce((n, f) => n + headingsOf(f).length, 0), "note")], "");
+  const pos = position();
+  const text = source ? source.textContent : file.text;
+  const where = pos == null ? "" : `L${text.slice(0, pos).split("\n").length} C${pos - text.lastIndexOf("\n", pos - 1) - 1}`;
+  const cycle = foldsOf(file).cycle;
+  const state = source ? `Editing${normalize(text) === file.text ? "" : " *"}` : cycle === 2 ? "Rendered" : STATES[cycle];
+  bar(main.line, [file.path, state, where], message);
+}
+
+// The document, rendered.
+function foldsOf(f) {
+  if (!folds.has(f.path)) folds.set(f.path, { cycle: 2, flipped: new Set() });
+  return folds.get(f.path);
+}
+const hiddenNode = (node) => Boolean((node.nodeType === Node.TEXT_NODE ? node.parentElement : node).closest("[hidden]"));
+const headingElement = (h) => view.querySelector(`.h[data-b^="${h.start},"]`);
+/** Renders the file in place of what the window shows, and ends an edit's field. */
+function render() {
+  const fresh = Org.render(file.doc, { folds: true });
+  fresh.contentEditable = "true";
+  fresh.spellcheck = false;
+  main.buffer.replaceChildren(fresh);
+  view = fresh;
+  source = null;
+  applyFolds();
+}
+/** Shows and hides the document's parts as the file's cycle and folds say. */
+function applyFolds() {
+  const { cycle, flipped } = foldsOf(file);
+  const heads = file.headings;
+  // A heading is open when its own text shows: in All unless folded, else only when unfolded.
+  const isOpen = (k) => (cycle === 2) !== flipped.has(k);
+  const shown = [];
+  const outline = cycle < 2;
+  view.classList.toggle("outline", outline);
+  let owner = -1;
+  for (const e of view.children) {
+    const start = Number(e.dataset.b.split(",")[0]);
+    if (e.classList.contains("h")) {
+      owner = heads.findIndex((h) => h.start === start);
+      const parent = heads.findLastIndex((h) => h.start < start && h.subtreeEnd > start);
+      // Contents shows every heading. Overview and All show a heading under an open parent.
+      shown[owner] = parent < 0 || (shown[parent] && (cycle === 1 || isOpen(parent)));
+      e.hidden = !shown[owner];
+      const content = heads[owner].subtreeEnd > heads[owner].end;
+      e.querySelector(".fold").textContent = content ? (isOpen(owner) ? "▾" : "▸") : "";
+      e.classList.toggle("folded", content && !isOpen(owner));
+      e.style.marginLeft = outline ? `${(heads[owner].level - 1) * 22}px` : "";
+    } else if (owner >= 0) {
+      e.hidden = !(shown[owner] && isOpen(owner));
+      e.style.marginLeft = outline ? `${(heads[owner].level - 1) * 22}px` : "";
+    } else e.hidden = outline && !e.matches(".title, .kw");
+  }
+}
+/** Opens the headings around `pos`, so that its text shows. */
+function revealAt(pos) {
+  const f = foldsOf(file);
+  file.headings.forEach((h, k) => {
+    const isOpen = (f.cycle === 2) !== f.flipped.has(k);
+    if (h.end <= pos && pos < h.subtreeEnd && !isOpen) f.cycle === 2 ? f.flipped.delete(k) : f.flipped.add(k);
+  });
+  applyFolds();
+  if (hiddenNode(Org.caretFromSrc(view, pos).node)) {
+    f.cycle = 2;
+    f.flipped.clear();
+    applyFolds();
+  }
+}
+/** After a fold: a cursor whose text went away moves to the heading that hides it, and else its line stays. */
+function afterFold() {
+  const c = caretIn(view);
+  if (c && hiddenNode(c.node)) {
+    const pos = Org.srcFromCaret(view, c.node, c.offset);
+    const h = file.headings.findLast((x) => x.start <= pos && !headingElement(x).hidden);
+    setCaret(Org.caretFromSrc(view, h ? titleStart(h) : 0));
+    intoView(main.buffer, caretRect());
+  }
+  modeline();
+}
+function toggleFold(k) {
+  const h = file.headings[k];
+  if (!h || h.subtreeEnd <= h.end) return;
+  const { flipped } = foldsOf(file);
+  flipped.has(k) ? flipped.delete(k) : flipped.add(k);
+  const y = caretRect()?.top;
+  applyFolds();
+  if (caretIn(view) && !hiddenNode(caretIn(view).node)) keep(y);
+  afterFold();
+}
+function cycleFolds() {
+  const f = foldsOf(file);
+  f.cycle = (f.cycle + 1) % 3;
+  f.flipped.clear();
+  applyFolds();
+  afterFold();
+  say(STATES[f.cycle]);
+}
+/** The number of the heading whose line holds the cursor, or -1. */
+function headingAtCaret() {
+  const c = caretIn(view);
+  const e = c && (c.node.nodeType === Node.TEXT_NODE ? c.node.parentElement : c.node).closest(".h");
+  return e ? file.headings.findIndex((h) => h.start === Number(e.dataset.b.split(",")[0])) : -1;
+}
+function stepHeading(step) {
+  const pos = position() ?? 0;
+  const heads = file.headings.filter((h) => !headingElement(h).hidden);
+  const h = step > 0 ? heads.find((x) => titleStart(x) > pos) : heads.findLast((x) => titleStart(x) < pos);
+  if (!h) return;
+  setCaret(Org.caretFromSrc(view, titleStart(h)));
+  intoView(main.buffer, headingElement(h).getBoundingClientRect());
+}
+
+/** Shows `f` in the document window, at `pos` when one is given, and gives it the keys with `focus`. */
+function goTo(f, pos, focus) {
+  if (source) {
+    if (f !== file) return say("Finish the edit first: C-c C-c keeps it, C-c C-k drops it");
+    const place = pos == null ? null : placeIn(source, pos);
+    if (focus) source.focus({ preventScroll: true });
+    if (place && focus) setCaret(place);
+    if (place) toTop(place);
+    return modeline();
+  }
+  if (f !== file) {
+    file = f;
+    lastPos = null;
+    render();
+    main.buffer.scrollTop = 0;
+  }
+  if (focus) {
+    // The tree opens the file that takes the keys, so that it can show the cursor's heading.
+    open.add(`f:${f.path}`);
+    view.focus({ preventScroll: true });
+  }
+  if (pos != null) {
+    revealAt(pos);
+    const place = Org.caretFromSrc(view, pos);
+    toTop(place);
+    const block = place.node.parentElement.closest("[data-b]");
+    block.classList.remove("flash");
+    void block.offsetWidth;
+    block.classList.add("flash");
+    if (focus) setCaret(place);
+  } else if (focus) setCaret(Org.caretFromSrc(view, lastPos ?? 0));
+  modeline();
+}
+
+// The edit: the whole file as org source.
+function sourceField(text) {
+  const pre = make("pre", "src");
+  pre.contentEditable = "plaintext-only";
+  pre.spellcheck = false;
+  pre.textContent = text;
+  return pre;
+}
+function edit(at) {
+  if (source) return;
+  const c = caretIn(view);
+  const caret = c ? Org.srcFromCaret(view, c.node, c.offset) : null;
+  const pos = at ?? caret ?? 0;
+  const y = c && at == null ? caretRect().top : main.buffer.getBoundingClientRect().top + 60;
+  before = { pos: caret, scrollTop: main.buffer.scrollTop };
+  draft = file.headings;
+  source = sourceField(file.text);
+  view.replaceWith(source);
+  source.focus({ preventScroll: true });
+  setCaret(placeIn(source, pos));
+  highlight();
+  keep(y);
+  say("C-c C-c or ESC keeps the edit, C-c C-k drops it");
+}
+/** Ends the edit. Kept, its text is the file's, and the cursor stays at its place. Dropped, all is as before the edit. */
+function finish(kept) {
+  const c = caretIn(source);
+  const pos = c ? offsetIn(source, c.node, c.offset) : 0;
+  const y = c ? caretRect().top : null;
+  const text = normalize(source.textContent);
+  const changed = text !== file.text;
+  if (kept && changed) reparse(file, text);
+  draft = null;
+  render();
+  view.focus({ preventScroll: true });
+  if (kept) {
+    revealAt(pos);
+    setCaret(Org.caretFromSrc(view, pos));
+    keep(y);
+  } else {
+    if (before.pos != null) setCaret(Org.caretFromSrc(view, before.pos));
+    main.buffer.scrollTop = before.scrollTop;
+  }
+  before = null;
+  drawTree();
+  say(!changed ? "Nothing changed" : kept ? `Wrote ${file.path}` : "Dropped the edit");
+}
+/** Ticks the task of the line at `at`, or at the cursor. */
+function toggleTask(at) {
+  const c = caretIn(view);
+  const caret = c ? Org.srcFromCaret(view, c.node, c.offset) : null;
+  const pos = at ?? caret;
+  if (pos == null) return;
+  const start = file.text.lastIndexOf("\n", pos - 1) + 1;
+  const m = /^(\s*(?:[-+]|\d+[.)]) +\[)([ Xx])\]/.exec(file.text.slice(start));
+  if (!m) return say("No task on this line");
+  const y = c ? caretRect().top : null;
+  const top = main.buffer.scrollTop;
+  const box = start + m[1].length;
+  reparse(file, file.text.slice(0, box) + (m[2] === " " ? "X" : " ") + file.text.slice(box + 1));
+  render();
+  main.buffer.scrollTop = top;
+  if (caret != null) {
+    view.focus({ preventScroll: true });
+    setCaret(Org.caretFromSrc(view, caret));
+    keep(y);
+  }
+  say(m[2] === " " ? "Task done" : "Task open again");
+}
+/** Colors the org source: headings, TODO words, and the lines that are markup. */
+function highlight() {
+  if (!globalThis.Highlight || !CSS.highlights || !source) return;
+  const dim = new Highlight();
+  const head = new Highlight();
+  const todo = new Highlight();
+  todo.priority = 1;
+  const nodes = [];
+  let at = 0;
+  const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    nodes.push({ n, at });
+    at += n.length;
+  }
+  if (!nodes.length) return;
+  let k = 0;
+  const point = (pos) => {
+    while (k < nodes.length - 1 && nodes[k + 1].at <= pos) k++;
+    return [nodes[k].n, Math.min(pos - nodes[k].at, nodes[k].n.length)];
+  };
+  const mark = (set, from, to) => {
+    if (from >= to) return;
+    const range = new Range();
+    range.setStart(...point(from));
+    range.setEnd(...point(to));
+    set.add(range);
+  };
+  let start = 0;
+  let inDrawer = false;
+  for (const line of source.textContent.split("\n")) {
+    const end = start + line.length;
+    const m = /^(\*+) +(?:(TODO|NEXT|WAIT|REVIEW|DONE|CANCELED|MAYBE) )?/.exec(line);
+    if (m) {
+      const word = start + m[0].length - (m[2] ? m[2].length + 1 : 0);
+      mark(head, start, word);
+      if (m[2]) mark(todo, word, word + m[2].length);
+      mark(head, word + (m[2] ? m[2].length : 0), end);
+    } else if (/^\s*:[A-Za-z_]+:\s*$/.test(line)) {
+      mark(dim, start, end);
+      inDrawer = !/^\s*:END:/i.test(line);
+    } else if (inDrawer || /^#\+/.test(line) || /^\s*(CLOSED|SCHEDULED|DEADLINE):/.test(line)) mark(dim, start, end);
+    start = end + 1;
+  }
+  CSS.highlights.set("org-dim", dim);
+  CSS.highlights.set("org-head", head);
+  CSS.highlights.set("org-todo", todo);
+}
+
+// Links.
+function follow(link) {
+  const href = link.dataset.href;
+  if (!href.startsWith("id:")) return say(`Would show ${href}${href.startsWith("ama:") ? " in its conversation" : ""}`);
+  for (const f of FILES) {
+    const h = f.headings.find((x) => x.id === href.slice(3));
+    if (!h) continue;
+    visit(f, titleStart(h));
+    return say(`${f.path} · the browser's Back comes back`);
+  }
+  say(`No note has the ID ${href.slice(3)}`);
+}
+/** Goes to a place as a step of the browser's history, so that Back comes back. */
+function visit(f, pos) {
+  if (source && f !== file) return goTo(f, pos, true);
+  const from = { path: file.path, pos: position() ?? lastPos, scrollTop: main.buffer.scrollTop };
+  goTo(f, pos, true);
+  // A sandboxed frame may refuse the history. The visit still works then, without a way back.
+  try {
+    window.history.replaceState(from, "");
+    window.history.pushState({ path: f.path, pos }, "");
+  } catch {}
+}
+window.addEventListener("popstate", (e) => {
+  const f = e.state && FILES.find((x) => x.path === e.state.path);
+  if (!f) return;
+  if (source && f !== file) return say("Finish the edit first: C-c C-c keeps it, C-c C-k drops it");
+  goTo(f, e.state.pos, true);
+  if (e.state.scrollTop != null) main.buffer.scrollTop = e.state.scrollTop;
+});
+
+// The tree.
+function rows() {
+  const out = [];
+  const walk = (prefix, depth) => {
+    const inside = FILES.filter((f) => f.path.startsWith(prefix));
+    const rest = (f) => f.path.slice(prefix.length);
+    for (const name of [...new Set(inside.filter((f) => rest(f).includes("/")).map((f) => rest(f).split("/")[0]))].sort()) {
+      const key = `d:${prefix}${name}`;
+      out.push({ kind: "folder", key, name, depth, files: inside.filter((f) => rest(f).startsWith(`${name}/`)).length });
+      if (open.has(key)) walk(`${prefix}${name}/`, depth + 1);
+    }
+    for (const f of inside.filter((x) => !rest(x).includes("/")).sort((a, b) => a.path.localeCompare(b.path))) {
+      const key = `f:${f.path}`;
+      out.push({ kind: "file", key, file: f, depth });
+      if (open.has(key)) headingsOf(f).forEach((h, k) => out.push({ kind: "heading", key: `h:${f.path}:${k}`, file: f, h, depth: depth + h.level }));
+    }
+  };
+  walk("", 0);
+  return out;
+}
+function drawTree() {
+  const list = make("div", "tree");
+  for (const r of rows()) {
+    const row = make("div", `row ${r.kind}${r.key === selected ? " selected" : ""}`);
+    row.dataset.key = r.key;
+    row.style.paddingLeft = `${8 + r.depth * 14}px`;
+    if (r.kind === "folder") row.append(make("span", "arrow", open.has(r.key) ? "▾" : "▸"), make("span", "label", `${r.name}/`), make("span", "count", String(r.files)));
+    else if (r.kind === "file") {
+      const heads = headingsOf(r.file);
+      const ties = heads.filter((h) => h.tie).length;
+      const count = make("span", "count", String(heads.length));
+      if (ties) count.append(" ", make("span", "tiemark", `↗${ties}`));
+      row.append(make("span", "arrow", open.has(r.key) ? "▾" : "▸"), make("span", "label", r.file.path.split("/").pop()), count);
+    } else {
+      if (r.h.todo) row.append(make("span", `word ${r.h.done ? "done" : "open"}`, r.h.todo));
+      row.append(make("span", "label", r.h.title));
+      if (r.h.tie) row.append(make("span", "tiemark", "↗"));
+    }
+    list.append(row);
+  }
+  const top = tree.buffer.scrollTop;
+  tree.buffer.replaceChildren(list);
+  tree.buffer.scrollTop = top;
+  const row = list.querySelector(".selected");
+  if (row) intoView(tree.buffer, row.getBoundingClientRect());
+}
+/** Selects a row of the tree, and shows what it names in the document window. */
+function pick(key, { toggle = false, focus = false } = {}) {
+  const r = rows().find((x) => x.key === key);
+  if (!r) return;
+  selected = key;
+  if (r.kind === "folder") {
+    if (toggle) open.has(key) ? open.delete(key) : open.add(key);
+  } else if (r.kind === "file") {
+    if (toggle) open.has(key) && r.file === file ? open.delete(key) : open.add(key);
+    focus && r.file !== file ? visit(r.file, null) : goTo(r.file, null, focus);
+  } else {
+    const pos = source ? r.h.start : titleStart(r.h);
+    focus && r.file !== file ? visit(r.file, pos) : goTo(r.file, pos, focus);
+  }
+  drawTree();
+}
+/** The tree selects the heading that holds the document's cursor. */
+function syncTree(pos) {
+  const k = headingsOf(file).findLastIndex((h) => h.start <= pos);
+  const parts = file.path.split("/");
+  for (let n = 1; n < parts.length; n++) open.add(`d:${parts.slice(0, n).join("/")}`);
+  const key = k >= 0 && open.has(`f:${file.path}`) ? `h:${file.path}:${k}` : `f:${file.path}`;
+  if (key === selected) return;
+  selected = key;
+  drawTree();
+}
+function otherWindow() {
+  if (tree.win.contains(document.activeElement)) goTo(file, null, true);
+  else tree.buffer.focus({ preventScroll: true });
+  modeline();
+}
+
+// Keys.
+const MOVES = {
+  "C-f": ["forward", "character"],
+  "C-b": ["backward", "character"],
+  "C-n": ["forward", "line"],
+  "C-p": ["backward", "line"],
+  "C-a": ["backward", "lineboundary"],
+  "C-e": ["forward", "lineboundary"],
+  "M-f": ["forward", "word"],
+  "M-b": ["backward", "word"],
+};
+function keyName(e) {
+  let key = e.code.startsWith("Key") && (e.ctrlKey || e.altKey) ? e.code.slice(3).toLowerCase() : e.key;
+  if (e.altKey && e.code === "Comma") key = e.shiftKey ? "<" : ",";
+  if (e.altKey && e.code === "Period") key = e.shiftKey ? ">" : ".";
+  return `${e.ctrlKey ? "C-" : ""}${e.altKey ? "M-" : ""}${key}`;
+}
+function treeKey(key) {
+  const all = rows();
+  const at = Math.max(0, all.findIndex((r) => r.key === selected));
+  const here = all[at];
+  if (key === "n" || key === "ArrowDown" || key === "C-n") pick(all[Math.min(at + 1, all.length - 1)].key);
+  else if (key === "p" || key === "ArrowUp" || key === "C-p") pick(all[Math.max(at - 1, 0)].key);
+  else if (key === "ArrowRight" || key === "Tab") {
+    if (here.kind !== "heading") open.add(here.key);
+    drawTree();
+  } else if (key === "ArrowLeft") {
+    if (here.kind !== "heading" && open.has(here.key)) open.delete(here.key);
+    // To the row that holds this one: the nearest row above with less indent.
+    else selected = all.findLast((r, k) => k < at && r.depth < here.depth && r.kind !== "heading")?.key ?? selected;
+    drawTree();
+  } else if (key === "Enter") pick(selected, { focus: true });
+  else if (key === "e") {
+    pick(selected, { focus: true });
+    if (here.kind !== "folder" && here.file === file) edit();
+  } else return false;
+}
+function documentKey(key, e) {
+  const link = caretIn(view) && caretIn(view).node.parentElement.closest("a.link");
+  if (key === "e") edit();
+  else if (key === "Tab" && e.shiftKey) cycleFolds();
+  else if (key === "Tab") toggleFold(headingAtCaret());
+  else if (key === "n" || key === "p") stepHeading(key === "n" ? 1 : -1);
+  else if (key === "Enter") link ? follow(link) : say("No link at the cursor");
+  else if (key === "M-.") {
+    const h = file.headings.findLast((x) => x.start <= (position() ?? 0));
+    say(h?.tie ? `Would show ${h.tie.source} in its conversation` : "This note is tied to no conversation");
+  } else if (key === "o") {
+    const pos = position() ?? 0;
+    say(`Would open ${file.path}:${file.text.slice(0, pos).split("\n").length} in Emacs`);
+  } else return false;
+}
+function sourceKey(key) {
+  if (key === "Escape") finish(true);
+  else if (key === "C-d") document.execCommand("forwardDelete");
+  else if (key === "C-k") {
+    const s = selection();
+    s.modify("extend", "forward", "lineboundary");
+    if (s.isCollapsed) s.modify("extend", "forward", "character");
+    document.execCommand("delete");
+  } else if (key !== "Tab") return false;
+}
+function sequence(keys, inTree, field) {
+  if (keys === "C-x o") otherWindow();
+  else if (keys === "C-c '") field ? finish(true) : inTree ? treeKey("e") : edit();
+  else if (keys === "C-c C-c") field ? finish(true) : inTree ? say("C-c C-c ticks a task in the document") : toggleTask();
+  else if (keys === "C-c C-k") field ? finish(false) : say("No edit is open");
+  else say(`${keys} does nothing here`);
+}
+frame.addEventListener("keydown", (e) => {
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+  const key = keyName(e);
+  const inTree = tree.win.contains(e.target);
+  const field = e.target.closest?.("pre.src");
+  message = "";
+  if (prefix) {
+    const keys = `${prefix} ${key}`;
+    prefix = "";
+    e.preventDefault();
+    if (key === "Escape" || key === "C-g") return modeline();
+    return sequence(keys, inTree, field);
+  }
+  if (key === "C-x" || (key === "C-c" && selection().isCollapsed)) {
+    prefix = key;
+    e.preventDefault();
+    return say(`${key}-`);
+  }
+  let taken = true;
+  if (inTree) taken = treeKey(key) !== false;
+  else if (MOVES[key]) selection().modify(e.shiftKey ? "extend" : "move", ...MOVES[key]);
+  else if (key === "C-v" || key === "M-v") for (let n = 0; n < 12; n++) selection().modify("move", key === "C-v" ? "forward" : "backward", "line");
+  else if (key === "M-<" || key === "M->") {
+    selection().selectAllChildren(field ?? view);
+    key === "M-<" ? selection().collapseToStart() : selection().collapseToEnd();
+  } else taken = (field ? sourceKey(key) : documentKey(key, e)) !== false;
+  if (!taken) return modeline();
+  e.preventDefault();
+  if (!inTree && caretIn(source ?? view)) intoView(main.buffer, caretRect());
+});
+
+// The rendered document takes the cursor and no text.
+for (const type of ["beforeinput", "paste", "cut", "drop"])
+  frame.addEventListener(type, (e) => {
+    if (!e.target.closest?.("pre.src")) e.preventDefault();
+  });
+let later = null;
+frame.addEventListener("input", () => {
+  clearTimeout(later);
+  later = setTimeout(() => {
+    if (!source) return;
+    draft = Org.parse(source.textContent).headings;
+    highlight();
+    drawTree();
+    modeline();
+  }, 60);
+});
+main.buffer.addEventListener("mousedown", (e) => {
+  if (source) return;
+  const box = e.target.closest?.(".box");
+  const mark = e.target.closest?.(".fold");
+  const chip = e.target.closest?.(".tie, .drawer");
+  if (!box && !mark && !chip) return;
+  e.preventDefault();
+  if (box) toggleTask(Number(box.dataset.at));
+  else if (mark) toggleFold(file.headings.findIndex((h) => h.start === Number(mark.parentElement.dataset.b.split(",")[0])));
+  else if (chip.classList.contains("drawer")) edit(Number(chip.dataset.b.split(",")[0]));
+  else say(`Would show ${file.headings.findLast((h) => h.start < Number(chip.dataset.b.split(",")[0])).tie.source} in its conversation`);
+});
+main.buffer.addEventListener("click", (e) => {
+  const link = e.target.closest?.("a.link");
+  if (link && !source) follow(link);
+});
+tree.buffer.addEventListener("click", (e) => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  // A click on a heading goes into the document there. A file or a folder opens, and the tree keeps the keys.
+  pick(row.dataset.key, { toggle: true, focus: row.classList.contains("heading") });
+});
+document.addEventListener("selectionchange", () => {
+  const pos = position();
+  if (pos != null && main.win.contains(document.activeElement)) {
+    lastPos = pos;
+    syncTree(pos);
+  }
+  modeline();
+});
+frame.addEventListener("focusin", modeline);
+frame.addEventListener("focusout", modeline);
+document.getElementById("reset").addEventListener("click", () => {
+  if (source) finish(false);
+  FILES.forEach((f, k) => Object.assign(f, Org.load([NOTES[k]])[0]));
+  folds.clear();
+  render();
+  main.buffer.scrollTop = 0;
+  drawTree();
+  say("The made-up notes are as they were");
+});
+
+render();
+drawTree();
+modeline();
+</script>
+<script>
+// A check of the page itself, for `#test` in the address, and `#edit` and `#contents` for a screenshot.
+const hash = location.hash.slice(1);
+const press = (key, more = {}) => {
+  const target = frame.contains(document.activeElement) ? document.activeElement : frame;
+  const code = /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : { ",": "Comma", "'": "Quote" }[key] ?? key;
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true, ...more }));
+};
+const chord = (...keys) => keys.forEach((k) => (k.length > 2 && k.startsWith("C-") ? press(k.slice(2), { ctrlKey: true }) : press(k)));
+/** Puts the cursor before `words` of the rendered document, 200 px under the window's top. */
+function cursorAt(words) {
+  const pos = file.text.indexOf(words);
+  revealAt(pos);
+  view.focus({ preventScroll: true });
+  setCaret(Org.caretFromSrc(view, pos));
+  main.buffer.scrollTop += caretRect().top - main.buffer.getBoundingClientRect().top - 200;
+  return pos;
+}
+if (hash === "edit") {
+  cursorAt("samples 16 keys");
+  press("e");
+}
+if (hash === "contents") {
+  cursorAt("How eviction works today");
+  press("Tab", { shiftKey: true });
+  press("Tab", { shiftKey: true });
+  press("Tab");
+}
+if (hash === "test")
+  (async () => {
+    const out = [];
+    let failed = 0;
+    const check = (name, ok, detail = "") => {
+      if (!ok) failed++;
+      out.push(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+    };
+    const tick = () => new Promise((done) => setTimeout(done, 90));
+    const row = (text) => [...tree.buffer.querySelectorAll(".row")].find((r) => r.querySelector(".label").textContent === text);
+    const near = (a, b) => Math.abs(a - b) <= 2;
+    try {
+      row("Write the patch").click();
+      await tick();
+      check("tree: a click on a heading puts the cursor there", document.activeElement === view && file.text.slice(position()).startsWith("TODO Write the patch"));
+      check("tree: it selects the heading of the cursor", tree.buffer.querySelector(".row.selected .label").textContent === "Write the patch");
+
+      const pos = cursorAt("samples 16 keys");
+      await tick();
+      check("tree: it follows the cursor", tree.buffer.querySelector(".row.selected .label").textContent === "How eviction works today");
+      const y = caretRect().top;
+      const top = main.buffer.scrollTop;
+      press("e");
+      check("e: the source shows, with the cursor at its place", source && position() === pos, `${position()} for ${pos}`);
+      check("e: the cursor's line keeps its height", near(caretRect().top, y), `${caretRect().top} for ${y}`);
+      document.execCommand("insertText", false, "XYZ ");
+      await tick();
+      check("edit: the mode line marks a changed text", main.line.textContent.includes("Editing *"));
+      chord("C-c", "C-k");
+      check("C-c C-k: the text is as before", !source && file.text === NOTES.find((f) => f.path === file.path).text && !view.textContent.includes("XYZ"));
+      check("C-c C-k: the cursor and the scroll are as before", position() === pos && main.buffer.scrollTop === top && near(caretRect().top, y), `${position()}, ${main.buffer.scrollTop} for ${top}`);
+
+      press("e");
+      document.execCommand("insertText", false, "XYZ ");
+      const y2 = caretRect().top;
+      chord("C-c", "C-c");
+      check("C-c C-c: the file has the edit", !source && file.text.includes("it XYZ samples 16 keys") && view.textContent.includes("XYZ samples"));
+      check("C-c C-c: the cursor keeps its place and its height", position() === pos + 4 && near(caretRect().top, y2), `${position()} for ${pos + 4}, ${caretRect().top} for ${y2}`);
+
+      chord("C-c", "'");
+      check("C-c ': the source shows", Boolean(source) && position() === pos + 4);
+      source.textContent = `${file.text}* A new heading\nWith a line of text.\n`;
+      source.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      check("edit: the tree shows the edit's headings", Boolean(row("A new heading")));
+      setCaret(placeIn(source, source.textContent.indexOf("With a line")));
+      press("Escape");
+      check("ESC: the file has the edit", !source && file.headings.at(-1).title === "A new heading" && Boolean(row("A new heading")));
+      check("ESC: the cursor is at its place", file.text.slice(position()).startsWith("With a line"));
+
+      cursorAt("Background");
+      const shown = () => [...view.children].filter((e) => !e.hidden).length;
+      const all = shown();
+      press("Tab");
+      check("TAB: folds the heading at the cursor", shown() < all && headingAtCaret() >= 0, `${shown()} of ${all}`);
+      press("Tab");
+      check("TAB: opens it again", shown() === all);
+      cursorAt("samples 16 keys");
+      press("Tab", { shiftKey: true });
+      check("S-TAB: the overview shows headings only, and the cursor is on one", [...view.querySelectorAll(":scope > p")].every((p) => p.hidden) && headingAtCaret() >= 0 && !hiddenNode(caretIn(view).node));
+      press("Tab", { shiftKey: true });
+      press("Tab", { shiftKey: true });
+      check("S-TAB: three times is all again", shown() === all);
+
+      cursorAt("the note on client timeouts");
+      const from = position();
+      view.querySelector('a.link[data-href^="id:"]').click();
+      await tick();
+      check("link: a note link shows the other file at its note", file.path === "projects/tidepool.org" && file.text.slice(position()).startsWith("Client timeouts"));
+      check("link: the tree follows", tree.buffer.querySelector(".row.selected .label").textContent === "Client timeouts");
+      window.history.back();
+      await new Promise((done) => window.addEventListener("popstate", () => setTimeout(done, 30), { once: true }));
+      check("Back: comes back to the link", file.path === "reports/eviction-report.org" && position() === from, `${file.path} ${position()} for ${from}`);
+      window.history.forward();
+      await new Promise((done) => window.addEventListener("popstate", () => setTimeout(done, 30), { once: true }));
+      check("Forward: goes to the note again", file.path === "projects/tidepool.org" && file.text.slice(position()).startsWith("Client timeouts"));
+      window.history.back();
+      await new Promise((done) => window.addEventListener("popstate", () => setTimeout(done, 30), { once: true }));
+
+      press("e");
+      row("inbox.org").click();
+      check("edit: another file waits for the edit's end", Boolean(source) && file.path === "reports/eviction-report.org" && message.startsWith("Finish"));
+      chord("C-c", "C-k");
+      view.querySelector(".li:not(.checked) .box").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      check("task: a click ticks it in the file", file.text.includes("- [X] Replay with 64 clients"));
+    } catch (err) {
+      failed++;
+      out.push(`FAIL threw: ${err.stack ?? err}`);
+    }
+    const box = document.getElementById("test-out");
+    box.hidden = false;
+    box.textContent = `${failed ? "FAILED" : "PASSED"} ${out.length - failed}/${out.length}\n${out.join("\n")}`;
+  })();
+</script>
+</body>
+</html>
