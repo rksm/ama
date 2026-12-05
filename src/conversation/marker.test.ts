@@ -13,6 +13,7 @@ import {
   newMarkerId,
   newMergeId,
   PI_MARKER_TYPE,
+  PI_MERGE_TYPE,
   promptMerge,
   readMarker,
   readMergeEnd,
@@ -228,6 +229,51 @@ test("a merge's markers read back, as dividers and from a prompt", () => {
   expect(readMergeMarker(text.replace(merge.id, "bm-1"))).toBeNull();
   expect(readMergeEnd(`<branch-merge-end id="bm-1" name="x"/>`)).toBeNull();
   expect(readMergeMarker("<branch-merge>")).toBeNull();
+});
+
+test("each parser reads a merge's markers in the lines that the merge writes", () => {
+  const open = mergeMarkerText(merge);
+  const end = mergeEndText(merge.id, "x");
+  const claude = (content: string) =>
+    claudeItems(
+      {
+        type: "user",
+        uuid: "u1",
+        timestamp: time,
+        message: { role: "user", content },
+      },
+      undefined,
+    );
+  const pi = (content: string) =>
+    piItems(
+      {
+        type: "custom_message",
+        id: "e3",
+        parentId: "e2",
+        timestamp: time,
+        customType: PI_MERGE_TYPE,
+        content,
+        display: false,
+      },
+      undefined,
+    );
+  const codex = (text: string) =>
+    codexItems(
+      {
+        timestamp: time,
+        type: "response_item",
+        payload: {
+          type: "message",
+          role: "developer",
+          content: [{ type: "input_text", text }],
+        },
+      },
+      undefined,
+    );
+  for (const parse of [claude, pi, codex]) {
+    expect(parse(open)).toEqual([markerDivider(open, time) as Item]);
+    expect(parse(end)).toEqual([markerDivider(end, time) as Item]);
+  }
 });
 
 test("markMerged marks the entries of a merge of turns as history", () => {

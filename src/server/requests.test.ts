@@ -1783,3 +1783,115 @@ test("Rewind and Edit refuse an entry of an earlier stint, and turn the page's o
   );
   expect(calls.map((c) => c.request.type)).toEqual(["switch", "rewind"]);
 });
+
+// Merges (BRANCHES.org, "Merges"): the target is a1, the source src.
+
+/** A setup whose machine also lists the open agent src with a conversation. */
+function mergeSetup(answer: Parameters<typeof setup>[1]) {
+  const set = setup({}, answer);
+  const conversation: Conversation = {
+    source: "ama:claude",
+    agent: "claude",
+    kind: "id",
+    value: "s-1",
+    configDir: "/c",
+  };
+  set.store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    agents: [
+      agentOf(record({})),
+      agentOf(
+        record({
+          id: "src",
+          name: "the try",
+          harness: "claude",
+          model: "opus",
+          conversation,
+        }),
+      ),
+    ],
+  });
+  return { ...set, conversation };
+}
+
+test("GET merge previews through the target's runner, and the draft asks the source", async () => {
+  const plan = {
+    ok: true,
+    from: 0,
+    upto: 99,
+    blocks: [{ at: 5, kind: "reply", text: "Found it.", time: null }],
+    turns: {
+      prompts: 1,
+      replies: 1,
+      calls: 0,
+      tokens: 6,
+      tokensWithoutCalls: 6,
+    },
+    as: "history",
+    context: null,
+  };
+  const { calls, route, conversation } = mergeSetup((request) =>
+    request.type === "side" ? { ok: true, answer: "We found it." } : plan,
+  );
+  const res = await route("merge", { source: "src" }, "GET");
+  const { ok: _, ...rest } = plan;
+  expect(await res.json()).toEqual({
+    source: {
+      agent: "src",
+      name: "the try",
+      harness: "claude",
+      model: "opus",
+      closed: false,
+    },
+    ...rest,
+  });
+  expect(calls[0]).toMatchObject({
+    id: "a1",
+    request: {
+      type: "merge",
+      preview: true,
+      way: "turns",
+      from: 0,
+      source: { agent: "src", conversation },
+    },
+  });
+  const draft = await route("merge-draft", { source: "src" }, "GET");
+  expect(await draft.json()).toEqual({ draft: "We found it.", by: "side" });
+  expect(calls[1]).toMatchObject({ id: "src", request: { type: "side" } });
+  expect((await route("merge", { source: "nobody" }, "GET")).status).toBe(404);
+  expect((await route("merge", { source: "a1" }, "GET")).status).toBe(400);
+});
+
+test("POST merge sends the way's body to the target, and closes the source when asked", async () => {
+  const { calls, route } = mergeSetup((request) =>
+    request.type === "merge"
+      ? { ok: true, merge: "bm-1", as: "prompt", queued: { id: "x", rev: 3 } }
+      : { ok: true },
+  );
+  const res = await route("merge", {
+    source: "src",
+    way: "blocks",
+    blocks: [5],
+    closeSource: true,
+  });
+  expect(await res.json()).toEqual({
+    ok: true,
+    merge: "bm-1",
+    as: "prompt",
+    queued: true,
+    sourceClosed: true,
+  });
+  expect(calls.map((c) => [c.id, c.request.type])).toEqual([
+    ["a1", "merge"],
+    ["src", "close"],
+  ]);
+  expect(calls[0]?.request).toMatchObject({
+    way: "blocks",
+    blocks: [5],
+    calls: true,
+  });
+  expect((await route("merge", { source: "src", way: "message" })).status).toBe(
+    400,
+  );
+  expect(calls).toHaveLength(2);
+});

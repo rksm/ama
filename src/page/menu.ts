@@ -102,6 +102,7 @@ function menu(): HTMLElement {
     item.run();
   });
   made.addEventListener("keydown", (e) => {
+    if (!menuOpen()) return;
     const key = keyName(e);
     const step = menuStep(key);
     if (step) {
@@ -317,6 +318,10 @@ export function closeMenu(refocus = true): void {
   closed = undefined;
   anchor?.setAttribute("aria-expanded", "false");
   if (refocus && anchor?.isConnected) anchor.focus();
+  // An anchor that takes no focus, such as a transient's block, leaves the
+  // focus with the page, not on a hidden item.
+  if (element.contains(document.activeElement))
+    (document.activeElement as HTMLElement).blur();
   anchor = null;
   done?.();
 }

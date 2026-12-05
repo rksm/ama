@@ -1293,7 +1293,7 @@
   .side-line .went {
     color: var(--focus);
   }
-  /* A branch's name as a chip, which opens its page (merge-box.ts). */
+  /* A branch's name as a chip, which opens its page (branch-page.ts). */
   .branch-chip {
     display: inline-block;
     max-width: 32ch;
@@ -1463,6 +1463,44 @@
     .merge-hint {
       display: none;
     }
+  }
+
+  /* A merge's divider (conversation.ts, mergeNode): the source as a chip, and a merge as a prompt's body under a bar in the branches' color. */
+  .merge-divider > .head .who {
+    color: var(--branch);
+  }
+  .merge-divider .head .branch-chip {
+    margin: 0 1ch;
+  }
+  .merge-body {
+    margin: 4px 0 4px 15px;
+    padding-left: 12px;
+    font-family: var(--prose);
+    border-left: 2px solid var(--branch);
+  }
+  /* What a merge of turns brought, and the blocks that a branch shares with its parent, fold into one line (blocks.ts). */
+  .run[data-fold="merged"] > .run-toggle,
+  .run[data-fold="shared"] > .run-toggle {
+    color: var(--branch);
+  }
+  .entry.merged {
+    border-left: 2px solid var(--branch-wash);
+  }
+  /* The line under a block that branches leave from (branch-page.ts). */
+  .branch-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 1ch;
+    padding: 2px 6px 2px 15px;
+    font-size: 13px;
+  }
+  .branch-line .muted {
+    color: var(--dim);
+  }
+  .branch-chip.closed {
+    color: var(--dim);
+    border-style: dashed;
   }
 
   /* A pinned block names it under its head, in the gutter (pins.ts). */
@@ -1718,7 +1756,7 @@
       visibility: visible;
     }
   }
-  .prompt.rewound .rewind {
+  .prompt:is(.rewound, .merged) .rewind {
     display: none;
   }
   :scope:not([data-rewind]) .prompt .rewind {

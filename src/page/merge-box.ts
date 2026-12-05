@@ -24,9 +24,15 @@ import {
   type MergePlan,
   type MergeWay,
 } from "../view/merge.ts";
-import { agentHref } from "./agent-links.ts";
 import { agentUrl, getJson, postJson } from "./agent-panel.ts";
+import { chip } from "./branch-page.ts";
 import { echo } from "./keyboard.ts";
+import {
+  mergedText,
+  mergeTokens,
+  pickedBlocks,
+  shareText,
+} from "./merge-plan.ts";
 
 /** A merge that waits in its target's box. */
 export interface PendingMerge {
@@ -170,47 +176,6 @@ function ask(machine: string, agent: string): void {
       mine.drafting = false;
       if (asked.get(key) === mine) changed(key);
     });
-}
-
-/** The blocks that a merge by blocks brings: the picked ones, or else the source's last reply. */
-export function pickedBlocks(
-  merge: Pick<PendingMerge, "picked">,
-  plan: Pick<MergePlan, "blocks">,
-): number[] {
-  if (merge.picked) return merge.picked;
-  const last = plan.blocks.findLast((b) => b.kind === "reply");
-  return last ? [last.at] : [];
-}
-
-/**
- * About how many tokens the merge adds to the target's context: a text's
- * length over 4, as the server's estimate of a merge of turns counts.
- */
-export function mergeTokens(
-  merge: Pick<PendingMerge, "way" | "text" | "picked" | "calls">,
-  plan: Pick<MergePlan, "blocks" | "turns">,
-): number {
-  if (merge.way === "turns")
-    return merge.calls ? plan.turns.tokens : plan.turns.tokensWithoutCalls;
-  if (merge.way === "message") return Math.ceil((merge.text ?? "").length / 4);
-  const picked = new Set(pickedBlocks(merge, plan));
-  return Math.ceil(
-    plan.blocks
-      .filter((b) => picked.has(b.at))
-      .reduce((n, b) => n + b.text.length, 0) / 4,
-  );
-}
-
-/** What the box says the merge takes of the target's context. */
-export function shareText(
-  tokens: number,
-  context: MergePlan["context"],
-  target: string,
-): string {
-  if (!context?.window) return `about ${tokens.toLocaleString("en-US")} tokens`;
-  const share = Math.max(1, Math.round((tokens / context.window) * 100));
-  const now = Math.round((context.tokens / context.window) * 100);
-  return `about ${share}% of ${target}'s context, which is ${now}% full`;
 }
 
 /** Why the box cannot merge now, or null. */
@@ -574,33 +539,6 @@ export function createMergeBox(options: {
   };
 }
 
-/** What the echo area says after a merge. */
-export function mergedText(
-  merge: Pick<PendingMerge, "sourceName" | "targetName" | "way">,
-  answer: Pick<MergeAnswer, "as" | "queued" | "sourceClosed">,
-): string {
-  const how =
-    merge.way === "turns"
-      ? answer.as === "history"
-        ? "as history"
-        : "as one prompt with its turns"
-      : merge.way === "blocks"
-        ? "as picked blocks"
-        : "as a message";
-  const when = answer.queued
-    ? answer.as === "history"
-      ? ", after the running turn"
-      : ", queued"
-    : "";
-  const closed =
-    answer.sourceClosed === true
-      ? `, and closed ${merge.sourceName}`
-      : answer.sourceClosed === false
-        ? `. ${merge.sourceName} did not close`
-        : "";
-  return `Merged ${merge.sourceName} into ${merge.targetName} ${how}${when}${closed}`;
-}
-
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
@@ -612,15 +550,6 @@ function clockOf(time: string | null): string {
   if (Number.isNaN(ms)) return "";
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-/** A branch's chip, which opens its page through the frame's agent links. */
-export function chip(name: string, agent: string): HTMLAnchorElement {
-  const link = el("a", "branch-chip", name) as HTMLAnchorElement;
-  link.href = agentHref(agent);
-  link.dataset.agent = agent;
-  link.title = `Open ${name}`;
-  return link;
 }
 
 function el(

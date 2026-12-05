@@ -275,8 +275,14 @@ function userItems(e: Line, time: string | null): Item[] {
     }
   }
   if (!text && images.length === 0) return items;
-  // The marker of a harness switch is an isMeta line (marker.ts).
-  const marker = e.isMeta ? markerDivider(text, time) : null;
+  // The marker of a harness switch is an isMeta line (marker.ts). A merge's
+  // markers come as plain user lines from a running Claude's input, and
+  // their strict ID keeps a prompt out.
+  const found = markerDivider(text, time);
+  const marker =
+    found?.kind === "divider" && (e.isMeta || found.merge || found.mergeEnd)
+      ? found
+      : null;
   if (e.isCompactSummary) {
     items.push({ kind: "divider", label: "Compacted", text, time });
   } else if (marker) {

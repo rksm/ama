@@ -32,7 +32,12 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import { claudeLines, claudeProject } from "../conversation/claude-writer.ts";
+import {
+  type ClaudeMessage,
+  claudeLines,
+  claudeMessages,
+  claudeProject,
+} from "../conversation/claude-writer.ts";
 import { readMarker } from "../conversation/marker.ts";
 import { type Answer, pendingQuestion } from "../conversation/question.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -48,6 +53,7 @@ import type {
   AdapterOptions,
   HarnessRequest,
   History,
+  MergeHistory,
   Prompt,
   Settings,
 } from "./adapter.ts";
@@ -129,6 +135,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
    * Claude ignores an instruction in a deny's message (E2).
    */
   let reason: string | null = null;
+  /** While a merge runs: what Claude's result for a user frame calls. */
+  let merging: (() => void) | null = null;
   /**
    * Asks Robert, and resolves with what his answer gives Claude, or with
    * `stopped` when the signal aborts first: an interrupt aborts it, and
@@ -241,6 +249,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   interface Run {
     q: Query;
     send(prompt: Prompt, priority?: "next"): Promise<void>;
+    /** Writes a frame of a merge to Claude's input (merge). */
+    frame(frame: object): Promise<void>;
+    /** Reads the context, the model, and the effort again. */
+    readState(): Promise<void>;
     /**
      * Resolves with Claude's answer to the SDK's initialize once Claude has
      * started, or rejects with its reason after it ended.
@@ -269,6 +281,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     // stdin. One that Claude never took fails, so that the runner keeps it in
     // the queue.
     type Item = {
+      // A frame of a merge can be an assistant message too (merge).
       message: SDKUserMessage;
       taken: () => void;
       failed: (err: Error) => void;
@@ -302,6 +315,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         item?.failed(new Error("Claude has ended"));
       }
       handing = null;
+    }
+    async function frame(message: object) {
+      if (ended) throw new Error("Claude has ended");
+      await new Promise<void>((taken, failed) => {
+        inbox.push({ message: message as SDKUserMessage, taken, failed });
+        wake();
+      });
     }
     async function send(prompt: Prompt, priority?: "next") {
       if (ended) throw new Error("Claude has ended");
@@ -457,6 +477,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         case "system":
           // Each turn starts with an init, also one that a task notification
           // starts without a prompt (E3). It names the model and the mode.
+          // A frame of a merge starts no turn.
+          if (message.subtype === "init" && merging) return;
           if (message.subtype === "init") {
             run.working = true;
             onEvent({ type: "activity", activity: "working" });
@@ -540,6 +562,12 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           return;
         }
         case "result":
+          // Claude takes each user frame of a merge with a result of no
+          // turn, which ends no turn.
+          if (merging && message.num_turns === 0) {
+            merging();
+            return;
+          }
           calls.clear();
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
@@ -561,6 +589,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     const run: Run = {
       q,
       send,
+      frame,
+      readState,
       ready: Promise.resolve({}),
       working: false,
       stop: async () => {
@@ -781,6 +811,69 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   }
 
   /**
+   * Appends a merge's turns to the running Claude's conversation, as frames
+   * on its input, one at a time (BRANCHES.org, "Merges"). Claude takes a
+   * user frame with shouldQuery false into the transcript and answers it
+   * with a result of no turn. It takes an assistant frame as an assistant
+   * message without an answer, and writes it with the next user frame, so
+   * the adapter waits only for the user frames' results, and the end marker
+   * is a user frame. A frame during a turn goes nowhere, and a user frame
+   * that the adapter sent before the frame ahead of it was taken could
+   * swap with it (research of 2026-12-05, and a check with Claude Code
+   * 2.1.337).
+   */
+  async function merge(history: MergeHistory) {
+    const run = live;
+    if (run.working) throw new Error("Claude works on a turn");
+    const marker = (text: string): ClaudeMessage => ({
+      type: "user",
+      message: { role: "user", content: text },
+      time: null,
+    });
+    const messages = [
+      marker(history.marker),
+      ...claudeMessages(history.items),
+      marker(history.end),
+    ];
+    try {
+      for (const { type, message } of messages) {
+        const fields = {
+          type,
+          uuid: crypto.randomUUID(),
+          session_id: current,
+          parent_tool_use_id: null,
+        };
+        if (type === "user") {
+          const taken = new Promise<void>((resolve) => {
+            merging = resolve;
+          });
+          await run.frame({
+            ...fields,
+            message,
+            shouldQuery: false,
+            // The source's prompts were Robert's, and a prompt without it
+            // shows as context.
+            origin: { kind: "human" },
+          });
+          await inTime(taken, FRAME_MS, "Claude did not take a frame");
+        } else {
+          await run.frame({
+            ...fields,
+            message: {
+              ...message,
+              stop_sequence: null,
+              usage: { input_tokens: 0, output_tokens: 0 },
+            },
+          });
+        }
+      }
+    } finally {
+      merging = null;
+    }
+    void run.readState();
+  }
+
+  /**
    * Goes back to before a prompt: restores the files first, if asked, then
    * resumes the conversation at the prompt's parent in a new query (E9).
    * The transcript shows the rewind only once the next turn hangs off the
@@ -912,6 +1005,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       }
       Object.assign(known, settings);
     },
+    merge,
     rewind: (promptId, files) => {
       rewinding = rewind(promptId, files);
       return rewinding;
@@ -1065,6 +1159,20 @@ function spawned(child: HarnessProcess): SpawnedProcess {
     events.emit("exit", code, signal);
   });
   return process as SpawnedProcess;
+}
+
+/** How long Claude may take to answer a user frame of a merge. */
+const FRAME_MS = 30_000;
+
+/** Rejects with `what` when the promise takes longer than `ms`. */
+function inTime<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(what)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /** The transcript of a conversation in the config folder, or null. */

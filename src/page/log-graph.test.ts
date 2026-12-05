@@ -25,12 +25,26 @@ const turn = (
   context: number | null = null,
 ): TurnJson => ({
   number,
-  prompt: { at, n: 0 },
+  prompt: { at, n: 0, block: `${at}.0.${time.toString(36)}` },
   time,
   text: `prompt ${number} at ${at}\nmore`,
   replies: [
-    { at: at + 10, n: 0, time: time + 1, text: `reply ${number}`, final: true },
-    { at: at + 5, n: 0, time: time + 1, text: "note", final: false },
+    {
+      at: at + 10,
+      n: 0,
+      block: null,
+      time: time + 1,
+      text: `reply ${number}`,
+      final: true,
+    },
+    {
+      at: at + 5,
+      n: 0,
+      block: null,
+      time: time + 1,
+      text: "note",
+      final: false,
+    },
   ],
   context,
 });
@@ -58,7 +72,7 @@ const FAMILY: FamilyJson = {
       ],
       merges: [
         {
-          entry: { at: 700, n: 0 },
+          entry: { at: 700, n: 0, block: null },
           time: 4000,
           after: 3,
           source: "b",

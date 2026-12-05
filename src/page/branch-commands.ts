@@ -39,9 +39,10 @@ export interface BranchAt {
   branch: string;
   /**
    * The block at point, in the offsets of the page of that branch's
-   * `conversation`, or null for the branch's newest block.
+   * `conversation`, or null for the branch's newest block. The commands
+   * read only its offset and place.
    */
-  block: EntryRef | null;
+  block: Pick<EntryRef, "at" | "n"> | null;
   /** The key of the current branch: the one whose conversation last had the cursor. */
   current: string;
   /** The element that the menu hangs from, such as the row or the selected block. */

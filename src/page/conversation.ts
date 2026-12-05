@@ -33,6 +33,8 @@ import {
   type Entry,
   type Image,
   imageFromUrl,
+  type Merge,
+  markMerged,
   rewindRanges,
   viewPrefix,
 } from "../conversation/entries.ts";
@@ -132,6 +134,13 @@ import {
   openMergeMenu,
   openSideMenu,
 } from "./branch-commands.ts";
+import {
+  branchesLeaving,
+  branchLine,
+  chip,
+  parentName,
+  sharedBefore,
+} from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
@@ -533,6 +542,20 @@ export function openConversation(
     const stint = stintOf(at);
     return stint === stints.at(-1) ? undefined : stint;
   };
+  /**
+   * Whether the entry at `at` came with a merge, as its marker or as one of
+   * the turns that a merge brought as history (markMerged): Rewind and Edit
+   * refuse it.
+   */
+  const mergedEntry = (at: number): boolean =>
+    markMerged(
+      [...entries.values()].sort((a, b) => a.at - b.at || a.n - b.n),
+    ).some(
+      (e) =>
+        e.at === at &&
+        (e.merged !== undefined ||
+          (e.kind === "divider" && (e.merge || e.mergeEnd) !== undefined)),
+    );
   let loadingOlder = false;
   let olderError: string | null = null;
 
@@ -558,6 +581,14 @@ export function openConversation(
   let subagentByCall = new Map<string, Subagent>();
   /** Why the last load of the list failed, or null. */
   let subagentError: string | null = null;
+  /**
+   * The agent's family (family.ts), for the branch menus, and on a branch's
+   * page for the fold of the blocks that it shares with its parent and the
+   * lines of the branches that leave (branch-page.ts), and why its last ask
+   * failed.
+   */
+  let family: FamilyJson | null = null;
+  let familyError: string | null = null;
 
   // ---------------------------------------------------------------------------
   // The live stream
@@ -1554,6 +1585,13 @@ export function openConversation(
     }
     return "ok";
   }
+
+  if (subagentId === null)
+    watchFamily(`${machine}:${pane}`, signal, (state) => {
+      family = state.family;
+      familyError = state.error;
+      update("live");
+    });
 
   if (closed)
     onPins(
@@ -2581,10 +2619,8 @@ export function openConversation(
         if (node !== old?.node && block.key === blockEditor?.key)
           mountLater = true;
         node.classList.toggle("in-run", run !== null);
-        node.classList.toggle(
-          "rewound",
-          run?.classList.contains("rewound") ?? false,
-        );
+        node.classList.toggle("rewound", run?.dataset.fold === "rewind");
+        node.classList.toggle("merged", run?.dataset.fold === "merged");
         // A run's items are in its group, so a folded run's header takes the
         // selection from them (keepSelection in keys.ts).
         if (run) node.dataset.group = run.dataset.group;
@@ -2600,9 +2636,14 @@ export function openConversation(
           (thinking && !showThinking);
         order.add(node);
       };
-      for (const block of blocks(sorted)) {
-        if (block.kind !== "run" && block.kind !== "rewind") {
+      const branch = family?.branches.find((b) => b.id === pane);
+      const leaving =
+        family && branch ? branchesLeaving(family, branch) : new Map();
+      for (const block of blocks(sorted, sharedBefore(branch, sorted))) {
+        if (!("items" in block)) {
           place(block, null);
+          const line = leaving.get(block.key);
+          if (line) order.add(branchLine(machine, block.key, line));
           continue;
         }
         // A run keeps its header while it grows at either end, so that it
@@ -2612,18 +2653,20 @@ export function openConversation(
             .map((item) => runs.get(item.key))
             .find(
               (found) =>
-                found &&
-                !order.has(found) &&
-                found.classList.contains("rewound") ===
-                  (block.kind === "rewind"),
+                found && !order.has(found) && found.dataset.fold === block.kind,
             ) ?? runHeader();
+        header.dataset.fold = block.kind;
         header.classList.toggle("rewound", block.kind === "rewind");
         const label =
-          block.kind !== "rewind"
+          block.kind === "run"
             ? runLabel(block)
-            : isLocal(block.items)
-              ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
-              : rewindLabel(block);
+            : block.kind === "shared"
+              ? `${block.items.length} blocks from ${family && branch ? parentName(family, branch) : "the parent"}`
+              : block.kind === "merged"
+                ? `${countLabel(block.items.flatMap(entriesOf))}, merged from ${mergedFrom(block.items)}`
+                : isLocal(block.items)
+                  ? `${rewindLabel(block)}. The agent records the rewind with your next prompt.`
+                  : rewindLabel(block);
         const toggle = header.firstElementChild as HTMLElement;
         if (toggle.textContent !== label) toggle.textContent = label;
         const open = block.items.some((item) =>
@@ -2702,6 +2745,20 @@ export function openConversation(
         );
       }
       return cutOff;
+    }
+
+    /** The name of the source of the merge of turns that brought these items, as its opening divider names it. */
+    function mergedFrom(items: ItemBlock[]): string {
+      const first = items[0] && entriesOf(items[0])[0];
+      const opening = loaded()
+        .filter(
+          (e) => e.kind === "divider" && e.merge && first && e.at <= first.at,
+        )
+        .sort((a, b) => a.at - b.at)
+        .at(-1);
+      return opening?.kind === "divider" && opening.merge
+        ? opening.merge.source.name
+        : "another branch";
     }
 
     /** Whether a rewind fold is the page's own: its first entry lies in the local rewind's range. */
@@ -2949,6 +3006,7 @@ export function openConversation(
               body.append(el("div", "text", entry.text), ...showAll([entry])),
           );
         case "divider": {
+          if (entry.merge) return mergeNode(entry, entry.merge);
           const node = el("div", "divider");
           const top = head(entry.label, entry.time);
           // A harness switch's divider starts each later stint, and its text
@@ -2992,6 +3050,40 @@ export function openConversation(
           return node;
         }
       }
+    }
+
+    /**
+     * A merge's divider (BRANCHES.org, "Merges"): "Merged from" the source,
+     * as a chip that opens it, and how; for a merge as a prompt, its body.
+     * The turns of a merge as history fold under it (blocks.ts).
+     */
+    function mergeNode(
+      entry: Extract<Entry, { kind: "divider" }>,
+      merge: Merge,
+    ): HTMLElement {
+      const node = el("div", "divider merge-divider");
+      const how =
+        merge.way === "message"
+          ? "as a message"
+          : merge.way === "blocks"
+            ? "as picked blocks"
+            : merge.as === "history"
+              ? "all its turns, as history"
+              : "all its turns, as one prompt";
+      node.append(
+        head(
+          "Merged from",
+          entry.time,
+          chip(merge.source.name, `${machine}:${merge.source.agent}`),
+          el("span", "muted", how),
+        ),
+      );
+      if (entry.text)
+        node.append(
+          html("markdown merge-body", markdown.prompt(entry.text, machine)),
+          ...showAll([entry]),
+        );
+      return node;
     }
 
     /**
@@ -3156,9 +3248,9 @@ export function openConversation(
       { keys: string[]; build?: () => void }
     >();
 
-    /** The key in `opened` of a run's item, apart from the item's own fold, and a rewind fold's apart from a run's. */
+    /** The key in `opened` of a run's item, apart from the item's own fold, and a fold's apart from a run's, by the fold's kind. */
     const runKey = (header: HTMLElement, item: string) =>
-      `${header.classList.contains("rewound") ? "rewind" : "run"} ${item}`;
+      `${header.dataset.fold ?? "run"} ${item}`;
 
     function details(
       className: string,
@@ -3550,15 +3642,6 @@ export function openConversation(
     });
     agentPanel.node.before(mergeBox.node);
 
-    // The family of the conversation (family.ts), for the branch menus.
-    let family: FamilyJson | null = null;
-    let familyError: string | null = null;
-    if (subagentId === null && !boxed)
-      watchFamily(`${machine}:${pane}`, signal, (state) => {
-        family = state.family;
-        familyError = state.error;
-      });
-
     const bar = root.querySelector("header") as HTMLElement;
     const dock = byId("dock");
     let dockFrame = 0;
@@ -3919,9 +4002,7 @@ export function openConversation(
       if (line === undefined) void loadPinLine(at);
       return (
         (line ? blocks(line) : [])
-          .flatMap((b) =>
-            b.kind === "run" || b.kind === "rewind" ? b.items : [b],
-          )
+          .flatMap((b) => ("items" in b ? b.items : [b]))
           .find((b) => blockAddress(b) === address) ?? null
       );
     }
@@ -5063,6 +5144,8 @@ export function openConversation(
       if (!EDITS.includes(program))
         return "Only Claude, Codex, Pi, and Antigravity conversations can change";
       if (dropped(loaded(), at)) return "A rewind dropped this entry";
+      if (mergedEntry(at))
+        return "A merge brought this entry: an edit changes only the conversation's own entries";
       const earlier = earlierStint(at);
       if (earlier)
         return `This entry ran in ${sideName(earlier)}, before a harness switch: an edit changes only an entry since the newest switch`;
@@ -5964,6 +6047,10 @@ export function openConversation(
       if (prompt?.kind !== "prompt")
         return echo("Select a prompt to rewind to");
       if (dropped(all, at)) return echo("A rewind dropped this prompt already");
+      if (mergedEntry(at))
+        return echo(
+          "A merge brought this prompt: a rewind goes back only to a prompt of the conversation's own",
+        );
       const earlier = earlierStint(at);
       if (earlier)
         return echo(
@@ -6425,7 +6512,12 @@ export function openConversation(
       // click does. A closed or gone agent and a subagent have no panel, so
       // otherwise RET does nothing there.
       prompt: () => {
-        const link = linkAtCursor();
+        // On a merge or a line of branches, RET opens the (first) branch.
+        const link =
+          linkAtCursor() ??
+          selectedBlock()?.querySelector<HTMLAnchorElement>(
+            ":scope.branch-line a.branch-chip, :scope.merge-divider a.branch-chip",
+          );
         if (link) link.click();
         else agentPanel.focus();
       },

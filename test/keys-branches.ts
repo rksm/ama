@@ -1,34 +1,31 @@
-// Keyboard check of the log of a conversation's branches in headless Chrome
-// (src/page/log.ts, BRANCHES.org, "The log"). `just keys` runs it with the
-// other key checks.
+// Browser check of the conversation page's side of branches and merges
+// (BRANCHES.org, chunk D). Run it with `just keys ./test/keys-branches.ts`.
 //
-// The family is real: a fake agent on a Claude Code transcript that the
-// check writes, and branches that the fork route starts at its blocks, whose
-// transcripts the check writes too, since the fake writes none. The log
-// reads it through GET /api/branches, as on Robert's dashboard.
+// A fake agent "root" continues a Claude Code conversation that the check
+// writes: three turns, and a merge by message from an earlier branch. F on
+// its second reply opens the branch dialog, which starts the branch "try b"
+// after that turn. The check then writes the branch's transcript: the two
+// shared turns and one of its own. The root's page shows the line of the
+// branch that leaves after its second turn, and the branch's page folds the
+// shared blocks. The menus of C-c g open, the side chat starts at a block,
+// and the merge box shows each way and merges all of the branch's turns
+// into the root, as history, which the fake appends to the transcript. It
+// stops only its own units.
 
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  expect,
-  setDefaultTimeout,
-  test,
-} from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { OlderPage } from "../src/server/conversation.ts";
-import type { FamilyJson } from "../src/view/branches.ts";
+import { mergeMarkerText } from "../src/conversation/marker.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
-  cdp,
   js,
   load,
   press,
-  selected,
   startChrome,
   startTestDashboard,
   stopChrome,
+  text,
+  type,
   until,
 } from "./browser.ts";
 import {
@@ -39,422 +36,329 @@ import {
 } from "./fake-session.ts";
 
 const session = fakeSession("branches");
-/** The config folder of the agents' Claude. */
 const CLAUDE_DIR = join(session.dir, "claude");
-const PROJECT = join(CLAUDE_DIR, "projects", "-tmp");
-const TRANSCRIPT = { agent: "claude", configDir: CLAUDE_DIR };
+const TRANSCRIPTS = join(CLAUDE_DIR, "projects", "-tmp");
+const rootSession = crypto.randomUUID();
 
 setDefaultTimeout(CHECK_MS);
 
-// ---------------------------------------------------------------------------
-// The transcripts, as Claude writes them
-
-/** The family's turns: their prompts, their replies, and their minutes before now. */
-const R1 = ["Calls drop for good when the relay restarts. Find out why.", 60];
-const R2 = ["What does B need on the relay's side?", 53];
-const R3 = ["Start with A. Keep the patch small.", 47];
-const R4 = ["Fix the flaky test of the drain step.", 35];
-const B3 = [
-  "Build B instead of A: the going-away frame with a resume token.",
-  46,
-];
-const B4 = ["Make the token stateless, signed with the relay's key.", 30];
-const C4 = ["Does it need Redis? Could the token be stateless?", 44];
-type Turn = typeof R1;
-
-/** A transcript of the turns, each a prompt and a reply a minute later, with the context's use. */
-function transcript(sessionId: string, turns: Turn[]): string {
-  let parent: string | null = null;
-  let used = 20_000;
-  const line = (minutes: number, record: object) => {
-    const uuid = crypto.randomUUID();
-    const text = `${JSON.stringify({
-      ...record,
-      uuid,
-      parentUuid: parent,
-      sessionId,
-      cwd: "/tmp",
-      timestamp: new Date(Date.now() - minutes * 60_000).toISOString(),
-    })}\n`;
-    parent = uuid;
-    return text;
-  };
-  return turns
-    .map(([prompt, minutes]) => {
-      used += 15_000;
-      return (
-        line(Number(minutes), {
-          type: "user",
-          message: { role: "user", content: String(prompt) },
-        }) +
-        line(Number(minutes) - 1, {
-          type: "assistant",
-          message: {
-            role: "assistant",
-            model: "claude-opus-5-5",
-            content: [{ type: "text", text: `Done: ${prompt}` }],
-            stop_reason: "end_turn",
-            usage: { input_tokens: used, output_tokens: 500 },
-          },
-        })
-      );
-    })
-    .join("");
-}
-
-let dashboard: Awaited<ReturnType<typeof startTestDashboard>>;
-let base = "";
-const root = "relay";
-let b = "";
-let c = "";
-
-const post = (path: string, body: object) =>
-  fetch(new URL(path, base), {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: base.slice(0, -1) },
-    body: JSON.stringify(body),
+/** Each line's time, a minute apart, and its uuid after the one before. */
+let clock = Date.parse("2026-12-05T10:00:00Z");
+let parent: string | null = null;
+const line = (record: object) => {
+  clock += 60_000;
+  const uuid = crypto.randomUUID();
+  const text = `${JSON.stringify({
+    timestamp: new Date(clock).toISOString(),
+    uuid,
+    parentUuid: parent,
+    sessionId: rootSession,
+    ...record,
+  })}\n`;
+  parent = uuid;
+  return text;
+};
+const prompt = (text: string) =>
+  line({ type: "user", message: { role: "user", content: text } });
+const reply = (text: string) =>
+  line({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+    },
   });
 
-/** The agent's view in GET /api/agents. */
-async function agentView(id: string) {
+/** The merge by message that the root got from an earlier branch, before the check starts. */
+const MESSAGE = `${mergeMarkerText({
+  id: "bm-00000000-0000-4000-8000-000000000001",
+  way: "message",
+  source: {
+    agent: "early",
+    name: "early idea",
+    harness: "claude",
+    model: null,
+  },
+  upto: 100,
+})}\n\nThe token can be stateless.`;
+
+const SHARED = [
+  prompt("Calls drop when the relay restarts."),
+  reply("The relay closes every socket at once."),
+  prompt("Start with A. Keep the patch small."),
+  reply("A is in, with retries and backoff."),
+];
+const ROOT = [
+  ...SHARED,
+  prompt("Fix the flaky test."),
+  reply("The test waits on a fake clock now."),
+  prompt(MESSAGE),
+  reply("Noted: the token becomes stateless."),
+];
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+/** The branch's agent ID, once the dialog started it. */
+let branchId = "";
+
+const agents = async () => {
   const res = await fetch(new URL("api/agents", base));
   const view = (await res.json()) as AgentsJson;
-  return view.groups.flatMap((g) => g.agents).find((a) => a.agentId === id);
-}
-
-/** The entry of `agent`'s page that holds `text`. */
-async function entryOf(agent: string, kind: string, text: string) {
-  const res = await fetch(
-    new URL(`api/agents/local/${agent}/conversation`, base),
-  );
-  const { entries } = (await res.json()) as OlderPage;
-  const found = entries.find(
-    (e) => e.kind === kind && "text" in e && e.text === text,
-  );
-  if (!found) throw new Error(`no ${kind} "${text}" in ${agent}`);
-  return found;
-}
-
-/**
- * Forks `source` after the turn whose reply is `reply`, names the branch,
- * and writes its transcript of `turns`. Returns its ID.
- */
-async function branch(
-  source: string,
-  name: string,
-  reply: string | null,
-  turns: Turn[] | null,
-): Promise<string> {
-  const at =
-    reply === null ? undefined : (await entryOf(source, "reply", reply)).at;
-  const res = await post(`api/agents/local/${source}/fork`, {
-    name,
-    id: crypto.randomUUID(),
-    ...(at !== undefined && { at }),
-  });
-  if (!res.ok) throw new Error(`fork: ${await res.text()}`);
-  const { agentId } = (await res.json()) as { agentId: string };
-  await waitFor(
-    async () => !!(await agentView(agentId))?.session?.value,
-    "the branch's conversation",
-  );
-  const own = (await agentView(agentId))?.session?.value ?? "";
-  if (turns)
-    await Bun.write(join(PROJECT, `${own}.jsonl`), transcript(own, turns));
-  return agentId;
-}
-
-/** The family as the server answers it. */
-const family = async () =>
-  (await (
-    await fetch(new URL(`api/branches?agent=local:${root}`, base))
-  ).json()) as FamilyJson;
+  return view.groups.flatMap((g) => g.agents);
+};
 
 beforeAll(async () => {
   session.start();
-  mkdirSync(PROJECT, { recursive: true });
-  const conversation = crypto.randomUUID();
-  await Bun.write(
-    join(PROJECT, `${conversation}.jsonl`),
-    transcript(conversation, [R1, R2, R3, R4]),
-  );
-  const workspace = await session.workspace("relay", "relay", "/tmp");
-  await session.agent(root, workspace, {
-    name: "relay reconnect",
+  const workspace = await session.workspace("fam", "fam", "/tmp");
+  mkdirSync(TRANSCRIPTS, { recursive: true });
+  await Bun.write(join(TRANSCRIPTS, `${rootSession}.jsonl`), ROOT.join(""));
+  await session.agent("root", workspace, {
+    name: "root",
     folder: "/tmp",
-    continue: conversation,
-    transcript: TRANSCRIPT,
+    continue: rootSession,
+    transcript: { agent: "claude", configDir: CLAUDE_DIR },
   });
-  // A fork runs the agent's profile as config.yaml names it.
   await Bun.write(
     join(session.dir, "config.yaml"),
-    `profiles:\n  fake: ${fakeConfigProfile(TRANSCRIPT)}\n`,
+    `clippy-profile: fake\nprofiles:\n  fake: ${fakeConfigProfile({ agent: "claude", configDir: CLAUDE_DIR })}\n`,
   );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   await waitFor(
-    async () => (await agentView(root))?.session?.agent === "claude",
-    "the root's session",
+    async () =>
+      (await agents()).find((a) => a.agentId === "root")?.session?.agent ===
+      "claude",
+    "the root agent",
   );
-  b = await branch(root, "reconnect B", `Done: ${R2[0]}`, [R1, R2, B3, B4]);
-  c = await branch(b, "stateless token", `Done: ${B3[0]}`, [R1, R2, B3, C4]);
-  await waitFor(async () => {
-    const answer = await family();
-    return (
-      answer.branches.length === 3 &&
-      answer.branches.every((branch) => branch.turns.length > 0)
-    );
-  }, "the family of three");
-  await startChrome(join(session.dir, "chrome"), base);
-}, 120_000);
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
 
 afterAll(async () => {
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
-});
+}, 30_000);
 
-/** The windows' addresses, from the layout that the tab keeps (frame.ts). */
-const addresses = () =>
-  js<string[]>(`(() => {
-    const walk = (n) => "split" in n ? n.children.flatMap((c) => walk(c.node)) : [n.address];
-    return walk(JSON.parse(sessionStorage.getItem("ama-layout")));
-  })()`);
-/** The address of the active window. */
-const activeAddress = () =>
-  js<string>(`(() => {
-    const id = sessionStorage.getItem("ama-active-window");
-    const walk = (n) => "split" in n ? n.children.flatMap((c) => walk(c.node)) : [n];
-    return walk(JSON.parse(sessionStorage.getItem("ama-layout"))).find((w) => w.id === id)?.address;
-  })()`);
-/** The log's root, in whichever window it shows. */
-const LOG = `document.querySelector(".window .buffer.log")`;
-/** The selected row's key in the log. */
-const logRow = () =>
-  js<string | undefined>(
-    `${LOG}?.querySelector(".log-row.selected")?.dataset.key`,
-  );
-/** The row's key for a lane and the offset of its entry. */
-const rowKey = async (lane: string, kind: string, text: string) =>
-  `${lane}#${(await entryOf(lane, kind, text)).at}.0`;
-/** The selected block of the conversation in the window that is not the log's. */
-const conversationBlock = () =>
-  js<string | undefined>(
-    `document.querySelector(".window .buffer.conversation .selected")?.dataset.key`,
+/** The block whose text holds `words`, as a JS expression. */
+const blockWith = (words: string) =>
+  `[...document.querySelectorAll("#entries > [data-key]")].find((b) => b.textContent.includes(${JSON.stringify(words)}))`;
+const echoText = () => text("#echo");
+/** The items of the open menu, as their labels and keys. */
+const menuItems = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".menu:popover-open .menu-item")].map((b) => b.textContent)`,
   );
 
-/** Opens b's page, selects its last prompt, and opens the log with C-x g. */
-async function openLog(): Promise<void> {
-  await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
-  await press("M->");
-  await press("M-p");
-  await press("C-x g");
-  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
+/** Selects the block that holds `words`, by n and p from the top. */
+async function selectBlock(words: string): Promise<void> {
+  await press("M-<");
+  for (let i = 0; i < 40; i++) {
+    if (
+      await js<boolean>(
+        `!!document.querySelector("#entries > .selected")?.textContent.includes(${JSON.stringify(words)})`,
+      )
+    )
+      return;
+    await press("n");
+  }
+  throw new Error(`no block with "${words}"`);
 }
 
-beforeEach(async () => {
-  await cdp("Emulation.clearDeviceMetricsOverride");
-});
-
-test("C-x g opens the log beside the conversation, at the row of the selected block", async () => {
-  await openLog();
-  expect(await addresses()).toEqual([
-    `/branches/local/${root}`,
-    `/agents/local/${b}`,
-  ]);
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
-  expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
-  // Oldest first, across the branches: the root's turns and b's and c's own.
-  const rows = await js<string[]>(
-    `[...${LOG}.querySelectorAll(".log-row .text")].map((t) => t.textContent)`,
-  );
-  expect(rows).toEqual([R1, R2, R3, B3, C4, R4, B4].map(([p]) => String(p)));
-  // The labels with their status, and b's filled as the current branch.
-  const labels = await js<string[]>(
-    `[...${LOG}.querySelectorAll(".ref")].map((r) => r.textContent + (r.classList.contains("current") ? "*" : ""))`,
-  );
-  expect(labels.sort()).toEqual(
-    ["relay reconnect", "reconnect B*", "stateless token"].sort(),
-  );
-});
-
-test("n and p move the cursor, and the conversation beside follows to the row's block", async () => {
-  await openLog();
-  await press("p");
-  expect(await logRow()).toBe(await rowKey(root, "prompt", String(R4[0])));
+test("F on a reply starts a branch after its turn, the root shows the line of the branch that leaves there, and the branch folds the blocks that it shares", async () => {
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
+  // A merge by message shows as one entry, with its source as a chip and its body.
   await until(
-    `${JSON.stringify(`/agents/local/${root}`)} === JSON.parse(sessionStorage.getItem("ama-layout")).children?.[1]?.node.address.split("#")[0]`,
+    `${blockWith("The token can be stateless.")}?.matches(".merge-divider")`,
   );
-  const r4 = await entryOf(root, "prompt", String(R4[0]));
-  await waitFor(
-    async () => (await conversationBlock()) === `${r4.at} 0`,
-    "the root's conversation at R4",
-  );
-  // The log keeps the keys.
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
-  await press("n");
-  expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
-});
-
-test("M-n and M-p go from branch tip to branch tip, and ^ to the branch point", async () => {
-  await openLog();
-  const tips = [
-    await rowKey(c, "prompt", String(C4[0])),
-    await rowKey(root, "prompt", String(R4[0])),
-    await rowKey(b, "prompt", String(B4[0])),
-  ];
-  await press("M-n");
-  expect(await logRow()).toBe(tips[0]);
-  await press("M-n");
-  expect(await logRow()).toBe(tips[1]);
-  await press("M-p");
-  expect(await logRow()).toBe(tips[0]);
-  // c left b after b's turn 3.
-  await press("^");
-  expect(await logRow()).toBe(await rowKey(b, "prompt", String(B3[0])));
-  await press("^");
-  expect(await logRow()).toBe(await rowKey(root, "prompt", String(R2[0])));
-});
-
-test("the levels show the branch points or the replies, and TAB folds a branch", async () => {
-  await openLog();
-  const count = () => js<number>(`${LOG}.querySelectorAll(".log-row").length`);
-  expect(await count()).toBe(7);
-  await press("3");
-  expect(await count()).toBe(14);
-  expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
-  await press("1");
-  // R1, R2 where b leaves, B3 where c leaves, C4, R4, B4.
-  expect(await count()).toBe(6);
-  await press("2");
-  // b folds into its newest row, and c, which left it, hides.
-  await press("TAB");
-  expect(await count()).toBe(5);
-  expect(
-    await js<string>(`${LOG}.querySelector(".ref .more")?.textContent`),
-  ).toBe("+1");
-  await press("TAB");
-  expect(await count()).toBe(7);
-  // The root does not fold.
-  await press("M-<");
-  await press("TAB");
-  expect(await count()).toBe(7);
-});
-
-test("RET goes to the row's conversation and makes it current, and q puts the windows back", async () => {
-  await openLog();
-  await press("M-n");
-  await press("RET");
-  await waitFor(
-    async () =>
-      (await activeAddress())?.startsWith(`/agents/local/${c}`) ?? false,
-    "c's conversation, active",
-  );
-  expect(
-    await js<string>(`${LOG}.querySelector(".ref.current")?.textContent`),
-  ).toBe("stateless token");
-  // C-x g goes back to the log, now from c, at C4. A move to B3 shows b
-  // beside, and q closes the log and shows c again, as before the log.
-  await press("C-x g");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
-  await press("p");
-  await waitFor(
-    async () =>
-      (await addresses())[1]?.startsWith(`/agents/local/${b}`) ?? false,
-    "b beside the log",
-  );
-  await press("q");
-  await waitFor(
-    async () => (await addresses()).length === 1,
-    "one window again",
-  );
-  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${c}`);
-});
-
-test("M-N, M-P, and ^ in the conversation show the other branches here", async () => {
-  await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
-  // The tips in their order: c's, the root's, and b's, which wraps to c.
-  // The blocks take the keys, as after M-p from the prompt box.
-  await press("M-p");
-  await press("M-N");
-  await waitFor(
-    async () => (await activeAddress()) === `/agents/local/${c}`,
-    "c, the next tip after b",
-  );
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
-  await press("M-p");
-  await press("M-P");
-  await waitFor(
-    async () => (await activeAddress()) === `/agents/local/${b}`,
-    "b again",
-  );
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
-  await press("M-p");
-  await press("^");
-  const r2 = await entryOf(root, "prompt", String(R2[0]));
-  await waitFor(
-    async () =>
-      (await activeAddress())?.split("#")[0] === `/agents/local/${root}`,
-    "the root at b's branch point",
-  );
-  await waitFor(
-    async () => (await conversationBlock()) === `${r2.at} 0`,
-    "the root's block where b left",
-  );
-});
-
-test("a side chat is a dotted lane, and a new branch shows as it appears", async () => {
-  await openLog();
-  // The tab's side chat of b (side.ts), which the log reads as it changes.
-  await js(
-    `sessionStorage.setItem("ama-side:local/${b}", JSON.stringify({ exchanges: [{ question: "Which commit added the single retry?", response: "a1b2c3" }], aside: true, error: null, turns: 0 }))`,
-  );
-  await press("1");
-  await press("2");
-  await until(`!!${LOG}.querySelector(".log-row.k-side")`);
   expect(
     await js<string>(
-      `${LOG}.querySelector(".log-row.k-side .text")?.textContent`,
+      `${blockWith("The token can be stateless.")}.querySelector(".branch-chip").textContent`,
     ),
-  ).toBe("Which commit added the single retry?");
-  // A new branch of the root after R3, which took no turn: its label stands at R3.
-  await branch(root, "drain timeout", `Done: ${R3[0]}`, [R1, R2, R3]);
-  const r3 = await rowKey(root, "prompt", String(R3[0]));
-  await until(
-    `[...${LOG}.querySelectorAll('.log-row[data-key="${r3}"] .ref')].some((r) => r.textContent === "drain timeout")`,
-  );
-});
+  ).toBe("early idea");
+  expect(
+    await js<boolean>(
+      `!!${blockWith("The token can be stateless.")}.querySelector(".rewind")`,
+    ),
+  ).toBe(false);
 
-test("at a phone's width the log shows in place of the conversation, and RET and q go back to it", async () => {
-  await cdp("Emulation.setDeviceMetricsOverride", {
-    width: 390,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: true,
-  });
-  await openLog();
-  const shows = (selector: string) =>
-    js<boolean>(
-      `[...document.querySelectorAll(".windows > .window")].filter((w) => getComputedStyle(w).visibility !== "hidden").every((w) => w.matches(${JSON.stringify(selector)}))`,
-    );
-  expect(await shows(".window:has(.buffer.log)")).toBe(true);
-  // A move does not follow: the conversation stays b's.
-  await press("p");
-  expect((await addresses())[1]).toBe(`/agents/local/${b}`);
+  await press("ESC");
+  await selectBlock("A is in, with retries and backoff.");
+  await press("F");
+  await until(`document.getElementById("fork-dialog").open`);
+  expect(await text("#fork-title")).toBe("New branch");
+  expect(await text("#fork-after")).toMatch(/^After the turn of the reply at /);
+  await js(`document.getElementById("fork-tab").select()`);
+  await type("try b");
   await press("RET");
+  await until(`location.pathname !== "/agents/local/root"`);
+  branchId = await js<string>(`location.pathname.split("/").at(-1)`);
+  const branch = (await agents()).find((a) => a.agentId === branchId);
+  expect(branch?.branch).toEqual({ parent: "root", turns: 2 });
+
+  // The fake writes no transcript: the check writes the branch's, with the
+  // shared turns and one of its own.
   await waitFor(
     async () =>
-      (await activeAddress())?.startsWith(`/agents/local/${root}`) ?? false,
-    "the root's conversation",
+      !!(await agents()).find((a) => a.agentId === branchId)?.session?.value,
+    "the branch's conversation",
   );
-  expect(await shows(".window:has(.buffer.conversation)")).toBe(true);
-  await press("C-x g");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
-  expect(await shows(".window:has(.buffer.log)")).toBe(true);
-  await press("q");
-  await waitFor(async () => (await addresses()).length === 1, "one window");
-  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${root}`);
-  expect(await selected()).toBeDefined();
+  const own = (await agents()).find((a) => a.agentId === branchId)?.session
+    ?.value as string;
+  await Bun.write(
+    join(TRANSCRIPTS, `${own}.jsonl`),
+    [
+      ...SHARED,
+      prompt("Build B instead of A."),
+      reply("B is in: a going-away frame."),
+    ].join(""),
+  );
+  // A prompt that the fake takes makes the family ask again.
+  await session.prompt(branchId, "hello");
+  await load(new URL(`agents/local/${branchId}`, base).href);
+  await until(`!!${blockWith("B is in: a going-away frame.")}`);
+  await until(
+    `document.querySelector("#entries > .run[data-fold='shared']")?.textContent === "4 blocks from root"`,
+  );
+  // The shared blocks hide until TAB opens their fold.
+  expect(
+    await js<boolean>(`${blockWith("Start with A.")}?.hidden ?? true`),
+  ).toBe(true);
+  await press("ESC");
+  await press("M-<");
+  await press("TAB");
+  await until(`${blockWith("Start with A.")}?.hidden === false`);
+
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!document.querySelector(".branch-line")`);
+  expect(await text(".branch-line")).toBe("a branch leaves here try b");
+  expect(
+    await js<string>(
+      `document.querySelector(".branch-line").previousElementSibling.textContent`,
+    ),
+  ).toContain("A is in, with retries and backoff.");
+});
+
+test("C-c g b and C-c g z open the branch and the side chat menus for the selected block, and a side chat remembers its block", async () => {
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
+  await press("ESC");
+  await selectBlock("A is in, with retries and backoff.");
+  await press("C-c g b");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  const items = await menuItems();
+  expect(items[0]).toMatch(/^New branch after turn 2, .*c$/);
+  expect(items.slice(1)).toEqual(["Rename the branchm", "Close the branchk"]);
+  await press("c");
+  await until(`document.getElementById("fork-dialog").open`);
+  await press("ESC");
+  await until(`!document.getElementById("fork-dialog").open`);
+
+  await press("C-c g z");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("z");
+  await until(`!!document.querySelector(".side-box:not([hidden])")`);
+  expect(await text(".side-box .side-title .muted")).toMatch(
+    /^at turn 2, "Start with A\. Keep the patch small\.", not kept/,
+  );
+  await press("ESC");
+  await press("C-c g z");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("k");
+  await until(`!!document.querySelector(".side-box[hidden]")`);
+});
+
+test("the merge box shows each way, steps with C-c C-t, and merges all of the branch's turns as history, which fold under the merge's entry", async () => {
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
+  await press("ESC");
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  // The switch flips, and the menu stays.
+  await press("- k");
+  await until(
+    `document.querySelector(".menu:popover-open [role=menuitemcheckbox]")?.getAttribute("aria-checked") === "true"`,
+  );
+  await press("- k");
+  await until(
+    `document.querySelector(".menu:popover-open [role=menuitemcheckbox]")?.getAttribute("aria-checked") === "false"`,
+  );
+  // The root is the current branch, so the palette asks for the source.
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await type("try b");
+  await press("RET");
+  await until(`!!document.querySelector(".merge-box:not([hidden])")`);
+  expect(await text(".merge-head")).toBe("Mergetry bintoroot✕");
+  // The draft comes from the fake's side answer, and the message takes it.
+  await until(
+    `document.querySelector(".merge-text")?.value.startsWith("Side answer")`,
+  );
+  await until(`document.activeElement.matches(".merge-text")`);
+  await until(
+    `/^about [\\d,]+ tokens$/.test(document.querySelector(".merge-share").textContent)`,
+  );
+
+  await press("C-c C-t");
+  await until(
+    `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "picked blocks"`,
+  );
+  // The source's own blocks, with its last reply ticked.
+  await until(`document.querySelectorAll(".merge-pick").length >= 2`);
+  const ticks = await js<boolean[]>(
+    `[...document.querySelectorAll(".merge-pick input")].map((b) => b.checked)`,
+  );
+  expect(ticks.at(-1)).toBe(true);
+  expect(ticks.slice(0, -1).every((t) => !t)).toBe(true);
+  expect(await text(".merge-pick:last-child .text")).toBe(
+    "B is in: a going-away frame.",
+  );
+
+  await press("C-c C-t");
+  await until(
+    `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
+  );
+  expect(await text(".merge-count")).toMatch(/^\d+ prompts?, \d+ repl(y|ies)$/);
+
+  // A reload keeps the box and its way.
+  await js("location.reload()");
+  await until(
+    `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
+  );
+  await until(`!!document.querySelector(".merge-count")`);
+  await js(`document.querySelector(".merge-way[aria-checked=true]").focus()`);
+  await press("C-c C-c");
+  await until(`!!document.querySelector(".merge-box[hidden]")`);
+  await until(
+    `(document.getElementById("echo").textContent ?? "").startsWith("Merged try b into root as history")`,
+  );
+  await until(
+    `!!document.querySelector("#entries > .run[data-fold='merged']")`,
+  );
+  expect(await text("#entries > .run[data-fold='merged'] .run-toggle")).toMatch(
+    /^\d+ prompts?, \d+ repl(y|ies), 0 tool calls, merged from try b$/,
+  );
+  const divider = await js<string>(
+    `document.querySelector("#entries > .run[data-fold='merged']").previousElementSibling.textContent`,
+  );
+  expect(divider).toContain("Merged from");
+  expect(divider).toContain("try b");
+  expect(divider).toContain("all its turns, as history");
+  // The merged prompt shows only when the fold opens, and offers no rewind.
+  expect(
+    await js<boolean>(`${blockWith("Build B instead of A.")}?.hidden ?? true`),
+  ).toBe(true);
+  await js(
+    `document.querySelector("#entries > .run[data-fold='merged'] .run-toggle").click()`,
+  );
+  await until(`${blockWith("Build B instead of A.")}?.hidden === false`);
+  await selectBlock("Build B instead of A.");
+  await press("r");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("A merge brought this prompt")`,
+  );
+  expect(await echoText()).toBe(
+    "A merge brought this prompt: a rewind goes back only to a prompt of the conversation's own",
+  );
 });

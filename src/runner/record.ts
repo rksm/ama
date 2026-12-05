@@ -9,7 +9,7 @@
 
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { MARKER_ID } from "../conversation/marker.ts";
+import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
@@ -223,6 +223,22 @@ export interface QueuedPrompt {
    * it, and the page offers it for the prompt box.
    */
   held: boolean;
+  /**
+   * A merge of turns as history that waits for the turn's end, ahead of the
+   * prompts (BRANCHES.org, "Merges"). Its text says what it brings. A new
+   * runner drops it.
+   */
+  merge?: QueuedMerge;
+}
+
+/** A merge of turns as history in the queue: what the runner reads of its source when it runs. */
+export interface QueuedMerge {
+  id: string;
+  source: MergeSource & { conversation: Conversation };
+  /** Where the merge starts in the source's page transcript, at least. */
+  from: number;
+  /** With the tool calls and their results. */
+  calls: boolean;
 }
 
 export interface HandledRequest {
@@ -447,6 +463,22 @@ export const isConversation: (v: unknown) => v is Conversation = hasFields({
   earlier: (v) => isAbsent(v) || isList(isStint)(v),
 }) as (v: unknown) => v is Conversation;
 
+/** A merge's source as a request and the queue name it. */
+export const isMergeSource = hasFields({
+  agent: isText,
+  name: isText,
+  harness: isText,
+  model: orNull(isText),
+  conversation: isConversation,
+}) as (v: unknown) => v is QueuedMerge["source"];
+
+const isQueuedMerge = hasFields({
+  id: isText,
+  source: isMergeSource,
+  from: isCount,
+  calls: isFlag,
+});
+
 export const isProfile = hasFields({
   name: isText,
   command: isText,
@@ -506,6 +538,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       text: isText,
       images: isTextList,
       held: isFlag,
+      merge: (v) => isAbsent(v) || isQueuedMerge(v),
     }),
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),

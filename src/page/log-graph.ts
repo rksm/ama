@@ -428,19 +428,17 @@ export function railsOf(graph: Graph, row: Row): Rail[] {
 export function rowOfEntry(
   graph: Graph,
   agent: string,
-  ref: EntryRef | null,
+  ref: Place | null,
 ): Row | undefined {
   const own = graph.lanes.find((lane) => lane.id === agent);
   const rows = graph.rows.filter(
     (row) => row.entry && row.lane.conversation === agent,
   );
   if (ref) {
-    const before = rows.filter((row) => !after(row.entry as EntryRef, ref));
+    const before = rows.filter((row) => !after(row.entry as Place, ref));
     const found = before.reduce<Row | undefined>(
       (best, row) =>
-        !best || after(row.entry as EntryRef, best.entry as EntryRef)
-          ? row
-          : best,
+        !best || after(row.entry as Place, best.entry as Place) ? row : best,
       undefined,
     );
     if (found) return found;
@@ -449,8 +447,11 @@ export function rowOfEntry(
   return own?.tip ?? rows.at(-1) ?? graph.rows.at(-1);
 }
 
+/** An entry's offset and place in its line, without its block part. */
+type Place = Pick<EntryRef, "at" | "n">;
+
 /** Whether the entry `a` comes after `b` in their conversation. */
-const after = (a: EntryRef, b: EntryRef) =>
+const after = (a: Place, b: Place) =>
   a.at > b.at || (a.at === b.at && a.n > b.n);
 
 /** The lanes with rows or a branch point, in the order of their tips, which M-n and M-p step through. */
@@ -465,18 +466,14 @@ export const tipOrder = (graph: Graph): Lane[] =>
 
 /**
  * The address of the conversation page that shows `row`, at the row's
- * block: the page of its lane's conversation, with #block=<at>.<n>.<stamp>
- * (agent-links.ts), whose stamp is the entry's time in base 36, as
- * stamp() makes it. A row without an entry or a time names the page alone.
- * Null when the family names no page for it.
+ * block: the page of its lane's conversation, with #block=<block part>
+ * (agent-links.ts). A row whose entry has no block part names the page
+ * alone. Null when the family names no page for it.
  */
 export function rowAddress(graph: Graph, row: Row): string | null {
   const page = graph.lanes.find(
     (lane) => lane.id === row.lane.conversation && lane.agent,
   )?.agent?.address;
   if (!page) return null;
-  const { entry, time } = row;
-  return entry && time !== null
-    ? `${page}#block=${entry.at}.${entry.n}.${time.toString(36)}`
-    : page;
+  return row.entry?.block ? `${page}#block=${row.entry.block}` : page;
 }

@@ -287,7 +287,7 @@ export function createSideBox(options: {
         "span",
         "muted",
         chat.at
-          ? `at the ${chat.at.what}, not kept in the conversation`
+          ? `at ${chat.at.what}, not kept in the conversation`
           : "not kept in the conversation",
       ),
     );
