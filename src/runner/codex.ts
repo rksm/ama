@@ -1030,6 +1030,9 @@ export async function startCodex(
    */
   async function merge(history: MergeHistory): Promise<void> {
     if (turnId !== null) throw new Error("Codex works on a turn");
+    // lessismore: Codex can still take the items after the limit, also into
+    // a turn that the queue's next prompt started. Revisit when Codex is
+    // slow to answer an injection in use.
     await inTime(
       request("thread/inject_items", {
         threadId,

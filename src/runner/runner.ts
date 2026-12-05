@@ -30,6 +30,7 @@ import {
   mergeMarkerText,
   newMarkerId,
   newMergeId,
+  readMergeMarker,
 } from "../conversation/marker.ts";
 import {
   mergedTurns,
@@ -1465,12 +1466,17 @@ export async function startRunner(
       fields: [],
       run: async (r) => {
         if (!adapter) return refuse("busy", "the harness is starting");
-        const prompts = record.queue.filter((p) => !p.held && !p.merge);
+        // A merge, also one as a prompt, goes in only between turns: the
+        // family would count a steered one as a turn of its own, though the
+        // harness took it into the running turn (BRANCHES.org).
+        const prompts = record.queue.filter(
+          (p) => !p.held && !p.merge && readMergeMarker(p.text) === null,
+        );
         if (prompts.length === 0) {
           return refuse(
             "prompt_gone",
             record.queue.length > 0
-              ? "only held prompts are in the queue"
+              ? "only held prompts and merges are in the queue"
               : "no queued prompts",
           );
         }

@@ -702,21 +702,23 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     const gap = text === "" || text.endsWith("\n") ? "" : "\n";
     await appendFile(file, `${gap}${lines.join("\n")}\n`);
     // Pi did not load a merge whose switch failed or was cancelled, so the
-    // file must not hold it either.
+    // file must not hold it either, also when Pi answers after the limit.
+    // lessismore: after the limit without an answer, the file keeps the
+    // merge, and Pi may load it later. Revisit when a switch hangs in use.
     const undo = () => truncate(file, Buffer.byteLength(text));
-    const switched = await inTime(
-      call("switch_session", { sessionPath: file }),
-      MERGE_STEP_MS,
-      "Pi did not load the merge",
-    ).catch(async (err) => {
-      await undo();
-      throw err;
-    });
-    if (switched.cancelled === true) {
-      await undo();
-      throw new Error("an extension of Pi cancelled the merge's reload");
-    }
-    await readContext();
+    const switching = call("switch_session", { sessionPath: file }).then(
+      async (switched) => {
+        if (switched.cancelled !== true) return;
+        await undo();
+        throw new Error("an extension of Pi cancelled the merge's reload");
+      },
+      async (err) => {
+        await undo();
+        throw err;
+      },
+    );
+    await inTime(switching, MERGE_STEP_MS, "Pi did not load the merge");
+    void readContext();
   }
 
   return {

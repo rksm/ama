@@ -2637,8 +2637,31 @@ test("a merge of turns waits for the turn's end, ahead of the queued prompts", a
     ["Merge of the turns of the source", merged.merge as string],
     ["after", undefined],
   ]);
+  // A steer of the queue takes the prompts, and leaves a merge as a prompt
+  // for after the turn.
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "message",
+      text: "We found the leak.",
+    }),
+  ).toMatchObject({ ok: true, as: "prompt" });
+  expect(await call(agent, { type: "steer-queue" })).toMatchObject({
+    ok: true,
+  });
+  const steered = (await call(agent, { type: "get" })).record as AgentRecord;
+  expect(
+    steered.queue.map((p) => p.merge?.id ?? p.text.split("\n\n").at(-1)),
+  ).toEqual([merged.merge as string, "We found the leak."]);
   writeFileSync(hold, "");
-  const done = await until(agent, (r) => r.queue.length === 0 && r.turns >= 2);
+  // "after" went into the held turn, and the merge as a prompt runs after
+  // the merge of turns.
+  const done = await until(
+    agent,
+    (r) => r.queue.length === 0 && r.turns >= 2 && r.activity === "idle",
+  );
   expect(done.activity).not.toBe("closed");
   const [stint] = await activeEntries(
     done.conversation as Conversation,
