@@ -23,8 +23,10 @@ import {
 } from "../conversation/turns.ts";
 import type { BranchLink, Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { blockPart, type Linked } from "../view/agent-links.ts";
 import {
   type BranchJson,
+  type EntryRef,
   type FamilyJson,
   parseBranchesQuery,
   type TurnJson,
@@ -292,7 +294,7 @@ export function familyJson(family: Family, asked: string): FamilyJson {
           const { source, way, upto } = entry.merge;
           const from = lines.get(source.agent);
           return {
-            entry: { at: entry.at, n: entry.n },
+            entry: entryRef(entry),
             time: Date.parse(entry.time ?? "") || null,
             after,
             source: from ? from.id : null,
@@ -313,12 +315,11 @@ function turnJson(turn: Turn, number: number, window: number | null): TurnJson {
   const size = context?.window ?? window;
   return {
     number,
-    prompt: { at: prompt.at, n: prompt.n },
+    prompt: entryRef(prompt),
     time: Date.parse(prompt.time ?? "") || null,
     text: firstLine(prompt.text),
     replies: replies.map((r) => ({
-      at: r.at,
-      n: r.n,
+      ...entryRef(r),
       time: Date.parse(r.time ?? "") || null,
       text: firstLine(r.text),
       final: r.final,
@@ -326,6 +327,12 @@ function turnJson(turn: Turn, number: number, window: number | null): TurnJson {
     context: context && size ? context.tokens / size : null,
   };
 }
+
+const entryRef = (entry: Linked): EntryRef => ({
+  at: entry.at,
+  n: entry.n,
+  block: blockPart(entry) ?? null,
+});
 
 const firstLine = (text: string) =>
   text.trim().split("\n", 1)[0]?.slice(0, 200) ?? "";

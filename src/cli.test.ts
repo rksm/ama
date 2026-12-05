@@ -193,7 +193,7 @@ test("branches takes one agent, and prints its family as a nested list", () => {
 
   const turn = (number: number, text: string) => ({
     number,
-    prompt: { at: number * 10, n: 0 },
+    prompt: { at: number * 10, n: 0, block: null },
     time: null,
     text,
     replies: [],
@@ -218,7 +218,7 @@ test("branches takes one agent, and prints its family as a nested list", () => {
         turns: [turn(1, "a"), turn(2, "b")],
         merges: [
           {
-            entry: { at: 25, n: 0 },
+            entry: { at: 25, n: 0, block: null },
             time: null,
             after: 1,
             source: "left",

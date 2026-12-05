@@ -195,9 +195,15 @@ test("the family holds every branch, each after the line that owns its branch po
     address: "/agents/box/root",
   });
   expect(root?.turns[0]?.context).toBe(0.25);
+  // Each entry names its block as the conversation page links it.
+  expect(root?.turns[0]?.prompt).toEqual({
+    at: 10,
+    n: 0,
+    block: `10.0.${Date.parse(EARLY).toString(36)}`,
+  });
   expect(root?.merges).toEqual([
     {
-      entry: { at: 50, n: 0 },
+      entry: { at: 50, n: 0, block: `50.0.${Date.parse(LATE).toString(36)}` },
       time: Date.parse(LATE),
       after: 3,
       source: "left",
