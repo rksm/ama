@@ -1100,6 +1100,7 @@ export function createTextEditor(options: {
     on: () => options.completion().copilot,
     delay: () => options.completion().copilotIdleDelay,
     insideText: () => options.completion().copilotInsideText,
+    org: options.org !== undefined,
     // The completion's list and a snippet's fields have the box's keys.
     busy: () => !completion.node.hidden || fields.active(),
     maxHeight: options.maxHeight,

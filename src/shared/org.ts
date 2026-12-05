@@ -284,7 +284,7 @@ export function parseOrg(text: string, todo: TodoWords = DEFAULT_TODO): Org {
 const isBlank = (code: number): boolean => code === SPACE || code === TAB;
 
 /** The count of the stars of the heading whose line starts at `at`, or 0 for another line. */
-function headingLevel(text: string, at: number): number {
+export function headingLevel(text: string, at: number): number {
   let end = at;
   while (text.charCodeAt(end) === STAR) end++;
   return text.charCodeAt(end) === SPACE ? end - at : 0;

@@ -79,12 +79,47 @@ test("A suggestion stays while it is typed on, and any other change drops it", (
   expect(follow(shown, "Please a no", 8)).toBeNull();
 });
 
-test("A pause asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
-  expect(pauseAsks("Say", 3, false)).toBe(true);
-  expect(pauseAsks("Say \n  ", 3, false)).toBe(true);
-  expect(pauseAsks("Say it", 3, false)).toBe(false);
-  expect(pauseAsks("Say it", 3, true)).toBe(true);
-  expect(pauseAsks("", 0, true)).toBe(false);
+test("A pause in the prompt box asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
+  expect(pauseAsks("Say", 3, false, false)).toBe(true);
+  expect(pauseAsks("Say \n  ", 3, false, false)).toBe(true);
+  expect(pauseAsks("Say it", 3, false, false)).toBe(false);
+  expect(pauseAsks("Say it\n\nmore", 6, false, false)).toBe(false);
+  expect(pauseAsks("Say it", 3, true, false)).toBe(true);
+  expect(pauseAsks("", 0, true, false)).toBe(false);
+});
+
+test("A pause in org source asks at the end of a paragraph, unless copilot-inside-text holds", () => {
+  const text = [
+    "* Kiln", // 0
+    "The timer counts", // 7
+    "down from the start. ", // 24
+    "", // 46
+    "- one", // 47
+    "- two", // 53
+    "* Glaze", // 59
+    "Slow cooling", // 67
+  ].join("\n");
+  const at = (line: string, offset = line.length) =>
+    text.indexOf(line) + offset;
+  const asks = (cursor: number, insideText = false) =>
+    pauseAsks(text, cursor, insideText, true);
+  // Before a blank line, white space after the cursor aside.
+  expect(asks(at("down from the start."))).toBe(true);
+  // Before a heading, and at the end of the text.
+  expect(asks(at("- two"))).toBe(true);
+  expect(asks(at("Slow cooling"))).toBe(true);
+  // In the middle of a paragraph and of a list, inside a line, and on a
+  // heading's line before its text.
+  expect(asks(at("The timer counts"))).toBe(false);
+  expect(asks(at("- one"))).toBe(false);
+  expect(asks(at("Slow cooling", 4))).toBe(false);
+  expect(asks(at("* Kiln"))).toBe(false);
+  // A line that only starts with stars is no heading.
+  expect(pauseAsks("one\n*bold*", 3, false, true)).toBe(false);
+  // copilot-inside-text asks anywhere, and an empty text never.
+  expect(asks(at("The timer counts", 3), true)).toBe(true);
+  expect(pauseAsks("", 0, false, true)).toBe(false);
+  expect(pauseAsks("", 0, true, true)).toBe(false);
 });
 
 test("An org editor sends the text around the cursor, cut at line starts, with the cursor's line whole", () => {

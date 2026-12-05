@@ -1503,49 +1503,63 @@ test("a reload during an edit comes back into the edit", async () => {
   await untilEditing(false);
 });
 
-test("Copilot's suggestion shows in the edit while notes.copilot holds, and none with it off", async () => {
+test("Copilot's suggestion shows in the edit at the end of a paragraph while notes.copilot holds, and none with it off", async () => {
   const file = join(session.dir, "config.yaml");
   const saved = await Bun.file(file).text();
-  /** Turns Copilot on, and notes.copilot to `on`, and waits until the page has it. */
+  /** Turns Copilot on, and notes.copilot to `on`, and waits until the page has it. copilot-inside-text keeps its default, false. */
   const notesCopilot = async (on: boolean) => {
     await Bun.write(
       file,
-      `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\n  copilot-inside-text: true\nnotes:\n  copilot: ${on}\n`,
+      `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\nnotes:\n  copilot: ${on}\n`,
     );
     await until(
       `(() => { const v = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}"); return v.completion?.copilot === true && v.notesCopilot === ${on}; })()`,
     );
   };
   const suggestion = () => text(".edit .copilot");
-  try {
-    await notesCopilot(true);
-    await placeCursor("Slow cooling", 4);
+  /** Opens the edit at the end of the line of `part`, and types a word there. */
+  const typeAtEnd = async (part: string) => {
+    await placeCursor(part, 4);
     await press("e");
     await untilEditing(true);
     await press("C-e");
     await type(" and");
+  };
+  try {
+    await notesCopilot(true);
+    // The end of a paragraph in the middle of the file: a heading follows.
+    await typeAtEnd("It clicks twice");
     // The stand-in gets the file's text and no conversation.
     await waitFor(
       async () => (await suggestion()) === " one two\nthree blind",
-      "the suggestion in the edit",
+      "the suggestion at the paragraph's end",
     );
     await press("C-M-<right>");
     await waitFor(
       async () => (await suggestion()) === " two\nthree blind",
       "the rest of the suggestion",
     );
-    expect((await fieldValue()).includes("keeps the glaze. and one")).toBe(
+    expect((await fieldValue()).includes(" and one\n* Glaze tests\n")).toBe(
       true,
     );
     await press("C-c C-k");
     await untilEditing(false);
 
+    // The middle of a paragraph: a list item follows. A pause asks
+    // nothing, and copilot-complete asks by hand.
+    await typeAtEnd("The kiln reached");
+    await Bun.sleep(500);
+    expect(await suggestion()).toBeNull();
+    await press("C-c q c");
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion of copilot-complete",
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
     await notesCopilot(false);
-    await placeCursor("Slow cooling", 4);
-    await press("e");
-    await untilEditing(true);
-    await press("C-e");
-    await type(" and");
+    await typeAtEnd("It clicks twice");
     await Bun.sleep(500);
     expect(await suggestion()).toBeNull();
     await press("C-c q c");
