@@ -1219,7 +1219,7 @@ export function branchesMarkdown(family: FamilyJson, base: URL): string {
     const page = b.agent ? ` ${new URL(b.agent.address, base)}` : "";
     const asked = b.id === family.asked ? " (asked)" : "";
     lines.push(
-      `${pad}- **${name(b)}**${asked} [${about.join(", ")}]${where}${page}`,
+      `${pad}- **${name(b)}**${asked}${about.length ? ` [${about.join(", ")}]` : ""}${where}${page}`,
     );
     const rows = [
       ...b.turns.map((t) => ({

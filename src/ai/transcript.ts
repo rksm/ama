@@ -100,12 +100,16 @@ async function contextUse(
   return { tokens, window };
 }
 
-/** A prompt or a reply, a progress note too, as a message. Other items are none. */
+/**
+ * A prompt or a reply, a progress note too, as a message, and a merge as a
+ * prompt, whose divider holds the prompt's text. Other items are none.
+ */
 function message(item: Item): Message[] {
-  if (item.kind !== "prompt" && item.kind !== "reply") return [];
+  const merge = item.kind === "divider" && item.merge?.as === "prompt";
+  if (item.kind !== "prompt" && item.kind !== "reply" && !merge) return [];
   const text = item.text.trim();
   if (!text) return [];
-  const role = item.kind === "prompt" ? "user" : "assistant";
+  const role = item.kind === "reply" ? "assistant" : "user";
   return [{ role, text, time: item.time }];
 }
 

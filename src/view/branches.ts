@@ -108,6 +108,12 @@ export interface BranchAgentJson {
 export interface EntryRef {
   at: number;
   n: number;
+  /**
+   * The block part of a link to the entry's block, as the conversation page
+   * makes it (blockPart in agent-links.ts), or null when no stamp names its
+   * line apart: a link then names the agent alone.
+   */
+  block: string | null;
 }
 
 /** A turn: a prompt and what followed it, until the next prompt. */

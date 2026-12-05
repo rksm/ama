@@ -625,9 +625,11 @@ const AGENT_COMMANDS: Record<string, Command> = {
       ...(way === "blocks" && { blocks: (values.block ?? []).map(Number) }),
       calls: !values["no-calls"],
     });
-    if (answer.ok && values["close-source"] && !source.closed)
-      printAnswer(await send(paths, sourceId, { type: "close" }));
-    return printAnswer(answer);
+    if (!answer.ok || !values["close-source"]) return printAnswer(answer);
+    const closed =
+      source.closed !== null ||
+      (await send(paths, sourceId, { type: "close" })).ok;
+    return printAnswer({ ...answer, sourceClosed: closed });
   },
 
   async "merge-plan"(args, env) {
@@ -1401,7 +1403,10 @@ async function startParams(
       `the branch needs the harness ${branched.record.harness} of its parent`,
     );
   }
-  const own = twin && from === undefined && values.model === undefined;
+  // A branch keeps its parent's model and effort, as the start of a worker
+  // without a conversation keeps its caller's.
+  const own =
+    twin && values.model === undefined && (from === undefined || branched);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
