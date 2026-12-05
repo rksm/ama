@@ -164,6 +164,13 @@ The entries (=src/conversation/entries.ts=):
 - =markMerged(entries)= sets ~merged: "bm-<UUID>"~ on each entry between an opening divider and its end. It needs the entries in order and without a gap up to the newest, as a whole read or a page's loaded entries are, so the page runs it over its loaded entries, and the server's whole reads run it too. The page's own reads come without the mark.
 - The present page shows both dividers as dividers, so it needs no change to show a conversation with a merge.
 
+*** C: the family on the page
+
+=src/page/family.ts= keeps each family that a buffer of the tab shows, once per family, and asks =GET /api/branches= again as A's "Live" says.
+
+- ~watchFamily(agent, signal, heard)~ :: ~agent~ is ="<machine>:<agent ID>"=, the machine by its ID or its label, as the page's address names it. ~heard(state: FamilyState)~ comes at once when the tab knows the family, and again at each new answer, until ~signal~ aborts. ~FamilyState = { family: FamilyJson | null, error: string | null }~: the last answer, and why the last ask failed (the last answer stays). Every buffer that watches an agent of the same family shares one family and its asks. A buffer calls it once per view or once per buffer, with the buffer's or the view's signal.
+- ~familiesChanged()~ :: the frame calls it after each change of the store. It asks again, at most once a second per family, when an agent of the family changed its ~seq~, opened, or closed, or an agent appeared whose ~branch.parent~ is one of the family.
+
 *** D: the commands that the log calls
 
 ** Design notes
