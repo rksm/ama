@@ -96,19 +96,28 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     options.from && "history" in options.from ? options.from.history : null;
   const from =
     options.from && "conversation" in options.from ? options.from : null;
-  // A fork's requests name its parent's session in their metadata. A proxy
-  // that keeps each session on one account, as CLIProxyAPI does, then keeps
-  // the fork on its parent's account, which holds the prompt cache of the
-  // history that they share. At an attach, the environment is the running
-  // Claude's, which holds the name already.
-  const env = from?.fork
-    ? {
-        ...options.env,
-        CLAUDE_CODE_EXTRA_METADATA: JSON.stringify({
-          parent_session_id: from.conversation.value,
-        }),
-      }
-    : options.env;
+  const env: Record<string, string> = {
+    // The prompt cache of the agent's own conversation lives for an hour,
+    // not for 5 minutes. Claude Code asks for the hour by itself on a
+    // subscription login, but it takes a login through a proxy, as
+    // CLIProxyAPI's, for an API key, and then asks for 5 minutes. A pause
+    // of 5 to 60 minutes, as a long tool call or a slow answer is, then
+    // writes the whole conversation to the cache again (BRIEF.org, "The
+    // prompt cache's lifetime"). The profile's or the unit's own value
+    // wins. Claude's sub-agents keep their 5 minutes.
+    CLAUDE_CODE_PROMPT_CACHE_TTL: "1h",
+    ...options.env,
+    // A fork's requests name its parent's session in their metadata. A
+    // proxy that keeps each session on one account, as CLIProxyAPI does,
+    // then keeps the fork on its parent's account, which holds the prompt
+    // cache of the history that they share. At an attach, the environment
+    // is the running Claude's, which holds the name already.
+    ...(from?.fork && {
+      CLAUDE_CODE_EXTRA_METADATA: JSON.stringify({
+        parent_session_id: from.conversation.value,
+      }),
+    }),
+  };
   const configDir = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
   // A new conversation, a fork, and a history get their ID from here, so
   // that the record names it before the first prompt.

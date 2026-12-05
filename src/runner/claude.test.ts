@@ -114,7 +114,7 @@ async function start(
     args: [FAKE_CLAUDE, "--profile-arg"],
     cwd: root,
     dir: root,
-    env: fakeEnv(file),
+    env: { ...fakeEnv(file), ...holding.env },
     from,
     model: "claude-haiku-5-5",
     effort: "low",
@@ -293,12 +293,26 @@ test("a conversation to continue keeps its ID", async () => {
     },
   });
   expect(specs[0]?.env).not.toHaveProperty("CLAUDE_CODE_EXTRA_METADATA");
+  expect(specs[0]?.env.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe("1h");
   expect(await args()).toContain(`--resume=${RECORDED}`);
   expect((await args()).some((a) => a.startsWith("--session-id"))).toBe(false);
   expect(events[0]).toEqual({
     type: "conversation",
     conversation: claudeConversation(RECORDED),
   });
+});
+
+test("the prompt cache's lifetime is the profile's own, when it names one", async () => {
+  const specs: HarnessSpec[] = [];
+  const link = holderHere().link();
+  await start(await lines([[1, 7]]), null, undefined, {
+    env: { CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" },
+    spawn: (spec) => {
+      specs.push(spec);
+      return link.spawn(spec);
+    },
+  });
+  expect(specs[0]?.env.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe("5m");
 });
 
 // Claude writes the transcript only with the first prompt, and refuses to
