@@ -787,16 +787,20 @@ function setLayout(next: Layout, killed = false): void {
  * Shows the buffer of `address` in the window `id`, which keeps the buffer
  * that it showed as its previous one. In the active window, the browser's
  * history gets an entry for another buffer, so that Back steps back (see
- * popstate). The same buffer with other arguments takes the current entry.
+ * popstate). The same buffer with other arguments takes the current entry,
+ * unless the show `followed` a link: then it gets an entry with the count
+ * of the one that shows, so that Back comes back to the link and steps no
+ * buffer.
  */
-function show(id: string, address: string): void {
+function show(id: string, address: string, followed = false): void {
   // A link or a command in the box shows its buffer in the layout.
   if (id === BOX) id = active;
   const window = windowById(id);
   if (!window) return;
   if (id === active) resetPendingKeys();
-  if (id === active && bufferOf(address) !== bufferOf(window.address)) {
-    entry += 1;
+  const other = bufferOf(address) !== bufferOf(window.address);
+  if (id === active && (other || followed)) {
+    if (other) entry += 1;
     history.pushState({ entry }, "", address);
   }
   setWindows([showBuffer(window, address)]);
@@ -806,14 +810,16 @@ function show(id: string, address: string): void {
  * Shows the buffer of `address` in the window of `root`, a buffer's root,
  * after the buffer that it shows now. An address that is no buffer, such as
  * the server's 404 page, loads as a document of its own. A root whose window
- * closed goes nowhere.
+ * closed goes nowhere. With `followed`, the address is a link that the
+ * buffer followed, which gets a history entry also in the same buffer (show):
+ * the notes page follows a note's link so (ORG-NOTES.org, D20).
  */
-export function go(root: HTMLElement, address: string): void {
+export function go(root: HTMLElement, address: string, followed = false): void {
   const id = windowOf(root);
   if (!id) return;
   const url = new URL(address, location.href);
   if (!openerOf(url)) location.assign(url);
-  else show(id, addressOf(url));
+  else show(id, addressOf(url), followed);
 }
 
 /**
@@ -1357,6 +1363,11 @@ addEventListener("popstate", () => {
   let stepped = window;
   for (let i = Math.abs(to - entry); i > 0; i--) stepped = step(stepped);
   entry = to;
+  // The entry's address names the place in its buffer, such as the note
+  // that held a followed link (show).
+  const address = addressOf(new URL(location.href));
+  if (bufferOf(address) === bufferOf(stepped.address))
+    stepped = { ...stepped, address };
   setWindows([stepped]);
 });
 
