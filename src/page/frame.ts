@@ -73,6 +73,7 @@
 import type { Change } from "../server/state.ts";
 import { RESTORED_KEY, type TabMarks } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import {
   agentAddress,
   agentName,
@@ -393,6 +394,16 @@ export function followLink(
   const agent = agentName(link);
   if (note !== null) showFrom(element, noteHref(note), otherWindow, focus);
   else if (agent !== null) void followAgent(element, agent, otherWindow, focus);
+}
+
+/**
+ * Updates the tab's copy of active ambient health issues and notifies every
+ * open buffer (so e.g. an Ack on /status clears the overview badge in another
+ * window right away).
+ */
+export function updateStatusIssues(issues: HealthIssue[]): void {
+  setStatusIssues(issues);
+  for (const { buffer } of opened.values()) buffer.changed?.();
 }
 
 /** Shows `url` in `target`, making `target` the active window when `focus` is true. */
@@ -1573,8 +1584,7 @@ queueMicrotask(() => {
       syncClippy();
     },
     statusIssues: (issues) => {
-      setStatusIssues(issues);
-      for (const { buffer } of opened.values()) buffer.changed?.();
+      updateStatusIssues(issues);
     },
     live: () => bufferIn(keysWindow())?.live(),
   });

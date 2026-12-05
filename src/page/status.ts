@@ -5,6 +5,7 @@
 // operational controls (with confirmation dialogs on disruptive actions), and a
 // docked LogViewer (side-by-side on wide windows, stacked on narrow windows).
 
+import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   HealthIssue,
@@ -31,6 +32,7 @@ import {
   go,
   openAllNotes,
   openAllPins,
+  updateStatusIssues,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -44,6 +46,7 @@ import {
   formatCpu,
   formatLoad,
   hasTransientIssues,
+  markdownLinkForLog,
   matchesComponentFilter,
   shortCommit,
   statusRowKey,
@@ -53,37 +56,31 @@ import {
   createLogViewer,
   type LogViewerHandle,
   type LogViewerState,
-  markdownLinkForLog,
 } from "./status-log.ts";
-import { setStatusIssues } from "./store.ts";
-
-export {
-  buildClosedRunnersUrl,
-  formatBytes,
-  formatCpu,
-  formatLoad,
-  hasTransientIssues,
-  matchesComponentFilter,
-  shortCommit,
-  statusRowKey,
-  worstIssueSeverity,
-} from "./status-helpers.ts";
 
 const CLOSED_PAGE_LIMIT = 50;
 const MIN_SPLIT = 0.28;
 const MAX_SPLIT = 0.72;
 
 // ---------------------------------------------------------------------------
-// Saved reload state
+// Saved per-view reload state
 
-interface SavedStatusState {
+interface SavedStatusView {
   selectedKey?: string;
   openLogLink?: string | null;
   machineFilter?: string;
   search?: string;
   showAllClosed?: boolean;
   splitRatio?: number;
+  ledgerScrollTop?: number;
   viewerState?: LogViewerState;
+}
+
+interface ConfirmSpec {
+  title: string;
+  detail: string;
+  confirmLabel: string;
+  run: () => Promise<void>;
 }
 
 interface RowTarget {
@@ -92,12 +89,7 @@ interface RowTarget {
   title: string;
   running: boolean;
   unitErrors?: number;
-  restart?: {
-    title: string;
-    detail: string;
-    confirmLabel: string;
-    run: () => Promise<void>;
-  };
+  restart?: ConfirmSpec;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,35 +147,29 @@ const MARKUP = `
 export function openStatus(
   _address: URL,
   bufferSignal: AbortSignal,
-  saved: unknown,
+  _saved: unknown,
 ): BufferHandle {
-  const initial =
-    saved && typeof saved === "object" ? (saved as SavedStatusState) : {};
-
+  // Buffer-shared live snapshot and SSE stream. Per-view UI state (selection,
+  // open log pane, filter, search, split ratio, scroll) lives inside view().
   let snapshot: StatusSnapshot | null = null;
   let loadError = "";
-  let machineFilter = initial.machineFilter ?? "all";
-  let search = initial.search ?? "";
-  let showAllClosed = Boolean(initial.showAllClosed);
-  let closedPage: StatusRunnersPage | null = null;
-  let loadingClosed = false;
-  let closedError = "";
-  let openLogLink: string | null = initial.openLogLink ?? null;
-  let splitRatio =
-    typeof initial.splitRatio === "number" &&
-    initial.splitRatio >= MIN_SPLIT &&
-    initial.splitRatio <= MAX_SPLIT
-      ? initial.splitRatio
-      : 0.48;
-  let viewerState: LogViewerState = initial.viewerState ?? {};
-  const selectedKey: string | undefined = initial.selectedKey;
 
-  const views = new Set<() => void>();
+  const views = new Set<{
+    render(): void;
+    changed(change?: Change): void;
+  }>();
   const updateAll = () => {
-    for (const render of views) render();
+    for (const v of views) v.render();
   };
 
-  let closedController: AbortController | null = null;
+  function applySnapshot(next: StatusSnapshot): void {
+    // Ignore an older GET answer arriving after a newer SSE snapshot.
+    if (snapshot && next.generatedAt < snapshot.generatedAt) return;
+    snapshot = next;
+    loadError = "";
+    updateStatusIssues(next.issues);
+    updateAll();
+  }
 
   async function fetchSnapshot(manual = false): Promise<void> {
     try {
@@ -195,56 +181,13 @@ export function openStatus(
       if (!res.ok || !body) {
         throw new Error(body?.error ?? `HTTP ${res.status}`);
       }
-      snapshot = body;
-      loadError = "";
-      setStatusIssues(body.issues);
-      updateAll();
+      applySnapshot(body);
       if (manual) echo("Status refreshed");
     } catch (err) {
       if (bufferSignal.aborted) return;
       loadError = errorMessage(err);
       updateAll();
       if (manual) echo(`Refresh failed: ${loadError}`);
-    }
-  }
-
-  async function fetchClosedRunners(append = false): Promise<void> {
-    closedController?.abort();
-    const controller = new AbortController();
-    closedController = controller;
-    loadingClosed = true;
-    closedError = "";
-    const offset = append && closedPage ? closedPage.runners.length : 0;
-    updateAll();
-    try {
-      const url = buildClosedRunnersUrl({
-        machine: machineFilter,
-        q: search,
-        limit: CLOSED_PAGE_LIMIT,
-        offset,
-      });
-      const res = await fetch(url, { signal: controller.signal });
-      const body = (await res.json().catch(() => undefined)) as
-        | (StatusRunnersPage & { error?: string })
-        | undefined;
-      if (controller.signal.aborted || bufferSignal.aborted) return;
-      if (!res.ok || !body) {
-        throw new Error(body?.error ?? `HTTP ${res.status}`);
-      }
-      closedPage =
-        append && closedPage
-          ? {
-              ...body,
-              runners: [...closedPage.runners, ...body.runners],
-            }
-          : body;
-      loadingClosed = false;
-      updateAll();
-    } catch (err) {
-      if (controller.signal.aborted || bufferSignal.aborted) return;
-      loadingClosed = false;
-      closedError = errorMessage(err);
-      updateAll();
     }
   }
 
@@ -262,10 +205,7 @@ export function openStatus(
         const next = JSON.parse(
           (ev as MessageEvent<string>).data,
         ) as StatusSnapshot;
-        snapshot = next;
-        loadError = "";
-        setStatusIssues(next.issues);
-        updateAll();
+        applySnapshot(next);
       } catch {
         // Ignore malformed snapshot.
       }
@@ -278,7 +218,7 @@ export function openStatus(
           ackedAt?: number;
         };
         if (Array.isArray(next.issues)) {
-          setStatusIssues(next.issues);
+          updateStatusIssues(next.issues);
           if (snapshot) {
             snapshot = {
               ...snapshot,
@@ -299,14 +239,12 @@ export function openStatus(
     () => {
       events?.close();
       events = null;
-      closedController?.abort();
     },
     { once: true },
   );
 
   void fetchSnapshot();
   connectEvents();
-  if (showAllClosed) void fetchClosedRunners(false);
 
   // -------------------------------------------------------------------------
   // Operational action helpers
@@ -346,7 +284,7 @@ export function openStatus(
   }
 
   // -------------------------------------------------------------------------
-  // View
+  // View (each window showing /status keeps its own filter, pane, & scroll)
 
   function view(
     root: HTMLElement,
@@ -356,6 +294,27 @@ export function openStatus(
     root.classList.add("status-page");
     root.innerHTML = MARKUP;
     bindReferences(root);
+
+    const savedView =
+      start.saved && typeof start.saved === "object"
+        ? (start.saved as SavedStatusView)
+        : {};
+
+    let machineFilter = savedView.machineFilter ?? "all";
+    let search = savedView.search ?? "";
+    let showAllClosed = Boolean(savedView.showAllClosed);
+    let closedPage: StatusRunnersPage | null = null;
+    let loadingClosed = false;
+    let closedError = "";
+    let openLogLink: string | null = savedView.openLogLink ?? null;
+    let splitRatio =
+      typeof savedView.splitRatio === "number" &&
+      savedView.splitRatio >= MIN_SPLIT &&
+      savedView.splitRatio <= MAX_SPLIT
+        ? savedView.splitRatio
+        : 0.48;
+    let viewerState: LogViewerState = savedView.viewerState ?? {};
+    let closedController: AbortController | null = null;
 
     const find = <T extends HTMLElement>(id: string) =>
       root.querySelector(`#${CSS.escape(id)}`) as T;
@@ -370,6 +329,7 @@ export function openStatus(
     const searchInput = find<HTMLInputElement>("status-search");
     const toggleClosedBtn = find<HTMLButtonElement>("toggle-closed-btn");
     const layoutEl = find<HTMLElement>("status-layout");
+    const ledgerEl = find<HTMLElement>("status-ledger");
     const noticeEl = find<HTMLElement>("status-notice");
     const sectionsEl = find<HTMLElement>("status-sections");
     const splitterEl = find<HTMLElement>("status-splitter");
@@ -384,24 +344,61 @@ export function openStatus(
 
     let viewer: LogViewerHandle | null = null;
     let rowTargets = new Map<string, RowTarget>();
-    let confirmPending: (() => Promise<void>) | null = null;
+    let activeConfirm: { run: () => Promise<void> } | null = null;
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
     signal.addEventListener("abort", () => {
       clearTimeout(searchTimer);
+      closedController?.abort();
       viewer?.destroy();
       viewer = null;
+      activeConfirm = null;
       if (confirmDialog.open) confirmDialog.close("cancel");
     });
 
-    function askConfirm(opts: {
-      title: string;
-      detail: string;
-      confirmLabel: string;
-      run: () => Promise<void>;
-    }): void {
+    async function fetchClosedRunners(append = false): Promise<void> {
+      closedController?.abort();
+      const controller = new AbortController();
+      closedController = controller;
+      loadingClosed = true;
+      closedError = "";
+      const offset = append && closedPage ? closedPage.runners.length : 0;
+      render();
+      try {
+        const url = buildClosedRunnersUrl({
+          machine: machineFilter,
+          q: search,
+          limit: CLOSED_PAGE_LIMIT,
+          offset,
+        });
+        const res = await fetch(url, { signal: controller.signal });
+        const body = (await res.json().catch(() => undefined)) as
+          | (StatusRunnersPage & { error?: string })
+          | undefined;
+        if (controller.signal.aborted || signal.aborted) return;
+        if (!res.ok || !body) {
+          throw new Error(body?.error ?? `HTTP ${res.status}`);
+        }
+        closedPage =
+          append && closedPage
+            ? {
+                ...body,
+                runners: [...closedPage.runners, ...body.runners],
+              }
+            : body;
+        loadingClosed = false;
+        render();
+      } catch (err) {
+        if (controller.signal.aborted || signal.aborted) return;
+        loadingClosed = false;
+        closedError = errorMessage(err);
+        render();
+      }
+    }
+
+    function askConfirm(opts: ConfirmSpec): void {
       if (confirmDialog.open) return;
-      confirmPending = opts.run;
+      activeConfirm = { run: opts.run };
       confirmTitle.textContent = opts.title;
       confirmDetail.textContent = opts.detail;
       confirmOk.textContent = opts.confirmLabel;
@@ -429,10 +426,13 @@ export function openStatus(
     confirmDialog.addEventListener(
       "close",
       () => {
-        const action = confirmPending;
-        confirmPending = null;
-        if (confirmDialog.returnValue === "confirm" && action) {
-          void action();
+        // Ignore a stale queued close event after the dialog was already
+        // reopened for another confirmation (AGENTS.md, Lessons).
+        if (confirmDialog.open) return;
+        const confirmed = activeConfirm;
+        activeConfirm = null;
+        if (confirmDialog.returnValue === "confirm" && confirmed) {
+          void confirmed.run();
         }
       },
       { signal },
@@ -517,7 +517,7 @@ export function openStatus(
           typeof res.ackedAt === "number" ? res.ackedAt : Date.now();
         const remaining = snapshot.issues.filter((i) => i.persistent);
         snapshot = { ...snapshot, ackedAt, issues: remaining };
-        setStatusIssues(remaining);
+        updateStatusIssues(remaining);
         updateAll();
       }
     }
@@ -545,8 +545,8 @@ export function openStatus(
       });
     }
 
-    function promptRestartServer(server: StatusServerInfo): void {
-      askConfirm({
+    function serverRestartConfirm(server: StatusServerInfo): ConfirmSpec {
+      return {
         title: `Restart ${server.local ? "local" : server.machine} dashboard server?`,
         detail: server.local
           ? `Restarts ${server.unit ?? "all-my-agents.service"} on ${server.machine}. The page will briefly reconnect.`
@@ -563,12 +563,13 @@ export function openStatus(
             signal,
           );
         },
-      });
+      };
     }
 
-    function promptRestartRunner(runner: StatusRunnerInfo): void {
-      askConfirm({
-        title: `Restart runner ${runner.name || runner.id}?`,
+    function runnerRestartConfirm(runner: StatusRunnerInfo): ConfirmSpec {
+      const displayName = runner.name || runner.id;
+      return {
+        title: `Restart runner ${displayName}?`,
         detail: `Restarts agent ${runner.id} on ${runner.machineLabel}. Its running process and MCP connections will restart.`,
         confirmLabel: "Restart runner",
         run: async () => {
@@ -576,16 +577,18 @@ export function openStatus(
           const ok = await postAction(
             `/api/agents/${encodeURIComponent(runner.machine)}/${encodeURIComponent(runner.id)}/restart`,
             {},
-            `Restarted ${runner.name || runner.id}`,
+            `Restarted ${displayName}`,
             signal,
           );
           if (ok) void fetchSnapshot();
         },
-      });
+      };
     }
 
     // -----------------------------------------------------------------------
     // Render helpers
+
+    const openSpec = () => (openLogLink ? logOfLink(openLogLink) : null);
 
     function renderServerRow(server: StatusServerInfo, now: number): string {
       const spec = logOfLink(server.logLink) ?? {
@@ -599,22 +602,7 @@ export function openStatus(
         spec,
         title,
         running: server.running,
-        restart: {
-          title: `Restart ${server.local ? "local" : server.machine} dashboard server?`,
-          detail: server.local
-            ? `Restarts ${server.unit ?? "all-my-agents.service"} on ${server.machine}.`
-            : `Restarts ${server.unit ?? "all-my-agents"} on ${server.machine} over SSH.`,
-          confirmLabel: "Restart server",
-          run: async () => {
-            echo(`Restarting server on ${server.machine}…`);
-            await postAction(
-              `/api/status/servers/${encodeURIComponent(server.machine)}/restart`,
-              {},
-              `Server restart scheduled on ${server.machine}`,
-              signal,
-            );
-          },
-        },
+        restart: serverRestartConfirm(server),
       });
       const dotCls = server.running
         ? server.errorCount > 0
@@ -635,15 +623,14 @@ export function openStatus(
         : "";
       const errBadge =
         server.errorCount > 0
-          ? `<span class="stat-pill err">${server.errorCount} ${server.errorCount === 1 ? "err" : "errs"}</span>`
+          ? `<span class="stat-pill err">${esc(server.errorCount)} ${server.errorCount === 1 ? "err" : "errs"}</span>`
           : "";
       const note = server.note
         ? `<div class="row-note">${esc(server.note)}</div>`
         : "";
+      const opened = openSpec();
       const activeCls =
-        openLogLink && statusRowKey(logOfLink(openLogLink) ?? spec) === key
-          ? " is-open"
-          : "";
+        opened && statusRowKey(opened) === key ? " is-open" : "";
       return `
         <div class="comp-row${activeCls}" data-key="${esc(key)}" data-group="servers" data-log="${esc(server.logLink)}">
           <div class="comp-main">
@@ -661,7 +648,7 @@ export function openStatus(
           <div class="comp-actions">
             <button type="button" class="status-btn" data-act="open-log" data-log="${esc(server.logLink)}">Log</button>
             <button type="button" class="status-btn" data-act="copy-link" data-log="${esc(server.logLink)}" data-label="${esc(title)}">Link</button>
-            <button type="button" class="status-btn danger-btn" data-act="restart-server" data-machine="${esc(server.machine)}">Restart</button>
+            <button type="button" class="status-btn danger-btn" data-act="restart-row" data-row-key="${esc(key)}">Restart</button>
           </div>
         </div>`;
     }
@@ -781,13 +768,13 @@ export function openStatus(
           ? `<span class="stat-pill">connected</span>`
           : `<span class="stat-pill dim">disconnected ${client.disconnectedAt ? shortAge(client.disconnectedAt, now) : ""}</span>`,
         client.outdatedBootstrap
-          ? `<span class="stat-pill warn">bootstrap ${client.bootstrap ?? "?"} &lt; ${client.needsBootstrap ?? "?"}</span>`
+          ? `<span class="stat-pill warn">bootstrap ${esc(client.bootstrap ?? "?")} &lt; ${esc(client.needsBootstrap ?? "?")}</span>`
           : "",
         client.errorCount > 0
-          ? `<span class="stat-pill err">${client.errorCount} ${client.errorCount === 1 ? "err" : "errs"}</span>`
+          ? `<span class="stat-pill err">${esc(client.errorCount)} ${client.errorCount === 1 ? "err" : "errs"}</span>`
           : "",
         client.warnCount > 0
-          ? `<span class="stat-pill warn">${client.warnCount} ${client.warnCount === 1 ? "warn" : "warns"}</span>`
+          ? `<span class="stat-pill warn">${esc(client.warnCount)} ${client.warnCount === 1 ? "warn" : "warns"}</span>`
           : "",
       ]
         .filter(Boolean)
@@ -876,7 +863,7 @@ export function openStatus(
               <div class="comp-title">
                 <span class="comp-name">${esc(sub.label)}</span>
                 <span class="stat-pill">${esc(sub.state)}</span>
-                ${sub.errorCount > 0 ? `<span class="stat-pill err">${sub.errorCount} ${sub.errorCount === 1 ? "err" : "errs"}</span>` : ""}
+                ${sub.errorCount > 0 ? `<span class="stat-pill err">${esc(sub.errorCount)} ${sub.errorCount === 1 ? "err" : "errs"}</span>` : ""}
               </div>
               <div class="comp-meta">${esc(meta)}</div>
               ${errNote}
@@ -905,25 +892,7 @@ export function openStatus(
         title,
         running: runner.open,
         unitErrors: runner.unitErrors,
-        ...(runner.open
-          ? {
-              restart: {
-                title: `Restart runner ${displayName}?`,
-                detail: `Restarts agent ${runner.id} on ${runner.machineLabel}.`,
-                confirmLabel: "Restart runner",
-                run: async () => {
-                  echo(`Restarting ${runner.id} on ${runner.machineLabel}…`);
-                  const ok = await postAction(
-                    `/api/agents/${encodeURIComponent(runner.machine)}/${encodeURIComponent(runner.id)}/restart`,
-                    {},
-                    `Restarted ${displayName}`,
-                    signal,
-                  );
-                  if (ok) void fetchSnapshot();
-                },
-              },
-            }
-          : {}),
+        ...(runner.open ? { restart: runnerRestartConfirm(runner) } : {}),
       });
       const failed =
         runner.unitErrors > 0 ||
@@ -941,7 +910,7 @@ export function openStatus(
           ? `<span class="stat-pill warn" title="${esc(runner.needsRestart)}">needs restart</span>`
           : "",
         runner.unitErrors > 0
-          ? `<span class="stat-pill err">${runner.unitErrors} unit ${runner.unitErrors === 1 ? "err" : "errs"}</span>`
+          ? `<span class="stat-pill err">${esc(runner.unitErrors)} unit ${runner.unitErrors === 1 ? "err" : "errs"}</span>`
           : "",
         runner.closeReason
           ? `<span class="stat-pill ${failed ? "err" : "dim"}">${esc(runner.closeReason)}</span>`
@@ -969,14 +938,13 @@ export function openStatus(
         .join(" · ");
       const unitLink = logLink({
         kind: "runner",
-        machine: runner.machine,
+        machine: spec.kind === "runner" ? spec.machine : runner.machine,
         id: runner.id,
         source: "unit",
       });
+      const opened = openSpec();
       const activeCls =
-        openLogLink && statusRowKey(logOfLink(openLogLink) ?? spec) === key
-          ? " is-open"
-          : "";
+        opened && statusRowKey(opened) === key ? " is-open" : "";
       return `
         <div class="comp-row${activeCls}" data-key="${esc(key)}" data-group="runners" data-log="${esc(runner.logLink)}">
           <div class="comp-main">
@@ -996,7 +964,7 @@ export function openStatus(
             ${
               runner.open
                 ? `<button type="button" class="status-btn" data-act="reload-runner" data-machine="${esc(runner.machine)}" data-id="${esc(runner.id)}">Reload</button>
-                   <button type="button" class="status-btn danger-btn" data-act="restart-runner" data-machine="${esc(runner.machine)}" data-id="${esc(runner.id)}">Restart</button>`
+                   <button type="button" class="status-btn danger-btn" data-act="restart-row" data-row-key="${esc(key)}">Restart</button>`
                 : `<button type="button" class="status-btn" data-act="resume-runner" data-machine="${esc(runner.machine)}" data-id="${esc(runner.id)}">Resume</button>`
             }
             <button type="button" class="status-btn" data-act="copy-link" data-log="${esc(runner.logLink)}" data-label="${esc(title)}">Link</button>
@@ -1013,6 +981,7 @@ export function openStatus(
         issuesPill.hidden = true;
         liveUndoBtn.hidden = true;
         issuesStrip.hidden = true;
+        issuesList.replaceChildren();
         noticeEl.textContent = loadError
           ? `Could not load status: ${loadError}`
           : "Loading runtime status…";
@@ -1039,7 +1008,7 @@ export function openStatus(
       if (issues.length > 0) {
         const sev = worstIssueSeverity(issues) ?? "warn";
         issuesPill.hidden = false;
-        issuesPill.className = `segment issues-pill sev-${sev}`;
+        issuesPill.className = `segment issues-pill sev-${esc(sev)}`;
         issuesPill.textContent = `● ${issues.length} ${issues.length === 1 ? "issue" : "issues"}`;
         issuesPill.title = issues.map((i) => i.title).join("\n");
 
@@ -1047,10 +1016,10 @@ export function openStatus(
         issuesList.innerHTML = issues
           .map(
             (issue) => `
-            <button type="button" class="issue-pill sev-${issue.severity}" data-act="open-log" data-log="${esc(issue.logLink)}" title="${esc(issue.detail)}">
+            <button type="button" class="issue-pill sev-${esc(issue.severity)}" data-act="open-log" data-log="${esc(issue.logLink)}" title="${esc(issue.detail)}">
               <span class="dot ${issue.severity === "error" ? "err" : "warn"}" aria-hidden="true"></span>
               <span class="issue-title">${esc(issue.title)}</span>
-              ${issue.count && issue.count > 1 ? `<span class="issue-count">×${issue.count}</span>` : ""}
+              ${issue.count && issue.count > 1 ? `<span class="issue-count">×${esc(issue.count)}</span>` : ""}
               <span class="issue-kind">${issue.persistent ? "persistent" : "transient"}</span>
             </button>`,
           )
@@ -1059,6 +1028,8 @@ export function openStatus(
       } else {
         issuesPill.hidden = true;
         issuesStrip.hidden = true;
+        issuesList.replaceChildren();
+        ackBtn.hidden = true;
       }
 
       // Machine chips
@@ -1081,8 +1052,22 @@ export function openStatus(
           ? `Show all closed (${snapshot.totalClosedRunners})`
           : "Show all closed";
 
-      const matchMachine = (label: string | null | undefined) =>
-        machineFilter === "all" || label === machineFilter;
+      const selectedMachine =
+        machineFilter === "all"
+          ? null
+          : snapshot.machines.find(
+              (m) => m.label === machineFilter || m.id === machineFilter,
+            );
+      const matchMachine = (...names: (string | null | undefined)[]) =>
+        machineFilter === "all" ||
+        names.some(
+          (n) =>
+            Boolean(n) &&
+            (n === machineFilter ||
+              (selectedMachine !== null &&
+                selectedMachine !== undefined &&
+                (n === selectedMachine.id || n === selectedMachine.label))),
+        );
 
       // 1. Machines & Servers
       const servers = snapshot.servers.filter(
@@ -1095,7 +1080,7 @@ export function openStatus(
       );
       const machines = snapshot.machines.filter(
         (m) =>
-          matchMachine(m.label) &&
+          matchMachine(m.label, m.id) &&
           matchesComponentFilter(
             [
               m.label,
@@ -1151,7 +1136,7 @@ export function openStatus(
         if (seenRunners.has(uniq)) return false;
         seenRunners.add(uniq);
         return (
-          matchMachine(r.machineLabel) &&
+          matchMachine(r.machineLabel, r.machine) &&
           matchesComponentFilter(
             [
               r.id,
@@ -1326,13 +1311,15 @@ export function openStatus(
       },
       signal,
     );
-    bindKeys(savedKeys("status"), savedKeys("palette"));
+    // STATUS uses its built-in bindings until config.ts registers a dedicated
+    // status section in TABLES; palette keys still follow config.yaml.
+    bindKeys({}, savedKeys("palette"));
     showCommandKeys();
 
     function toggleAllClosed(): void {
       showAllClosed = !showAllClosed;
       if (showAllClosed) void fetchClosedRunners(false);
-      else updateAll();
+      else render();
     }
 
     // -----------------------------------------------------------------------
@@ -1369,7 +1356,7 @@ export function openStatus(
         if (!btn?.dataset.machine) return;
         machineFilter = btn.dataset.machine;
         if (showAllClosed) void fetchClosedRunners(false);
-        else updateAll();
+        else render();
       },
       { signal },
     );
@@ -1378,7 +1365,7 @@ export function openStatus(
       "input",
       () => {
         search = searchInput.value;
-        updateAll();
+        render();
         if (showAllClosed) {
           clearTimeout(searchTimer);
           searchTimer = setTimeout(() => void fetchClosedRunners(false), 250);
@@ -1415,11 +1402,9 @@ export function openStatus(
             followLink(root, btn.dataset.agentLink, e.ctrlKey || e.metaKey);
             return;
           }
-          if (act === "restart-server" && btn.dataset.machine) {
-            const srv = snapshot?.servers.find(
-              (s) => s.machine === btn.dataset.machine,
-            );
-            if (srv) promptRestartServer(srv);
+          if (act === "restart-row" && btn.dataset.rowKey) {
+            const restart = rowTargets.get(btn.dataset.rowKey)?.restart;
+            if (restart) askConfirm(restart);
             return;
           }
           if (act === "reconnect-machine" && btn.dataset.machine) {
@@ -1481,18 +1466,6 @@ export function openStatus(
             ).then((ok) => {
               if (ok) void fetchSnapshot();
             });
-            return;
-          }
-          if (
-            act === "restart-runner" &&
-            btn.dataset.machine &&
-            btn.dataset.id
-          ) {
-            const runner = snapshot?.runners.find(
-              (r) =>
-                r.machine === btn.dataset.machine && r.id === btn.dataset.id,
-            );
-            if (runner) promptRestartRunner(runner);
             return;
           }
           if (
@@ -1563,13 +1536,23 @@ export function openStatus(
       { signal },
     );
 
-    views.add(render);
-    signal.addEventListener("abort", () => views.delete(render), {
-      once: true,
-    });
+    const hooks = {
+      render,
+      changed(change?: Change) {
+        if (change?.type === "config") {
+          bindKeys({}, change.config.keys.palette);
+        }
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks), { once: true });
 
     render();
-    if (selectedKey) select(selectedKey);
+    if (showAllClosed) void fetchClosedRunners(false);
+    if (savedView.selectedKey) select(savedView.selectedKey);
+    if (typeof savedView.ledgerScrollTop === "number") {
+      ledgerEl.scrollTop = savedView.ledgerScrollTop;
+    }
     if (openLogLink) {
       const spec = logOfLink(openLogLink);
       if (spec) {
@@ -1585,13 +1568,14 @@ export function openStatus(
     }
 
     return {
-      snapshot: (): SavedStatusState => ({
+      snapshot: (): SavedStatusView => ({
         selectedKey: selectedItem()?.key,
         openLogLink,
         machineFilter,
         search,
         showAllClosed,
         splitRatio,
+        ledgerScrollTop: ledgerEl.scrollTop,
         viewerState: viewer ? viewer.state() : viewerState,
       }),
       restored: Promise.resolve(),
@@ -1604,22 +1588,10 @@ export function openStatus(
       return n > 0 ? `Status (${n})` : "Status";
     },
     view,
-    live: () => ({
-      snapshot,
-      machineFilter,
-      search,
-      showAllClosed,
-      openLogLink,
-      viewerState,
-    }),
-    snapshot: (): SavedStatusState => ({
-      selectedKey,
-      openLogLink,
-      machineFilter,
-      search,
-      showAllClosed,
-      splitRatio,
-      viewerState,
-    }),
+    live: () => ({ snapshot, loadError }),
+    snapshot: () => ({}),
+    changed: (change) => {
+      for (const v of views) v.changed(change);
+    },
   };
 }

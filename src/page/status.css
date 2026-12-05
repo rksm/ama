@@ -729,4 +729,10 @@
       padding: 1px 8px;
     }
   }
+
+  /* Honor the HTML hidden attribute over display rules inside this scope. */
+  [hidden],
+  .mode-line .segment[hidden] {
+    display: none;
+  }
 }

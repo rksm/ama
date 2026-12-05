@@ -1,14 +1,17 @@
 // Browser page error and warning capture (STATUS.org, "Log capture").
 // Hooks window error, unhandledrejection, console.warn, and console.error,
 // batches items every ~500 ms, and POSTs them to POST /api/pages/:id/logs.
-// Carefully avoids feedback loops if uploading fails, and returns an
-// uninstall function so unit tests can restore the originals cleanly.
+// Carefully avoids feedback loops if uploading fails, caps keepalive payloads
+// under the 64 KiB browser limit, and returns an uninstall function so unit
+// tests can restore the originals cleanly.
 
 import type { LogLevel, PageLogBatchItem } from "../shared/status.ts";
 
 const DEFAULT_FLUSH_MS = 500;
 const DEFAULT_MAX_QUEUE = 200;
 const MAX_TEXT_CHARS = 4_000;
+/** Cap per-batch payload well under the browser 64 KiB keepalive/beacon limit. */
+const DEFAULT_MAX_BATCH_BYTES = 48 * 1024;
 
 /** Formats one value passed to console.warn / console.error safely. */
 function formatArg(value: unknown): string {
@@ -33,6 +36,31 @@ export function formatConsoleArgs(args: readonly unknown[]): string {
     : joined;
 }
 
+const utf8Bytes = (text: string): number =>
+  new TextEncoder().encode(text).length;
+
+/**
+ * Takes a prefix of `queue` whose serialized `{ path, items }` payload fits
+ * within `maxBytes` (always taking at least one item so a single large item
+ * cannot stall the queue).
+ */
+function takeBatch(
+  queue: PageLogBatchItem[],
+  path: string,
+  maxBytes: number,
+): string {
+  const taken: PageLogBatchItem[] = [];
+  while (queue.length > 0) {
+    const next = queue[0];
+    if (!next) break;
+    const candidate = JSON.stringify({ path, items: [...taken, next] });
+    if (taken.length > 0 && utf8Bytes(candidate) > maxBytes) break;
+    queue.shift();
+    taken.push(next);
+  }
+  return JSON.stringify({ path, items: taken });
+}
+
 export interface PageLogCaptureOptions {
   pageId: string;
   getPath: () => string;
@@ -42,6 +70,7 @@ export interface PageLogCaptureOptions {
   ) => Promise<Pick<Response, "ok">>;
   flushMs?: number;
   maxQueue?: number;
+  maxBatchBytes?: number;
   target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
   consoleObj?: Pick<Console, "warn" | "error">;
 }
@@ -59,6 +88,7 @@ export function installPageLogCapture(
     fetchFn = (input, init) => fetch(input, init),
     flushMs = DEFAULT_FLUSH_MS,
     maxQueue = DEFAULT_MAX_QUEUE,
+    maxBatchBytes = DEFAULT_MAX_BATCH_BYTES,
     target = window,
     consoleObj = console,
   } = options;
@@ -69,40 +99,50 @@ export function installPageLogCapture(
   const queue: PageLogBatchItem[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let uninstalled = false;
-  let inCapture = false;
+  let inSyncCapture = false;
+
+  function scheduleFlush(delay = flushMs): void {
+    if (uninstalled || timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void flush();
+    }, delay);
+  }
 
   function enqueue(level: LogLevel, source: string, text: string): void {
-    if (uninstalled || inCapture || !text) return;
+    if (uninstalled || inSyncCapture || !text) return;
     const trimmed =
       text.length > MAX_TEXT_CHARS
         ? `${text.slice(0, MAX_TEXT_CHARS - 1)}…`
         : text;
     if (queue.length >= maxQueue) queue.shift();
     queue.push({ ts: Date.now(), level, source, text: trimmed });
-    if (timer === undefined) {
-      timer = setTimeout(() => {
-        timer = undefined;
-        void flush();
-      }, flushMs);
-    }
+    scheduleFlush();
   }
 
   async function flush(): Promise<void> {
-    if (!queue.length) return;
-    const items = queue.splice(0, queue.length);
-    const body = JSON.stringify({ path: getPath(), items });
-    inCapture = true;
+    if (uninstalled || !queue.length) return;
+    const body = takeBatch(queue, getPath(), maxBatchBytes);
+    if (queue.length > 0) scheduleFlush(0);
+    // Keep the re-entrancy guard synchronous so errors occurring elsewhere
+    // while the POST is in flight are still captured normally.
+    let pending: Promise<Pick<Response, "ok">>;
+    inSyncCapture = true;
     try {
-      await fetchFn(endpoint, {
+      pending = fetchFn(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        keepalive: true,
       });
     } catch {
-      // Never log upload failures: that would create a feedback loop.
+      return;
     } finally {
-      inCapture = false;
+      inSyncCapture = false;
+    }
+    try {
+      await pending;
+    } catch {
+      // Never log upload failures: that would create a feedback loop.
     }
   }
 
@@ -131,23 +171,23 @@ export function installPageLogCapture(
       timer = undefined;
     }
     if (!queue.length) return;
-    const items = queue.splice(0, queue.length);
-    const payload = JSON.stringify({ path: getPath(), items });
+    // Keep unload upload strictly under the 64 KiB beacon/keepalive limit.
+    const payload = takeBatch(queue, getPath(), maxBatchBytes);
     if (
       typeof navigator !== "undefined" &&
       typeof navigator.sendBeacon === "function"
     ) {
       try {
-        navigator.sendBeacon(
+        const sent = navigator.sendBeacon(
           endpoint,
           new Blob([payload], { type: "application/json" }),
         );
-        return;
+        if (sent) return;
       } catch {
         // Fall through to keepalive fetch.
       }
     }
-    inCapture = true;
+    inSyncCapture = true;
     try {
       void fetchFn(endpoint, {
         method: "POST",
@@ -158,7 +198,7 @@ export function installPageLogCapture(
     } catch {
       // Ignore synchronously thrown errors during unload.
     } finally {
-      inCapture = false;
+      inSyncCapture = false;
     }
   };
 

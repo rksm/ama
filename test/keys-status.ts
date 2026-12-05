@@ -97,6 +97,12 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
       `document.querySelector("#status-detail .log-body").classList.contains("wrap")`,
     ),
   ).toBe(true);
+  await press("f");
+  expect(
+    await js<string>(
+      `document.querySelector('#status-detail [data-act="follow"]').textContent`,
+    ),
+  ).toBeTruthy();
 
   // Close inline log pane with q.
   await press("q");
@@ -109,7 +115,7 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
   expect(await js<string>("location.pathname")).toStartWith("/status/log/");
 });
 
-test("C-x b lists Status and / filters components on /status", async () => {
+test("confirm dialog cancels cleanly on n and / filters components on /status", async () => {
   await statusPage();
   await press("/");
   await type("alpha");
@@ -118,8 +124,15 @@ test("C-x b lists Status and / filters components on /status", async () => {
   );
   expect(await text("#status-sections")).toContain("alpha");
 
-  // Switch via C-x b buffer menu back to Overview and confirm Status is listed.
-  await press("Escape");
+  // Select alpha, trigger Restart (R), and cancel with n.
+  await press("ESC");
+  await press("n");
+  await press("R");
+  await until(`document.getElementById("status-confirm").open`);
+  await press("n");
+  await until(`!document.getElementById("status-confirm").open`);
+
+  // Switch via C-x b buffer menu and confirm Status is listed.
   await press("C-x");
   await press("b");
   await until(`document.querySelector("#palette[open]") !== null`);
@@ -127,5 +140,5 @@ test("C-x b lists Status and / filters components on /status", async () => {
   expect(await text("#palette")).toContain(
     "Runtime components, health, and logs",
   );
-  await press("Escape");
+  await press("ESC");
 });

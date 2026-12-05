@@ -110,7 +110,6 @@ const MARKUP = `
     show after a reload.
   </p>
   <p id="notice" class="notice" role="status"></p>
-  <pre id="log" hidden></pre>
   <table id="closed">
     <thead>
       <tr>
@@ -948,7 +947,8 @@ export function openClosed(
         `Resuming ${group.label} (${resumable.length} ${resumable.length === 1 ? "agent" : "agents"})…`,
       );
       let resumed = priorResumed;
-      let closedAtOnce = 0;
+      const closedAtOnceEntries: ClosedAgentJson[] = [];
+      const failedEntries: ClosedAgentJson[] = [];
       let canceled = false;
       const errors: string[] = [];
       const missing: ClosedAgentJson[] = [];
@@ -971,10 +971,13 @@ export function openClosed(
             resumed++;
             return "ok";
           }
-          closedAtOnce++;
+          closedAtOnceEntries.push(entry);
           return "failed";
         } catch (err) {
-          if (!signal.aborted) errors.push(errorMessage(err));
+          if (!signal.aborted) {
+            failedEntries.push(entry);
+            errors.push(errorMessage(err));
+          }
           return "failed";
         }
       };
@@ -1021,7 +1024,7 @@ export function openClosed(
       }
       if (resumed > 0) {
         echo(
-          errors.length || closedAtOnce > 0 || canceled
+          errors.length || closedAtOnceEntries.length > 0 || canceled
             ? `Resumed ${resumed} of ${total} agents in ${group.label}`
             : "",
         );
@@ -1029,10 +1032,10 @@ export function openClosed(
         return;
       }
       echo("");
-      if (closedAtOnce > 0) {
-        const firstClosed = resumable[0];
+      if (closedAtOnceEntries.length > 0) {
+        const firstClosed = closedAtOnceEntries[0];
         const logUrl =
-          closedAtOnce === 1 && firstClosed
+          closedAtOnceEntries.length === 1 && firstClosed
             ? logBufferPath({
                 kind: "runner",
                 machine: firstClosed.machine,
@@ -1041,14 +1044,14 @@ export function openClosed(
               })
             : "/status";
         say(
-          closedAtOnce === 1
+          closedAtOnceEntries.length === 1
             ? "The agent closed again at once. Its runner's log says why."
             : "The agents closed again at once. Their runners' logs say why.",
           logUrl,
         );
         void load(false);
       } else if (errors.length) {
-        const first = resumable[0];
+        const first = failedEntries[0];
         say(
           `Could not resume ${group.label}: ${errors[0]}`,
           first

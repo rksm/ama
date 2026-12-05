@@ -2,6 +2,7 @@
 // (STATUS.org). Used both inside the docked inline detail pane of /status and
 // as a full-window buffer registered in frame.ts & buffers.ts.
 
+import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type {
   LogChunk,
@@ -32,7 +33,6 @@ import { copyToClipboard, echo, type Run, registerKeys } from "./keyboard.ts";
 import { STATUS_LOG } from "./keys.ts";
 import { savedKeys } from "./start.ts";
 import {
-  activeLogSource,
   buildLogChunkUrl,
   buildLogEditorRequest,
   buildLogStreamUrl,
@@ -46,24 +46,6 @@ import {
   markdownLinkForLog,
   matchesLogLevel,
   nextLogSource,
-  withLogSource,
-} from "./status-helpers.ts";
-
-export type { LogLevelFilter } from "./status-helpers.ts";
-export {
-  activeLogSource,
-  buildLogChunkUrl,
-  buildLogEditorRequest,
-  buildLogStreamUrl,
-  compileLogFilter,
-  defaultFollowFor,
-  filterLogEntries,
-  formatEntriesForCopy,
-  formatLogTime,
-  markdownLinkForLog,
-  matchesLogLevel,
-  nextLogSource,
-  stripAnsi,
   withLogSource,
 } from "./status-helpers.ts";
 
@@ -82,11 +64,18 @@ const SERVER_SOURCES: { id: ServerLogSource; label: string }[] = [
   { id: "journal", label: "OS service log" },
 ];
 
+interface NumberedEntry {
+  uid: number;
+  entry: LogEntry;
+}
+
+const entryKey = (e: LogEntry): string =>
+  `${e.ts ?? ""}\0${e.source}\0${e.text}`;
+
 // ---------------------------------------------------------------------------
 // Reusable LogViewer component
 
 export interface LogViewerState {
-  source?: string;
   follow?: boolean;
   wrap?: boolean;
   level?: LogLevelFilter;
@@ -177,8 +166,20 @@ const VIEWER_MARKUP = `
 
 /** Creates a reusable live-streaming log viewer inside `options.container`. */
 export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
-  const { container, signal, mode } = options;
+  const { container, signal: parentSignal, mode } = options;
   container.innerHTML = VIEWER_MARKUP;
+
+  // Own AbortController so closing an inline viewer releases all DOM listeners
+  // and aborts in-flight requests immediately rather than waiting for /status
+  // to unmount.
+  const viewerAbort = new AbortController();
+  const { signal } = viewerAbort;
+  const onParentAbort = () => destroy();
+  if (parentSignal.aborted) {
+    viewerAbort.abort();
+  } else {
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
 
   const q = <T extends HTMLElement>(sel: string) =>
     container.querySelector(sel) as T;
@@ -208,9 +209,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   popOutBtn.hidden = mode !== "inline";
   closeBtn.hidden = mode !== "inline";
 
-  let spec: LogLinkSpec = options.initialState?.source
-    ? withLogSource(options.spec, options.initialState.source)
-    : options.spec;
+  let spec: LogLinkSpec = options.spec;
   let title = options.title ?? logTargetLabel(spec);
   let running = options.running;
   let unitErrors = options.unitErrors ?? 0;
@@ -218,12 +217,14 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let follow =
     options.initialState?.follow ?? defaultFollowFor(spec, options.running);
   let paused = false;
+  let streamClosed = false;
   let wrap = options.initialState?.wrap ?? false;
   let level: LogLevelFilter = options.initialState?.level ?? "all";
   let query = options.initialState?.query ?? "";
   let regex = options.initialState?.regex ?? false;
 
-  let entries: LogEntry[] = [];
+  let nextUid = 1;
+  let entries: NumberedEntry[] = [];
   let seenSeqs = new Set<number>();
   let hasMore = false;
   let nextBefore: string | null = null;
@@ -234,8 +235,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let loadError: string | null = null;
   let destroyed = false;
   let programmaticScroll = false;
+  let dedupBoundaryLeft = 0;
 
   let fetchController: AbortController | null = null;
+  let earlierController: AbortController | null = null;
   let stream: EventSource | null = null;
 
   filterInput.value = query;
@@ -243,7 +246,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
 
   function notifyState(): void {
     options.onStateChange?.({
-      source: activeLogSource(spec) ?? undefined,
       follow,
       wrap,
       level,
@@ -257,6 +259,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       stream.close();
       stream = null;
     }
+    streamClosed = false;
   }
 
   function abortFetches(): void {
@@ -264,6 +267,11 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       fetchController.abort();
       fetchController = null;
     }
+    if (earlierController) {
+      earlierController.abort();
+      earlierController = null;
+    }
+    loadingEarlier = false;
   }
 
   function isAtBottom(): boolean {
@@ -294,7 +302,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       sourcesEl.innerHTML = RUNNER_SOURCES.map((s) => {
         const badge =
           s.id === "unit" && unitErrors > 0
-            ? ` <span class="unit-err-dot" title="${unitErrors} unit journal ${unitErrors === 1 ? "error" : "errors"}">${unitErrors}</span>`
+            ? ` <span class="unit-err-dot" title="${esc(unitErrors)} unit journal ${unitErrors === 1 ? "error" : "errors"}">${esc(unitErrors)}</span>`
             : "";
         return `<button type="button" role="tab" class="log-tab" data-source="${s.id}" aria-selected="${current === s.id}">${esc(s.label)}${badge}</button>`;
       }).join("");
@@ -311,11 +319,18 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
 
     // Follow button
-    followBtn.setAttribute("aria-pressed", String(follow && !paused));
-    followBtn.classList.toggle("is-following", follow && !paused);
-    followBtn.classList.toggle("is-paused", follow && paused);
+    const activeFollow = follow && !paused && !streamClosed;
+    followBtn.setAttribute("aria-pressed", String(activeFollow));
+    followBtn.classList.toggle("is-following", activeFollow);
+    followBtn.classList.toggle("is-paused", follow && (paused || streamClosed));
     followBtn.textContent =
-      follow && paused ? "Paused ↑" : follow ? "● Follow" : "Follow";
+      follow && streamClosed
+        ? "Disconnected ↻"
+        : follow && paused
+          ? "Paused ↑"
+          : follow
+            ? "● Follow"
+            : "Follow";
 
     // Wrap & regex & level
     wrapBtn.setAttribute("aria-pressed", String(wrap));
@@ -336,9 +351,11 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
   }
 
-  function buildLineNode(entry: LogEntry, now: number): HTMLElement {
+  function buildLineNode(item: NumberedEntry, now: number): HTMLElement {
+    const { entry, uid } = item;
     const row = document.createElement("div");
     row.className = `log-line lvl-${entry.level}`;
+    row.dataset.uid = String(uid);
     const ts = document.createElement("span");
     ts.className = "log-ts";
     ts.textContent = formatLogTime(entry.ts, now);
@@ -352,9 +369,17 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     return row;
   }
 
+  function updateCountLabel(shown: number, total: number): void {
+    countEl.textContent =
+      shown === total
+        ? `${total} ${total === 1 ? "line" : "lines"}`
+        : `${shown} of ${total} lines`;
+  }
+
   function renderLines(): void {
     const now = Date.now();
-    const filtered = filterLogEntries(entries, { level, query, regex });
+    const raw = entries.map((e) => e.entry);
+    const filtered = filterLogEntries(raw, { level, query, regex });
     if (filtered.error) {
       filterErrEl.textContent = filtered.error;
       filterErrEl.hidden = false;
@@ -364,11 +389,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
 
     const total = entries.length;
-    const shown = filtered.entries.length;
-    countEl.textContent =
-      shown === total
-        ? `${total} ${total === 1 ? "line" : "lines"}`
-        : `${shown} of ${total} lines`;
+    const matchedSet = new Set(filtered.entries);
+    const matched = entries.filter((item) => matchedSet.has(item.entry));
+    const shown = matched.length;
+    updateCountLabel(shown, total);
 
     earlierWrap.hidden = !hasMore || !nextBefore;
     earlierBtn.disabled = loadingEarlier;
@@ -403,54 +427,75 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
 
     emptyEl.hidden = true;
     const frag = document.createDocumentFragment();
-    for (const entry of filtered.entries)
-      frag.append(buildLineNode(entry, now));
+    for (const item of matched) frag.append(buildLineNode(item, now));
     linesEl.replaceChildren(frag);
   }
 
-  function appendStreamEntry(entry: LogEntry): void {
+  function appendStreamEntry(entry: LogEntry, eventId: string): void {
+    if (eventId) {
+      tailCursor = eventId;
+    } else if (entry.seq !== undefined) {
+      tailCursor = String(entry.seq);
+    }
+
     if (entry.seq !== undefined) {
       if (seenSeqs.has(entry.seq)) return;
       seenSeqs.add(entry.seq);
+    } else if (dedupBoundaryLeft > 0) {
+      // Guard against duplicate lines at a reconnect boundary for file-backed
+      // logs that omit `seq`.
+      dedupBoundaryLeft--;
+      const key = entryKey(entry);
+      const recent = entries.slice(-16);
+      if (recent.some((item) => entryKey(item.entry) === key)) return;
     }
-    entries.push(entry);
-    if (entries.length > MAX_ENTRIES) {
-      const dropped = entries.splice(0, entries.length - MAX_ENTRIES);
-      for (const item of dropped) {
-        if (item.seq !== undefined) seenSeqs.delete(item.seq);
+
+    const numbered: NumberedEntry = { uid: nextUid++, entry };
+    entries.push(numbered);
+
+    // Trim oldest entries in O(1) without rebuilding the whole DOM list.
+    while (entries.length > MAX_ENTRIES) {
+      const dropped = entries.shift();
+      if (!dropped) break;
+      if (dropped.entry.seq !== undefined) seenSeqs.delete(dropped.entry.seq);
+      const firstNode = linesEl.firstElementChild;
+      if (firstNode?.getAttribute("data-uid") === String(dropped.uid)) {
+        firstNode.remove();
       }
-      renderLines();
-    } else {
-      const compiled = compileLogFilter(query, regex);
-      const passes =
-        matchesLogLevel(entry.level, level) &&
-        (!compiled.ok || !compiled.match || compiled.match(entry));
-      if (passes) {
-        emptyEl.hidden = true;
-        linesEl.append(buildLineNode(entry, Date.now()));
-      }
-      const filteredCount = linesEl.childElementCount;
-      countEl.textContent =
-        filteredCount === entries.length
-          ? `${entries.length} ${entries.length === 1 ? "line" : "lines"}`
-          : `${filteredCount} of ${entries.length} lines`;
     }
+
+    const compiled = compileLogFilter(query, regex);
+    const passes =
+      matchesLogLevel(entry.level, level) &&
+      (!compiled.ok || !compiled.match || compiled.match(entry));
+    if (passes) {
+      emptyEl.hidden = true;
+      linesEl.append(buildLineNode(numbered, Date.now()));
+    }
+    updateCountLabel(linesEl.childElementCount, entries.length);
     if (follow && !paused) scrollToBottom();
   }
 
   function openFollowStream(): void {
     closeStream();
     if (destroyed || signal.aborted || !follow) return;
+    dedupBoundaryLeft = entries.length > 0 ? 16 : 0;
     const url = buildLogStreamUrl(spec, tailCursor);
     const es = new EventSource(url);
     stream = es;
+    es.onopen = () => {
+      if (stream !== es || destroyed) return;
+      if (streamClosed) {
+        streamClosed = false;
+        renderHeader();
+      }
+    };
     es.addEventListener("entry", (ev) => {
       if (stream !== es || destroyed) return;
+      const msg = ev as MessageEvent<string>;
       try {
-        const parsed = JSON.parse(
-          (ev as MessageEvent<string>).data,
-        ) as LogEntry;
-        appendStreamEntry(parsed);
+        const parsed = JSON.parse(msg.data) as LogEntry;
+        appendStreamEntry(parsed, msg.lastEventId);
       } catch {
         // Ignore malformed SSE entry.
       }
@@ -469,6 +514,17 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         // Ignore malformed SSE note.
       }
     });
+    es.onerror = () => {
+      if (stream !== es || destroyed) return;
+      if (es.readyState === EventSource.CLOSED) {
+        stream = null;
+        streamClosed = true;
+        renderHeader();
+      } else {
+        // Browser is attempting an automatic reconnect; dedup boundary lines.
+        dedupBoundaryLeft = 16;
+      }
+    };
   }
 
   async function loadInitial(): Promise<void> {
@@ -502,9 +558,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       if (!res.ok || !body) {
         throw new Error(body?.error ?? `HTTP ${res.status}`);
       }
-      entries = Array.isArray(body.entries) ? body.entries : [];
+      const raw = Array.isArray(body.entries) ? body.entries : [];
+      entries = raw.map((entry) => ({ uid: nextUid++, entry }));
       seenSeqs = new Set(
-        entries.flatMap((e) => (e.seq !== undefined ? [e.seq] : [])),
+        raw.flatMap((e) => (e.seq !== undefined ? [e.seq] : [])),
       );
       hasMore = Boolean(body.hasMore);
       nextBefore = body.nextBefore ?? null;
@@ -529,6 +586,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
 
   async function loadEarlier(): Promise<void> {
     if (loadingEarlier || !hasMore || !nextBefore || destroyed) return;
+    earlierController?.abort();
+    const controller = new AbortController();
+    earlierController = controller;
     loadingEarlier = true;
     renderLines();
     const prevHeight = bodyEl.scrollHeight;
@@ -536,12 +596,12 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     try {
       const res = await fetch(
         buildLogChunkUrl(spec, { lines: DEFAULT_LINES, before: nextBefore }),
-        { signal },
+        { signal: controller.signal },
       );
       const body = (await res.json().catch(() => undefined)) as
         | (LogChunk & { error?: string })
         | undefined;
-      if (signal.aborted || destroyed) return;
+      if (controller.signal.aborted || destroyed) return;
       if (!res.ok || !body) {
         throw new Error(body?.error ?? `HTTP ${res.status}`);
       }
@@ -551,11 +611,15 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       for (const item of older) {
         if (item.seq !== undefined) seenSeqs.add(item.seq);
       }
-      entries = [...older, ...entries];
+      entries = [
+        ...older.map((entry) => ({ uid: nextUid++, entry })),
+        ...entries,
+      ];
       hasMore = Boolean(body.hasMore);
       nextBefore = body.nextBefore ?? null;
       if (typeof body.unitErrors === "number") unitErrors = body.unitErrors;
       loadingEarlier = false;
+      earlierController = null;
       renderHeader();
       renderLines();
       // Preserve viewport position relative to previous first visible line.
@@ -566,8 +630,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         programmaticScroll = false;
       });
     } catch (err) {
-      if (signal.aborted || destroyed) return;
+      if (controller.signal.aborted || destroyed) return;
       loadingEarlier = false;
+      earlierController = null;
       renderLines();
       echo(`Could not load earlier lines: ${errorMessage(err)}`);
     }
@@ -583,16 +648,20 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   }
 
   function toggleFollow(): void {
-    if (follow && paused) {
+    if (follow && (paused || streamClosed)) {
       paused = false;
+      streamClosed = false;
       scrollToBottom();
+      if (!stream || stream.readyState === EventSource.CLOSED) {
+        openFollowStream();
+      }
       renderHeader();
-      if (!stream) openFollowStream();
       echo("Follow resumed");
       return;
     }
     follow = !follow;
     paused = false;
+    streamClosed = false;
     if (follow) {
       scrollToBottom();
       openFollowStream();
@@ -641,7 +710,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   }
 
   async function copyVisible(): Promise<void> {
-    const visible = filterLogEntries(entries, { level, query, regex }).entries;
+    const visible = filterLogEntries(
+      entries.map((e) => e.entry),
+      { level, query, regex },
+    ).entries;
     if (!visible.length) {
       echo("No visible log lines to copy");
       return;
@@ -686,7 +758,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
   }
 
-  // Event wiring
+  // Event wiring (all bound to viewerAbort.signal so destroy() releases them)
   sourcesEl.addEventListener(
     "click",
     (e) => {
@@ -756,6 +828,10 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         renderHeader();
       } else if (paused && atBottom) {
         paused = false;
+        if (!stream || stream.readyState === EventSource.CLOSED) {
+          streamClosed = false;
+          openFollowStream();
+        }
         renderHeader();
       }
     },
@@ -765,14 +841,16 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   function destroy(): void {
     if (destroyed) return;
     destroyed = true;
+    parentSignal.removeEventListener("abort", onParentAbort);
     closeStream();
     abortFetches();
+    viewerAbort.abort();
+    entries = [];
+    seenSeqs.clear();
   }
 
-  signal.addEventListener("abort", destroy, { once: true });
-
   renderHeader();
-  void loadInitial();
+  if (!destroyed) void loadInitial();
 
   return {
     setTarget(next) {
@@ -784,6 +862,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       if (changed) {
         follow = defaultFollowFor(spec, running);
         paused = false;
+        streamClosed = false;
         notifyState();
         void loadInitial();
       } else {
@@ -815,7 +894,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     },
     currentSpec: () => spec,
     state: () => ({
-      source: activeLogSource(spec) ?? undefined,
       follow,
       wrap,
       level,
@@ -847,12 +925,10 @@ const STANDALONE_MARKUP = `
 export function openStatusLog(
   address: URL,
   _bufferSignal: AbortSignal,
-  saved: unknown,
+  _saved: unknown,
 ): BufferHandle {
-  const initialSpec = logSpecOfBufferPath(address.pathname + address.search);
-  let spec = initialSpec;
-  let viewerState: LogViewerState =
-    saved && typeof saved === "object" ? (saved as LogViewerState) : {};
+  let latestSpec = logSpecOfBufferPath(address.pathname + address.search);
+  const views = new Set<(change?: Change) => void>();
 
   function view(
     root: HTMLElement,
@@ -866,10 +942,15 @@ export function openStatusLog(
     const find = <T extends HTMLElement>(id: string) =>
       root.querySelector(`#${CSS.escape(id)}`) as T;
 
-    const parsed =
+    let spec =
       logSpecOfBufferPath(start.address.pathname + start.address.search) ??
-      spec;
-    if (parsed) spec = parsed;
+      latestSpec;
+    if (spec) latestSpec = spec;
+
+    const savedView =
+      start.saved && typeof start.saved === "object"
+        ? (start.saved as LogViewerState)
+        : {};
 
     const titleNode = find<HTMLElement>("log-page-title");
     const mount = find<HTMLElement>("log-viewer-mount");
@@ -878,7 +959,7 @@ export function openStatusLog(
       titleNode.textContent = "Unknown log target";
       mount.innerHTML = `<p class="log-empty is-error">Invalid log path: ${esc(start.address.pathname)}</p>`;
       return {
-        snapshot: () => viewerState,
+        snapshot: () => ({}),
         restored: Promise.resolve(),
       };
     }
@@ -891,12 +972,10 @@ export function openStatusLog(
       mode: "standalone",
       spec,
       title: logTargetLabel(spec),
-      initialState: viewerState,
-      onStateChange: (next) => {
-        viewerState = next;
-      },
+      initialState: savedView,
       onSourceChange: (nextSpec) => {
         spec = nextSpec;
+        latestSpec = nextSpec;
         titleNode.textContent = logTargetLabel(nextSpec);
         setAddress(root, logBufferPath(nextSpec));
       },
@@ -933,8 +1012,20 @@ export function openStatusLog(
       },
       signal,
     );
-    bindKeys(savedKeys("status-log"), savedKeys("palette"));
+    // STATUS_LOG uses its built-in bindings until config.ts registers a
+    // dedicated status-log section in TABLES; palette keys still follow config.
+    bindKeys({}, savedKeys("palette"));
     showCommandKeys();
+
+    const onChanged = (change?: Change) => {
+      if (change?.type === "config") {
+        bindKeys({}, change.config.keys.palette);
+      }
+    };
+    views.add(onChanged);
+    signal.addEventListener("abort", () => views.delete(onChanged), {
+      once: true,
+    });
 
     return {
       snapshot: () => viewer.state(),
@@ -943,9 +1034,12 @@ export function openStatusLog(
   }
 
   return {
-    title: () => (spec ? `Log · ${logTargetLabel(spec)}` : "Log"),
+    title: () => (latestSpec ? `Log · ${logTargetLabel(latestSpec)}` : "Log"),
     view,
-    live: () => ({ spec, state: viewerState }),
-    snapshot: () => viewerState,
+    live: () => ({ spec: latestSpec }),
+    snapshot: () => ({}),
+    changed: (change) => {
+      for (const fn of views) fn(change);
+    },
   };
 }

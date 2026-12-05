@@ -358,4 +358,51 @@ describe("page log capture", () => {
     expect(fakeConsole.warn).toBe(origWarn);
     expect(fakeConsole.error).toBe(origError);
   });
+
+  test("splits large batches under maxBatchBytes and captures errors arriving during in-flight POST", async () => {
+    const sent: { items: { text: string }[] }[] = [];
+    let releaseFirst: (() => void) | undefined;
+    let calls = 0;
+    const target = new EventTarget();
+    const fakeConsole: Pick<Console, "warn" | "error"> = {
+      warn: () => {},
+      error: () => {},
+    };
+
+    const uninstall = installPageLogCapture({
+      pageId: "p-batch",
+      getPath: () => "/status",
+      flushMs: 5,
+      maxBatchBytes: 200,
+      target,
+      consoleObj: fakeConsole,
+      fetchFn: async (_input, init) => {
+        calls++;
+        sent.push(JSON.parse(String(init?.body ?? "{}")));
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return { ok: true };
+      },
+    });
+
+    // Two medium messages exceed maxBatchBytes=200 together, so they split into 2 batches.
+    fakeConsole.error("a".repeat(120));
+    fakeConsole.error("b".repeat(120));
+    await Bun.sleep(20);
+    expect(sent.length).toBeGreaterThanOrEqual(1);
+    // Log another error while the first POST is still in flight — must NOT be dropped.
+    fakeConsole.error("during-flight");
+    releaseFirst?.();
+    await Bun.sleep(30);
+
+    const texts = sent.flatMap((b) => b.items.map((i) => i.text));
+    expect(texts).toContain("a".repeat(120));
+    expect(texts).toContain("b".repeat(120));
+    expect(texts).toContain("during-flight");
+
+    uninstall();
+  });
 });
