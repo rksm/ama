@@ -813,7 +813,7 @@ export const INDENT = [
   },
 ] as const;
 
-/** Closes the agent, after the Close dialog (close-dialog.ts). The overview and the conversation page bind it. */
+/** Closes the agent, after the Close dialog (close-dialog.ts). The overview, the conversation page, and the log bind it. */
 export const CLOSE = {
   name: "close",
   label: "Close the agent, or with C-u close and forget it",
@@ -2169,8 +2169,7 @@ export const CONVERSATION = [
     commands: [
       {
         name: "branch-menu",
-        label:
-          "The branch menu, for the selected block: new branch, rename, close",
+        label: "The branch menu, for the selected block: new branch, rename",
         keys: ["C-c g b"],
       },
       {
@@ -3198,7 +3197,7 @@ export const LOG = [
       },
       {
         name: "branch-menu",
-        label: "The branch menu, for the row: new branch, rename, close",
+        label: "The branch menu, for the row: new branch, rename",
         keys: ["b"],
       },
       {
@@ -3206,6 +3205,11 @@ export const LOG = [
         label:
           "Reset the row's branch to the row's turn: a rewind that drops the turns after it",
         keys: ["x"],
+      },
+      {
+        ...CLOSE,
+        label:
+          "Close the row's branch, or with C-u close and forget it, so it leaves the log",
       },
       {
         name: "merge-menu",
@@ -3267,7 +3271,6 @@ export const BRANCH_MENU = [
         keys: ["c"],
       },
       { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
-      { name: "branch-close", label: "Close the branch", keys: ["k"] },
     ],
   },
 ] as const satisfies Table;

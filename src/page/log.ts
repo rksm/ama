@@ -37,12 +37,15 @@ import type { FamilyJson } from "../view/branches.ts";
 import { findMachine, STATUS, type Status, statusOf } from "../view/view.ts";
 import {
   type BranchAt,
+  closeBranch,
   openBranchMenu,
   openMergeMenu,
   openSideMenu,
   resetBranch,
 } from "./branch-commands.ts";
+import { closeDialogKey } from "./close-dialog.ts";
 import { type FamilyState, watchFamily } from "./family.ts";
+import { forkDialogKey } from "./fork-dialog.ts";
 import {
   addressBeside,
   type BufferHandle,
@@ -61,7 +64,7 @@ import {
   restoreDialog,
   echo as showEcho,
 } from "./keyboard.ts";
-import { LOG } from "./keys.ts";
+import { hasPrefixArg, LOG } from "./keys.ts";
 import {
   buildGraph,
   type Graph,
@@ -118,6 +121,7 @@ const MARKUP = `
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
   <span><kbd data-key="reset-branch"></kbd> reset</span>
+  <span><kbd data-key="close"></kbd> close</span>
   <span><kbd data-key="quit"></kbd> back</span>
   <button type="button" class="tool" data-command="help">Keys <kbd data-key="help"></kbd></button>
 </footer>
@@ -561,6 +565,7 @@ export function openLog(
       "toggle-fold": fold,
       "branch-menu": () => menu(openBranchMenu),
       "reset-branch": () => menu(resetBranch),
+      close: (arg) => menu((at) => closeBranch(at, hasPrefixArg(arg))),
       "merge-menu": () => menu(openMergeMenu),
       "side-menu": () => menu(openSideMenu),
       "level-1": () => setLevel(1),
@@ -586,6 +591,9 @@ export function openLog(
         place: start.place,
         run: RUN,
         items: "#rows .log-row[data-key]",
+        // The keys of the dialogs that the log's commands open: C-g
+        // cancels the branch dialog, and y and n answer the Close dialog.
+        dialogKey: (name) => forkDialogKey(name) || closeDialogKey(name),
       },
       signal,
     );

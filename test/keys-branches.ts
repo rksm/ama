@@ -311,7 +311,7 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   await until(`!!document.querySelector(".menu:popover-open")`);
   const items = await menuItems();
   expect(items[0]).toMatch(/^New branch after turn 2, .*c$/);
-  expect(items.slice(1)).toEqual(["Rename the branchm", "Close the branchk"]);
+  expect(items.slice(1)).toEqual(["Rename the branchm"]);
   // The block's long quote ends in an ellipsis, so the key stays in sight,
   // also in a phone's bottom sheet.
   expect(await menuFits()).toBe(true);

@@ -660,3 +660,24 @@ test("after a rewind, the log asks for the family again, though the agent's reco
   );
   await waitFor(logShows, "the new turn in the log");
 });
+
+test("k closes the row's branch after the Close dialog, and C-u k also forgets it, so it leaves the log", async () => {
+  await openLog();
+  const row = `${LOG}.querySelector('.log-row[data-key="${await rowKey(c, "prompt", String(C4[0]))}"]')`;
+  await js(`${row}.click()`);
+  await until(`${row}.classList.contains("selected")`);
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Close this agent?");
+  expect(await text("#close-where")).toContain(`ID ${c} on `);
+  await press("n");
+  await until(`!document.getElementById("close-dialog").open`);
+  await press("C-u");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-title")).toBe("Close and forget this agent?");
+  await press("y");
+  await until(
+    `!${LOG}.textContent.includes(${JSON.stringify(String(C4[0]).slice(0, 20))})`,
+  );
+});

@@ -942,7 +942,6 @@ keys:
   branch-menu:
     branch-new: [c]
     branch-rename: [m]
-    branch-close: [k]
   merge-menu:
     merge-message: [m]
     merge-blocks: [p]

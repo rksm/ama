@@ -145,7 +145,7 @@ const blockWords = (at: BranchAt, branch: BranchJson): string =>
 // ---------------------------------------------------------------------------
 // The branch menu
 
-/** The branch menu: a new branch after the block at point, rename, close. */
+/** The branch menu: a new branch after the block at point, and rename. */
 export function openBranchMenu(at: BranchAt): void {
   const branch = branchOf(at, at.branch);
   if (!branch) {
@@ -167,19 +167,29 @@ export function openBranchMenu(at: BranchAt): void {
         else echo("Only an open branch takes a new name");
       },
     },
-    "branch-close": {
-      disabled: !open,
-      run: () =>
-        void askClose(
-          at.notice,
-          at.signal,
-          at.family.machine,
-          branch.id,
-          "close",
-          machineLabel(at),
-        ),
-    },
   });
+}
+
+/**
+ * Closes the branch at point, after the Close dialog, as k closes an agent
+ * on the other pages. With `forget`, it leaves no entry in Recently
+ * closed, so the branch leaves the log too.
+ */
+export function closeBranch(at: BranchAt, forget: boolean): void {
+  const branch = branchOf(at, at.branch);
+  if (at.side) echo("A side chat is no branch: its menu drops it");
+  else if (!branch?.agent) echo("A dropped part has no agent to close");
+  else if (!isOpen(branch)) echo(`${nameOf(branch)} is closed already`);
+  else
+    void askClose(
+      at.notice,
+      at.signal,
+      at.family.machine,
+      branch.id,
+      "close",
+      machineLabel(at),
+      forget,
+    );
 }
 
 /**
@@ -222,6 +232,10 @@ export function onReset(heard: () => void, signal: AbortSignal): void {
  */
 export function resetBranch(at: BranchAt): void {
   const branch = branchOf(at, at.branch);
+  if (at.side) {
+    echo("A side chat is no branch: keep it as a branch first");
+    return;
+  }
   if (!branch?.agent || !isOpen(branch)) {
     echo("Only an open branch resets");
     return;
