@@ -2,9 +2,10 @@
 // `ama refresh` asks for new summaries first,
 // `ama closed` prints the recently closed agents,
 // `ama label` changes labels, `ama search` searches the full text of the
-// sessions on every machine, `ama notes` reads and writes the notes, and
-// `ama watch` watches a group of agents (src/group-watch.ts). They talk to
-// the running dashboard over HTTP, so the server's view and its request
+// sessions on every machine, `ama notes` reads and writes the notes,
+// `ama status` prints runtime status, `ama logs` reads or follows component
+// logs, and `ama watch` watches a group of agents (src/group-watch.ts). They
+// talk to the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
 
@@ -15,7 +16,32 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
-import { markdownLink, noteLink, noteOfLink } from "./view/agent-links.ts";
+import {
+  type HealthIssue,
+  type LogChunk,
+  type LogEntry,
+  type ProcessMetrics,
+  type RunnerLogSource,
+  type ServerLogSource,
+  type StatusClientInfo,
+  type StatusMachineInfo,
+  type StatusRunnerInfo,
+  type StatusRunnersPage,
+  type StatusServerInfo,
+  type StatusSnapshot,
+  type StatusSubsystemInfo,
+  type StatusSubsystemName,
+  SUBSYSTEM_NAMES,
+} from "./shared/status.ts";
+import {
+  type LogLinkSpec,
+  logApiPath,
+  logLink,
+  logOfLink,
+  markdownLink,
+  noteLink,
+  noteOfLink,
+} from "./view/agent-links.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
 import { type Note, noteTitle, withTitle } from "./view/notes.ts";
 import {
@@ -54,6 +80,8 @@ export const COMMANDS = [
   "search",
   "notes",
   "watch",
+  "status",
+  "logs",
 ] as const;
 
 export const USAGE = `Usage:
@@ -156,6 +184,29 @@ export const USAGE = `Usage:
       Once every agent finished or closed, it prints one line for the group
       and exits with 0. A name that fits no agent exits with 2, once the
       agent's machine is online.
+
+  ama status [--machine LABEL] [--json] [--links] [--all-closed] [--url URL]
+      Prints a summary of runtime status: live and last-good commits, active
+      issues, dashboard servers, remote machines, connected Ama desktop apps
+      and browser pages, internal subsystems, and agent runners, with each
+      component's ama:log:... link. --machine filters to one machine (by
+      label or ID), --all-closed also loads older closed runners, --links
+      adds a copyable Markdown link list (including journal and unit
+      sources), and --json prints the raw StatusSnapshot JSON.
+
+  ama logs TARGET|LINK [--machine LABEL]
+           [--source runner|unit|merged|ring|journal]
+           [--lines N] [--follow | -f] [--json] [--raw] [--url URL]
+      Reads a component's log from the dashboard. Pass any ama:log:... link
+      directly (such as 'ama:log:runner:storm:quiet-otter-k7m2x?source=unit'),
+      or a shorthand: server, server/MACHINE, runner/ID, runner/MACHINE/ID,
+      watch/MACHINE, live, live/MACHINE, app/ID, page/ID, subsystem/NAME, or
+      copilot|quota|auto|mcp. --source selects runner, unit, or merged for
+      runners, or ring or journal for servers. --lines asks for N recent
+      lines, --follow (-f) streams new entries over SSE, --json prints JSON
+      (or NDJSON with --follow), and --raw keeps raw terminal escape codes
+      unchanged. ama skill logs says more.
+
   ama mcp list|add|remove|toggle|sync|login|logout ...
       Lists and changes the MCP servers in the config files of Claude Code,
       Codex, Pi, and Antigravity on this machine, copies a server from one
@@ -188,9 +239,10 @@ export const USAGE = `Usage:
       has it. spawn says how an agent starts another agent, show how it
       shows a page or a picture in its conversation, close how it closes
       itself, quota how it checks model pool limits and paces work, notes
-      how it reads and writes Robert's notes, and live how a meta agent
-      changes the running app. A skill of the same
-      name in the user's own skills can pass on to it this way.
+      how it reads and writes Robert's notes, logs how it inspects runtime
+      status and reads component logs, and live how a meta agent changes the
+      running app. A skill of the same name in the user's own skills can
+      pass on to it this way.
 
 Filters, as on the page and in GET /api/agents:
   --show all|open|done|you|turn
@@ -254,6 +306,26 @@ export interface Command {
   fetch?: boolean;
   /** What the command "notes" asks. */
   notes?: NotesRequest;
+  /** What the command "status" asks. */
+  status?: StatusRequest;
+  /** What the command "logs" asks. */
+  logs?: LogsRequest;
+}
+
+/** What `ama status` asks the dashboard. */
+export interface StatusRequest {
+  machine?: string;
+  links: boolean;
+  allClosed: boolean;
+}
+
+/** What `ama logs` asks the dashboard. */
+export interface LogsRequest {
+  spec: LogLinkSpec;
+  lines?: number;
+  follow: boolean;
+  json: boolean;
+  raw: boolean;
 }
 
 /** Text from a flag, or from a file, or from stdin for "-". */
@@ -283,9 +355,11 @@ export function parseCommand(
   args: string[],
   env: Record<string, string | undefined>,
 ): Command {
-  // search has flags of its own, short ones as ripgrep's, and notes too.
+  // search, notes, status, and logs have flags of their own.
   if (args[0] === "search") return parseSearch(args.slice(1), env);
   if (args[0] === "notes") return parseNotes(args.slice(1), env);
+  if (args[0] === "status") return parseStatus(args.slice(1), env);
+  if (args[0] === "logs") return parseLogs(args.slice(1), env);
   let parsed: ReturnType<typeof parseFlags>;
   try {
     parsed = parseFlags(args);
@@ -621,6 +695,245 @@ function parseNotes(
   return { ...command, query, notes };
 }
 
+/** Parses `ama status` flags. */
+function parseStatus(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const options = {
+    url: { type: "string" },
+    machine: { type: "string" },
+    json: { type: "boolean" },
+    format: { type: "string" },
+    links: { type: "boolean" },
+    "all-closed": { type: "boolean" },
+  } as const;
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length)
+    throw new Failure(`unexpected "${positionals[0]}"`, 2);
+  if (values.json && values.format !== undefined)
+    throw new Failure("give --json or --format, not both", 2);
+  if (values.machine !== undefined && !values.machine.trim())
+    throw new Failure("--machine needs a machine label or ID", 2);
+  const { url, format } = connection(
+    { url: values.url, format: values.json ? "json" : values.format },
+    env,
+  );
+  return {
+    name: "status",
+    url,
+    format,
+    query: new URLSearchParams(),
+    status: {
+      machine: values.machine,
+      links: values.links ?? false,
+      allClosed: values["all-closed"] ?? false,
+    },
+  };
+}
+
+/** Parses `ama logs` arguments into a validated `LogLinkSpec` and options. */
+function parseLogs(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Command {
+  const options = {
+    url: { type: "string" },
+    machine: { type: "string" },
+    source: { type: "string" },
+    lines: { type: "string" },
+    follow: { type: "boolean", short: "f" },
+    json: { type: "boolean" },
+    raw: { type: "boolean" },
+  } as const;
+  let parsed: ReturnType<
+    typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true, options });
+  } catch (err) {
+    throw new Failure((err as Error).message, 2);
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length === 0)
+    throw new Failure("logs takes a TARGET or ama:log:... link", 2);
+  if (positionals.length > 1)
+    throw new Failure(`unexpected "${positionals[1]}"`, 2);
+  if (values.machine !== undefined && !values.machine.trim())
+    throw new Failure("--machine needs a machine label or ID", 2);
+  let lines: number | undefined;
+  if (values.lines !== undefined) {
+    const n = Number(values.lines);
+    if (!/^[1-9]\d*$/.test(values.lines) || !Number.isSafeInteger(n)) {
+      throw new Failure(
+        `--lines needs a positive whole number, got ${JSON.stringify(values.lines)}`,
+        2,
+      );
+    }
+    lines = n;
+  }
+  const spec = parseLogTarget(
+    positionals[0] as string,
+    values.machine,
+    values.source,
+  );
+  const { url } = connection({ url: values.url }, env);
+  return {
+    name: "logs",
+    url,
+    format: values.json ? "json" : "md",
+    query: new URLSearchParams(),
+    logs: {
+      spec,
+      lines,
+      follow: values.follow ?? false,
+      json: values.json ?? false,
+      raw: values.raw ?? false,
+    },
+  };
+}
+
+/** Validates and applies an optional `--source` override to a `LogLinkSpec`. */
+function applyLogSource(
+  spec: LogLinkSpec,
+  source: string | undefined,
+): LogLinkSpec {
+  if (source === undefined) return spec;
+  if (spec.kind === "runner") {
+    if (source !== "runner" && source !== "unit" && source !== "merged") {
+      throw new Failure(
+        `--source for a runner must be runner, unit, or merged, not "${source}"`,
+        2,
+      );
+    }
+    return { ...spec, source: source as RunnerLogSource };
+  }
+  if (spec.kind === "server") {
+    if (source !== "ring" && source !== "journal") {
+      throw new Failure(
+        `--source for a server must be ring or journal, not "${source}"`,
+        2,
+      );
+    }
+    return { ...spec, source: source as ServerLogSource };
+  }
+  throw new Failure(`--source is not supported for ${spec.kind} logs`, 2);
+}
+
+/**
+ * Resolves either an `ama:log:...` link or a shorthand target (such as
+ * `server`, `runner/foo`, `runner/storm/foo`, `watch/agent-1`, `live`,
+ * `app/<id>`, `page/<id>`, `copilot`, or `subsystem/quota`) into a validated
+ * `LogLinkSpec`.
+ */
+export function parseLogTarget(
+  target: string,
+  machine?: string,
+  source?: string,
+): LogLinkSpec {
+  if (target.startsWith("ama:log:")) {
+    if (machine !== undefined)
+      throw new Failure("--machine cannot be used with an ama:log: link", 2);
+    const parsed = logOfLink(target);
+    if (!parsed) throw new Failure(`invalid log link "${target}"`, 2);
+    return applyLogSource(parsed, source);
+  }
+
+  let spec: LogLinkSpec;
+  const checkMachineConflict = (explicit: string, kind: string) => {
+    if (machine !== undefined && machine !== explicit) {
+      throw new Failure(
+        `${kind} target already names machine "${explicit}", conflicting with --machine "${machine}"`,
+        2,
+      );
+    }
+  };
+
+  if ((SUBSYSTEM_NAMES as readonly string[]).includes(target)) {
+    if (machine !== undefined)
+      throw new Failure(`--machine is not used for subsystem "${target}"`, 2);
+    spec = { kind: "subsystem", name: target as StatusSubsystemName };
+  } else if (target === "server") {
+    spec = { kind: "server", machine: machine ?? "local" };
+  } else if (target === "live") {
+    spec = { kind: "live", machine: machine ?? "local" };
+  } else if (target === "watch") {
+    if (!machine) {
+      throw new Failure(
+        "watch needs a machine: pass watch/<machine> or --machine LABEL",
+        2,
+      );
+    }
+    spec = { kind: "watch", machine };
+  } else {
+    const parts = target.split("/");
+    const head = parts[0];
+    if (head === "runner") {
+      if (parts.length === 2 && parts[1]) {
+        spec = { kind: "runner", machine: machine ?? "local", id: parts[1] };
+      } else if (parts.length === 3 && parts[1] && parts[2]) {
+        checkMachineConflict(parts[1], "runner");
+        spec = { kind: "runner", machine: parts[1], id: parts[2] };
+      } else {
+        throw new Failure(
+          `invalid runner target "${target}": use runner/<id> or runner/<machine>/<id>`,
+          2,
+        );
+      }
+    } else if (head === "server" && parts.length === 2 && parts[1]) {
+      checkMachineConflict(parts[1], "server");
+      spec = { kind: "server", machine: parts[1] };
+    } else if (head === "watch" && parts.length === 2 && parts[1]) {
+      checkMachineConflict(parts[1], "watch");
+      spec = { kind: "watch", machine: parts[1] };
+    } else if (head === "live" && parts.length === 2 && parts[1]) {
+      checkMachineConflict(parts[1], "live");
+      spec = { kind: "live", machine: parts[1] };
+    } else if (head === "app" && parts.length === 2 && parts[1]) {
+      if (machine !== undefined)
+        throw new Failure("--machine is not used for app logs", 2);
+      spec = { kind: "app", id: parts[1] };
+    } else if (head === "page" && parts.length === 2 && parts[1]) {
+      if (machine !== undefined)
+        throw new Failure("--machine is not used for page logs", 2);
+      spec = { kind: "page", id: parts[1] };
+    } else if (head === "subsystem" && parts.length === 2 && parts[1]) {
+      if (machine !== undefined)
+        throw new Failure("--machine is not used for subsystem logs", 2);
+      if (!(SUBSYSTEM_NAMES as readonly string[]).includes(parts[1])) {
+        throw new Failure(
+          `unknown subsystem "${parts[1]}": give one of ${SUBSYSTEM_NAMES.join(", ")}`,
+          2,
+        );
+      }
+      spec = { kind: "subsystem", name: parts[1] as StatusSubsystemName };
+    } else {
+      throw new Failure(
+        `unknown log target "${target}": pass an ama:log:... link or one of server, server/<machine>, runner/<id>, runner/<machine>/<id>, watch/<machine>, live, live/<machine>, app/<id>, page/<id>, subsystem/<name>, copilot, quota, auto, mcp`,
+        2,
+      );
+    }
+  }
+
+  const resolved = applyLogSource(spec, source);
+  // Reuse logOfLink's strict segment/ID/path-traversal validation.
+  if (logOfLink(logLink(resolved)) === null) {
+    throw new Failure(
+      `invalid log target "${target}"${machine ? ` for machine "${machine}"` : ""}`,
+      2,
+    );
+  }
+  return resolved;
+}
+
 /** The route and the body of a `label` command. The server checks the label names. */
 function labelRequest(
   [action, ...typed]: string[],
@@ -735,6 +1048,14 @@ export async function runCli(
     }
     if (command.notes) {
       await runNotes(command, command.notes);
+      return 0;
+    }
+    if (command.status) {
+      await runStatus(command, command.status);
+      return 0;
+    }
+    if (command.logs) {
+      await runLogs(command, command.logs);
       return 0;
     }
     if (command.name === "prices") {
@@ -971,14 +1292,23 @@ async function call(
     | { error?: string }
     | undefined;
   if (res.ok && body) return body;
+  throw httpFailure(res, url, body);
+}
+
+/** Maps a non-OK (or invalid) HTTP response from the dashboard to a `Failure`. */
+function httpFailure(
+  res: Response,
+  url: URL,
+  body?: { error?: string },
+): Failure {
   if (body?.error && (res.status === 400 || res.status === 404))
-    throw new Failure(body.error, 2);
+    return new Failure(body.error, 2);
   if (res.status === 404)
-    throw new Failure(
+    return new Failure(
       `The dashboard at ${url.origin} has no ${url.pathname}. It may run an older version.`,
       1,
     );
-  throw new Failure(
+  return new Failure(
     `The dashboard at ${url.origin} answered ${res.status}: ${body?.error ?? res.statusText}`,
     1,
   );
@@ -1304,4 +1634,643 @@ export function codeSpan(text: string): string {
   const fence = "`".repeat(Math.max(0, ...runs.map((r) => r.length)) + 1);
   const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
   return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+// ---------------------------------------------------------------------------
+// ama status and ama logs
+
+/** Safety limit on paginated `/api/status/runners` requests for `--all-closed`. */
+const MAX_RUNNER_PAGES = 200;
+const RUNNERS_PAGE_LIMIT = 50;
+
+/** Runs `ama status` against GET /api/status (and optionally GET /api/status/runners). */
+async function runStatus(command: Command, req: StatusRequest): Promise<void> {
+  let snapshot = (await call(
+    new URL("/api/status", command.url),
+  )) as StatusSnapshot;
+  // Validate and filter --machine before paging --all-closed so typos fail fast.
+  if (req.machine) {
+    snapshot = filterStatusByMachine(snapshot, req.machine);
+  }
+  if (req.allClosed) {
+    const extra: StatusRunnerInfo[] = [];
+    let offset = 0;
+    let totalClosed = snapshot.totalClosedRunners;
+    let truncated = false;
+    for (let pageIndex = 0; pageIndex < MAX_RUNNER_PAGES; pageIndex++) {
+      const q = new URLSearchParams({
+        closed: "all",
+        limit: String(RUNNERS_PAGE_LIMIT),
+        offset: String(offset),
+      });
+      if (req.machine) q.set("machine", req.machine);
+      const page = (await call(
+        new URL(`/api/status/runners?${q}`, command.url),
+      )) as StatusRunnersPage;
+      totalClosed = page.total;
+      if (page.runners.length === 0) {
+        if (page.hasMore) truncated = true;
+        break;
+      }
+      extra.push(...page.runners);
+      const nextOffset = page.offset + page.runners.length;
+      if (!page.hasMore) break;
+      if (nextOffset <= offset || pageIndex === MAX_RUNNER_PAGES - 1) {
+        truncated = true;
+        break;
+      }
+      offset = nextOffset;
+    }
+    const seen = new Set(snapshot.runners.map((r) => `${r.machine}\0${r.id}`));
+    const merged = [...snapshot.runners];
+    for (const runner of extra) {
+      const key = `${runner.machine}\0${runner.id}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(runner);
+      }
+    }
+    snapshot = {
+      ...snapshot,
+      runners: merged,
+      totalClosedRunners: totalClosed,
+    };
+    if (req.machine) {
+      snapshot = filterStatusByMachine(snapshot, req.machine);
+    }
+    if (truncated) {
+      const shownClosed = snapshot.runners.filter((r) => !r.open).length;
+      console.error(
+        `Showing ${shownClosed} of ${totalClosed} closed runners; the list stops here.`,
+      );
+    }
+  }
+  if (command.format === "json") {
+    console.log(JSON.stringify(snapshot, null, 2));
+  } else {
+    console.log(
+      statusMarkdown(snapshot, command.url, Date.now(), {
+        links: req.links,
+        allClosed: req.allClosed,
+        machine: req.machine,
+      }),
+    );
+  }
+}
+
+/** Filters a `StatusSnapshot` down to one machine (by label or ID), failing with exit 2 if unknown. */
+export function filterStatusByMachine(
+  snapshot: StatusSnapshot,
+  machine: string,
+): StatusSnapshot {
+  const matchedMachines = snapshot.machines.filter(
+    (m) => m.id === machine || m.label === machine,
+  );
+  const ids = new Set<string>([machine]);
+  for (const m of matchedMachines) {
+    ids.add(m.id);
+    ids.add(m.label);
+  }
+  const matchedServers = snapshot.servers.filter((s) => ids.has(s.machine));
+  if (matchedMachines.length === 0 && matchedServers.length === 0) {
+    const known = [
+      ...new Set([
+        ...snapshot.machines.map((m) => m.label),
+        ...snapshot.servers.map((s) => s.machine),
+      ]),
+    ];
+    throw new Failure(
+      known.length
+        ? `no machine "${machine}": give one of ${known.join(", ")}`
+        : `no machine "${machine}"`,
+      2,
+    );
+  }
+  const isLocal =
+    matchedMachines.some((m) => m.local) || matchedServers.some((s) => s.local);
+  const runners = snapshot.runners.filter(
+    (r) => ids.has(r.machine) || ids.has(r.machineLabel),
+  );
+  const issues = snapshot.issues.filter((i) =>
+    i.machine === null ? isLocal : ids.has(i.machine),
+  );
+  return {
+    ...snapshot,
+    issues,
+    servers: matchedServers,
+    machines: matchedMachines,
+    clients: isLocal ? snapshot.clients : [],
+    subsystems: isLocal ? snapshot.subsystems : [],
+    runners,
+  };
+}
+
+/** Formats a `StatusSnapshot` as compact, scannable Markdown with `ama:log:...` links. */
+export function statusMarkdown(
+  snapshot: StatusSnapshot,
+  base: URL,
+  now: number,
+  options: { links?: boolean; allClosed?: boolean; machine?: string } = {},
+): string {
+  const page = new URL("/status", base);
+  const persistent = snapshot.issues.filter((i) => i.persistent).length;
+  const transient = snapshot.issues.length - persistent;
+  const health =
+    snapshot.issues.length === 0
+      ? "ok"
+      : `${snapshot.issues.length} issue${snapshot.issues.length === 1 ? "" : "s"} (${[
+          persistent ? `${persistent} persistent` : "",
+          transient ? `${transient} transient` : "",
+        ]
+          .filter(Boolean)
+          .join(", ")})`;
+  const liveParts = [
+    snapshot.liveCurrent ? `\`${snapshot.liveCurrent}\`` : "none",
+    snapshot.liveLastGood ? `last-good \`${snapshot.liveLastGood}\`` : "",
+    snapshot.canUndo ? "undo available" : "",
+  ].filter(Boolean);
+  const scopeNote = options.machine ? ` (machine: ${options.machine})` : "";
+  const lines = [
+    `All My Agents status${scopeNote}. Page: ${page}`,
+    `Live: ${liveParts.join(" · ")} | Health: ${health}`,
+  ];
+
+  if (snapshot.issues.length > 0) {
+    lines.push("", `## Issues (${snapshot.issues.length})`, "");
+    for (const issue of snapshot.issues) {
+      lines.push(formatIssueLine(issue, now));
+    }
+  }
+
+  if (snapshot.servers.length > 0) {
+    lines.push(
+      "",
+      "## Servers",
+      "",
+      "| Machine | Status | PID | Commit | CPU / RSS | Errors | Log |",
+      "|---|---|---|---|---|---|---|",
+    );
+    for (const s of snapshot.servers) {
+      lines.push(formatServerRow(s));
+    }
+  }
+
+  if (snapshot.machines.length > 0) {
+    lines.push(
+      "",
+      "## Machines",
+      "",
+      "| Machine | Status | Load | Disk free | Live sync | Logs |",
+      "|---|---|---|---|---|---|",
+    );
+    for (const m of snapshot.machines) {
+      lines.push(formatMachineRow(m));
+    }
+  }
+
+  if (snapshot.clients.length > 0) {
+    lines.push(
+      "",
+      "## Clients",
+      "",
+      "| Kind | ID | Status | Path / Version | Errors | Log |",
+      "|---|---|---|---|---|---|",
+    );
+    for (const c of snapshot.clients) {
+      lines.push(formatClientRow(c, now));
+    }
+  }
+
+  if (snapshot.subsystems.length > 0) {
+    lines.push(
+      "",
+      "## Subsystems",
+      "",
+      "| Subsystem | State | Detail | PID | Errors | Log |",
+      "|---|---|---|---|---|---|",
+    );
+    for (const sub of snapshot.subsystems) {
+      lines.push(formatSubsystemRow(sub));
+    }
+  }
+
+  const openRunners = snapshot.runners.filter((r) => r.open);
+  const closedRunners = snapshot.runners.filter((r) => !r.open);
+  const closedSummary = options.allClosed
+    ? `${closedRunners.length} closed`
+    : options.machine
+      ? `${closedRunners.length} recent closed (use --all-closed for all)`
+      : snapshot.totalClosedRunners > closedRunners.length
+        ? `${closedRunners.length} recent closed of ${snapshot.totalClosedRunners} total (use --all-closed for all)`
+        : `${closedRunners.length} closed`;
+  lines.push("", `## Runners (${openRunners.length} open, ${closedSummary})`);
+  if (snapshot.runners.length === 0) {
+    lines.push("", "No runners.");
+  } else {
+    lines.push(
+      "",
+      "| Runner | Machine | State | Harness | Commits | Notes | Log |",
+      "|---|---|---|---|---|---|---|",
+    );
+    for (const r of snapshot.runners) {
+      lines.push(formatRunnerRow(r, now));
+    }
+  }
+
+  if (options.links) {
+    lines.push("", "## Log links", "");
+    for (const s of snapshot.servers) {
+      lines.push(`- ${markdownLink(`server ${s.machine}`, s.logLink)}`);
+      lines.push(
+        `- ${markdownLink(`server ${s.machine} · journal`, logLink({ kind: "server", machine: s.machine, source: "journal" }))}`,
+      );
+    }
+    for (const m of snapshot.machines) {
+      lines.push(`- ${markdownLink(`watch ${m.label}`, m.watchLogLink)}`);
+      lines.push(`- ${markdownLink(`live ${m.label}`, m.liveLogLink)}`);
+    }
+    for (const c of snapshot.clients) {
+      lines.push(`- ${markdownLink(`${c.kind} ${c.id}`, c.logLink)}`);
+    }
+    for (const sub of snapshot.subsystems) {
+      lines.push(`- ${markdownLink(`subsystem ${sub.label}`, sub.logLink)}`);
+    }
+    for (const r of snapshot.runners) {
+      const label = r.name ? `${r.id} (${r.name})` : r.id;
+      lines.push(`- ${markdownLink(`runner ${label}`, r.logLink)}`);
+      lines.push(
+        `- ${markdownLink(`runner ${label} · unit`, logLink({ kind: "runner", machine: r.machine, id: r.id, source: "unit" }))}`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function formatIssueLine(issue: HealthIssue, now: number): string {
+  const kind = issue.persistent ? "persistent" : "transient";
+  const where = issue.machine ? ` \`${issue.machine}\`` : "";
+  const count = issue.count && issue.count > 1 ? ` (${issue.count}x)` : "";
+  const detail = issue.detail ? `: ${oneLine(issue.detail)}` : "";
+  return `- **[${issue.severity}, ${kind}]**${where} ${issue.title}${count}${detail} — ${codeSpan(issue.logLink)} · ${age(issue.at, now)}`;
+}
+
+function formatServerRow(s: StatusServerInfo): string {
+  const name = s.local ? `${s.machine} (local)` : s.machine;
+  const status = [s.running ? "running" : "stopped", s.note]
+    .filter(Boolean)
+    .join(" · ");
+  const row = [
+    name,
+    status,
+    s.pid !== null ? String(s.pid) : "—",
+    s.commit ? `\`${s.commit}\`` : "—",
+    formatMetrics(s.metrics),
+    String(s.errorCount),
+    codeSpan(s.logLink),
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatMachineRow(m: StatusMachineInfo): string {
+  const name = m.local ? `${m.label} (local)` : m.label;
+  const statusParts = [
+    m.online ? "online" : "offline",
+    m.reason,
+    m.problem,
+    m.probeNote,
+  ].filter(Boolean);
+  const load = m.load ? m.load.map((n) => n.toFixed(2)).join(", ") : "—";
+  const disk =
+    m.diskFreeBytes !== null
+      ? m.diskTotalBytes !== null
+        ? `${formatBytes(m.diskFreeBytes)} / ${formatBytes(m.diskTotalBytes)}`
+        : formatBytes(m.diskFreeBytes)
+      : "—";
+  let live = "off";
+  if (m.liveEnabled) {
+    const parts = [
+      m.liveCurrent ? `\`${m.liveCurrent}\`` : "unset",
+      m.liveDiverged ? "diverged" : "",
+      m.liveSyncError ? `error: ${m.liveSyncError}` : "",
+    ].filter(Boolean);
+    live = parts.join(" · ");
+  }
+  const logs = `${codeSpan(m.watchLogLink)} ${codeSpan(m.liveLogLink)}`;
+  const row = [name, statusParts.join(" · "), load, disk, live, logs];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatClientRow(c: StatusClientInfo, now: number): string {
+  const status = c.connected
+    ? `connected (${age(c.since, now)})`
+    : `disconnected (${c.disconnectedAt ? age(c.disconnectedAt, now) : age(c.since, now)})`;
+  const detailParts = [
+    c.path,
+    c.commit ? `\`${c.commit}\`` : null,
+    c.bootstrap !== null ? `bootstrap ${c.bootstrap}` : null,
+    c.outdatedBootstrap
+      ? c.needsBootstrap !== null
+        ? `outdated bootstrap (needs ${c.needsBootstrap})`
+        : "outdated bootstrap"
+      : null,
+  ].filter(Boolean);
+  const errors =
+    c.errorCount || c.warnCount
+      ? [
+          c.errorCount ? `${c.errorCount} err` : "",
+          c.warnCount ? `${c.warnCount} warn` : "",
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : "0";
+  const row = [
+    c.kind,
+    `\`${c.id}\``,
+    status,
+    detailParts.join(" · ") || "—",
+    errors,
+    codeSpan(c.logLink),
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatSubsystemRow(sub: StatusSubsystemInfo): string {
+  const detail = [sub.detail, sub.lastError ? `error: ${sub.lastError}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const pid = [
+    sub.pid !== null ? String(sub.pid) : "",
+    sub.metrics ? formatMetrics(sub.metrics) : "",
+  ]
+    .filter((p) => p && p !== "—")
+    .join(" · ");
+  const row = [
+    `${sub.label} (\`${sub.name}\`)`,
+    sub.state,
+    detail || "—",
+    pid || "—",
+    String(sub.errorCount),
+    codeSpan(sub.logLink),
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatRunnerRow(r: StatusRunnerInfo, now: number): string {
+  const nameParts = [r.name, r.workspace].filter(Boolean);
+  const runner = nameParts.length
+    ? `\`${r.id}\` (${nameParts.join(" · ")})`
+    : `\`${r.id}\``;
+  const state = r.open
+    ? r.status
+    : `closed${r.closedAt ? ` (${age(r.closedAt, now)})` : ""}`;
+  let commits = "—";
+  if (r.holderCommit && r.logicCommit) {
+    commits =
+      r.holderCommit === r.logicCommit
+        ? `\`${r.holderCommit}\``
+        : `holder \`${r.holderCommit}\` / logic \`${r.logicCommit}\``;
+  } else if (r.holderCommit || r.logicCommit) {
+    commits = `\`${r.holderCommit ?? r.logicCommit}\``;
+  }
+  const notes = [
+    r.unitErrors > 0 ? `${r.unitErrors} unit err` : "",
+    r.needsRestart ? `restart: ${r.needsRestart}` : "",
+    r.closeReason ? `reason: ${r.closeReason}` : "",
+    r.metrics ? formatMetrics(r.metrics) : "",
+  ].filter((n) => n && n !== "—");
+  const logCell =
+    r.unitErrors > 0
+      ? `${codeSpan(r.logLink)} ${codeSpan(logLink({ kind: "runner", machine: r.machine, id: r.id, source: "unit" }))}`
+      : codeSpan(r.logLink);
+  const row = [
+    runner,
+    r.machineLabel || r.machine,
+    state,
+    r.harness ?? "—",
+    commits,
+    notes.join(" · ") || "—",
+    logCell,
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatMetrics(m: ProcessMetrics | null): string {
+  if (!m) return "—";
+  const parts = [
+    m.cpuPct !== null ? `${m.cpuPct.toFixed(1)}%` : "",
+    m.rssBytes !== null ? formatBytes(m.rssBytes) : "",
+  ].filter(Boolean);
+  return parts.join(" · ") || "—";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+const ANSI_ESCAPE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: strips VT escape sequences for CLI output
+  /\x1b(?:\[([0-9;]*)m|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.?)/g;
+// Control characters other than tab, newline, and ESC (ESC is handled by ANSI_ESCAPE).
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips C0/DEL control characters except tab and newline
+const CONTROL_CHARS = /[\x00-\x08\x0b-\x1a\x1c-\x1f\x7f]/g;
+
+/** Removes terminal escape sequences and control codes, optionally keeping SGR color codes. */
+export function stripAnsi(
+  text: string,
+  options: { keepSgr?: boolean } = {},
+): string {
+  const withoutEsc = options.keepSgr
+    ? text.replace(ANSI_ESCAPE, (match, sgr) =>
+        sgr !== undefined ? match : "",
+      )
+    : text.replace(ANSI_ESCAPE, "");
+  return withoutEsc.replace(CONTROL_CHARS, "");
+}
+
+/** Formats an epoch timestamp in milliseconds as local `YYYY-MM-DD HH:MM:SS`. */
+function formatLocalTimestamp(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** Output escaping mode for `formatLogEntry`: plain text, SGR colors only, or raw. */
+export type LogTextMode = "plain" | "sgr" | "raw";
+
+/** Formats one `LogEntry` line for CLI output. */
+export function formatLogEntry(
+  entry: LogEntry,
+  mode: LogTextMode = "plain",
+): string {
+  const parts: string[] = [];
+  if (entry.ts !== null && Number.isFinite(entry.ts)) {
+    parts.push(formatLocalTimestamp(entry.ts));
+  }
+  if (entry.source) parts.push(`[${entry.source}]`);
+  if (entry.level === "warn") parts.push("WARN");
+  else if (entry.level === "error") parts.push("ERROR");
+  const cleaned = entry.text.replace(/\r?\n$/, "");
+  const line = !parts.length
+    ? cleaned
+    : cleaned
+      ? `${parts.join(" ")} ${cleaned}`
+      : parts.join(" ");
+  return mode === "raw" ? line : stripAnsi(line, { keepSgr: mode === "sgr" });
+}
+
+/** Runs `ama logs`, fetching the initial tail and optionally following over SSE. */
+async function runLogs(command: Command, req: LogsRequest): Promise<void> {
+  const fetchUrl = new URL(logApiPath(req.spec), command.url);
+  if (req.lines !== undefined) {
+    fetchUrl.searchParams.set("lines", String(req.lines));
+  }
+
+  const chunk = (await call(fetchUrl)) as LogChunk;
+  const textMode: LogTextMode = req.raw
+    ? "raw"
+    : process.stdout.isTTY
+      ? "sgr"
+      : "plain";
+
+  if (req.json && !req.follow) {
+    console.log(JSON.stringify(chunk, null, 2));
+    return;
+  }
+
+  const emitEntry = (entry: LogEntry) => {
+    console.log(
+      req.json ? JSON.stringify(entry) : formatLogEntry(entry, textMode),
+    );
+  };
+
+  for (const entry of chunk.entries) {
+    emitEntry(entry);
+  }
+  if (chunk.note) {
+    console.error(chunk.note);
+  }
+  if (!req.follow) return;
+
+  const streamUrl = new URL(`${fetchUrl.pathname}/stream`, command.url);
+  const sourceParam = fetchUrl.searchParams.get("source");
+  if (sourceParam) streamUrl.searchParams.set("source", sourceParam);
+  if (chunk.tailCursor !== null) {
+    streamUrl.searchParams.set("after", chunk.tailCursor);
+  }
+
+  const controller = new AbortController();
+  const onSignal = () => controller.abort();
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  try {
+    let res: Response;
+    try {
+      res = await fetch(streamUrl, {
+        headers: { Accept: "text/event-stream" },
+        // Bun's fetch times out idle connections unless disabled.
+        timeout: false,
+        signal: controller.signal,
+      } as RequestInit & { timeout?: boolean });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      throw new Failure(
+        `The dashboard at ${streamUrl.origin} does not answer: ${(err as Error).message}\nStart it with \`${START_SERVICE}\`, or name another one with --url.`,
+        1,
+      );
+    }
+
+    if (!res.ok) {
+      const body = (await res.json().catch(() => undefined)) as
+        | { error?: string }
+        | undefined;
+      throw httpFailure(res, streamUrl, body);
+    }
+    if (!res.body) {
+      if (controller.signal.aborted) return;
+      throw new Failure("The log stream ended.", 1);
+    }
+
+    try {
+      await readSse(res.body, (event, data) => {
+        if (event === "entry") {
+          try {
+            emitEntry(JSON.parse(data) as LogEntry);
+          } catch {
+            // Ignore malformed SSE payload.
+          }
+        } else if (event === "note") {
+          try {
+            const payload = JSON.parse(data) as { note?: string };
+            if (payload.note) console.error(payload.note);
+          } catch {
+            // Ignore malformed SSE payload.
+          }
+        }
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      throw new Failure(`Log stream interrupted: ${(err as Error).message}`, 1);
+    }
+    if (!controller.signal.aborted) {
+      throw new Failure("The log stream ended.", 1);
+    }
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+}
+
+/** Parses a Server-Sent Events stream and invokes `onEvent` for each dispatched event. */
+async function readSse(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (event: string, data: string) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let eventName = "message";
+  let dataLines: string[] = [];
+
+  const dispatch = () => {
+    if (dataLines.length > 0) {
+      onEvent(eventName, dataLines.join("\n"));
+    }
+    eventName = "message";
+    dataLines = [];
+  };
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line === "") {
+      dispatch();
+      return;
+    }
+    if (line.startsWith(":")) return;
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "event") eventName = value || "message";
+    else if (field === "data") dataLines.push(value);
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline !== -1) {
+        processLine(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }

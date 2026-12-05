@@ -9,13 +9,23 @@ import { join } from "node:path";
 import {
   closedMarkdown,
   codeSpan,
+  filterStatusByMachine,
+  formatLogEntry,
   markdown,
   noteMarkdown,
   notesMarkdown,
   parseCommand,
+  parseLogTarget,
   pricesMarkdown,
   searchMarkdown,
+  statusMarkdown,
+  stripAnsi,
 } from "./cli.ts";
+import type {
+  LogChunk,
+  StatusRunnerInfo,
+  StatusSnapshot,
+} from "./shared/status.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
 import type { Note } from "./view/notes.ts";
 import type {
@@ -521,8 +531,8 @@ interface Seen {
 let stopFake = () => {};
 afterEach(() => stopFake());
 
-/** A fake dashboard. `answer` returns each response by path. */
-function fakeDashboard(answer: (path: string) => Response) {
+/** A fake dashboard. `answer` returns each response by path and full URL. */
+function fakeDashboard(answer: (path: string, url: URL) => Response) {
   const seen: Seen[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -535,7 +545,7 @@ function fakeDashboard(answer: (path: string) => Response) {
         headers: Object.fromEntries(req.headers),
         body: req.method === "POST" ? await req.json() : undefined,
       });
-      return answer(url.pathname);
+      return answer(url.pathname, url);
     },
   });
   stopFake = () => server.stop(true);
@@ -1468,5 +1478,1011 @@ test("notes add, edit, and finish notes through the dashboard", async () => {
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+// ---------------------------------------------------------------------------
+// ama status and ama logs
+
+const STATUS_NOW = Date.parse("2026-12-05T15:00:00.000Z");
+
+const runnerInfo = (
+  patch: Partial<StatusRunnerInfo> = {},
+): StatusRunnerInfo => ({
+  id: "quiet-otter-k7m2x",
+  machine: "storm",
+  machineLabel: "storm",
+  name: "status worker",
+  workspace: "ama",
+  harness: "claude",
+  open: true,
+  status: "working",
+  holderPid: 4201,
+  logicPid: 4202,
+  holderCommit: "8c6a84c",
+  logicCommit: "8c6a84c",
+  needsRestart: null,
+  closeReason: null,
+  closedAt: null,
+  createdAt: STATUS_NOW - 30 * 60_000,
+  unitErrors: 0,
+  metrics: { cpuPct: 1.5, rssBytes: 128 * 1024 * 1024 },
+  logLink: "ama:log:runner:storm:quiet-otter-k7m2x",
+  agentLink: "ama:storm:quiet-otter-k7m2x",
+  ...patch,
+});
+
+const STATUS_SNAPSHOT: StatusSnapshot = {
+  generatedAt: STATUS_NOW,
+  liveCurrent: "bb252b8",
+  liveLastGood: "8c6a84c",
+  canUndo: true,
+  ackedAt: 0,
+  issues: [
+    {
+      id: "issue-1",
+      kind: "runner-crashed",
+      severity: "error",
+      persistent: true,
+      machine: "agent-1",
+      title: "Runner crashed",
+      detail: "exit status 1",
+      at: STATUS_NOW - 5 * 60_000,
+      logLink: "ama:log:runner:agent-1:crashed-1?source=unit",
+    },
+    {
+      id: "issue-2",
+      kind: "page-error",
+      severity: "warn",
+      persistent: false,
+      machine: null,
+      title: "Unhandled rejection",
+      detail: "Failed to fetch",
+      at: STATUS_NOW - 60_000,
+      logLink: "ama:log:page:page-1a2b",
+      count: 3,
+    },
+  ],
+  servers: [
+    {
+      id: "local",
+      machine: "storm",
+      local: true,
+      running: true,
+      unit: "all-my-agents.service",
+      pid: 1001,
+      startedAt: STATUS_NOW - 2 * 3600_000,
+      commit: "bb252b8",
+      metrics: { cpuPct: 0.8, rssBytes: 96 * 1024 * 1024 },
+      errorCount: 1,
+      logLink: "ama:log:server:storm",
+    },
+    {
+      id: "agent-1",
+      machine: "agent-1",
+      local: false,
+      running: false,
+      unit: "all-my-agents.service",
+      pid: null,
+      startedAt: null,
+      commit: "8c6a84c",
+      metrics: null,
+      errorCount: 0,
+      logLink: "ama:log:server:agent-1",
+      note: "no dashboard service",
+    },
+  ],
+  machines: [
+    {
+      id: "local",
+      label: "storm",
+      local: true,
+      online: true,
+      reason: null,
+      retryAt: null,
+      problem: null,
+      ssh: null,
+      session: "storm",
+      platform: "linux",
+      load: [0.42, 0.38, 0.31],
+      diskFreeBytes: 42 * 1024 ** 3,
+      diskTotalBytes: 256 * 1024 ** 3,
+      liveEnabled: true,
+      liveCurrent: "bb252b8",
+      liveLastGood: "8c6a84c",
+      liveSyncError: null,
+      liveDiverged: false,
+      probeNote: null,
+      watchLogLink: "ama:log:watch:storm",
+      liveLogLink: "ama:log:live:storm",
+    },
+    {
+      id: "agent-1",
+      label: "agent-1",
+      local: false,
+      online: true,
+      reason: null,
+      retryAt: null,
+      problem: null,
+      ssh: "agent-1",
+      session: "agent-1",
+      platform: "linux",
+      load: [1.1, 0.9, 0.7],
+      diskFreeBytes: 18 * 1024 ** 3,
+      diskTotalBytes: 100 * 1024 ** 3,
+      liveEnabled: true,
+      liveCurrent: "8c6a84c",
+      liveLastGood: "8c6a84c",
+      liveSyncError: "ssh timeout",
+      liveDiverged: true,
+      probeNote: null,
+      watchLogLink: "ama:log:watch:agent-1",
+      liveLogLink: "ama:log:live:agent-1",
+    },
+  ],
+  clients: [
+    {
+      id: "a1b2c3d4",
+      kind: "app",
+      connected: true,
+      path: null,
+      code: "live",
+      commit: "bb252b8",
+      bootstrap: 2,
+      needsBootstrap: 3,
+      outdatedBootstrap: true,
+      since: STATUS_NOW - 10 * 60_000,
+      disconnectedAt: null,
+      errorCount: 1,
+      warnCount: 2,
+      lastErrorAt: STATUS_NOW - 2 * 60_000,
+      logLink: "ama:log:app:a1b2c3d4",
+    },
+    {
+      id: "page-1a2b",
+      kind: "page",
+      connected: false,
+      path: "/agents/storm/quiet-otter-k7m2x",
+      code: "live",
+      commit: "bb252b8",
+      bootstrap: null,
+      needsBootstrap: null,
+      outdatedBootstrap: false,
+      since: STATUS_NOW - 20 * 60_000,
+      disconnectedAt: STATUS_NOW - 60_000,
+      errorCount: 3,
+      warnCount: 0,
+      lastErrorAt: STATUS_NOW - 60_000,
+      logLink: "ama:log:page:page-1a2b",
+    },
+  ],
+  subsystems: [
+    {
+      name: "copilot",
+      label: "Copilot",
+      state: "running",
+      detail: "github LSP ready",
+      pid: 2020,
+      metrics: { cpuPct: 0.2, rssBytes: 64 * 1024 * 1024 },
+      errorCount: 0,
+      lastError: null,
+      lastActivityAt: STATUS_NOW - 30_000,
+      actions: ["restart"],
+      logLink: "ama:log:subsystem:copilot",
+    },
+    {
+      name: "quota",
+      label: "Quota",
+      state: "error",
+      detail: "proxy unreachable",
+      pid: null,
+      metrics: null,
+      errorCount: 2,
+      lastError: "ECONNREFUSED",
+      lastActivityAt: STATUS_NOW - 60_000,
+      actions: ["refresh"],
+      logLink: "ama:log:subsystem:quota",
+    },
+  ],
+  runners: [
+    runnerInfo({
+      holderCommit: "8c6a84c",
+      logicCommit: "bb252b8",
+      needsRestart: "holder outdated",
+    }),
+    runnerInfo({
+      id: "crashed-1",
+      machine: "agent-1",
+      machineLabel: "agent-1",
+      name: null,
+      workspace: null,
+      harness: "codex",
+      open: false,
+      status: "closed",
+      holderPid: null,
+      logicPid: null,
+      holderCommit: "8c6a84c",
+      logicCommit: "8c6a84c",
+      closeReason: "exited with code 1",
+      closedAt: STATUS_NOW - 5 * 60_000,
+      unitErrors: 4,
+      metrics: null,
+      logLink: "ama:log:runner:agent-1:crashed-1",
+      agentLink: "ama:agent-1:crashed-1",
+    }),
+  ],
+  totalClosedRunners: 12,
+};
+
+test("status parses its flags and rejects bad arguments", () => {
+  expect(parseCommand(["status"], {})).toMatchObject({
+    name: "status",
+    format: "md",
+    status: { machine: undefined, links: false, allClosed: false },
+  });
+  expect(
+    parseCommand(
+      [
+        "status",
+        "--machine",
+        "storm",
+        "--json",
+        "--links",
+        "--all-closed",
+        "--url",
+        "http://127.0.0.1:4791",
+      ],
+      {},
+    ),
+  ).toMatchObject({
+    name: "status",
+    format: "json",
+    status: { machine: "storm", links: true, allClosed: true },
+  });
+  for (const [args, message] of [
+    [["status", "extra"], 'unexpected "extra"'],
+    [["status", "--json", "--format", "md"], "give --json or --format"],
+    [["status", "--machine", "  "], "--machine needs a machine label or ID"],
+    [["status", "--unknown"], "Unknown option '--unknown'"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+});
+
+test("logs parses ama:log: links and shorthand targets, and rejects invalid arguments", () => {
+  expect(
+    parseLogTarget("ama:log:runner:storm:quiet-otter-k7m2x?source=unit"),
+  ).toEqual({
+    kind: "runner",
+    machine: "storm",
+    id: "quiet-otter-k7m2x",
+    source: "unit",
+  });
+  expect(
+    parseLogTarget(
+      "ama:log:runner:storm:quiet-otter-k7m2x?source=unit",
+      undefined,
+      "merged",
+    ),
+  ).toEqual({
+    kind: "runner",
+    machine: "storm",
+    id: "quiet-otter-k7m2x",
+    source: "merged",
+  });
+  expect(parseLogTarget("ama:log:server:storm?source=journal")).toEqual({
+    kind: "server",
+    machine: "storm",
+    source: "journal",
+  });
+  expect(parseLogTarget("ama:log:app:a1b2c3d4")).toEqual({
+    kind: "app",
+    id: "a1b2c3d4",
+  });
+  expect(parseLogTarget("ama:log:page:page-1a2b")).toEqual({
+    kind: "page",
+    id: "page-1a2b",
+  });
+  expect(parseLogTarget("ama:log:subsystem:copilot")).toEqual({
+    kind: "subsystem",
+    name: "copilot",
+  });
+
+  // Shorthand targets
+  expect(parseLogTarget("server")).toEqual({
+    kind: "server",
+    machine: "local",
+  });
+  expect(parseLogTarget("server", "airy", "journal")).toEqual({
+    kind: "server",
+    machine: "airy",
+    source: "journal",
+  });
+  expect(parseLogTarget("server/airy", undefined, "ring")).toEqual({
+    kind: "server",
+    machine: "airy",
+    source: "ring",
+  });
+  expect(parseLogTarget("runner/foo-1")).toEqual({
+    kind: "runner",
+    machine: "local",
+    id: "foo-1",
+  });
+  expect(parseLogTarget("runner/foo-1", "storm", "unit")).toEqual({
+    kind: "runner",
+    machine: "storm",
+    id: "foo-1",
+    source: "unit",
+  });
+  expect(parseLogTarget("runner/agent-1/foo-1", "agent-1", "merged")).toEqual({
+    kind: "runner",
+    machine: "agent-1",
+    id: "foo-1",
+    source: "merged",
+  });
+  expect(parseLogTarget("watch/agent-1")).toEqual({
+    kind: "watch",
+    machine: "agent-1",
+  });
+  expect(parseLogTarget("watch", "agent-1")).toEqual({
+    kind: "watch",
+    machine: "agent-1",
+  });
+  expect(parseLogTarget("live")).toEqual({ kind: "live", machine: "local" });
+  expect(parseLogTarget("live", "storm")).toEqual({
+    kind: "live",
+    machine: "storm",
+  });
+  expect(parseLogTarget("app/a1b2c3d4")).toEqual({
+    kind: "app",
+    id: "a1b2c3d4",
+  });
+  expect(parseLogTarget("page/page-1a2b")).toEqual({
+    kind: "page",
+    id: "page-1a2b",
+  });
+  expect(parseLogTarget("copilot")).toEqual({
+    kind: "subsystem",
+    name: "copilot",
+  });
+  expect(parseLogTarget("subsystem/quota")).toEqual({
+    kind: "subsystem",
+    name: "quota",
+  });
+
+  const parsed = parseCommand(
+    [
+      "logs",
+      "runner/foo-1",
+      "--machine",
+      "storm",
+      "--source",
+      "unit",
+      "--lines",
+      "50",
+      "-f",
+      "--json",
+      "--raw",
+    ],
+    {},
+  );
+  expect(parsed.name).toBe("logs");
+  expect(parsed.logs).toEqual({
+    spec: { kind: "runner", machine: "storm", id: "foo-1", source: "unit" },
+    lines: 50,
+    follow: true,
+    json: true,
+    raw: true,
+  });
+
+  for (const [args, message] of [
+    [["logs"], "logs takes a TARGET or ama:log:... link"],
+    [["logs", "server", "extra"], 'unexpected "extra"'],
+    [["logs", "ama:log:bad"], 'invalid log link "ama:log:bad"'],
+    [
+      ["logs", "ama:log:server:storm", "--machine", "storm"],
+      "--machine cannot be used with an ama:log: link",
+    ],
+    [
+      ["logs", "runner/foo-1", "--source", "journal"],
+      '--source for a runner must be runner, unit, or merged, not "journal"',
+    ],
+    [
+      ["logs", "server", "--source", "unit"],
+      '--source for a server must be ring or journal, not "unit"',
+    ],
+    [
+      ["logs", "copilot", "--source", "ring"],
+      "--source is not supported for subsystem logs",
+    ],
+    [["logs", "watch"], "watch needs a machine"],
+    [
+      ["logs", "runner/storm/foo-1", "--machine", "airy"],
+      'conflicting with --machine "airy"',
+    ],
+    [["logs", "copilot", "--machine", "storm"], "--machine is not used"],
+    [["logs", "app/a1", "--machine", "storm"], "--machine is not used"],
+    [["logs", "subsystem/nope"], 'unknown subsystem "nope"'],
+    [["logs", "mystery"], 'unknown log target "mystery"'],
+    [["logs", "runner/.."], 'invalid log target "runner/.."'],
+    [["logs", "server", "--machine", ".."], 'invalid log target "server"'],
+    [["logs", "app/UPPER"], 'invalid log target "app/UPPER"'],
+    [
+      ["logs", "server", "--lines", "0"],
+      "--lines needs a positive whole number",
+    ],
+    [
+      ["logs", "server", "--lines", "abc"],
+      "--lines needs a positive whole number",
+    ],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
+});
+
+test("statusMarkdown and filterStatusByMachine render components, issues, and ama:log: links", () => {
+  const md = statusMarkdown(
+    STATUS_SNAPSHOT,
+    new URL("http://127.0.0.1:4781"),
+    STATUS_NOW,
+    { links: true },
+  );
+  expect(md).toContain(
+    "All My Agents status. Page: http://127.0.0.1:4781/status",
+  );
+  expect(md).toContain(
+    "Live: `bb252b8` · last-good `8c6a84c` · undo available | Health: 2 issues (1 persistent, 1 transient)",
+  );
+  expect(md).toContain(
+    "- **[error, persistent]** `agent-1` Runner crashed: exit status 1 — `ama:log:runner:agent-1:crashed-1?source=unit` · 5 min ago",
+  );
+  expect(md).toContain(
+    "- **[warn, transient]** Unhandled rejection (3x): Failed to fetch — `ama:log:page:page-1a2b` · 1 min ago",
+  );
+  expect(md).toContain("`ama:log:server:storm`");
+  expect(md).toContain("`ama:log:watch:agent-1` `ama:log:live:agent-1`");
+  expect(md).toContain("diverged");
+  expect(md).toContain("outdated bootstrap (needs 3)");
+  expect(md).toContain("`ama:log:subsystem:copilot`");
+  expect(md).toContain("holder `8c6a84c` / logic `bb252b8`");
+  expect(md).toContain("restart: holder outdated");
+  expect(md).toContain("4 unit err");
+  expect(md).toContain("reason: exited with code 1");
+  expect(md).toContain(
+    "1 recent closed of 12 total (use --all-closed for all)",
+  );
+  expect(md).toContain("## Log links");
+  expect(md).toContain(
+    "[server storm · journal](ama:log:server:storm?source=journal)",
+  );
+  expect(md).toContain(
+    "[runner crashed-1 · unit](ama:log:runner:agent-1:crashed-1?source=unit)",
+  );
+
+  // Filtering by remote machine drops local clients, subsystems, and null-machine issues.
+  const remoteOnly = filterStatusByMachine(STATUS_SNAPSHOT, "agent-1");
+  expect(remoteOnly.machines.map((m) => m.label)).toEqual(["agent-1"]);
+  expect(remoteOnly.servers.map((s) => s.machine)).toEqual(["agent-1"]);
+  expect(remoteOnly.runners.map((r) => r.id)).toEqual(["crashed-1"]);
+  expect(remoteOnly.issues.map((i) => i.id)).toEqual(["issue-1"]);
+  expect(remoteOnly.clients).toEqual([]);
+  expect(remoteOnly.subsystems).toEqual([]);
+
+  // Filtering by local machine label keeps local clients, subsystems, and null-machine issues.
+  const localOnly = filterStatusByMachine(STATUS_SNAPSHOT, "storm");
+  expect(localOnly.machines.map((m) => m.label)).toEqual(["storm"]);
+  expect(localOnly.clients.length).toBe(2);
+  expect(localOnly.subsystems.length).toBe(2);
+  expect(localOnly.issues.map((i) => i.id)).toEqual(["issue-2"]);
+
+  // Machine-filtered Markdown omits the global totalClosedRunners count.
+  const remoteMd = statusMarkdown(
+    remoteOnly,
+    new URL("http://127.0.0.1:4781"),
+    STATUS_NOW,
+    { machine: "agent-1" },
+  );
+  expect(remoteMd).toContain(
+    "0 open, 1 recent closed (use --all-closed for all)",
+  );
+  expect(remoteMd).not.toContain("of 12 total");
+
+  // Unknown machine fails with exit 2 and lists known machines.
+  expect(() => filterStatusByMachine(STATUS_SNAPSHOT, "stom")).toThrow(
+    'no machine "stom": give one of storm, agent-1',
+  );
+});
+
+test("stripAnsi and formatLogEntry handle plain, SGR-only, and raw modes", () => {
+  const colored = "\x1b]0;pwned\x07\x1b[2J\x1b[31mFAIL\x1b[0m \x07boom\r\n";
+  expect(stripAnsi(colored)).toBe("FAIL boom\n");
+  expect(stripAnsi(colored, { keepSgr: true })).toBe(
+    "\x1b[31mFAIL\x1b[0m boom\n",
+  );
+  const ts = new Date(2026, 11, 5, 16, 4, 9).getTime();
+  expect(
+    formatLogEntry(
+      { ts, level: "error", source: "unit", text: colored },
+      "plain",
+    ),
+  ).toBe("2026-12-05 16:04:09 [unit] ERROR FAIL boom");
+  expect(
+    formatLogEntry(
+      { ts, level: "error", source: "unit", text: colored },
+      "sgr",
+    ),
+  ).toBe("2026-12-05 16:04:09 [unit] ERROR \x1b[31mFAIL\x1b[0m boom");
+  expect(
+    formatLogEntry(
+      { ts, level: "warn", source: "runner", text: colored },
+      "raw",
+    ),
+  ).toBe(
+    "2026-12-05 16:04:09 [runner] WARN \x1b]0;pwned\x07\x1b[2J\x1b[31mFAIL\x1b[0m \x07boom",
+  );
+  expect(
+    formatLogEntry(
+      { ts: null, level: "info", source: "srv\x1b[2J", text: "ok" },
+      "plain",
+    ),
+  ).toBe("[srv] ok");
+  expect(
+    formatLogEntry(
+      {
+        ts: null,
+        level: "info",
+        source: "srv\x1b[2J",
+        text: "\x1b[32mok\x1b[0m",
+      },
+      "sgr",
+    ),
+  ).toBe("[srv] \x1b[32mok\x1b[0m");
+});
+
+test("ama status fetches /api/status, supports --json, --machine, and --all-closed pagination", async () => {
+  const extraClosed1 = runnerInfo({
+    id: "old-1",
+    open: false,
+    status: "closed",
+    closeReason: "done",
+    closedAt: STATUS_NOW - 86_400_000,
+    logLink: "ama:log:runner:storm:old-1",
+    agentLink: "ama:storm:old-1",
+  });
+  const extraClosed2 = runnerInfo({
+    id: "old-2",
+    open: false,
+    status: "closed",
+    closeReason: "done",
+    closedAt: STATUS_NOW - 2 * 86_400_000,
+    logLink: "ama:log:runner:storm:old-2",
+    agentLink: "ama:storm:old-2",
+  });
+  const fake = fakeDashboard((path, url) => {
+    if (path === "/api/status") return Response.json(STATUS_SNAPSHOT);
+    if (path === "/api/status/runners") {
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      if (offset === 0) {
+        return Response.json({
+          runners: [STATUS_SNAPSHOT.runners[1], extraClosed1],
+          total: 3,
+          offset: 0,
+          limit: 50,
+          hasMore: true,
+        });
+      }
+      return Response.json({
+        runners: [extraClosed2],
+        total: 3,
+        offset: 2,
+        limit: 50,
+        hasMore: false,
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  });
+
+  const md = await run(["status"], fake.url);
+  expect([md.code, md.stderr]).toEqual([0, ""]);
+  expect(md.stdout).toContain("All My Agents status.");
+  expect(md.stdout).toContain("ama:log:runner:agent-1:crashed-1?source=unit");
+  expect(md.stdout).toContain("ama:log:server:storm");
+  expect(md.stdout).toContain("ama:log:subsystem:copilot");
+
+  const json = await run(
+    ["status", "--machine", "agent-1", "--json"],
+    fake.url,
+  );
+  expect([json.code, json.stderr]).toEqual([0, ""]);
+  const parsed = JSON.parse(json.stdout) as StatusSnapshot;
+  expect(parsed.machines.map((m) => m.label)).toEqual(["agent-1"]);
+  expect(parsed.runners.map((r) => r.id)).toEqual(["crashed-1"]);
+  expect(parsed.issues.map((i) => i.id)).toEqual(["issue-1"]);
+
+  const allClosed = await run(["status", "--all-closed", "--json"], fake.url);
+  expect([allClosed.code, allClosed.stderr]).toEqual([0, ""]);
+  const merged = JSON.parse(allClosed.stdout) as StatusSnapshot;
+  expect(merged.runners.map((r) => r.id)).toEqual([
+    "quiet-otter-k7m2x",
+    "crashed-1",
+    "old-1",
+    "old-2",
+  ]);
+  expect(merged.totalClosedRunners).toBe(3);
+
+  // --machine + --all-closed forwards machine query param to /api/status/runners.
+  const byMachineAll = await run(
+    ["status", "--machine", "agent-1", "--all-closed", "--json"],
+    fake.url,
+  );
+  expect([byMachineAll.code, byMachineAll.stderr]).toEqual([0, ""]);
+
+  // Unknown --machine exits with 2 and skips /api/status/runners even with --all-closed.
+  const typo = await run(
+    ["status", "--machine", "stom", "--all-closed"],
+    fake.url,
+  );
+  expect(typo.code).toBe(2);
+  expect(typo.stderr).toContain(
+    'no machine "stom": give one of storm, agent-1',
+  );
+
+  expect(fake.seen.map((s) => s.path)).toEqual([
+    "/api/status",
+    "/api/status",
+    "/api/status",
+    "/api/status/runners?closed=all&limit=50&offset=0",
+    "/api/status/runners?closed=all&limit=50&offset=2",
+    "/api/status",
+    "/api/status/runners?closed=all&limit=50&offset=0&machine=agent-1",
+    "/api/status/runners?closed=all&limit=50&offset=2&machine=agent-1",
+    "/api/status",
+  ]);
+  stopFake();
+
+  // A stalled offset stops promptly and reports distinct closed runners shown.
+  const stalled = fakeDashboard((path) => {
+    if (path === "/api/status") {
+      return Response.json({
+        ...STATUS_SNAPSHOT,
+        runners: [STATUS_SNAPSHOT.runners[0]],
+      });
+    }
+    if (path === "/api/status/runners") {
+      return Response.json({
+        runners: [extraClosed1],
+        total: 500,
+        offset: 0,
+        limit: 50,
+        hasMore: true,
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  });
+  const capped = await run(["status", "--all-closed"], stalled.url);
+  expect(capped.code).toBe(0);
+  // Server returned extraClosed1 twice across two pages; distinct closed count is 1.
+  expect(capped.stderr).toBe(
+    "Showing 1 of 500 closed runners; the list stops here.\n",
+  );
+  expect(stalled.seen.map((s) => s.path)).toEqual([
+    "/api/status",
+    "/api/status/runners?closed=all&limit=50&offset=0",
+    "/api/status/runners?closed=all&limit=50&offset=1",
+  ]);
+  stopFake();
+
+  // An empty page that still says hasMore: true stops and warns on stderr.
+  const emptyMore = fakeDashboard((path) => {
+    if (path === "/api/status") return Response.json(STATUS_SNAPSHOT);
+    if (path === "/api/status/runners") {
+      return Response.json({
+        runners: [],
+        total: 12,
+        offset: 0,
+        limit: 50,
+        hasMore: true,
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  });
+  const emptyCapped = await run(["status", "--all-closed"], emptyMore.url);
+  expect(emptyCapped.code).toBe(0);
+  expect(emptyCapped.stderr).toBe(
+    "Showing 1 of 12 closed runners; the list stops here.\n",
+  );
+}, 15_000);
+
+test("ama logs fetches ama:log: links and shorthands, handles --raw, --json, and errors", async () => {
+  const ts = Date.UTC(2026, 11, 5, 12, 30, 0);
+  const chunk: LogChunk = {
+    entries: [
+      { ts, level: "info", source: "unit", text: "\x1b[32mstarted\x1b[0m" },
+      { ts, level: "error", source: "unit", text: "boom" },
+    ],
+    hasMore: false,
+    nextBefore: null,
+    tailCursor: "2",
+    note: "truncated to 25 lines",
+  };
+  const fake = fakeDashboard((path) => {
+    if (path.startsWith("/api/status/logs/")) return Response.json(chunk);
+    return new Response("Not found", { status: 404 });
+  });
+
+  const byLink = await run(
+    [
+      "logs",
+      "ama:log:runner:storm:quiet-otter-k7m2x?source=unit",
+      "--lines",
+      "25",
+    ],
+    fake.url,
+    { TZ: "UTC" },
+  );
+  expect(byLink.code).toBe(0);
+  expect(byLink.stdout).toBe(
+    [
+      "2026-12-05 12:30:00 [unit] started",
+      "2026-12-05 12:30:00 [unit] ERROR boom",
+      "",
+    ].join("\n"),
+  );
+  expect(byLink.stderr).toBe("truncated to 25 lines\n");
+  expect(fake.seen[0]?.path).toBe(
+    "/api/status/logs/runner/storm/quiet-otter-k7m2x?source=unit&lines=25",
+  );
+
+  // --raw preserves ANSI even when piped.
+  const raw = await run(["logs", "copilot", "--raw"], fake.url);
+  expect(raw.code).toBe(0);
+  expect(raw.stdout).toContain("\x1b[32mstarted\x1b[0m");
+  expect(fake.seen[1]?.path).toBe("/api/status/logs/subsystem/copilot");
+
+  // --json outputs the raw LogChunk JSON.
+  const json = await run(
+    ["logs", "server", "--source", "journal", "--json"],
+    fake.url,
+  );
+  expect([json.code, json.stderr]).toEqual([0, ""]);
+  expect(JSON.parse(json.stdout)).toEqual(chunk);
+  expect(fake.seen[2]?.path).toBe(
+    "/api/status/logs/server/local?source=journal",
+  );
+
+  // Default runner source omits ?source=runner (matching logApiPath).
+  const runnerDefault = await run(
+    ["logs", "runner/foo-1", "--source", "runner"],
+    fake.url,
+  );
+  expect(runnerDefault.code).toBe(0);
+  expect(fake.seen[3]?.path).toBe("/api/status/logs/runner/local/foo-1");
+
+  // app and page links route cleanly.
+  expect((await run(["logs", "ama:log:app:a1b2c3d4"], fake.url)).code).toBe(0);
+  expect(fake.seen[4]?.path).toBe("/api/status/logs/app/a1b2c3d4");
+  expect((await run(["logs", "ama:log:page:page-1a2b"], fake.url)).code).toBe(
+    0,
+  );
+  expect(fake.seen[5]?.path).toBe("/api/status/logs/page/page-1a2b");
+  stopFake();
+
+  // HTTP error handling: 400 or 404 with JSON error -> exit 2; 404 without JSON -> exit 1.
+  const bad400 = fakeDashboard(() =>
+    Response.json({ error: "invalid lines parameter" }, { status: 400 }),
+  );
+  const badReq = await run(["logs", "runner/nope"], bad400.url);
+  expect([badReq.code, badReq.stderr]).toEqual([
+    2,
+    "invalid lines parameter\nRun ama --help for the usage.\n",
+  ]);
+  stopFake();
+
+  const bad404 = fakeDashboard(() =>
+    Response.json({ error: 'unknown runner "nope"' }, { status: 404 }),
+  );
+  const notFound = await run(["logs", "runner/nope"], bad404.url);
+  expect([notFound.code, notFound.stderr]).toEqual([
+    2,
+    'unknown runner "nope"\nRun ama --help for the usage.\n',
+  ]);
+  stopFake();
+
+  const old = fakeDashboard(() => new Response("Not found", { status: 404 }));
+  const oldServer = await run(["logs", "server"], old.url);
+  expect(oldServer.code).toBe(1);
+  expect(oldServer.stderr).toContain("It may run an older version.");
+}, 15_000);
+
+test("ama logs --follow streams SSE entries (including CRLF), drops unfinished EOF events, reports stream end and HTTP errors, and exits 0 on SIGINT", async () => {
+  const ts1 = Date.UTC(2026, 11, 5, 14, 0, 0);
+  const ts2 = Date.UTC(2026, 11, 5, 14, 0, 1);
+  const ts3 = Date.UTC(2026, 11, 5, 14, 0, 2);
+  const initial: LogChunk = {
+    entries: [{ ts: ts1, level: "info", source: "runner", text: "booted" }],
+    hasMore: false,
+    nextBefore: null,
+    tailCursor: "cur-1",
+  };
+  const fake = fakeDashboard((path) => {
+    if (path === "/api/status/logs/runner/storm/foo-1") {
+      return Response.json(initial);
+    }
+    if (path === "/api/status/logs/runner/storm/foo-1/stream") {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          // Heartbeat comment + split event across two chunks + CRLF lines + note + second entry + unfinished trailing event.
+          const e2 = JSON.stringify({
+            ts: ts2,
+            level: "warn",
+            source: "runner",
+            text: "\x1b[33mslow\x1b[0m",
+          });
+          const e3 = JSON.stringify({
+            ts: ts3,
+            level: "error",
+            source: "unit",
+            text: "stopped",
+          });
+          const unfinished = JSON.stringify({
+            ts: ts3,
+            level: "info",
+            source: "unit",
+            text: "partial-should-not-print",
+          });
+          controller.enqueue(
+            encoder.encode(`: keepalive\r\n\r\nevent: entry\r\nda`),
+          );
+          await Bun.sleep(10);
+          controller.enqueue(
+            encoder.encode(
+              `ta: ${e2}\r\n\r\nevent: note\r\ndata: ${JSON.stringify({ note: "stream rotated" })}\r\n\r\nevent: entry\r\ndata: ${e3}\r\n\r\nevent: entry\r\ndata: ${unfinished}`,
+            ),
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  });
+
+  // When the server ends the stream, complete entries print, unfinished EOF event is dropped, and exit code is 1.
+  const textRes = await run(
+    ["logs", "ama:log:runner:storm:foo-1?source=merged", "--follow"],
+    fake.url,
+    { TZ: "UTC" },
+  );
+  expect(textRes.code).toBe(1);
+  expect(textRes.stdout).toBe(
+    [
+      "2026-12-05 14:00:00 [runner] booted",
+      "2026-12-05 14:00:01 [runner] WARN slow",
+      "2026-12-05 14:00:02 [unit] ERROR stopped",
+      "",
+    ].join("\n"),
+  );
+  expect(textRes.stderr).toBe("stream rotated\nThe log stream ended.\n");
+  expect(fake.seen.map((s) => s.path)).toEqual([
+    "/api/status/logs/runner/storm/foo-1?source=merged",
+    "/api/status/logs/runner/storm/foo-1/stream?source=merged&after=cur-1",
+  ]);
+
+  // --follow --json outputs NDJSON LogEntry lines and notes/end on stderr.
+  const ndjsonRes = await run(
+    ["logs", "runner/storm/foo-1", "-f", "--json"],
+    fake.url,
+  );
+  expect(ndjsonRes.code).toBe(1);
+  expect(ndjsonRes.stderr).toBe("stream rotated\nThe log stream ended.\n");
+  const lines = ndjsonRes.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(lines).toEqual([
+    { ts: ts1, level: "info", source: "runner", text: "booted" },
+    { ts: ts2, level: "warn", source: "runner", text: "\x1b[33mslow\x1b[0m" },
+    { ts: ts3, level: "error", source: "unit", text: "stopped" },
+  ]);
+  stopFake();
+
+  // Stream HTTP errors: 404 with JSON error -> exit 2; 500 -> exit 1.
+  let streamStatus = 404;
+  const badStream = fakeDashboard((path) => {
+    if (path === "/api/status/logs/runner/storm/foo-1") {
+      return Response.json(initial);
+    }
+    if (streamStatus === 404) {
+      return Response.json({ error: "runner gone" }, { status: 404 });
+    }
+    return Response.json({ error: "stream failed" }, { status: 500 });
+  });
+  const s404 = await run(
+    ["logs", "runner/storm/foo-1", "--follow"],
+    badStream.url,
+  );
+  expect(s404.code).toBe(2);
+  expect(s404.stderr).toContain("runner gone");
+
+  streamStatus = 500;
+  const s500 = await run(
+    ["logs", "runner/storm/foo-1", "--follow"],
+    badStream.url,
+  );
+  expect(s500.code).toBe(1);
+  expect(s500.stderr).toContain("500: stream failed");
+  stopFake();
+
+  // SIGINT during an active --follow exits cleanly with code 0 and empty stderr.
+  const streamControllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const liveStream = fakeDashboard((path) => {
+    if (path === "/api/status/logs/runner/storm/foo-1") {
+      return Response.json(initial);
+    }
+    if (path === "/api/status/logs/runner/storm/foo-1/stream") {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamControllers.push(controller);
+          controller.enqueue(
+            encoder.encode(
+              `event: entry\ndata: ${JSON.stringify({ ts: ts2, level: "info", source: "runner", text: "live-tick" })}\n\n`,
+            ),
+          );
+        },
+      });
+      return new Response(stream, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response("Not found", { status: 404 });
+  });
+
+  const proc = Bun.spawn(
+    ["bun", MAIN, "logs", "runner/storm/foo-1", "--follow"],
+    {
+      env: { ...process.env, AMA_URL: liveStream.url, TZ: "UTC" },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const reader = proc.stdout.getReader();
+  const decoder = new TextDecoder();
+  let output = "";
+  try {
+    while (!output.includes("live-tick")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      output += decoder.decode(value, { stream: true });
+    }
+    proc.kill("SIGINT");
+    const [rest, stderr, code] = await Promise.all([
+      (async () => {
+        let tail = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          tail += decoder.decode(value, { stream: true });
+        }
+        return tail;
+      })(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expect(code).toBe(0);
+    expect(stderr).toBe("");
+    expect(output + rest).toContain("2026-12-05 14:00:01 [runner] live-tick");
+  } finally {
+    reader.releaseLock();
+    for (const c of streamControllers) {
+      try {
+        c.close();
+      } catch {
+        // Stream already cancelled on disconnect.
+      }
+    }
   }
 }, 15_000);

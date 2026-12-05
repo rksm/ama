@@ -1,9 +1,9 @@
 // The app's own skills. Every agent of a runner gets `spawn`, `show`, `close`,
-// `quota`, and `notes`, in any harness: `spawn` says how an agent starts
+// `quota`, `notes`, and `logs`, in any harness: `spawn` says how an agent starts
 // another one, `show` how it shows a page or a picture in its conversation,
 // `close` how it closes itself, `quota` how it checks model pool limits and
-// paces work, and `notes` how it reads and writes Robert's notes. The logic
-// writes them
+// paces work, `notes` how it reads and writes Robert's notes, and `logs` how
+// it inspects runtime status and reads component logs. The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -25,6 +25,7 @@ import { dirname, join } from "node:path";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
+import logs from "./skills/logs/SKILL.md" with { type: "text" };
 import notes from "./skills/notes/SKILL.md" with { type: "text" };
 import quota from "./skills/quota/SKILL.md" with { type: "text" };
 import rebootRecovery from "./skills/reboot-recovery/SKILL.md" with {
@@ -40,6 +41,7 @@ export const SKILLS: Record<string, string> = {
   close,
   quota,
   notes,
+  logs,
   live,
   clippy,
   "reboot-recovery": rebootRecovery,
@@ -50,14 +52,15 @@ export const SKILLS: Record<string, string> = {
  * agent needs it without a skill that it would have to pick: how it links
  * another agent of ama (src/page/agent-links.ts), how it checks model pool
  * quota (`ama quota`, `quota` skill), how it asks another agent a
- * read-only side question (`ama agent side`), and that it writes Robert's
- * notes only on his request (`ama notes`, `notes` skill). Claude Code appends it to its
+ * read-only side question (`ama agent side`), that it writes Robert's
+ * notes only on his request (`ama notes`, `notes` skill), and how it reads
+ * and links component logs (`ama logs`, `ama status`, `logs` skill). Claude Code appends it to its
  * system prompt, Codex takes it as developer instructions, Pi with
  * --append-system-prompt, and Antigravity as systemPrompt.append. A harness
  * reads it at its start, so a running agent gets a change with its next
  * Restart.
  */
-export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent from \`ama agents\` or \`ama closed\`, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). Include its machine when known or on another machine, as in [the reviewer](ama:storm:quiet-otter-k7m2x). Links are stable whether the agent is live, closed, or resumed (including closed workers), and stay valid until forgotten; a click opens its conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers. Run \`ama agent side ID QUESTION\` (with \`--machine LABEL\` for another machine, and \`--history FILE\` for follow-ups) to ask another agent a read-only side question (\`/btw\`) about its conversation without touching its transcript, files, running turn, or last activity. When Robert asks you to take, read, or change a note, use \`ama notes\` (see the \`notes\` skill): write a note only when he asks, name your conversation with \`--here\`, prefer \`append\` to an edit, and use the labels that he uses. A note link, as [Relay plan](ama:note:relay-plan-wen8j), names one of his notes: read it with \`ama notes show ama:note:relay-plan-wen8j\`. When you name one of his notes, link it the same way, with the note's ID after \`ama:note:\`.`;
+export const INSTRUCTIONS = `You run as an agent of all-my-agents (ama), and Robert reads your conversation on its dashboard. When you name another agent of ama in your reply, such as a worker that you started or an agent from \`ama agents\` or \`ama closed\`, link it with its ID, as in [the reviewer](ama:quiet-otter-k7m2x). Include its machine when known or on another machine, as in [the reviewer](ama:storm:quiet-otter-k7m2x). Links are stable whether the agent is live, closed, or resumed (including closed workers), and stay valid until forgotten; a click opens its conversation. Run \`ama quota\` (see the \`quota\` skill) to check model account limits and forecasts when pacing work or before spawning multiple workers. Run \`ama agent side ID QUESTION\` (with \`--machine LABEL\` for another machine, and \`--history FILE\` for follow-ups) to ask another agent a read-only side question (\`/btw\`) about its conversation without touching its transcript, files, running turn, or last activity. When Robert asks you to take, read, or change a note, use \`ama notes\` (see the \`notes\` skill): write a note only when he asks, name your conversation with \`--here\`, prefer \`append\` to an edit, and use the labels that he uses. A note link, as [Relay plan](ama:note:relay-plan-wen8j), names one of his notes: read it with \`ama notes show ama:note:relay-plan-wen8j\`. When you name one of his notes, link it the same way, with the note's ID after \`ama:note:\`. A log link, as [runner log](ama:log:runner:storm:quiet-otter-k7m2x) or with \`?source=unit\`, names a component's log on the dashboard: read any log link with \`ama logs ama:log:…\` (see the \`logs\` skill), and check runtime health with \`ama status\`. When you point Robert at a log, link it the same way with \`ama:log:…\`.`;
 
 /** The plugin's name, which Claude Code and Codex put before a skill's: ama:spawn. */
 const PLUGIN = "ama";
@@ -67,13 +70,14 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, close, quota, and notes. Only a meta agent
+  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta agent
   // needs live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
   "skills/close/SKILL.md": close,
   "skills/quota/SKILL.md": quota,
   "skills/notes/SKILL.md": notes,
+  "skills/logs/SKILL.md": logs,
 };
 
 /** The plugin with the app's skills in the agent's folder. */
