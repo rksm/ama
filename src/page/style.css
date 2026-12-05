@@ -1149,6 +1149,56 @@ a.work:focus-visible {
   font-style: inherit !important;
 }
 /*
+ * Org's colors in an org editor's copy of its text (org-editor.ts). They
+ * change no letter's width: Iosevka keeps it in bold and in italic, and a
+ * background or a line takes no room. A meta line is --dim, which holds
+ * 4.5:1 in both themes, and text holds the page's --text.
+ */
+.text-editor
+  .org-copy
+  :is(
+    .org-stars,
+    .org-tags,
+    .org-planning,
+    .org-drawer,
+    .org-key,
+    .org-fence,
+    .org-rule,
+    .org-bullet,
+    .org-bar
+  ) {
+  color: var(--dim);
+}
+.text-editor .org-copy :is(.org-heading, .org-bold, .org-todo, .org-done) {
+  font-weight: 600;
+}
+.text-editor .org-copy .org-todo {
+  color: var(--needs);
+}
+.text-editor .org-copy .org-done {
+  color: var(--done);
+}
+.text-editor .org-copy :is(.org-italic, .org-quote) {
+  font-style: italic;
+}
+.text-editor .org-copy .org-strike {
+  text-decoration: line-through;
+}
+.text-editor .org-copy .org-link {
+  color: var(--working);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--working) 40%, transparent);
+}
+/* OverType's --code inside the editor names its inline code's text color,
+   so the code takes the page's --inline as its background. */
+.text-editor .org-copy :is(.org-source, .org-code, .org-verbatim) {
+  color: var(--progress);
+}
+.text-editor .org-copy :is(.org-code, .org-verbatim) {
+  background: var(--inline);
+  border-radius: 2px;
+}
+/*
  * The agent's commands or files that the word at the cursor matches
  * (completion.ts), right above the prompt box, and the folders under the
  * Start dialog's folder field. It sits in the flow, since the panel and the

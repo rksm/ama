@@ -15,6 +15,7 @@
 
 import type { Entry } from "../conversation/entries.ts";
 import { recentEntries } from "./completion.ts";
+import { orgCopyOf } from "./org-editor.ts";
 
 /** How much of a suggestion an accept command puts in. */
 export type Part = "all" | "word" | "line";
@@ -263,6 +264,31 @@ export function createCopilot(options: {
     draw();
   }
 
+  /**
+   * The cursor's line in the copy, and the cursor's place in the text of
+   * the line's element, or null. OverType's line must say what the box's
+   * line says, else the copy has a form that copyLines does not know. The
+   * copy of an org editor holds each line as it is (org-editor.ts).
+   */
+  function cursorInCopy(
+    at: number,
+  ): { element: Element; offset: number } | null {
+    const org = orgCopyOf(preview);
+    if (org) {
+      const { element, part } = org.lineAt(at);
+      return { element, offset: at - part[0] };
+    }
+    const before = box.value.slice(0, at).split("\n");
+    const column = before.at(-1)?.length ?? 0;
+    const lines = copyLines(preview);
+    const line = lines[before.length - 1];
+    const source = box.value.split("\n");
+    const said = source[before.length - 1] ?? "";
+    const same = line?.text === said || (line?.text === " " && said === "");
+    if (!line || !same || lines.length !== source.length) return null;
+    return { element: line.element, offset: line.start + column };
+  }
+
   function draw(): void {
     erase();
     if (!shown) return;
@@ -272,17 +298,8 @@ export function createCopilot(options: {
       shown = null;
       return;
     }
-    // The cursor's line in the copy. It must say what the box's line says,
-    // else the copy has a form that copyLines does not know, and no
-    // suggestion shows.
-    const before = box.value.slice(0, shown.at).split("\n");
-    const column = before.at(-1)?.length ?? 0;
-    const lines = copyLines(preview);
-    const line = lines[before.length - 1];
-    const source = box.value.split("\n");
-    const said = source[before.length - 1] ?? "";
-    const same = line?.text === said || (line?.text === " " && said === "");
-    if (!line || !same || lines.length !== source.length) {
+    const place = cursorInCopy(shown.at);
+    if (!place) {
       shown = null;
       return;
     }
@@ -290,9 +307,9 @@ export function createCopilot(options: {
     mark.className = "copilot";
     mark.textContent = text;
     // The text node that holds the cursor's place, split there.
-    let left = line.start + column;
+    let left = place.offset;
     const walker = document.createTreeWalker(
-      line.element,
+      place.element,
       NodeFilter.SHOW_TEXT,
     );
     let node = walker.nextNode() as Text | null;
@@ -302,7 +319,7 @@ export function createCopilot(options: {
       node = walker.nextNode() as Text | null
     )
       left -= node.data.length;
-    if (!node) line.element.append(mark);
+    if (!node) place.element.append(mark);
     else node.splitText(left).before(mark);
     acceptButton.hidden = false;
     // The copy and its frame grow for the lines that the suggestion adds.
