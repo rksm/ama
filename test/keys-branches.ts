@@ -221,10 +221,15 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await until(
     `document.querySelector("#entries > .run[data-fold='shared']")?.textContent === "4 blocks from root"`,
   );
-  // The shared blocks hide until TAB opens their fold.
+  // The shared blocks hide until TAB opens their fold: they take no room.
   expect(
     await js<boolean>(`${blockWith("Start with A.")}?.hidden ?? true`),
   ).toBe(true);
+  expect(
+    await js<number>(
+      `${blockWith("Start with A.")}.getBoundingClientRect().height`,
+    ),
+  ).toBe(0);
   await press("ESC");
   await press("M-<");
   await press("TAB");
