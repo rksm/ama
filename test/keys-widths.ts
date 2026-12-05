@@ -101,6 +101,24 @@ See https://example.com/${"a-long-path-segment/".repeat(8)} and the list:
 - [ ] ${"a-task-without-any-place-to-break-".repeat(3)}
 `;
 
+/** An org file with long values in long folders, on the notes page (ORG-NOTES.org). */
+const ORG_PATH = `${"a-folder-with-a-long-name-".repeat(3)}/${"a-file-with-a-long-name-".repeat(3)}.org`;
+const ORG = `#+TITLE: ${"a-title-without-any-place-to-break-".repeat(3)}
+
+* TODO ${"a-heading-without-any-place-to-break-".repeat(3)} :${"a-long-tag-".repeat(4)}x:another:
+:PROPERTIES:
+:AMA_SOURCE: ama:local:gone#1.0.a
+:AMA_FROM: ${"a-long-origin-".repeat(6)}
+:END:
+See [[https://example.com/${"a-long-path-segment/".repeat(8)}][a link]] and https://example.com/${"a-long-path-segment/".repeat(8)}.
+- [ ] ${"a-task-without-any-place-to-break-".repeat(3)}
+| ${"a-cell-without-any-place-to-break-".repeat(2)} | ${"another-cell-".repeat(6)} |
+#+begin_src sh
+echo ${"a-long-argument-".repeat(10)}
+#+end_src
+`;
+const ORG_PAGE = `/notes#${new URLSearchParams({ file: ORG_PATH })}`;
+
 /** A closed agent with long values: its record, and its entry as closed.json holds it. */
 const CLOSED_AT = Date.now() - 60_000;
 const CLOSED_RECORD = recordOf({
@@ -177,6 +195,9 @@ beforeAll(async () => {
     // The quota is on, with the stand-in for the proxy, which reads no key.
     `profiles:\n  ${PROFILE}:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\nquota:\n  key-file: /no/key/needed\n`,
   );
+  const orgFile = join(session.dir, "state", "notes", ORG_PATH);
+  mkdirSync(join(orgFile, ".."), { recursive: true });
+  await Bun.write(orgFile, ORG);
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   const store = dashboard.store;
@@ -244,12 +265,18 @@ const nextFrames = () =>
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
   );
 
-/** The widths at which the page is wider than its window, or the document scrolls. */
-async function tooWide(): Promise<number[]> {
+/**
+ * The widths at which the page is wider than its window, or the document
+ * scrolls, or a part that scrolls by itself, as `parts` selects them,
+ * scrolls sideways.
+ */
+async function tooWide(parts = ""): Promise<number[]> {
   const wide: number[] = [];
   for (const width of WIDTHS) {
     await setWidth(width);
-    const fits = await js<boolean>(FITS);
+    const fits = await js<boolean>(
+      `${FITS} && [...document.querySelectorAll(${JSON.stringify(parts || ":not(*)")})].every((e) => e.scrollWidth <= e.clientWidth)`,
+    );
     if (!fits) wide.push(width);
   }
   return wide;
@@ -272,7 +299,12 @@ const PAGES: [string, () => string, string][] = [
     `!!document.querySelector("#entries > .divider .long")`,
   ],
   [
-    "the notes page",
+    "the notes page's tree",
+    () => ORG_PAGE,
+    `!!document.querySelector("#doc .org-section")`,
+  ],
+  [
+    "the old notes page",
     () => "/old-notes",
     `document.querySelectorAll(".np-note").length === 1`,
   ],
@@ -316,7 +348,21 @@ for (const [name, path, loaded] of PAGES) {
   });
 }
 
-test("the notes page while a note is edited never scrolls sideways", async () => {
+test("the notes page's document and its edit never scroll sideways", async () => {
+  await load(new URL(ORG_PAGE, base).href);
+  await until(`!!document.querySelector("#doc .org-section")`);
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+  // Each part of the page scrolls by itself, but not sideways.
+  expect(await tooWide(".tree, .doc")).toEqual([]);
+  await press("e");
+  await until(`!!document.querySelector(".edit textarea")`);
+  expect(await tooWide(".tree, .edit textarea")).toEqual([]);
+});
+
+test("the old notes page while a note is edited never scrolls sideways", async () => {
   await load(new URL("/old-notes#new", base).href);
   // #new asks for the section, then the title, and then edits the note.
   const asks = (prompt: string) =>
