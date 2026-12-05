@@ -5,6 +5,7 @@ import {
   documentBefore,
   follow,
   nextPart,
+  pauseAsks,
   type Suggestion,
 } from "./copilot.ts";
 
@@ -74,4 +75,12 @@ test("A suggestion stays while it is typed on, and any other change drops it", (
   expect(follow(shown, "Please add a test now", 17)).toBeNull();
   expect(follow(shown, "Pleas  now", 6)).toBeNull();
   expect(follow(shown, "Please a no", 8)).toBeNull();
+});
+
+test("A pause asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
+  expect(pauseAsks("Say", 3, false)).toBe(true);
+  expect(pauseAsks("Say \n  ", 3, false)).toBe(true);
+  expect(pauseAsks("Say it", 3, false)).toBe(false);
+  expect(pauseAsks("Say it", 3, true)).toBe(true);
+  expect(pauseAsks("", 0, true)).toBe(false);
 });
