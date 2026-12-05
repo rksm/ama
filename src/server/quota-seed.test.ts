@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { NoAnswer } from "../conversation/read.ts";
 import type { Call } from "../conversation/usage.ts";
 import { type QuotaAccount, quotaPools } from "../view/quota.ts";
 import type { Target } from "./machine.ts";
@@ -110,6 +111,7 @@ describe("the seed's estimates", () => {
 
 describe("the seed's spends", () => {
   const target = (id: string): Target => ({ id, label: id, ssh: null });
+  const remote = (id: string): Target => ({ id, label: id, ssh: ["ssh", id] });
   const call: Call = {
     harness: "claude",
     at: now,
@@ -169,18 +171,56 @@ describe("the seed's spends", () => {
     ]);
   });
 
-  test("keep a machine's Claude Code turns from the stats when its calls could not be read", async () => {
+  test("keep a machine's Claude Code turns from the stats when its calls could not be read, and warn only for one that did not answer", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const spends = await readSpends(
+        stats,
+        [target("local"), remote("agent-1")],
+        async (ssh) => {
+          if (ssh)
+            throw new NoAnswer(
+              "reading the transcripts' token counts failed (255): ssh: connect to host agent-1 port 22: No route to host",
+            );
+          throw new Error("reading the transcripts' token counts failed (2)");
+        },
+      );
+      expect(spends.map((s) => s.model).sort()).toEqual([
+        "claude-opus-5-5",
+        "claude-opus-5-5",
+        "gemini-4-neon",
+      ]);
+      expect(warn.mock.calls.map(String)).toEqual([
+        "ama: agent-1 did not answer the quota's seed: reading the transcripts' token counts failed (255): ssh: connect to host agent-1 port 22: No route to host",
+      ]);
+      expect(error.mock.calls.map(String)).toEqual([
+        "ama: the quota's seed could not read local: reading the transcripts' token counts failed (2)",
+      ]);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  test("read no machine that the dashboard knows is offline, and take its turns from the stats", async () => {
+    const read: string[] = [];
     const spends = await readSpends(
       stats,
-      [target("local"), target("agent-1")],
-      async () => {
-        throw new Error("agent-1 is down");
+      [target("local"), remote("agent-1")],
+      async (ssh) => {
+        read.push(ssh?.at(-1) ?? "local");
+        return [call];
       },
+      new Set(["agent-1"]),
     );
+    expect(read).toEqual(["local"]);
+    // This machine's call, agent-1's Claude Code turn, and the Gemini turn.
     expect(spends.map((s) => s.model).sort()).toEqual([
       "claude-opus-5-5",
       "claude-opus-5-5",
       "gemini-4-neon",
     ]);
+    expect(spends.filter((s) => s.at === now - HOUR)).toHaveLength(2);
   });
 });

@@ -12,7 +12,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { runScript, shellQuote } from "../conversation/read.ts";
+import { NoAnswer, runScript, shellQuote } from "../conversation/read.ts";
 import { type Env, quotaFile } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -1138,7 +1138,10 @@ export async function pushQuotaSnapshot(
 
 /**
  * Keeps each online machine's runtime quota.json up to date, serializing
- * writes per machine so fast publishes never race.
+ * writes per machine so fast publishes never race. A machine that does not
+ * answer, such as a Mac that sleeps while its watch still shows it online,
+ * gets the next snapshot, or the newest one when it comes online again
+ * (sync), so its silence is a warning, not an error.
  */
 export class QuotaPusher {
   private latest: QuotaSnapshot | null = null;
@@ -1151,10 +1154,16 @@ export class QuotaPusher {
     private readonly onError: (target: Target, err: unknown) => void = (
       target,
       err,
-    ) =>
-      console.error(
-        `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
-      ),
+    ) => {
+      if (err instanceof NoAnswer)
+        console.warn(
+          `ama: ${target.label} did not answer the quota's push: ${errorMessage(err)}`,
+        );
+      else
+        console.error(
+          `ama: pushing quota to ${target.label} failed: ${errorMessage(err)}`,
+        );
+    },
   ) {}
 
   /** Records the newest snapshot and pushes it to every online target. */

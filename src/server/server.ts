@@ -388,7 +388,19 @@ async function startDashboardWithLogs(
   const quotaHistory = new QuotaHistory(
     await loadQuotaHistory(quotaHistoryPath),
     quotaHistorySaver.save,
-    () => readSpends(stats, targets, options.readCalls),
+    // A machine that still connects gets a read; one known offline does not.
+    () =>
+      readSpends(
+        stats,
+        targets,
+        options.readCalls,
+        new Set(
+          store
+            .state()
+            .targets.filter((t) => t.status === "offline")
+            .map((t) => t.id),
+        ),
+      ),
   );
   const quotaPolicyPath = quotaPolicyFile(options.stateDir);
   const quotaPolicySaver = saver(quotaPolicyPath, () => quotaPolicy.saved());

@@ -1842,11 +1842,18 @@ ${fallback}
 }
 
 /**
+ * A script that got no answer: SSH could not reach the machine, or the
+ * script ran past its deadline, as on a machine that sleeps or went away.
+ */
+export class NoAnswer extends Error {}
+
+/**
  * Runs a transcript script here, or on a remote machine through `ssh`, and
  * returns its output. The script exits with 1 when it finds no transcript:
  * then the answer is null. The server's check of a new workspace's folder,
  * and its save of a prompt's images, run their scripts here too, and name
- * them in `what` for the errors.
+ * them in `what` for the errors. It throws NoAnswer when the machine gave
+ * none.
  */
 export async function runScript(
   script: string,
@@ -1870,7 +1877,7 @@ export async function runScript(
   const stop = () => {
     proc.kill();
     reject(
-      new Error(
+      new NoAnswer(
         `${what} took more than ${timeout / 1000} s, or the server stopped`,
       ),
     );
@@ -1898,7 +1905,9 @@ export async function runScript(
     const code = await Promise.race([proc.exited, late]);
     if (code === 1) return null;
     if (code !== 0) {
-      throw new Error(`${what} failed (${code}): ${stderr.trim()}`);
+      const message = `${what} failed (${code}): ${stderr.trim()}`;
+      // ssh ends with 255 when it cannot reach the machine.
+      throw ssh && code === 255 ? new NoAnswer(message) : new Error(message);
     }
     return text;
   } finally {

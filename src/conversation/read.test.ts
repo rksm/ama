@@ -18,6 +18,7 @@ import {
   type Agent,
   follow,
   lineEntries,
+  NoAnswer,
   newestPage,
   olderPage,
   parseLines,
@@ -270,9 +271,27 @@ test("a deadline that the machine slept through gives the command a new one", as
 });
 
 test("a command that hangs while the machine is awake meets its deadline", async () => {
-  await expect(
-    runScript("sleep 0.45; echo done", null, undefined, "x", 300),
-  ).rejects.toThrow("x took more than 0.3 s");
+  const read = runScript("sleep 0.45; echo done", null, undefined, "x", 300);
+  await expect(read).rejects.toThrow("x took more than 0.3 s");
+  await expect(read).rejects.toBeInstanceOf(NoAnswer);
+});
+
+test("a machine that SSH cannot reach gives no answer, but a script's own exit code 255 is an error", async () => {
+  // ssh ends with 255 when it cannot reach the machine.
+  const unreachable = [
+    "sh",
+    "-c",
+    "echo 'ssh: connect to host airy port 22: Connection timed out' >&2; exit 255",
+    "ssh",
+  ];
+  const remote = runScript("echo hi", unreachable, undefined, "x");
+  await expect(remote).rejects.toBeInstanceOf(NoAnswer);
+  await expect(remote).rejects.toThrow(
+    "x failed (255): ssh: connect to host airy port 22: Connection timed out",
+  );
+  const local = runScript("exit 255", null, undefined, "x");
+  await expect(local).rejects.toThrow("x failed (255)");
+  await expect(local).rejects.not.toBeInstanceOf(NoAnswer);
 });
 
 test("finds a Claude transcript by its session ID", async () => {
