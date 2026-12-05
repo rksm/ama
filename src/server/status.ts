@@ -1753,9 +1753,18 @@ export class StatusService {
     targetSpec: ParsedLogTarget,
     params: URLSearchParams,
   ): Response {
-    const afterRaw = params.get("after");
+    // Prefer Last-Event-ID over ?after= so browser EventSource auto-reconnects
+    // (which reuse the original ?after= URL) advance from the last delivered id.
+    const lastEventId = req.headers.get("last-event-id");
+    const afterParam = params.get("after");
+    const afterRaw =
+      lastEventId !== null && lastEventId.trim() !== ""
+        ? lastEventId.trim()
+        : afterParam !== null && afterParam !== ""
+          ? afterParam
+          : null;
     let after: string | null = null;
-    if (afterRaw !== null && afterRaw !== "") {
+    if (afterRaw !== null) {
       try {
         after = checkLogCursor(afterRaw);
       } catch {
@@ -2061,8 +2070,13 @@ export class StatusService {
             cleanup();
           }
         };
-        const emitEntry = (entry: LogEntry) =>
-          write(`event: entry\ndata: ${JSON.stringify(entry)}\n\n`);
+        const emitEntry = (entry: LogEntry) => {
+          const id =
+            entry.seq != null && Number.isSafeInteger(entry.seq)
+              ? `id: ${entry.seq}\n`
+              : "";
+          write(`${id}event: entry\ndata: ${JSON.stringify(entry)}\n\n`);
+        };
         const emitNote = (note: string) =>
           write(`event: note\ndata: ${JSON.stringify({ note })}\n\n`);
 

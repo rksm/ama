@@ -274,7 +274,10 @@ test("C-x b and s-t list the buffers in sections, the ones shown before in Recen
   expect(await sections()).toEqual([
     ["Recent", ["Overview", "buf · one"]],
     ["Agents", ["buf · leaving", "buf · two"]],
-    ["Pages", ["Recently closed", "Stats", "Quota", "Search", "Notes"]],
+    [
+      "Pages",
+      ["Recently closed", "Stats", "Quota", "Search", "Notes", "Status"],
+    ],
     ["Closed", ["gone · recent"]],
   ]);
   expect(await entryParts("buf · one")).toEqual([

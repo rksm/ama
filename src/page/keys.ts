@@ -3065,6 +3065,8 @@ export const TABLES = {
   quota: QUOTA,
   search: SEARCH,
   notes: NOTES,
+  status: STATUS,
+  "status-log": STATUS_LOG,
   palette: PALETTE,
 } as const;
 

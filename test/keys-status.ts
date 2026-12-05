@@ -110,9 +110,149 @@ test("/status lists servers, machines, subsystems, and runners and navigates wit
 
   // Pop out into standalone /status/log/... buffer in other window with o.
   await press("o");
-  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
   await until(`document.querySelector(".status-log-page") !== null`);
   expect(await js<string>("location.pathname")).toStartWith("/status/log/");
+
+  // Close the popped-out window, open alpha's inline log, switch to Unit journal,
+  // and verify pressing o preserves ?source=unit in the standalone window.
+  await press("C-x");
+  await press("0");
+  await until(`document.querySelectorAll(".windows > .window").length === 1`);
+  await js(
+    `document.querySelector('#status-sections .comp-row[data-key="ama:log:runner:local:alpha"]').click()`,
+  );
+  await until(`!document.getElementById("status-detail").hidden`);
+  await js(
+    `document.querySelector('#status-detail .log-tab[data-source="unit"]').click()`,
+  );
+  await until(
+    `document.querySelector('#status-detail .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  await press("o");
+  await until(`document.querySelectorAll(".windows > .window").length === 2`);
+  await until(`document.querySelector(".status-log-page") !== null`);
+  expect(await js<string>("location.pathname")).toBe(
+    "/status/log/runner/local/alpha",
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+});
+
+test("standalone /status/log/... switches runner sources and returns to /status with q", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelector(".status-log-page .log-viewer") !== null`,
+  );
+  expect(await text(".status-log-page #log-page-title")).toContain(
+    "local:alpha",
+  );
+
+  // Default source is runner.log; cycle through Unit journal and Merged with s.
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  await press("s");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+
+  await press("s");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="merged"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("?source=merged");
+
+  // Click runner.log tab directly to switch back.
+  await js(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]').click()`,
+  );
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="runner"]')?.getAttribute("aria-selected") === "true"`,
+  );
+  expect(await js<string>("location.search")).toBe("");
+
+  // Press q to return to /status.
+  await press("q");
+  await until(`location.pathname === "/status"`);
+  await until(
+    `document.querySelectorAll("#status-sections .comp-row").length > 0`,
+  );
+});
+
+test("clicking an ama:log:... link opens the standalone /status/log/... buffer", async () => {
+  const origin = new URL(base).origin;
+  const createRes = await fetch(new URL("api/notes", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({
+      body: "# Log link check\n\nInspect [alpha unit log](ama:log:runner:local:alpha?source=unit).",
+    }),
+  });
+  expect(createRes.ok).toBe(true);
+
+  await load(new URL("notes", base).href);
+  await until(`document.querySelector('a[data-ama-log]') !== null`);
+  await js(`document.querySelector('a[data-ama-log]').click()`);
+  await until(
+    `document.querySelector(".status-log-page .log-viewer") !== null`,
+  );
+  expect(await js<string>("location.pathname")).toBe(
+    "/status/log/runner/local/alpha",
+  );
+  expect(await js<string>("location.search")).toBe("?source=unit");
+  await until(
+    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+  );
+});
+
+test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
+  const origin = new URL(base).origin;
+  // Clear any pre-existing transient issues from earlier tests in the shared dashboard.
+  const initAck = await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({}),
+  });
+  expect(initAck.ok).toBe(true);
+
+  await load(new URL("/", base).href);
+  await until(`document.querySelector("#mode-line") !== null`);
+  await until(`document.querySelector('[data-ctl="status-health"]') === null`);
+
+  // Ingest a page error and verify the ambient badge appears on the overview.
+  const ingestRes = await fetch(new URL("api/pages/test-page-1/logs", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({
+      path: "/",
+      items: [
+        {
+          level: "error",
+          source: "window.onerror",
+          text: "Synthetic browser error for badge check",
+        },
+      ],
+    }),
+  });
+  expect(ingestRes.ok).toBe(true);
+  await until(
+    `document.querySelector('[data-ctl="status-health"]')?.textContent?.includes("1 issue")`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector('[data-ctl="status-health"]')?.getAttribute("title") ?? ""`,
+    ),
+  ).toContain("test-page-1");
+
+  // Acknowledge transient errors and verify the badge clears.
+  const ackRes = await fetch(new URL("api/status/issues/ack", base), {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({}),
+  });
+  expect(ackRes.ok).toBe(true);
+  await until(`document.querySelector('[data-ctl="status-health"]') === null`);
 });
 
 test("confirm dialog cancels cleanly on n and / filters components on /status", async () => {

@@ -997,14 +997,12 @@ export function openStatusLog(
       },
       signal,
     );
-    // STATUS_LOG uses its built-in bindings until config.ts registers a
-    // dedicated status-log section in TABLES; palette keys still follow config.
-    bindKeys({}, savedKeys("palette"));
+    bindKeys(savedKeys("status-log"), savedKeys("palette"));
     showCommandKeys();
 
     const onChanged = (change?: Change) => {
       if (change?.type === "config") {
-        bindKeys({}, change.config.keys.palette);
+        bindKeys(change.config.keys["status-log"], change.config.keys.palette);
       }
     };
     views.add(onChanged);

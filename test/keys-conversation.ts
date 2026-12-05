@@ -326,6 +326,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the agent's linkw I",
     "Copy the session IDw s",
     "Copy the folderw d",
+    "View runner log",
     "Refresh the summaryg",
     "✓Show summaryt s",
     "Show contextt c",

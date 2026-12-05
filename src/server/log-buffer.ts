@@ -140,11 +140,15 @@ function normalizeLevel(level: unknown): LogLevel {
 export class LogBuffer {
   private readonly maxEntries: number;
   private entries: LogEntry[] = [];
-  private seq = 0;
+  private seq: number;
   private readonly listeners = new Set<(entry: LogEntry) => void>();
 
-  constructor(maxEntries = DEFAULT_SERVER_LOG_MAX) {
+  constructor(maxEntries = DEFAULT_SERVER_LOG_MAX, initialSeq = 0) {
     this.maxEntries = Math.max(1, Math.floor(maxEntries));
+    this.seq =
+      Number.isFinite(initialSeq) && initialSeq > 0
+        ? Math.floor(initialSeq)
+        : 0;
   }
 
   get size(): number {
@@ -192,7 +196,7 @@ export class LogBuffer {
 
   slice(options: LogSliceOptions = {}): LogChunk {
     const limit = Math.max(1, Math.floor(options.lines ?? DEFAULT_SLICE_LINES));
-    const tailCursor = this.seq > 0 ? String(this.seq) : null;
+    const tailCursor = this.entries.length > 0 ? String(this.seq) : null;
     const hasBefore =
       options.before !== undefined &&
       options.before !== null &&
@@ -339,6 +343,7 @@ export interface ClientLogStoreOptions {
   maxDisconnected?: number;
   retainOnlyWithIssues?: boolean;
   defaultSource?: string;
+  initialSeq?: number;
   now?: () => number;
 }
 
@@ -363,6 +368,7 @@ export class ClientLogStore {
   private readonly maxDisconnected: number;
   private readonly retainOnlyWithIssues: boolean;
   private readonly defaultSource: string;
+  private readonly initialSeq: number;
   private readonly now: () => number;
   private readonly records = new Map<string, InternalClientRecord>();
   private readonly subscribers = new Map<
@@ -385,7 +391,21 @@ export class ClientLogStore {
     );
     this.retainOnlyWithIssues = options.retainOnlyWithIssues ?? true;
     this.defaultSource = options.defaultSource ?? "page";
+    this.initialSeq =
+      options.initialSeq !== undefined &&
+      Number.isFinite(options.initialSeq) &&
+      options.initialSeq > 0
+        ? Math.floor(options.initialSeq)
+        : 0;
     this.now = options.now ?? (() => Date.now());
+  }
+
+  private nextSeed(): number {
+    if (this.initialSeq <= 0) return 0;
+    const now = this.now();
+    return Number.isFinite(now)
+      ? Math.max(this.initialSeq, Math.floor(now))
+      : this.initialSeq;
   }
 
   /** Marks `id` as connected (creating its record if absent) and updates metadata. */
@@ -397,7 +417,7 @@ export class ClientLogStore {
       record = {
         id,
         meta: {},
-        buffer: new LogBuffer(this.maxEntries),
+        buffer: new LogBuffer(this.maxEntries, this.nextSeed()),
         connected: true,
         connectedAt: meta.since ?? now,
         disconnectedAt: null,
@@ -427,7 +447,7 @@ export class ClientLogStore {
       record = {
         id,
         meta: {},
-        buffer: new LogBuffer(this.maxEntries),
+        buffer: new LogBuffer(this.maxEntries, this.nextSeed()),
         connected: false,
         connectedAt: meta.since ?? now,
         disconnectedAt: now,
@@ -630,6 +650,7 @@ export interface StatusLogsOptions {
   now?: () => number;
   serverMaxEntries?: number;
   subsystemMaxEntries?: number;
+  initialSeq?: number;
 }
 
 /**
@@ -644,6 +665,7 @@ export class StatusLogs {
   readonly subsystems: Record<StatusSubsystemName, LogBuffer>;
   private readonly watches = new Map<string, LogBuffer>();
   private readonly subsystemMaxEntries: number;
+  private readonly seedSeq: number;
   private readonly now: () => number;
   private _ackedAt = 0;
 
@@ -651,8 +673,16 @@ export class StatusLogs {
     this.now = options.now ?? (() => Date.now());
     this.subsystemMaxEntries =
       options.subsystemMaxEntries ?? DEFAULT_SUBSYSTEM_LOG_MAX;
+    // Seed ring sequence numbers from the clock so an open LogViewer following
+    // a ring buffer still receives entries after a server restart.
+    // lessismore: seqs overlap only if a process logs more than one entry per
+    // ms over its whole life or the clock jumps backwards. Revisit if needed.
+    const rawSeed = options.initialSeq ?? this.now();
+    this.seedSeq =
+      Number.isFinite(rawSeed) && rawSeed > 0 ? Math.floor(rawSeed) : 0;
     this.server = new LogBuffer(
       options.serverMaxEntries ?? DEFAULT_SERVER_LOG_MAX,
+      this.seedSeq,
     );
     this.pages = new ClientLogStore({
       maxEntries: DEFAULT_PAGE_LOG_MAX,
@@ -660,6 +690,7 @@ export class StatusLogs {
       maxDisconnected: DEFAULT_MAX_DISCONNECTED,
       retainOnlyWithIssues: true,
       defaultSource: "page",
+      initialSeq: this.seedSeq,
       now: this.now,
     });
     this.apps = new ClientLogStore({
@@ -668,13 +699,14 @@ export class StatusLogs {
       maxDisconnected: DEFAULT_MAX_DISCONNECTED,
       retainOnlyWithIssues: false,
       defaultSource: "app",
+      initialSeq: this.seedSeq,
       now: this.now,
     });
     this.subsystems = {
-      copilot: new LogBuffer(this.subsystemMaxEntries),
-      quota: new LogBuffer(this.subsystemMaxEntries),
-      auto: new LogBuffer(this.subsystemMaxEntries),
-      mcp: new LogBuffer(this.subsystemMaxEntries),
+      copilot: new LogBuffer(this.subsystemMaxEntries, this.seedSeq),
+      quota: new LogBuffer(this.subsystemMaxEntries, this.seedSeq),
+      auto: new LogBuffer(this.subsystemMaxEntries, this.seedSeq),
+      mcp: new LogBuffer(this.subsystemMaxEntries, this.seedSeq),
     };
   }
 
@@ -682,7 +714,7 @@ export class StatusLogs {
   watch(machineId: string): LogBuffer {
     let buf = this.watches.get(machineId);
     if (!buf) {
-      buf = new LogBuffer(this.subsystemMaxEntries);
+      buf = new LogBuffer(this.subsystemMaxEntries, this.seedSeq);
       this.watches.set(machineId, buf);
     }
     return buf;

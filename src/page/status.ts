@@ -1235,7 +1235,11 @@ export function openStatus(
       },
       "open-log-other-window": () => {
         const target = selectedRowTarget();
-        const spec = target?.spec ?? viewer?.currentSpec();
+        const open = viewer?.currentSpec();
+        const spec =
+          open && (!target || statusRowKey(open) === target.key)
+            ? open
+            : target?.spec;
         if (spec) displayOtherWindow(root, logBufferPath(spec), true);
         else echo("No component selected");
       },
@@ -1331,9 +1335,7 @@ export function openStatus(
       },
       signal,
     );
-    // STATUS uses its built-in bindings until config.ts registers a dedicated
-    // status section in TABLES; palette keys still follow config.yaml.
-    bindKeys({}, savedKeys("palette"));
+    bindKeys(savedKeys("status"), savedKeys("palette"));
     showCommandKeys();
 
     function toggleAllClosed(): void {
@@ -1560,7 +1562,7 @@ export function openStatus(
       render,
       changed(change?: Change) {
         if (change?.type === "config") {
-          bindKeys({}, change.config.keys.palette);
+          bindKeys(change.config.keys.status, change.config.keys.palette);
         }
       },
     };

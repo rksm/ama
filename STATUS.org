@@ -17,7 +17,7 @@ To track progress:
 
 * Where it stands
 
-Designed on 2026-12-05 with Robert across four interactive QA rounds by meta agent ~ama-silver-pelican-47t7q~. Interactive HTML mockups are ready for Robert's review before Step 1 begins.
+Designed on 2026-12-05 with Robert across four interactive QA rounds by meta agent ~ama-silver-pelican-47t7q~. Steps 1–4 implementation and verification are complete on branch ~status-integration~, ready for live apply when Robert says so.
 
 * Goal
 
@@ -111,7 +111,7 @@ Settled with Robert on 2026-12-05 across four QA rounds:
      - Wide container (~>= 960 px~): two-pane split when a component log is open — scrollable component ledger on the left (~46%–52%), docked live log viewer on the right (resizable splitter, closeable with ~q~ or ~×~).
      - Narrow container (~< 960 px~): stacked/bottom drawer for the inline log viewer, with one-click pop-out to =/status/log/…=.
    - *Standalone log buffer (=/status/log/<kind>/<id>=):* full-window log viewer registered as a real buffer in =frame.ts= & =buffers.ts=, so ~C-x 2~ / ~C-x 3~ split windows, ~o~ (open in other window), reload state restoration, and direct links from agent error notices all work natively.
-   - *Keys on =/status=:* ~n~/~p~ (next/prev component), ~RET~ (open/focus log inline), ~o~ (open log in other window as standalone buffer), ~g~ (refresh), ~/~ (filter components), ~f~ (toggle Follow in active log), ~w~ (toggle line wrap), ~C-c '~ (open log in ~$EDITOR~), ~R~ (restart selected component with confirm), ~q~ (close inline log pane).
+   - *Keys on =/status=:* ~n~/~p~ (next/prev component), ~RET~ (open/focus log inline), ~o~ (open log in other window as standalone buffer), ~g~ (refresh), ~/~ (filter components), ~f~ (toggle Follow in active log), ~t w~/~W~ (toggle line wrap), ~C-c '~ (open log in ~$EDITOR~), ~R~ (restart selected component with confirm), ~q~ (close inline log pane).
    - *Ambient health badge:* compact status pill in the overview mode line (next to `ama` or machines) and an item badge on `Status` in the `ama` menu; hidden when healthy, amber/red dot + count when issues exist, tooltip lists issues, click opens =/status=.
 
 6. *Log links (=ama:log:…=):*
@@ -134,38 +134,44 @@ Settled with Robert on 2026-12-05 across four QA rounds:
 
 * Implementation plan
 
-** TODO Step 1: Log capture foundation (server, pages, Ama desktop app, runner logs)
-- Who:
-- Result:
-- [ ] Add =src/server/log-buffer.ts= (structured ring buffer + console hook + subsystem buffers for copilot, quota, auto-summaries, SSH watch).
-- [ ] Extend =src/runner/commands.ts= and =src/runner/units.ts= for paginated/streaming =runner.log=, OS unit journal (~journalctl~ / ~launchd.log~), merged chronological output, and ANSI-preserving mode.
-- [ ] Add browser error/warn capture & batched uploader in =src/page/frame.ts= -> =POST /api/pages/:id/logs= with retention after disconnect.
-- [ ] Add Ama desktop app log capture (rotating local file + backend stream) in =src/app/logic.ts= (and optional early-boot capture in =src/app/bootstrap.ts= without raising ~BOOTSTRAP~).
-- [ ] Unit tests for ring buffer, runner log pagination/merge, page log retention, and app log rotation.
+** DONE Step 1: Log capture foundation (server, pages, Ama desktop app, runner logs)
+- Who: Wave 1–2 workers & status-integration (2026-12-05)
+- Result: Merged via ~96ea00b8~ (plus Wave 1 log-buffer, app-logs, and page-logs commits) on branch ~status-integration~; server ring buffer (clock-seeded monotonic seqs across restarts), runner/unit/merged log readers & followers, browser page error uploader, and Ama app rotating log + uploader all implemented and tested.
+- [X] Add =src/server/log-buffer.ts= (structured ring buffer + console hook + subsystem buffers for copilot, quota, auto-summaries, SSH watch).
+- [X] Extend =src/runner/commands.ts= and =src/runner/units.ts= for paginated/streaming =runner.log=, OS unit journal (~journalctl~ / ~launchd.log~), merged chronological output, and ANSI-preserving mode.
+- [X] Add browser error/warn capture & batched uploader in =src/page/frame.ts= -> =POST /api/pages/:id/logs= with retention after disconnect.
+- [X] Add Ama desktop app log capture (rotating local file + backend stream) in =src/app/logic.ts= (and optional early-boot capture in =src/app/bootstrap.ts= without raising ~BOOTSTRAP~).
+- [X] Unit tests for ring buffer, runner log pagination/merge, page log retention, and app log rotation.
 
-** TODO Step 2: Runtime aggregator, OS metrics probe, and HTTP/SSE API
-- Who:
-- Result:
-- [ ] Add =src/server/status.ts= aggregating local + remote machines, servers, clients, subsystems, open + recent/failed runners, and health issue tracking (persistent vs. transient + ack).
-- [ ] Add on-demand OS metrics probe (=/proc= on Linux, ~ps~ on macOS, loadavg, state-dir disk free) polled only while =/status= SSE listeners exist, plus remote ~ama machine-status~ over SSH with graceful fallback for older remote ~ama~.
-- [ ] Add log read/tail SSE routes (=/api/status/logs/…=) and ~$EDITOR~ opener (using server's ~editor~ stand-in for tests).
-- [ ] Add operational action routes (runner reload/restart, machine watch reconnect & live sync retry, dashboard service restart local & remote, live undo via temporary detached worktree of ~meta-repo~).
-- [ ] Unit and server integration tests (with test stand-ins, zero touches to real systemd/SSH/editor).
+** DONE Step 2: Runtime aggregator, OS metrics probe, and HTTP/SSE API
+- Who: Wave 2 status-server & status-integration (2026-12-05)
+- Result: Merged via ~39369ec9~ / ~f78e568d~ on branch ~status-integration~; =src/server/status.ts= implements aggregation, on-demand OS/SSH probing, paginated & SSE log streaming (with ~id:~ and ~Last-Event-ID~ resume on ring and live-log streams), ~$EDITOR~ opener, and operational controls.
+- [X] Add =src/server/status.ts= aggregating local + remote machines, servers, clients, subsystems, open + recent/failed runners, and health issue tracking (persistent vs. transient + ack).
+- [X] Add on-demand OS metrics probe (=/proc= on Linux, ~ps~ on macOS, loadavg, state-dir disk free) polled only while =/status= SSE listeners exist, plus remote ~ama machine-status~ over SSH with graceful fallback for older remote ~ama~.
+- [X] Add log read/tail SSE routes (=/api/status/logs/…=) and ~$EDITOR~ opener (using server's ~editor~ stand-in for tests).
+- [X] Add operational action routes (runner reload/restart, machine watch reconnect & live sync retry, dashboard service restart local & remote, live undo via temporary detached worktree of ~meta-repo~).
+- [X] Unit and server integration tests (with test stand-ins, zero touches to real systemd/SSH/editor).
 
-** TODO Step 3: =/status= page, standalone =/status/log/…= buffer, and ambient health badge
-- Who:
-- Result:
-- [ ] Register =/status= and =/status/log/…= buffers in =src/page/buffers.ts=, =src/page/frame.ts=, =src/page/buffer-menu.ts=, =src/page/main.ts= (`ama` menu), and =src/page/keys.ts=.
-- [ ] Build =src/page/status.ts=, =src/page/status-log.ts=, and =src/page/status.css= implementing the approved mockup: health header, machine filter, component sections, hybrid inline/standalone log viewer, runner source switcher, live Follow SSE, text/regex & level filter, ANSI rendering (=ansi.ts=), local timestamps, load-earlier, wrap, copy, ~$EDITOR~, and confirmation dialogs for disruptive actions.
-- [ ] Wire direct "View log" links on failure notices (conversation/closed resume failures, start errors), conversation page actions, and =/closed=.
-- [ ] Implement =ama:log:…= parsing/formatting in =src/view/agent-links.ts= and =src/page/agent-links.ts=, Markdown rendering in =src/page/markdown.ts=, navigation in =src/page/frame.ts= and =src/page/keyboard.ts= (~o~ picker), "Copy link" (~w I~) in the log viewer and =/status= rows, and log link insertion in ~C-x i~ (=src/page/agent-panel.ts=).
-- [ ] Add ambient health badge to overview mode line and `ama` menu (excluding offline machines; clearing transient errors on ack/view).
-- [ ] Add headless Chrome checks in =test/keys-status.ts= (and responsive widths in =test/keys-widths.ts=).
+** DONE Step 3: =/status= page, standalone =/status/log/…= buffer, and ambient health badge
+- Who: Wave 2 status-ui & status-integration (2026-12-05)
+- Result: Merged via ~83c08f41~ on branch ~status-integration~; =/status= and =/status/log/…= buffers, LogViewer, =ama:log:…= links, ambient health badge, =TABLES= key config registration, and headless Chrome + width checks all passing.
+- [X] Register =/status= and =/status/log/…= buffers in =src/page/buffers.ts=, =src/page/frame.ts=, =src/page/buffer-menu.ts=, =src/page/main.ts= (`ama` menu), and =src/page/keys.ts=.
+- [X] Build =src/page/status.ts=, =src/page/status-log.ts=, and =src/page/status.css= implementing the approved mockup: health header, machine filter, component sections, hybrid inline/standalone log viewer, runner source switcher, live Follow SSE, text/regex & level filter, ANSI rendering (=ansi.ts=), local timestamps, load-earlier, wrap, copy, ~$EDITOR~, and confirmation dialogs for disruptive actions.
+- [X] Wire direct "View log" links on failure notices (conversation/closed resume failures, start errors), conversation page actions, and =/closed=.
+- [X] Implement =ama:log:…= parsing/formatting in =src/view/agent-links.ts= and =src/page/agent-links.ts=, Markdown rendering in =src/page/markdown.ts=, navigation in =src/page/frame.ts= and =src/page/keyboard.ts= (~o~ picker), "Copy link" (~w I~) in the log viewer and =/status= rows, and log link insertion in ~C-x i~ (=src/page/agent-panel.ts=).
+- [X] Add ambient health badge to overview mode line and `ama` menu (excluding offline machines; clearing transient errors on ack/view).
+- [X] Add headless Chrome checks in =test/keys-status.ts= (and responsive widths in =test/keys-widths.ts=).
 
-** TODO Step 4: CLI parity (~ama status~, ~ama logs~), agent instructions, and docs
-- Who:
-- Result:
-- [ ] Add ~ama status~ and ~ama logs~ (accepting ~ama:log:…~ links directly) in =src/cli.ts= (and tests in =src/cli.test.ts=).
-- [ ] Update ~INSTRUCTIONS~ in =src/runner/skills.ts= and add built-in skill =src/runner/skills/logs/SKILL.md= so every agent knows how to read and write =ama:log:…= links.
-- [ ] Run full verification (~just check~, ~just test~, ~just smoke~, ~just keys~, ~just app~ where touched).
+** DOING Step 4: CLI parity (~ama status~, ~ama logs~), agent instructions, and docs
+- Who: Wave 2 status-cli & status-integration (2026-12-05)
+- Result: CLI, agent instructions, built-in ~logs~ skill, and full verification complete on branch ~status-integration~; awaiting Robert's go-ahead to apply live and fold into =BRIEF.org=.
+- [X] Add ~ama status~ and ~ama logs~ (accepting ~ama:log:…~ links directly) in =src/cli.ts= (and tests in =src/cli.test.ts=).
+- [X] Update ~INSTRUCTIONS~ in =src/runner/skills.ts= and add built-in skill =src/runner/skills/logs/SKILL.md= so every agent knows how to read and write =ama:log:…= links.
+- [X] Run full verification (~just check~, ~just test~, ~just smoke~, ~just keys~, ~just app~ where touched).
 - [ ] Apply live, verify in use, fold settled design into =BRIEF.org=, and remove =STATUS.org=.
+
+* Follow-ups
+
+Move remaining items to =docs/backlog.org= when this file folds into =BRIEF.org=:
+
+- Runner, unit-journal, merged, and server-journal log streams send no cursor with their entries, so a viewer reconnect or Follow resume replays lines since page load (or skips lines when the first chunk had no cursor). Pass each follower's cursor with each entry and send it as the SSE ~id:~.

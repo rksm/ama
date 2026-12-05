@@ -400,12 +400,12 @@ async function readSseEvents(
   res: Response,
   want: number,
   timeoutMs = 3_000,
-): Promise<{ event: string; data: string }[]> {
+): Promise<{ event: string; data: string; id?: string }[]> {
   if (!res.body) throw new Error("no response body");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  const events: { event: string; data: string }[] = [];
+  const events: { event: string; data: string; id?: string }[] = [];
   const deadline = Date.now() + timeoutMs;
 
   const parseFrames = () => {
@@ -415,13 +415,19 @@ async function readSseEvents(
       const frame = buf.slice(0, idx);
       buf = buf.slice(idx + 2);
       let event = "message";
+      let id: string | undefined;
       const dataLines: string[] = [];
       for (const line of frame.split("\n")) {
         if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("id:")) id = line.slice(3).trim();
         else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
       }
       if (dataLines.length > 0) {
-        events.push({ event, data: dataLines.join("\n") });
+        events.push({
+          event,
+          data: dataLines.join("\n"),
+          ...(id !== undefined ? { id } : {}),
+        });
       }
     }
   };
@@ -1549,6 +1555,89 @@ test("StatusService.stop() tears down open log streams and non-CLI errors do not
   ctx.logs.server.info("server", "after stop should not arrive");
   const events = await readSseEvents(streamRes, 1, 300);
   expect(events).toEqual([]);
+});
+
+test("SSE log stream emits id: <seq> on ring entries and resumes from Last-Event-ID fallback", async () => {
+  const ctx = setup();
+  ctx.logs.server.info("server", "entry-1");
+  ctx.logs.server.info("server", "entry-2");
+
+  // Initial stream receives entries with SSE id matching entry.seq.
+  const ac1 = new AbortController();
+  const res1 = await fetch(
+    `${ctx.base}/api/status/logs/server/storm/stream?after=0`,
+    {
+      signal: ac1.signal,
+    },
+  );
+  expect(res1.status).toBe(200);
+  const firstTwo = await readSseEvents(res1, 2, 2_000);
+  ac1.abort();
+  expect(firstTwo.length).toBe(2);
+  const e1 = JSON.parse(firstTwo[0]?.data ?? "{}") as LogEntry;
+  const e2 = JSON.parse(firstTwo[1]?.data ?? "{}") as LogEntry;
+  expect(e1.text).toBe("entry-1");
+  expect(e2.text).toBe("entry-2");
+  expect(firstTwo[0]?.id).toBe(String(e1.seq));
+  expect(firstTwo[1]?.id).toBe(String(e2.seq));
+
+  // Push a third entry while disconnected, then reconnect with Last-Event-ID (no ?after=).
+  ctx.logs.server.info("server", "entry-3");
+  const ac2 = new AbortController();
+  const res2 = await fetch(`${ctx.base}/api/status/logs/server/storm/stream`, {
+    headers: { "Last-Event-ID": String(e2.seq) },
+    signal: ac2.signal,
+  });
+  expect(res2.status).toBe(200);
+  setTimeout(() => {
+    ctx.logs.server.info("server", "entry-4");
+  }, 20);
+  const resumed = await readSseEvents(res2, 2, 2_000);
+  ac2.abort();
+  expect(resumed.map((ev) => (JSON.parse(ev.data) as LogEntry).text)).toEqual([
+    "entry-3",
+    "entry-4",
+  ]);
+  expect(resumed.map((ev) => ev.id)).toEqual([
+    String((JSON.parse(resumed[0]?.data ?? "{}") as LogEntry).seq),
+    String((JSON.parse(resumed[1]?.data ?? "{}") as LogEntry).seq),
+  ]);
+
+  // On browser EventSource reconnect, Last-Event-ID takes precedence over the
+  // stale initial ?after= query param so already-delivered entries are not replayed.
+  const ac3 = new AbortController();
+  const res3 = await fetch(
+    `${ctx.base}/api/status/logs/server/storm/stream?after=${e1.seq}`,
+    {
+      headers: { "Last-Event-ID": String(e2.seq) },
+      signal: ac3.signal,
+    },
+  );
+  expect(res3.status).toBe(200);
+  const reconnect = await readSseEvents(res3, 2, 2_000);
+  ac3.abort();
+  expect(reconnect.map((ev) => (JSON.parse(ev.data) as LogEntry).text)).toEqual(
+    ["entry-3", "entry-4"],
+  );
+
+  // Clock-seeded seqs keep rising across server restarts so a client
+  // reconnecting with the previous server's Last-Event-ID receives new entries.
+  const restartedLogs = new StatusLogs({ now: () => ctx.now() + 5_000 });
+  const afterRestart = restartedLogs.server.info("server", "after-restart");
+  expect(afterRestart.seq).toBeGreaterThan(e2.seq ?? 0);
+  expect(restartedLogs.server.after(String(e2.seq)).map((e) => e.text)).toEqual(
+    ["after-restart"],
+  );
+
+  // Invalid Last-Event-ID is rejected with 400.
+  const bad1 = await fetch(`${ctx.base}/api/status/logs/server/storm/stream`, {
+    headers: { "Last-Event-ID": "not-numeric" },
+  });
+  expect(bad1.status).toBe(400);
+  const bad2 = await fetch(`${ctx.base}/api/status/logs/server/storm/stream`, {
+    headers: { "Last-Event-ID": "--evil" },
+  });
+  expect(bad2.status).toBe(400);
 });
 
 // ---------------------------------------------------------------------------
