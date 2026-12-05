@@ -79,6 +79,20 @@ export interface History {
   source?: { harness: Harness; id: string };
 }
 
+/**
+ * A merge of turns as history (BRANCHES.org, "Merges"): the source's
+ * received conversation, which goes after the opening marker and before
+ * the end marker (marker.ts).
+ */
+export interface MergeHistory {
+  id: string;
+  items: readonly Received[];
+  /** The opening marker's text (mergeMarkerText). */
+  marker: string;
+  /** The end marker's text (mergeEndText). */
+  end: string;
+}
+
 export interface Attach {
   /** The record's requests, which the earlier logic made. */
   requests: HarnessRequest[];
@@ -215,6 +229,14 @@ export interface Adapter {
    * changes no files. It runs also during a turn and while a request waits.
    */
   side(question: string, history: SideExchange[]): Promise<string>;
+  /**
+   * Appends a merge's turns to the end of the conversation's history,
+   * between its two markers. The runner calls it only while no turn runs.
+   * It starts no turn, the conversation keeps its ID, and it resolves once
+   * the harness holds the turns. An adapter without it takes a merge as one
+   * prompt with the turns as text.
+   */
+  merge?(merge: MergeHistory): Promise<void>;
   /** Lists the conversations in the harness's data folder, when the runner supplies them. */
   sessions?(): Promise<HarnessSession[]>;
   /**

@@ -135,6 +135,35 @@ The types are in =src/view/branches.ts= and =src/runner/record.ts=.
 
 *** B: the merge request, the markers, and the merge entries
 
+The routes, on the target agent (=src/view/merge.ts= holds the types and =mergeBodyError=):
+
+| Route | Body or query | Answer |
+|-------+---------------+--------|
+| =GET /api/agents/<machine>/<target>/merge= | =?source=<agent ID>= | =MergePlan= |
+| =GET /api/agents/<machine>/<target>/merge-draft= | =?source=<agent ID>= | =MergeDraft= |
+| =POST /api/agents/<machine>/<target>/merge= | =MergeBody= | =MergeAnswer= |
+
+- =MergePlan= :: ~{ source: MergeSource & { closed }, from, upto, blocks: MergeBlock[], turns: { prompts, replies, calls, tokens, tokensWithoutCalls }, as: "history" | "prompt", context: { tokens, window } | null }~. =from= and =upto= are bytes of the source's page transcript: the merge brings the source's entries after =from= up to =upto=, without those that the source got by a merge. =blocks= are the source's prompts and replies in that range, oldest first. =as= says how a merge of turns would go in: as history, or as one prompt with the turns as text.
+- =MergeBlock= :: ~{ at, kind: "prompt" | "reply", text, time }~. =at= is the entry's byte in the source's page transcript, which a pick names.
+- =MergeDraft= :: ~{ draft, by: "side" | "last-reply" }~: the source's answer to a side question, or a closed source's last reply. It can take as long as a side question.
+- =MergeBody= :: ~{ source, way: "message" | "blocks" | "turns", text?, blocks?: number[], calls?: boolean, closeSource?: boolean, from?: number, id?, at? }~. =text= for a message, =blocks= (their =at=) for picked blocks, =calls= (default true) for turns. =from= stands in for the branch link until chunk A names it. =id= and =at= as a prompt's, so a retry merges once.
+- =MergeAnswer= :: ~{ ok: true, merge: "bm-<UUID>", as: "history" | "prompt", queued: boolean, sourceClosed?: boolean }~. A merge of turns as history waits for the end of a running turn; a merge as a prompt queues as a prompt does.
+- CLI :: =ama agent merge TARGET SOURCE --way message|blocks|turns [--text -] [--block AT]... [--no-calls] [--close-source]= and =ama agent merge-plan TARGET SOURCE [--draft]=, which print the answers as JSON.
+
+The markers (=src/conversation/marker.ts=):
+
+- The opening marker, =mergeMarkerText(MergeMarker)=: ~<branch-merge id="bm-<UUID>" way="…" agent="<ID>" name="<name>" harness="…" model="…" upto="<byte>">~, a line of words for the model, and ~</branch-merge>~. =readMergeMarker(text)= gives ~{ marker: MergeMarker, body }~: =body= is empty for the opening marker of a merge of turns as history, and the message, the quoted blocks, or the turns as text for a merge as a prompt (the marker, a blank line, the body).
+- The end marker of a merge of turns as history, =mergeEndText(id, name)=: ~<branch-merge-end id="bm-<UUID>" name="<name>"/>~, read by =readMergeEnd=.
+- =MergeMarker= :: ~{ id, way: MergeWay, source: MergeSource, upto }~, with =MergeSource= ~{ agent, name, harness, model }~.
+- Pi holds the markers of a merge of turns in =custom_message= entries of the type =branch-merge= (=PI_MERGE_TYPE=), Codex in developer messages, Claude Code in user lines.
+
+The entries (=src/conversation/entries.ts=):
+
+- A merge's opening marker is a divider, "Merged from <name>", with ~merge: Merge~, where =Merge= is ~MergeMarker & { as: "history" | "prompt" }~. Its =text= is the body of a merge as a prompt, and empty for history. Every parser makes it (=markerDivider=; a prompt through =promptMerge= in =read.ts='s =PARSERS=).
+- The end of a merge of turns as history is a divider, "End of the merge from <name>", with ~mergeEnd: "bm-<UUID>"~.
+- =markMerged(entries)= sets ~merged: "bm-<UUID>"~ on each entry between an opening divider and its end. It needs the entries in order and without a gap up to the newest, as a whole read or a page's loaded entries are, so the page runs it over its loaded entries, and the server's whole reads run it too. The page's own reads come without the mark.
+- The present page shows both dividers as dividers, so it needs no change to show a conversation with a merge.
+
 *** D: the commands that the log calls
 
 ** Design notes
