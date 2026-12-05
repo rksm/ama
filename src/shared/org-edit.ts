@@ -55,7 +55,7 @@ export function tieProperties(tie: Tie): Record<string, string> {
 }
 
 /**
- * The text with the heading done (D29): with the word DONE, or the file's
+ * The text with the heading done (D50): with the word DONE, or the file's
  * last done word when it has no DONE, and with the CLOSED date `time` first
  * on its planning line, as Emacs writes both with org-log-done.
  */
@@ -66,12 +66,14 @@ export function setDone(org: Org, heading: Heading, time: Date): string {
 }
 
 /**
- * The text with the heading open again (D29): without its done word and
- * without its CLOSED date. A SCHEDULED and a DEADLINE date stay, and so does
- * a word that is not a done word.
+ * The text with the heading open again (D50): with the file's first open
+ * word in place of its done word, or with no word in a file without an open
+ * one, and without its CLOSED date. A SCHEDULED and a DEADLINE date stay, and
+ * so does a word that is not a done word.
  */
 export function clearDone(org: Org, heading: Heading): string {
-  return withState(org, heading, heading.done ? null : heading.todo, null);
+  const word = heading.done ? (org.todo.open[0] ?? null) : heading.todo;
+  return withState(org, heading, word, null);
 }
 
 /** The text with the heading's TODO word `word`, and with the CLOSED date `closed` or without one. */

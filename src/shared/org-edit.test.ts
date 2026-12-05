@@ -68,7 +68,7 @@ test("a done note is as Emacs writes it: the word, the tags' column, and the CLO
   ).toBe(fixture("emacs/done.emacs.org"));
 });
 
-test("a note that is open again is as Emacs writes it: without the word and the CLOSED date", () => {
+test("a note that is open again is as Emacs writes it: with the first open word and without the CLOSED date", () => {
   expect(onTargets(fixture("emacs/reopen.org"), clearDone)).toBe(
     fixture("emacs/reopen.emacs.org"),
   );
@@ -79,8 +79,14 @@ test("the done word and its date, at the edges", () => {
   const open = (text: string) => edited(text, clearDone);
   // A heading at the end of a text without a line break.
   expect(done("* Fire the tiles")).toBe(`* DONE Fire the tiles\n${CLOSED}\n`);
-  expect(open(`* DONE Fire the tiles\n${CLOSED}`)).toBe("* Fire the tiles\n");
-  expect(open("* DONE Fire the tiles")).toBe("* Fire the tiles");
+  expect(open(`* DONE Fire the tiles\n${CLOSED}`)).toBe(
+    "* TODO Fire the tiles\n",
+  );
+  expect(open("* DONE Fire the tiles")).toBe("* TODO Fire the tiles");
+  // A file without an open word: the note has no word afterwards.
+  expect(open("#+TODO: | DONE\n* DONE Fire\n")).toBe(
+    "#+TODO: | DONE\n* Fire\n",
+  );
   // An older CLOSED date goes.
   expect(done("* TODO Fire\nCLOSED: [2026-12-01 Tue 09:15]\n")).toBe(
     `* DONE Fire\n${CLOSED}\n`,
@@ -111,7 +117,7 @@ test("the done word is DONE, or else the file's last done word", () => {
   // The caller's words, for a file without a #+TODO line.
   const words = { open: ["TODO"], done: ["DONE", "MAYBE"] };
   const org = parseOrg("* MAYBE Fire\n", words);
-  expect(clearDone(org, first(org))).toBe("* Fire\n");
+  expect(clearDone(org, first(org))).toBe("* TODO Fire\n");
   expect(() => done("#+TODO:\n* Fire\n")).toThrow("no done word");
 });
 
@@ -615,7 +621,10 @@ test("each edit changes only its heading's lines, and the result reads as the ed
       expected({ todo: "DONE", closed: "[2026-12-05 Sat 17:40]" }),
     );
     expect(after(clearDone(org, heading), heading.drawerAt)).toEqual(
-      expected({ todo: heading.done ? null : heading.todo, closed: null }),
+      expected({
+        todo: heading.done ? (org.todo.open[0] ?? null) : heading.todo,
+        closed: null,
+      }),
     );
     expect(
       after(setTags(org, heading, ["kiln", "x_1"]), heading.planningAt),

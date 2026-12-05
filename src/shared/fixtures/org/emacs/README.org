@@ -7,7 +7,7 @@ For each edit, =NAME.org= is the text before, and =NAME.emacs.org= the text afte
 | File | Emacs ran |
 |------+-----------|
 | =done.org= | ~(org-todo "DONE")~, with ~org-log-done~ as Robert sets it |
-| =reopen.org= | ~(org-todo 'none)~ |
+| =reopen.org= | ~(org-todo "TODO")~, the file's first open word |
 | =tags.org= | ~(org-set-tags '("replay" "flaky"))~ |
 | =untag.org= | ~(org-set-tags nil)~ |
 | =property.org= | ~org-entry-put~ of ~ID~ and then of ~AMA_FROM~ |

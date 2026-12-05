@@ -24,7 +24,7 @@
     (write-region nil nil (concat to ".emacs.org"))))
 
 (make "done" "done" (lambda () (org-todo "DONE")))
-(make "reopen" "reopen" (lambda () (org-todo 'none)))
+(make "reopen" "reopen" (lambda () (org-todo "TODO")))
 (make "tags" "tags" (lambda () (org-set-tags '("replay" "flaky"))))
 (make "untag" "untag" (lambda () (org-set-tags nil)))
 (make "property" "property"
