@@ -478,3 +478,82 @@ test("RET focuses inline log pane; arrow/M-</M-> move line selection while C-v/M
     ),
   ).toBe(standaloneSel);
 });
+
+test("C-SPC toggles log line region selection, C-x h selects all, C-g unselects, and w w copies selected or all lines", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+
+  // Stub clipboard.writeText to capture copied output deterministically.
+  await js(`(() => {
+    window.__copiedLog = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (t) => {
+          window.__copiedLog = t;
+          return Promise.resolve();
+        },
+      },
+    });
+  })()`);
+
+  const totalLines = await js<number>(
+    `document.querySelectorAll(".status-log-page .log-line").length`,
+  );
+
+  // Without a line selection, w w copies all visible lines.
+  await press("w");
+  await press("w");
+  await until(`window.__copiedLog.length > 0`);
+  expect(await js<number>(`window.__copiedLog.split("\\n").length`)).toBe(
+    totalLines,
+  );
+
+  // Move to top, start region with C-SPC, extend 2 lines down (3 lines selected).
+  await press("M-<");
+  await press("C-SPC");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(1);
+  await press("<down>");
+  await press("<down>");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(3);
+
+  // w w copies only the 3 selected lines.
+  await js(`window.__copiedLog = ""`);
+  await press("w");
+  await press("w");
+  await until(`window.__copiedLog.length > 0`);
+  expect(await js<number>(`window.__copiedLog.split("\\n").length`)).toBe(3);
+
+  // C-g clears the selection.
+  await press("C-g");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(0);
+
+  // C-x h selects all visible lines, and C-SPC toggles selection off.
+  await press("C-x");
+  await press("h");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(totalLines);
+  await press("C-SPC");
+  expect(
+    await js<number>(
+      `document.querySelectorAll(".status-log-page .log-line.in-region").length`,
+    ),
+  ).toBe(0);
+});

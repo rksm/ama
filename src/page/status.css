@@ -675,6 +675,16 @@
     box-shadow: inset 3px 0 0 var(--selected-bar);
   }
 
+  .log-line.in-region {
+    background: color-mix(in srgb, var(--working) 20%, var(--bg));
+    box-shadow: inset 3px 0 0 var(--working);
+  }
+
+  .log-line.selected.in-region {
+    background: color-mix(in srgb, var(--working) 28%, var(--bg));
+    box-shadow: inset 3px 0 0 var(--selected-bar);
+  }
+
   .log-line.lvl-warn {
     background: color-mix(in srgb, var(--needs) 10%, transparent);
   }

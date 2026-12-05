@@ -1370,6 +1370,18 @@ export function openStatus(
         if (viewer) void viewer.copyVisible();
         else echo("Open a log pane first (RET)");
       },
+      "toggle-line-selection": () => {
+        if (logFocused()) viewer?.toggleSelection();
+        else echo("Focus the log pane first (RET or s-n)");
+      },
+      "select-all-log-lines": () => {
+        if (viewer) {
+          focusLogPane();
+          viewer.selectAll();
+        } else {
+          echo("Open a log pane first (RET)");
+        }
+      },
       "restart-component": () => {
         const target = selectedRowTarget();
         if (!target?.restart) {
@@ -1458,6 +1470,27 @@ export function openStatus(
         place: start.place,
         run: RUN,
         items: "#status-sections .comp-row[data-key]",
+        point: {
+          commands: {
+            "select-all": () => {
+              if (viewer) {
+                focusLogPane();
+                viewer.selectAll();
+              } else {
+                echo("Open a log pane first (RET)");
+              }
+            },
+            "set-mark-command": () => {
+              if (logFocused()) viewer?.toggleSelection();
+              else echo("Focus the log pane first (RET or s-n)");
+            },
+            "kill-ring-save": () => {
+              if (viewer) void viewer.copyVisible();
+            },
+          },
+          drop: () => (viewer ? viewer.clearSelection() : false),
+          fromPanel: () => {},
+        },
         stepPart,
         scrollTarget: () =>
           logFocused() ? (viewer?.scrollElement() ?? ledgerEl) : ledgerEl,

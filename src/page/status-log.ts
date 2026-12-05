@@ -122,6 +122,9 @@ export interface LogViewerHandle {
   copyVisible(): Promise<void>;
   copyLink(): Promise<void>;
   openInEditor(): Promise<void>;
+  toggleSelection(): void;
+  selectAll(): void;
+  clearSelection(): boolean;
   moveLine(direction: 1 | -1, arg?: PrefixArg): void;
   scrollHorizontal(direction: 1 | -1, arg?: PrefixArg): void;
   scrollByPage(direction: 1 | -1, arg?: PrefixArg): void;
@@ -246,6 +249,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let destroyed = false;
   let programmaticScroll = false;
   let selectedUid: number | null = null;
+  let markUid: number | null = null;
   let recentered: { uid: number; scrollTop: number; step: number } | null =
     null;
 
@@ -385,16 +389,112 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     return [...linesEl.querySelectorAll<HTMLElement>(".log-line[data-uid]")];
   }
 
+  function selectedIndices(nodes: HTMLElement[]): [number, number] | null {
+    if (markUid === null || selectedUid === null) return null;
+    const markIdx = nodes.findIndex((el) => Number(el.dataset.uid) === markUid);
+    const curIdx = nodes.findIndex(
+      (el) => Number(el.dataset.uid) === selectedUid,
+    );
+    if (markIdx === -1 || curIdx === -1) return null;
+    return markIdx <= curIdx ? [markIdx, curIdx] : [curIdx, markIdx];
+  }
+
+  function updateRegionUI(): void {
+    const nodes = lineNodes();
+    const range = selectedIndices(nodes);
+    if (!range && markUid !== null) {
+      markUid = null;
+    }
+    const selCount = range ? range[1] - range[0] + 1 : 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i] as HTMLElement;
+      const uid = Number(node.dataset.uid);
+      node.classList.toggle("selected", uid === selectedUid);
+      node.classList.toggle(
+        "in-region",
+        range !== null && i >= range[0] && i <= range[1],
+      );
+    }
+    updateCountLabel(nodes.length, entries.length, selCount);
+    copyBtn.textContent = selCount > 0 ? `Copy (${selCount})` : "Copy";
+    copyBtn.title =
+      selCount > 0
+        ? `Copy ${selCount} selected ${selCount === 1 ? "line" : "lines"} (w w)`
+        : "Copy visible lines (w w)";
+  }
+
   function setSelectedLine(node: HTMLElement | null): void {
-    const prev = linesEl.querySelector<HTMLElement>(".log-line.selected");
-    if (prev && prev !== node) prev.classList.remove("selected");
     if (!node) {
       selectedUid = null;
+      markUid = null;
+      updateRegionUI();
       return;
     }
     const uid = Number(node.dataset.uid);
     selectedUid = Number.isNaN(uid) ? null : uid;
-    node.classList.add("selected");
+    updateRegionUI();
+  }
+
+  function firstVisibleLineNode(nodes: HTMLElement[]): HTMLElement | null {
+    if (!nodes.length) return null;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    return (
+      nodes.find((el) => el.getBoundingClientRect().bottom > bodyRect.top) ??
+      nodes[0] ??
+      null
+    );
+  }
+
+  function toggleSelection(): void {
+    if (markUid !== null) {
+      markUid = null;
+      updateRegionUI();
+      echo("Selection cleared");
+      return;
+    }
+    const nodes = lineNodes();
+    if (!nodes.length) {
+      echo("No log lines to select");
+      return;
+    }
+    let anchor =
+      selectedUid === null
+        ? null
+        : (nodes.find((el) => Number(el.dataset.uid) === selectedUid) ?? null);
+    if (!anchor) {
+      anchor = firstVisibleLineNode(nodes);
+      if (anchor) {
+        const uid = Number(anchor.dataset.uid);
+        selectedUid = Number.isNaN(uid) ? null : uid;
+      }
+    }
+    if (selectedUid === null) return;
+    markUid = selectedUid;
+    updateRegionUI();
+    echo("Mark set");
+  }
+
+  function selectAllLines(): void {
+    const nodes = lineNodes();
+    if (!nodes.length) {
+      echo("No log lines to select");
+      return;
+    }
+    const first = Number((nodes[0] as HTMLElement).dataset.uid);
+    const last = Number((nodes.at(-1) as HTMLElement).dataset.uid);
+    if (Number.isNaN(first) || Number.isNaN(last)) return;
+    markUid = first;
+    selectedUid = last;
+    updateRegionUI();
+    echo(`Selected ${nodes.length} ${nodes.length === 1 ? "line" : "lines"}`);
+  }
+
+  function clearSelection(): boolean {
+    if (markUid === null) return false;
+    markUid = null;
+    updateRegionUI();
+    echo("Selection cleared");
+    return true;
   }
 
   function scrollLineIntoView(node: HTMLElement): void {
@@ -499,11 +599,17 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     bodyEl.focus({ preventScroll: true });
   }
 
-  function updateCountLabel(shown: number, total: number): void {
-    countEl.textContent =
+  function updateCountLabel(
+    shown: number,
+    total: number,
+    selectedCount = 0,
+  ): void {
+    const base =
       shown === total
         ? `${total} ${total === 1 ? "line" : "lines"}`
         : `${shown} of ${total} lines`;
+    countEl.textContent =
+      selectedCount > 0 ? `${selectedCount} selected · ${base}` : base;
   }
 
   function renderLines(): void {
@@ -532,6 +638,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
 
     if (loading && total === 0) {
       linesEl.replaceChildren();
+      updateRegionUI();
       emptyEl.textContent = "Loading log…";
       emptyEl.className = "log-empty";
       emptyEl.hidden = false;
@@ -539,6 +646,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
     if (loadError && total === 0) {
       linesEl.replaceChildren();
+      updateRegionUI();
       emptyEl.textContent = `Could not load log: ${loadError}`;
       emptyEl.className = "log-empty is-error";
       emptyEl.hidden = false;
@@ -546,6 +654,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     }
     if (shown === 0) {
       linesEl.replaceChildren();
+      updateRegionUI();
       emptyEl.textContent =
         total === 0
           ? "No log entries yet."
@@ -559,6 +668,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     const frag = document.createDocumentFragment();
     for (const item of matched) frag.append(buildLineNode(item, now));
     linesEl.replaceChildren(frag);
+    updateRegionUI();
   }
 
   function appendStreamEntry(entry: LogEntry, eventId: string): void {
@@ -582,6 +692,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       if (!dropped) break;
       if (dropped.entry.seq !== undefined) seenSeqs.delete(dropped.entry.seq);
       if (selectedUid === dropped.uid) selectedUid = null;
+      if (markUid === dropped.uid) markUid = null;
       const firstNode = linesEl.firstElementChild;
       if (firstNode?.getAttribute("data-uid") === String(dropped.uid)) {
         firstNode.remove();
@@ -596,7 +707,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
       emptyEl.hidden = true;
       linesEl.append(buildLineNode(numbered, Date.now()));
     }
-    updateCountLabel(linesEl.childElementCount, entries.length);
+    updateRegionUI();
     if (follow && !paused) scrollToBottom();
   }
 
@@ -657,6 +768,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     entries = [];
     seenSeqs = new Set();
     selectedUid = null;
+    markUid = null;
     recentered = null;
     hasMore = false;
     nextBefore = null;
@@ -832,18 +944,33 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   }
 
   async function copyVisible(): Promise<void> {
-    const visible = filterLogEntries(
-      entries.map((e) => e.entry),
-      { level, query, regex },
-    ).entries;
-    if (!visible.length) {
+    const raw = entries.map((e) => e.entry);
+    const filtered = filterLogEntries(raw, { level, query, regex });
+    const matchedSet = new Set(filtered.entries);
+    const matched = entries.filter((item) => matchedSet.has(item.entry));
+    let toCopy = matched.map((item) => item.entry);
+    let selectedCopy = false;
+    if (markUid !== null && selectedUid !== null) {
+      const markIdx = matched.findIndex((item) => item.uid === markUid);
+      const curIdx = matched.findIndex((item) => item.uid === selectedUid);
+      if (markIdx !== -1 && curIdx !== -1) {
+        const start = Math.min(markIdx, curIdx);
+        const end = Math.max(markIdx, curIdx);
+        toCopy = matched.slice(start, end + 1).map((item) => item.entry);
+        selectedCopy = true;
+      }
+    }
+    if (!toCopy.length) {
       echo("No visible log lines to copy");
       return;
     }
     try {
-      await copyToClipboard(formatEntriesForCopy(visible));
+      await copyToClipboard(formatEntriesForCopy(toCopy));
+      const noun = toCopy.length === 1 ? "line" : "lines";
       echo(
-        `Copied ${visible.length} ${visible.length === 1 ? "line" : "lines"}`,
+        selectedCopy
+          ? `Copied ${toCopy.length} selected ${noun}`
+          : `Copied ${toCopy.length} ${noun}`,
       );
     } catch (err) {
       echo(`Copy failed: ${errorMessage(err)}`);
@@ -935,7 +1062,17 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         ".log-line[data-uid]",
       );
       if (!row) return;
-      setSelectedLine(row);
+      const uid = Number(row.dataset.uid);
+      if (Number.isNaN(uid)) return;
+      if (e.shiftKey) {
+        if (markUid === null) markUid = selectedUid ?? uid;
+        selectedUid = uid;
+        updateRegionUI();
+      } else {
+        markUid = null;
+        selectedUid = uid;
+        updateRegionUI();
+      }
       recentered = null;
       focusBody();
     },
@@ -1039,6 +1176,9 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     copyVisible,
     copyLink,
     openInEditor,
+    toggleSelection,
+    selectAll: selectAllLines,
+    clearSelection,
     moveLine,
     scrollHorizontal,
     scrollByPage(direction, arg) {
@@ -1183,6 +1323,8 @@ export function openStatusLog(
       "open-in-editor": () => void viewer.openInEditor(),
       "copy-log-link": () => void viewer.copyLink(),
       "copy-log-text": () => void viewer.copyVisible(),
+      "toggle-line-selection": () => viewer.toggleSelection(),
+      "select-all-log-lines": () => viewer.selectAll(),
       "open-status": () => displayOtherWindow(root, "/status", true),
       "back-to-status": () => go(root, "/status"),
       pins: openAllPins,
@@ -1196,6 +1338,15 @@ export function openStatusLog(
         place: start.place,
         run: RUN,
         items: ".log-line",
+        point: {
+          commands: {
+            "select-all": () => viewer.selectAll(),
+            "set-mark-command": () => viewer.toggleSelection(),
+            "kill-ring-save": () => void viewer.copyVisible(),
+          },
+          drop: () => viewer.clearSelection(),
+          fromPanel: () => {},
+        },
         stepPart: (direction) => {
           if (viewer.isFilterFocused() && direction === "down") {
             viewer.focus();

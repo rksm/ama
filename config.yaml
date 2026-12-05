@@ -535,6 +535,8 @@ keys:
     open-in-editor: ["C-c '"]
     copy-log-link: [w I]
     copy-log-text: [w w]
+    toggle-line-selection: [C-SPC, C-@]
+    select-all-log-lines: []
     notes: [C-c n a]
     new-note: [C-c n s]
     jump: [M-j]

@@ -2992,8 +2992,18 @@ export const STATUS = [
       },
       {
         name: "copy-log-text",
-        label: "Copy the visible log lines",
+        label: "Copy the selected log lines, or all visible lines",
         keys: ["w w"],
+      },
+      {
+        name: "toggle-line-selection",
+        label: "Toggle log line region selection at the cursor line",
+        keys: ["C-SPC", "C-@"],
+      },
+      {
+        name: "select-all-log-lines",
+        label: "Select all visible log lines (also C-x h)",
+        keys: [],
       },
       {
         name: "restart-component",
@@ -3107,8 +3117,18 @@ export const STATUS_LOG = [
       },
       {
         name: "copy-log-text",
-        label: "Copy the visible log lines",
+        label: "Copy the selected log lines, or all visible lines",
         keys: ["w w"],
+      },
+      {
+        name: "toggle-line-selection",
+        label: "Toggle log line region selection at the cursor line",
+        keys: ["C-SPC", "C-@"],
+      },
+      {
+        name: "select-all-log-lines",
+        label: "Select all visible log lines (also C-x h)",
+        keys: [],
       },
       {
         name: "open-status",
