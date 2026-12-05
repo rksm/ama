@@ -125,7 +125,8 @@ const MARKUP = `
   <p id="notice" class="notice" role="status"></p>
   <div id="rows" class="log-rows" role="list"></div>
 </main>
-<footer class="log-hint">
+<!-- A line of keys: config.yaml's key-hints false hides it as a whole (.hints in style.css). -->
+<footer class="log-hint hints">
   <span><kbd data-key="next-row"></kbd> <kbd data-key="previous-row"></kbd> rows</span>
   <span><kbd data-key="next-branch"></kbd> <kbd data-key="previous-branch"></kbd> branches</span>
   <span><kbd data-key="branch-point"></kbd> branch point</span>

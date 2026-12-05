@@ -411,6 +411,24 @@ test("C-s and C-r search the rows' labels and texts: a match selects its row, C-
   await press("RET");
 });
 
+test("with key-hints off, the line of keys under the rows hides, and the rows take its room", async () => {
+  await openLog();
+  const hint = () =>
+    js<string>(
+      `${LOG}.querySelector(".log-hint").offsetHeight + " " + ${LOG}.style.getPropertyValue("--hint-height")`,
+    );
+  expect(await hint()).not.toStartWith("0 ");
+  // What config.yaml's key-hints false sets (showKeyHints in start.ts).
+  await js(
+    `document.documentElement.toggleAttribute("data-hide-key-hints", true)`,
+  );
+  await waitFor(async () => (await hint()) === "0 0px", "no hint");
+  await js(
+    `document.documentElement.toggleAttribute("data-hide-key-hints", false)`,
+  );
+  await waitFor(async () => !(await hint()).startsWith("0 "), "the hint again");
+});
+
 test("avy jumps to a row by text that it shows", async () => {
   await openLog();
   await press("M-<");
