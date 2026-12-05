@@ -523,6 +523,12 @@ test("at a phone's width the log shows in place of the conversation, and RET and
       `[...document.querySelectorAll(".windows > .window")].filter((w) => getComputedStyle(w).visibility !== "hidden").every((w) => w.matches(${JSON.stringify(selector)}))`,
     );
   expect(await shows(".window:has(.buffer.log)")).toBe(true);
+  // Nothing of the conversation shows through, as its selected prompt's Rewind button.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".window:not(.active) *")].filter((e) => getComputedStyle(e).visibility !== "hidden").map((e) => e.className)`,
+    ),
+  ).toEqual([]);
   // A move does not follow: the conversation stays b's.
   await press("p");
   expect((await addresses())[1]).toBe(`/agents/local/${b}`);

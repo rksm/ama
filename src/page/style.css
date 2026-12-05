@@ -176,6 +176,10 @@ html {
   .window-divider {
     visibility: hidden;
   }
+  .window:not(.active) * {
+    /* biome-ignore lint/complexity/noImportantStyles: also what a page makes visible, as a selected prompt's Rewind button */
+    visibility: hidden !important;
+  }
   .window.active {
     left: 0;
     top: 0;
