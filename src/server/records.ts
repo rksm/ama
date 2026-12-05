@@ -186,7 +186,10 @@ export function followMachine(
   };
 
   /** Brings the machine to this dashboard's live commit, and shows how that went. */
-  async function sync(): Promise<void> {
+  async function sync(): Promise<{
+    live: string | null;
+    error: string | null;
+  }> {
     const mine = ++syncs;
     let said: string | null;
     let failed: string | null = null;
@@ -195,10 +198,11 @@ export function followMachine(
     } catch (err) {
       said = failed = `live sync: ${errorMessage(err)}`;
     }
-    if (stopped || mine !== syncs) return;
+    if (stopped || mine !== syncs) return { live: said, error: failed };
     liveFailed = failed;
     if (said !== null) store.setLive(target.id, said);
     if (online) showProblems();
+    return { live: said, error: failed };
   }
 
   /** For each listing of closed agents that runs, the agents that the watch reported gone meanwhile. */
@@ -308,6 +312,7 @@ export function followMachine(
     stopped = true;
     stop();
   };
+  client.syncLive = () => sync();
   return client;
 }
 

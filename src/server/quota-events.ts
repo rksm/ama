@@ -76,6 +76,15 @@ export class QuotaEventLog {
   /** The lines that the file holds once the queued writes ended. */
   private fileLines: number;
   private writing: Promise<void> = Promise.resolve();
+  private readonly listeners = new Set<(event: QuotaPolicyEvent) => void>();
+
+  /** Subscribes to newly appended policy events (used to mirror them into the quota log ring). */
+  listen(fn: (event: QuotaPolicyEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
 
   /**
    * `file` is null in tests that keep the log in memory only. `broken` says
@@ -218,6 +227,13 @@ export class QuotaEventLog {
   private add(event: QuotaPolicyEvent): void {
     this.remember(event);
     this.events.push(event);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber failures.
+      }
+    }
     const start = this.events.findIndex((e) => event.at - e.at <= KEEP_MS);
     if (start > 0) this.events = this.events.slice(start);
     const file = this.file;
@@ -241,6 +257,12 @@ export class QuotaEventLog {
   /** Resolves once every write so far ended. */
   flushed(): Promise<void> {
     return this.writing;
+  }
+
+  /** Up to `limit` newest policy events in chronological order (oldest first), for /status logs. */
+  recentEvents(limit = 200): QuotaPolicyEvent[] {
+    if (limit <= 0) return [];
+    return this.events.slice(-limit);
   }
 
   /** Each provider's events of the last 7 days, and the newest events, newest first. */

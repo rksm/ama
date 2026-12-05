@@ -34,6 +34,7 @@ import type { Server } from "bun";
 import type { EvalAnswer } from "../live/answer.ts";
 import { runningCode } from "../live/code.ts";
 import type { AppCode } from "../shared/app.ts";
+import type { StatusLogs } from "./log-buffer.ts";
 
 /** The browser pages served as HTML: only the frame. */
 export type BrowserPage = "frame";
@@ -83,6 +84,13 @@ const EVAL_MS = 60_000;
 /** The first line of every page or app stream. */
 export const RETRY = "retry: 300\n\n";
 
+export interface PageStreamsOptions {
+  /** Optional status log stores to track page/app connect and disconnect lifecycle. */
+  logs?: Pick<StatusLogs, "pages" | "apps">;
+  /** Called whenever the set of connected clients or served app metadata changes. */
+  onChange?: () => void;
+}
+
 export class PageStreams {
   private readonly code = Promise.withResolvers<Record<
     BrowserPage,
@@ -99,11 +107,24 @@ export class PageStreams {
     string,
     { js: string; entry: OpenEntry; answer: (answer: EvalAnswer) => void }
   >();
+  private readonly logs: Pick<StatusLogs, "pages" | "apps"> | undefined;
+  private onChange: (() => void) | undefined;
+
+  constructor(options: PageStreamsOptions = {}) {
+    this.logs = options.logs;
+    this.onChange = options.onChange;
+  }
+
+  /** Registers or clears the lifecycle change callback (used by StatusService). */
+  setOnChange(fn: (() => void) | undefined): void {
+    this.onChange = fn;
+  }
 
   /** Follows the desktop app logic's build promise once, recording its `AppCode`. */
   readApp(code: Promise<AppCode | null>): void {
     this.appCode = code.then((resolved) => {
       this.servedApp = resolved;
+      this.onChange?.();
       return resolved;
     });
   }
@@ -144,6 +165,15 @@ export class PageStreams {
       write,
     };
     this.open.add(entry);
+    const expected = this.served?.[page]?.script;
+    this.logs?.pages.connect(entry.id, {
+      path: entry.path,
+      code: entry.code,
+      commit:
+        entry.code !== null && entry.code === expected ? runningCode : null,
+      since: entry.since,
+    });
+    this.onChange?.();
     this.writeCode(write, () => this.open.has(entry));
     return this.closer(entry);
   }
@@ -169,6 +199,16 @@ export class PageStreams {
       write,
     };
     this.open.add(entry);
+    this.logs?.apps.connect(entry.id, {
+      code: entry.code,
+      commit:
+        entry.code !== null && entry.code === this.servedApp?.hash
+          ? runningCode
+          : null,
+      bootstrap: entry.bootstrap ?? null,
+      since: entry.since,
+    });
+    this.onChange?.();
     write(RETRY);
     void this.appCode?.then((code) => {
       if (code && this.open.has(entry)) {
@@ -181,9 +221,21 @@ export class PageStreams {
   /** Returns the teardown handle for an open stream entry. */
   private closer(entry: OpenEntry): { end: () => void } {
     const label = entry.page === "app" ? "app" : "page";
+    let ended = false;
     return {
       end: () => {
+        if (ended) return;
+        ended = true;
         this.open.delete(entry);
+        const isApp = entry.page === "app";
+        const stillOpen = [...this.open].some(
+          (e) => e.id === entry.id && (e.page === "app") === isApp,
+        );
+        if (!stillOpen) {
+          if (isApp) this.logs?.apps.disconnect(entry.id);
+          else this.logs?.pages.disconnect(entry.id);
+        }
+        this.onChange?.();
         for (const { entry: target, answer } of this.evals.values()) {
           if (target === entry)
             answer({
@@ -339,12 +391,16 @@ export class PageStreams {
   }
 }
 
+/** Valid page or app stream ID (`[a-z0-9-]{1,36}`), shared with status log routes. */
+export const CLIENT_ID = /^[a-z0-9-]{1,36}$/;
+
+/** Valid page path (`/<printable-ascii>`), shared with status log routes. */
+export const PAGE_PATH = /^\/[\x21-\x7e]{0,300}$/;
+
 /** The ID that the page or app names in its stream's query, or else a new one. */
 function streamId(req: Request, param: "page-id" | "app-id"): string {
   const id = new URL(req.url).searchParams.get(param);
-  return id && /^[a-z0-9-]{1,36}$/.test(id)
-    ? id
-    : crypto.randomUUID().slice(0, 8);
+  return id && CLIENT_ID.test(id) ? id : crypto.randomUUID().slice(0, 8);
 }
 
 /** The app's bootstrap version from its stream's query, or null. */
@@ -361,7 +417,7 @@ function appBootstrap(req: Request): number | null {
  */
 function pagePath(req: Request): string | null {
   const path = new URL(req.url).searchParams.get("page-path");
-  return path && /^\/[\x21-\x7e]{0,300}$/.test(path) ? path : null;
+  return path && PAGE_PATH.test(path) ? path : null;
 }
 
 /** An open page, with the writer of its stream. */
