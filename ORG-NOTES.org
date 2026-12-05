@@ -27,7 +27,9 @@ Step 0 is done: its trials found the editor of the edit, and that the cursor kee
 
 Robert then said that step 1 starts, and that workers do it. Two workers of ~rustic-heron-6dr6b~ built it side by side the same day: ~org-parser-1~ the parser and the edits of a text, and ~org-files-1~ the folder, the watch, and the merge. Step 1 is done and on the branch ~org-notes~ (F27 to F33). It shows nothing in the app, and nothing of it is live. =~/org= does not sync to agent-1 yet (F26, O8).
 
-Robert answered step 1's questions the same day (D49, D50, O15), and said that step 2 starts, with workers on Opus at the effort high. Two of them build it side by side, each on a branch of its own from ~org-notes~: ~org-changes-1~ the changes of a note on the files, in =src/notes/=, which the server and later ~ama notes~ share, and ~org-server-1~ the server's side.
+Robert answered step 1's questions the same day (D49, D50, O15), and said that step 2 starts, with workers on Opus at the effort high. Two of them built it: ~org-changes-1~ the changes of a note on the files, in =src/notes/=, which the server and later ~ama notes~ share, and ~org-server-1~ the server's side. Step 2 is done and on the branch ~org-notes~ (F35 to F38, [[*The server]]). It shows nothing in the app, and nothing of it is live.
+
+Step 3 is next, once Robert says so. It is the first step with a page, so it shows him screenshots first. The points O16 to O19 came out of step 2, for steps 3 and 6. One reading of the agent's waits for his word: the default file of a new note (D7, [[*Files]]).
 
 * Goal
 
@@ -158,7 +160,10 @@ The rules of a file:
 - A label is a tag (D50). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
 - A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. Its notes show beside no conversation and in no list of the palette.
 - A file whose name holds =.sync-conflict-= is no notes file (F14). The tree lists it as a problem, so that its notes show nowhere twice.
-- ama makes =inbox.org=, =trash.org=, and =agents/<project>/ama.org= when it first needs them. It makes no other file (D30).
+- ama makes =inbox.org=, =trash.org=, and =agents/<project>/ama.org= when it first needs them. It makes no other file (D30). A new note or a move into another file that is not there is refused.
+- The default file of a new note on a conversation (D7) is the file that holds the conversation's newest note. A note has no time of its own in its file. So ama takes, among the files that hold a note tied to the conversation, the one that was written last, and =inbox.org= without such a file. This reading is the agent's. Robert was told, and has not answered yet.
+- ~AMA_FROM~ is what the block is, then the agent's name, as in =reply at 14:12 · cache eviction=. The page names the first part, as it does for a source of today's notes, and the server the second.
+- A change names its heading by the file and the ~ID~. A heading without an ~ID~, which Robert wrote in Emacs, is named by its place in the text that the page read and by that text's version. ama writes no ~ID~ just to change a heading (D6). So such a change finds its heading only while the file still holds that very text. Otherwise it fails, and the page reads the file again.
 - Git does not track the folder (D36). Syncthing carries it and keeps old versions.
 
 ** The notes page
@@ -249,7 +254,7 @@ An accept merges three texts by lines (D33): the text at the edit's start, the e
 
 - The page sends the first two. The server reads the file, merges, and writes the result by naming the text that it read (rule 2 of [[*The sync with the file system]]).
 - ~git merge-file -p --no-diff3~ does the merge on three temporary files (F13, F27). It needs no repo, and it runs without git's own variables. The option names the style of the marks, since the user's git config can change it.
-- Changes in different places both stay, such as an agent's new heading at the end beside Robert's change in the middle.
+- Changes in different places both stay, such as an agent's new heading at the end beside Robert's change in the middle. Changes of lines right next to each other count as the same place (F35): an edit of a file's last line and an agent's heading right after it overlap.
 - When both changed the same lines, the server writes nothing and answers the merged text with marks. The edit stays open with that text, and the echo area names the first mark's line. =C-c C-c= refuses while a mark is left: a line =<<<<<<< yours= or =>>>>>>> the file=. A line of equal signs alone is no mark, since a note can hold one.
 - A card's edit merges the same way, on its heading's title and text.
 
@@ -288,6 +293,41 @@ Known limits:
 - Between ama's compare and its rename lies a gap of microseconds, also between the server and ~ama notes~ on one machine.
 - ama cannot see a buffer that Emacs has not saved. Robert's Emacs saves after 10 s without a key (F5).
 - Two machines that write one file before Syncthing carried the first write make a conflict copy (F14). The tree shows it as a problem, and Robert merges it by hand.
+
+** The server
+
+Step 2 built it. =src/view/org.ts= is the home of the JSON that the server and the pages share, with the checks of each request.
+
+- The setting ~notes.todo-words~ takes the value of an org =#+TODO:= line, such as =TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE= (D47).
+- The cache (=src/server/org.ts=) holds every notes file parsed, with its text's version, and the folder's problems: the conflict copies, each file that does not read, and a folder that cannot be followed. It follows the watch, and a change of ~notes-dir~ or of the TODO words applies without a restart.
+- The changes of a note are operations on the files (=src/notes/changes.ts=): a new note, a card's edit, the accept, done and open again, tags, a move, and a delete. Each reads the file, edits the text, and writes by naming the text that it read, with up to five tries. The server's routes run them, and ~ama notes~ will run the same ones (step 5).
+- A move between two files writes the copy first and the cut second. A failure between the two leaves the note in both files, with one ~ID~, and never loses it (O18).
+
+| Route | Does |
+|-------+------|
+| =GET /api/org/tree= | The files with their titles and counts, and the problems. With ~search~, ~state~, or ~tag~, the headings that match, by file (D40). |
+| =GET /api/org/file?path== | One file's text and its version. The page parses the text itself. |
+| =GET /api/org/notes?agent== | The notes tied to one conversation, each with its title and text in the form of a card's edit, and the default file of a new note. |
+| =POST /api/org/notes= | A new note, with its tie. Without a file it goes into the default file. |
+| =POST /api/org/note= | A change of one note: ~edit~, ~done~, ~open~, ~tags~, ~move~, or ~delete~. |
+| =POST /api/org/file= | The accept of an edit of a whole file. |
+
+The answers of a change:
+
+| Answer | Status | Means |
+|--------+--------+-------|
+| done | 200 | The change is made. The answer holds the text and the version of each file that it wrote, since the cache gets them only about 100 ms later. |
+| overlap | 409 | Nothing is written. The answer holds the merged text with its marks, and the base of the next accept. |
+| changed | 409 | The file changed in every try, or the heading is no longer there for sure. The page reads the file again. |
+| refused | 400 | Org or the folder does not take the change, for the reason that the answer names. |
+
+More rules of the routes:
+
+- The state ~open~ of the filter means a heading with an open TODO word. A heading without a word is neither open nor done.
+- A tag of the filter counts as a heading's own, or as one that it inherits.
+- The tags of a note change by labels to add and to remove, so a change of the tags in between stays. A label becomes a tag at the route.
+- The stream's event ~org~ carries the heads by file: the paths of the files that changed, and all tied notes in them now. A stream starts with all heads.
+- A page cannot compute a text's version itself. It takes the version from the file's route and from each change's answer.
 
 ** Agents
 
@@ -415,6 +455,10 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F32 | For 2,001 made-up files with 17.5 MB and 80,000 headings, each with a drawer: the walk with its stats takes 2.8 ms, the read of all files 51 ms in turn and 11 ms at once, and the parse of all headings 119 ms. A file of 1.8 MB with 47,430 lines parses its 7,200 headings in 5 ms, and its 124,839 pieces in 24 ms. Each edit of a text of 3.1 MB takes 2.5 to 5 ms with its parse. | =test/notes-times.ts= and the test of =src/shared/org.test.ts= that prints the times, on storm at a load of 2.5 to 3, 2026-12-05 |
 | F33 | Robert's Emacs sets ~make-backup-files~ and ~create-lockfiles~ to ~nil~. So it writes a file in place and leaves no lock file and no backup beside it. | =~/.emacs.d/lisp/init-defaults.el=, 2026-12-05 |
 | F34 | The tests of =src/notes/=, of the folder, the watch, and the merge, pass on macOS 26.6.2 with Bun 1.4.2: 41 of 41. | A run of ~bun test ./src/notes~ in a scratch copy of the branch on airy, 2026-12-05 |
+| F35 | ~git merge-file~ counts changes of lines right next to each other as an overlap. With one unchanged line between them, both merge. | A test of =src/notes/changes.test.ts= with git 2.54.0 on storm, by ~org-changes-1~, 2026-12-05 |
+| F36 | The server at F32's size, 2,001 files with 80,000 headings: the first load takes 126 to 154 ms, the tree without a filter 2 to 3 ms with 160 kB, and a search that matches nothing 6 to 7 ms. A file changed by hand reaches the stream 3 to 5 ms after its write. The stream's first event has 1.2 MB when 1 heading in 20 has a tie, and 24 MB when all have one. A search for a word that every note holds answers 16 to 22 MB. | A scratch script by ~org-server-1~ on storm at a load of 1.8, 2026-12-05 |
+| F37 | Bun 1.4.2 raises the soft limit of open files to the hard one at its start, from 1,024 to 524,288 under the service. So the cache can read all files of the folder at once. | =/proc/self/limits= and ~systemctl --user show~, storm, by ~org-server-1~, 2026-12-05 |
+| F38 | Bun 1.4.2's watch on Linux reports a change of a file's times alone. One report of the folder's watch can carry the changes of two files that were written moments apart, so a test waits for the cache's state and not for one event per file. | Checks by ~org-server-1~ on storm, 2026-12-05 |
 
 * Open points
 
@@ -435,6 +479,10 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O13 | +The day's name in a ~CLOSED~ date: English, or as Emacs writes it in its locale (F31).+ D49: English. |
 | O14 | +The word of a note whose done box Robert clears.+ D50: the file's first open word. |
 | O15 | +The tests of =src/notes/= have run on Linux only.+ They pass on airy (F34). |
+| O16 | A broad search answers many megabytes (F36). The tree's filter of steps 3 and 6 needs a rule, such as a least length of the text on the page, or a cap on the matches in the route. |
+| O17 | The stream's first event grows with the tied notes: 24 MB with 80,000 of them (F36). That is fine for tied notes in the hundreds. It needs another look if ties get common. |
+| O18 | A move or a delete that fails between its two writes leaves the note in both files, with one ~ID~. Each change by that ~ID~ is then refused until Robert removes one of the two. The page of step 3 shows the answer's message, and the links meet the ~ID~ twice. |
+| O19 | A move into a file with other TODO words keeps the note's word as text. When the file does not know the word, org reads it as a part of the title. Nothing is lost. Step 6 says whether the move changes the word. |
 
 * Steps
 
@@ -464,15 +512,15 @@ How the work runs:
 - [X] The merge of three texts with ~git merge-file~ (F13), with an environment that names no repo.
 - [X] Unit tests, on made-up fixtures: the parser, each edit, the nine kinds of change of F1, a write whose text is gone, a merge with and without an overlap, and the times of F2 as a check that prints them.
 
-** DOING 2: The server [0/5]
+** DONE 2: The server [5/5]
 - Needs: 1
 - Who: the workers org-changes-1 and org-server-1 of agent rustic-heron-6dr6b, 2026-12-05
-- Result:
-- [ ] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
-- [ ] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
-- [ ] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces. An ~OrgEditError~ is the editor's mistake and answers as one, with its message. A file that is no UTF-8 text lists as a problem, as a conflict copy does.
-- [ ] A new tie gets its ~AMA_FROM~ from the agent that its link names, and the server refuses a link to an agent that it does not know, as today.
-- [ ] The frame's stream carries the heads of the tied notes and the paths of the files that changed (rule 6). Unit tests, and a part of ~just smoke~: a route writes a note, a write by hand changes it, and the stream shows both.
+- Result: 022936c9 to 3b7a691b on ~org-notes~. [[*The server]] says what it built: the setting, the cache in =src/server/org.ts=, the JSON in =src/view/org.ts=, three read routes and three change routes under =/api/org=, the stream's event ~org~, and the changes of a note as operations in =src/notes/changes.ts=, which ~ama notes~ will share. ~just check~, ~just test~, and ~just smoke~ pass on the joined branch. The pages do not use any of it yet: =src/page/store.ts= passes the new event by. The Markdown notes now always use the folder =notes= of the state folder, and share it with the org notes while ~notes-dir~ is ~null~. =BRIEF.org= has the new setting and the new meaning of ~notes-dir~ in "Config file". Its section "Notes" waits for step 8. Open from it: O16 to O19, and Robert's word on the default file of a new note ([[*Files]]).
+- [X] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
+- [X] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
+- [X] Routes under =/api/org=, beside today's =/api/notes=: the tree with its filters (D40), a file's text, the accept with its merge (D33), and the changes of one heading: a new note with its tie, a card's edit, done, tags, move, and delete (D29 to D31). Each calls ~checkHost~, each change ~checkAction~, and each write names what it replaces. An ~OrgEditError~ is the editor's mistake and answers as one, with its message. A file that is no UTF-8 text lists as a problem, as a conflict copy does.
+- [X] A new tie gets its ~AMA_FROM~ from the agent that its link names, and the server refuses a link to an agent that it does not know, as today.
+- [X] The frame's stream carries the heads of the tied notes and the paths of the files that changed (rule 6). Unit tests, and a part of ~just smoke~: a route writes a note, a write by hand changes it, and the stream shows both.
 
 ** TODO 3: The notes page [0/7]
 - Needs: 2
