@@ -659,7 +659,19 @@ export function createPoint(options: {
     if (block?.dataset.key === undefined) return false;
     const before = options.block();
     options.select(block.dataset.key);
-    return toEdge(direction) || before !== block;
+    const moved = toEdge(direction);
+    // A block without text, as a fold's line, has no point: the point
+    // leaves the block where it was, and since no point is there for the
+    // scroll to follow, the block itself comes into view.
+    if (!blockEnds(block)) {
+      place(block);
+      const { top, bottom, scroller } = options.area(block);
+      const box = block.getBoundingClientRect();
+      if (box.top < top + MARGIN) scroller.scrollTop += box.top - top - MARGIN;
+      else if (box.bottom > bottom - MARGIN)
+        scroller.scrollTop += box.bottom - bottom + MARGIN;
+    }
+    return moved || before !== block;
   }
 
   /** Puts the point at a place, and with an active mark or selected text selects up to it. */
@@ -877,21 +889,26 @@ export function createPoint(options: {
     // A block without text right after the block, as a fold's line, has no
     // line for the browser's move, which went past it or stayed. A plain
     // move stops on it, so every block of the list is in the keys' reach.
+    // A move without a point in the text only puts the point there (move):
+    // upward from the block's start, it stops on that block as well.
     const all = allBlocks();
     const beside = block && all[all.indexOf(block) + (down ? 1 : -1)];
-    const past = options.block() !== block || !(down ? lower : higher);
-    if (
-      beside &&
-      past &&
-      !marked &&
-      isCollapsed === true &&
-      focusNode &&
-      !blockEnds(beside)
-    ) {
-      document.getSelection()?.collapse(focusNode, focusOffset);
-      if (block.dataset.key !== undefined) options.select(block.dataset.key);
-      options.moveBlock(direction);
-      return undefined;
+    if (beside && !marked && isCollapsed !== false && !blockEnds(beside)) {
+      const [first, offset] = edgeOf(
+        (blockEnds(block) as { first: Text }).first,
+        "backward",
+      );
+      const now = inText();
+      const past = focusNode
+        ? options.block() !== block || !(down ? lower : higher)
+        : !down && now?.focusNode === first && now.focusOffset === offset;
+      if (past) {
+        if (focusNode)
+          document.getSelection()?.collapse(focusNode, focusOffset);
+        if (block.dataset.key !== undefined) options.select(block.dataset.key);
+        options.moveBlock(direction);
+        return undefined;
+      }
     }
     if (!leaves || !focusNode || lower) return undefined;
     // No line below: the browser went to the line's end, or stayed.

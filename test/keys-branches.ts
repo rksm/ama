@@ -268,6 +268,21 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await press("TAB");
   await until(`${blockWith("Start with A.")}?.hidden === true`);
   expect(await onFold()).toBe(true);
+  // M-< from the end of a long page selects the fold's line, scrolls it
+  // into view, and leaves no cursor behind in the last block.
+  await js(
+    `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync("#entries > .entry { min-height: 60vh }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })()`,
+  );
+  await press("M->");
+  await until(`document.querySelector(".buffer.conversation").scrollTop > 100`);
+  await press("M-<");
+  expect(await onFold()).toBe(true);
+  expect(
+    await js<boolean>(
+      `(() => { const fold = document.querySelector("#entries > .selected").getBoundingClientRect(); const view = document.querySelector(".buffer.conversation").getBoundingClientRect(); return fold.top >= view.top && fold.bottom <= view.bottom; })()`,
+    ),
+  ).toBe(true);
+  expect(await js<number>(`getSelection().rangeCount`)).toBe(0);
   // From the first block under the closed fold, a move by a line reaches it too.
   await press("<down>");
   expect(await onFold()).toBe(false);
