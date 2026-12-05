@@ -44,6 +44,13 @@ export function agentDir(paths: SessionPaths, id: string): string {
   return join(paths.agents, id);
 }
 
+/** An agent's folder under the state directory; needs no runtime folder. */
+export function agentFolder(session: string, id: string, env: Env): string {
+  checkName("session name", session);
+  checkName("agent ID", id);
+  return join(sessionsDir(env), session, "agents", id);
+}
+
 export function socketFile(paths: SessionPaths, id: string): string {
   checkName("agent ID", id);
   return join(paths.sockets, `${id}.sock`);

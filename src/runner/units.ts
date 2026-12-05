@@ -10,15 +10,23 @@
 // and the machines", "launchd and the Macs", and "The server across an apply"
 // hold the spec and facts.
 
+import { spawn as spawnDetached } from "node:child_process";
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createConnection } from "node:net";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { agentDir, type Env, sessionPaths, socketFile } from "./paths.ts";
+import {
+  agentDir,
+  agentFolder,
+  type Env,
+  sessionPaths,
+  socketFile,
+} from "./paths.ts";
 import { type AgentRecord, RECORD, readRecord } from "./record.ts";
 
 /** macOS runs each runner as a launchd job, and Linux as a systemd user unit. */
-const LAUNCHD = process.platform === "darwin";
+export const LAUNCHD = process.platform === "darwin";
 
 /**
  * Whether this machine runs a supported service manager for the dashboard
@@ -446,7 +454,28 @@ export async function terminateRunner(
 }
 
 /** The file in the agent's folder that takes a launchd job's output. */
-const JOB_LOG = "launchd.log";
+export const JOB_LOG = "launchd.log";
+
+/** Safe characters for a systemd unit name or launchd job label (also SSH-safe). */
+const UNIT_NAME = /^[A-Za-z0-9][A-Za-z0-9@._:-]{0,255}$/;
+
+/** Validates a systemd unit name or launchd label before passing it to tools or SSH. */
+export function checkUnitName(unit: string): string {
+  if (!UNIT_NAME.test(unit)) {
+    throw new Error(`bad unit name ${JSON.stringify(unit)}`);
+  }
+  return unit;
+}
+
+/** The path of a runner's launchd job log file on macOS. */
+export function runnerJobLog(session: string, id: string, env: Env): string {
+  return join(agentFolder(session, id, env), JOB_LOG);
+}
+
+/** The dashboard service's log file on macOS (nix/module.nix). */
+export function serviceLogFile(env: Env): string {
+  return join(env.HOME || homedir(), "Library", "Logs", "all-my-agents.log");
+}
 
 /**
  * The last lines that the unit wrote to the journal, or the job to its log,
@@ -535,6 +564,7 @@ export async function restartService(
   unit: string,
   env: Env,
 ): Promise<string | null> {
+  checkUnitName(unit);
   if (LAUNCHD) {
     const target = serviceJob(unit);
     const result = await launchctl(["kickstart", "-k", target], env);
@@ -587,6 +617,203 @@ export async function serviceRuns(unit: string, env: Env): Promise<boolean> {
   return ["active", "activating", "reloading"].includes(state.trim());
 }
 
+/** The dashboard service's live status, as systemd or launchd reports it. */
+export interface ServiceStatus {
+  unit: string;
+  running: boolean;
+  pid: number | null;
+  startedAt: number | null;
+}
+
+/**
+ * Schedules a dashboard service restart after a brief pause in a detached
+ * process so a caller inside the service (or over SSH) can return first.
+ * Returns what failed to schedule, or null.
+ */
+export async function restartServiceDetached(
+  unit: string,
+  env: Env,
+): Promise<string | null> {
+  checkUnitName(unit);
+  const manager = LAUNCHD ? "launchctl" : "systemctl";
+  const bin = Bun.which(manager, { PATH: env.PATH ?? "" });
+  if (!bin) return `${manager} is not in the PATH`;
+  const restartCmd = LAUNCHD
+    ? [bin, "kickstart", "-k", serviceJob(unit)]
+    : [bin, "--user", "restart", unit];
+  const sh = Bun.which("sh", { PATH: env.PATH ?? "" }) ?? "/bin/sh";
+  const runner = [
+    sh,
+    "-c",
+    'sleep 0.2; exec "$@"',
+    "ama-restart",
+    ...restartCmd,
+  ];
+  // On Linux, run outside the dashboard service's cgroup via systemd-run when
+  // available so systemd stopping the dashboard does not kill the restart job.
+  // Without --wait, systemd-run exits as soon as the transient unit starts, so
+  // awaiting its exit code reports real failures without delaying the restart.
+  const systemdRun = !LAUNCHD
+    ? Bun.which("systemd-run", { PATH: env.PATH ?? "" })
+    : null;
+  if (systemdRun) {
+    try {
+      const child = Bun.spawn(
+        [systemdRun, "--user", "--collect", "--quiet", ...runner],
+        {
+          env: env as Record<string, string>,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "pipe",
+          timeout: 5000,
+        },
+      );
+      const [stderr, code] = await Promise.all([
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return code === 0
+        ? null
+        : `systemd-run could not schedule restart of ${unit}: ${stderr.trim() || `exited with code ${code}`}`;
+    } catch (err) {
+      return `could not schedule restart of ${unit}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  // On macOS (or Linux without systemd-run), spawn in its own session/process
+  // group so stopping the dashboard does not SIGTERM the delayed restart.
+  // Wait for `spawn` or `error` since child_process.spawn emits launch failures
+  // asynchronously rather than throwing.
+  try {
+    const child = spawnDetached(runner[0] as string, runner.slice(1), {
+      env: env as Record<string, string>,
+      stdio: "ignore",
+      detached: true,
+    });
+    const spawnErr = await new Promise<Error | null>((resolve) => {
+      child.once("spawn", () => resolve(null));
+      child.once("error", resolve);
+    });
+    if (spawnErr) {
+      return `could not schedule restart of ${unit}: ${spawnErr.message}`;
+    }
+    child.unref();
+    return null;
+  } catch (err) {
+    return `could not schedule restart of ${unit}: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+/**
+ * Status of the dashboard service on this machine: running state, main PID,
+ * and start timestamp. Returns null when no service manager answers or the
+ * service is not installed on this machine (e.g. agent-1 / agent-2).
+ */
+export async function serviceStatus(
+  unit: string,
+  env: Env,
+): Promise<ServiceStatus | null> {
+  checkUnitName(unit);
+  if (LAUNCHD) {
+    const info = await launchctl(["print", serviceJob(unit)], env, 5000);
+    if (info.code !== 0) return null;
+    const running = /^\tstate = running$/m.test(info.stdout);
+    const pidMatch = /^\tpid = (\d+)$/m.exec(info.stdout)?.[1];
+    const pid = pidMatch && Number(pidMatch) > 0 ? Number(pidMatch) : null;
+    const startedAt =
+      running && pid !== null ? await processStartTime(pid, env) : null;
+    return { unit, running, pid, startedAt };
+  }
+  const command = Bun.which("systemctl", { PATH: env.PATH ?? "" });
+  if (!command) return null;
+  try {
+    const child = Bun.spawn(
+      [
+        command,
+        "--user",
+        "show",
+        "--timestamp=unix",
+        "-p",
+        "LoadState",
+        "-p",
+        "ActiveState",
+        "-p",
+        "MainPID",
+        "-p",
+        "ExecMainStartTimestamp",
+        "-p",
+        "ActiveEnterTimestamp",
+        unit,
+      ],
+      {
+        env: env as Record<string, string>,
+        stdout: "pipe",
+        stderr: "ignore",
+        timeout: 5000,
+      },
+    );
+    const [stdout, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      child.exited,
+    ]);
+    if (code !== 0) return null;
+    const props = new Map<string, string>();
+    for (const line of stdout.split("\n")) {
+      const eq = line.indexOf("=");
+      if (eq > 0) props.set(line.slice(0, eq), line.slice(eq + 1).trim());
+    }
+    const loadState = props.get("LoadState") ?? "";
+    const activeState = props.get("ActiveState") ?? "";
+    if (loadState === "not-found" && activeState === "inactive") return null;
+    const running = LIVE_STATES.includes(activeState);
+    const rawPid = Number(props.get("MainPID") ?? "0");
+    const pid =
+      running && Number.isInteger(rawPid) && rawPid > 0 ? rawPid : null;
+    const startedAt = running
+      ? (parseSystemdTimestamp(props.get("ExecMainStartTimestamp")) ??
+        parseSystemdTimestamp(props.get("ActiveEnterTimestamp")))
+      : null;
+    return { unit, running, pid, startedAt };
+  } catch {
+    return null;
+  }
+}
+
+/** Parses a systemd timestamp (`@1796468149` with --timestamp=unix, or a date string). */
+function parseSystemdTimestamp(value: string | undefined): number | null {
+  if (!value || value === "n/a" || value === "@0" || value === "0") return null;
+  if (/^@\d+(?:\.\d+)?$/.test(value)) {
+    const seconds = Number(value.slice(1));
+    return Number.isFinite(seconds) && seconds > 0
+      ? Math.round(seconds * 1000)
+      : null;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/** Reads a process's start time via `ps -o lstart= -p <pid>`, or null. */
+async function processStartTime(pid: number, env: Env): Promise<number | null> {
+  const ps = Bun.which("ps", { PATH: env.PATH ?? "" });
+  if (!ps) return null;
+  try {
+    const child = Bun.spawn([ps, "-o", "lstart=", "-p", String(pid)], {
+      env: { ...(env as Record<string, string>), LC_ALL: "C" },
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 2000,
+    });
+    const [stdout, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      child.exited,
+    ]);
+    if (code !== 0) return null;
+    const ms = Date.parse(stdout.trim());
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where to look for the dashboard service's log after a failed apply. */
 export function serviceLogHint(unit: string): string {
   return LAUNCHD
@@ -601,22 +828,32 @@ export function serviceLogHint(unit: string): string {
 async function launchctl(
   args: string[],
   env: Env,
+  timeout?: number,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const command = Bun.which("launchctl", { PATH: env.PATH ?? "" });
   if (!command) {
     return { code: 127, stdout: "", stderr: "launchctl is not in the PATH" };
   }
-  const child = Bun.spawn([command, ...args], {
-    env: env as Record<string, string>,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { code, stdout, stderr };
+  try {
+    const child = Bun.spawn([command, ...args], {
+      env: env as Record<string, string>,
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(timeout !== undefined ? { timeout } : {}),
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { code, stdout, stderr };
+  } catch (err) {
+    return {
+      code: 1,
+      stdout: "",
+      stderr: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**
