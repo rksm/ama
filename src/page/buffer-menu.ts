@@ -47,7 +47,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   stats: "Pages",
   quota: "Pages",
   search: "Pages",
-  notes: "Pages",
+  "old-notes": "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
 };
@@ -100,10 +100,10 @@ export function openBufferMenu(
       },
     ],
     [
-      "/notes",
+      "/old-notes",
       {
-        label: "Notes",
-        detail: "Every note, beside its conversation or without one",
+        label: "Old notes",
+        detail: "Every Markdown note, beside its conversation or without one",
         chip: page,
       },
     ],

@@ -312,7 +312,7 @@ export const DEFAULT_CONFIG: Config = {
     stats: {},
     quota: {},
     search: {},
-    notes: {},
+    "old-notes": {},
     palette: {},
   },
   defaultAgent: "claude",

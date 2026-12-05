@@ -38,7 +38,7 @@ import { savedCompletion } from "./start.ts";
 import { store } from "./store.ts";
 
 /** Where new-note goes: the notes page, which starts a new note's edit. */
-export const NEW_NOTE_ADDRESS = "/notes#new";
+export const NEW_NOTE_ADDRESS = "/old-notes#new";
 
 /** The selector of a note's text field, for the "note-editor" keys (KeyPage.notes). */
 export const NOTE_FIELD = "textarea.note-src";

@@ -2611,11 +2611,11 @@ export const SEARCH = [
 ] as const satisfies Table;
 
 /**
- * The notes page's bindings (notes.ts). See BRIEF.org, "Notes". The
+ * The old notes page's bindings (old-notes.ts). See BRIEF.org, "Notes". The
  * selected item is a group's heading or a note. While a note is selected,
  * the cursor is in its text, and the note's keys come first.
  */
-export const NOTES = [
+export const OLD_NOTES = [
   NOTE,
   {
     title:
@@ -2875,7 +2875,7 @@ export const TABLES = {
   stats: STATS,
   quota: QUOTA,
   search: SEARCH,
-  notes: NOTES,
+  "old-notes": OLD_NOTES,
   palette: PALETTE,
 } as const;
 

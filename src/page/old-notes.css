@@ -1,4 +1,4 @@
-/* The notes page (notes.ts): every note in full, in one column, in groups.
+/* The old notes page (old-notes.ts): every note in full, in one column, in groups.
    style.css holds the colors, the themes, and the chrome, and note.css a
    note's own look, which the conversation's margin shares. The imports put
    them first.
@@ -7,7 +7,7 @@
 @import "./style.css";
 @import "./note.css";
 
-@scope (.notes-page) {
+@scope (.old-notes-page) {
   .page-head {
     position: sticky;
     top: 0;

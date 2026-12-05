@@ -40,8 +40,9 @@ export {
   stamp,
 } from "../view/agent-links.ts";
 
-/** The notes page at the note `id`, where a note link (noteLink) leads. */
-export const noteHref = (id: string) => `/notes#note=${encodeURIComponent(id)}`;
+/** The old notes page at the note `id`, where a note link (noteLink) leads until the org notes take over (ORG-NOTES.org, step 5). */
+export const noteHref = (id: string) =>
+  `/old-notes#note=${encodeURIComponent(id)}`;
 
 /**
  * The block that a conversation's hash #block=<block part> names: the

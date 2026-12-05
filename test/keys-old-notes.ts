@@ -1,4 +1,5 @@
-// Browser check of the notes (BRIEF.org, "Notes"), in headless Chrome. Run
+// Browser check of the Markdown notes (BRIEF.org, "Notes"), whose page is /old-notes
+// until the org notes replace them (ORG-NOTES.org, step 5), in headless Chrome. Run
 // it with `just keys`.
 //
 // It starts a session of fake agents (test/fake-session.ts): "work", whose
@@ -805,7 +806,7 @@ test("j in a note beside its block shows the note on the notes page, and back th
   await press("C-f");
   const there = await js<string | null>(AFTER_POINT);
   await press("j");
-  await until(`location.pathname === "/notes"`);
+  await until(`location.pathname === "/old-notes"`);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
@@ -825,7 +826,7 @@ test("a closed agent's conversation shows its notes too", async () => {
 });
 
 test("the notes page lists every note in groups, and RET edits the note at the cursor", async () => {
-  await load(new URL("/notes", base).href);
+  await load(new URL("/old-notes", base).href);
   // The plan, the quote that N wrote, the old agent's note, and the groceries.
   await until(`document.querySelectorAll(".np-note").length === 4`);
   const groups = await js<string[]>(
@@ -1090,7 +1091,7 @@ test("a note link shows its note on the notes page, which says which notes link 
     body: `# Linker\n\nSee [the plan](ama:note:${plan}).\n`,
     section: "Links",
   });
-  await load(new URL("/notes", base).href);
+  await load(new URL("/old-notes", base).href);
   const NOTE = (id: string) =>
     `document.querySelector('.np-note[data-key$="|${id}"]')`;
   await until(
@@ -1239,7 +1240,7 @@ test("t d, t g, and t s pick in the palette, and / searches the notes", async ()
 });
 
 test("a on a conversation's note adds a note on the conversation, and k deletes it after the dialog", async () => {
-  await load(new URL(`/notes#note=${plan}`, base).href);
+  await load(new URL(`/old-notes#note=${plan}`, base).href);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
@@ -1282,7 +1283,7 @@ test("a on a conversation's note adds a note on the conversation, and k deletes 
 });
 
 test("M-. goes from a note on the notes page to its block in its conversation, and M-, back to the same place in the note", async () => {
-  await load(new URL(`/notes#note=${plan}`, base).href);
+  await load(new URL(`/old-notes#note=${plan}`, base).href);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
@@ -1297,7 +1298,7 @@ test("M-. goes from a note on the notes page to its block in its conversation, a
     `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(RELAY)}`,
   );
   await press("M-,");
-  await until(`location.pathname === "/notes"`);
+  await until(`location.pathname === "/old-notes"`);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
   );
@@ -1309,7 +1310,7 @@ test("C-c n s on the overview opens the notes page and asks for a section, also 
   await load(new URL("/", base).href);
   await until(`!!document.querySelector(".overview")`);
   await press("C-c n s");
-  await until(`location.pathname === "/notes"`);
+  await until(`location.pathname === "/old-notes"`);
   await until(asks("The note's section, or a new section's name"));
   const entries = await js<string[]>(
     `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.textContent)`,

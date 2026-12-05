@@ -273,7 +273,7 @@ const PAGES: [string, () => string, string][] = [
   ],
   [
     "the notes page",
-    () => "/notes",
+    () => "/old-notes",
     `document.querySelectorAll(".np-note").length === 1`,
   ],
   [
@@ -317,7 +317,7 @@ for (const [name, path, loaded] of PAGES) {
 }
 
 test("the notes page while a note is edited never scrolls sideways", async () => {
-  await load(new URL("/notes#new", base).href);
+  await load(new URL("/old-notes#new", base).href);
   // #new asks for the section, then the title, and then edits the note.
   const asks = (prompt: string) =>
     until(

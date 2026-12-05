@@ -21,7 +21,7 @@ export type BufferKind =
   | "stats"
   | "quota"
   | "search"
-  | "notes"
+  | "old-notes"
   | "agent"
   | "subagent"
   | "closed-agent";
@@ -32,7 +32,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/stats$/, "stats"],
   [/^\/quota$/, "quota"],
   [/^\/search$/, "search"],
-  [/^\/notes$/, "notes"],
+  [/^\/old-notes$/, "old-notes"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
   [/^\/closed\/[^/]+\/[^/]+$/, "closed-agent"],
@@ -423,7 +423,7 @@ export function rankBuffers({
     "/stats",
     "/quota",
     "/search",
-    "/notes",
+    "/old-notes",
     ...open,
     ...closed,
   ]);

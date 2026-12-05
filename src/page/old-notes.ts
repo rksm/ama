@@ -1,12 +1,13 @@
-// The notes page, the frame's buffer at /notes (frame.ts; BRIEF.org,
-// "Notes"): every note in full, in one column, in groups. The chip line
+// The old notes page, the frame's buffer at /old-notes (frame.ts; BRIEF.org,
+// "Notes"), until the org notes replace it (ORG-NOTES.org, step 5): every
+// Markdown note in full, in one column, in groups. The chip line
 // filters, groups, and sorts the notes, and its filters live in the
 // address, as src/view/notes.ts names them, with the grouping and the sort.
 // The address's hash #note=<id> selects a note, and #new starts a new one.
 // The default grouping shows the sections: a note's section is the one that
 // Robert named for it, else its conversation's.
 //
-// It is a page module as frame.ts says. openNotes opens the tab's one
+// It is a page module as frame.ts says. openOldNotes opens the tab's one
 // buffer of the page, which holds what every window on it shares: the
 // filters, the grouping, the sort, the folds, and the note that keeps its
 // place in the sort while the cursor is in it. Each view holds the DOM, the
@@ -63,7 +64,7 @@ import {
   registerKeys,
   showTitle,
 } from "./keyboard.ts";
-import { COPILOT, NOTES, type PrefixArg } from "./keys.ts";
+import { COPILOT, OLD_NOTES, type PrefixArg } from "./keys.ts";
 import { closeMenu, type MenuItem, showMenu } from "./menu.ts";
 import {
   copyNoteLink,
@@ -224,7 +225,7 @@ function headingWords(html: string): string[] {
   return [...template.content.children].map((el) => el.textContent ?? "");
 }
 
-export function openNotes(
+export function openOldNotes(
   address: URL,
   _signal: AbortSignal,
   saved: unknown,
@@ -257,7 +258,7 @@ export function openNotes(
     if (grouping !== "section") params.set("group", grouping);
     if (sort !== "place") params.set("sort", sort);
     const text = params.toString();
-    return `/notes${text ? `?${text}` : ""}`;
+    return `/old-notes${text ? `?${text}` : ""}`;
   }
 
   /** Changes the arrangement: the edit ends first, since its note moves. */
@@ -384,7 +385,7 @@ export function openNotes(
     restored: Promise<void>;
     newNote(): void;
   } {
-    root.classList.add("notes-page");
+    root.classList.add("old-notes-page");
     root.innerHTML = MARKUP;
     bindReferences(root);
     roots.add(root);
@@ -577,7 +578,7 @@ export function openNotes(
         .filter(Boolean)
         .join(", ");
       const where = `${source ? `<button type="button" class="src-go" data-act="go" title="Go to the block (M-.)">${esc(source.what ?? "the conversation")}${more}</button>` : ""}${places ? `<span>in ${places}</span>` : ""}`;
-      // The head stands on the note's first row, its title's (notes.css).
+      // The head stands on the note's first row, its title's (old-notes.css).
       return `<div class="np-head head">${doneBox(note)}<span class="np-meta">${where ? `<span class="np-src">${where}</span>` : ""}${noteLabels(note)}${NOTE_ACTS}<span class="np-when" title="Last change: ${esc(new Date(note.updated).toLocaleString())}">${esc(age(Date.parse(note.updated), Date.now()))}</span></span></div><div class="note-text"></div>`;
     }
 
@@ -1357,7 +1358,7 @@ export function openNotes(
     // ---------------------------------------------------------------------
     // The keys
 
-    const RUN: Run<typeof NOTES> = {
+    const RUN: Run<typeof OLD_NOTES> = {
       "open-note": () => {
         const link = point
           .node()
@@ -1513,7 +1514,7 @@ export function openNotes(
     const keys = registerKeys(
       root,
       {
-        table: NOTES,
+        table: OLD_NOTES,
         place: start.place,
         run: RUN,
         items: ".np-doc [data-key]",
@@ -1532,7 +1533,7 @@ export function openNotes(
       },
       signal,
     );
-    keys.bindKeys(savedKeys("notes"), savedKeys("palette"));
+    keys.bindKeys(savedKeys("old-notes"), savedKeys("palette"));
     keys.showCommandKeys();
 
     /**
@@ -1570,7 +1571,10 @@ export function openNotes(
       edited: () => editor.current()?.note,
       changed(change?: Change) {
         if (change?.type === "config")
-          keys.bindKeys(change.config.keys.notes, change.config.keys.palette);
+          keys.bindKeys(
+            change.config.keys["old-notes"],
+            change.config.keys.palette,
+          );
         if (change?.type === "notes" || change?.type === "state") {
           editor.heard();
           render(true);

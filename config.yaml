@@ -845,8 +845,8 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
-  # The notes page at /notes.
-  notes:
+  # The old notes page at /old-notes, until the org notes replace it.
+  old-notes:
     next-row: [n]
     previous-row: [p]
     next-group: [M-n]

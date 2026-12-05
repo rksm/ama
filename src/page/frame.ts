@@ -139,7 +139,7 @@ import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openNoteList } from "./note-list.ts";
-import { openNotes } from "./notes.ts";
+import { openOldNotes } from "./old-notes.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
@@ -202,7 +202,7 @@ export interface ViewHandle {
   snapshot(): unknown;
   /** Settles once the view restored its part of the snapshot. */
   restored: Promise<unknown>;
-  /** On /notes, opens the new-note-in-section palette in place without remounting. */
+  /** On /old-notes, opens the new-note-in-section palette in place without remounting. */
   newNote?(): void;
 }
 
@@ -220,7 +220,7 @@ const OPENS: Record<BufferKind, Open> = {
   stats: openStats,
   quota: openQuota,
   search: openSearch,
-  notes: openNotes,
+  "old-notes": openOldNotes,
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
@@ -1132,8 +1132,8 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "all-notes": openAllNotes,
   notes: () => {
     const window = activeWindow();
-    if (!window || bufferOf(window.address) !== "/notes")
-      return show(active, "/notes");
+    if (!window || bufferOf(window.address) !== "/old-notes")
+      return show(active, "/old-notes");
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
   },
