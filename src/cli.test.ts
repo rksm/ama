@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  branchesMarkdown,
   closedMarkdown,
   codeSpan,
   markdown,
@@ -16,6 +17,7 @@ import {
   pricesMarkdown,
   searchMarkdown,
 } from "./cli.ts";
+import type { FamilyJson } from "./view/branches.ts";
 import type { ClosedAgentJson, ClosedAgentsJson } from "./view/closed.ts";
 import type { Note } from "./view/notes.ts";
 import type {
@@ -167,6 +169,105 @@ test("watch takes the agents' names", () => {
     "watch",
     ["storm:a", "agent-1:b"],
   ]);
+});
+
+test("branches takes one agent, and prints its family as a nested list", () => {
+  const command = parseCommand(
+    ["branches", "storm:root", "--format", "json"],
+    {},
+  );
+  expect([command.name, command.query.get("agent"), command.format]).toEqual([
+    "branches",
+    "storm:root",
+    "json",
+  ]);
+  expect(() => parseCommand(["branches"], {})).toThrow(
+    "branches takes one agent",
+  );
+  expect(() => parseCommand(["branches", "root"], {})).toThrow(
+    "branches takes one agent",
+  );
+  expect(() =>
+    parseCommand(["branches", "storm:a", "--machine", "x"], {}),
+  ).toThrow("branches takes only --format and --url, not --machine");
+
+  const turn = (number: number, text: string) => ({
+    number,
+    prompt: { at: number * 10, n: 0, block: null },
+    time: null,
+    text,
+    replies: [],
+    context: number === 1 ? 0.12 : null,
+  });
+  const family: FamilyJson = {
+    machine: "storm",
+    asked: "left",
+    branches: [
+      {
+        id: "root",
+        agent: {
+          name: "root",
+          harness: "claude",
+          model: "opus",
+          status: "done",
+          address: "/agents/storm/root",
+        },
+        conversation: "root",
+        parent: null,
+        shared: 0,
+        turns: [turn(1, "a"), turn(2, "b")],
+        merges: [
+          {
+            entry: { at: 25, n: 0, block: null },
+            time: null,
+            after: 1,
+            source: "left",
+            sourceName: "left",
+            way: "message",
+            through: 2,
+          },
+        ],
+      },
+      {
+        id: "root@20",
+        agent: null,
+        conversation: "root",
+        parent: "root",
+        shared: 1,
+        turns: [turn(2, "x")],
+        merges: [],
+      },
+      {
+        id: "left",
+        agent: {
+          name: "left",
+          harness: "codex",
+          model: null,
+          status: "closed",
+          address: "/closed/storm/left",
+        },
+        conversation: "left",
+        parent: "root",
+        shared: 1,
+        turns: [turn(2, "c")],
+        merges: [],
+      },
+    ],
+  };
+  expect(branchesMarkdown(family, new URL("http://127.0.0.1:4781"))).toBe(
+    [
+      "Branches on storm:",
+      "",
+      "- **root** [claude, opus, done] http://127.0.0.1:4781/agents/storm/root",
+      "  - 1. — a · 12%",
+      "  - merged from left (message, through its turn 2)",
+      "  - 2. — b",
+      "  - **dropped by a rewind of root** after turn 1 of root",
+      "    - 2. — x",
+      "  - **left** (asked) [codex, closed] after turn 1 of root http://127.0.0.1:4781/closed/storm/left",
+      "    - 2. — c",
+    ].join("\n"),
+  );
 });
 
 test("prices takes --fetch, and prints each model's price and where it is from", () => {

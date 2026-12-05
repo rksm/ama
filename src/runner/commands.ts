@@ -28,6 +28,7 @@ import {
   removeAntigravityConversation,
   writeAntigravityEditedCopy,
 } from "../conversation/antigravity-store.ts";
+import { chainPage } from "../conversation/chain.ts";
 import { EditRefused } from "../conversation/edited-copy.ts";
 import { MERGE_WAYS, type MergeWay } from "../conversation/marker.ts";
 import { draftQuestion } from "../conversation/merge.ts";
@@ -37,11 +38,18 @@ import {
   type SearchRecord,
   searchSessions,
 } from "../conversation/search.ts";
+import {
+  foldTurns,
+  readWhole,
+  splitRewinds,
+  turnAt,
+} from "../conversation/turns.ts";
 import { type Config, readConfig } from "../server/config.ts";
 import { sshPrefix } from "../server/machine.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId, randomId } from "../shared/ids.ts";
 import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
+import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
 import {
@@ -62,6 +70,7 @@ import {
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
+  type BranchLink,
   type Conversation,
   HARNESSES,
   type Harness,
@@ -102,7 +111,8 @@ export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
                   [--effort E] [--permission-mode MODE]
-                  [--continue CONVERSATION | --fork CONVERSATION]
+                  [--continue CONVERSATION | --fork CONVERSATION |
+                   --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
       or on macOS a launchd job. It waits until its harness runs, and prints
       its record. Without --id, the ID is the name's words with random
@@ -124,6 +134,12 @@ export const USAGE = `Usage:
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
+      --branch-of starts a branch of the agent ID, open or closed: a fork of
+      its conversation whose record names ID as its parent. It runs with
+      the agent's profile, folder, model, and effort, unless the start names
+      them. With --at, the byte offset of an entry of the agent's
+      conversation as its page names it, the branch keeps the conversation
+      up to the end of that entry's turn.
 
   ama agent call ID
       Sends the request on stdin to the agent's runner, and prints its answer.
@@ -357,6 +373,8 @@ const AGENT_COMMANDS: Record<string, Command> = {
       "permission-mode": { type: "string" },
       continue: { type: "string" },
       fork: { type: "string" },
+      "branch-of": { type: "string" },
+      at: { type: "string" },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
@@ -1347,9 +1365,20 @@ async function startParams(
 ): Promise<StartParams> {
   const profileValue = objects.profile ?? values.profile;
   const continued = objects.continue ?? values.continue;
-  const fork = objects.fork ?? values.fork;
-  if (continued !== undefined && fork !== undefined) {
-    throw new UsageError("give --continue or --fork, not both");
+  const branchOf = values["branch-of"];
+  const branched = branchOf
+    ? await branchFrom(paths, branchOf, values.at)
+    : null;
+  if (values.at !== undefined && !branched) {
+    throw new UsageError("--at needs --branch-of");
+  }
+  const fork = branched?.record.conversation ?? objects.fork ?? values.fork;
+  if (
+    [continued, objects.fork ?? values.fork, branchOf].filter(
+      (v) => v !== undefined,
+    ).length > 1
+  ) {
+    throw new UsageError("give one of --continue, --fork, and --branch-of");
   }
   const from = continued ?? fork;
   // An agent that starts another passes itself on, without an argument: as
@@ -1361,14 +1390,23 @@ async function startParams(
   // caller, and names no parent.
   const callerId = values.parent || env.AMA_AGENT || null;
   const caller = callerId ? await readRecord(agentDir(paths, callerId)) : null;
-  const twin = profileValue ? null : caller;
+  // A branch runs as its parent does, unless the start names a profile.
+  const twin = profileValue ? null : (branched?.record ?? caller);
   if (!profileValue && !twin) throw new UsageError("start needs --profile");
-  const folderOf = values.folder ?? caller?.cwd;
+  const folderOf = values.folder ?? branched?.record.cwd ?? caller?.cwd;
   if (!folderOf) throw new UsageError("start needs --folder");
   const { harness, profile, permissionMode } = twin
     ? twin
     : await readProfile(profileValue, env);
-  const own = twin && from === undefined && values.model === undefined;
+  if (branched && harness !== branched.record.harness) {
+    throw new UsageError(
+      `the branch needs the harness ${branched.record.harness} of its parent`,
+    );
+  }
+  // A branch keeps its parent's model and effort, as the start of a worker
+  // without a conversation keeps its caller's.
+  const own =
+    twin && values.model === undefined && (from === undefined || branched);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -1395,8 +1433,57 @@ async function startParams(
         : {
             conversation: conversationOf(harness, from),
             fork: fork !== undefined,
+            ...(branched?.cut && { cut: branched.cut }),
           },
+    ...(branched && { branch: branched.branch }),
   };
+}
+
+/**
+ * The parent's record, the branch's link, and the fork's cut, for a branch
+ * of the agent `parent` (BRANCHES.org). With `at`, the byte offset of an
+ * entry of the parent's conversation as its page names it, the branch keeps
+ * the parent's turns up to and with the one that holds the entry; else all
+ * of them.
+ */
+async function branchFrom(
+  paths: SessionPaths,
+  parent: string,
+  at: string | undefined,
+): Promise<{ record: AgentRecord; branch: BranchLink; cut: ForkCut | null }> {
+  const record = await readRecord(agentDir(paths, parent));
+  if (!record) throw new UsageError(`no agent ${parent}`);
+  const { conversation } = record;
+  if (!conversation) {
+    throw new UsageError(`the agent ${parent} names no conversation yet`);
+  }
+  const offset = at === undefined ? null : Number(at);
+  if (offset !== null && !(Number.isSafeInteger(offset) && offset >= 0)) {
+    throw new UsageError("--at must be a byte offset");
+  }
+  const agent = { conversation, runner: { model: record.model } };
+  const whole = await readWhole((before) => chainPage(agent, null, before));
+  const { active } = splitRewinds(
+    whole?.entries ?? [],
+    conversation.rewind?.prompt,
+  );
+  const { turns } = foldTurns(active);
+  const kept = offset === null ? turns.length : turnAt(active, turns, offset);
+  if (kept === null) {
+    throw new UsageError(
+      `no turn of the agent ${parent}'s conversation holds an entry at ${offset}`,
+    );
+  }
+  const branch = { parent, turns: kept };
+  const last = turns[kept - 1]?.prompt.id;
+  const next = turns[kept]?.prompt.id;
+  if (kept === turns.length) return { record, branch, cut: null };
+  if (!last || !next) {
+    throw new UsageError(
+      `${record.harness} names no prompt to fork at, so the branch can only keep the whole conversation`,
+    );
+  }
+  return { record, branch, cut: { last, next } };
 }
 
 /**

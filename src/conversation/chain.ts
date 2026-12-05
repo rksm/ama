@@ -266,6 +266,12 @@ export async function chainPage(
     return {
       ...page,
       entries: placed(parts, i, page.entries),
+      ...(page.usage && {
+        usage: page.usage.map((u) => ({
+          ...u,
+          at: part.at + u.at - part.start,
+        })),
+      }),
       before: page.before === null ? older : part.at + page.before - part.start,
       end: part.at + page.end - part.start,
       stints,

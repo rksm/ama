@@ -4,14 +4,15 @@
 // takes a reload of the runner's logic and a close and a resume before its
 // first prompt. Claude Code, Codex, and Pi run a reply and its transcript,
 // a side question that stays out of it, a permission request (Claude Code
-// and Codex), a stop, a resume that keeps the conversation, and a harness
+// and Codex), a stop, a resume that keeps the conversation, a branch at the
+// first reply that keeps only the first turn, and a harness
 // switch onto the next harness and back. After the switch, the next model
 // names a word from before it, runs a command, and names a reply from
 // before it after a resume. Then a clear goes on in a new conversation.
 // Each of the three also takes a merge of turns with a tool call from a
 // fork of its own, whose word the next prompt and a resume name.
 // Antigravity runs a reply and its transcript, a side question, a stop, a
-// resume, a fork and a clear of it, a rewind, an edit, and a switch away onto Claude Code; it
+// resume, a fork and a clear of it, a branch at the first reply, a rewind, an edit, and a switch away onto Claude Code; it
 // runs with --dangerously-skip-permissions, and refuses switches onto it. Only a real harness shows a change of its protocol or of its
 // transcript, and a switch writes a history in each harness's own format,
 // so `just update-harnesses` runs these before an update goes live
@@ -40,6 +41,7 @@ import { readTranscript } from "../src/ai/transcript.ts";
 import { chainPage } from "../src/conversation/chain.ts";
 import { markMerged } from "../src/conversation/entries.ts";
 import { newestPage } from "../src/conversation/read.ts";
+import { readWhole } from "../src/conversation/turns.ts";
 import type { AgentRecord } from "../src/runner/record.ts";
 import { killUnit, runnerLives, SELF } from "../src/runner/units.ts";
 import { agentOf } from "../src/server/records.ts";
@@ -386,6 +388,56 @@ async function checkClear(id: string): Promise<void> {
   expect(excerpt).not.toContain(WORD);
 }
 
+/**
+ * Starts a branch of the agent at its first reply, which keeps only the
+ * first turn (BRANCHES.org): the branch's model names WORD, and its
+ * conversation holds the first prompt and its own, and no later prompt of
+ * the agent's.
+ */
+async function checkBranch(id: string, branchId: string) {
+  const parent = await record(id);
+  const whole = await readWhole((before) =>
+    chainPage(agentOf(parent), null, before),
+  );
+  const reply = whole?.entries.find((e) => e.kind === "reply");
+  expect(reply).toBeDefined();
+  started.push(branchId);
+  await ama([
+    "agent",
+    "start",
+    "--id",
+    branchId,
+    "--workspace",
+    "w1",
+    "--branch-of",
+    id,
+    "--at",
+    String(reply?.at),
+  ]);
+  const branched = await record(branchId);
+  expect(branched.branch).toEqual({ parent: id, turns: 1 });
+  expect(branched.conversation?.value).not.toBe(parent.conversation?.value);
+  await ama(
+    ["agent", "prompt", branchId],
+    "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
+  );
+  const now = await settle(branchId);
+  expect(now.activity).toBe("idle");
+  expect((await ama(["agent", "read", branchId])).toLowerCase()).toContain(
+    WORD,
+  );
+  const own = await readWhole((before) =>
+    chainPage(agentOf(now), null, before),
+  );
+  const prompts = (own?.entries ?? []).flatMap((e) =>
+    e.kind === "prompt" && !e.absorbed ? [e.text] : [],
+  );
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toContain(WORD);
+  expect(prompts[1]).toContain("which made-up codeword");
+  await ama(["agent", "close", branchId]);
+}
+
 /** Answers the agent's oldest request with its option that allows. */
 async function allow(id: string, request: AgentRecord["requests"][number]) {
   const options = request.question.questions[0]?.options ?? [];
@@ -396,7 +448,7 @@ async function allow(id: string, request: AgentRecord["requests"][number]) {
 
 for (const harness of Object.keys(HARNESSES) as Harness[]) {
   const next = NEXT[harness];
-  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, a switch onto ${next} and back, and a clear`, async () => {
+  test.concurrent(`${harness}: a reload and a resume before the first prompt, a reply and its transcript, a side question, a permission request, a stop, a resume that keeps the conversation, a branch at the first reply, a switch onto ${next} and back, and a clear`, async () => {
     const id = `live-${harness}`;
     const folder = join(root, harness, "folder");
     await mkdir(folder);
@@ -482,6 +534,8 @@ for (const harness of Object.keys(HARNESSES) as Harness[]) {
     now = await settle(id);
     expect(now.activity).toBe("idle");
     expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+
+    await checkBranch(id, `${id}-b`);
 
     // A harness switch: the next harness starts from a history that the
     // switch writes in its format. A broken history starts without an
@@ -777,6 +831,7 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   // below needs the agent's own.
   await checkClear(forkId);
   await ama(["agent", "close", forkId]);
+  await checkBranch(id, "live-agy-b");
 
   // An edit copies the conversation, rewrites prompt 0 in SQLite and the
   // transcript, and switches the agent onto the copy. It keeps every later

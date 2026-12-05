@@ -35,7 +35,11 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
   // switch a fake agent.
   const own =
     from && "conversation" in from
-      ? [from.fork ? "--fork" : "--conversation", from.conversation.value]
+      ? [
+          from.fork ? "--fork" : "--conversation",
+          from.conversation.value,
+          ...(from.fork && from.cut ? ["--before", from.cut.next] : []),
+        ]
       : from
         ? await writeHistory(from.history, options)
         : [];

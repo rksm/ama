@@ -16,6 +16,7 @@
 // The page bundle imports this file, so, like view.ts, it imports only types
 // and page-safe code, and uses no server APIs.
 
+import type { MergeWay } from "../conversation/marker.ts";
 import type { Harness } from "../runner/record.ts";
 import {
   findMachine,
@@ -107,6 +108,12 @@ export interface BranchAgentJson {
 export interface EntryRef {
   at: number;
   n: number;
+  /**
+   * The block part of a link to the entry's block, as the conversation page
+   * makes it (blockPart in agent-links.ts), or null when no stamp names its
+   * line apart: a link then names the agent alone.
+   */
+  block: string | null;
 }
 
 /** A turn: a prompt and what followed it, until the next prompt. */
@@ -152,6 +159,3 @@ export interface MergeJson {
   /** The merge brought the source's line up to its turn of this number. */
   through: number;
 }
-
-export const MERGE_WAYS = ["message", "blocks", "turns"] as const;
-export type MergeWay = (typeof MERGE_WAYS)[number];

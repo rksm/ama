@@ -20,6 +20,7 @@ import {
   antigravityTranscriptBytes,
   checkAntigravityRewind,
   copyAntigravityConversation,
+  cutAntigravityCopy,
   cutAntigravityDb,
   removeAntigravityConversation,
   writeAntigravitySwitchMarker,
@@ -780,6 +781,14 @@ export async function startAntigravity(
         dstId: sessionId,
       });
       created = true;
+      if (from.cut) {
+        try {
+          cutAntigravityCopy(configDir, sessionId, from.cut.next);
+        } catch (err) {
+          removeAntigravityConversation(configDir, sessionId);
+          throw err;
+        }
+      }
     }
     try {
       live = await openProcess(
