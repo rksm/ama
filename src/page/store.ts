@@ -72,7 +72,10 @@ export function storeState(): State {
   };
 }
 
-/** Applies a change of the stream. */
+/**
+ * Applies a change of the stream. The org notes' event "org" changes no part
+ * of the store: the notes page reads the files again (notes.ts).
+ */
 export function apply(change: Change): void {
   if (change.type === "state") {
     store.loaded = true;
@@ -128,7 +131,6 @@ export function apply(change: Change): void {
     store.linkedFrom = linksBetween(store.notes.values());
     store.noteProblems = change.problems;
   } else if (change.type === "agents") {
-    // The org notes' event waits for the new notes page (ORG-NOTES.org, step 3).
     const target = store.targets.get(change.target);
     if (!target) return;
     for (const agent of change.upsert)
