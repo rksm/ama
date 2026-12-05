@@ -14,7 +14,6 @@
 // (draw), so that is where the rule is checked.
 
 import type { Entry } from "../conversation/entries.ts";
-import { headingLevel } from "../shared/org.ts";
 import { recentEntries } from "./completion.ts";
 import { orgCopyOf } from "./org-editor.ts";
 
@@ -144,29 +143,19 @@ export function follow(
  * Whether a pause in the typing asks for a suggestion: never in an empty
  * box, anywhere while `insideText` (config.yaml's
  * completion.copilot-inside-text) holds, and else only at the end of the
- * text. The prompt box's end is the end of its draft: nothing but white
- * space follows the cursor. In an editor of org source (`org`), where one
- * rarely writes at the file's end, it is the end of a paragraph: nothing
- * but white space follows the cursor on its line, and the next line is
- * blank, a heading, or missing. So a new paragraph, a new last item of a
- * list, and the last line of a note's text ask, and an edit in the middle
- * of a paragraph or a list does not.
+ * cursor's line (nothing but white space follows the cursor before the next
+ * newline or the end of the text).
  */
 export function pauseAsks(
   value: string,
   cursor: number,
   insideText: boolean,
-  org: boolean,
 ): boolean {
   if (value === "") return false;
   if (insideText) return true;
-  if (!org) return value.slice(cursor).trim() === "";
   const lineEnd = value.indexOf("\n", cursor);
-  if (lineEnd < 0) return value.slice(cursor).trim() === "";
-  if (value.slice(cursor, lineEnd).trim() !== "") return false;
-  const nextEnd = value.indexOf("\n", lineEnd + 1);
-  const next = value.slice(lineEnd + 1, nextEnd < 0 ? undefined : nextEnd);
-  return next.trim() === "" || headingLevel(value, lineEnd + 1) > 0;
+  const rest = lineEnd < 0 ? value.slice(cursor) : value.slice(cursor, lineEnd);
+  return rest.trim() === "";
 }
 
 export interface Copilot {
@@ -242,8 +231,6 @@ export function createCopilot(options: {
   on: () => boolean;
   delay: () => number;
   insideText: () => boolean;
-  /** Whether the box holds org source, where a pause asks at the end of a paragraph (pauseAsks). */
-  org: boolean;
   busy: () => boolean;
   maxHeight: () => number;
   echo: (text: string) => void;
@@ -402,7 +389,6 @@ export function createCopilot(options: {
         box.value,
         box.selectionStart,
         options.insideText(),
-        options.org,
       );
       if (!shown && asks) void ask(false, false);
     }, options.delay());
