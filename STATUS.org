@@ -1,0 +1,171 @@
+#+TITLE: all-my-agents: Internal Status and Logs
+#+DATE: [2026-12-05 Sat]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec and plan for the internal status and logs view (=/status= and =/status/log/…=), its log capture, its operational controls, and its matching CLI commands. =BRIEF.org= stays the spec of the app; once this change finishes and holds in use, its design folds into =BRIEF.org= and this file goes.
+
+To track progress:
+
+1. Before starting a step, set it to ~DOING~ and add your name and date to its "Who" line.
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~ and record the commit and findings in "Result".
+4. Put each new fact into [[*Facts]] with its source and date.
+5. When a decision changes, add a new row in [[*Decisions]] and strike the old row with ~+…+~.
+
+* Where it stands
+
+Designed on 2026-12-05 with Robert across four interactive QA rounds by meta agent ~ama-silver-pelican-47t7q~. Interactive HTML mockups are ready for Robert's review before Step 1 begins.
+
+* Goal
+
+Give Robert one place inside ~ama~ to see every runtime component — dashboard servers, remote machines and SSH watches, connected Ama desktop apps, open browser pages, internal server subsystems, live-change history, and agent runners — with live metadata, resource usage, operational controls, and live-streaming logs.
+
+When anything fails (such as an agent that closes right after Resume with "Its runner's log says why"), Robert can jump straight to its log — both =runner.log= and its OS unit journal — or open it beside the conversation in a split window.
+
+* Terms
+
+- Component :: a runtime piece of ~ama~ shown on =/status=: a dashboard server, a remote machine/watch, a connected Ama desktop app, an open browser page, a server subsystem, the live-change log, or a runner (open or closed).
+- Log target :: an addressable log stream of a component, with its own buffer URL =/status/log/<kind>/…=, API path =/api/status/logs/…=, and stable Markdown link =ama:log:<kind>:…=.
+- Log link :: a link of the form =[label](ama:log:<kind>:…)= (with optional ~?source=…~), mirroring agent links (~ama:<machine>:<id>~) and note links (~ama:note:<id>~). Clicking it opens the standalone log buffer in the dashboard; agents read it with ~ama logs <link>~.
+- Unit journal :: the OS-level output of a systemd user unit (~journalctl --user -u …~ on Linux) or launchd job (=launchd.log= for runners, =~/Library/Logs/all-my-agents.log= for the dashboard on macOS).
+- Transient error :: a recent error event from the server, an Ama app, or a browser page that clears from the ambient health badge once acknowledged or viewed on =/status=.
+- Persistent issue :: an ongoing unhealthy state (crashed/failed runner, diverged live sync, outdated Ama bootstrap, failed apply/rollback) that stays in the ambient health badge until resolved.
+
+* Decisions
+
+Settled with Robert on 2026-12-05 across four QA rounds:
+
+| Topic | Decision |
+|-------+----------|
+| Scope | Full runtime inventory: dashboard server(s), remote machines (SSH watch & live sync), connected Ama desktop apps, open browser pages, live-change log, server subsystems (Copilot LSP/llama, quota poller & usage stream, auto-summaries, MCP OAuth logins), and runners (open + closed). |
+| Route & name | =/status= ("Status") as a top-level buffer in the ~ama~ menu, ~C-x b~ buffer list, and ~M-x status~. Direct "View log" links from failure notices, conversations, and =/closed=. |
+| Default key | None (~keys: []~ in =keys.ts=, matching =/stats=, =/quota=, and =/closed=); bindable in =config.yaml=. |
+| Log opening | Hybrid: inline docked detail pane on =/status= (side-by-side on wide windows, bottom/stacked on narrow windows) AND standalone buffer URLs (=/status/log/…=) for split windows (~C-x 2~/~C-x 3~), other-window (~o~), and direct links. |
+| Streaming | Load recent tail immediately + live Follow mode over SSE (~tail -f~), auto-following running components and pausing automatically when scrolled up (resume at bottom or ~f~). |
+| Grouping | Group by component kind (Machines & Servers, Clients, Subsystems, Runners) with a compact health/live-commit header strip and a machine filter bar. |
+| Closed runners | Show open runners plus recently closed/failed runners (last 24 h or errored) by default, with a toggle and search to browse all older closed runners (~1,860+ on storm). |
+| Runner dual logs | Default to =runner.log= with a source switcher inside the log viewer (~runner.log~ \vert ~Unit journal~ \vert ~Merged~) and a badge when the unit journal has errors. |
+| Remote machines | Inspect over SSH for runners, live-change log, OS metrics, and (where a dashboard service runs, e.g. airy) that dashboard's service status and log too. |
+| OS metrics | Show CPU %, RSS memory per process, machine load, and state-dir disk free — polled only while =/status= is open. |
+| Log capture | Server: in-memory ring buffer + OS service logs (~journald~ / ~launchd.log~). Ama desktop app: rotating local log file + stream to backend (hooked in hot-swappable ~logic.ts~ plus optional early-boot capture in ~bootstrap.ts~). Browser pages: capture ~window.onerror~, ~unhandledrejection~, ~console.warn~, ~console.error~ into a per-page server ring buffer (retained briefly after disconnect/reload). |
+| Log viewer tools | Text/regex filter, level/source filter, ANSI color rendering (reusing =ansi.ts=), local-time timestamps, load-earlier pagination, line-wrap toggle, copy, and open in ~$EDITOR~ (~C-c '~). |
+| Actions | Full operational controls with confirmation dialogs on disruptive ones: Open conversation, Restart runner, Reload runner logic, Reconnect machine / Retry live sync, Restart Copilot LSP, Restart dashboard server (local & remote), and Live undo. |
+| Ambient badge | Subtle badge in the ~ama~ menu and overview mode line for crashed/failed runners, diverged live sync, outdated Ama bootstrap, failed applies/rollbacks, and recent server/app/page errors. Offline machines do not trigger it. Transient errors clear when acknowledged or after viewing =/status~; persistent issues stay until fixed. |
+| CLI parity | Add ~ama status~ and ~ama logs <component> [--follow] [--source …]~ backed by the same endpoints and machine commands. |
+| Log links | Add =ama:log:<kind>:…= links (mirroring =ama:<machine>:<id>= and =ama:note:<id>=): copyable from =/status= and =/status/log/…=, insertable via ~C-x i~, clickable across conversations/notes/Clippy/~o~ picker, accepted directly by ~ama logs~, and documented in agent ~INSTRUCTIONS~ + a built-in ~logs~ skill. |
+
+* Facts
+
+- 2026-12-05 (=src/runner/runner.ts=, =src/runner/holder.ts=): runners write ISO-timestamped lines to =<state>/sessions/<session>/agents/<id>/runner.log=, including direnv and harness stderr (which may contain ANSI SGR escape sequences).
+- 2026-12-05 (=src/runner/units.ts=): runner OS unit logs live in ~journalctl --user -u ama-agent-<session>-<id>.service~ on Linux and =launchd.log= in the agent dir on macOS. Dashboard service logs live in ~journalctl --user -u all-my-agents.service~ on Linux and =~/Library/Logs/all-my-agents.log= on macOS (=nix/module.nix=).
+- 2026-12-05 (=src/live/commands.ts=, =src/server/page-streams.ts=): =GET /api/pages= already lists open browser frames (~page/<id>~) and connected Ama desktop apps (~app/<id>~) with ~code~, ~bootstrap~, ~commit~, ~path~, and ~since~.
+- 2026-12-05 (=src/server/closed.ts=): =GET /api/closed/:machine/:id/log= currently returns only the last ~LOG_LINES~ of =runner.log= for closed agents; open agents have no dashboard log route.
+- 2026-12-05 (=storm=): =~/.local/state/all-my-agents/sessions/storm/agents/= holds ~1,860 agent folders, so closed-runner listing must stay lazy/filtered by default.
+- 2026-12-05 (=src/server/meta.ts=, =src/live/apply.ts=): =config.yaml='s ~meta-repo~ names the local git checkout; ~undo()~ requires a clean worktree at ~live~'s head, so a server-triggered Live undo can create a temporary detached worktree at ~live~, run ~undo()~, and remove the worktree.
+- 2026-12-05 (=src/app/bootstrap.ts=, =src/app/logic.ts=): =logic.ts= runs in the Electron main process alongside =bootstrap.ts= and swaps live on apply without raising ~BOOTSTRAP~. Hooking console/process/webContents errors in =logic.ts= activates desktop app log capture immediately on apply; optional pre-attach capture in =bootstrap.ts= can ride along without forcing a bootstrap bump.
+
+* Design
+
+** Architecture & data flow
+
+1. *Local & remote probe (~ama status-probe~ / internal server aggregator):*
+   - The server already knows in memory: live/last-good pointers, its own commit/PID/start time, remote machines and SSH watch state, live-sync status, open pages and connected Ama apps (=PageStreams=), Copilot LSP state, Quota poller & CLIProxyAPI usage stream state, Auto-summaries running/queued counts, active MCP logins, open runners, and closed agents.
+   - Only while at least one =/status= client is subscribed (SSE =GET /api/status/events=), the server runs a lightweight metrics poll (every ~3 s) for local PIDs (=/proc= on Linux, ~ps~ on macOS), system load, state-dir disk free (~statfs~), and per-online-remote-machine status snapshots over SSH (=ama machine-status= with a cache/backoff so unreachable or older machines never block the page).
+   - Remote machines running older ~ama~ without the probe command still show their SSH watch, live sync, and runner records with a quiet note ("sync or deploy ama for OS metrics and remote service logs").
+
+2. *Log capture:*
+   - *Server ring buffer (=src/server/log-buffer.ts=):* wraps ~console.log~, ~console.warn~, ~console.error~ (and structured subsystem loggers) into a 2,000-entry in-memory ring buffer with ~{ seq, ts, level, source, text }~. Combined with ~journalctl --user -u <unit>~ (Linux) or =~/Library/Logs/all-my-agents.log= (macOS) for history across restarts.
+   - *Browser page error buffer (=POST /api/pages/:id/logs=):* =src/page/frame.ts= hooks ~window.onerror~, ~unhandledrejection~, ~console.warn~, and ~console.error~ (avoiding feedback loops), batches entries every ~500 ms, and posts to the server. Server stores up to 500 entries per ~page/<id>~ and retains disconnected pages that had errors for 15 minutes (capped at 20 disconnected pages).
+   - *Ama desktop app log capture (=src/app/logic.ts=, optional early capture in =src/app/bootstrap.ts=):* intercepts main-process ~console.log/warn/error~, ~uncaughtException~, ~unhandledRejection~, and tab ~render-process-gone~ / fatal load events; appends to a rotating local file (=<userData>/logs/ama-app.log=, 2 MB × 2) and batches entries to =POST /api/app/:id/logs= so =/status= can view and live-tail them.
+   - *Runner logs:* reads =runner.log= directly (local) or via ~ama agent log~ extended with ~--lines~, ~--before~, ~--follow~, and ~--source runner|unit|merged~ (remote over SSH). Keeps ANSI SGR sequences intact for rendering via =src/page/ansi.ts= (stripping only in plain CLI mode when not a TTY).
+   - *Subsystems & live history:*
+     - Live history reads =code/log.jsonl= (local or remote ~ama live log --json~).
+     - Quota subsystem exposes poller errors + =quota-policy-events.jsonl= + usage-stream events.
+     - Copilot LSP captures stderr lines from the language server child process into a ring buffer.
+     - Auto-summaries records refresh job starts, finishes, and errors into a ring buffer.
+     - SSH watch captures stderr and reconnect reasons per machine into a ring buffer.
+
+3. *Log addressing & streaming API:*
+   - =GET /api/status= — full runtime snapshot (header, machines/servers, clients, subsystems, open + recent/failed runners, health issues).
+   - =GET /api/status/runners?machine=…&closed=all&q=…&limit=…&offset=…= — paginated/searchable closed runners.
+   - =GET /api/status/events= — SSE stream pushing health/component updates and 3 s OS metrics while =/status= is open.
+   - =GET /api/status/logs/<kind>/<id>?source=…&lines=500&before=<cursor>= — paginated log chunk (JSON entries with timestamp, level, source, raw text, plus ~hasMore~ and ~nextBefore~ cursor).
+   - =GET /api/status/logs/<kind>/<id>/stream?source=…&after=<cursor>= — SSE live tail (~tail -f~). For remote components, spawns one SSH follow command and kills it immediately on client disconnect / abort signal.
+   - =POST /api/status/logs/<kind>/<id>/editor= — writes/opens the log in ~$EDITOR~ (respecting =config.yaml='s viewer/editor setting and tests' stand-in ~editor~).
+   - =POST /api/status/issues/ack= — acknowledges current transient errors (server/app/page) so the ambient health badge clears them until a new error arrives.
+
+4. *Operational actions API (POST, with UI confirmation dialogs on disruptive actions):*
+   - Runner: reload logic (=POST /api/status/runners/:machine/:id/reload=), restart runner (reuses existing restart route), open conversation.
+   - Machine: reconnect SSH watch (=POST /api/status/machines/:machine/reconnect=), retry live sync (=POST /api/status/machines/:machine/sync=).
+   - Subsystem: restart Copilot LSP (reuses =POST /api/copilot/restart=), refresh quota now (reuses =POST /api/quota=).
+   - Dashboard server: restart local or remote dashboard service (=POST /api/status/servers/:machine/restart= — schedules systemd/launchd restart after returning 202 so the UI shows reconnecting and recovers smoothly).
+   - Live changes: undo last live apply (=POST /api/status/live/undo= — creates a temporary detached worktree of ~meta-repo~ at ~live~, runs ~undo()~, cleans up worktree, streams/returns result).
+
+5. *UI layout & keyboard navigation (=src/page/status.ts=, =src/page/status-log.ts=, =src/page/status.css=):*
+   - *Mode line:* matches =/quota= and =/stats= (cool grey/slate `.mode-line` with `← Overview`, `Status`, live commit pill `live 8c6a84c`, issue badge / `Ack`, `Live undo`, `Refresh g`).
+   - *Chip line:* machine filter chips (`All`, `storm`, `agent-1`, `airy`, …), quick search input, and `Show all closed` toggle.
+   - *Hybrid layout:*
+     - Wide container (~>= 960 px~): two-pane split when a component log is open — scrollable component ledger on the left (~46%–52%), docked live log viewer on the right (resizable splitter, closeable with ~q~ or ~×~).
+     - Narrow container (~< 960 px~): stacked/bottom drawer for the inline log viewer, with one-click pop-out to =/status/log/…=.
+   - *Standalone log buffer (=/status/log/<kind>/<id>=):* full-window log viewer registered as a real buffer in =frame.ts= & =buffers.ts=, so ~C-x 2~ / ~C-x 3~ split windows, ~o~ (open in other window), reload state restoration, and direct links from agent error notices all work natively.
+   - *Keys on =/status=:* ~n~/~p~ (next/prev component), ~RET~ (open/focus log inline), ~o~ (open log in other window as standalone buffer), ~g~ (refresh), ~/~ (filter components), ~f~ (toggle Follow in active log), ~w~ (toggle line wrap), ~C-c '~ (open log in ~$EDITOR~), ~R~ (restart selected component with confirm), ~q~ (close inline log pane).
+   - *Ambient health badge:* compact status pill in the overview mode line (next to `ama` or machines) and an item badge on `Status` in the `ama` menu; hidden when healthy, amber/red dot + count when issues exist, tooltip lists issues, click opens =/status=.
+
+6. *Log links (=ama:log:…=):*
+   - *Syntax (shared in =src/view/agent-links.ts=):*
+     - Runner: =ama:log:runner:<machine>:<id>= (optional ~?source=runner|unit|merged~)
+     - Dashboard server: =ama:log:server:<machine>= (optional ~?source=ring|journal~)
+     - SSH watch: =ama:log:watch:<machine>=
+     - Live-change history: =ama:log:live:<machine>=
+     - Ama desktop app: =ama:log:app:<app-id>=
+     - Browser page: =ama:log:page:<page-id>=
+     - Server subsystem: =ama:log:subsystem:<name>= (~copilot~, ~quota~, ~auto~, ~mcp~)
+     - ~agentName()~ rejects ~ama:log:~ (just as it rejects ~ama:note:~), so no machine may be called ~log~.
+   - *Following in the UI:* =src/page/markdown.ts= renders valid =ama:log:= URLs as clickable links to =/status/log/…= (so Ctrl/middle-click opens a new tab); =src/page/frame.ts='s ~followLink()~ opens the standalone log buffer in the link's window (or other window / active window from Clippy); =src/page/keyboard.ts='s ~o~ link picker lists and opens them alongside agent and note links. Works in conversations, prompts, replies, side chats, Clippy, and notes.
+   - *Creating & inserting links:* =/status= component rows and the log viewer header include a "Copy link" button (and ~w I~ key) that copies a Markdown link such as =[explain-plugin-system-1 · unit journal](ama:log:runner:storm:explain-plugin-system-1?source=unit)=. The prompt box's ~C-x i~ link picker also offers log links (servers, machines, clients, subsystems, and runners).
+   - *Agent awareness:* =INSTRUCTIONS= in =src/runner/skills.ts= explains =ama:log:…= links right alongside agent and note links: agents read a log link with ~ama logs ama:log:…~ and link logs the same way when pointing Robert at one. A short built-in skill =src/runner/skills/logs/SKILL.md= documents ~ama status~, ~ama logs~, source flags, and =ama:log:…= syntax.
+
+7. *CLI parity (=src/cli.ts=):*
+   - ~ama status [--json] [--machine LABEL]~ — prints compact summary of live commit, servers/machines, clients, subsystems, active issues, and runners (with their ~ama:log:…~ links in ~--json~ and detail output).
+   - ~ama logs <target|ama:log:…> [--machine LABEL] [--source runner|unit|merged|ring|journal] [--lines N] [--follow]~ — accepts either a shorthand target (~server~, ~runner/<id>~, ~app/<id>~, ~page/<id>~, ~watch/<machine>~, ~live~, ~copilot~, ~quota~, ~auto~) or any ~ama:log:…~ link directly.
+
+* Implementation plan
+
+** TODO Step 1: Log capture foundation (server, pages, Ama desktop app, runner logs)
+- Who:
+- Result:
+- [ ] Add =src/server/log-buffer.ts= (structured ring buffer + console hook + subsystem buffers for copilot, quota, auto-summaries, SSH watch).
+- [ ] Extend =src/runner/commands.ts= and =src/runner/units.ts= for paginated/streaming =runner.log=, OS unit journal (~journalctl~ / ~launchd.log~), merged chronological output, and ANSI-preserving mode.
+- [ ] Add browser error/warn capture & batched uploader in =src/page/frame.ts= -> =POST /api/pages/:id/logs= with retention after disconnect.
+- [ ] Add Ama desktop app log capture (rotating local file + backend stream) in =src/app/logic.ts= (and optional early-boot capture in =src/app/bootstrap.ts= without raising ~BOOTSTRAP~).
+- [ ] Unit tests for ring buffer, runner log pagination/merge, page log retention, and app log rotation.
+
+** TODO Step 2: Runtime aggregator, OS metrics probe, and HTTP/SSE API
+- Who:
+- Result:
+- [ ] Add =src/server/status.ts= aggregating local + remote machines, servers, clients, subsystems, open + recent/failed runners, and health issue tracking (persistent vs. transient + ack).
+- [ ] Add on-demand OS metrics probe (=/proc= on Linux, ~ps~ on macOS, loadavg, state-dir disk free) polled only while =/status= SSE listeners exist, plus remote ~ama machine-status~ over SSH with graceful fallback for older remote ~ama~.
+- [ ] Add log read/tail SSE routes (=/api/status/logs/…=) and ~$EDITOR~ opener (using server's ~editor~ stand-in for tests).
+- [ ] Add operational action routes (runner reload/restart, machine watch reconnect & live sync retry, dashboard service restart local & remote, live undo via temporary detached worktree of ~meta-repo~).
+- [ ] Unit and server integration tests (with test stand-ins, zero touches to real systemd/SSH/editor).
+
+** TODO Step 3: =/status= page, standalone =/status/log/…= buffer, and ambient health badge
+- Who:
+- Result:
+- [ ] Register =/status= and =/status/log/…= buffers in =src/page/buffers.ts=, =src/page/frame.ts=, =src/page/buffer-menu.ts=, =src/page/main.ts= (`ama` menu), and =src/page/keys.ts=.
+- [ ] Build =src/page/status.ts=, =src/page/status-log.ts=, and =src/page/status.css= implementing the approved mockup: health header, machine filter, component sections, hybrid inline/standalone log viewer, runner source switcher, live Follow SSE, text/regex & level filter, ANSI rendering (=ansi.ts=), local timestamps, load-earlier, wrap, copy, ~$EDITOR~, and confirmation dialogs for disruptive actions.
+- [ ] Wire direct "View log" links on failure notices (conversation/closed resume failures, start errors), conversation page actions, and =/closed=.
+- [ ] Implement =ama:log:…= parsing/formatting in =src/view/agent-links.ts= and =src/page/agent-links.ts=, Markdown rendering in =src/page/markdown.ts=, navigation in =src/page/frame.ts= and =src/page/keyboard.ts= (~o~ picker), "Copy link" (~w I~) in the log viewer and =/status= rows, and log link insertion in ~C-x i~ (=src/page/agent-panel.ts=).
+- [ ] Add ambient health badge to overview mode line and `ama` menu (excluding offline machines; clearing transient errors on ack/view).
+- [ ] Add headless Chrome checks in =test/keys-status.ts= (and responsive widths in =test/keys-widths.ts=).
+
+** TODO Step 4: CLI parity (~ama status~, ~ama logs~), agent instructions, and docs
+- Who:
+- Result:
+- [ ] Add ~ama status~ and ~ama logs~ (accepting ~ama:log:…~ links directly) in =src/cli.ts= (and tests in =src/cli.test.ts=).
+- [ ] Update ~INSTRUCTIONS~ in =src/runner/skills.ts= and add built-in skill =src/runner/skills/logs/SKILL.md= so every agent knows how to read and write =ama:log:…= links.
+- [ ] Run full verification (~just check~, ~just test~, ~just smoke~, ~just keys~, ~just app~ where touched).
+- [ ] Apply live, verify in use, fold settled design into =BRIEF.org=, and remove =STATUS.org=.
