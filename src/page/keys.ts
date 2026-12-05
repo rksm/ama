@@ -438,6 +438,11 @@ export const WINDOWS = {
       keys: ["C-c n s"],
     },
     {
+      name: "old-notes",
+      label: "Open the old notes page, of the Markdown notes",
+      keys: [],
+    },
+    {
       name: "search-sessions",
       label: "Search all sessions",
       keys: ["M-s r"],
@@ -2785,6 +2790,69 @@ export const OLD_NOTES = [
 ] as const satisfies Table;
 
 /**
+ * The notes page's bindings (notes.ts; ORG-NOTES.org, "The notes page" and
+ * "Keys"): the tree of the notes folder beside the document of one file.
+ * Either the tree or the document has the keys. The selected item is a row
+ * of the tree, which the document follows.
+ */
+export const NOTES = [
+  {
+    title: "The tree and the document",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Next row of the tree, or in the document the next heading",
+        keys: ["n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label:
+          "Previous row of the tree, or in the document the previous heading",
+        keys: ["p", "↑"],
+      },
+      { name: "first-row", label: "First row of the tree", keys: ["M-<"] },
+      { name: "last-row", label: "Last row of the tree", keys: ["M->"] },
+      {
+        name: "open-row",
+        label: "Open the folder or the file, to show what it holds",
+        keys: ["→", "TAB"],
+      },
+      {
+        name: "close-row",
+        label:
+          "Close the folder or the file, or go to the one that holds the row",
+        keys: ["←"],
+      },
+      {
+        name: "into-document",
+        label: "Go into the document, at the file or the heading of the row",
+        keys: ["RET"],
+      },
+      {
+        name: "to-tree",
+        label: "Go from the document back to the tree, at the document's row",
+        keys: ["u"],
+      },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "overview", label: "Back to the overview", keys: ["q"] },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The keys of the palette (palette.ts), the same on every page. They apply
  * in the palette's text field, as an "everywhere" section does, so none may
  * type a character.
@@ -2875,6 +2943,7 @@ export const TABLES = {
   stats: STATS,
   quota: QUOTA,
   search: SEARCH,
+  notes: NOTES,
   "old-notes": OLD_NOTES,
   palette: PALETTE,
 } as const;

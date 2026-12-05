@@ -531,6 +531,7 @@ keys:
     quota: []
     notes: [C-c n a]
     new-note: [C-c n s]
+    old-notes: []
     jump: [M-j]
     backward-block: [C-c C-p]
     forward-block: [C-c C-n]
@@ -845,6 +846,16 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
+  # The notes page at /notes: the tree of the notes folder beside a file.
+  notes:
+    next-row: [n, ↓]
+    previous-row: [p, ↑]
+    first-row: [M-<]
+    last-row: [M->]
+    open-row: [→, TAB]
+    close-row: [←]
+    into-document: [RET]
+    to-tree: [u]
   # The old notes page at /old-notes, until the org notes replace it.
   old-notes:
     next-row: [n]

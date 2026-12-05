@@ -663,6 +663,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/stats": framePage,
       "/quota": framePage,
       "/search": framePage,
+      "/notes": framePage,
       "/old-notes": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
       // Chrome ignores an SVG data: URL in a manifest and takes a changed icon

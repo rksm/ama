@@ -1250,5 +1250,5 @@ test("global pin and note shortcuts work on /closed, also from the search field"
   await press("/");
   expect(await focused()).toBe("q");
   await press("C-c n a");
-  await until(`location.pathname === "/old-notes"`);
+  await until(`location.pathname === "/notes"`);
 });

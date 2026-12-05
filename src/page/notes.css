@@ -1,0 +1,167 @@
+/* The notes page (notes.ts): the tree of the notes folder beside the
+   document of one file, as in docs/org-notes/mockups/notes.html. style.css
+   holds the colors, the themes, and the chrome. The import puts it first.
+   @scope keeps the rules here inside the page's root, and makes them win
+   over style.css's at the same specificity. */
+@import "./style.css";
+
+@scope (.notes-page) {
+  /* The page does not scroll: each part scrolls by itself. */
+  :scope {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  .mode-line .file {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 400;
+  }
+  .mode-line .file:empty {
+    display: none;
+  }
+  .notice {
+    margin: 8px 2ch 0;
+  }
+  .panes {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .tree,
+  .doc {
+    overflow: auto;
+    min-height: 0;
+  }
+  .tree {
+    flex: 0 0 clamp(200px, 31%, 320px);
+    padding: 6px 0 30px;
+    border-right: 1px solid var(--hdr-sep);
+    user-select: none;
+  }
+  .doc {
+    flex: 1;
+    min-width: 0;
+    padding: 18px 26px 60px;
+  }
+  .empty {
+    margin: 4px 10px;
+    color: var(--dim);
+  }
+
+  /* A row of the tree: an arrow, its name, and on the right its counts. */
+  .row {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    padding: 0 8px 0 calc(8px + var(--depth) * 14px);
+    font: 13px / 23px var(--mono);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .row .arrow {
+    width: 10px;
+    flex: none;
+    color: var(--dim);
+  }
+  .row .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row.folder .label {
+    font-weight: 600;
+  }
+  .row.heading .label {
+    font: 14px / 23px var(--prose);
+  }
+  .row .count {
+    margin-left: auto;
+    padding-left: 6px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .row .tie {
+    color: var(--note);
+  }
+  .row .word {
+    flex: none;
+    font: 600 11px var(--mono);
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .row .word.open {
+    color: var(--needs);
+    background: color-mix(in srgb, var(--needs) 14%, transparent);
+  }
+  .row .word.done {
+    color: var(--done);
+    background: color-mix(in srgb, var(--done) 14%, transparent);
+  }
+  .row .tags {
+    margin-left: auto;
+    display: flex;
+    gap: 3px;
+  }
+  .row .tag {
+    font-size: 11px;
+    color: var(--dim);
+    background: var(--hdr);
+    border-radius: 3px;
+    padding: 0 4px;
+  }
+  .row.problem .arrow,
+  .row .problem {
+    color: var(--blocked);
+  }
+  .row .problem {
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+
+  /* The document, until part 2 of step 3 renders it: the file's text. */
+  .org-text {
+    margin: 0;
+    max-width: 860px;
+    font: 15px / 25px var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* While the document has the keys, the tree's bar turns gray, as in a
+     window without the keys. */
+  :scope.in-document .tree {
+    --selected-bar: var(--dim);
+  }
+  .to-tree {
+    display: none;
+  }
+
+  /* In a narrow window, such as a phone's, only the part with the keys
+     shows: the tree, or the document with a way back to the tree. */
+  @container (max-width: 700px) {
+    .tree {
+      flex: 1;
+      border-right: 0;
+    }
+    :scope.in-document .tree,
+    :scope:not(.in-document) .doc {
+      display: none;
+    }
+    :scope.in-document .to-tree {
+      display: inline-flex;
+    }
+    :scope.in-document .mode-line .back,
+    :scope.in-document .mode-line h1 {
+      display: none;
+    }
+    .doc {
+      padding: 12px 14px 48px;
+    }
+  }
+}

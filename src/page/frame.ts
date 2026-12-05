@@ -139,6 +139,7 @@ import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
 import { openNoteList } from "./note-list.ts";
+import { openNotes } from "./notes.ts";
 import { openOldNotes } from "./old-notes.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
@@ -220,6 +221,7 @@ const OPENS: Record<BufferKind, Open> = {
   stats: openStats,
   quota: openQuota,
   search: openSearch,
+  notes: openNotes,
   "old-notes": openOldNotes,
   agent: openConversation,
   subagent: openConversation,
@@ -1132,8 +1134,8 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "all-notes": openAllNotes,
   notes: () => {
     const window = activeWindow();
-    if (!window || bufferOf(window.address) !== "/old-notes")
-      return show(active, "/old-notes");
+    if (!window || bufferOf(window.address) !== "/notes")
+      return show(active, "/notes");
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
   },
@@ -1142,6 +1144,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
     if (shownView?.view.newNote) shownView.view.newNote();
     else show(active, NEW_NOTE_ADDRESS);
   },
+  "old-notes": () => show(active, "/old-notes"),
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),

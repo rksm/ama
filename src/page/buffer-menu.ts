@@ -47,6 +47,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   stats: "Pages",
   quota: "Pages",
   search: "Pages",
+  notes: "Pages",
   "old-notes": "Pages",
   "closed-agent": "Closed",
   subagent: "Subagents",
@@ -96,6 +97,14 @@ export function openBufferMenu(
       {
         label: "Search",
         detail: "The text of all sessions, open, closed, and outside ama",
+        chip: page,
+      },
+    ],
+    [
+      "/notes",
+      {
+        label: "Notes",
+        detail: "The org files of the notes folder, as a tree beside a file",
         chip: page,
       },
     ],
