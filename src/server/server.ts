@@ -13,6 +13,7 @@ import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
 import framePage from "../page/frame.html";
 import { dashboardStateDir, type Env } from "../runner/paths.ts";
+import { LAUNCHD } from "../runner/units.ts";
 import { APP_ROUTES } from "../shared/app.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -229,7 +230,7 @@ export interface DashboardOptions {
 export async function startDashboard(options: DashboardOptions) {
   const statusLogs = options.statusLogs ?? new StatusLogs();
   const restoreConsole = options.captureConsole
-    ? installConsoleCapture(statusLogs.server)
+    ? installConsoleCapture(statusLogs.server, "server", LAUNCHD)
     : () => {};
   const removeCopilotLog = addCopilotLog(statusLogs.subsystems.copilot);
   try {

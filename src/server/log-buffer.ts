@@ -273,10 +273,15 @@ export class LogBuffer {
  * every call to the original method while recording a formatted line into
  * `buffer`. Guards against re-entrant logging from subscribers. Returns an
  * idempotent restore function.
+ *
+ * With `stamp`, each forwarded line starts with its ISO time, which
+ * `parseLogLine` reads back. macOS launchd writes the service's output to
+ * a file as it is, while systemd's journal times each line itself.
  */
 export function installConsoleCapture(
   buffer: LogBuffer,
   source = "server",
+  stamp = false,
 ): () => void {
   const origLog = console.log;
   const origWarn = console.warn;
@@ -290,7 +295,15 @@ export function installConsoleCapture(
       original: (...args: unknown[]) => void,
     ): ((...args: unknown[]) => void) =>
     (...args: unknown[]) => {
-      original.apply(console, args);
+      if (stamp) {
+        const time = new Date().toISOString();
+        original.call(
+          console,
+          `${time} ${format(...args).replaceAll("\n", `\n${time} `)}`,
+        );
+      } else {
+        original.apply(console, args);
+      }
       if (capturing) return;
       capturing = true;
       try {

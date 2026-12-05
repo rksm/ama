@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseLogLine } from "../runner/logs.ts";
 import type { LogEntry } from "../shared/status.ts";
 import {
   ClientLogStore,
@@ -113,6 +114,33 @@ test("LogBuffer subscribe receives live entries, isolates errors, and recentErro
   unsub2();
   buf.info("srv", "after-unsub", 5_000);
   expect(seen).toHaveLength(4);
+});
+
+test("installConsoleCapture with stamp times each line that it forwards", () => {
+  const origError = console.error;
+  const forwarded: string[] = [];
+  console.error = (...args: unknown[]) => forwarded.push(args.join(" "));
+  const uninstall = installConsoleCapture(new LogBuffer(20), "server", true);
+  const before = Date.now();
+  try {
+    console.error("reading %s failed\n  at %s", "x", "read.ts");
+  } finally {
+    uninstall();
+    console.error = origError;
+  }
+  // As the macOS service log reader reads the file back.
+  const entries = forwarded
+    .join("\n")
+    .split("\n")
+    .map((line) => parseLogLine(line, "journal", false));
+  expect(entries.map((e) => [e.level, e.text])).toEqual([
+    ["error", "reading x failed"],
+    ["info", "at read.ts"],
+  ]);
+  for (const e of entries) {
+    expect(e.ts).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
+    expect(e.ts).toBeLessThanOrEqual(Date.now());
+  }
 });
 
 test("installConsoleCapture intercepts console without recursion and restores cleanly", () => {
