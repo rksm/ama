@@ -1,0 +1,141 @@
+#+TITLE: Branches: conversations that branch and merge
+#+DATE: 2026-12-05
+#+STARTUP: show2levels
+
+This is the plan of the change "branches". While the change runs, this file is its spec. At its end, the design folds into =BRIEF.org=, what stays open moves to =docs/backlog.org=, and this file goes.
+
+* The idea
+
+A branch is an agent whose record says where its conversation left another agent's. A merge is a marked span that one branch adds to another branch's conversation. The log draws both, from the records and the transcripts, as a graph beside the conversation.
+
+Nothing else is new: a branch is today's fork with a link back, a merge by message or by blocks is a prompt with a marker, and a merge of turns is the harness switch's hand-over at the end of a live conversation instead of at its start.
+
+* Robert's decisions (2026-12-05, settled)
+
+- The overview of a conversation's branches is a git-like graph, in a log as magit's, in a window beside the conversation. The log reads oldest first, as the conversation does.
+- A branch can start at any block.
+- A side chat (=/btw=) is a branch without an agent, which can become a real one. A rewound part shows as a branch without an agent too.
+- A merge brings what a source branch found into a target branch. It moves no files, and git branches and worktrees stay as they are.
+- The merge box offers three ways: a message that the source drafts and Robert edits, picked blocks word for word, and all turns as history.
+- Today's Fork (=F=, =C-c f=) becomes "branch": the same copy, with the link back. There is one concept, not two.
+- Antigravity as a merge's target takes turns as one prompt with the turns as text. A writer for agy's store is a backlog item.
+- Workers (agents that an agent started) are no branches: they share no history.
+- Parts without a visible change go live as each is finished and reviewed. The pages wait on the branch =branches-ui= until Robert saw screenshots of the real pages and said yes.
+
+* Terms
+
+- Family :: an agent that is no branch (the root), and every branch below it, open and closed.
+- Branch point :: the place in the parent's conversation after which a branch left. A branch leaves after a whole turn: from a block inside a turn, after that turn's last block, since the harnesses fork and rewind at turn boundaries.
+- Own turns :: the turns of a branch's conversation that its parent's conversation does not hold.
+- Current branch :: the branch whose conversation last had the cursor, as magit's HEAD beside point.
+- Source, target :: a merge brings the source's turns into the target's conversation.
+
+* Behavior
+
+** Branches
+
+- A fork records the branch in the new agent's record: its parent and its branch point. The record keeps this when the agent closes, and a resume keeps it.
+- A fork can name a block of the source. The branch then holds the source's conversation up to the end of that block's turn, and nothing after it. Without a block, it leaves after the source's last finished turn, as a fork does today.
+- A fork that keeps a side chat leaves at the block where the side chat was asked, with the side chat as its first prompt, as today's "Keep as fork".
+- The server answers a conversation's family: each branch with its agent (or none, for a rewound part), its parent, its branch point, its own turns with their times, first lines, and context share, and the merges that its conversation holds. The CLI prints it.
+
+** Merges
+
+- A merge names a source, a target, and a way. The target is an open agent. The source is any branch of the same family, open or closed.
+- What comes over is the source's turns that the target's conversation does not hold yet: its turns since its line left the target's line, or since the last merge from this source, whose marker says how far it went. Turns that the source itself got by a merge stay out.
+  lessismore: a merge does not pass on what the source merged from a third branch. Revisit when Robert merges a branch that merged.
+- The three ways:
+  - message :: A prompt to the target. Its text is a draft that the server gets from the source with a side question, which starts no turn there, or the source's last reply for a closed source. Robert edits it.
+  - blocks :: A prompt to the target that quotes each picked prompt and reply word for word, with who wrote it and when.
+  - turns :: The turns go into the target's history as real user and assistant turns, with or without their tool calls and results. No turn starts: the model reads them with the next prompt.
+- Each way writes a marker that names the merge, the source with its harness and model, and how far the source was merged. For turns, the marker opens the merged span and a second marker ends it. The opening marker tells the model that another model wrote these turns with its own tools: without it, a model called a merged reply made up (research, live).
+- A merge of turns waits for the end of a running turn and runs before any queued prompt. A merge by message or by blocks is a prompt and queues as one.
+- Turns as history, per harness (research: =/tmp/ama-fork-mockups/research/merge-as-history.org=, each checked live by driving the harness directly, not through ama's runner):
+  - Claude Code :: messages into the running process's input, one at a time, each acknowledged. The acknowledgements are no turn ends.
+  - Codex :: =thread/inject_items= on the live thread. The parser learns to read the injected items.
+  - Pi :: entries appended to the live session file, ending with a =model_change= to the target's model, then =switch_session= to the same file.
+  - Antigravity, and any adapter without the call, and a merge too large for the window :: one prompt with the turns as text, with the same marker.
+- After a merge, the target's resume, fork, rewind, edit, and harness switch work as before. A rewind to a prompt before a merge drops the merge.
+- The conversation page shows one entry per merge, "Merged from <branch>", with the merged turns folded under it.
+
+** The log
+
+The log is a buffer of the frame for one family. It shows in a window beside the conversation, and at widths with one window in place of it.
+
+- One row per turn, oldest first, with the time, the graph's rails, the first line of the prompt, and the context share. A branch's newest row carries its label with the agent's status. The current branch's label is filled. A merge is a row with an edge from the source's lane.
+- A rewound part is a dashed lane and a side chat a dotted one, both without an agent.
+- Three levels: =1= one row per branch point and tip, =2= one row per turn, =3= replies too.
+- The conversation in the other window follows the log's cursor: it shows the row's branch at the row's block.
+
+| Key | In the log |
+|-----+-----------|
+| =n= =p= | Next and previous row. |
+| =M-n= =M-p= | Next and previous branch tip. |
+| =^= | The branch point of the row's branch, in its parent. |
+| =RET= | Go there: the row's branch becomes the current one, and the cursor moves to its conversation. |
+| =SPC= | Show the row's block without leaving the log. |
+| =TAB= | Fold a branch's rows into one. The root does not fold. |
+| =1= =2= =3= | The level. |
+| =q= | Back: the log's window goes, and the conversation shows what it showed before the log. |
+| =b= | Branch commands: new branch after the row's block, rename, close. |
+| =m= | Merge commands: the row's branch into the current one as a message (=m=), as picked blocks (=p=), as all its turns (=t=); the current one into the row's branch (=i=); a switch to close the source afterwards (=-k=). |
+| =z= | Side chat commands: ask at the row's block, keep as a branch, drop. |
+
+| Key | In the conversation |
+|-----+--------------------|
+| =C-x g= | Open the log, with the cursor on the row of the selected block. |
+| =C-c g= | The same commands as in the log, for the selected block. |
+| =M-n= =M-p= | Show the next and previous branch of the family in this window. |
+| =^= | The branch point of this conversation, in its parent's conversation. |
+| =F= | New branch after the selected block (today's Fork dialog, which names the block). |
+
+The command menus are transients as magit's: one key opens a menu of single keys, with switches. Check each key against the page's present keys and =docs/keys.org= before you take it; when one is taken, say so and propose another.
+
+** The conversation page
+
+- A branch's page folds the blocks that it shares with its parent into one line at the top, "N blocks from <parent>", which =TAB= opens.
+- After a block that branches leave from, a line names them, each as a chip that opens the branch.
+- The merge box sits above the prompt box, as the side chat's box does: source and target, the three ways as one row (=C-c C-t= steps to the next), the body of the way (the draft's text; a checklist of the source's prompts and replies with the last reply ticked; the count of turns and a switch for the tool calls), an estimate of the merge's share of the target's context, and =C-c C-c= to merge, =C-c C-k= to cancel.
+- A merge entry shows the source as a chip, and for turns a fold with the merged turns.
+
+The clickable mockup of all this is =/tmp/ama-fork-mockups/g1.html= (with =g.js=, =g1.js=, =g.css=, and screenshots in =shots/=). It shows the look and the flow that Robert approved. The app's own chrome, fonts, and components win over the mockup's.
+
+* The work
+
+Four chunks, each a worker in a worktree and on a branch of its own. A worker changes the files of its chunk. When it needs a change in another chunk's files, it tells the orchestrator.
+
+| Chunk | Branch | Owns | Goes live |
+|-------+--------+------+-----------|
+| A: the branch record | =branches-record= | The record's branch link, the fork at a block, the closed list, the family's answer (server, =src/view/branches.ts=, CLI) | When done |
+| B: merges | =branches-merge= | The markers, the reader of a branch's turns, the runner's merge, the adapters' calls, the text fallback, the parsers' merge entries, the server's merge and draft routes, the CLI, the live harness checks | When done |
+| C: the log | =branches-log= | The log buffer, its graph layout, its keys, the lanes of side chats and rewound parts, the conversation's =C-x g=, =M-n=, =M-p=, =^= | On Robert's word |
+| D: the conversation's side | =branches-page= | The transient menus and the branch and merge commands, the Fork dialog at a block, the merge box, the merge entries, the fold of shared blocks, the "branches leave here" lines | On Robert's word |
+
+A and B start first, and each commits what the others build on (the shared types and names, under "Contracts" below) as its first commit. C and D start from those commits. Whoever of C and D finishes second rebases onto the other and wires the log's =b=, =m=, and =z= to D's commands.
+
+** Contracts
+
+Each owner fills its part here in its first commit: the names, the types, and the JSON, as the code has them.
+
+*** A: the record's branch link and the family's answer
+
+*** B: the merge request, the markers, and the merge entries
+
+*** D: the commands that the log calls
+
+** Design notes
+
+Each chunk writes its design here while it works: what it built, where, and why, in the form that folds into =BRIEF.org=.
+
+*** A
+
+*** B
+
+*** C
+
+*** D
+
+** Open
+
+- A store writer for Antigravity, so that agy takes turns as real history.
+- What a merge passes on of the source's own merges.
