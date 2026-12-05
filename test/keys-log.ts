@@ -15,7 +15,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { OlderPage } from "../src/server/conversation.ts";
 import type { FamilyJson } from "../src/view/branches.ts";
@@ -60,12 +60,16 @@ const B3 = [
   46,
 ];
 const B4 = ["Make the token stateless, signed with the relay's key.", 30];
+const B5 = ["Add a test of a token that the relay did not sign.", 20];
 const C4 = ["Does it need Redis? Could the token be stateless?", 44];
 type Turn = typeof R1;
 
-/** A transcript of the turns, each a prompt and a reply a minute later, with the context's use. */
-function transcript(sessionId: string, turns: Turn[]): string {
-  let parent: string | null = null;
+/** A transcript of the turns, each a prompt and a reply a minute later, with the context's use, after the line `parent`. */
+function transcript(
+  sessionId: string,
+  turns: Turn[],
+  parent: string | null = null,
+): string {
   let used = 20_000;
   const line = (minutes: number, record: object) => {
     const uuid = crypto.randomUUID();
@@ -623,4 +627,39 @@ test("at a phone's width the log shows in place of the conversation, and RET and
   await waitFor(async () => (await addresses()).length === 1, "one window");
   expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${root}`);
   expect(await selected()).toBeDefined();
+});
+
+test("after a rewind, the log asks for the family again, though the agent's record shows no change", async () => {
+  await openLog();
+  // The family asks a second time, a second after its first answer named
+  // its agents. A turn after that only the transcript holds: no record
+  // changes, so nothing tells the log of it.
+  await Bun.sleep(2500);
+  const own = (await agentView(b))?.session?.value ?? "";
+  const file = join(PROJECT, `${own}.jsonl`);
+  const lines = (await Bun.file(file).text()).trimEnd().split("\n");
+  const { uuid } = JSON.parse(lines.at(-1) ?? "{}") as { uuid: string };
+  appendFileSync(file, transcript(own, [B5], uuid));
+  await until(
+    `!!document.querySelector(".buffer.conversation")?.textContent.includes(${JSON.stringify(String(B5[0]))})`,
+  );
+  const logShows = () =>
+    js<boolean>(
+      `${LOG}.textContent.includes(${JSON.stringify(String(B5[0]).slice(0, 20))})`,
+    );
+  // The reset of b to B3 rewinds to B4's prompt.
+  await js(
+    `${LOG}.querySelector('.log-row[data-key="${await rowKey(b, "prompt", String(B3[0]))}"]').click()`,
+  );
+  await until(
+    `${LOG}.querySelector(".log-row.selected")?.textContent.includes(${JSON.stringify(String(B3[0]).slice(0, 20))})`,
+  );
+  await press("b");
+  await press("x");
+  await until(`!!document.querySelector("dialog#rewind-dialog[open]")`);
+  expect(await logShows()).toBe(false);
+  await js(
+    `document.querySelector('#rewind-dialog button[value="rewind"]').click()`,
+  );
+  await waitFor(logShows, "the new turn in the log");
 });

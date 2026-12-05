@@ -6,8 +6,8 @@
 // A buffer watches the family of its agent until its signal aborts. The tab
 // asks the server when the first buffer watches, and again, at most once a
 // second, when the store says that the family changed: an agent of the
-// family took a turn (its seq grew), opened, or closed, or an agent appeared
-// whose branch names one of the family as its parent. The frame calls
+// family took a turn (its seq grew), rewound, opened, or closed, or an agent
+// appeared whose branch names one of the family as its parent. The frame calls
 // familiesChanged after each change of the store, which also asks again
 // after a failed ask. The answer reads transcripts, so the tab asks no more
 // often than that.
@@ -59,8 +59,9 @@ const machineOf = (name: string) =>
 
 /**
  * What the store holds of the family: each of its agents that is open,
- * with its seq, and each open agent whose branch names one of the family.
- * A change of it is a change of the family.
+ * with its seq and the rewind that no turn followed yet, and each open
+ * agent whose branch names one of the family. A change of it is a change
+ * of the family.
  */
 function digestOf(family: Family): string {
   const machine = machineOf(family.machine);
@@ -70,7 +71,9 @@ function digestOf(family: Family): string {
     const { id, seq, name, runner } = agent.record;
     const parent = runner.branch?.parent;
     if (family.agents.has(id) || (parent && family.agents.has(parent)))
-      parts.push(`${id}.${seq}.${name ?? ""}`);
+      parts.push(
+        `${id}.${seq}.${runner.rewindBytes ?? ""}.${runner.rewind ?? ""}.${name ?? ""}`,
+      );
   }
   return parts.sort().join(" ");
 }
@@ -192,6 +195,21 @@ export function watchFamily(
       if (watched.watchers.delete(heard) && !watched.watchers.size)
         drop(watched);
   });
+}
+
+/**
+ * Asks again for the family of the agent, after a change that the store may
+ * not show: only Claude's and Antigravity's rewinds reach the record, and
+ * the others change the transcript alone.
+ */
+export function askFamilyOf(machine: string, agent: string): void {
+  const label = machineOf(machine)?.label ?? machine;
+  for (const family of families)
+    if (family.machine === label && family.agents.has(agent)) {
+      // No digest of an open agent is empty, so an ask that runs asks again.
+      family.digest = "";
+      if (!family.asking) ask(family);
+    }
 }
 
 /** Asks again for each family whose agents changed in the store. The frame calls it after each change of the store. */

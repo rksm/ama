@@ -32,7 +32,8 @@ Carried over from the branches and merges, which went live on 2026-12-05 (see =B
 - [ ] *The log's current branch:* the log takes the conversation beside it as the current branch, also when the cursor was in another window meanwhile. Let the conversation pages tell the family which one had the cursor.
 - [ ] *The log's rows and an open menu:* a new answer of the family redraws the log's rows, so an open menu loses its anchor.
 - [ ] *A branch without a turn and without a shared turn:* it has no row in the log, since it leaves from nowhere. The fake harness's fork without a transcript is one. Revisit when a real harness answers such a branch.
-- [ ] *A transcript that changes without a turn:* the page asks for the family again only at a change of an agent's record, so a transcript that changes without one, such as a rewind written by hand, shows in the log only after a reload.
+- [ ] *A transcript that changes without a turn:* the page asks for the family again only at a change of an agent's record, so a transcript that changes without one, such as a rewind written by hand, or a Codex or Pi rewind from another tab, shows in the log only after a reload or the next turn.
+- [ ] *The family's second ask:* the digest of the first ask holds only the agent that was asked, so the first answer, which names the family's agents, always starts a second ask a second later (=src/page/family.ts=).
 - [ ] *A failing family:* after a failed ask, each change of the store asks again, at most once a second, also while the failure stays. Revisit when a failing family costs the server.
 - [ ] *Live checks after a merge:* ~just live-harnesses~ runs no rewind, fork, edit, or harness switch of the target after a merge. Add them.
 - [ ] *The harness matrix's other rows:* the rows of =HARNESS-FEATURE-MATRIX.md= other than merges and forks were last checked against older versions of Claude Code, Pi, and Antigravity than the ones that =flake.lock= pins. Recheck them.

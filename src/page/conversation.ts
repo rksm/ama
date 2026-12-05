@@ -165,7 +165,7 @@ import {
   type ResizablePane,
 } from "./dock-height.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
-import { watchFamily } from "./family.ts";
+import { askFamilyOf, watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
@@ -1281,6 +1281,8 @@ export function openConversation(
     };
     settleLocal();
     update();
+    // The log and the branches' pages show the dropped turns as a part.
+    askFamilyOf(machine, pane);
   }
 
   /** The running reply as the stream brought it, or null. */
