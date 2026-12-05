@@ -35,6 +35,13 @@ export type LaneKind = "root" | "branch" | "rewound" | "side";
 export interface Lane {
   /** The branch's key in the family, or "<agent ID>~side" for a side chat. */
   id: string;
+  /**
+   * The lane's key across answers, which its folds and its rows' keys use:
+   * its ID, or for a rewound part "<conversation>~rewound@<offset>", with
+   * the offset of its first prompt. A rewound part's ID moves while no turn
+   * followed its rewind.
+   */
+  key: string;
   kind: LaneKind;
   /** The agent's name, "rewound", or "btw". */
   name: string;
@@ -73,7 +80,7 @@ export interface Lane {
 export type RowKind = "prompt" | "reply" | "merge" | "side" | "start";
 
 export interface Row {
-  /** The row's key in the graph, which stays across levels and answers: "<lane>#<at>.<n>", "<lane>#side<i>" for a side chat's row, or "<lane>#start". */
+  /** The row's key in the graph, which stays across levels and answers: "<lane key>#<at>.<n>", "<lane key>#side<i>" for a side chat's row, or "<lane key>#start". */
   key: string;
   lane: Lane;
   kind: RowKind;
@@ -132,7 +139,7 @@ function laneRows(
     time: number | null,
     text: string,
   ): Row => ({
-    key: `${lane.id}#${entry.at}.${entry.n}`,
+    key: `${lane.key}#${entry.at}.${entry.n}`,
     lane,
     kind,
     number,
@@ -203,9 +210,15 @@ function contextAt(
   return branch.turns.find((turn) => turn.number === number)?.context ?? null;
 }
 
+/** The key of the lane of `branch` across answers (Lane.key). */
+export const laneKey = (branch: BranchJson): string =>
+  branch.agent || !branch.turns[0]
+    ? branch.id
+    : `${branch.conversation}~rewound@${branch.turns[0].prompt.at}`;
+
 /**
  * The graph of `family` with the tab's side chats `sides`, at `level`,
- * with the lanes whose keys `folded` holds folded. The root does not fold.
+ * with the lanes whose keys (Lane.key) `folded` holds folded. The root does not fold.
  */
 export function buildGraph(
   family: FamilyJson,
@@ -218,11 +231,13 @@ export function buildGraph(
   let age = 0;
   const lane = (
     id: string,
+    key: string,
     kind: LaneKind,
     fields: Pick<Lane, "name" | "agent" | "conversation" | "parent" | "shared">,
   ): Lane => {
     const made: Lane = {
       id,
+      key,
       kind,
       ...fields,
       // A folded lane hides the lanes below it, so the page comes from the family.
@@ -231,7 +246,7 @@ export function buildGraph(
           ?.address ?? null,
       color: kind === "branch" ? (age++ % 6) + 1 : 0,
       column: null,
-      folded: kind !== "root" && folded.has(id),
+      folded: kind !== "root" && folded.has(key),
       turns: 0,
       rows: [],
       from: null,
@@ -253,6 +268,7 @@ export function buildGraph(
     if (branch.parent !== null && !parent) continue;
     const made = lane(
       branch.id,
+      laneKey(branch),
       parent ? (branch.agent ? "branch" : "rewound") : "root",
       {
         name: branch.agent?.name ?? "rewound",
@@ -277,7 +293,7 @@ export function buildGraph(
         ? Number.POSITIVE_INFINITY
         : (branch.turns.findLast((turn) => turn.prompt.at <= at)?.number ??
           branch.shared);
-    const side = lane(`${agent}~side`, "side", {
+    const side = lane(`${agent}~side`, `${agent}~side`, "side", {
       name: "btw",
       agent: null,
       conversation: agent,
@@ -287,7 +303,7 @@ export function buildGraph(
     side.turns = exchanges.length;
     exchanges.forEach((exchange, i) => {
       const row = (kind: RowKind, text: string, part: string): Row => ({
-        key: `${side.id}#${part}${i}`,
+        key: `${side.key}#${part}${i}`,
         lane: side,
         kind,
         number: i + 1,
@@ -324,7 +340,7 @@ export function buildGraph(
   for (const l of shown)
     if (l.kind === "branch" && !l.rows.length && l.from)
       l.rows.push({
-        key: `${l.id}#start`,
+        key: `${l.key}#start`,
         lane: l,
         kind: "start",
         number: l.shared,

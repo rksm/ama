@@ -66,6 +66,7 @@ import {
   type Graph,
   type Lane,
   type Level,
+  laneKey,
   type Rail,
   type Row,
   railsOf,
@@ -220,12 +221,14 @@ export function openLog(
    */
   function begin(from: string): void {
     current = from;
+    folded.delete(from);
+    const branches = family.family?.branches ?? [];
     for (
-      let id: string | null | undefined = from;
-      id;
-      id = family.family?.branches.find((b) => b.id === id)?.parent
+      let branch = branches.find((b) => b.id === from);
+      branch;
+      branch = branches.find((b) => b.id === branch?.parent)
     )
-      folded.delete(id);
+      folded.delete(laneKey(branch));
     update();
   }
 
@@ -475,8 +478,8 @@ export function openLog(
         return echo(
           "The first conversation does not fold: 1 shows the overview",
         );
-      if (folded.has(row.lane.id)) folded.delete(row.lane.id);
-      else folded.add(row.lane.id);
+      if (folded.has(row.lane.key)) folded.delete(row.lane.key);
+      else folded.add(row.lane.key);
       update();
       const tip = graph?.lanes.find((lane) => lane.id === row.lane.id)?.tip;
       if (tip && tip.key !== row.key) {

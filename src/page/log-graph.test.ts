@@ -180,7 +180,7 @@ describe("buildGraph", () => {
     // b's first turn counts from the root's turn 2, where b left.
     expect(context("b#900.0")).toBeCloseTo(0.15);
     expect(context("b#1100.0")).toBeCloseTo(0.05);
-    expect(context("root@250#200.0")).toBeNull();
+    expect(context("root~rewound@200#200.0")).toBeNull();
   });
 
   test("level 3 adds the final replies, and level 1 keeps the starts, the parts, the merges, and the ends", () => {
@@ -219,6 +219,24 @@ describe("buildGraph", () => {
     expect(lane(graph, "b").folded).toBe(true);
     // The root does not fold.
     expect(lane(graph, "root").folded).toBe(false);
+  });
+
+  test("a rewound part keeps its rows' keys and its fold while its ID moves", () => {
+    // Until a turn follows the rewind, its ID names the conversation's end.
+    const moved = {
+      ...FAMILY,
+      branches: FAMILY.branches.map((b) =>
+        b.id === "root@250" ? { ...b, id: "root@4000" } : b,
+      ),
+    };
+    const key = "root~rewound@200";
+    for (const family of [FAMILY, moved]) {
+      const graph = buildGraph(family, NONE, 2, new Set([key]));
+      const rewound = graph.lanes.find((l) => l.kind === "rewound");
+      expect(rewound?.key).toBe(key);
+      expect(rewound?.folded).toBe(true);
+      expect(rewound?.rows.map((row) => row.key)).toEqual([`${key}#200.0`]);
+    }
   });
 
   test("a side chat is a lane after its agent's newest row, and comes last", () => {
@@ -347,7 +365,7 @@ describe("rowOfEntry", () => {
   test("finds the row of a block, also inside a turn and in a rewound part", () => {
     expect(rowOfEntry(graph, "b", { at: 1110, n: 0 })?.key).toBe("b#1100.0");
     expect(rowOfEntry(graph, "root", { at: 210, n: 0 })?.key).toBe(
-      "root@250#200.0",
+      "root~rewound@200#200.0",
     );
     expect(rowOfEntry(graph, "root", { at: 800, n: 0 })?.key).toBe(
       "root#700.0",
@@ -388,7 +406,7 @@ test("rowAddress names the page of the row's conversation at its block", () => {
     `/agents/storm/b#block=900.0.${(2500).toString(36)}`,
   );
   // A rewound part shows on the page of the agent that rewound.
-  expect(at("root@250#200.0")).toBe(
+  expect(at("root~rewound@200#200.0")).toBe(
     `/agents/storm/root#block=200.0.${(1500).toString(36)}`,
   );
   expect(at("b~side#side0")).toBe("/agents/storm/b");
