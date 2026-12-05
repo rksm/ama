@@ -69,9 +69,6 @@ interface NumberedEntry {
   entry: LogEntry;
 }
 
-const entryKey = (e: LogEntry): string =>
-  `${e.ts ?? ""}\0${e.source}\0${e.text}`;
-
 // ---------------------------------------------------------------------------
 // Reusable LogViewer component
 
@@ -235,7 +232,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   let loadError: string | null = null;
   let destroyed = false;
   let programmaticScroll = false;
-  let dedupBoundaryLeft = 0;
 
   let fetchController: AbortController | null = null;
   let earlierController: AbortController | null = null;
@@ -441,13 +437,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     if (entry.seq !== undefined) {
       if (seenSeqs.has(entry.seq)) return;
       seenSeqs.add(entry.seq);
-    } else if (dedupBoundaryLeft > 0) {
-      // Guard against duplicate lines at a reconnect boundary for file-backed
-      // logs that omit `seq`.
-      dedupBoundaryLeft--;
-      const key = entryKey(entry);
-      const recent = entries.slice(-16);
-      if (recent.some((item) => entryKey(item.entry) === key)) return;
     }
 
     const numbered: NumberedEntry = { uid: nextUid++, entry };
@@ -479,7 +468,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
   function openFollowStream(): void {
     closeStream();
     if (destroyed || signal.aborted || !follow) return;
-    dedupBoundaryLeft = entries.length > 0 ? 16 : 0;
     const url = buildLogStreamUrl(spec, tailCursor);
     const es = new EventSource(url);
     stream = es;
@@ -520,9 +508,6 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
         stream = null;
         streamClosed = true;
         renderHeader();
-      } else {
-        // Browser is attempting an automatic reconnect; dedup boundary lines.
-        dedupBoundaryLeft = 16;
       }
     };
   }

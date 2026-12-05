@@ -402,7 +402,11 @@ export function followLink(
  * window right away).
  */
 export function updateStatusIssues(issues: HealthIssue[]): void {
+  const unchanged =
+    store.statusIssues.length === issues.length &&
+    JSON.stringify(store.statusIssues) === JSON.stringify(issues);
   setStatusIssues(issues);
+  if (unchanged) return;
   for (const { buffer } of opened.values()) buffer.changed?.();
 }
 

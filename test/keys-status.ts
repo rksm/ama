@@ -124,8 +124,8 @@ test("confirm dialog cancels cleanly on n and / filters components on /status", 
   );
   expect(await text("#status-sections")).toContain("alpha");
 
-  // Select alpha, trigger Restart (R), and cancel with n.
-  await press("ESC");
+  // Leave the search box keeping the "alpha" filter, select alpha, trigger Restart (R), and cancel with n.
+  await press("RET");
   await press("n");
   await press("R");
   await until(`document.getElementById("status-confirm").open`);

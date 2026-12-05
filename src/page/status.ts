@@ -153,6 +153,8 @@ export function openStatus(
   // open log pane, filter, search, split ratio, scroll) lives inside view().
   let snapshot: StatusSnapshot | null = null;
   let loadError = "";
+  /** Monotonic counter bumped on every SSE push or Ack so stale GETs never win. */
+  let liveEpoch = 0;
 
   const views = new Set<{
     render(): void;
@@ -163,8 +165,6 @@ export function openStatus(
   };
 
   function applySnapshot(next: StatusSnapshot): void {
-    // Ignore an older GET answer arriving after a newer SSE snapshot.
-    if (snapshot && next.generatedAt < snapshot.generatedAt) return;
     snapshot = next;
     loadError = "";
     updateStatusIssues(next.issues);
@@ -172,6 +172,7 @@ export function openStatus(
   }
 
   async function fetchSnapshot(manual = false): Promise<void> {
+    const startedEpoch = liveEpoch;
     try {
       const res = await fetch("/api/status", { signal: bufferSignal });
       const body = (await res.json().catch(() => undefined)) as
@@ -181,6 +182,8 @@ export function openStatus(
       if (!res.ok || !body) {
         throw new Error(body?.error ?? `HTTP ${res.status}`);
       }
+      // Drop a non-manual GET if a newer SSE snapshot or Ack landed in flight.
+      if (!manual && liveEpoch !== startedEpoch) return;
       applySnapshot(body);
       if (manual) echo("Status refreshed");
     } catch (err) {
@@ -205,6 +208,7 @@ export function openStatus(
         const next = JSON.parse(
           (ev as MessageEvent<string>).data,
         ) as StatusSnapshot;
+        liveEpoch++;
         applySnapshot(next);
       } catch {
         // Ignore malformed snapshot.
@@ -218,6 +222,7 @@ export function openStatus(
           ackedAt?: number;
         };
         if (Array.isArray(next.issues)) {
+          liveEpoch++;
           updateStatusIssues(next.issues);
           if (snapshot) {
             snapshot = {
@@ -344,7 +349,11 @@ export function openStatus(
 
     let viewer: LogViewerHandle | null = null;
     let rowTargets = new Map<string, RowTarget>();
-    let activeConfirm: { run: () => Promise<void> } | null = null;
+    let pendingScrollTop: number | null =
+      typeof savedView.ledgerScrollTop === "number"
+        ? savedView.ledgerScrollTop
+        : null;
+    let cancelOpenConfirm: (() => void) | null = null;
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
     signal.addEventListener("abort", () => {
@@ -352,7 +361,8 @@ export function openStatus(
       closedController?.abort();
       viewer?.destroy();
       viewer = null;
-      activeConfirm = null;
+      cancelOpenConfirm?.();
+      cancelOpenConfirm = null;
       if (confirmDialog.open) confirmDialog.close("cancel");
     });
 
@@ -398,45 +408,50 @@ export function openStatus(
 
     function askConfirm(opts: ConfirmSpec): void {
       if (confirmDialog.open) return;
-      activeConfirm = { run: opts.run };
+      // Capture per-opening state and settle synchronously on confirm/cancel so
+      // a queued `close` event from an earlier opening can never drop or
+      // hijack a later opening (AGENTS.md, Lessons).
+      let settled = false;
+      const form = confirmDialog.querySelector("form");
+      const settle = (confirmed: boolean) => {
+        if (settled) return;
+        settled = true;
+        cancelOpenConfirm = null;
+        confirmDialog.removeEventListener("keydown", onKey);
+        confirmDialog.removeEventListener("close", onClose);
+        form?.removeEventListener("submit", onSubmit);
+        if (confirmed) void opts.run();
+      };
+      const onKey = (e: KeyboardEvent) => {
+        const key = keyName(e);
+        if (key === "y") {
+          e.preventDefault();
+          e.stopPropagation();
+          settle(true);
+          confirmDialog.close("confirm");
+        } else if (key === "n" || key === "C-g") {
+          e.preventDefault();
+          e.stopPropagation();
+          settle(false);
+          confirmDialog.close("cancel");
+        }
+      };
+      const onSubmit = (e: SubmitEvent) => {
+        settle(e.submitter === confirmOk);
+      };
+      const onClose = () => {
+        settle(confirmDialog.returnValue === "confirm");
+      };
+      cancelOpenConfirm = () => settle(false);
+      confirmDialog.addEventListener("keydown", onKey);
+      confirmDialog.addEventListener("close", onClose);
+      form?.addEventListener("submit", onSubmit);
       confirmTitle.textContent = opts.title;
       confirmDetail.textContent = opts.detail;
       confirmOk.textContent = opts.confirmLabel;
       confirmDialog.returnValue = "";
       confirmDialog.showModal();
     }
-
-    confirmDialog.addEventListener(
-      "keydown",
-      (e) => {
-        const key = keyName(e);
-        if (key === "y") {
-          e.preventDefault();
-          e.stopPropagation();
-          confirmDialog.close("confirm");
-        } else if (key === "n" || key === "C-g") {
-          e.preventDefault();
-          e.stopPropagation();
-          confirmDialog.close("cancel");
-        }
-      },
-      { signal },
-    );
-
-    confirmDialog.addEventListener(
-      "close",
-      () => {
-        // Ignore a stale queued close event after the dialog was already
-        // reopened for another confirmation (AGENTS.md, Lessons).
-        if (confirmDialog.open) return;
-        const confirmed = activeConfirm;
-        activeConfirm = null;
-        if (confirmDialog.returnValue === "confirm" && confirmed) {
-          void confirmed.run();
-        }
-      },
-      { signal },
-    );
 
     function openInlineLog(target: {
       spec: LogLinkSpec;
@@ -513,6 +528,7 @@ export function openStatus(
         signal,
       );
       if (res && snapshot) {
+        liveEpoch++;
         const ackedAt =
           typeof res.ackedAt === "number" ? res.ackedAt : Date.now();
         const remaining = snapshot.issues.filter((i) => i.persistent);
@@ -1190,6 +1206,10 @@ export function openStatus(
 
       sectionsEl.innerHTML = sections.join("");
       updateSelection();
+      if (pendingScrollTop !== null) {
+        ledgerEl.scrollTop = pendingScrollTop;
+        pendingScrollTop = null;
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -1550,9 +1570,6 @@ export function openStatus(
     render();
     if (showAllClosed) void fetchClosedRunners(false);
     if (savedView.selectedKey) select(savedView.selectedKey);
-    if (typeof savedView.ledgerScrollTop === "number") {
-      ledgerEl.scrollTop = savedView.ledgerScrollTop;
-    }
     if (openLogLink) {
       const spec = logOfLink(openLogLink);
       if (spec) {

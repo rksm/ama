@@ -360,6 +360,7 @@ describe("page log capture", () => {
   });
 
   test("splits large batches under maxBatchBytes and captures errors arriving during in-flight POST", async () => {
+    const rawBatches: string[] = [];
     const sent: { items: { text: string }[] }[] = [];
     let releaseFirst: (() => void) | undefined;
     let calls = 0;
@@ -373,12 +374,14 @@ describe("page log capture", () => {
       pageId: "p-batch",
       getPath: () => "/status",
       flushMs: 5,
-      maxBatchBytes: 200,
+      maxBatchBytes: 250,
       target,
       consoleObj: fakeConsole,
       fetchFn: async (_input, init) => {
         calls++;
-        sent.push(JSON.parse(String(init?.body ?? "{}")));
+        const raw = String(init?.body ?? "{}");
+        rawBatches.push(raw);
+        sent.push(JSON.parse(raw));
         if (calls === 1) {
           await new Promise<void>((resolve) => {
             releaseFirst = resolve;
@@ -388,7 +391,7 @@ describe("page log capture", () => {
       },
     });
 
-    // Two medium messages exceed maxBatchBytes=200 together, so they split into 2 batches.
+    // Two medium messages (~205 bytes each) exceed maxBatchBytes=250 together, so they split into 2 batches.
     fakeConsole.error("a".repeat(120));
     fakeConsole.error("b".repeat(120));
     await Bun.sleep(20);
@@ -398,6 +401,10 @@ describe("page log capture", () => {
     releaseFirst?.();
     await Bun.sleep(30);
 
+    expect(rawBatches.length).toBeGreaterThanOrEqual(2);
+    for (const raw of rawBatches) {
+      expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(250);
+    }
     const texts = sent.flatMap((b) => b.items.map((i) => i.text));
     expect(texts).toContain("a".repeat(120));
     expect(texts).toContain("b".repeat(120));
