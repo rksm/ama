@@ -17,6 +17,7 @@ const turn = (number: number, at: number, replies: number[]): TurnJson => ({
     final: i === replies.length - 1,
   })),
   context: null,
+  merge: null,
 });
 
 const branch = (

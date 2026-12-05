@@ -321,7 +321,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
     `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "picked blocks"`,
   );
   // The source's own blocks, with its last reply ticked.
-  await until(`document.querySelectorAll(".merge-pick").length >= 2`);
+  await until(`document.querySelectorAll(".merge-pick").length === 2`);
   const ticks = await js<boolean[]>(
     `[...document.querySelectorAll(".merge-pick input")].map((b) => b.checked)`,
   );
@@ -335,7 +335,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
   await until(
     `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
   );
-  expect(await text(".merge-count")).toMatch(/^\d+ prompts?, \d+ repl(y|ies)$/);
+  expect(await text(".merge-count")).toBe("1 prompt, 1 reply");
 
   // A reload keeps the box and its way.
   await js("location.reload()");
@@ -353,7 +353,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
     `!!document.querySelector("#entries > .run[data-fold='merged']")`,
   );
   expect(await text("#entries > .run[data-fold='merged'] .run-toggle")).toMatch(
-    /^\d+ prompts?, \d+ repl(y|ies), 0 tool calls, merged from try b$/,
+    "1 prompt, 1 reply, 0 tool calls, merged from try b",
   );
   const divider = await js<string>(
     `document.querySelector("#entries > .run[data-fold='merged']").previousElementSibling.textContent`,
