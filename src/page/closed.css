@@ -45,12 +45,7 @@
     }
   }
 
-  /* A day's header row. */
-  tr.day td {
-    background: var(--hdr);
-    font-weight: 600;
-  }
-  /* A workspace group's heading, matching the overview's group headers. */
+  /* A group's heading, matching the overview's group headers. */
   tr.group.selected td {
     background-image: none;
     box-shadow: none;

@@ -2292,7 +2292,7 @@ A trial since 2026-11-26, as the cursor in a block's text. Avy jumps to text on 
 
 *** The Recently closed page
 
-The selected item is an entry, or a workspace header when grouped by workspace.
+The selected item is an entry, or a group header.
 
 | Keys | Command |
 |------+---------|
@@ -2303,19 +2303,20 @@ The selected item is an entry, or a workspace header when grouped by workspace.
 | =M-<=, =M->=, =Home=, =End= | first or last loaded entry |
 | =C-v=, =M-v=, =PgDn=, =PgUp= | one screen down or up |
 | =C-l= | scroll the selected entry to the center, then the top, then the bottom, as on the overview |
-| =TAB= | fold or unfold the selected workspace group |
-| =S-TAB= | fold all workspace groups, or unfold all when all are folded |
-| =←=, =→= | fold or unfold a workspace group. On an entry row, =←= selects its group header |
+| =TAB= | fold or unfold the selected group |
+| =S-TAB= | fold all groups, or unfold all when all are folded |
+| =←=, =→= | fold or unfold a group. On an entry row, =←= selects its group header |
 | =/=, =C-s= | go to the search field and select its text |
 | =r= | summarize the agent again from its transcript |
 | =R= | resume the agent under its ID and open its conversation, or on a workspace header resume all of its resumable agents and open the overview with the workspace selected and open |
 | =w= then =r=, =s=, or =d= | copy the resume command, the session ID, or the working directory |
 | =v=, =RET= | open the conversation, read-only |
+| =M-RET= | open the conversation in the other window, and focus it |
 | =C-o= | show the conversation in the other window, and keep the entry selected |
 | =o= | open the summary's link or file, or the working directory. With several, pick one in the palette |
 | =k= then =y= | Forget the entry. =k= asks in the echo area, =y= forgets, other keys keep it |
 | =g= | load the list again |
-| =t= then =g= | group by: pick Day or Workspace in the palette, with the current one checked |
+| =t= then =g= | group by: pick Day, Week, or Workspace in the palette, with the current one checked |
 | =q= | back to the overview |
 | =t= then =a= | Show sub-agents on or off, as on the overview |
 | =?=, =M-x=, =s-R=, =C-u=, =C-g=, =ESC=, =s-T=, =C-T=, =C-x t 0=, =s-w= | as on the overview |
@@ -2951,10 +2952,10 @@ Storage:
 - Forget deletes the agent's folder on its machine with ~ama agent forget~, so no dashboard lists it again, and removes the entry, without a confirmation. For an Antigravity agent in its own data folder (=<Gemini folder>/ama/<agent ID>=), that folder — and with it the only copy of its conversation, edit copies, and rewinds — goes too; legacy records naming =~/.gemini= are left untouched. When the focus was on its button, the focus moves to the next entry's Forget button. Otherwise it stays where it was, so a key such as =RET= after =k y= cannot forget a second entry.
 
 The page:
-- Entries show newest first, grouped by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct", or by workspace (=group: workspace ▾= or =t g=, kept in the URL as ~group=workspace~). When grouped by workspace, workspaces appear in order of their newest closed entry, the Workspace column is omitted, and each workspace has a collapsible heading with its name, machine, count, newest close time, and a Resume button. The collapsed workspace groups and last grouping persist in ~sessionStorage~ (per tab when ~filters-per-tab~ is on) and ~localStorage~, so Back, Forward, and =q= keep them.
-- Each entry shows the close time and why the agent closed, such as "closed by the restart", the machine, the workspace (when grouped by day), the agent program and name, the model and effort, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
+- Entries show newest first, grouped by the day they closed ("Today", "Yesterday", then dates such as "Fri 30 Oct"), by the Monday–Sunday week they closed ("This week", "Last week", then "Week of 16 Nov"; ~group=week~), or by workspace (=group: workspace ▾= or =t g=, ~group=workspace~). Every grouping has collapsible group headers with its label and entry count; when grouped by workspace, workspaces appear in order of their newest closed entry, the Workspace column is omitted, and each heading also shows the machine, newest close time, and a Resume button. The collapsed groups (keyed by local date, Monday date, or workspace) and last grouping persist in ~sessionStorage~ (per tab when ~filters-per-tab~ is on) and ~localStorage~, so Back, Forward, and =q= keep them.
+- Each entry shows the close time (with its date when grouped by week or workspace) and why the agent closed, such as "closed by the restart", the machine, the workspace (when grouped by day or week), the agent program and name, the model and effort, the session reference, the cwd, and its labels. Its summary shows as on the overview: work, status, next, and links, with the summary's age and the outdated mark. The entry also shows the last activity.
 - The table has the overview's column widths and alignment: the agent's column as wide as the overview's, the work in 27% of the table and the next step in the rest, and the last activity right-aligned before the actions. A close reason wraps under the close time, and a path breaks only after a slash. Below 1050 px each entry is a card, and the page never scrolls sideways.
-- The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the machine segment, such as "all machines" or "agent-1 only", whose menu lists All machines and each machine; then a chip line with =group: day ▾= (or =group: workspace ▾=), the search field, and =Collapse all S-TAB= (or =Expand all S-TAB=, shown when grouped by workspace), =Commands M-x=, and =Keys ?=. On a phone, the search takes the first line and the group chip and commands go under it.
+- The chrome of the overview: a mode line with =◀ All agents=, the page's name, and the machine segment, such as "all machines" or "agent-1 only", whose menu lists All machines and each machine; then a chip line with =group: day ▾= (or =group: week ▾= or =group: workspace ▾=), the search field, and =Collapse all S-TAB= (or =Expand all S-TAB=), =Commands M-x=, and =Keys ?=. On a phone, the search takes the first line and the group chip and commands go under it.
 - The search field and the machine segment filter the list. They use the overview's parameter names, ~search~ and ~machine~, also in the page's URL. The search ignores case and matches the work, the next step, the name, the workspace, the cwd, and the labels.
 - The server sends the newest 100 matches. A "Load older" button fetches the next 100.
 - The page does not update live. New entries show after a reload.
@@ -2968,7 +2969,7 @@ The page:
 - When the transcript is gone, the entry says "transcript deleted" in place of the Resume button and the resume command, and its work text is no link. Claude deletes transcripts after 30 days by default. For each answer, the server checks the entries' transcripts with one script per machine; the entries of a machine that does not answer keep their actions.
 - A turn that ran when the agent closed shows with the tool call that ran then, since a resume may run that call again.
 
-=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day and workspace groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
+=src/view/closed.ts= holds what the server, the page, and the CLI share: the query parameters and their checks, the JSON of ~GET /api/closed~, and the day, week, and workspace groups. Like =src/view/view.ts=, it holds no server code: it imports types and the page-safe functions of =src/view/view.ts=. The server owns the rest: the list and its file, the search, the pages of 100, the resume command, and the transcript check.
 
 ** Session search
 

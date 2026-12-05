@@ -193,11 +193,15 @@ const ENTRIES = [
           configDir: "",
         },
       });
+    if (i === 95) return entry(`older-${i}`, 2 * 1440);
+    if (i === 96) return entry(`older-${i}`, 10 * 1440);
+    if (i === 97) return entry(`older-${i}`, 11 * 1440);
     return entry(`older-${i}`, 10 + i);
   }),
 ];
 
-const rows = () => keysOf("#rows tr[data-key]");
+const rows = () => keysOf("#rows tr.agent[data-key]");
+const allItems = () => keysOf("#rows tr[data-key]");
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -244,7 +248,10 @@ afterAll(async () => {
 
 test("n, p, and the arrows move the selection", async () => {
   expect(await selected()).toEqual([]);
+  const [firstGroup] = await keysOf("#rows tr.group[data-header]");
+  expect(firstGroup).toMatch(/^group day:/);
   const steps: [string, string][] = [
+    ["n", firstGroup ?? ""],
     ["n", "local:resumable"],
     ["n", "local:plain"],
     ["p", "local:resumable"],
@@ -303,8 +310,13 @@ test("n on the last loaded entry loads older entries, and the next n goes on", a
   );
   expect(await selected()).toEqual(["local:older-96"]);
   await press("n");
-  await until(`document.querySelectorAll("#rows tr[data-key]").length === 101`);
+  await until(
+    `document.querySelectorAll("#rows tr.agent[data-key]").length === 101`,
+  );
   expect(await selected()).toEqual(["local:older-96"]);
+  // older-97 is on an earlier day, so the next n selects its day header, then older-97.
+  await press("n");
+  expect((await selected())[0]).toMatch(/^group day:/);
   await press("n");
   expect(await selected()).toEqual(["local:older-97"]);
 });
@@ -319,7 +331,7 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   const [one, two] = [rootIn("1"), rootIn(other)];
   const rowsOf = (root: string) =>
     js<string[]>(
-      `[...${root}.querySelectorAll("#rows tr[data-key]")].map((tr) => tr.dataset.key)`,
+      `[...${root}.querySelectorAll("#rows tr.agent[data-key]")].map((tr) => tr.dataset.key)`,
     );
   const selectedOf = (root: string) =>
     js<string[]>(
@@ -333,7 +345,9 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   // A search in one window shows in both, and goes into both addresses.
   await press("/");
   await type("fixture");
-  await until(`${two}.querySelectorAll("#rows tr[data-key]").length === 1`);
+  await until(
+    `${two}.querySelectorAll("#rows tr.agent[data-key]").length === 1`,
+  );
   expect(await rowsOf(one)).toEqual(["local:resumable"]);
   expect(await js<string>(`${two}.querySelector("#q").value`)).toBe("fixture");
   expect(await loads()).toBe(1);
@@ -344,14 +358,14 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   await press("/");
   await press("ESC");
   await press("ESC");
-  await until(`${two}.querySelectorAll("#rows tr[data-key]").length > 1`);
+  await until(`${two}.querySelectorAll("#rows tr.agent[data-key]").length > 1`);
   expect(await loads()).toBe(2);
 
   // Each window keeps its own selection and scroll.
-  await press("n");
+  await press("n n");
   const scrollOne = await js<number>(`${one}.scrollTop`);
   await press("C-x o");
-  await press("n n");
+  await press("n n n");
   await press("SPC");
   await until(`${two}.scrollTop > 0`);
   expect(await selectedOf(one)).toEqual(["local:resumable"]);
@@ -370,7 +384,7 @@ test("two windows on the page share its filters, entries, forgets, and summaries
   const shown = (await rowsOf(one)).length;
   await js(`${two}.querySelector("#older").click()`);
   await until(
-    `${one}.querySelectorAll("#rows tr[data-key]").length > ${shown}`,
+    `${one}.querySelectorAll("#rows tr.agent[data-key]").length > ${shown}`,
   );
   expect(await rowsOf(two)).toEqual(await rowsOf(one));
   expect(await loads()).toBe(3);
@@ -408,7 +422,7 @@ test("two windows on the page share its filters, entries, forgets, and summaries
 
 test("/ goes to the search field and selects its text, RET leaves it, ESC empties it, and ESC leaves it", async () => {
   const search = () => js<string>(`document.getElementById("q").value`);
-  await press("n");
+  await press("n n");
   await press("/");
   expect(await focused()).toBe("q");
   // Only the selected entry's summary holds the word, so it stays selected.
@@ -460,7 +474,7 @@ test("the machine segment's menu filters by machine, and the chip line's Command
 test("w r copies the resume command, w s the session ID, or each says that the entry has none, and w d the working directory", async () => {
   const [entry] = (await closedJson()).entries;
   expect(entry?.resume).toContain("pi --session");
-  await press("n");
+  await press("n n");
   await press("w r");
   await untilClipboard(entry?.resume ?? "");
   await press("w s");
@@ -476,13 +490,13 @@ test("w r copies the resume command, w s the session ID, or each says that the e
 
 test("r says why it cannot summarize an entry without a transcript", async () => {
   // The resumable entry has a transcript, and its r would run Codex.
-  await press("n n");
+  await press("n n n");
   await press("r");
   expect(await text("#echo")).toBe("This agent has no transcript to summarize");
 });
 
 test("R resumes the agent in a new workspace of its old name and opens its conversation", async () => {
-  await press("n n n");
+  await press("n n n n");
   await press("R");
   // The session has no workspace "keys" yet, so Resume makes one.
   await waitFor(
@@ -503,7 +517,7 @@ test("R resumes the agent in a new workspace of its old name and opens its conve
 }, 45_000);
 
 test("o opens the working directory of an entry without links, or lists the links and then the working directory in the palette", async () => {
-  await press("n n");
+  await press("n n n");
   await press("o");
   // The test dashboard's opener is a stand-in that writes down each path.
   await until(`document.getElementById("echo").textContent === "Opened /tmp"`);
@@ -589,7 +603,7 @@ test("keys act at once after C-g or ESC closes the palette, or RET runs an entry
   // While the closed palette's field keeps the focus, keys go there, and a
   // late blur can take the focus from the palette when it opens again. Both
   // are races in the browser, so the check runs a few rounds.
-  const keys = await rows();
+  const keys = await allItems();
   const rounds = ["C-g", "ESC", "RET", "C-g", "ESC", "RET", "C-g", "ESC"];
   for (const [i, key] of rounds.entries()) {
     await press("M-x");
@@ -609,7 +623,7 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
       `[...document.querySelectorAll('#rows tr[data-key="local:resumable"] .pane .detail')].map((d) => d.textContent)`,
     ),
   ).toContain("anthropic/claude-opus-5-5 high");
-  await press("n");
+  await press("n n");
   const entry = await selected();
   await press("RET");
   await until(`location.pathname === "/closed/local/resumable"`);
@@ -649,6 +663,50 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
   expect(await selected()).toEqual(entry);
 });
 
+test("M-RET opens the archived conversation in the next window and focuses it, while C-o keeps this window active", async () => {
+  await press("n n");
+  expect(await selected()).toEqual(["local:resumable"]);
+  // C-o opens in the other window (splitting side by side) and keeps window 1 active.
+  await press("C-o");
+  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(
+    `!!document.querySelector('.window[data-window="2"] #entries > [data-key]')`,
+  );
+  expect(
+    await js<string | undefined>(
+      `document.querySelector(".window.active")?.dataset.window`,
+    ),
+  ).toBe("1");
+  expect(await js<string>("location.pathname")).toBe("/closed");
+  // Close window 2, then M-RET splits side by side, opens the conversation, and focuses window 2.
+  await press("C-x 1");
+  await until(`document.querySelectorAll(".window").length === 1`);
+  await press("M-RET");
+  await until(`document.querySelectorAll(".window").length === 2`);
+  await until(`location.pathname === "/closed/local/resumable"`);
+  await until(
+    `!!document.querySelector('.window[data-window="2"] #entries > [data-key]')`,
+  );
+  expect(
+    await js<string | undefined>(
+      `document.querySelector(".window.active")?.dataset.window`,
+    ),
+  ).toBe("2");
+  // Back in window 1, M-RET reuses the existing next window and focuses it.
+  await press("C-x o");
+  await until(`location.pathname === "/closed"`);
+  await press("M-RET");
+  await until(`location.pathname === "/closed/local/resumable"`);
+  expect(await js<number>(`document.querySelectorAll(".window").length`)).toBe(
+    2,
+  );
+  expect(
+    await js<string | undefined>(
+      `document.querySelector(".window.active")?.dataset.window`,
+    ),
+  ).toBe("2");
+});
+
 test("rename-tab names the browser tab on each page of the tab, and an empty name brings the page's own title back", async () => {
   const title = () => js<string>("document.title");
   await press("M-x");
@@ -662,7 +720,7 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await until(`!window.old && !!document.querySelector("#rows tr[data-key]")`);
   expect(await title()).toBe("Reviews");
   // The conversation page sets its own title after it loads.
-  await press("n");
+  await press("n n");
   await press("RET");
   await until(`!!document.querySelector("#entries > [data-key]")`);
   expect(await title()).toBe("Reviews");
@@ -732,13 +790,15 @@ test("a link to the closed page with a filter mounts it again in the same docume
     return count;
   };
   const inHelp = await nextInHelp();
-  await press("n");
+  await press("n n");
   expect(await selected()).toEqual(["local:resumable"]);
   const length = await js<number>("history.length");
 
   await clickLink("/closed?search=fixture");
   await until(`location.search === "?search=fixture"`);
-  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  await until(
+    `document.querySelectorAll("#rows tr.agent[data-key]").length === 1`,
+  );
   expect(await js<boolean>("window.sameDocument")).toBe(true);
   // The filter is an argument of the same buffer, so Back does not step
   // back to the page without it (BRIEF.org, "Frame and buffers").
@@ -755,7 +815,9 @@ test("a link to the closed page with a filter mounts it again in the same docume
 
   await clickLink("/closed");
   await until(`location.search === ""`);
-  await until(`document.querySelectorAll("#rows tr[data-key]").length > 1`);
+  await until(
+    `document.querySelectorAll("#rows tr.agent[data-key]").length > 1`,
+  );
   expect(await js<string>(`document.getElementById("q").value`)).toBe("");
   // Each key, listener, and selection runs once, as before the remounts.
   await press("n");
@@ -770,7 +832,9 @@ test("a link to the closed page with a filter mounts it again in the same docume
 
   await clickLink("/closed?search=fixture");
   await until(`location.search === "?search=fixture"`);
-  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  await until(
+    `document.querySelectorAll("#rows tr.agent[data-key]").length === 1`,
+  );
   // A filter that changes puts the address in place of the entry, and
   // fetches once.
   const before = await js<number>("window.loads");
@@ -811,7 +875,9 @@ test("rename-tab's name wins over the title of a buffer that mounts", async () =
 
 test("ama live eval page/<id> reaches the mounted buffer's live object", async () => {
   await clickLink("/closed?search=fixture");
-  await until(`document.querySelectorAll("#rows tr[data-key]").length === 1`);
+  await until(
+    `document.querySelectorAll("#rows tr.agent[data-key]").length === 1`,
+  );
   const open = () =>
     dashboard?.pages.list().open.filter((p) => p.page === "frame") ?? [];
   await waitFor(() => open().length === 1, "the frame's stream");
@@ -827,7 +893,7 @@ test("ama live eval page/<id> reaches the mounted buffer's live object", async (
 
 // Runs last, after the tests that need "plain".
 test("k then y forgets the entry, and k then another key keeps it", async () => {
-  await press("n n");
+  await press("n n n");
   expect(await selected()).toEqual(["local:plain"]);
   const keys = await rows();
   const next = keys[keys.indexOf("local:plain") + 1];
@@ -871,6 +937,89 @@ test("R on a closed agent's conversation resumes the agent and opens its live co
   expect((await closedJson()).entries.map((e) => e.id)).not.toContain(id);
 }, 45_000);
 
+test("day grouping folds and navigates day headers, and week grouping groups and folds by week", async () => {
+  const foldedGroups = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#rows tr.group.folded")].map((tr) => tr.dataset.group)`,
+    );
+  const groupKeys = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#rows tr.group[data-header]")].map((tr) => tr.dataset.group)`,
+    );
+
+  // Day view has collapsible headers for Today, 2 days ago, and 10 days ago.
+  const days = await groupKeys();
+  expect(days.length).toBeGreaterThanOrEqual(3);
+  expect(days.every((k) => k.startsWith("day:"))).toBe(true);
+  expect(await js<boolean>(`document.getElementById("fold-all").hidden`)).toBe(
+    false,
+  );
+
+  // TAB folds the selected day group, <right> unfolds it, <left> from an entry jumps to its header.
+  await press("n");
+  expect(await selected()).toEqual([`group ${days[0]}`]);
+  await press("TAB");
+  expect(await foldedGroups()).toEqual([days[0] ?? ""]);
+  expect(
+    await js<boolean>(
+      `!document.querySelector('#rows tr[data-key="local:resumable"]')`,
+    ),
+  ).toBe(true);
+  await press("<right>");
+  expect(await foldedGroups()).toEqual([]);
+  await press("n");
+  expect(await selected()).toEqual(["local:resumable"]);
+  await press("<left>");
+  expect(await selected()).toEqual([`group ${days[0]}`]);
+  await press("M-n");
+  expect(await selected()).toEqual([`group ${days[1]}`]);
+
+  // S-TAB folds all day groups, then unfolds all.
+  await press("S-TAB");
+  expect(await foldedGroups()).toEqual(days);
+  expect(await text("#fold-all-label")).toBe("Expand all");
+  await press("S-TAB");
+  expect(await foldedGroups()).toEqual([]);
+  expect(await text("#fold-all-label")).toBe("Collapse all");
+
+  // Switch to week grouping via the group chip menu.
+  await js(`document.getElementById("group").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
+  await press("RET");
+  await until(`location.search.includes("group=week")`);
+  expect(await text("#group")).toBe("group:week ▾");
+  // Workspace column stays visible in week view.
+  expect(
+    await js<boolean>(
+      `document.querySelector('th[data-col="workspace"]').hidden`,
+    ),
+  ).toBe(false);
+  const weeks = await groupKeys();
+  expect(weeks.length).toBeGreaterThanOrEqual(2);
+  expect(weeks.every((k) => k.startsWith("week:"))).toBe(true);
+  expect(
+    await js<string>(
+      `document.querySelector('#rows tr.group .title').textContent`,
+    ),
+  ).toBe("This week");
+
+  // Fold the first week, unfold it, and switch back to day via t g.
+  await press("M-<");
+  expect(await selected()).toEqual([`group ${weeks[0]}`]);
+  await press("TAB");
+  expect(await foldedGroups()).toEqual([weeks[0] ?? ""]);
+  await press("TAB");
+  expect(await foldedGroups()).toEqual([]);
+
+  await press("t g");
+  await until(`document.getElementById("palette").open`);
+  await press("C-p");
+  await press("RET");
+  await until(`!location.search.includes("group=")`);
+  expect(await text("#group")).toBe("group:day ▾");
+});
+
 test("group by workspace switches via chip menu and t g, hides the Workspace column, and folds and navigates headers", async () => {
   expect(await text("#group")).toBe("group:day ▾");
   expect(
@@ -881,6 +1030,7 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   // Switch to workspace grouping via the group chip menu.
   await js(`document.getElementById("group").click()`);
   await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
   await press("C-n");
   await press("RET");
   await until(`location.search.includes("group=workspace")`);
@@ -924,6 +1074,7 @@ test("group by workspace switches via chip menu and t g, hides the Workspace col
   await press("t g");
   await until(`document.getElementById("palette").open`);
   await press("C-p");
+  await press("C-p");
   await press("RET");
   await until(`!location.search.includes("group=")`);
   expect(await text("#group")).toBe("group:day ▾");
@@ -943,12 +1094,13 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
     js<boolean>(`document.getElementById("fold-all").hidden`);
   const foldButtonLabel = () => text("#fold-all-label");
 
-  // Hidden in day grouping.
-  expect(await foldButtonHidden()).toBe(true);
+  // Visible in day grouping too.
+  expect(await foldButtonHidden()).toBe(false);
 
   // Switch to workspace grouping.
   await js(`document.getElementById("group").click()`);
   await until(`document.querySelector(".menu:popover-open")`);
+  await press("C-n");
   await press("C-n");
   await press("RET");
   await until(`location.search.includes("group=workspace")`);
@@ -1010,6 +1162,7 @@ test("Collapse all button folds and unfolds workspace groups, and collapse state
   // Reset grouping to day for subsequent tests.
   await press("t g");
   await until(`document.getElementById("palette").open`);
+  await press("C-p");
   await press("C-p");
   await press("RET");
   await until(`!location.search.includes("group=")`);

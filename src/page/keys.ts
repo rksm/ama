@@ -2250,6 +2250,11 @@ export const CLOSED = [
         label: "Open the conversation, read-only",
         keys: ["v", "RET"],
       },
+      {
+        name: "conversation-other-window",
+        label: "Open the conversation in the other window, and focus it",
+        keys: ["M-RET"],
+      },
       DISPLAY_OTHER_WINDOW,
       {
         name: "open-link",

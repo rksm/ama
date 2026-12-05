@@ -377,17 +377,9 @@ export function followLink(
   else if (agent !== null) void followAgent(element, agent, otherWindow, focus);
 }
 
-/** Shows the page `address` where a link in `element` shows its page, or in the other window (followAgent). */
-function showFrom(
-  element: Element,
-  address: string,
-  otherWindow: boolean,
-  focus: boolean,
-): void {
-  const own = linkWindow(element);
-  const target = otherWindow ? otherWindowOf(own) : own;
-  const url = addressOf(new URL(address, location.href));
-  if (otherWindow && focus) {
+/** Shows `url` in `target`, making `target` the active window when `focus` is true. */
+function showInWindow(target: string, url: string, focus: boolean): void {
+  if (focus) {
     // As C-x 4 b (switchToBufferOtherWindow): the other window becomes
     // active before show() so history gets its entry and the newly mounted
     // view knows it is in the active window.
@@ -402,6 +394,19 @@ function showFrom(
   } else {
     show(target, url);
   }
+}
+
+/** Shows the page `address` where a link in `element` shows its page, or in the other window (followAgent). */
+function showFrom(
+  element: Element,
+  address: string,
+  otherWindow: boolean,
+  focus: boolean,
+): void {
+  const own = linkWindow(element);
+  const target = otherWindow ? otherWindowOf(own) : own;
+  const url = addressOf(new URL(address, location.href));
+  showInWindow(target, url, otherWindow && focus);
 }
 
 /** The buffer that the window `id` shows. */
@@ -976,12 +981,23 @@ function otherWindowOf(id: string): string {
 
 /**
  * Shows the buffer of `address` in the other window of the window of
- * `root`, a buffer's root, which stays active, as ibuffer's C-o does.
+ * `root`, a buffer's root. By default `root`'s window stays active, as
+ * ibuffer's C-o does; with `focus`, the other window becomes active.
  */
-export function displayOtherWindow(root: HTMLElement, address: string): void {
+export function displayOtherWindow(
+  root: HTMLElement,
+  address: string,
+  focus = false,
+): void {
   const own = windowOf(root);
   const id = own === BOX ? active : own;
-  if (id) show(otherWindowOf(id), addressOf(new URL(address, location.href)));
+  if (id) {
+    showInWindow(
+      otherWindowOf(id),
+      addressOf(new URL(address, location.href)),
+      focus,
+    );
+  }
 }
 
 /**

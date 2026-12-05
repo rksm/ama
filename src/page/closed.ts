@@ -1,9 +1,9 @@
 // The Recently closed page, the frame's buffer at /closed (frame.ts). It
-// shows the answers of GET /api/closed (src/view/closed.ts), grouped by day
-// or by workspace, and does not update live. The search box, machine select,
+// shows the answers of GET /api/closed (src/view/closed.ts), grouped by day,
+// week, or workspace, and does not update live. The search box, machine select,
 // and grouping live in the address's query, as on the overview; filter
 // changes fetch the first page again. Keys drive it as BRIEF.org's "Keyboard"
-// says; the selected item is an entry or a workspace group header.
+// says; the selected item is an entry or a group header.
 //
 // It is a page module as frame.ts says. openClosed opens the tab's one
 // buffer of the page, which holds what every window on it shares: the
@@ -22,7 +22,9 @@ import {
   type ClosedGroup,
   closedApiPath,
   dayGroups,
+  type TimeClosedGroup,
   type WorkspaceClosedGroup,
+  weekGroups,
   workspaceGroups,
 } from "../view/closed.ts";
 import { searchQueryParams } from "../view/search.ts";
@@ -95,7 +97,7 @@ const MARKUP = `
       spellcheck="false" autocomplete="off" />
     <span class="tools">
       <button type="button" class="tool" id="search-transcripts" title="Search the full text of all sessions' transcripts for this text" hidden>Search transcripts</button>
-      <button type="button" class="tool" id="fold-all" data-command="toggle-fold-all" title="Fold all groups, or unfold all when all are folded" hidden><span id="fold-all-label">Collapse all</span> <kbd data-key="toggle-fold-all"></kbd></button>
+      <button type="button" class="tool" id="fold-all" data-command="toggle-fold-all" title="Fold all groups, or unfold all when all are folded"><span id="fold-all-label">Collapse all</span> <kbd data-key="toggle-fold-all"></kbd></button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -130,8 +132,13 @@ const MARKUP = `
 
 const GROUP_NAMES: Record<ClosedGroup, string> = {
   day: "Day",
+  week: "Week",
   workspace: "Workspace",
 };
+
+function isClosedGroup(value: string | null): value is ClosedGroup {
+  return CLOSED_GROUPS.includes(value as ClosedGroup);
+}
 
 const SAVED_CLOSED_COLLAPSED = "ama-closed-collapsed";
 const TAB_CLOSED_COLLAPSED = "ama-closed-tab-collapsed";
@@ -151,9 +158,8 @@ function readStringList(storage: Storage, key: string): string[] | null {
 
 function readClosedGroup(address: URL): ClosedGroup {
   if (address.searchParams.has("group")) {
-    return address.searchParams.get("group") === "workspace"
-      ? "workspace"
-      : "day";
+    const param = address.searchParams.get("group");
+    return isClosedGroup(param) ? param : "day";
   }
   // A bare /closed (such as from q on a closed agent's page) keeps the last grouping.
   if (address.search === "") {
@@ -162,7 +168,7 @@ function readClosedGroup(address: URL): ClosedGroup {
         (savedFiltersPerTab()
           ? sessionStorage.getItem(TAB_CLOSED_GROUP)
           : null) ?? localStorage.getItem(SAVED_CLOSED_GROUP);
-      if (saved === "workspace") return "workspace";
+      if (isClosedGroup(saved)) return saved;
     } catch {
       // Storage is unavailable.
     }
@@ -182,7 +188,7 @@ function readClosedCollapsed(saved: unknown): string[] {
   return list;
 }
 
-/** What a reload keeps of the buffer: how many entries it loaded, and its folded workspace groups. */
+/** What a reload keeps of the buffer: how many entries it loaded, and its folded groups. */
 interface SavedBuffer {
   count: number;
   collapsed?: string[];
@@ -204,13 +210,17 @@ function rowHtml(
   now: number,
   resuming: boolean,
   forgetting: boolean,
-  groupKey?: string,
+  groupKey: string,
+  group: ClosedGroup,
 ): string {
   const closedAt = Date.parse(e.closedAt);
-  const time = new Date(closedAt).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const closed =
+    group === "day"
+      ? new Date(closedAt).toLocaleTimeString("en-GB", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : when(closedAt);
   const how = `<span class="detail" title="Why the agent closed.">${breakPaths(e.reason)}</span>`;
   const agent = [
     esc(e.agent ?? "—"),
@@ -265,18 +275,30 @@ function rowHtml(
     e.agent === "antigravity" && e.session && !e.resume
       ? "Forget this agent and delete its conversation"
       : "Forget this agent";
-  const groupAttr = groupKey ? ` data-group="${esc(groupKey)}"` : "";
-  const workspaceCell = groupKey
-    ? ""
-    : `\n    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>`;
+  const groupAttr = ` data-group="${esc(groupKey)}"`;
+  const workspaceCell =
+    group === "workspace"
+      ? ""
+      : `\n    <td data-label="Workspace">${esc(e.workspaceLabel ?? "—")}<span class="tag">${esc(e.machine)}</span></td>`;
   return `<tr class="agent" data-key="${esc(e.id)}"${groupAttr}>
-    <td data-label="Closed" class="closed">${time}<br><span class="age">${age(closedAt, now)}</span>${how}</td>${workspaceCell}
+    <td data-label="Closed" class="closed">${closed}<br><span class="age">${age(closedAt, now)}</span>${how}</td>${workspaceCell}
     <td data-label="Agent" class="pane">${agent}</td>
     <td data-label="What it worked on" class="work">${work}</td>
     <td data-label="State and next step" class="note">${note}</td>
     <td data-label="Last activity" class="when">${last}</td>
     <td data-label="Actions" class="actions">${reopen} ${iconButton("close", forgetTitle, `data-act="forget" ${id}${forgetting ? " disabled" : ""}`)}</td>
   </tr>`;
+}
+
+/** A day or week group's heading, matching the workspace headers. */
+function timeHeaderHtml(
+  group: TimeClosedGroup<ClosedAgentJson>,
+  open: boolean,
+  cols: number,
+): string {
+  const count = `${group.entries.length} ${group.entries.length === 1 ? "agent" : "agents"}`;
+  const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-group="${esc(group.key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(group.label)}">${esc(group.label)}</span></button>`;
+  return `<tr class="group${open ? "" : " folded"}" data-group="${esc(group.key)}" data-key="${esc(`group ${group.key}`)}" data-header><td colspan="${cols}"><div class="mode-line heading head">${toggle}<span class="segment counts">${count}</span><span class="spacer"></span></div></td></tr>`;
 }
 
 /** A workspace group's heading, matching the overview's workspace headers. */
@@ -313,7 +335,7 @@ export function openClosed(
     search: address.searchParams.get("search") ?? "",
     group: readClosedGroup(address),
   };
-  /** Folded workspace group keys (used when grouped by workspace). */
+  /** Folded group keys across day, week, and workspace groupings. */
   let collapsed: string[] = readClosedCollapsed(saved);
   /** The entries the buffer loaded, newest first. */
   let entries: ClosedAgentJson[] = [];
@@ -384,7 +406,7 @@ export function openClosed(
     update();
   }
 
-  /** Updates the collapsed workspace groups, persists them, and re-renders every view. */
+  /** Updates the collapsed groups, persists them, and re-renders every view. */
   function setCollapsed(next: string[]): void {
     collapsed = next;
     try {
@@ -590,8 +612,10 @@ export function openClosed(
     const workspaceCol = root.querySelector<HTMLElement>(
       'th[data-col="workspace"]',
     );
-    /** The workspace groups shown in the last render (empty when grouped by day). */
-    let shownGroups: WorkspaceClosedGroup<ClosedAgentJson>[] = [];
+    /** The keys of the groups shown in the last render. */
+    let shownGroupKeys: string[] = [];
+    /** The workspace groups shown in the last render (empty when grouped by day or week). */
+    let shownWorkspaces: WorkspaceClosedGroup<ClosedAgentJson>[] = [];
 
     function render(): void {
       const now = Date.now();
@@ -608,10 +632,22 @@ export function openClosed(
       const focused = rowsBody.contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset
         : undefined;
-      shownGroups = byWorkspace ? workspaceGroups(entries) : [];
+      if (byWorkspace) {
+        shownWorkspaces = entries.length ? workspaceGroups(entries) : [];
+        shownGroupKeys = shownWorkspaces.map((g) => g.key);
+      } else {
+        shownWorkspaces = [];
+      }
+      const timeGroups =
+        !byWorkspace && entries.length
+          ? filters.group === "week"
+            ? weekGroups(entries, now)
+            : dayGroups(entries, now)
+          : [];
+      if (!byWorkspace) shownGroupKeys = timeGroups.map((g) => g.key);
       rowsBody.innerHTML = entries.length
         ? byWorkspace
-          ? shownGroups
+          ? shownWorkspaces
               .map((group) => {
                 const open = !collapsed.includes(group.key);
                 const resumingAny = group.entries.some((e) =>
@@ -628,6 +664,7 @@ export function openClosed(
                             resuming.has(e.id),
                             forgetting.has(e.id),
                             group.key,
+                            filters.group,
                           ),
                         )
                         .join("")
@@ -635,15 +672,27 @@ export function openClosed(
                 );
               })
               .join("")
-          : dayGroups(entries, now)
-              .map(
-                (day) =>
-                  `<tr class="day"><td colspan="${cols}">${esc(day.label)}</td></tr>${day.entries
-                    .map((e) =>
-                      rowHtml(e, now, resuming.has(e.id), forgetting.has(e.id)),
-                    )
-                    .join("")}`,
-              )
+          : timeGroups
+              .map((group) => {
+                const open = !collapsed.includes(group.key);
+                return (
+                  timeHeaderHtml(group, open, cols) +
+                  (open
+                    ? group.entries
+                        .map((e) =>
+                          rowHtml(
+                            e,
+                            now,
+                            resuming.has(e.id),
+                            forgetting.has(e.id),
+                            group.key,
+                            filters.group,
+                          ),
+                        )
+                        .join("")
+                    : "")
+                );
+              })
               .join("")
         : `<tr><td colspan="${cols}" class="empty">${empty}</td></tr>`;
       if (focused?.act && focused.id)
@@ -657,7 +706,6 @@ export function openClosed(
       machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
       groupButton.innerHTML = `<span class="word">group:</span>${esc(filters.group)} <span class="drop">▾</span>`;
       const fold = foldState();
-      foldAllButton.hidden = !byWorkspace;
       foldAllButton.disabled = !fold.groups.length;
       foldAllLabel.textContent =
         fold.groups.length && fold.allFolded ? "Expand all" : "Collapse all";
@@ -678,25 +726,23 @@ export function openClosed(
     // -----------------------------------------------------------------------
     // Controls and actions
 
-    /** The keys of the shown workspace groups, and whether all of them are folded. */
+    /** The keys of the shown groups, and whether all of them are folded. */
     function foldState(): { groups: string[]; allFolded: boolean } {
-      const groups = shownGroups.map((g) => g.key);
       return {
-        groups,
-        allFolded: groups.every((g) => collapsed.includes(g)),
+        groups: shownGroupKeys,
+        allFolded: shownGroupKeys.every((g) => collapsed.includes(g)),
       };
     }
 
-    /** Folds (true), unfolds (false), or toggles (undefined) the selected item's workspace group. */
+    /** Folds (true), unfolds (false), or toggles (undefined) the selected item's group. */
     function foldGroup(fold?: boolean): void {
-      if (filters.group !== "workspace") return;
       const group = selectedItem()?.group;
       if (!group) return;
       if (fold === collapsed.includes(group)) return;
       setCollapsed(toggleGroup(collapsed, group, [], false));
     }
 
-    /** Folds every shown workspace group, or unfolds them all when all are folded. */
+    /** Folds every shown group, or unfolds them all when all are folded. */
     function foldAll(): void {
       const { groups, allFolded } = foldState();
       if (!groups.length) return;
@@ -704,7 +750,7 @@ export function openClosed(
       setCollapsed(allFolded ? others : [...others, ...groups]);
     }
 
-    /** The group chip's menu: Day, Workspace, and Collapse all or Expand all. */
+    /** The group chip's menu: Day, Week, Workspace, and Collapse all or Expand all. */
     function groupItems(): MenuItem[] {
       const fold = foldState();
       return [
@@ -786,7 +832,9 @@ export function openClosed(
           button?.dataset.act === "resume-workspace" &&
           button.dataset.group
         ) {
-          const group = shownGroups.find((g) => g.key === button.dataset.group);
+          const group = shownWorkspaces.find(
+            (g) => g.key === button.dataset.group,
+          );
           if (group) void resumeWorkspace(group);
           return;
         }
@@ -805,7 +853,7 @@ export function openClosed(
             toggleGroup(
               collapsed,
               header.dataset.group,
-              shownGroups.map((g) => g.key),
+              shownGroupKeys,
               event.altKey,
             ),
           );
@@ -1052,7 +1100,7 @@ export function openClosed(
       | undefined {
       const item = selectedItem();
       if (!item?.header || filters.group !== "workspace") return undefined;
-      return shownGroups.find((g) => g.key === item.group);
+      return shownWorkspaces.find((g) => g.key === item.group);
     }
 
     /** Lists the grouping options in the palette, with the current one checked. */
@@ -1108,8 +1156,7 @@ export function openClosed(
       "toggle-fold": () => foldGroup(),
       "toggle-fold-all": () => foldAll(),
       fold: () => {
-        if (filters.group !== "workspace") return;
-        // On an entry row, ← goes to its workspace header, as on the overview.
+        // On an entry row, ← goes to its group header, as on the overview.
         if (selectedItem()?.header === false) moveSelection("group-header");
         else foldGroup(true);
       },
@@ -1158,6 +1205,11 @@ export function openClosed(
       conversation: () =>
         withEntry((e) => {
           if (e.conversation) go(root, e.conversation);
+          else sayMissing(e, "conversation page");
+        }),
+      "conversation-other-window": () =>
+        withEntry((e) => {
+          if (e.conversation) displayOtherWindow(root, e.conversation, true);
           else sayMissing(e, "conversation page");
         }),
       "display-other-window": () =>

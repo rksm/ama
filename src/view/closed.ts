@@ -21,7 +21,7 @@ export const closedApiPath = (
 ): string =>
   `/api/closed/${encodeURIComponent(machine)}/${encodeURIComponent(agentId)}${action ? `/${action}` : ""}`;
 
-export const CLOSED_GROUPS = ["day", "workspace"] as const;
+export const CLOSED_GROUPS = ["day", "week", "workspace"] as const;
 export type ClosedGroup = (typeof CLOSED_GROUPS)[number];
 
 export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
@@ -172,19 +172,73 @@ export function cutOffText(
   return note ? `${ran} ${note}` : ran;
 }
 
+/** A group of closed entries for one calendar day or week. */
+export interface TimeClosedGroup<T> {
+  /** Stable local-date key (`"day:YYYY-MM-DD"` or `"week:YYYY-MM-DD"` for the Monday). */
+  key: string;
+  label: string;
+  entries: T[];
+}
+
+function localDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Local midnight of the Monday that starts the week of `ms`. */
+function startOfWeek(ms: number): Date {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
 /** The entries, newest first, by the day they closed: "Today", "Yesterday", then dates such as "Fri 30 Oct". */
 export function dayGroups<T extends { closedAt: string }>(
   entries: readonly T[],
   now: number,
-): { label: string; entries: T[] }[] {
-  const groups = new Map<string, T[]>();
+): TimeClosedGroup<T>[] {
+  const groups = new Map<string, TimeClosedGroup<T>>();
   for (const entry of entries) {
-    const label = dayLabel(Date.parse(entry.closedAt), now);
-    const group = groups.get(label) ?? [];
-    group.push(entry);
-    groups.set(label, group);
+    const ms = Date.parse(entry.closedAt);
+    const key = `day:${localDateKey(new Date(ms))}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      groups.set(key, {
+        key,
+        label: dayLabel(ms, now),
+        entries: [entry],
+      });
+    }
   }
-  return [...groups].map(([label, entries]) => ({ label, entries }));
+  return [...groups.values()];
+}
+
+/** The entries, newest first, by the Monday–Sunday week they closed: "This week", "Last week", or "Week of 16 Nov". */
+export function weekGroups<T extends { closedAt: string }>(
+  entries: readonly T[],
+  now: number,
+): TimeClosedGroup<T>[] {
+  const groups = new Map<string, TimeClosedGroup<T>>();
+  for (const entry of entries) {
+    const ms = Date.parse(entry.closedAt);
+    const key = `week:${localDateKey(startOfWeek(ms))}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      groups.set(key, {
+        key,
+        label: weekLabel(ms, now),
+        entries: [entry],
+      });
+    }
+  }
+  return [...groups.values()];
 }
 
 /** A group of closed entries that belonged to one workspace on one machine. */
@@ -260,4 +314,25 @@ export function dayLabel(ms: number, now: number): string {
     month: "short",
     ...(day.getFullYear() !== today.getFullYear() && { year: "numeric" }),
   });
+}
+
+/** The Monday–Sunday week of `ms` as a group's label: "This week", "Last week", or "Week of 16 Nov". */
+export function weekLabel(ms: number, now: number): string {
+  const today = new Date(now);
+  const thisMonday = startOfWeek(now);
+  const lastMonday = new Date(
+    thisMonday.getFullYear(),
+    thisMonday.getMonth(),
+    thisMonday.getDate() - 7,
+  );
+  const monday = startOfWeek(ms);
+  const key = localDateKey(monday);
+  if (key === localDateKey(thisMonday)) return "This week";
+  if (key === localDateKey(lastMonday)) return "Last week";
+  const date = monday.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    ...(monday.getFullYear() !== today.getFullYear() && { year: "numeric" }),
+  });
+  return `Week of ${date}`;
 }
