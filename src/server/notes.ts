@@ -1,5 +1,5 @@
 // The notes' files (BRIEF.org, "Notes"). Each note is a Markdown file
-// <id>.md in config.yaml's notes-dir, with YAML front matter for its times,
+// <id>.md in the folder "notes" of the state folder, with YAML front matter for its times,
 // its labels, whether it is done, and its sources, and the note's text after
 // it. Robert can edit a file by hand and sync the folder, so the store keeps
 // the keys of the front matter that it does not know, loads a file without
@@ -17,7 +17,6 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { errorMessage } from "../shared/errors.ts";
 import { agentId } from "../shared/ids.ts";
@@ -62,14 +61,6 @@ const KNOWN = ["created", "updated", "done", "labels", "section", "sources"];
 const SOURCE_KEYS = ["link", "agent", "workspace", "what"];
 
 const FRONT = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-
-/** config.yaml's notes-dir as a path, with "~/" from the home folder, or the state folder's "notes" for null. */
-export function notesFolder(notesDir: string | null, stateDir: string): string {
-  if (notesDir === null) return join(stateDir, "notes");
-  return notesDir.startsWith("~/")
-    ? join(homedir(), notesDir.slice(2))
-    : notesDir;
-}
 
 /** A time of the front matter as an ISO time, which sorts as text, or `fallback`. */
 const isoTime = (value: unknown, fallback: string): string =>

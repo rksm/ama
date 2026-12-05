@@ -1,6 +1,6 @@
 // Notes (BRIEF.org, "Notes"): Markdown notes that Robert, or an agent on his
 // request, takes on the agents' conversations. The server keeps each note
-// as a Markdown file in config.yaml's notes-dir (src/server/notes.ts), and
+// as a Markdown file in the state folder (src/server/notes.ts), and
 // the pages show them beside the conversations and on the notes page. This
 // module holds what the server, the pages, and the CLI share: a note, its
 // title, its section, the filter of a list, and the checks of a request. It

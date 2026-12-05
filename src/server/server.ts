@@ -84,10 +84,10 @@ import {
   editNoteRoute,
   Notes,
   noteRoute,
-  notesFolder,
   notesRoute,
   renameSectionRoute,
 } from "./notes.ts";
+import { notesFolder, OrgNotes, orgRoute } from "./org.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
 import { answerCommands, askProgram, type ProgramAsker } from "./programs.ts";
@@ -223,10 +223,17 @@ export async function startDashboard(options: DashboardOptions) {
   }));
   /** config.yaml's machines as the server follows them, as JSON, or null before the first read. */
   let followed: string | null = null;
+  const org = new OrgNotes((change) => store.orgChanged(change));
+  const followOrg = () =>
+    org.follow(
+      notesFolder(store.getConfig().notesDir, options.stateDir),
+      store.getConfig().notes.todoWords,
+    );
   const stopConfig = watchConfig(
     options.configFile,
     (config, error) => {
       store.setConfig(config, error);
+      void followOrg();
       const list = JSON.stringify(config.machines);
       // The first read only notes the list: the targets came with the options.
       if (followed !== null && list !== followed) {
@@ -241,11 +248,15 @@ export async function startDashboard(options: DashboardOptions) {
     (snippets) => store.setSnippets(snippets),
     options.pollMs,
   );
+  // The Markdown notes stay in the state folder, whatever notes-dir says,
+  // until the org notes replace them (ORG-NOTES.org, step 5). They read only
+  // the .md files at the folder's top, and the org notes only .org files.
   const notes = new Notes(
-    () => notesFolder(store.getConfig().notesDir, options.stateDir),
+    () => join(options.stateDir, "notes"),
     (change) => store.notesChanged(change),
   );
   await notes.start(options.pollMs);
+  await followOrg();
   // watchConfig has read the file by now. A later change to on-at-start waits
   // for the next start, and a switch that Robert set stays as he left it.
   store.setSettings({
@@ -396,6 +407,7 @@ export async function startDashboard(options: DashboardOptions) {
     stats,
     quota,
     notes,
+    org,
     editor: options.editor,
     configFile: options.configFile,
     snippetsDir: snippetsDir(options.configFile),
@@ -454,6 +466,7 @@ export async function startDashboard(options: DashboardOptions) {
       stopConfig();
       stopSnippets();
       notes.stop();
+      org.stop();
       server.stop(true);
       await Promise.all([
         flushed(),
@@ -514,6 +527,8 @@ export interface ServeOptions {
   quota?: Quota;
   /** The notes' files. Without them, the notes routes answer 404. */
   notes?: Notes;
+  /** The org notes' cache. Without it, the routes of /api/org answer 404. */
+  org?: OrgNotes;
   waitMs?: number;
   editor?: string;
   /** config.yaml, which edit-config opens (config.ts). */
@@ -560,6 +575,7 @@ export function serve(options: ServeOptions): Server<undefined> {
     pages,
     app,
     notes,
+    org,
   } = options;
   const locate = (id: string, machine?: string) =>
     locateAgent(id, machine, store, closed, targets);
@@ -662,7 +678,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, notes, pages),
+        eventStream(req, server, store, notes, org, pages),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -793,6 +809,11 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkAction(req) ??
         (notes
           ? editNoteRoute(req, req.params.id, notes, editor)
+          : errorResponse(404, "Not found")),
+      "/api/org/:what": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        (org
+          ? orgRoute(req, req.params.what, org)
           : errorResponse(404, "Not found")),
       "/api/sections/rename": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -1314,6 +1335,7 @@ function eventStream(
   server: Server<undefined>,
   store: Store,
   notes: Notes | undefined,
+  org: OrgNotes | undefined,
   pages: PageStreams | undefined,
 ): Response {
   // Changes can be minutes apart, so the connection must not time out while idle.
@@ -1337,6 +1359,7 @@ function eventStream(
       send(store.snippetsChange());
       send(store.quotaChange());
       if (notes) send({ type: "notes", ...notes.snapshot() });
+      if (org) send({ type: "org", ...org.snapshot() });
       const stop = store.listen(send);
       unlisten = () => {
         stop();

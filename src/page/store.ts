@@ -127,7 +127,8 @@ export function apply(change: Change): void {
     for (const id of change.gone) store.notes.delete(id);
     store.linkedFrom = linksBetween(store.notes.values());
     store.noteProblems = change.problems;
-  } else {
+  } else if (change.type === "agents") {
+    // The org notes' event waits for the new notes page (ORG-NOTES.org, step 3).
     const target = store.targets.get(change.target);
     if (!target) return;
     for (const agent of change.upsert)

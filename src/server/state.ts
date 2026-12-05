@@ -13,6 +13,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
+import type { OrgChangeJson } from "../view/org.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
@@ -292,6 +293,8 @@ export type Change =
   | { type: "quota"; quota: QuotaJson | null; error: string | null }
   /** The notes that changed or went, and the problems of the notes' folder (notes.ts). The stream sends all of them after the quota. */
   | ({ type: "notes" } & NotesChange)
+  /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the notes. */
+  | ({ type: "org" } & OrgChangeJson)
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
@@ -849,6 +852,11 @@ export class Store {
   /** Tells the pages of a change of the notes. */
   notesChanged(change: NotesChange): void {
     this.emit({ type: "notes", ...change });
+  }
+
+  /** Tells the pages of a change of the org notes. */
+  orgChanged(change: OrgChangeJson): void {
+    this.emit({ type: "org", ...change });
   }
 
   quotaChange(): Change {
