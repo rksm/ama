@@ -16,6 +16,10 @@
 // the log shows in place of the conversation, and the cursor's moves do not
 // follow.
 //
+// b, m, and z open the menus of branch-commands.ts for the row: its branch
+// and block, with the current branch. What a menu starts, such as a new
+// branch or a merge box, shows in the conversation's window.
+//
 // The address's hash names where the log's cursor starts: #from=<agent
 // ID>&block=<at>.<n>&back=<address>, the conversation that opened it, its
 // selected block, and the address that q shows again.
@@ -29,6 +33,12 @@
 import type { Change } from "../server/state.ts";
 import type { FamilyJson } from "../view/branches.ts";
 import { STATUS, type Status, statusOf } from "../view/view.ts";
+import {
+  type BranchAt,
+  openBranchMenu,
+  openMergeMenu,
+  openSideMenu,
+} from "./branch-commands.ts";
 import { type FamilyState, watchFamily } from "./family.ts";
 import {
   type BufferHandle,
@@ -99,6 +109,7 @@ const MARKUP = `
   <span><kbd data-key="branch-point"></kbd> branch point</span>
   <span><kbd data-key="visit"></kbd> go there</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
+  <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
   <span><kbd data-key="quit"></kbd> back</span>
   <button type="button" class="tool" data-command="help">Keys <kbd data-key="help"></kbd></button>
 </footer>
@@ -213,6 +224,8 @@ export function openLog(
     if (starting) current = starting.from;
     /** Whether the cursor moved the conversation since the log opened. */
     let followed = false;
+    /** A menu's failure, which stays until the next one. */
+    let lasting = "";
     // A reload starts at the view's place, not at the hash again.
     if (start.address.hash) setAddress(root, start.address.pathname);
     let resolveRestored: () => void = () => {};
@@ -301,7 +314,7 @@ export function openLog(
       find("notice").textContent = family.error
         ? `Could not read the branches: ${family.error}`
         : graph
-          ? ""
+          ? lasting
           : "Reading the branches…";
       const shown = graph;
       rowsBox.innerHTML = shown
@@ -413,6 +426,37 @@ export function openLog(
       show(row, true);
     }
 
+    /**
+     * Opens a menu of branch-commands.ts for the selected row. A side chat's
+     * row acts on its agent's branch at its newest block.
+     */
+    function menu(open: (at: BranchAt) => void): void {
+      const row = selectedRow();
+      const item =
+        row &&
+        rowsBox.querySelector<HTMLElement>(
+          `.log-row[data-key="${CSS.escape(row.key)}"]`,
+        );
+      if (!row || !item || !family.family) return;
+      const side = row.lane.kind === "side";
+      open({
+        family: family.family,
+        branch: side ? row.lane.conversation : row.lane.id,
+        block: side ? null : row.entry,
+        current,
+        anchor: item,
+        show: (address) => {
+          followed = true;
+          followInOtherWindow(root, address, true);
+        },
+        notice: (text) => {
+          lasting = text;
+          find("notice").textContent = text;
+        },
+        signal,
+      });
+    }
+
     function quit(): void {
       if (followed && back) followInOtherWindow(root, back);
       quitWindow(root);
@@ -441,6 +485,15 @@ export function openLog(
         else show(selectedRow(), false);
       },
       "toggle-fold": fold,
+      "branch-menu": () => menu(openBranchMenu),
+      "merge-menu": () => {
+        if (selectedRow()?.lane.kind === "side")
+          return echo(
+            "A side chat is no agent to merge from: z keeps it as a branch first",
+          );
+        menu(openMergeMenu);
+      },
+      "side-menu": () => menu(openSideMenu),
       "level-1": () => setLevel(1),
       "level-2": () => setLevel(2),
       "level-3": () => setLevel(3),

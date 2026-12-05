@@ -2934,6 +2934,22 @@ export const LOG = [
         label: "Fold the row's branch into one row, or unfold it",
         keys: ["TAB"],
       },
+      {
+        name: "branch-menu",
+        label: "The branch menu, for the row: new branch, rename, close",
+        keys: ["b"],
+      },
+      {
+        name: "merge-menu",
+        label:
+          "The merge menu: the row's branch into the current one, or the current one into another",
+        keys: ["m"],
+      },
+      {
+        name: "side-menu",
+        label: "The side chat menu, for the row: ask, keep as a branch, drop",
+        keys: ["z"],
+      },
     ],
   },
   {

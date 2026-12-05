@@ -427,6 +427,55 @@ test("a side chat is a dotted lane, and a new branch shows as it appears", async
   );
 });
 
+test("b, m, and z open the menus for the row, and m on a side chat's row says that it cannot", async () => {
+  await openLog();
+  const menu = `document.querySelector(".menu:popover-open")`;
+  const items = () =>
+    js<string[]>(
+      `[...document.querySelectorAll(".menu:popover-open .menu-item")].map((b) => b.textContent)`,
+    );
+  await press("b");
+  await until(`!!${menu}`);
+  expect((await items())[0]).toMatch(/^New branch after turn 4, .*c$/);
+  await press("c");
+  await until(`document.getElementById("fork-dialog").open`);
+  await press("ESC");
+  await until(`!document.getElementById("fork-dialog").open`);
+  // At the root's R2, the root merges into b, the current branch.
+  await js(
+    `${LOG}.querySelector('.log-row[data-key="${await rowKey(root, "prompt", String(R2[0]))}"]').click()`,
+  );
+  await press("m");
+  await until(`!!${menu}`);
+  expect((await items())[0]).toMatch(
+    /^relay reconnect into reconnect B, as a message/,
+  );
+  await press("ESC");
+  await until(`!${menu}`);
+  await press("z");
+  await until(`!!${menu}`);
+  expect((await items())[0]).toMatch(/^Ask a side question at turn 2/);
+  await press("ESC");
+  await until(`!${menu}`);
+  // A side chat's row: no merge from it, and z offers to keep it.
+  await js(
+    `sessionStorage.setItem("ama-side:local/${b}", JSON.stringify({ exchanges: [{ question: "Which commit added the single retry?", response: "a1b2c3" }], aside: true, error: null, turns: 0 }))`,
+  );
+  await press("1");
+  await press("2");
+  await until(`!!${LOG}.querySelector(".log-row.k-side")`);
+  await js(`${LOG}.querySelector(".log-row.k-side").click()`);
+  await press("m");
+  await until(
+    `document.getElementById("echo")?.textContent.includes("no agent to merge from")`,
+  );
+  expect(await js<boolean>(`!${menu}`)).toBe(true);
+  await press("z");
+  await until(`!!${menu}`);
+  expect(await items()).toContainEqual(expect.stringMatching(/^Keep/));
+  await press("ESC");
+});
+
 test("at a phone's width the log shows in place of the conversation, and RET and q go back to it", async () => {
   await cdp("Emulation.setDeviceMetricsOverride", {
     width: 390,
