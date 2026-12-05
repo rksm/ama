@@ -1,8 +1,9 @@
 // The times of the notes folder at the size that the design plans for
 // (ORG-NOTES.org, F2): 2,001 made-up org files with about 17 MB and 80,000
 // headings. 2,000 files have 20 headings each, and one has 40,000. It prints
-// how long the walk with its stats and the read of all files take, each as
-// the median of five runs, and removes its folder.
+// how long the walk with its stats, the read of all files, and the parse of
+// their headings take, each as the median of five runs, and removes its
+// folder.
 //
 // Run it with `bun test/notes-times.ts`. Its name keeps it out of `just test`.
 
@@ -10,6 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QUIET_MS, readText, walkFolder } from "../src/notes/files.ts";
+import { parseOrg } from "../src/shared/org.ts";
 
 /** A made-up note of about 215 bytes, as ORG-NOTES.org's "Files" shows one. */
 function note(file: number, n: number): string {
@@ -67,6 +69,12 @@ try {
     Promise.all(paths.map((path) => readText(dir, path))),
   );
   const largest = await median(() => readText(dir, "journal.org"));
+  const texts = await Promise.all(
+    paths.map(async (path) => (await readText(dir, path))?.text ?? ""),
+  );
+  const parse = await median(async () => {
+    for (const text of texts) parseOrg(text);
+  });
   console.log(
     [
       `${paths.length} files with ${(bytes / 1e6).toFixed(1)} MB and 80,000 headings in ${dir}`,
@@ -75,6 +83,7 @@ try {
       `the read of all files in turn: ${readInTurn} ms`,
       `the read of all files at once: ${readAtOnce} ms`,
       `the read of the largest file:  ${largest} ms`,
+      `the parse of all headings:     ${parse} ms`,
     ].join("\n"),
   );
 } finally {
