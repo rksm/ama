@@ -1362,6 +1362,16 @@ export const EDITING = {
       label: "Swap cursor and mark",
       keys: ["C-x C-x"],
     },
+    {
+      name: "upcase-region",
+      label: "Upcase selection",
+      keys: ["C-x C-u"],
+    },
+    {
+      name: "downcase-region",
+      label: "Downcase selection",
+      keys: ["C-x C-l"],
+    },
     // The browser's own undo, under keys that config.yaml can change, such
     // as Emacs's C-_. s-z is Cmd-z on macOS.
     { name: "undo", label: "Undo last edit", keys: ["C-z", "s-z"] },

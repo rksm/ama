@@ -690,6 +690,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "exchange-point-and-mark",
     section: "Text Editing",
   },
+  "upcase-region": { mx: "upcase-region", section: "Text Editing" },
+  "downcase-region": { mx: "downcase-region", section: "Text Editing" },
   undo: { mx: "undo", section: "Text Editing" },
 };
 

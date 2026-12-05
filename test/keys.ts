@@ -1687,6 +1687,24 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await untilValue(" three three two");
   await press("C-w");
   expect(await value()).toBe(" three three two");
+  // C-x C-u upcases and C-x C-l downcases the selection, drops it, keeps
+  // point's end, and works with undo. Without a selection they do nothing.
+  await at(1, 6, "forward");
+  await press("C-x C-u");
+  expect(await value()).toBe(" THREE three two");
+  expect(await selection()).toEqual([6, 6]);
+  await at(1, 12, "backward");
+  await press("C-x C-l");
+  expect(await value()).toBe(" three three two");
+  expect(await selection()).toEqual([1, 1]);
+  await press("C-z");
+  expect(await value()).toBe(" THREE three two");
+  await at(1, 6, "forward");
+  await press("C-x C-u");
+  expect(await value()).toBe(" THREE three two");
+  expect(await selection()).toEqual([6, 6]);
+  await press("C-x C-l");
+  expect(await value()).toBe(" THREE three two");
   // A normal window closes the tab on C-w before the page sees the key. So
   // while Control is down in the panel, the browser asks before the page
   // goes away. Outside the panel it does not ask.

@@ -251,6 +251,8 @@ describe("configured keys", () => {
       '"C-x" (refresh) starts "C-x R" (mc/edit-lines)',
       '"C-x" (refresh) starts "C-x h" (select-all)',
       '"C-x" (refresh) starts "C-x C-x" (exchange-point-and-mark)',
+      '"C-x" (refresh) starts "C-x C-u" (upcase-region)',
+      '"C-x" (refresh) starts "C-x C-l" (downcase-region)',
     ]);
   });
 
@@ -454,6 +456,12 @@ describe("lookup", () => {
     expect(lookup(own, pending("C-x"), "h", TEXT)).toMatchObject({
       command: "select-all",
     });
+    expect(lookup(own, pending("C-x"), "C-u", TEXT)).toMatchObject({
+      command: "upcase-region",
+    });
+    expect(lookup(own, pending("C-x"), "C-l", TEXT)).toMatchObject({
+      command: "downcase-region",
+    });
     expect(keyProblems(withKeys(CONVERSATION, { back: ["C-x h"] }))).toEqual([
       '"C-x h" is bound twice, to back and select-all',
     ]);
@@ -563,6 +571,8 @@ describe("lookup", () => {
           key: "C-x",
           label: "Swap cursor and mark",
         },
+        { key: "C-u", label: "Upcase selection" },
+        { key: "C-l", label: "Downcase selection" },
         {
           key: "r l",
           label: "List all pinned blocks",

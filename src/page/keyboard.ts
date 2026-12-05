@@ -3347,8 +3347,26 @@ const editing: Record<
     marks.active = true;
     setPoint(at.field, mark);
   }),
+  "upcase-region": caseRegion((text) => text.toUpperCase()),
+  "downcase-region": caseRegion((text) => text.toLowerCase()),
   undo: onCursor(() => document.execCommand("undo")),
 };
+
+/** Converts the selected text's case, keeping point's end and dropping the selection. */
+function caseRegion(convert: (text: string) => string) {
+  return onCursor((at) => {
+    if (at.start === at.end || at.field.readOnly || at.field.disabled) return;
+    const selected = at.value.slice(at.start, at.end);
+    const next = convert(selected);
+    if (next === selected) {
+      dropSelection(at.field);
+      return;
+    }
+    const backward = at.field.selectionDirection === "backward";
+    document.execCommand("insertText", false, next);
+    if (backward) at.field.setSelectionRange(at.start, at.start);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Multiple cursors, as Emacs's multiple-cursors, in the prompt box and the
