@@ -1139,11 +1139,17 @@ export async function summaryItems(
     : "";
   const numbered = "LC_ALL=C grep -a -b ''";
   const head = `bytes 0 "$size" | ${numbered}${filter} | head -c 256000`;
+  // Claude's records of API requests fill a fifth of a tail and make no
+  // items. They have no uuid, so the history walk needs none of them.
+  const skip =
+    file.format === "claude"
+      ? ` | LC_ALL=C grep -a -v '^[0-9]*:{"type":"api-request'`
+      : "";
   // A leading blank row survives an uncut tail. Otherwise, discard the cut
   // first row, whose offset may be incomplete even when its JSON is whole.
   const tail = patterns
     ? `{ echo; bytes 0 "$size" | ${numbered}${filter}; } | tail -c 8000001 | sed '1d'`
-    : `bytes "$start" "$((size - start))" | ${numbered}`;
+    : `bytes "$start" "$((size - start))" | ${numbered}${skip}`;
   const text = await runScript(
     `${sourceScript(file)}
 start=$((size > 8000000 ? size - 8000000 : 0))
@@ -1180,11 +1186,13 @@ ${tail} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
   const reader = await branchReader(file, base, ssh, signal);
   const items: (Item & { at: number })[] = [];
   const rows = text.slice(split + "\n--- tail ---\n".length).split("\n");
-  if (!patterns && start > 0) rows.shift();
   for (const row of rows) {
     const colon = row.indexOf(":");
     if (colon < 0 || !/^\d+$/.test(row.slice(0, colon))) continue;
-    const at = Number(row.slice(0, colon)) + (patterns ? 0 : start);
+    const offset = Number(row.slice(0, colon));
+    // The line that the 8 MB tail cut starts at its offset 0.
+    if (!patterns && start > 0 && offset === 0) continue;
+    const at = offset + (patterns ? 0 : start);
     const parsed = await reader(at, row.slice(colon + 1), 0);
     items.push(
       ...parsed.items

@@ -1063,6 +1063,44 @@ test("a large Claude summary transfers only its head and tail, in one script", a
   expect(await Bun.file(calls).text()).toBe("call\n");
 });
 
+test("a Claude summary tail leaves out the records of API requests", async () => {
+  const sized = (line: Record<string, unknown>, bytes: number) =>
+    json({ ...line, padding: " ".repeat(bytes - json(line).length - 13) });
+  // Pairs of 100,000 bytes, so the 8 MB tail starts at a whole request line.
+  const lines = [sized({ type: "user", message: { content: "Start" } }, 999)];
+  for (let i = 0; i < 90; i++) {
+    lines.push(sized({ type: "api-request-blob", sessionId: "s" }, 98_999));
+    lines.push(
+      sized(
+        {
+          type: "user",
+          uuid: `u${i}`,
+          parentUuid: i ? `u${i - 1}` : null,
+          message: { content: `Prompt ${i}` },
+        },
+        999,
+      ),
+    );
+  }
+  const { path, offsets, end } = await transcript("api-requests.jsonl", lines);
+  expect(end - 8_000_000).toBe(offsets[21] ?? -1); // the 11th request line
+  const wire = join(home, "api-requests-wire");
+  const wrapper = join(home, "tee-api-requests");
+  await writeFile(wrapper, `#!/bin/sh\n"$@" | tee ${shellQuote(wire)}\n`, {
+    mode: 0o700,
+  });
+  const items = await readSummaryItems(
+    { conversation: { agent: "claude", kind: "path", value: path } },
+    [...machine, wrapper],
+  );
+  // The prompt after the first request line of the tail stays.
+  expect(items?.recent.map((i) => i.at)).toEqual(
+    offsets.filter((_, n) => n >= 22 && n % 2 === 0),
+  );
+  // The head's 256 kB, and the tail's prompts without the requests' 8 MB.
+  expect((await stat(wire)).size).toBeLessThan(400_000);
+});
+
 test.each([
   ["claude", { type: "user", message: { content: "Prompt" } }],
   ["pi", { type: "message", message: { role: "user", content: "Prompt" } }],
