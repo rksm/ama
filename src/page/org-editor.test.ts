@@ -238,6 +238,16 @@ describe("a row", () => {
     );
   });
 
+  test("colors the lines of an overlap's conflict marks in any kind of line, and nothing else that looks close", () => {
+    for (const line of ["<<<<<<< yours", "=======", ">>>>>>> the file"])
+      for (const kind of ["text", "src", "table"] as LineKind[])
+        expect(rowHtml(line, kind, DEFAULT_TODO)).toBe(
+          `<span class="org-conflict">${line.replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</span>`,
+        );
+    for (const line of ["======= x", "<<<<<<< mine", "=========="])
+      expect(rowHtml(line, "text", DEFAULT_TODO)).not.toContain("org-conflict");
+  });
+
   test("colors links and marks with their markup", () => {
     expect(rowHtml("see [[a][b]] and *c*", "text", DEFAULT_TODO)).toBe(
       'see <span class="org-link">[[a][b]]</span> and <span class="org-bold">*c*</span>',

@@ -24,7 +24,7 @@
 // overlap, since a script that sets it takes 340 ms at 2 MB.
 
 import { type Org, parseOrg, type TodoWords } from "../shared/org.ts";
-import type { AcceptRequest } from "../view/org.ts";
+import { type AcceptRequest, NAMED_MARK } from "../view/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { measureField } from "./avy-ui.ts";
 import { askConfirm } from "./confirm-dialog.ts";
@@ -86,9 +86,6 @@ export interface NotesEdit {
   /** The open edit for the window's memory, or null when its two texts are too large for it (KEEP_LIMIT). */
   kept(): SavedEdit | null;
 }
-
-/** A line of a conflict mark (D33). A line of equal signs alone is none, since a note can hold one. */
-const MARK = /^(?:<<<<<<< yours|>>>>>>> the file)$/m;
 
 /**
  * The most characters that the two texts of an edit in the window's memory
@@ -314,7 +311,7 @@ export function createEdit(options: {
     if (!edit) return null;
     const { editor } = edit;
     const text = editor.box.value;
-    const at = MARK.exec(text)?.index;
+    const at = NAMED_MARK.exec(text)?.index;
     if (at === undefined) return null;
     toTop(editor, at);
     return lineOf(text, at);

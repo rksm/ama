@@ -12,6 +12,7 @@
 // so the source shows what the rendered document shows.
 
 import { blocks, inline, parseOrg, type TodoWords } from "../shared/org.ts";
+import { MARK_LINE } from "../view/org.ts";
 import { esc } from "./html.ts";
 import type { Region } from "./keyboard.ts";
 
@@ -230,6 +231,9 @@ export function rowHtml(line: string, kind: LineKind, todo: TodoWords): string {
   if (!line) return "&nbsp;";
   const span = (name: string, html: string) =>
     html && `<span class="org-${name}">${html}</span>`;
+  // An overlap's marks stand out in any kind of line, so their equal signs
+  // do not read as verbatim text.
+  if (MARK_LINE.test(line)) return span("conflict", esc(line));
   switch (kind) {
     case "heading": {
       const heading = parseOrg(line, todo).headings[0];

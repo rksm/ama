@@ -1204,6 +1204,12 @@ test("an overlap keeps the edit open with both versions marked, C-c C-c refuses 
   expect(await echoText()).toContain(`marks from line ${line}`);
   expect(await fieldCursor()).toBe(value.indexOf("<<<<<<< yours"));
   expect(await modeLine()).toBe("Editing *");
+  // The three lines of the marks have a color of their own.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll(".edit .org-conflict")].map((s) => s.textContent)`,
+    ),
+  ).toEqual(["<<<<<<< yours", "=======", ">>>>>>> the file"]);
   // A mark left: nothing goes out.
   await press("C-c C-c");
   expect(await echoText()).toContain(`Line ${line} holds a conflict mark`);

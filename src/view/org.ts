@@ -158,6 +158,23 @@ export interface AcceptRequest extends Edit {
 }
 
 /**
+ * What the conflict marks of an overlap name the two versions (D33): the
+ * edit, and the file as it is now. git merge-file names a version after its
+ * file, so the merge names its files so (src/notes/merge.ts).
+ */
+export const MARK_NAMES = { yours: "yours", file: "the file" } as const;
+const OPENS = `<<<<<<< ${MARK_NAMES.yours}`;
+const CLOSES = `>>>>>>> ${MARK_NAMES.file}`;
+/**
+ * A line that opens the edit's version or closes the file's: the accept
+ * refuses while one is left. A line of equal signs alone is none, since a
+ * note can hold one.
+ */
+export const NAMED_MARK = new RegExp(`^(?:${OPENS}|${CLOSES})$`, "m");
+/** A line of the marks, also the equal signs between the versions: the editor colors it. */
+export const MARK_LINE = new RegExp(`^(?:${OPENS}|=======|${CLOSES})$`);
+
+/**
  * The answer of each change route. `files` holds the text of each file
  * that the change wrote. The cache and the stream get it only with the
  * watch's next report, so a page goes on with these texts.

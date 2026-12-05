@@ -1198,6 +1198,12 @@ a.work:focus-visible {
   background: var(--inline);
   border-radius: 2px;
 }
+/* An overlap's conflict marks (notes-edit.ts), in the red of Blocked. */
+.text-editor .org-copy .org-conflict {
+  color: var(--blocked);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--blocked) 14%, transparent);
+}
 /*
  * The agent's commands or files that the word at the cursor matches
  * (completion.ts), right above the prompt box, and the folders under the
