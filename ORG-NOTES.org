@@ -23,7 +23,9 @@ Robert and the agent ~rustic-heron-6dr6b~ worked the design out in one conversat
 
 Robert approved the plan the same day, confirmed the last proposals (D43 to D47), and said that the trials can start. He named airy as the Mac of the file watch check, and agreed to the changes to his own files that step 5 lists.
 
-Step 0 is done: its trials found the editor of the edit, and that the cursor keeps its place in the real page (F18 to F25). They leave one question to Robert, the edit of files over 1 MB (O10). Step 1 is next, once he says so.
+Step 0 is done: its trials found the editor of the edit, and that the cursor keeps its place in the real page (F18 to F25). Robert accepted the lag of a file over 1 MB for now (D48).
+
+Robert then said that step 1 starts, and that workers do it. Two workers of ~rustic-heron-6dr6b~ build it side by side, each on a branch of its own from ~org-notes~: ~org-parser-1~ the parser and the edits of a text, and ~org-files-1~ the folder, the watch, and the merge. =~/org= does not sync to agent-1 yet (F26, O8).
 
 * Goal
 
@@ -49,7 +51,7 @@ One idea carries the design. A note is an org heading in a file that both Emacs 
 
 * Decisions
 
-Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, and D43 to D47 on the plan.
+Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, D43 to D47 on the plan, and D48 on the results of step 0.
 
 | ID  | Decision |
 |-----+----------|
@@ -100,6 +102,7 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D45 | =ESC= or =C-g= on an edit asks before it drops the text, and only when the text changed. =C-c C-k= drops it without a question. |
 | D46 | The keys of [[*Keys]]: the new ones, and those kept from today's notes. |
 | D47 | A setting ~notes.todo-words~ names the TODO words of a file without a ~#+TODO:~ line. Its default is org's own, ~TODO~ and ~DONE~. Robert's config names his words (F10). |
+| D48 | A file over 1 MB edits as every other file does, whole, and its lag stays for now (F20, F23). Step 3 brings the editor's own share of it down, and use shows whether that is enough. Robert: "accepted for now". |
 
 * Design
 
@@ -388,6 +391,7 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F23 | A switch into the edit takes 0.15 to 0.18 s at 200 kB (4,772 lines), and 1.5 to 1.7 s at 2 MB (47,684 lines). The switch back takes 0.11 to 0.15 s, and 1.1 to 1.4 s. The page opens the file of 2 MB in about 1 s. | The same check |
 | F24 | Robert has 87 org files. 15 are over 200 kB, 2 are over 1 MB, and the largest has 2.07 MB. | The files' sizes in =~/org=, 2026-12-05 |
 | F25 | Today, the start of a note's edit scrolls only the window until the cursor's line stands where it stood. A box that scrolls its own text shows its start instead, since it scrolls to its cursor only later. | =src/page/notes.ts=, the trial |
+| F26 | =~/org= does not sync to agent-1. Robert deals with that later. | Robert, 2026-12-05 |
 
 * Open points
 
@@ -400,9 +404,9 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O5  | +Whether an agent may write by itself into a project file outside =agents/=.+ D37: it may. |
 | O6  | +=ESC= cancels in the block editor and accepts here.+ D42: it rejects in both. |
 | O7  | +The notes of today need a one-time conversion.+ D39: none. |
-| O8  | Whether =~/org=, and so the notes folder, syncs to every machine with agents, such as agent-1 (D38). Robert knows, or step 5 checks it on his word. |
+| O8  | =~/org=, and so the notes folder, does not sync to agent-1 (F26), so D38 does not hold there yet. Robert deals with the sync later. Until then an agent on agent-1 reaches no notes. Step 5 says what ~ama notes~ does on a machine without the folder. |
 | O9  | The notes folder needs an entry in =~/org/.gitignore= (D36) and a line in =~/org/AGENTS.md= ([[*Agents]]). Both are Robert's files. He agreed to both on 2026-12-05, and step 5 makes them. |
-| O10 | The edit of a large file. At 2 MB, a text field alone takes 65 ms a letter, the trial's editor 126 ms, and a switch over a second (F20, F23). Two of Robert's files are over 1 MB (F24). There are three ways. The first accepts the lag in those files, and brings the editor's own share down. The second edits only the subtree of the first-level heading at the cursor in a file above some size, which changes D17 for such a file. The third uses an editor that draws only the lines in view, such as CodeMirror, which is a new dependency and a second editor beside the prompt box's. The agent recommends the first, and to measure in use. |
+| O10 | +The edit of a large file: accept the lag, edit only a subtree, or use an editor that draws only the lines in view.+ D48: the lag stays for now. |
 
 * Steps
 
@@ -421,9 +425,9 @@ How the work runs:
 - [X] The cursor's place across the switch (D19) in the real page: the rendered document with the cursor of =src/page/point.ts=, and the editor. The cursor keeps its character and its line's height, as in the mockup (F7).
 - [X] The file watch on macOS (O3): the nine kinds of change of F1, in a scratch folder on airy.
 
-** TODO 1: The org core [0/6]
+** DOING 1: The org core [0/6]
 - Needs: 0
-- Who:
+- Who: the workers org-parser-1 and org-files-1 of agent rustic-heron-6dr6b, 2026-12-05
 - Result:
 - [ ] =src/shared/org.ts=, without Bun or DOM code: the parser. It reads a file's keywords (~#+TITLE~, ~#+TODO~, ~#+FILETAGS~, ~#+ama_project~) and its headings, each with its level, TODO word, title, tags, planning line, properties, and tie, and each with its place in the source. It also reads the pieces that the renderer shows. =docs/org-notes/mockups/org.js= is its model.
 - [ ] The edits of a text, as functions that return the new text: set and clear the done word with its ~CLOSED~ line, set the tags, set a property, add a heading with its drawer, cut a subtree, put a subtree under a heading at the right level, and replace a heading's title and text (D41).
