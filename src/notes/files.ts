@@ -1,12 +1,14 @@
 // The notes folder on the file system (ORG-NOTES.org, "The sync with the file
-// system", rules 2 to 5): the walk, the read, and the write. To this module
-// a notes file is a text. It knows no org. The server and `ama notes` on each
-// machine read and write the same folder through it.
+// system", rules 2 to 5): the walk, the read, the write, and the watch. To
+// this module a notes file is a text. It knows no org. The server follows the
+// folder through watchFolder, and `ama notes` on each machine reads and writes
+// the same folder without a watch.
 //
 // One idea carries it: a file's stamp, its size and its time, names its text.
-// That holds only for a quiet file (QUIET_MS), so the read waits until a file
-// is quiet. A write names the text that it replaces, and that text decides,
-// not the stamp.
+// That holds only for a quiet file (QUIET_MS), so the read and the watch wait
+// until a file is quiet, and the watch looks again at a folder that is not.
+// A write names the text that it replaces, and that text decides, not the
+// stamp.
 //
 // A notes file is a plain org file under the folder, outside every dot folder.
 // The walk passes by everything else: Syncthing's .stfolder and .stversions,
@@ -14,6 +16,7 @@
 // (.#a.org, #a.org#, a.org~), the temporary files of a write, and every link,
 // since the watch sees no change behind one.
 
+import { type FSWatcher, watch } from "node:fs";
 import {
   link,
   lstat,
@@ -26,19 +29,24 @@ import {
   stat,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { errorMessage } from "../shared/errors.ts";
 
 /**
- * How far from now a file's time must lie for the file to be quiet, in ms.
- * Only a quiet file's stamp names its text for good:
+ * How far from now the time of a file or a folder must lie for it to be
+ * quiet, in ms. Only what a walk finds quiet holds for good:
  *
  * - A later write gets a later time. The kernels' clocks for file times step
  *   by up to 10 ms, so a write right after a stat of a fresh file can leave
  *   the time as it was, and with the same size the stamp.
  * - Emacs writes a file in place, in pieces microseconds apart. A file whose
  *   last piece is this old is whole.
+ * - The watch reaches a new folder a moment after the folder appeared: on
+ *   Linux, a write there within 1 ms of the first hint gave no hint in 3 to
+ *   8 of 25 runs, and from 3 ms on each write gave one. A folder's time
+ *   says when its entries last changed.
  *
- * 100 ms is ten such steps, and short enough that a save in Emacs shows in
- * ama at once.
+ * 100 ms is ten of the clocks' steps and thirty times that moment, and short
+ * enough that a save in Emacs shows in ama at once.
  */
 export const QUIET_MS = 100;
 
@@ -56,6 +64,16 @@ export interface Walk {
   conflicts: string[];
   /** The time when each walked folder's entries last changed, by the folder's path: "" is the folder itself. */
   folders: Map<string, number>;
+}
+
+/** What a walk found different from what the caller knows. */
+export interface FolderChange {
+  /** The new files and those with another stamp. */
+  changed: Map<string, Stamp>;
+  /** The files that are no longer there. */
+  gone: string[];
+  /** All conflict copies in the folder now. */
+  conflicts: string[];
 }
 
 /** The mark of Syncthing's conflict copy in a file's name (F14). */
@@ -256,4 +274,117 @@ export async function writeText(
       await rm(temporary, { force: true });
     }
   });
+}
+
+/**
+ * Follows the folder (rule 3): `report` gets what each walk found different
+ * from the walk before, first every file of the folder. Resolves after that
+ * first report, and ends with `signal`.
+ *
+ * The file watch is only a hint: each of its events starts a walk, whatever
+ * it says, and the walk's stamps are the proof. The hints during one walk
+ * make one next walk. A new or changed file is reported once it is quiet.
+ * While a walk finds a changed file or any folder not quiet, the next walk
+ * comes by itself, when the first of them is: the hints can miss what
+ * happens in a folder right after it appeared. `report` runs one at a time,
+ * and a change whose report failed comes again with the next walk.
+ *
+ * The watch makes the folder when it is missing, at its start and when it
+ * went away, since only a folder that exists can be watched.
+ */
+export async function watchFolder(
+  dir: string,
+  signal: AbortSignal,
+  report: (change: FolderChange) => void | Promise<void>,
+): Promise<void> {
+  if (signal.aborted) return;
+  /** What the caller knows: the stamps and the conflict copies of the reports so far. */
+  const known = new Map<string, Stamp>();
+  let conflicts: string[] | null = null;
+  let watcher: FSWatcher | undefined;
+  /** The inode of the folder that `watcher` watches. */
+  let watched: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let hinted = false;
+  // From the first walk on, below.
+  let walking = true;
+
+  function hint(): void {
+    hinted = true;
+    if (!walking) void walkOnHints();
+  }
+
+  async function walkOnHints(): Promise<void> {
+    walking = true;
+    while (hinted && !signal.aborted) {
+      hinted = false;
+      await round().catch((err) =>
+        console.error(`the walk of ${dir} failed: ${errorMessage(err)}`),
+      );
+    }
+    walking = false;
+  }
+
+  /**
+   * Makes the folder if it is missing, and watches the folder that has the
+   * name now. Linux's watch follows a folder, not its name, so it sees
+   * nothing of a folder that took the place of a removed or a moved one.
+   */
+  async function follow(): Promise<void> {
+    await mkdir(dir, { recursive: true });
+    const { ino } = await stat(dir);
+    if (ino === watched || signal.aborted) return;
+    watcher?.close();
+    watcher = watch(dir, { recursive: true }, hint);
+    watcher.on("error", (err) =>
+      console.error(`the watch of ${dir} failed: ${errorMessage(err)}`),
+    );
+    watched = ino;
+  }
+
+  /** One walk, and the report of what it found. */
+  async function round(): Promise<void> {
+    await follow();
+    // Before the walk, so no file counts as older than its stat found it.
+    const start = Date.now();
+    const walk = await walkFolder(dir);
+    if (signal.aborted) return;
+    const changed = new Map<string, Stamp>();
+    /** How long until the first folder or changed file that is not quiet yet is quiet. */
+    let wait = Number.POSITIVE_INFINITY;
+    for (const mtimeMs of walk.folders.values()) {
+      const rest = untilQuiet(mtimeMs, start);
+      if (rest > 0) wait = Math.min(wait, rest);
+    }
+    for (const [path, stamp] of walk.files) {
+      if (same(stamp, known.get(path))) continue;
+      const rest = untilQuiet(stamp.mtimeMs, start);
+      if (rest > 0) wait = Math.min(wait, rest);
+      else changed.set(path, stamp);
+    }
+    clearTimeout(timer);
+    if (wait < Number.POSITIVE_INFINITY) timer = setTimeout(hint, wait);
+    const gone = [...known.keys()].filter((path) => !walk.files.has(path));
+    // Before the first report, `conflicts` is null and differs from every list.
+    const listed = walk.conflicts.join("\n") === conflicts?.join("\n");
+    if (changed.size === 0 && gone.length === 0 && listed) return;
+    await report({ changed, gone, conflicts: walk.conflicts });
+    // Only now does the caller know it: a report that failed comes again.
+    for (const path of gone) known.delete(path);
+    for (const [path, stamp] of changed) known.set(path, stamp);
+    conflicts = walk.conflicts;
+  }
+
+  const stop = () => {
+    clearTimeout(timer);
+    watcher?.close();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await round();
+  } catch (err) {
+    stop();
+    throw err;
+  }
+  void walkOnHints();
 }
