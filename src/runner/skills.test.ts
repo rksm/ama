@@ -22,7 +22,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the agent's folder gets the plugin with the skills spawn, show, close, quota, and notes, also a second time", async () => {
+test("the agent's folder gets the plugin with the skills spawn, show, close, quota, notes, and logs, also a second time", async () => {
   await writeSkills(dir);
   await writeSkills(dir);
   const plugin = JSON.parse(
@@ -31,12 +31,13 @@ test("the agent's folder gets the plugin with the skills spawn, show, close, quo
   expect(plugin.name).toBe("ama");
   expect(readdirSync(skillsDir(dir)).sort()).toEqual([
     "close",
+    "logs",
     "notes",
     "quota",
     "show",
     "spawn",
   ]);
-  for (const name of ["close", "notes", "quota", "show", "spawn"]) {
+  for (const name of ["close", "logs", "notes", "quota", "show", "spawn"]) {
     expect(readdirSync(join(skillsDir(dir), name))).toEqual(["SKILL.md"]);
     const skill = readFileSync(join(skillsDir(dir), name, "SKILL.md"), "utf8");
     // The frontmatter that each harness lists the skill by.
@@ -124,6 +125,20 @@ test("the skill notes names only commands and options that ama notes has", () =>
   expect(INSTRUCTIONS).toContain("ama notes");
 });
 
+test("the skill logs names only options that ama status and ama logs have, and INSTRUCTIONS documents ama:log:", () => {
+  const skill = SKILLS.logs ?? "";
+  expect(skill).toMatch(/^---\nname: logs\ndescription: .+\n/);
+  expect(skill).toContain("ama status");
+  expect(skill).toContain("ama logs");
+  expect(skill).toContain("ama:log:");
+  for (const [option] of skill.matchAll(/(?<![-|])--[a-z][a-z-]*/g)) {
+    expect(CLI_USAGE).toContain(option);
+  }
+  expect(INSTRUCTIONS).toContain("ama:log:");
+  expect(INSTRUCTIONS).toContain("ama logs");
+  expect(INSTRUCTIONS).toContain("ama status");
+});
+
 test("the skill reboot-recovery is served by ama skill, stays out of the plugin, and names only real ama agent commands", async () => {
   const skill = SKILLS["reboot-recovery"] ?? "";
   expect(skill).toMatch(/^---\nname: reboot-recovery\ndescription: .+\n/);
@@ -166,7 +181,12 @@ test("ama skill prints a skill's text, and names the skills for another name", a
     "utf8",
   );
   expect(await run("spawn")).toEqual({ out: written, err: "", code: 0 });
-  // Only ama skill prints live: the plugin holds spawn alone.
+  const writtenLogs = readFileSync(
+    join(skillsDir(dir), "logs", "SKILL.md"),
+    "utf8",
+  );
+  expect(await run("logs")).toEqual({ out: writtenLogs, err: "", code: 0 });
+  // Only ama skill prints live: the plugin holds the agent skills alone.
   expect(await run("live")).toEqual({
     out: SKILLS.live ?? "",
     err: "",
