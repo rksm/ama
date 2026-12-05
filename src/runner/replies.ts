@@ -11,7 +11,8 @@ import type { AgentRecord, AgentRequest } from "./record.ts";
 /**
  * The final replies of the newest `turns` turns, oldest first: the replies
  * of a turn joined by a blank line, and the turns by a line "---". A turn
- * starts with a prompt that the agent did not take in during a running turn.
+ * starts with a prompt, or a merge as a prompt, that the agent did not take
+ * in during a running turn.
  * Progress notes, such as Claude's text before a tool call, show only for a
  * turn without a final reply, such as one that still runs. A turn that
  * ended in an error, such as a model call that failed after its retries,
@@ -42,7 +43,12 @@ export async function newestReplies(
   /** When the newest turn's prompt came, in ms. */
   let promptAt = Number.NaN;
   for (const item of kept) {
-    if (item.kind === "prompt" && !item.absorbed) {
+    // A merge as a prompt starts a turn too, unless it went into a running
+    // one (BRANCHES.org, "Merges").
+    const starts =
+      item.kind === "prompt" ||
+      (item.kind === "divider" && item.merge?.as === "prompt");
+    if (starts && !item.absorbed) {
       replies.push({ final: [], notes: [], error: null });
       promptAt = Date.parse(item.time ?? "");
     }
