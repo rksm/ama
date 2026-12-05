@@ -23,6 +23,8 @@ export interface MenuItem {
   label: string;
   /** The key of the command that the item runs, as the help names it. */
   key?: string;
+  /** In a transient, every key that runs the item, when it has more than `key`. */
+  keys?: readonly string[];
   /**
    * Whether a toggle is on. Only a toggle has it. "excluded" is a third
    * state, such as a label that the filter hides, and shows a minus.
@@ -83,6 +85,8 @@ let closed: (() => void) | undefined;
 let transient = false;
 /** The keys of a transient's item that came so far, such as "-" of "- k". */
 let typed: string[] = [];
+/** Where a transient gives the focus back: where it was when the transient opened, such as the prompt box. */
+let returnTo: HTMLElement | null = null;
 
 const buttons = (): HTMLButtonElement[] =>
   element ? [...element.querySelectorAll<HTMLButtonElement>(".menu-item")] : [];
@@ -156,7 +160,8 @@ function menu(): HTMLElement {
  */
 function runTyped(key: string): boolean {
   const sequence = [...typed, key].join(" ");
-  const item = shown.find((i) => !i.disabled && i.key === sequence);
+  const keysOf = (i: MenuItem) => i.keys ?? (i.key ? [i.key] : []);
+  const item = shown.find((i) => !i.disabled && keysOf(i).includes(sequence));
   if (item) {
     typed = [];
     if (!item.keepOpen) closeMenu();
@@ -164,7 +169,7 @@ function runTyped(key: string): boolean {
     return true;
   }
   const starts = shown.some(
-    (i) => !i.disabled && i.key?.startsWith(`${sequence} `),
+    (i) => !i.disabled && keysOf(i).some((k) => k.startsWith(`${sequence} `)),
   );
   typed = starts ? [...typed, key] : [];
   return starts;
@@ -200,6 +205,10 @@ export function showMenu(
   transient = options.transient ?? false;
   typed = [];
   const open = menuOpen();
+  if (!open)
+    returnTo = transient
+      ? (document.activeElement as HTMLElement | null)
+      : null;
   const focused = buttons().indexOf(
     document.activeElement as HTMLButtonElement,
   );
@@ -317,7 +326,8 @@ export function closeMenu(refocus = true): void {
   const done = closed;
   closed = undefined;
   anchor?.setAttribute("aria-expanded", "false");
-  if (refocus && anchor?.isConnected) anchor.focus();
+  if (refocus) (returnTo?.isConnected ? returnTo : anchor)?.focus();
+  returnTo = null;
   // An anchor that takes no focus, such as a transient's block, leaves the
   // focus with the page, not on a hidden item.
   if (element.contains(document.activeElement))

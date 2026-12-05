@@ -23,7 +23,7 @@ import {
   type Table,
   withKeys,
 } from "./keys.ts";
-import { type MenuItem, showMenu } from "./menu.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { startMerge } from "./merge-box.ts";
 import { openPalette } from "./palette.ts";
 import { renameAgent } from "./runner-actions.ts";
@@ -80,10 +80,20 @@ function openMenu<T extends Table>(
   const shown = bound.flatMap((s) =>
     s.commands.flatMap((c) => {
       const item = items[c.name as Commands<T>];
-      return item ? [{ label: c.label, ...item, key: c.keys[0] }] : [];
+      return item
+        ? [{ label: c.label, ...item, key: c.keys[0], keys: c.keys }]
+        : [];
     }),
   );
   showMenu(at.anchor, shown, { note, transient: true });
+  // The menu goes with the buffer that opened it.
+  at.signal.addEventListener(
+    "abort",
+    () => {
+      if (menuAnchor() === at.anchor) closeMenu(false);
+    },
+    { once: true },
+  );
 }
 
 const branchOf = (at: BranchAt, key: string): BranchJson | undefined =>
@@ -222,7 +232,10 @@ export function openMergeMenu(at: BranchAt): void {
       run: into("turns"),
     },
     "merge-into-other": {
-      label: `${nameOf(current)} into another branch`,
+      label:
+        point.id !== current.id && isOpen(point)
+          ? `${nameOf(current)} into ${nameOf(point)}`
+          : `${nameOf(current)} into another branch`,
       run: () => mergeOut(at),
     },
     "merge-close-source": {
@@ -254,10 +267,15 @@ function mergeInto(at: BranchAt, way: MergeWay): void {
   );
 }
 
-/** Merges the current branch into an open branch picked in the palette. */
+/** Merges the current branch into the open branch at point, or into one picked in the palette. */
 function mergeOut(at: BranchAt): void {
   const current = branchOf(at, at.current);
+  const point = branchOf(at, at.branch);
   if (!current) return;
+  if (point && point.id !== current.id && isOpen(point)) {
+    merge(at, current, point, "message");
+    return;
+  }
   pick(
     at,
     `Merge ${nameOf(current)} into`,
@@ -333,11 +351,14 @@ export function openSideMenu(at: BranchAt): void {
       disabled: !open || has,
       ...(has && { title: "This branch has a side chat already" }),
       run: () => {
-        const turns =
-          agentView(at, agent.id)?.record.runner.turns ?? branch.turns.length;
+        const view = agentView(at, agent.id);
+        if (!view) {
+          echo("The dashboard does not list this agent yet");
+          return;
+        }
         toggleSide(
           key,
-          turns,
+          view.record.runner.turns,
           at.block && {
             at: at.block.at,
             what: blockWords(at, branch),
