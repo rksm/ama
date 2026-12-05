@@ -1930,7 +1930,11 @@ export async function startRunner(
             return refuse("bad_request", "a merge by message needs its text");
           if (
             way === "blocks" &&
-            !(Array.isArray(picks) && picks.every(Number.isInteger))
+            !(
+              Array.isArray(picks) &&
+              picks.length > 0 &&
+              picks.every(Number.isInteger)
+            )
           )
             return refuse("bad_request", "a merge by blocks needs the blocks");
         }

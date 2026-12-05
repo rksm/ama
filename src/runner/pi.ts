@@ -24,14 +24,16 @@ import {
   type LiveMcpServer,
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
-import type {
-  Adapter,
-  AdapterOptions,
-  HarnessRequest,
-  History,
-  MergeHistory,
-  Prompt,
-  Settings,
+import {
+  type Adapter,
+  type AdapterOptions,
+  type HarnessRequest,
+  type History,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
+  type Settings,
 } from "./adapter.ts";
 import { INSTRUCTIONS, skillsDir } from "./skills.ts";
 
@@ -683,7 +685,11 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
    */
   async function merge(history: MergeHistory): Promise<void> {
     if (running) throw new Error("Pi works on a turn");
-    const state = await call("get_state");
+    const state = await inTime(
+      call("get_state"),
+      MERGE_STEP_MS,
+      "Pi did not answer get_state",
+    );
     const file = String(state.sessionFile);
     const model = state.model as Line | undefined;
     const text = existsSync(file) ? await Bun.file(file).text() : "";
@@ -695,10 +701,19 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     });
     const gap = text === "" || text.endsWith("\n") ? "" : "\n";
     await appendFile(file, `${gap}${lines.join("\n")}\n`);
-    const switched = await call("switch_session", { sessionPath: file });
+    // Pi did not load a merge whose switch failed or was cancelled, so the
+    // file must not hold it either.
+    const undo = () => truncate(file, Buffer.byteLength(text));
+    const switched = await inTime(
+      call("switch_session", { sessionPath: file }),
+      MERGE_STEP_MS,
+      "Pi did not load the merge",
+    ).catch(async (err) => {
+      await undo();
+      throw err;
+    });
     if (switched.cancelled === true) {
-      // Pi did not load the merge, so the file must not hold it either.
-      await truncate(file, Buffer.byteLength(text));
+      await undo();
       throw new Error("an extension of Pi cancelled the merge's reload");
     }
     await readContext();

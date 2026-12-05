@@ -47,15 +47,17 @@ import {
   type McpServerScope,
 } from "../shared/mcp.ts";
 import type { SideExchange } from "../shared/side.ts";
-import type {
-  Adapter,
-  AdapterEvent,
-  AdapterOptions,
-  HarnessRequest,
-  History,
-  MergeHistory,
-  Prompt,
-  Settings,
+import {
+  type Adapter,
+  type AdapterEvent,
+  type AdapterOptions,
+  type HarnessRequest,
+  type History,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
+  type Settings,
 } from "./adapter.ts";
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
@@ -847,7 +849,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           const taken = new Promise<void>((resolve) => {
             merging = resolve;
           });
-          await run.frame({
+          const sent = run.frame({
             ...fields,
             message,
             shouldQuery: false,
@@ -855,9 +857,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             // shows as context.
             origin: { kind: "human" },
           });
-          await inTime(taken, FRAME_MS, "Claude did not take a frame");
+          await inTime(
+            sent.then(() => taken),
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
         } else {
-          await run.frame({
+          const sent = run.frame({
             ...fields,
             message: {
               ...message,
@@ -865,6 +871,11 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
               usage: { input_tokens: 0, output_tokens: 0 },
             },
           });
+          await inTime(
+            sent,
+            MERGE_STEP_MS,
+            "Claude did not take a frame of the merge",
+          );
         }
       }
     } finally {
@@ -1159,20 +1170,6 @@ function spawned(child: HarnessProcess): SpawnedProcess {
     events.emit("exit", code, signal);
   });
   return process as SpawnedProcess;
-}
-
-/** How long Claude may take to answer a user frame of a merge. */
-const FRAME_MS = 30_000;
-
-/** Rejects with `what` when the promise takes longer than `ms`. */
-function inTime<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(what)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
 }
 
 /** The transcript of a conversation in the config folder, or null. */

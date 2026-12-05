@@ -16,13 +16,15 @@ import {
   type McpConnectionStatus,
 } from "../shared/mcp.ts";
 import { SIDE_BOUNDARY, sideText } from "../shared/side.ts";
-import type {
-  Adapter,
-  AdapterOptions,
-  Attach,
-  HarnessRequest,
-  MergeHistory,
-  Prompt,
+import {
+  type Adapter,
+  type AdapterOptions,
+  type Attach,
+  type HarnessRequest,
+  inTime,
+  MERGE_STEP_MS,
+  type MergeHistory,
+  type Prompt,
 } from "./adapter.ts";
 import { formQuestions } from "./mcp-form.ts";
 import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
@@ -1028,17 +1030,21 @@ export async function startCodex(
    */
   async function merge(history: MergeHistory): Promise<void> {
     if (turnId !== null) throw new Error("Codex works on a turn");
-    await request("thread/inject_items", {
-      threadId,
-      items: [
-        {
-          type: "message",
-          role: "developer",
-          content: [{ type: "input_text", text: history.marker }],
-        },
-        ...codexItems(history.items, history.end),
-      ],
-    });
+    await inTime(
+      request("thread/inject_items", {
+        threadId,
+        items: [
+          {
+            type: "message",
+            role: "developer",
+            content: [{ type: "input_text", text: history.marker }],
+          },
+          ...codexItems(history.items, history.end),
+        ],
+      }),
+      MERGE_STEP_MS,
+      "Codex did not answer the merge's items",
+    );
     const configDir =
       options.env.CODEX_HOME ?? join(options.env.HOME ?? "", ".codex");
     const file = await source(

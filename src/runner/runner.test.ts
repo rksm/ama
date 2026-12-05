@@ -2678,4 +2678,13 @@ test("a merge by message or by blocks is a prompt with the merge's marker", asyn
   expect(
     await call(agent, { type: "merge", source, from: 0, way: "message" }),
   ).toMatchObject({ ok: false, error: "bad_request" });
+  expect(
+    await call(agent, {
+      type: "merge",
+      source,
+      from: 0,
+      way: "blocks",
+      blocks: [],
+    }),
+  ).toMatchObject({ ok: false, error: "bad_request" });
 });
