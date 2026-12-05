@@ -298,22 +298,22 @@ describe("Ama desktop app", () => {
         ),
       ).toBe(30);
 
-      // Sending `marks` renders blocked square and unread dot with counts in the strip.
+      // Sending `marks` renders the blocked square, working triangle, and unread dot with counts in the strip.
       await cdpEval(
         tab1Ws,
-        `window.amaApp.call("marks", { blocked: 1, unread: 2 })`,
+        `window.amaApp.call("marks", { blocked: 1, working: 3, unread: 2 })`,
       );
       await waitFor(
         () =>
           cdpEval<boolean>(
             stripWs,
-            `document.querySelector(".tab.has-blocked.has-unread .mark-count.blocked")?.textContent === "1" && document.querySelector(".tab.has-blocked.has-unread .mark-count.unread")?.textContent === "2"`,
+            `document.querySelector(".tab.has-blocked.has-unread .mark-count.blocked")?.textContent === "1" && document.querySelector(".tab.has-blocked.has-unread .mark-count.working")?.textContent === "3" && document.querySelector(".tab.has-blocked.has-unread .mark-count.unread")?.textContent === "2"`,
           ),
-        "strip renders blocked and unread marks with counts",
+        "strip renders blocked, working, and unread marks with counts",
       );
       await cdpEval(
         tab1Ws,
-        `window.amaApp.call("marks", { blocked: 0, unread: 0 })`,
+        `window.amaApp.call("marks", { blocked: 0, working: 0, unread: 0 })`,
       );
 
       await cdpEval(stripWs, `document.getElementById("new-tab")?.click()`);

@@ -547,22 +547,25 @@ describe("tabMarks", () => {
           ["s", agent("s", { status: "blocked", silenced: true })],
           ["m", agent("m", { status: "blocked", manualStatus: "done" })],
           ["i", agent("i", { status: "idle" })],
+          ["w", agent("w", { status: "working" })],
         ]),
       },
     ],
   ]);
 
-  test("counts distinct unread and blocked agents among the shown buffers", () => {
+  test("counts distinct unread, blocked, and working agents among the shown buffers", () => {
     expect(
       tabMarks(
         ["/", "/closed", "/stats", "/quota", "/closed/storm/c1"],
         targets,
       ),
-    ).toEqual({ unread: 0, blocked: 0 });
-    expect(tabMarks(["/agents/storm/u", "/agents/storm/b"], targets)).toEqual({
-      unread: 1,
-      blocked: 1,
-    });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
+    expect(
+      tabMarks(
+        ["/agents/storm/u", "/agents/storm/b", "/agents/storm/w"],
+        targets,
+      ),
+    ).toEqual({ unread: 1, blocked: 1, working: 1 });
     // Two splits on the same agent, by label and ID, or with its subagent, count once.
     expect(
       tabMarks(
@@ -575,7 +578,7 @@ describe("tabMarks", () => {
         ],
         targets,
       ),
-    ).toEqual({ unread: 1, blocked: 1 });
+    ).toEqual({ unread: 1, blocked: 1, working: 0 });
   });
 
   test("follows the overview's status rules: silenced and manual status override blocked", () => {
@@ -584,9 +587,9 @@ describe("tabMarks", () => {
         ["/agents/storm/s", "/agents/storm/m", "/agents/storm/i"],
         targets,
       ),
-    ).toEqual({ unread: 0, blocked: 0 });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
     expect(
       tabMarks(["/agents/unknown/x", "/agents/storm/gone"], targets),
-    ).toEqual({ unread: 0, blocked: 0 });
+    ).toEqual({ unread: 0, blocked: 0, working: 0 });
   });
 });

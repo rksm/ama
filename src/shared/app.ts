@@ -47,6 +47,7 @@ export interface TabInfo {
 export interface TabMarks {
   unread: number;
   blocked: number;
+  working: number;
 }
 
 /**

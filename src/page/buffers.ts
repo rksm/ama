@@ -509,6 +509,7 @@ export function tabMarks(
   const seen = new Set<string>();
   let unread = 0;
   let blocked = 0;
+  let working = 0;
   for (const address of addresses) {
     const ref = conversationAgent(address);
     if (!ref) continue;
@@ -520,7 +521,9 @@ export function tabMarks(
     if (seen.has(key)) continue;
     seen.add(key);
     if (isUnread(agent)) unread += 1;
-    if (statusOf(agent) === "blocked") blocked += 1;
+    const status = statusOf(agent);
+    if (status === "blocked") blocked += 1;
+    if (status === "working") working += 1;
   }
-  return { unread, blocked };
+  return { unread, blocked, working };
 }

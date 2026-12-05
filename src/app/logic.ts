@@ -1210,7 +1210,9 @@ export function attach(host: AppHost, signal: AbortSignal): void {
       case "marks": {
         const marks = parseTabMarks(payload);
         if (!marks) {
-          throw new Error("marks requires non-negative unread and blocked");
+          throw new Error(
+            "marks requires non-negative unread, blocked, and working",
+          );
         }
         host.tabs = updateTab(host.tabs, senderTabId, { marks });
         pushStrip();
@@ -1284,15 +1286,11 @@ export function attach(host: AppHost, signal: AbortSignal): void {
 }
 
 function parseTabMarks(value: Record<string, unknown>): TabMarks | null {
-  if (
-    typeof value.unread === "number" &&
-    Number.isInteger(value.unread) &&
-    value.unread >= 0 &&
-    typeof value.blocked === "number" &&
-    Number.isInteger(value.blocked) &&
-    value.blocked >= 0
-  ) {
-    return { unread: value.unread, blocked: value.blocked };
+  const count = (n: unknown): n is number =>
+    typeof n === "number" && Number.isInteger(n) && n >= 0;
+  const { unread, blocked, working } = value;
+  if (count(unread) && count(blocked) && count(working)) {
+    return { unread, blocked, working };
   }
   return null;
 }

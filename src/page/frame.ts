@@ -665,7 +665,7 @@ const NO_WINDOW = {
 /** The last marks sent to the Ama app, so unchanged counts send nothing. */
 let lastMarks: TabMarks | undefined;
 
-/** Sends the tab's unread and blocked agent counts to the Ama app when they change. */
+/** Sends the tab's unread, blocked, and working agent counts to the Ama app when they change. */
 function sendMarks(): void {
   const bridge = appBridge();
   if (!bridge || !store.loaded) return;
@@ -676,7 +676,8 @@ function sendMarks(): void {
   if (
     lastMarks &&
     lastMarks.unread === next.unread &&
-    lastMarks.blocked === next.blocked
+    lastMarks.blocked === next.blocked &&
+    lastMarks.working === next.working
   )
     return;
   lastMarks = next;
