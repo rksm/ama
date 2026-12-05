@@ -29,7 +29,7 @@ import {
   claudeFake as fakeProfile,
 } from "./fixtures/switch.ts";
 import { fakeTools, type Tools } from "./fixtures/tools.ts";
-import { type HolderLink, holderHere } from "./held.ts";
+import { type HolderLink, holderHere, startsOtherwise } from "./held.ts";
 import {
   agentDir,
   type Env,
@@ -1635,6 +1635,47 @@ test("an attach tells what needs a Restart: an older holder, another command lin
   const changed = await until(agent, (r) => r.needsRestart !== null);
   expect(changed.needsRestart).toBe(
     `the harness would start as ${process.execPath} ${FAKE_HARNESS} --new, not as ${process.execPath} ${FAKE_HARNESS}`,
+  );
+  // A second reload with the exact same restart reason does not log it again.
+  ({ runner } = await reload(agent, runner, holder));
+  await until(agent, (r) => r.needsRestart === changed.needsRestart);
+  const runnerLog = readFileSync(join(agent.dir, "runner.log"), "utf8");
+  const restartLogs = runnerLog
+    .split("\n")
+    .filter((line) =>
+      line.includes("needs a Restart: the harness would start"),
+    );
+  expect(restartLogs).toHaveLength(1);
+
+  // Long or multi-line flag values (such as Pi's --append-system-prompt) are summarized by flag name.
+  const longReason = startsOtherwise(
+    {
+      argv: [],
+      cwd: "/tmp",
+      env: {},
+      fixed: [
+        "pi",
+        "--mode",
+        "rpc",
+        "--append-system-prompt",
+        "old\n".repeat(100),
+      ],
+    },
+    {
+      argv: [],
+      cwd: "/tmp",
+      env: {},
+      fixed: [
+        "pi",
+        "--mode",
+        "rpc",
+        "--append-system-prompt",
+        "new\n".repeat(100),
+      ],
+    },
+  );
+  expect(longReason).toBe(
+    "the harness would start with a different --append-system-prompt",
   );
   // The harness that runs takes prompts as before.
   await call(agent, { type: "prompt", text: "hi" });

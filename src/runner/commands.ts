@@ -52,6 +52,7 @@ import { type MachineSearchRequest, parseSearchQuery } from "../view/search.ts";
 import type { ForkCut } from "./adapter.ts";
 import { antigravityOwnDataDirs } from "./antigravity.ts";
 import { artifactFile } from "./artifacts.ts";
+import { allowWorktreeEnvrc } from "./environment.ts";
 import {
   formatInterruptedMarkdown,
   inspectInterrupted,
@@ -444,6 +445,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
         await writeWhole(startFile, params);
       }
       const params: StartParams = JSON.parse(await readFile(startFile, "utf8"));
+      await allowWorktreeEnvrc(params.cwd, env);
       await startUnit(session, id, params.cwd, env);
     }
     const record = await firstState(session, id, 0, env);
@@ -1149,6 +1151,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       await Bun.sleep(CD_POLL_MS);
     }
     const given = { profile: values.profile, folder };
+    await allowWorktreeEnvrc(folder, env);
     return printStarted(await restartAgent(paths, session, id, given, env));
   },
 

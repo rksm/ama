@@ -988,6 +988,10 @@ export async function startRunner(
       : null;
   /** How the harness would start otherwise, until a harness starts anew. */
   let startsAnew: string | null = null;
+  /** The last `needsRestart` reason already logged, so repeated applies stay quiet. */
+  let loggedRestart: string | null = attaching
+    ? (old?.needsRestart ?? null)
+    : null;
   const needsRestart = () =>
     [holderTooOld, startsAnew].filter(Boolean).join("; ") || null;
 
@@ -1136,7 +1140,10 @@ export async function startRunner(
     if (closing || own !== generation) await started.stop();
     else adapter = started;
     record.needsRestart = needsRestart();
-    if (record.needsRestart) log(`needs a Restart: ${record.needsRestart}`);
+    if (record.needsRestart && record.needsRestart !== loggedRestart) {
+      log(`needs a Restart: ${record.needsRestart}`);
+    }
+    loggedRestart = record.needsRestart;
     await saveAndLog();
     // An adapter names its conversation, and so goes idle, before it
     // returns, so a prompt that came meanwhile goes now.

@@ -445,6 +445,9 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       return spawned(child);
     }
 
+    /** Set when `run.stop()` begins closing `q`, so late state/MCP reads stay quiet. */
+    let closingRun = false;
+
     /**
      * Reads the context, the model, and the effort: once Claude runs, so that
      * a new agent shows them before its first prompt (E1), and after each
@@ -452,6 +455,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
      * prompt such as /effort changes the effort (E9).
      */
     async function readState() {
+      if (closingRun || stopped) return;
       try {
         const [usage, settings] = await Promise.all([
           q.getContextUsage({ detail: "summary" }),
@@ -460,6 +464,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             q as unknown as { getSettings(): Promise<{ applied?: Settings }> }
           ).getSettings(),
         ]);
+        if (closingRun || stopped) return;
         if (Number.isFinite(usage.totalTokens + usage.maxTokens)) {
           onEvent({
             type: "context",
@@ -472,6 +477,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           effort: settings.applied?.effort,
         });
       } catch (err) {
+        if (closingRun || stopped) return;
         log(`cannot read Claude's state: ${errorMessage(err)}`);
       }
     }
@@ -674,6 +680,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       ready: Promise.resolve({}),
       working: false,
       stop: async () => {
+        closingRun = true;
         // close() ends Claude's stdin and kills Claude two seconds later. A
         // turn keeps Claude past that, so the turn ends first.
         if (run.working) await q.interrupt().catch(() => {});
@@ -755,6 +762,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         if (servers.some((s) => s.status === "pending")) again();
       },
       (err) => {
+        if (stopped) return;
         log(`cannot read Claude's MCP servers: ${errorMessage(err)}`);
         again();
       },
