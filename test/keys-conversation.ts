@@ -1733,13 +1733,11 @@ test("C-c f, as F, with an open side chat forks with its questions as the first 
   await type("/btw Why the cap?");
   await press("RET");
   await waitFor(async () => (await answers()) === 1, "the answer");
-  expect(await text("#dock .side-fork")).toBe("Keep as fork");
+  expect(await text("#dock .side-fork")).toBe("Keep as a branch");
   // C-c f forks from the prompt box, where F types (as in "First?" above).
   await press("C-c f");
   await until(`document.getElementById("fork-dialog").open`);
-  expect(await text("#fork-title")).toBe(
-    "Fork this agent with the side questions",
-  );
+  expect(await text("#fork-title")).toBe("New branch with the side questions");
   expect(await js<boolean>(`document.getElementById("fork-side").hidden`)).toBe(
     false,
   );
@@ -5079,7 +5077,7 @@ test("F asks for a tab name, forks the agent into a new tab of its workspace, an
   expect(await text("#fork-where")).toContain(`"chat"`);
   // The name is selected, so typing replaces it.
   expect(await js<string>(`document.getElementById("fork-tab").value`)).toBe(
-    "chat fork",
+    "chat branch",
   );
   expect(await js<string>("document.activeElement.id")).toBe("fork-tab");
   await press("C-g");

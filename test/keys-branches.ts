@@ -188,7 +188,9 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await press("F");
   await until(`document.getElementById("fork-dialog").open`);
   expect(await text("#fork-title")).toBe("New branch");
-  expect(await text("#fork-after")).toMatch(/^After the turn of the reply at /);
+  expect(await text("#fork-after")).toBe(
+    'After turn 2, "Start with A. Keep the patch small.".',
+  );
   await js(`document.getElementById("fork-tab").select()`);
   await type("try b");
   await press("RET");
@@ -221,10 +223,15 @@ test("F on a reply starts a branch after its turn, the root shows the line of th
   await until(
     `document.querySelector("#entries > .run[data-fold='shared']")?.textContent === "4 blocks from root"`,
   );
-  // The shared blocks hide until TAB opens their fold.
+  // The shared blocks hide until TAB opens their fold: they take no room.
   expect(
     await js<boolean>(`${blockWith("Start with A.")}?.hidden ?? true`),
   ).toBe(true);
+  expect(
+    await js<number>(
+      `${blockWith("Start with A.")}.getBoundingClientRect().height`,
+    ),
+  ).toBe(0);
   await press("ESC");
   await press("M-<");
   await press("TAB");
@@ -262,11 +269,67 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   expect(await text(".side-box .side-title .muted")).toMatch(
     /^at turn 2, "Start with A\. Keep the patch small\.", not kept/,
   );
+  // From the prompt box, which asks the side chat, C-c g m offers to keep it.
+  await js(`document.querySelector("#dock textarea").focus()`);
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  expect(await text(".menu:popover-open .menu-note")).toBe(
+    "A side chat is no merge source until it is kept as a branch",
+  );
+  expect(await menuItems()).toEqual(["Keep the side chat as a branchb"]);
+  await press("ESC");
+  await until(`!document.querySelector(".menu:popover-open")`);
+  await js(`document.activeElement?.blur()`);
   await press("ESC");
   await press("C-c g z");
   await until(`!!document.querySelector(".menu:popover-open")`);
   await press("k");
   await until(`!!document.querySelector(".side-box[hidden]")`);
+});
+
+test("a merge by message keeps its draft once over a reload, a second merge keeps the waiting message, and C-c C-c sends it", async () => {
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
+  await press("ESC");
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await type("try b");
+  await press("RET");
+  await until(
+    `document.querySelector(".merge-text")?.value.startsWith("Side answer")`,
+  );
+  const draft = await js<string>(`document.querySelector(".merge-text").value`);
+  // A reload asks for no second draft.
+  await js("location.reload()");
+  await until(`!!document.querySelector(".merge-share")?.textContent`);
+  await Bun.sleep(1000);
+  expect(await js<string>(`document.querySelector(".merge-text").value`)).toBe(
+    draft,
+  );
+  // A merge from the same branch takes the waiting message's box, with its text.
+  await js(`document.activeElement?.blur()`);
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("t");
+  await until(`document.getElementById("palette").open`);
+  await type("try b");
+  await press("RET");
+  await until(
+    `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
+  );
+  await press("C-c C-t");
+  await until(
+    `document.querySelector(".merge-text")?.value === ${JSON.stringify(draft)}`,
+  );
+  await press("C-c C-c");
+  await until(`!!document.querySelector(".merge-box[hidden]")`);
+  await until(
+    `(document.getElementById("echo").textContent ?? "").startsWith("Merged try b into root as a message")`,
+  );
+  // The prompt box takes the focus back.
+  await until(`!!document.activeElement?.closest("#dock .prompt-box")`);
 });
 
 test("the merge box shows each way, steps with C-c C-t, and merges all of the branch's turns as history, which fold under the merge's entry", async () => {
@@ -297,7 +360,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
   );
   await until(`document.activeElement.matches(".merge-text")`);
   await until(
-    `/^about [\\d,]+ tokens$/.test(document.querySelector(".merge-share").textContent)`,
+    `/^about [\\d,]+( tokens$|% of root's context)/.test(document.querySelector(".merge-share").textContent)`,
   );
 
   await press("C-c C-t");
@@ -305,7 +368,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
     `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "picked blocks"`,
   );
   // The source's own blocks, with its last reply ticked.
-  await until(`document.querySelectorAll(".merge-pick").length >= 2`);
+  await until(`document.querySelectorAll(".merge-pick").length === 2`);
   const ticks = await js<boolean[]>(
     `[...document.querySelectorAll(".merge-pick input")].map((b) => b.checked)`,
   );
@@ -319,7 +382,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
   await until(
     `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
   );
-  expect(await text(".merge-count")).toMatch(/^\d+ prompts?, \d+ repl(y|ies)$/);
+  expect(await text(".merge-count")).toBe("1 prompt, 1 reply");
 
   // A reload keeps the box and its way.
   await js("location.reload()");
@@ -337,7 +400,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
     `!!document.querySelector("#entries > .run[data-fold='merged']")`,
   );
   expect(await text("#entries > .run[data-fold='merged'] .run-toggle")).toMatch(
-    /^\d+ prompts?, \d+ repl(y|ies), 0 tool calls, merged from try b$/,
+    "1 prompt, 1 reply, 0 tool calls, merged from try b",
   );
   const divider = await js<string>(
     `document.querySelector("#entries > .run[data-fold='merged']").previousElementSibling.textContent`,

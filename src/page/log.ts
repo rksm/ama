@@ -17,7 +17,8 @@
 // follow.
 //
 // b, m, and z open the menus of branch-commands.ts for the row: its branch
-// and block, with the current branch. What a menu starts, such as a new
+// and block, with the current branch, and on a side chat's row its agent's
+// branch, whose merge menu then offers to keep the side chat as a branch. What a menu starts, such as a new
 // branch or a merge box, shows in the conversation's window.
 //
 // The address's hash names where the log's cursor starts: #from=<agent
@@ -502,6 +503,7 @@ export function openLog(
         family: family.family,
         branch: side ? row.lane.conversation : row.lane.id,
         block: side ? null : row.entry,
+        side,
         current,
         anchor: item,
         show: (address) => {
@@ -546,13 +548,7 @@ export function openLog(
       },
       "toggle-fold": fold,
       "branch-menu": () => menu(openBranchMenu),
-      "merge-menu": () => {
-        if (selectedRow()?.lane.kind === "side")
-          return echo(
-            "A side chat is no agent to merge from: z keeps it as a branch first",
-          );
-        menu(openMergeMenu);
-      },
+      "merge-menu": () => menu(openMergeMenu),
       "side-menu": () => menu(openSideMenu),
       "level-1": () => setLevel(1),
       "level-2": () => setLevel(2),

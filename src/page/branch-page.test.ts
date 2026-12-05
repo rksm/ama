@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "../conversation/entries.ts";
 import type { BranchJson, FamilyJson, TurnJson } from "../view/branches.ts";
-import { branchesLeaving, parentName, sharedBefore } from "./branch-page.ts";
+import {
+  branchesLeaving,
+  parentName,
+  sharedBefore,
+  turnWords,
+} from "./branch-page.ts";
 
 const turn = (number: number, at: number, replies: number[]): TurnJson => ({
   number,
   prompt: { at, n: 0, block: null },
-  merge: null,
   time: null,
   text: `turn ${number}`,
   replies: replies.map((r, i) => ({
@@ -18,6 +22,7 @@ const turn = (number: number, at: number, replies: number[]): TurnJson => ({
     final: i === replies.length - 1,
   })),
   context: null,
+  merge: null,
 });
 
 const branch = (
@@ -78,4 +83,12 @@ test("a branch shares the entries before its first own turn, or before the promp
   );
   expect(sharedBefore(two, [prompt(0), prompt(200), prompt(700)])).toBe(700);
   expect(parentName(family, one)).toBe("root name");
+});
+
+test("a block's turn in words, as the branch dialog and the menus say it", () => {
+  const b = branch("b", null, 0, [turn(1, 100, [150]), turn(2, 200, [250])]);
+  expect(turnWords(b, null)).toBe("its newest turn");
+  expect(turnWords(b, 250)).toBe('turn 2, "turn 2"');
+  expect(turnWords(b, 100)).toBe('turn 1, "turn 1"');
+  expect(turnWords(b, 50)).toBe(null);
 });

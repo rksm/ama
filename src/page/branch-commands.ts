@@ -11,6 +11,7 @@ import type { AgentView } from "../server/state.ts";
 import type { BranchJson, EntryRef, FamilyJson } from "../view/branches.ts";
 import type { MergeWay } from "../view/merge.ts";
 import { findMachine } from "../view/view.ts";
+import { turnWords } from "./branch-page.ts";
 import { askClose } from "./close-dialog.ts";
 import { askFork } from "./fork-dialog.ts";
 import { echo } from "./keyboard.ts";
@@ -23,7 +24,7 @@ import {
   type Table,
   withKeys,
 } from "./keys.ts";
-import { type MenuItem, showMenu } from "./menu.ts";
+import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { startMerge } from "./merge-box.ts";
 import { openPalette } from "./palette.ts";
 import { renameAgent } from "./runner-actions.ts";
@@ -43,6 +44,8 @@ export interface BranchAt {
    * read only its offset and place.
    */
   block: Pick<EntryRef, "at" | "n"> | null;
+  /** Whether point is on the side chat of that branch's agent, not on the branch. */
+  side?: boolean;
   /** The key of the current branch: the one whose conversation last had the cursor. */
   current: string;
   /** The element that the menu hangs from, such as the row or the selected block. */
@@ -57,6 +60,9 @@ export interface BranchAt {
   /** The calling buffer's signal: a late answer shows nothing after it aborted. */
   signal: AbortSignal;
 }
+
+/** The menu's last showing, whose listener on its buffer's signal ends with it. */
+let lastShown: AbortController | null = null;
 
 /** Whether the merge menu's switch closes the source after a merge. It holds for the tab, as magit's switches do for a session. */
 let closeSource = false;
@@ -78,10 +84,28 @@ function openMenu<T extends Table>(
   const shown = bound.flatMap((s) =>
     s.commands.flatMap((c) => {
       const item = items[c.name as Commands<T>];
-      return item ? [{ label: c.label, ...item, key: c.keys[0] }] : [];
+      return item
+        ? [{ label: c.label, ...item, key: c.keys[0], keys: c.keys }]
+        : [];
     }),
   );
-  showMenu(at.anchor, shown, { note, transient: true });
+  // The menu goes with the buffer that opened it. A switch shows the menu
+  // again, which ends the listener of its last showing.
+  lastShown?.abort();
+  const shows = new AbortController();
+  lastShown = shows;
+  showMenu(at.anchor, shown, {
+    note,
+    transient: true,
+    onClose: () => shows.abort(),
+  });
+  at.signal.addEventListener(
+    "abort",
+    () => {
+      if (menuAnchor() === at.anchor) closeMenu(false);
+    },
+    { once: true, signal: shows.signal },
+  );
 }
 
 const branchOf = (at: BranchAt, key: string): BranchJson | undefined =>
@@ -112,13 +136,9 @@ function agentView(at: BranchAt, id: string): AgentView | undefined {
   return machine ? store.targets.get(machine.id)?.agents.get(id) : undefined;
 }
 
-/** What the block at point is, in words, such as "turn 3" or "the newest turn". */
-function blockWords(at: BranchAt, branch: BranchJson): string {
-  const block = at.block;
-  if (!block) return "its newest turn";
-  const turn = branch.turns.findLast((t) => t.prompt.at <= block.at);
-  return turn ? `turn ${turn.number}, "${turn.text}"` : "the block";
-}
+/** What the block at point is, in words, such as "turn 3, …" or "its newest turn". */
+const blockWords = (at: BranchAt, branch: BranchJson): string =>
+  turnWords(branch, at.block?.at ?? null) ?? "the block";
 
 // ---------------------------------------------------------------------------
 // The branch menu
@@ -200,6 +220,10 @@ export function openMergeMenu(at: BranchAt): void {
     echo("The log does not know this branch yet");
     return;
   }
+  if (at.side) {
+    openSideKeep(at, point);
+    return;
+  }
   const source = point.id !== current.id ? nameOf(point) : "a branch";
   const into = (way: MergeWay) => () => mergeInto(at, way);
   openMenu(at, MERGE_MENU, "merge-menu", `Merge into ${nameOf(current)}`, {
@@ -216,7 +240,10 @@ export function openMergeMenu(at: BranchAt): void {
       run: into("turns"),
     },
     "merge-into-other": {
-      label: `${nameOf(current)} into another branch`,
+      label:
+        point.id !== current.id && isOpen(point)
+          ? `${nameOf(current)} into ${nameOf(point)}`
+          : `${nameOf(current)} into another branch`,
       run: () => mergeOut(at),
     },
     "merge-close-source": {
@@ -248,10 +275,15 @@ function mergeInto(at: BranchAt, way: MergeWay): void {
   );
 }
 
-/** Merges the current branch into an open branch picked in the palette. */
+/** Merges the current branch into the open branch at point, or into one picked in the palette. */
 function mergeOut(at: BranchAt): void {
   const current = branchOf(at, at.current);
+  const point = branchOf(at, at.branch);
   if (!current) return;
+  if (point && point.id !== current.id && isOpen(point)) {
+    merge(at, current, point, "message");
+    return;
+  }
   pick(
     at,
     `Merge ${nameOf(current)} into`,
@@ -327,11 +359,14 @@ export function openSideMenu(at: BranchAt): void {
       disabled: !open || has,
       ...(has && { title: "This branch has a side chat already" }),
       run: () => {
-        const turns =
-          agentView(at, agent.id)?.record.runner.turns ?? branch.turns.length;
+        const view = agentView(at, agent.id);
+        if (!view) {
+          echo("The dashboard does not list this agent yet");
+          return;
+        }
         toggleSide(
           key,
-          turns,
+          view.record.runner.turns,
           at.block && {
             at: at.block.at,
             what: blockWords(at, branch),
@@ -352,6 +387,28 @@ export function openSideMenu(at: BranchAt): void {
       },
     },
   });
+}
+
+/** The merge menu on a side chat: it merges nothing until it is a branch, so the menu offers to keep it as one. */
+function openSideKeep(at: BranchAt, branch: BranchJson): void {
+  const agent = branchOf(at, branch.conversation);
+  const key = agent?.agent && `${machineLabel(at)}/${agent.id}`;
+  if (!agent || !key || !hasSide(key)) {
+    echo("This branch has no side chat");
+    return;
+  }
+  openMenu(
+    at,
+    SIDE_MENU,
+    "side-menu",
+    "A side chat is no merge source until it is kept as a branch",
+    {
+      "side-keep": {
+        disabled: !isOpen(agent),
+        run: () => keepSide(at, agent, key),
+      },
+    },
+  );
 }
 
 /** Opens the branch dialog with the side chat as the branch's first prompt, after the block where it was asked. */

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { StintEntries } from "./chain.ts";
 import { type Entry, image } from "./entries.ts";
-import { mergeMarkerText } from "./marker.ts";
+import { mergeEndText, mergeMarkerText } from "./marker.ts";
 import {
   estimateTokens,
   IMAGE_LEFT_OUT,
@@ -339,7 +339,7 @@ test("the preview's estimate adds the next harness's own system prompt and tools
   expect(switchEstimate(counts, "fake")).toBe(1_000);
 });
 
-test("a merge goes on as the next model's prompt, or as a note before its turns", () => {
+test("a merge goes on as the next model's prompt, or as notes around its turns", () => {
   const merge = {
     id: "bm-0b8f6a3e-2d7c-4c1e-9a55-3f1e7d2b9c10",
     way: "message" as const,
@@ -376,5 +376,6 @@ test("a merge goes on as the next model's prompt, or as a note before its turns"
   expect(items.map((i) => [i.kind, "text" in i ? i.text : ""])).toEqual([
     ["prompt", `${mergeMarkerText(merge)}\n\nWe found it.`],
     ["note", mergeMarkerText({ ...merge, way: "turns" })],
+    ["note", mergeEndText(merge.id, "b")],
   ]);
 });

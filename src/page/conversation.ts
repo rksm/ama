@@ -60,7 +60,7 @@ import type {
 import { artifactUrl, type FrameMessage } from "../shared/artifacts.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { SideExchange } from "../shared/side.ts";
-import type { FamilyJson } from "../view/branches.ts";
+import type { BranchJson, FamilyJson } from "../view/branches.ts";
 import {
   type ClosedAgentJson,
   closedApiPath,
@@ -140,6 +140,7 @@ import {
   chip,
   parentName,
   sharedBefore,
+  turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
 import { minimizeClippy } from "./clippy.ts";
@@ -239,7 +240,7 @@ import {
   switchMode,
 } from "./runner-actions.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
-import { exchangeText, sideExchangeOf } from "./side.ts";
+import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
 import {
   savedCompletion,
   savedFocusPrompt,
@@ -589,6 +590,9 @@ export function openConversation(
    */
   let family: FamilyJson | null = null;
   let familyError: string | null = null;
+  /** The page's own branch in its family, once the family came. */
+  const ownBranch = (): BranchJson | undefined =>
+    family?.branches.find((b) => b.id === pane);
 
   // ---------------------------------------------------------------------------
   // The live stream
@@ -2584,6 +2588,8 @@ export function openConversation(
     >();
     /** The header of each run of calls on the page, by the keys of its items. */
     let runs = new Map<string, HTMLElement>();
+    /** The line of branches under each block that branches leave from, by the block's key, with what it shows. */
+    let lines = new Map<string, { shows: string; node: HTMLElement }>();
 
     function renderEntries(): void {
       holdEditorFocus();
@@ -2603,6 +2609,7 @@ export function openConversation(
       const order = new Set<HTMLElement>();
       const nextNodes: typeof nodes = new Map();
       const nextRuns: typeof runs = new Map();
+      const nextLines: typeof lines = new Map();
       /** The open editor's block got a new node. */
       let mountLater = false;
       const place = (
@@ -2640,14 +2647,32 @@ export function openConversation(
           (thinking && !showThinking);
         order.add(node);
       };
-      const branch = family?.branches.find((b) => b.id === pane);
+      const branch = ownBranch();
       const leaving =
-        family && branch ? branchesLeaving(family, branch) : new Map();
+        family && branch
+          ? branchesLeaving(family, branch)
+          : new Map<string, BranchJson[]>();
       for (const block of blocks(sorted, sharedBefore(branch, sorted))) {
         if (!("items" in block)) {
           place(block, null);
           const line = leaving.get(block.key);
-          if (line) order.add(branchLine(machine, block.key, line));
+          if (line) {
+            // A line stays while its branches do, so it keeps its focus and a menu its anchor.
+            const shows = JSON.stringify(
+              line.map((b) => [
+                b.id,
+                b.agent?.name,
+                b.agent?.status === "closed",
+              ]),
+            );
+            const old = lines.get(block.key);
+            const node =
+              old?.shows === shows
+                ? old.node
+                : branchLine(machine, block.key, line);
+            nextLines.set(block.key, { shows, node });
+            order.add(node);
+          }
           continue;
         }
         // A run keeps its header while it grows at either end, so that it
@@ -2702,6 +2727,7 @@ export function openConversation(
       }
       nodes = nextNodes;
       runs = nextRuns;
+      lines = nextLines;
       margin.render();
       // The folds that the state opened or closed since the last render, as
       // S-TAB and the restore do. A node built now opened as it was built.
@@ -3499,6 +3525,8 @@ export function openConversation(
       }
       const side = agentPanel.sideFork();
       const at = side ? side.at : selectedPoint();
+      const branch = ownBranch();
+      const words = branch && at && turnWords(branch, at.at);
       askFork({
         show: (address) => go(root, address),
         notice: lastingNotice,
@@ -3510,8 +3538,17 @@ export function openConversation(
           conversation: message.agent.record.conversation !== undefined,
         },
         where: `In workspace "${message.workspace}" on ${message.machine}.`,
+        // The dialog names the block's turn as the menus do ("turn 2, …"),
+        // and the page's block while the family is still on its way.
         ...(at && {
-          at: { at: at.at, text: `After the turn of the ${at.what}.` },
+          at: {
+            at: at.at,
+            text: side
+              ? `After ${at.what}.`
+              : words
+                ? `After ${words}.`
+                : `After the turn of the ${at.what}.`,
+          },
         }),
         side,
       });
@@ -3519,7 +3556,8 @@ export function openConversation(
 
     /**
      * Opens a menu of branch-commands.ts for the selected block: this
-     * conversation is the current branch, and the branch at point.
+     * conversation is the current branch, and the branch at point, or its
+     * side chat while the prompt box has the focus and asks the side chat.
      */
     function branchMenu(open: (at: BranchAt) => void): void {
       if (!family) {
@@ -3532,6 +3570,9 @@ export function openConversation(
         family,
         branch: pane,
         block: selected && { at: selected.at, n: selected.n },
+        side:
+          sideOpen(`${machine}/${pane}`) &&
+          agentPanel.node.contains(document.activeElement),
         current: pane,
         anchor:
           selectedBlock()?.querySelector<HTMLElement>(":scope > .head") ??
@@ -3548,8 +3589,13 @@ export function openConversation(
 
     /** The selected block of the conversation, by its first entry's line and what it is, or null. */
     function selectedPoint(): { at: number; n: number; what: string } | null {
-      const node = selectedBlock();
-      const first = selectedEntries()?.[0];
+      let node = selectedBlock();
+      // A line of branches stands for the block above it, which it names.
+      if (node?.matches(".branch-line"))
+        node =
+          nodes.get(node.dataset.key?.slice("branches ".length) ?? "")?.node ??
+          null;
+      const first = selectedEntries(node?.dataset.key)?.[0];
       if (!node?.matches(BLOCKS) || !first) return null;
       return { at: first.at, n: first.n, what: node.dataset.what ?? "block" };
     }
@@ -3642,6 +3688,11 @@ export function openConversation(
     const mergeBox = createMergeBox({
       changed: () => scheduleFitDock(),
       notice: lastingNotice,
+      // Unless Robert went on in another field meanwhile.
+      merged: () => {
+        if (inActiveWindow(root) && document.activeElement === document.body)
+          agentPanel.focus();
+      },
       signal,
     });
     agentPanel.node.before(mergeBox.node);

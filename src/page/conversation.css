@@ -614,6 +614,10 @@
     position: relative;
     display: flow-root;
   }
+  /* A block in a closed fold stays hidden, whatever display its kind sets. */
+  #entries > [hidden] {
+    display: none;
+  }
   .prompt > .head,
   .reply > .head,
   .artifact > .head {
@@ -1449,6 +1453,10 @@
     color: var(--bg);
     background: var(--branch);
     border-color: var(--branch);
+  }
+  .merge-box .merge-ok kbd {
+    color: inherit;
+    border-color: color-mix(in srgb, var(--bg) 50%, var(--branch));
   }
   .merge-box .merge-ok:hover {
     background: color-mix(in srgb, var(--branch) 85%, var(--text));

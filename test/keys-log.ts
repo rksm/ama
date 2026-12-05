@@ -451,7 +451,7 @@ test("a side chat is a dotted lane, and a new branch shows as it appears", async
   );
 });
 
-test("b, m, and z open the menus for the row, and m on a side chat's row says that it cannot", async () => {
+test("b, m, and z open the menus for the row, and m on a side chat's row offers to keep it", async () => {
   await openLog();
   const menu = `document.querySelector(".menu:popover-open")`;
   const items = () =>
@@ -481,7 +481,7 @@ test("b, m, and z open the menus for the row, and m on a side chat's row says th
   expect((await items())[0]).toMatch(/^Ask a side question at turn 2/);
   await press("ESC");
   await until(`!${menu}`);
-  // A side chat's row: no merge from it, and z offers to keep it.
+  // A side chat's row: m and z offer to keep it as a branch.
   await js(
     `sessionStorage.setItem("ama-side:local/${b}", JSON.stringify({ exchanges: [{ question: "Which commit added the single retry?", response: "a1b2c3" }], aside: true, error: null, turns: 0 }))`,
   );
@@ -490,10 +490,10 @@ test("b, m, and z open the menus for the row, and m on a side chat's row says th
   await until(`!!${LOG}.querySelector(".log-row.k-side")`);
   await js(`${LOG}.querySelector(".log-row.k-side").click()`);
   await press("m");
-  await until(
-    `document.getElementById("echo")?.textContent.includes("no agent to merge from")`,
-  );
-  expect(await js<boolean>(`!${menu}`)).toBe(true);
+  await until(`!!${menu}`);
+  expect(await items()).toEqual([expect.stringMatching(/^Keep/)]);
+  await press("ESC");
+  await until(`!${menu}`);
   await press("z");
   await until(`!!${menu}`);
   expect(await items()).toContainEqual(expect.stringMatching(/^Keep/));

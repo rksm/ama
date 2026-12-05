@@ -119,7 +119,12 @@ function setup(
   };
   const cleaner = new Cleaner(store, checks, machines);
   const switcher = new Switcher(store, machines);
-  const route = (action: string, body: unknown = {}, method = "POST") =>
+  const route = (
+    action: string,
+    body: unknown = {},
+    method = "POST",
+    headers: Record<string, string> = {},
+  ) =>
     runnerRoute(
       // A GET's body goes into the query.
       new Request(
@@ -130,6 +135,7 @@ function setup(
             host: "127.0.0.1",
             origin: "http://127.0.0.1",
             "content-type": "application/json",
+            ...headers,
           },
           body: method === "GET" ? undefined : JSON.stringify(body),
         },
@@ -1892,6 +1898,11 @@ test("GET merge previews through the target's runner, and the draft asks the sou
   });
   const draft = await route("merge-draft", { source: "src" }, "GET");
   expect(await draft.json()).toEqual({ draft: "We found it.", by: "side" });
+  // Another site's page asks no side question.
+  const foreign = await route("merge-draft", { source: "src" }, "GET", {
+    "sec-fetch-site": "cross-site",
+  });
+  expect(foreign.status).toBe(403);
   expect(calls[1]).toMatchObject({ id: "src", request: { type: "side" } });
   expect((await route("merge", { source: "nobody" }, "GET")).status).toBe(404);
   // An agent of another family is no source.
