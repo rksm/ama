@@ -9,6 +9,7 @@ import {
   proxyErrorMessage,
   type QuotaAccount,
   type QuotaJson,
+  type QuotaSession,
   quotaTime,
 } from "../view/quota.ts";
 import {
@@ -29,6 +30,7 @@ import {
   routingDrift,
   simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
+import { conversationAddress } from "../view/view.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { store } from "./store.ts";
@@ -104,6 +106,48 @@ function dur(ms: number): string {
 function ago(ms: number, now: number): string {
   const d = Math.max(0, now - ms);
   return d < 45_000 ? "just now" : `${dur(d)} ago`;
+}
+
+/**
+ * The sessions that the proxy last served from `account`: each open agent's
+ * as a link to its page, with its model and its last request, and the
+ * others, such as Herdr's, as a count. An agent's conversation is the
+ * proxy's session: Claude Code's session ID, Codex's thread ID, or the
+ * path of a Pi session, which holds its ID.
+ */
+function sessionsLine(
+  account: string,
+  sessions: readonly QuotaSession[],
+  now: number,
+): string {
+  const served = sessions.filter((s) => s.account === account);
+  if (!served.length) return "";
+  const agents = [...store.targets.values()].flatMap(({ info, agents }) =>
+    [...agents.values()].map(({ record }) => ({ info, record })),
+  );
+  const shown: string[] = [];
+  let others = 0;
+  for (const s of served) {
+    const found = agents.find(({ record: { conversation: c } }) =>
+      c
+        ? c.value === s.id || (c.kind === "path" && c.value.includes(s.id))
+        : false,
+    );
+    if (!found) {
+      others++;
+      continue;
+    }
+    const { info, record } = found;
+    const workspace = info.workspaces.find((w) => w.id === record.workspaceId);
+    const name = [workspace?.label, record.name || record.id]
+      .filter(Boolean)
+      .join(" · ");
+    shown.push(
+      `<a href="${esc(conversationAddress(info.label, record.id))}">${esc(name)}</a> <span class="dim">(${esc(s.model)}, ${esc(ago(s.at, now))})</span>`,
+    );
+  }
+  if (others) shown.push(`${others} outside ama`);
+  return `<p class="sessions">Sessions: ${shown.join(", ")}.</p>`;
 }
 
 const plural = (n: number, word: string, words = `${word}s`) =>
@@ -1306,6 +1350,7 @@ export function mountRoutingSection(
       <p>${esc(d.reason)}.${d.weekly?.resetAt && d.weekly.timeLeftMs !== null ? ` <span class="dim">Week resets ${esc(quotaTime(d.weekly.resetAt, now + ahead))}, in ${esc(dur(d.weekly.timeLeftMs))}.</span>` : ""}</p>
       ${d.lastError ? `<p class="err">Last patch failed: ${esc(d.lastError)}</p>` : ""}
       ${d.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+      ${sessionsLine(d.id, latest?.sessions ?? [], now)}
       <ol class="trace">${steps.map((s) => `<li class="${s.hit ? "hit" : ""}"><span class="mk"></span><span>${esc(s.text)}</span><span class="res">${esc(s.result ?? "")}</span></li>`).join("")}</ol>
     </li>`;
   }

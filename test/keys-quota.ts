@@ -16,7 +16,9 @@
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
+import { cannedUsage } from "../src/server/fixtures/quota.ts";
 import type { QuotaJson } from "../src/view/quota.ts";
+import type { AgentsJson } from "../src/view/view.ts";
 import {
   js,
   keysOf,
@@ -113,7 +115,26 @@ beforeAll(async () => {
       enabledSince: { codex: now - 3 * DAY },
     }),
   );
-  dashboard = await startTestDashboard(session);
+  dashboard = await startTestDashboard(session, 0, [], {
+    // The proxy's usage stream: the fake agent fable's conversation and a
+    // session outside ama, both last served from claude-2.json.
+    watchUsage: cannedUsage(async () => {
+      // The first fetch can start the stream before the dashboard's URL is known.
+      while (!base) await Bun.sleep(10);
+      const view = (await (
+        await fetch(new URL("api/agents", base))
+      ).json()) as AgentsJson;
+      const fable = view.groups
+        .flatMap((g) => g.agents)
+        .find((a) => a.agentId === "fable");
+      return [fable?.session?.value, "outside"].map((id) => ({
+        session_id: id,
+        auth_id: "claude-2.json",
+        model: "claude-fable-5-2",
+        timestamp: new Date().toISOString(),
+      }));
+    }),
+  });
   base = dashboard.url.href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
@@ -434,6 +455,31 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
   await until(
     `document.querySelector('#routing [data-toggle="claude"]')?.getAttribute("aria-pressed") === "false"`,
   );
+});
+
+test("an open account names the sessions that the proxy served from it last", async () => {
+  await quotaPage();
+  // The first answer can come before the stream's records.
+  await press("g");
+  await until(
+    `fetch("/api/quota").then((r) => r.json()).then((j) => j.sessions?.length === 2)`,
+  );
+  await until(
+    `document.querySelector('#routing .crow[data-id="claude-2.json"]')`,
+  );
+  await js(`(() => {
+    const row = document.querySelector('#routing .crow[data-id="claude-2.json"]');
+    if (!row.classList.contains("sel")) row.click();
+  })()`);
+  await until(`document.querySelector("#routing .readout .sessions")`);
+  expect(await text("#routing .readout .sessions")).toBe(
+    "Sessions: keys · fable (claude-fable-5-2, just now), 1 outside ama.",
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("#routing .readout .sessions a").getAttribute("href")`,
+    ),
+  ).toBe("/agents/local/fable");
 });
 
 test("Past weeks mark the weeks since a pool's routing went on, and a pool that stopped applying raises the alarm", async () => {
