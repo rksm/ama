@@ -311,11 +311,7 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   await until(`!!document.querySelector(".menu:popover-open")`);
   const items = await menuItems();
   expect(items[0]).toMatch(/^New branch after turn 2, .*c$/);
-  expect(items[2]).toMatch(/^Reset the branch to turn 2, .*x$/);
-  expect([items[1], items[3]]).toEqual([
-    "Rename the branchm",
-    "Close the branchk",
-  ]);
+  expect(items.slice(1)).toEqual(["Rename the branchm", "Close the branchk"]);
   // The block's long quote ends in an ellipsis, so the key stays in sight,
   // also in a phone's bottom sheet.
   expect(await menuFits()).toBe(true);
@@ -331,14 +327,6 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   await until(`document.getElementById("fork-dialog").open`);
   await press("ESC");
   await until(`!document.getElementById("fork-dialog").open`);
-
-  // x resets the branch to the block's turn: a rewind to the next prompt.
-  await press("C-c g b");
-  await until(`!!document.querySelector(".menu:popover-open")`);
-  await press("x");
-  await until(`document.getElementById("rewind-dialog").open`);
-  await press("ESC");
-  await until(`!document.getElementById("rewind-dialog").open`);
 
   await press("C-c g z");
   await until(`!!document.querySelector(".menu:popover-open")`);

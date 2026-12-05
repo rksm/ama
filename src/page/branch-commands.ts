@@ -46,6 +46,8 @@ export interface BranchAt {
   block: Pick<EntryRef, "at" | "n"> | null;
   /** Whether point is on the side chat of that branch's agent, not on the branch. */
   side?: boolean;
+  /** Whether the branch menu offers the reset, as the log's does: the conversation page has its rewind. */
+  reset?: boolean;
   /** The key of the current branch: the one whose conversation last had the cursor. */
   current: string;
   /** The element that the menu hangs from, such as the row or the selected block. */
@@ -145,7 +147,7 @@ const blockWords = (at: BranchAt, branch: BranchJson): string =>
 // ---------------------------------------------------------------------------
 // The branch menu
 
-/** The branch menu: a new branch after the block at point, rename, close. */
+/** The branch menu: a new branch after the block at point, rename, close, and in the log reset. */
 export function openBranchMenu(at: BranchAt): void {
   const branch = branchOf(at, at.branch);
   if (!branch) {
@@ -167,12 +169,14 @@ export function openBranchMenu(at: BranchAt): void {
         else echo("Only an open branch takes a new name");
       },
     },
-    "branch-reset": {
-      disabled: !open,
-      label: `Reset the branch to ${blockWords(at, branch)}`,
-      ...(!open && { title: "Only an open branch resets" }),
-      run: () => reset(at, branch),
-    },
+    ...(at.reset && {
+      "branch-reset": {
+        disabled: !open,
+        label: `Reset the branch to ${blockWords(at, branch)}`,
+        ...(!open && { title: "Only an open branch resets" }),
+        run: () => reset(at, branch),
+      },
+    }),
     "branch-close": {
       disabled: !open,
       run: () =>

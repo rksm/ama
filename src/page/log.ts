@@ -514,6 +514,7 @@ export function openLog(
         branch: side ? row.lane.conversation : row.lane.id,
         block: side ? null : row.entry,
         side,
+        reset: true,
         current,
         anchor: item,
         show: (address) => {

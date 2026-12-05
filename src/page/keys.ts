@@ -2936,7 +2936,7 @@ export const LOG = [
       },
       {
         name: "branch-menu",
-        label: "The branch menu, for the row: new branch, rename, close",
+        label: "The branch menu, for the row: new branch, rename, reset, close",
         keys: ["b"],
       },
       {
@@ -3001,7 +3001,7 @@ export const BRANCH_MENU = [
       { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
       {
         name: "branch-reset",
-        label: "Reset the branch to the block's turn",
+        label: "In the log, reset the branch to the row's turn",
         keys: ["x"],
       },
       { name: "branch-close", label: "Close the branch", keys: ["k"] },
