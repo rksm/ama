@@ -395,8 +395,13 @@ notes-dir: null
 # Without a "|", the last word is the done one. For example:
 #   notes:
 #     todo-words: TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE
+# copilot says whether Copilot's suggestions show in the notes' editors, as
+# in the prompt box. It matters only while completion.copilot is on. The
+# model gets the text around the cursor: with completion.copilot-model
+# github, that part of your notes goes to GitHub.
 notes:
   todo-words: TODO | DONE
+  copilot: true
 
 # The stats page. Its estimated cost counts each turn's tokens at its
 # model's price. The page's "Fetch prices" gets a public price list, and

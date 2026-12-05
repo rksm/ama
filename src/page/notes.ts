@@ -77,7 +77,7 @@ import {
   type Run,
   registerKeys,
 } from "./keyboard.ts";
-import { hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
+import { COPILOT, hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
 import { pickLabels } from "./labels.ts";
 import { showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
@@ -1086,6 +1086,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       // The writing aids, in the edit's text field.
       newline: (arg) => edit.text()?.newline(arg),
       "complete-word": () => edit.text()?.completeWord(),
+      ...(Object.fromEntries(
+        COPILOT.map(({ name }) => [
+          name,
+          () => edit.text()?.copilotCommands[name](),
+        ]),
+      ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
       "insert-snippet": () => void edit.text()?.insertSnippet(),
       "insert-date": () => edit.text()?.insertDate(),
       indent: () => edit.text()?.shiftLines("in"),

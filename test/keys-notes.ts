@@ -1432,6 +1432,64 @@ test("a reload during an edit comes back into the edit", async () => {
   await untilEditing(false);
 });
 
+test("Copilot's suggestion shows in the edit while notes.copilot holds, and none with it off", async () => {
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  /** Turns Copilot on, and notes.copilot to `on`, and waits until the page has it. */
+  const notesCopilot = async (on: boolean) => {
+    await Bun.write(
+      file,
+      `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\n  copilot-inside-text: true\nnotes:\n  copilot: ${on}\n`,
+    );
+    await until(
+      `(() => { const v = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}"); return v.completion?.copilot === true && v.notesCopilot === ${on}; })()`,
+    );
+  };
+  const suggestion = () => text(".edit .copilot");
+  try {
+    await notesCopilot(true);
+    await placeCursor("Slow cooling", 4);
+    await press("e");
+    await untilEditing(true);
+    await press("C-e");
+    await type(" and");
+    // The stand-in gets the file's text and no conversation.
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion in the edit",
+    );
+    await press("C-M-<right>");
+    await waitFor(
+      async () => (await suggestion()) === " two\nthree blind",
+      "the rest of the suggestion",
+    );
+    expect((await fieldValue()).includes("keeps the glaze. and one")).toBe(
+      true,
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
+    await notesCopilot(false);
+    await placeCursor("Slow cooling", 4);
+    await press("e");
+    await untilEditing(true);
+    await press("C-e");
+    await type(" and");
+    await Bun.sleep(500);
+    expect(await suggestion()).toBeNull();
+    await press("C-c q c");
+    await waitFor(
+      async () => (await echoText()) === "Copilot is off here in config.yaml",
+      "the echo of copilot-complete",
+    );
+    expect(await suggestion()).toBeNull();
+    await press("C-c C-k");
+    await untilEditing(false);
+  } finally {
+    await Bun.write(file, saved);
+  }
+});
+
 test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
   await setWidth(390);
   /** The height of the page's mode line, one row is 36 px, when no segment that shows lies over the next. */

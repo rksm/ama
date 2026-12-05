@@ -235,6 +235,18 @@ export function savedCompletion(): CompletionSettings {
     : DEFAULT_COMPLETION;
 }
 
+/**
+ * The completion settings of the notes' editors: config.yaml's completion
+ * section, with Copilot on only while notes.copilot holds too. Each call
+ * reads the saved view, so a change of config.yaml applies at the next
+ * pause in the typing.
+ */
+export function savedNotesCompletion(): CompletionSettings {
+  const completion = savedCompletion();
+  const copilot = completion.copilot && savedView().notesCopilot !== false;
+  return { ...completion, copilot };
+}
+
 /** config.yaml's filters-per-tab, as the frame saw it last. On by default. */
 export function savedFiltersPerTab(): boolean {
   return savedView().filtersPerTab !== false;
@@ -268,6 +280,7 @@ function savedView(): {
   openFiles?: unknown;
   openLinks?: unknown;
   completion?: unknown;
+  notesCopilot?: unknown;
   emacsSelection?: unknown;
   keyHints?: unknown;
   windmovePrompts?: unknown;
