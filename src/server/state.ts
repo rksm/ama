@@ -13,6 +13,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { PROTO, type RequestView } from "../runner/record.ts";
+import type { HealthIssue } from "../shared/status.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
 import type { QuotaJson, QuotaSession } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
@@ -275,6 +276,7 @@ export interface State extends Settings {
   staleDays: number;
   targets: TargetView[];
   clippy: Clippy | null;
+  statusIssues?: HealthIssue[];
 }
 
 /** A message on the SSE stream. */
@@ -451,6 +453,11 @@ export class Store {
     return this.entry(targetId).polled.filter(
       (a) => a.runner.parent === agentId,
     );
+  }
+
+  /** All open agents of the machine, hidden sub-agents included, for /status. */
+  openRecords(targetId: string): RecordView[] {
+    return this.targets.get(targetId)?.polled ?? [];
   }
 
   /** Whether any open agent on any online machine is actively working (including hidden sub-agents). */

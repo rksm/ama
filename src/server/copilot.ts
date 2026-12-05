@@ -188,7 +188,15 @@ let documents = 0;
 let completions = 0;
 let lastError: string | null = null;
 let lastErrorAt: number | null = null;
-let copilotLog: LogBuffer | null = null;
+const copilotLogs = new Set<LogBuffer>();
+let legacyCopilotLog: LogBuffer | null = null;
+
+function logCopilot(level: "info" | "error", text: string): void {
+  for (const buf of copilotLogs) {
+    if (level === "error") buf.error("copilot", text);
+    else buf.info("copilot", text);
+  }
+}
 /**
  * The last start or setup that failed, such as without a login. The page
  * asks after each pause in the typing, so the same command fails at once
@@ -201,7 +209,22 @@ const SETUP_MS = 20_000;
 
 /** Directs Copilot LSP lifecycle and stderr logs into `buffer` (or null to disable). */
 export function setCopilotLog(buffer: LogBuffer | null): void {
-  copilotLog = buffer;
+  if (legacyCopilotLog) {
+    copilotLogs.delete(legacyCopilotLog);
+    legacyCopilotLog = null;
+  }
+  if (buffer) {
+    legacyCopilotLog = buffer;
+    copilotLogs.add(buffer);
+  }
+}
+
+/** Adds a Copilot log subscriber and returns an idempotent unsubscribe function. */
+export function addCopilotLog(buffer: LogBuffer): () => void {
+  copilotLogs.add(buffer);
+  return () => {
+    copilotLogs.delete(buffer);
+  };
 }
 
 /** Current Copilot language server status for /status. */
@@ -242,7 +265,7 @@ export async function askCopilot(
       const msg = errorMessage(error);
       lastError = msg;
       lastErrorAt = Date.now();
-      copilotLog?.error("copilot", `Copilot start failed: ${msg}`);
+      logCopilot("error", `Copilot start failed: ${msg}`);
     }
     failure = { command: line, at: Date.now(), error };
     throw error;
@@ -299,8 +322,8 @@ function start(command: string[], line: string): Running {
     stderr: "pipe",
   });
   const startedAt = Date.now();
-  copilotLog?.info(
-    "copilot",
+  logCopilot(
+    "info",
     `Starting Copilot language server: ${command[0]} (pid ${child.pid})`,
   );
 
@@ -308,7 +331,7 @@ function start(command: string[], line: string): Running {
     try {
       await readBoundedLines(child.stderr, (text) => {
         const trimmed = text.trimEnd();
-        if (trimmed) copilotLog?.info("copilot", trimmed);
+        if (trimmed) logCopilot("info", trimmed);
       });
     } catch {
       // Child stderr closed when process exited or was killed.
@@ -329,7 +352,7 @@ function start(command: string[], line: string): Running {
     if (stopped) return;
     stopped = true;
     if (running === server) running = null;
-    copilotLog?.info("copilot", why);
+    logCopilot("info", why);
     child.kill();
     for (const { reject } of waiting.values()) reject(new Error(why));
     waiting.clear();
@@ -425,10 +448,7 @@ function start(command: string[], line: string): Running {
         `Copilot is not signed in (${login?.status}): sign in with Emacs's copilot-login`,
       );
     lastError = null;
-    copilotLog?.info(
-      "copilot",
-      `Copilot language server ready (pid ${child.pid})`,
-    );
+    logCopilot("info", `Copilot language server ready (pid ${child.pid})`);
   })();
   // A failed setup stops the program, so a later request starts it again.
   server.ready
@@ -436,7 +456,7 @@ function start(command: string[], line: string): Running {
       const msg = errorMessage(err);
       lastError = msg;
       lastErrorAt = Date.now();
-      copilotLog?.error("copilot", `Copilot setup failed: ${msg}`);
+      logCopilot("error", `Copilot setup failed: ${msg}`);
       stop();
     })
     .finally(() => clearTimeout(timer));

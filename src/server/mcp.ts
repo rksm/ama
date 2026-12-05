@@ -44,6 +44,7 @@ import {
 import { findMachine } from "../view/view.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import type { LogBuffer } from "./log-buffer.ts";
 import { type MachineClient, sshTarget, type Target } from "./machine.ts";
 import type { RecordView } from "./records.ts";
 import { currentProfile } from "./start.ts";
@@ -292,10 +293,19 @@ const AGENT_ACTIONS = [
 /** The actions of the global MCP route. */
 const GLOBAL_ACTIONS = ["add", "remove", "toggle", "sync", "login", "logout"];
 
+/** Runtime status of the MCP OAuth manager, for /status. */
+export interface McpStatus {
+  activeLogins: number;
+  lastError: string | null;
+  lastActivityAt: number | null;
+}
+
 /** The MCP HTTP routes (BRIEF.org, "MCP servers"), and the sign-ins that run. */
 export class McpManager {
   private readonly logins = new Map<string, Login>();
   private stopped = false;
+  private lastError: string | null = null;
+  private lastActivityAt: number | null = null;
 
   constructor(
     private readonly store: Store,
@@ -304,7 +314,22 @@ export class McpManager {
     private readonly backend: McpBackend,
     /** How often the server asks a runner how Codex's own sign-in goes. */
     private readonly pollMs = 2_000,
+    /** Optional log buffer for MCP OAuth sign-in lifecycle events. */
+    private readonly log: LogBuffer | null = null,
   ) {}
+
+  /** Current MCP OAuth sign-in status for /status. */
+  status(): McpStatus {
+    let activeLogins = 0;
+    for (const login of this.logins.values()) {
+      if (!ended(login)) activeLogins++;
+    }
+    return {
+      activeLogins,
+      lastError: this.lastError,
+      lastActivityAt: this.lastActivityAt,
+    };
+  }
 
   /** GET and POST /api/agents/<machine>/<pane>/mcp[/<action>]. */
   async agentRoute(
@@ -895,6 +920,11 @@ export class McpManager {
     timer.unref();
     login.cleanups.push(() => clearTimeout(timer));
     this.logins.set(login.session.loginId, login);
+    this.lastActivityAt = now;
+    this.log?.info(
+      "mcp",
+      `Started MCP login for ${name} (${harness}) on ${target.label}`,
+    );
     return login;
   }
 
@@ -1147,6 +1177,25 @@ export class McpManager {
     login.session.state = state;
     if (error) login.session.error = error;
     login.endedAt = Date.now();
+    this.lastActivityAt = login.endedAt;
+    if (state === "failed") {
+      this.lastError = error ?? "MCP login failed";
+      this.log?.error(
+        "mcp",
+        `MCP login failed for ${login.session.serverName} (${login.session.harness}): ${this.lastError}`,
+      );
+    } else if (state === "completed") {
+      this.lastError = null;
+      this.log?.info(
+        "mcp",
+        `MCP login completed for ${login.session.serverName} (${login.session.harness})`,
+      );
+    } else {
+      this.log?.info(
+        "mcp",
+        `MCP login cancelled for ${login.session.serverName} (${login.session.harness})`,
+      );
+    }
     for (const cleanup of login.cleanups.splice(0)) cleanup();
   }
 }

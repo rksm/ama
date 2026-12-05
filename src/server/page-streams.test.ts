@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { runningCode } from "../live/code.ts";
+import { StatusLogs } from "./log-buffer.ts";
 import { PageStreams } from "./page-streams.ts";
 
 let stop = () => {};
@@ -274,4 +275,43 @@ test("an app stream lists as kind app with its bootstrap and commit, and isolate
     ok: false,
     error: expect.stringContaining("no open app a1"),
   });
+});
+
+test("wires StatusLogs connect/disconnect cleanly across page reconnects and app streams", () => {
+  const logs = new StatusLogs();
+  let changes = 0;
+  const pages = new PageStreams({ logs, onChange: () => changes++ });
+
+  const s1 = pages.start(
+    "frame",
+    new Request("http://127.0.0.1/api/events?page-id=p1&page-path=/status"),
+    () => {},
+  );
+  expect(logs.pages.get("p1")?.connected).toBe(true);
+  logs.pages.ingest("p1", {}, [{ level: "error", text: "boom" }]);
+
+  // Overlapping reconnect keeps p1 connected when the older stream closes.
+  const s2 = pages.start(
+    "frame",
+    new Request("http://127.0.0.1/api/events?page-id=p1&page-path=/status"),
+    () => {},
+  );
+  s1.end();
+  expect(logs.pages.get("p1")?.connected).toBe(true);
+
+  // Closing the remaining stream marks p1 disconnected (and retains it because it had an error).
+  s2.end();
+  expect(logs.pages.get("p1")?.connected).toBe(false);
+
+  // App stream connect/disconnect.
+  const app = pages.startApp(
+    new Request("http://127.0.0.1/api/app/events?app-id=a1&bootstrap=2"),
+    () => {},
+  );
+  expect(logs.apps.get("a1")?.connected).toBe(true);
+  app.end();
+  // Calling end() twice is idempotent.
+  app.end();
+  expect(logs.apps.get("a1")?.connected).toBe(false);
+  expect(changes).toBeGreaterThanOrEqual(4);
 });
