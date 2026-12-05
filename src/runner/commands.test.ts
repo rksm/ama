@@ -838,6 +838,10 @@ test("under a newer record, the watch takes what it knows, says which record it 
     proto: PROTO + 1,
     activity: "paused",
   });
+  // A stray file, and the folder of an agent that is still starting, are
+  // no records.
+  await writeFile(join(paths.agents, "stray"), "");
+  await mkdir(agentDir(paths, "a5"));
   const { child, next } = startWatch();
   const snapshot = await next(() => true);
   expect(snapshot.agents.map((r: AgentRecord) => r.id)).toEqual(["a1"]);
