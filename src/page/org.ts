@@ -21,7 +21,9 @@
 // - section.org-section[data-heading]: a heading's subtree, by where its line
 //   starts in the source. It holds the heading's line, .org-h, then its own
 //   text, .org-text, then the sections of its children. data-fold says what
-//   shows of it (Fold), and .org-leaf marks one with nothing to fold.
+//   shows of it (Fold), and .org-leaf marks one with nothing to fold. The
+//   line ends with .org-actions, the ⋯ that opens a page's menu of the
+//   heading.
 // - a.org-link[data-target][data-kind]: a link, with its target and its kind
 //   (linkKind).
 // - .org-box[data-at][data-box]: a check box, by where its "[" stands in the
@@ -391,6 +393,7 @@ function heading(
     for (const tag of h.tags) w.mark("org-tag", tag);
     w.out.push("</span>");
   }
+  w.mark("org-actions", "⋯");
   w.out.push("</div>");
   if (!hasText) return;
   w.out.push('<div class="org-text">');

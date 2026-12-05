@@ -15,17 +15,16 @@
   padding: 18px 26px 60px;
   max-width: 760px;
 }
-/* Chrome lays out only the top headings' subtrees in view: a file of 2 MB
-   then builds in 0.3 s and not in 1.4 s. Their paint stays inside their box,
-   so the box holds the margin of the fold marks. */
-.org-file > .org-section {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 400px;
-  margin-left: -20px;
-  padding-left: 20px;
-}
 .org-doc
-  :is(.org-fold, .org-bullet, .org-box, .org-tags, .org-chip, .org-lang) {
+  :is(
+    .org-fold,
+    .org-bullet,
+    .org-box,
+    .org-tags,
+    .org-chip,
+    .org-lang,
+    .org-actions
+  ) {
   user-select: none;
 }
 .org-doc [data-mark]::before {
@@ -95,6 +94,26 @@
   display: flex;
   gap: 4px;
   align-self: center;
+}
+/* The ⋯ of a heading's line, which a page's menu hangs from. It shows
+   while the pointer is over the line. */
+.org-doc .org-actions {
+  align-self: center;
+  font: 400 15px var(--mono);
+  color: var(--dim);
+  padding: 0 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  opacity: 0;
+}
+.org-doc .org-title + .org-actions {
+  margin-left: auto;
+}
+.org-doc .org-h:hover .org-actions {
+  opacity: 1;
+}
+.org-doc .org-actions:hover {
+  background: var(--hdr);
 }
 .org-doc .org-tag {
   font: 400 12px var(--mono);
