@@ -84,8 +84,10 @@ function openMenu<T extends Table>(
   const shown = bound.flatMap((s) =>
     s.commands.flatMap((c) => {
       const item = items[c.name as Commands<T>];
+      // A long label ends in an ellipsis (style.css): its title holds it whole.
+      const label = item?.label ?? c.label;
       return item
-        ? [{ label: c.label, ...item, key: c.keys[0], keys: c.keys }]
+        ? [{ title: label, ...item, label, key: c.keys[0], keys: c.keys }]
         : [];
     }),
   );
