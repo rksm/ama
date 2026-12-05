@@ -27,7 +27,7 @@ Step 0 is done: its trials found the editor of the edit, and that the cursor kee
 
 Robert then said that step 1 starts, and that workers do it. Two workers of ~rustic-heron-6dr6b~ built it side by side the same day: ~org-parser-1~ the parser and the edits of a text, and ~org-files-1~ the folder, the watch, and the merge. Step 1 is done and on the branch ~org-notes~ (F27 to F33). It shows nothing in the app, and nothing of it is live. =~/org= does not sync to agent-1 yet (F26, O8).
 
-Step 2 is next, once Robert says so. The points O11 to O15 came out of step 1. Three of them ask Robert something: the day's name in a date (O13), the word of a note whose done box he clears (O14), and a run of the folder's tests on a Mac (O15).
+Robert answered step 1's questions the same day (D49, D50, O15), and said that step 2 starts, with workers on Opus at the effort high. Two of them build it side by side, each on a branch of its own from ~org-notes~: ~org-changes-1~ the changes of a note on the files, in =src/notes/=, which the server and later ~ama notes~ share, and ~org-server-1~ the server's side.
 
 * Goal
 
@@ -53,7 +53,7 @@ One idea carries the design. A note is an org heading in a file that both Emacs 
 
 * Decisions
 
-Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, D43 to D47 on the plan, and D48 on the results of step 0.
+Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup of the notes page, D23 to D26 on the three mockups of the conversation page, D27 to D42 in five rounds of questions, D43 to D47 on the plan, D48 on the results of step 0, and D49 and D50 on the results of step 1.
 
 | ID  | Decision |
 |-----+----------|
@@ -85,7 +85,7 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D26 | The heading of a new note is the first line of Robert's own text, and the quote goes under it. A note with nothing but the quote takes the quote's first words. A later edit shows the file's order: heading, quote, rest. |
 | D27 | A new note's card names its file, by D7, and lets Robert pick another one before he saves. |
 | D28 | The notes folder is a folder inside =~/org=, such as =~/org/ama-notes=. |
-| D29 | A note is done when its heading has a done word of its file. The done box sets ~DONE~ and a ~CLOSED~ date, as Emacs does, and clearing it removes both. A label is an org tag. |
+| D29 | +A note is done when its heading has a done word of its file. The done box sets ~DONE~ and a ~CLOSED~ date, as Emacs does, and clearing it removes both. A label is an org tag.+ D50 replaces it. |
 | D30 | Besides the text, ama moves a note to another file or under another heading, captures a note from any page, and has org's outline keys in the edit. New files and folders, and a file's rename, move, and delete, stay on the file system. |
 | D31 | A delete moves the note's subtree to =trash.org= in the notes folder, with a property that names the file it came from. The notes there show beside no conversation. |
 | D32 | A card shows the heading and about ten lines, with a line that says how much more there is. It shows all of it while the keys are in it. |
@@ -105,6 +105,8 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D46 | The keys of [[*Keys]]: the new ones, and those kept from today's notes. |
 | D47 | A setting ~notes.todo-words~ names the TODO words of a file without a ~#+TODO:~ line. Its default is org's own, ~TODO~ and ~DONE~. Robert's config names his words (F10). |
 | D48 | A file over 1 MB edits as every other file does, whole, and its lag stays for now (F20, F23). Step 3 brings the editor's own share of it down, and use shows whether that is enough. Robert: "accepted for now". |
+| D49 | ama writes the day's name of a date in English, such as =Sat=, on every machine and in every locale. |
+| D50 | A note is done when its heading has a done word of its file. The done box sets ~DONE~ and a ~CLOSED~ date, as Emacs does. Clearing it removes the date and sets the file's first open word, which is ~TODO~ with org's words and with Robert's. Robert: "give it back the ~TODO~ word". A label is an org tag. |
 
 * Design
 
@@ -152,8 +154,8 @@ The rules of a file:
 - A notes file is a plain file under the folder whose name ends in =.org=, outside every folder and file whose name starts with a dot. A link is no notes file, since the watch sees no change behind one.
 - A notes file is UTF-8 text. The read of another file fails, and the tree lists the file as a problem.
 - The quote of a new note is an org quote block with the marked text as plain text. A note on a whole block or on a conversation has no quote.
-- A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D29). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~.
-- A label is a tag (D29). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
+- A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D50). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~. Clearing it sets the file's first open word, and no word in a file without an open one.
+- A label is a tag (D50). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
 - A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. Its notes show beside no conversation and in no list of the palette.
 - A file whose name holds =.sync-conflict-= is no notes file (F14). The tree lists it as a problem, so that its notes show nowhere twice.
 - ama makes =inbox.org=, =trash.org=, and =agents/<project>/ama.org= when it first needs them. It makes no other file (D30).
@@ -429,9 +431,9 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | O10 | +The edit of a large file: accept the lag, edit only a subtree, or use an editor that draws only the lines in view.+ D48: the lag stays for now. |
 | O11 | A project's key as a folder name (D11, D13). A key can hold a name that starts with a dot, such as =github.com/rksm/.emacs.d=, or be an absolute path. The walk passes such a folder by, and the write refuses its path. Step 5 needs a rule that turns a key into the folder of =agents/<project>/ama.org=. |
 | O12 | A line of a quote that starts with stars and a space (D25). Org reads it as a heading, also inside a quote block, so the edit refuses the note. The step that copies the quote, step 4, needs a rule. The worker proposes to indent such a line by one space, which makes it a list item and keeps the text. |
-| O13 | The day's name in a ~CLOSED~ date. ama writes =Sat=. Robert's Emacs writes it in the locale of its ~LC_TIME~ (F31), so with a German one his files would hold =Sa= beside =Sat=. Org reads either. Robert says which names ama writes. |
-| O14 | The word of a note whose done box Robert clears. By D29 the clear removes the done word and the date, so a note that was ~TODO~ before its done has no word afterwards. Robert says whether it gets the file's first open word instead. |
-| O15 | The tests of =src/notes/= have run on Linux only. Two of them lean on Linux's watch the most: the folder that takes the place of a removed one, and the walk that comes by itself. A run on a Mac needs Robert's word, as for step 0. |
+| O13 | +The day's name in a ~CLOSED~ date: English, or as Emacs writes it in its locale (F31).+ D49: English. |
+| O14 | +The word of a note whose done box Robert clears.+ D50: the file's first open word. |
+| O15 | The tests of =src/notes/= have run on Linux only. Two of them lean on Linux's watch the most: the folder that takes the place of a removed one, and the walk that comes by itself. Robert said on 2026-12-05 that they run on airy. |
 
 * Steps
 
@@ -461,9 +463,9 @@ How the work runs:
 - [X] The merge of three texts with ~git merge-file~ (F13), with an environment that names no repo.
 - [X] Unit tests, on made-up fixtures: the parser, each edit, the nine kinds of change of F1, a write whose text is gone, a merge with and without an overlap, and the times of F2 as a check that prints them.
 
-** TODO 2: The server [0/5]
+** DOING 2: The server [0/5]
 - Needs: 1
-- Who:
+- Who: the workers org-changes-1 and org-server-1 of agent rustic-heron-6dr6b, 2026-12-05
 - Result:
 - [ ] The server's cache of every file's parsed headings, from reads only (rule 1). ~notes-dir~ names the org folder from here on. Today's notes keep the folder =notes= of the state folder until step 5 removes them.
 - [ ] ~notes.todo-words~ in =config.yaml=, ~DEFAULT_CONFIG~, and BRIEF.org's "Config file" (D47).
