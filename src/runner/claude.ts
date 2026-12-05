@@ -921,7 +921,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     } catch (err) {
       // No frame of the merge goes to Claude after it gave up, and a late
       // answer to a frame that Claude took still ends no turn.
-      owed -= run.forget(uuids);
+      // A real turn during the merge may have set the count to 0 already.
+      owed = Math.max(0, owed - run.forget(uuids));
       throw err;
     } finally {
       answered = null;
