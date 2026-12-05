@@ -584,6 +584,8 @@ keys:
     delete-other-windows: [C-x 1]
     balance-windows: [C-x +]
     other-window: [C-x o]
+    scroll-other-window: [C-M-v]
+    scroll-other-window-down: [C-M-V]
     windmove-right: [s-f, M-s-→]
     windmove-left: [s-b, M-s-←]
     windmove-up: [s-p, M-s-↑]

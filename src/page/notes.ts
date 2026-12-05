@@ -1426,12 +1426,16 @@ export function openNotes(
       "last-row": () => {
         point.toPartEdge("notes", "forward");
       },
-      "page-down": () => {
-        root.scrollTop += root.clientHeight - head.offsetHeight;
+      "page-down": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        root.scrollTop += n * (root.clientHeight - head.offsetHeight);
         point.follow();
       },
-      "page-up": () => {
-        root.scrollTop -= root.clientHeight - head.offsetHeight;
+      "page-up": (arg) => {
+        const n = checkedCount(arg);
+        if (!n) return;
+        root.scrollTop -= n * (root.clientHeight - head.offsetHeight);
         point.follow();
       },
       recenter: () => keys.recenter(),

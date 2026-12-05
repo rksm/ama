@@ -176,6 +176,11 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "delete-other-windows": { mx: "delete-other-windows", section: "Windows" },
   "balance-windows": { mx: "balance-windows", section: "Windows" },
   "other-window": { mx: "other-window", section: "Windows" },
+  "scroll-other-window": { mx: "scroll-other-window", section: "Windows" },
+  "scroll-other-window-down": {
+    mx: "scroll-other-window-down",
+    section: "Windows",
+  },
   "windmove-right": { mx: "windmove-right", section: "Windows" },
   "windmove-left": { mx: "windmove-left", section: "Windows" },
   "windmove-up": { mx: "windmove-up", section: "Windows" },

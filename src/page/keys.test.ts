@@ -90,6 +90,16 @@ describe("keyName", () => {
     expect(name("n", { ctrlKey: true })).toBe("C-n");
     expect(name("x", { altKey: true })).toBe("M-x");
     expect(name("x", { ctrlKey: true, altKey: true })).toBe("C-M-x");
+    expect(name("v", { ctrlKey: true, altKey: true })).toBe("C-M-v");
+    expect(name("V", { ctrlKey: true, altKey: true, shiftKey: true })).toBe(
+      "C-M-V",
+    );
+    expect(name("v", { ctrlKey: true, altKey: true, shiftKey: true })).toBe(
+      "C-M-V",
+    );
+    expect(
+      name("◊", { ctrlKey: true, altKey: true, shiftKey: true, code: "KeyV" }),
+    ).toBe("C-M-V");
   });
 
   test("named keys, with Shift spelled out", () => {

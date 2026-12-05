@@ -1028,7 +1028,8 @@ export function registerKeys<T extends Table>(
       return bottom > view.top && top < view.bottom;
     }).length;
     select(move(shown, selected, how, Math.max(1, inView - 1), count), true);
-    (document.activeElement as HTMLElement | null)?.blur();
+    if (root.contains(document.activeElement))
+      (document.activeElement as HTMLElement | null)?.blur();
   }
 
   /** Where C-l puts the selected item, one after the other. */
@@ -3968,11 +3969,30 @@ export function resetPendingKeys(): void {
 showTitle();
 
 /** The frame's window commands (frame.ts). A document without a frame, such as a check's fixture page, has none. */
-let windowCommand: (command: WindowCommand) => void = () => {};
+let windowCommand: (command: WindowCommand, arg?: PrefixArg) => void = () => {};
 
 /** Gives the window commands to the frame, which runs them. */
-export function setWindowCommand(run: (command: WindowCommand) => void): void {
+export function setWindowCommand(
+  run: (command: WindowCommand, arg?: PrefixArg) => void,
+): void {
   windowCommand = run;
+}
+
+/**
+ * Runs a registered command of the page in `root` (such as `page-down` or
+ * `page-up` for `scroll-other-window`) without moving focus or changing the
+ * active window.
+ */
+export function runPageCommand(
+  root: HTMLElement,
+  command: string,
+  arg?: PrefixArg,
+): boolean {
+  const page = pages.find((p) => p.root === root || root.contains(p.root));
+  const act = page?.commands[command];
+  if (!act) return false;
+  act(arg);
+  return true;
 }
 
 // Resumed, M-x lists the commands and settings anew, with their state now,
@@ -4164,8 +4184,11 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   "edit-snippet": () => void editSnippets(),
   "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
-    WINDOWS.commands.map(({ name }) => [name, () => windowCommand(name)]),
-  ) as Record<WindowCommand, () => void>),
+    WINDOWS.commands.map(({ name }) => [
+      name,
+      (arg?: PrefixArg) => windowCommand(name, arg),
+    ]),
+  ) as Record<WindowCommand, (arg?: PrefixArg) => void>),
   // s-f and s-b step between a page's parts side by side first, as from a
   // conversation's block into the note beside it.
   "windmove-right": () => {

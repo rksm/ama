@@ -5898,8 +5898,10 @@ export function openConversation(
         ahead.find((el) => rect(el).top >= top && rect(el).top < bottom) ??
         ahead.find((el) => rect(el).bottom > top && rect(el).top < bottom);
       if (block) select(block.dataset.key);
-      // As moveSelection does: the next RET acts on the selection.
-      (document.activeElement as HTMLElement | null)?.blur();
+      // As moveSelection does: the next RET acts on the selection, but never
+      // blur focus in another window (e.g. C-M-v while typing in a prompt).
+      if (root.contains(document.activeElement))
+        (document.activeElement as HTMLElement | null)?.blur();
     }
 
     // ---------------------------------------------------------------------------

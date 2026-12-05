@@ -115,6 +115,7 @@ import {
   placeEcho,
   placeOf,
   resetPendingKeys,
+  runPageCommand,
   runRenameTab,
   setWindowCommand,
   showTitle,
@@ -1303,8 +1304,29 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
 const shownBuffers = () =>
   new Set(windows(layout).map((window) => bufferOf(window.address)));
 
-setWindowCommand((command) => {
+setWindowCommand((command, arg) => {
   if (command.startsWith("clippy")) return clippyCommand(command);
+  if (
+    command === "scroll-other-window" ||
+    command === "scroll-other-window-down"
+  ) {
+    const scrollCmd =
+      command === "scroll-other-window" ? "page-down" : "page-up";
+    const boxRoot = shown.get(BOX)?.root;
+    const visibleBox =
+      boxRoot && !boxRoot.closest("[hidden]") ? boxRoot : undefined;
+    const targetRoot = boxActive
+      ? shown.get(active)?.root
+      : windows(layout).length > 1
+        ? shown.get(otherWindow(layout, active))?.root
+        : visibleBox;
+    if (!targetRoot) {
+      echo("There is no other window");
+      return;
+    }
+    runPageCommand(targetRoot, scrollCmd, arg);
+    return;
+  }
   // From the box, a move between windows goes back to the layout, and the
   // other commands act on the layout's active window, which takes the keys.
   if (boxActive) {

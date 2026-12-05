@@ -1713,3 +1713,62 @@ test("four windows on one conversation hold one stream of it, and leave connecti
   await press("M-<");
   expect(await selectedIn("2")).not.toEqual(last);
 });
+
+test("C-M-v and C-M-S-v scroll the other window from any window or text field without moving focus", async () => {
+  await load(new URL(conversation, base).href);
+  await blocksIn("1");
+  await press("ESC");
+
+  // With only one window, C-M-v says there is no other window.
+  await press("C-M-v");
+  await until(
+    `document.getElementById("echo")?.textContent?.includes("no other window")`,
+  );
+
+  // Split side by side so window 2 also shows the long conversation, and move
+  // window 2 to its top so C-M-v has room to scroll down.
+  await press("C-x 3");
+  await blocksIn("2");
+  await press("C-x o");
+  await waitFor(async () => (await activeWindow()) === "2", "window 2 active");
+  const w2Start = await js<number>(`${rootIn("2")}.scrollTop`);
+  await press("M-<");
+  await until(`${rootIn("2")}.scrollTop < ${w2Start}`);
+  const w2Top = await js<number>(`${rootIn("2")}.scrollTop`);
+
+  // Go back to window 1, focus its prompt box, and scroll window 2 down and up.
+  await press("C-x o");
+  await waitFor(async () => (await activeWindow()) === "1", "window 1 active");
+  await press("RET");
+  await until(
+    `${rootIn("1")}?.contains(document.activeElement) && document.activeElement?.tagName === "TEXTAREA"`,
+  );
+  // Let the prompt box's focus layout/resize settle before sampling scrollTop.
+  await js(
+    `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+  );
+  const w1Before = await js<number>(`${rootIn("1")}.scrollTop`);
+
+  await press("C-M-v");
+  await until(`${rootIn("2")}.scrollTop > ${w2Top}`);
+  const w2AfterDown = await js<number>(`${rootIn("2")}.scrollTop`);
+  expect(w2AfterDown).toBeGreaterThan(w2Top);
+  // Active window, prompt focus, and window 1's scroll stay untouched.
+  expect(await activeWindow()).toBe("1");
+  expect(
+    await js<boolean>(
+      `${rootIn("1")}?.contains(document.activeElement) && document.activeElement?.tagName === "TEXTAREA"`,
+    ),
+  ).toBe(true);
+  expect(await js<number>(`${rootIn("1")}.scrollTop`)).toBe(w1Before);
+
+  // C-M-S-v scrolls window 2 back up, still keeping prompt focus in window 1.
+  await press("C-M-S-v");
+  await until(`${rootIn("2")}.scrollTop < ${w2AfterDown}`);
+  expect(await activeWindow()).toBe("1");
+  expect(
+    await js<boolean>(
+      `${rootIn("1")}?.contains(document.activeElement) && document.activeElement?.tagName === "TEXTAREA"`,
+    ),
+  ).toBe(true);
+});

@@ -384,6 +384,16 @@ export const WINDOWS = {
       keys: ["C-x o"],
     },
     {
+      name: "scroll-other-window",
+      label: "Scroll other window down one screen",
+      keys: ["C-M-v"],
+    },
+    {
+      name: "scroll-other-window-down",
+      label: "Scroll other window up one screen",
+      keys: ["C-M-V"],
+    },
+    {
       name: "windmove-right",
       label: "Focus part or window to the right",
       keys: ["s-f", "M-s-→"],
