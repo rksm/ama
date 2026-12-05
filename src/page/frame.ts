@@ -104,6 +104,7 @@ import {
 import { BOX, clippyCommand, startClippy, syncClippy } from "./clippy.ts";
 import { openClosed } from "./closed.ts";
 import { openConversation } from "./conversation.ts";
+import { familiesChanged } from "./family.ts";
 import {
   echo,
   focusPanelOf,
@@ -1535,6 +1536,7 @@ queueMicrotask(() => {
       );
       apply(change);
       for (const address of closed) dropClosed(address);
+      familiesChanged();
       for (const { buffer } of opened.values()) buffer.changed?.(change);
       syncClippy();
       sendMarks();
