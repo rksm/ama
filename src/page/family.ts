@@ -8,12 +8,14 @@
 // second, when the store says that the family changed: an agent of the
 // family took a turn (its seq grew), opened, or closed, or an agent appeared
 // whose branch names one of the family as its parent. The frame calls
-// familiesChanged after each change of the store. The answer reads
-// transcripts, so the tab asks no more often than that.
+// familiesChanged after each change of the store, which also asks again
+// after a failed ask. The answer reads transcripts, so the tab asks no more
+// often than that.
 //
 // The families live at module level, as side.ts's side chats do, since the
-// buffers of all windows share them. A family goes when its last watcher's
-// signal aborts.
+// buffers of all windows share them. Two watches of one family before its
+// first answer make two, which the first answer joins into one. A family
+// goes, with the ask that runs, when its last watcher's signal aborts.
 
 import { errorMessage } from "../shared/errors.ts";
 import { branchesApiPath, type FamilyJson } from "../view/branches.ts";
@@ -33,10 +35,10 @@ interface Family extends FamilyState {
   /** The IDs of the family's agents, open and closed, or the first watcher's agent before the first answer. */
   agents: Set<string>;
   watchers: Set<(state: FamilyState) => void>;
-  /** The store's agents of the family at the last ask (digestOf). */
-  digest: string;
-  /** Whether an ask runs. */
-  asking: boolean;
+  /** The store's agents of the family at the last ask (digestOf), or null after a failed ask. */
+  digest: string | null;
+  /** The ask that runs, or null. */
+  asking: AbortController | null;
   /** When the last ask started, in ms. */
   asked: number;
   /** The timer of the next ask, or undefined. */
@@ -65,10 +67,10 @@ function digestOf(family: Family): string {
   const agents = machine ? store.targets.get(machine.id)?.agents : undefined;
   const parts: string[] = [];
   for (const agent of agents?.values() ?? []) {
-    const { id, seq, runner } = agent.record;
+    const { id, seq, name, runner } = agent.record;
     const parent = runner.branch?.parent;
     if (family.agents.has(id) || (parent && family.agents.has(parent)))
-      parts.push(`${id}.${seq}`);
+      parts.push(`${id}.${seq}.${name ?? ""}`);
   }
   return parts.sort().join(" ");
 }
@@ -89,13 +91,16 @@ function ask(family: Family): void {
     }, wait);
     return;
   }
-  family.asking = true;
+  const asking = new AbortController();
+  family.asking = asking;
   family.asked = Date.now();
   family.digest = digestOf(family);
   const [asked = ""] = family.agents;
   void (async () => {
     try {
-      const res = await fetch(branchesApiPath(`${family.machine}:${asked}`));
+      const res = await fetch(branchesApiPath(`${family.machine}:${asked}`), {
+        signal: asking.signal,
+      });
       const body = (await res.json().catch(() => ({}))) as FamilyJson & {
         error?: string;
         errors?: string[];
@@ -112,15 +117,33 @@ function ask(family: Family): void {
         asked,
         ...body.branches.flatMap((branch) => (branch.agent ? [branch.id] : [])),
       ]);
+      // A family that another watch made before this answer joins this one.
+      for (const other of families)
+        if (
+          other !== family &&
+          other.machine === family.machine &&
+          [...other.agents].some((id) => family.agents.has(id))
+        ) {
+          for (const heard of other.watchers) family.watchers.add(heard);
+          drop(other);
+        }
     } catch (err) {
       family.error = errorMessage(err);
+      family.digest = null;
     }
-    family.asking = false;
+    family.asking = null;
     if (!families.has(family)) return;
     tell(family);
     // The family changed while the ask ran.
     if (digestOf(family) !== family.digest) ask(family);
   })();
+}
+
+/** Ends a family and the ask that runs for it. */
+function drop(family: Family): void {
+  clearTimeout(family.timer);
+  family.asking?.abort();
+  families.delete(family);
 }
 
 /**
@@ -150,21 +173,20 @@ export function watchFamily(
       family: null,
       error: null,
       digest: "",
-      asking: false,
+      asking: null,
       asked: 0,
       timer: undefined,
     };
     families.add(family);
     ask(family);
   }
-  const watched = family;
-  watched.watchers.add(heard);
-  if (watched.family || watched.error) heard(watched);
+  family.watchers.add(heard);
+  if (family.family || family.error) heard(family);
+  // The family that the watcher is in then, after a join.
   signal.addEventListener("abort", () => {
-    watched.watchers.delete(heard);
-    if (watched.watchers.size) return;
-    clearTimeout(watched.timer);
-    families.delete(watched);
+    for (const watched of families)
+      if (watched.watchers.delete(heard) && !watched.watchers.size)
+        drop(watched);
   });
 }
 
