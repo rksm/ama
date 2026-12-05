@@ -85,7 +85,12 @@ export class ProxySessions {
   private readonly newest = new Map<string, QuotaSession>();
   private watching: AbortController | null = null;
 
-  constructor(private readonly watch: WatchUsage) {}
+  constructor(
+    private readonly watch: WatchUsage,
+    /** The agent of a session; without it, every session has none. */
+    private readonly agentOf: (session: string) => QuotaSession["agent"] = () =>
+      null,
+  ) {}
 
   /**
    * Starts the stream unless it runs. A stream that ended starts again at
@@ -124,13 +129,16 @@ export class ProxySessions {
       account,
       model: typeof r.model === "string" ? r.model : "",
       at: Number.isNaN(at) ? Date.now() : at,
+      agent: null,
     });
   }
 
-  /** The sessions with a request within the proxy's session affinity time, `ttlMs` (a day when unknown), newest first. */
+  /** The sessions with a request within the proxy's session affinity time, `ttlMs` (a day when unknown), newest first, each with its agent now. */
   list(now: number, ttlMs: number | null): QuotaSession[] {
     for (const [id, session] of this.newest)
       if (now - session.at > (ttlMs ?? DAY)) this.newest.delete(id);
-    return [...this.newest.values()].sort((a, b) => b.at - a.at);
+    return [...this.newest.values()]
+      .sort((a, b) => b.at - a.at)
+      .map((s) => ({ ...s, agent: this.agentOf(s.id) }));
   }
 }

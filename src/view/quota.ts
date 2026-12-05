@@ -92,6 +92,8 @@ export interface QuotaSession {
   model: string;
   /** When the request came, in ms. */
   at: number;
+  /** The open or closed ama agent whose conversation the session is, workers included, or null for a session without one, such as a harness that an agent ran itself. */
+  agent: { name: string; address: string; closed: boolean } | null;
 }
 
 export interface QuotaJson {

@@ -2133,7 +2133,7 @@ test("Copilot's suggestion shows at the cursor after a pause, the accept command
     file,
     saved.replace(
       "completion:\n  copilot: true\n",
-      "completion:\n  copilot: true\n  copilot-idle-delay: 50\nemacs-selection: true\n",
+      "completion:\n  copilot: true\n  copilot-idle-delay: 50\n  copilot-inside-text: true\nemacs-selection: true\n",
     ),
   );
   try {

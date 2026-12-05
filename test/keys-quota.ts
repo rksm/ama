@@ -117,7 +117,7 @@ beforeAll(async () => {
   );
   dashboard = await startTestDashboard(session, 0, [], {
     // The proxy's usage stream: the fake agent fable's conversation and a
-    // session outside ama, both last served from claude-2.json.
+    // session without an agent, both last served from claude-2.json.
     watchUsage: cannedUsage(async () => {
       // The first fetch can start the stream before the dashboard's URL is known.
       while (!base) await Bun.sleep(10);
@@ -473,7 +473,7 @@ test("an open account names the sessions that the proxy served from it last", as
   })()`);
   await until(`document.querySelector("#routing .readout .sessions")`);
   expect(await text("#routing .readout .sessions")).toBe(
-    "Sessions: keys · fable (claude-fable-5-2, just now), 1 outside ama.",
+    "Sessions: keys · fable (claude-fable-5-2, just now), 1 without an agent.",
   );
   expect(
     await js<string>(

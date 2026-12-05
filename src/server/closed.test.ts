@@ -243,6 +243,41 @@ test("the store records a runner's close with its view, or else with its saved s
   ]);
 });
 
+test("the store names a proxy session's open or closed agent, workers too", () => {
+  const conversation = (value: string) => ({
+    ...session("claude", value),
+    configDir: "/c",
+  });
+  const worker = agentOf(
+    record({
+      id: "w",
+      name: "worker",
+      parent: "a1",
+      conversation: conversation("open-1"),
+    }),
+  );
+  const gone = entry(
+    { workspaceLabel: "demo" },
+    { id: "old", name: "old", conversation: session("claude", "closed-1") },
+  );
+  const store = new Store([machine], undefined, new ClosedList([gone]));
+  store.applySnapshot("local", {
+    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    agents: [worker],
+  });
+  expect(store.agentOfSession("open-1")).toEqual({
+    name: "one · worker",
+    address: "/agents/storm/w",
+    closed: false,
+  });
+  expect(store.agentOfSession("closed-1")).toEqual({
+    name: "demo · old",
+    address: "/closed/storm/old",
+    closed: true,
+  });
+  expect(store.agentOfSession("elsewhere")).toBeNull();
+});
+
 test("forget removes one entry for good", () => {
   let saves = 0;
   const [a, b] = [entry(), entry()];

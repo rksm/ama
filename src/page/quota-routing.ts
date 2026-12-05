@@ -32,7 +32,6 @@ import {
   routingDrift,
   simulateQuotaPolicy,
 } from "../view/quota-policy.ts";
-import { conversationAddress } from "../view/view.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { store } from "./store.ts";
@@ -123,11 +122,11 @@ function overrideText(
 }
 
 /**
- * The sessions that the proxy last served from `account`: each open agent's
- * as a link to its page, with its model and its last request, and the
- * others, such as Herdr's, as a count. An agent's conversation is the
- * proxy's session: Claude Code's session ID, Codex's thread ID, or the
- * path of a Pi session, which holds its ID.
+ * The sessions that the proxy last served from `account`, as the server
+ * matched them to agents: each open agent's as a link to its page, with its
+ * model and its last request, then each closed agent's, marked so, and the
+ * sessions without an agent, such as a harness that an agent ran itself, as
+ * a count whose title names their models.
  */
 function sessionsLine(
   account: string,
@@ -136,31 +135,23 @@ function sessionsLine(
 ): string {
   const served = sessions.filter((s) => s.account === account);
   if (!served.length) return "";
-  const agents = [...store.targets.values()].flatMap(({ info, agents }) =>
-    [...agents.values()].map(({ record }) => ({ info, record })),
-  );
-  const shown: string[] = [];
-  let others = 0;
-  for (const s of served) {
-    const found = agents.find(({ record: { conversation: c } }) =>
-      c
-        ? c.value === s.id || (c.kind === "path" && c.value.includes(s.id))
-        : false,
+  const linked = (closed: boolean) =>
+    served.flatMap(({ agent, model, at }) =>
+      agent?.closed === closed
+        ? [
+            `<a href="${esc(agent.address)}">${esc(agent.name)}</a> <span class="dim">(${closed ? "closed, " : ""}${esc(model)}, ${esc(ago(at, now))})</span>`,
+          ]
+        : [],
     );
-    if (!found) {
-      others++;
-      continue;
-    }
-    const { info, record } = found;
-    const workspace = info.workspaces.find((w) => w.id === record.workspaceId);
-    const name = [workspace?.label, record.name || record.id]
-      .filter(Boolean)
-      .join(" · ");
-    shown.push(
-      `<a href="${esc(conversationAddress(info.label, record.id))}">${esc(name)}</a> <span class="dim">(${esc(s.model)}, ${esc(ago(s.at, now))})</span>`,
-    );
-  }
-  if (others) shown.push(`${others} outside ama`);
+  const loose = served.filter((s) => !s.agent);
+  const title = loose.map((s) => `${s.model}, ${ago(s.at, now)}`).join("\n");
+  const shown = [
+    ...linked(false),
+    ...linked(true),
+    ...(loose.length
+      ? [`<span title="${esc(title)}">${loose.length} without an agent</span>`]
+      : []),
+  ];
   return `<p class="sessions">Sessions: ${shown.join(", ")}.</p>`;
 }
 
