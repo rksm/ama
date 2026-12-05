@@ -4,6 +4,7 @@ import { claudeItems } from "./claude.ts";
 import { codexItems } from "./codex.ts";
 import { type Entry, type Item, markMerged } from "./entries.ts";
 import {
+  branchStartPrefix,
   branchStartText,
   MERGE_ID,
   type MergeMarker,
@@ -17,6 +18,7 @@ import {
   PI_MERGE_TYPE,
   promptBranch,
   promptMerge,
+  readBranchStart,
   readMarker,
   readMergeEnd,
   readMergeMarker,
@@ -322,16 +324,23 @@ test("a branch's first prompt reads as it was typed, also before a merge's marke
   expect(start).toContain('a copy of the conversation of the agent "relay"');
   expect(start).toContain("up to the end of its turn 3.");
   expect(start).toContain("/tmp/relay");
-  const prompt = (text: string): Item => ({
+  const prompt = (text: string): Extract<Item, { kind: "prompt" }> => ({
     kind: "prompt",
     text,
     time,
     absorbed: false,
     images: [],
   });
-  expect(promptBranch(prompt(`${start}\n\nFix it.\n\nNow.`))).toEqual(
-    prompt("Fix it.\n\nNow."),
+  expect(promptBranch(prompt(`${start}\n\nFix it.\n\nNow.`))).toEqual({
+    ...prompt("Fix it.\n\nNow."),
+    branchStart: start,
+  });
+  expect(branchStartPrefix(start)).toBe(`${start}\n\n`);
+  expect(readBranchStart(start)).toMatchObject({ parentName: "relay" });
+  expect(readBranchStart(start)?.note).toStartWith(
+    "You are a new agent from here on",
   );
+  expect(readBranchStart("<branch-start>")).toBeNull();
   // Any other item stays as it is.
   const plain = prompt("Tell me about <branch-start agent=");
   expect(promptBranch(plain)).toBe(plain);

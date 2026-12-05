@@ -15,7 +15,7 @@
 // entries of the chain (activeEntries).
 
 import { type Entry, markMerged, rewindRanges, viewPrefix } from "./entries.ts";
-import { sideName } from "./marker.ts";
+import { branchStartPrefix, sideName } from "./marker.ts";
 import {
   type Agent,
   branchReader,
@@ -758,7 +758,10 @@ function userText(item: unknown): string[] {
   return [texts.join("\n")];
 }
 
-/** A prompt's text as its transcript holds it, with Clippy's view block. */
+/** A prompt's text as its transcript holds it, with the marker of a branch's start and Clippy's view block. */
 function promptText(e: Extract<Entry, { kind: "prompt" }>): string {
-  return e.view === undefined ? e.text : viewPrefix(e.view) + e.text;
+  const text = e.view === undefined ? e.text : viewPrefix(e.view) + e.text;
+  return e.branchStart === undefined
+    ? text
+    : branchStartPrefix(e.branchStart) + text;
 }

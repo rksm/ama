@@ -177,6 +177,37 @@ test("parseLogLine and journalEntryLevel handle timestamps, ANSI, and systemd li
   expect(inferLogLevel("holder: fallback to last-good")).toBe("warn");
   expect(inferLogLevel("runner: needs a Restart")).toBe("warn");
   expect(inferLogLevel("logic: attached")).toBe("info");
+  // Explicit structured log levels take precedence over keywords in the body.
+  expect(
+    inferLogLevel(
+      'codex: 2026-11-26T19:44:05.959524Z  INFO codex_app_server: processor task exited exit_reason="stdio_connection_closed"',
+    ),
+  ).toBe("info");
+  expect(
+    inferLogLevel(
+      "codex: 2026-11-26T19:42:17.868392Z  INFO codex_core_plugins::manager: completed sync failed_remote_plugin_ids=[]",
+    ),
+  ).toBe("info");
+  expect(inferLogLevel("[INFO] worker exited cleanly")).toBe("info");
+  expect(
+    inferLogLevel(
+      "codex: 2026-12-05T10:55:57.487005Z ERROR codex_core: fallback failed",
+    ),
+  ).toBe("error");
+  expect(
+    inferLogLevel(
+      "codex: 2026-11-28T23:54:41.008672Z  WARN codex_core::shell_snapshot: Failed to delete snapshot",
+    ),
+  ).toBe("warn");
+  // Clean host shutdown closes stay info even though they mention SIGTERM or exited.
+  expect(
+    inferLogLevel(
+      "closed by shutdown: SIGTERM while the user's systemd was stopping",
+    ),
+  ).toBe("info");
+  expect(inferLogLevel("closed by error: harness exited with code 1")).toBe(
+    "error",
+  );
 
   // Systemd journal entries: lifecycle info stays info, stdout crashes count as error.
   expect(

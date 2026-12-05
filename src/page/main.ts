@@ -367,6 +367,8 @@ interface Placed {
   guides: boolean[];
   /** The rows under it are folded away. */
   folded: boolean;
+  /** The key of the group that draws the row. */
+  group: string;
 }
 
 /** What the row of an ancestor says that the filters hide. */
@@ -1009,6 +1011,7 @@ export function openOverview(
           parent,
           guides,
           folded: node.children.length > 0 && view.collapsed.includes(key),
+          group: group.key,
         };
         placed.set(key, at);
         html += rowHtml(node.row, group.key, at);
@@ -3379,6 +3382,38 @@ export function openOverview(
     }
 
     /**
+     * Folds the rows under each root of the selected row's group, or
+     * unfolds every row of those families when all the roots are folded.
+     */
+    function foldFamilies(): void {
+      const group = selectedItem()?.group;
+      const roots = [...placed.values()].filter(
+        (at) => at.group === group && !at.parent && at.node.children.length,
+      );
+      if (!roots.length) return;
+      const keysOf = (nodes: OutlineNode[]) =>
+        nodes.map((node) => agentKey(node.row));
+      if (roots.every((at) => at.folded)) {
+        const family = new Set(
+          roots.flatMap((at) => keysOf([at.node, ...descendants(at.node)])),
+        );
+        setView({
+          collapsed: view.collapsed.filter((key) => !family.has(key)),
+        });
+        return;
+      }
+      // A row that the fold hides hands the selection to its family's root.
+      let top = selectedPlace();
+      while (top?.parent) top = top.parent;
+      if (top) select(agentKey(top.node.row), true);
+      const folded = new Set([
+        ...view.collapsed,
+        ...keysOf(roots.map((at) => at.node)),
+      ]);
+      setView({ collapsed: [...folded] });
+    }
+
+    /**
      * M-n and M-p in the panel: show the next or previous agent of the list in
      * the panel, and select its row.
      */
@@ -3499,12 +3534,19 @@ export function openOverview(
       jump,
 
       "toggle-fold": () => {
-        // On a row with branches or workers, TAB folds those, as in the log.
+        // On a group's header, TAB folds the group. On a row with branches
+        // or workers, it folds those, as in the log. Another agent's row
+        // has nothing to fold.
         const at = selectedPlace();
-        if (at?.node.children.length) foldAgent(agentKey(at.node.row));
-        else foldGroup();
+        if (selectedItem()?.header) foldGroup();
+        else if (at?.node.children.length) foldAgent(agentKey(at.node.row));
       },
-      "toggle-fold-all": () => foldAll(),
+      "toggle-fold-all": () => {
+        // As TAB, for all: the groups from a header, and the families of
+        // its group from an agent's row.
+        if (selectedItem()?.header) foldAll();
+        else foldFamilies();
+      },
       fold: () => {
         // On an agent, ← goes up the tree: to its parent, or else to its
         // group header.

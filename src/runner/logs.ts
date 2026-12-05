@@ -116,10 +116,12 @@ const LOG_CURSOR = /^(?:\d+|ji?_[A-Za-z0-9_-]+|m_[A-Za-z0-9_-]+)$/;
 
 const ISO_PREFIX =
   /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))(?:\s+(.*))?$/;
+const EXPLICIT_LEVEL_PREFIX =
+  /^(?:[a-z0-9_-]+:\s+)?(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+)?(?:\[(INFO|DEBUG|TRACE|WARN|WARNING|ERROR|FATAL)\]|(INFO|DEBUG|TRACE|WARN|WARNING|ERROR|FATAL)(?::|\s+))/;
 const FATAL_PATTERN = /\b(?:fatal|panic|uncaught|unhandled)\b/i;
 const WARN_PATTERN = /\bwarn(?:ing)?\b|⚠|\bfallback\b|needs a restart\b/i;
 const BENIGN_LIFECYCLE =
-  /\bstatus=0\/\w+\b|\bon client request\b|\bexited\s+(?:with\s+)?(?:code|status)\s+0\b/i;
+  /\bstatus=0\/\w+\b|\bon client request\b|\bexited\s+(?:with\s+)?(?:code|status)\s+0\b|\bclosed by shutdown\b/i;
 const ERROR_PATTERN =
   /\b(?:error|failed|exception|crash(?:ed)?|killed|sigkill|sigterm|enoent|eacces|exited)\b/i;
 const SYSTEMD_FAILURE_PATTERN =
@@ -140,6 +142,13 @@ export function checkLogCursor(cursor: string): string {
 
 /** Infers a log level from plain (ANSI-stripped) log text. */
 export function inferLogLevel(plainText: string): LogLevel {
+  const explicit = EXPLICIT_LEVEL_PREFIX.exec(plainText);
+  const tag = explicit?.[1] ?? explicit?.[2];
+  if (tag) {
+    if (tag === "ERROR" || tag === "FATAL") return "error";
+    if (tag === "WARN" || tag === "WARNING") return "warn";
+    return "info";
+  }
   if (FATAL_PATTERN.test(plainText)) return "error";
   if (WARN_PATTERN.test(plainText)) return "warn";
   if (BENIGN_LIFECYCLE.test(plainText)) return "info";

@@ -39,8 +39,8 @@
 //   the note for the model
 //   </branch-start>
 //
-// (one line up to the ">"). promptBranch gives the prompt without it, so
-// the pages show the prompt as it was typed.
+// (one line up to the ">"). promptBranch splits it off the prompt, so the
+// pages show the prompt as it was typed, with the marker folded above it.
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
@@ -314,14 +314,31 @@ You run in the folder of "${parent}", which it and its other branches use too: $
   return `${head}\n${note}\n</branch-start>`;
 }
 
-const BRANCH_START = /^<branch-start [^\n]*\n[\s\S]*?\n<\/branch-start>\n\n/;
+const BRANCH_START =
+  /^(<branch-start [^\n]* parent-name="([^"\n]*)">\n([\s\S]*?)\n<\/branch-start>)\n\n/;
 
 /**
- * A branch's first prompt without the marker of its start, as it was typed.
- * Any other item as it is.
+ * A branch's first prompt as it was typed, with the marker of its start
+ * split off its text into `branchStart`. Any other item as it is.
  */
 export function promptBranch(item: Item): Item {
   if (item.kind !== "prompt" || !item.text.startsWith("<branch-start "))
     return item;
-  return { ...item, text: item.text.replace(BRANCH_START, "") };
+  const [all, marker] = BRANCH_START.exec(item.text) ?? [];
+  if (all === undefined || marker === undefined) return item;
+  return { ...item, text: item.text.slice(all.length), branchStart: marker };
+}
+
+/** A prompt's text with the marker of a branch's start before it, as the transcript holds it. */
+export const branchStartPrefix = (marker: string) => `${marker}\n\n`;
+
+/** The parent's name and the note of a branch's start marker, for the page's fold. */
+export function readBranchStart(
+  marker: string,
+): { parentName: string; note: string } | null {
+  const [, , parentName, note] =
+    BRANCH_START.exec(branchStartPrefix(marker)) ?? [];
+  return parentName === undefined || note === undefined
+    ? null
+    : { parentName, note };
 }

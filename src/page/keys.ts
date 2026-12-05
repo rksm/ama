@@ -1464,12 +1464,13 @@ export const OVERVIEW = [
     commands: [
       {
         name: "toggle-fold",
-        label: "Toggle fold of agent's branches, or of group",
+        label: "Toggle fold of group (on its header), or of agent's branches",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all groups (or unfold all if all folded)",
+        label:
+          "Fold all groups (on a header), or all branches of agent's group; unfold if all folded",
         keys: ["S-TAB"],
       },
       {
@@ -1869,9 +1870,13 @@ const PROMPT_MOVES = [
   },
 ] as const;
 
+/** The search's commands of EDITING, for a page whose list is a text without a cursor of its own, as the log's rows (log-text.ts). */
+const ISEARCH: readonly string[] = ["isearch-forward", "isearch-backward"];
+
 /**
- * Avy (avy-ui.ts), on the conversation page and the notes page: a jump to
- * text on screen, in the blocks, the notes, and the text fields.
+ * Avy (avy-ui.ts), on the conversation page, the notes page, and the log: a
+ * jump to text on screen, in the blocks, the notes, the log's rows, and the
+ * text fields.
  */
 const AVY = {
   title: "Avy: jump to text on screen, in the text and the text fields",
@@ -3589,6 +3594,13 @@ export const LOG = [
       },
     ],
   },
+  {
+    title:
+      "Search in the rows' labels and texts: a match selects its row (also C-s and C-r again, Backspace, RET)",
+    context: "list",
+    commands: EDITING.commands.filter((c) => ISEARCH.includes(c.name)),
+  },
+  AVY,
   {
     title: "The log",
     context: "list",
