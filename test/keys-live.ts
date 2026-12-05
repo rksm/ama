@@ -849,7 +849,7 @@ test("the frame restores a window's reload part that phase 2's frame saved", asy
   await waitFor(
     () =>
       js<boolean>(
-        `document.querySelectorAll("#rows tr[data-key]").length === 150`,
+        `document.querySelectorAll("#rows tr.agent[data-key]").length === 150`,
       ),
     "the older entries",
   );
