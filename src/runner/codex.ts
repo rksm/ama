@@ -871,6 +871,8 @@ export async function startCodex(
         : from
           ? request(from.fork ? "thread/fork" : "thread/resume", {
               threadId: from.conversation.value,
+              // A fork at a block keeps the turns through the cut's last.
+              ...(from.fork && from.cut && { lastTurnId: from.cut.last }),
               cwd,
               model: model ?? undefined,
               excludeTurns: true,

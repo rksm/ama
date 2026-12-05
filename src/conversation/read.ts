@@ -22,6 +22,7 @@ import {
 import { claudeItems } from "./claude.ts";
 import { MESSAGE_LINES as CODEX_LINES, codexItems } from "./codex.ts";
 import {
+  type ContextUse,
   clip,
   type Entry,
   forPage,
@@ -60,7 +61,16 @@ export interface Page {
   chain?: string[];
   /** After a harness switch, the conversation's stints, oldest first (chain.ts). */
   stints?: StintStart[];
+  /**
+   * How full the context was after each model call of the page, at the
+   * offset of the line that says it, for the branches' turns
+   * (src/conversation/turns.ts). The conversation page does not get it.
+   */
+  usage?: UsageAt[];
 }
+
+/** How full the context was at a line of the transcript. */
+export type UsageAt = ContextUse & { at: number };
 
 /**
  * A stint of a conversation, for the page: where its own part starts in the
@@ -752,19 +762,29 @@ async function readPage(
       signal,
     );
     const entries: Entry[] = [];
+    const usage: UsageAt[] = [];
     const parsed: { line: unknown; entries: Entry[] }[] = [];
     for (const line of collected) {
       const one = await reader(line.at, line.text, line.bytes);
       const clipped = one.entries.map(clip);
       entries.push(...clipped);
       parsed.push({ line: one.line, entries: clipped });
+      for (const item of one.items)
+        if (item.kind === "usage")
+          usage.push({ at: line.at, tokens: item.tokens, window: item.window });
     }
     await loadAntigravityImages(file, parsed, ssh, signal, {
       maxBytes: LINE_BYTES,
       pageBytes: PAGE_BYTES,
       defer: true,
     });
-    return { entries, before, end, ...(file.chain && { chain: file.chain }) };
+    return {
+      entries,
+      usage,
+      before,
+      end,
+      ...(file.chain && { chain: file.chain }),
+    };
   };
   let end = before; // where the next window ends; null for the file's end
   let pageEnd: number | null = null;
