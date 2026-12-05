@@ -285,6 +285,49 @@ test("C-c g b and C-c g z open the branch and the side chat menus for the select
   await until(`!!document.querySelector(".side-box[hidden]")`);
 });
 
+test("a merge by message keeps its draft once over a reload, a second merge keeps the waiting message, and C-c C-c sends it", async () => {
+  await load(new URL("agents/local/root", base).href);
+  await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
+  await press("ESC");
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("m");
+  await until(`document.getElementById("palette").open`);
+  await type("try b");
+  await press("RET");
+  await until(
+    `document.querySelector(".merge-text")?.value.startsWith("Side answer")`,
+  );
+  const draft = await js<string>(`document.querySelector(".merge-text").value`);
+  // A reload asks for no second draft.
+  await js("location.reload()");
+  await until(`!!document.querySelector(".merge-share")?.textContent`);
+  await Bun.sleep(1000);
+  expect(await js<string>(`document.querySelector(".merge-text").value`)).toBe(
+    draft,
+  );
+  // A merge from the same branch takes the waiting message's box, with its text.
+  await js(`document.activeElement?.blur()`);
+  await press("C-c g m");
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await press("t");
+  await until(`document.getElementById("palette").open`);
+  await type("try b");
+  await press("RET");
+  await until(
+    `document.querySelector(".merge-way[aria-checked=true]")?.textContent === "all its turns"`,
+  );
+  await press("C-c C-t");
+  await until(
+    `document.querySelector(".merge-text")?.value === ${JSON.stringify(draft)}`,
+  );
+  await press("C-c C-c");
+  await until(`!!document.querySelector(".merge-box[hidden]")`);
+  await until(
+    `(document.getElementById("echo").textContent ?? "").startsWith("Merged try b into root as a message")`,
+  );
+});
+
 test("the merge box shows each way, steps with C-c C-t, and merges all of the branch's turns as history, which fold under the merge's entry", async () => {
   await load(new URL("agents/local/root", base).href);
   await until(`!!${blockWith("Noted: the token becomes stateless.")}`);
@@ -313,7 +356,7 @@ test("the merge box shows each way, steps with C-c C-t, and merges all of the br
   );
   await until(`document.activeElement.matches(".merge-text")`);
   await until(
-    `/^about [\\d,]+ tokens$/.test(document.querySelector(".merge-share").textContent)`,
+    `/^about [\\d,]+( tokens$|% of root's context)/.test(document.querySelector(".merge-share").textContent)`,
   );
 
   await press("C-c C-t");

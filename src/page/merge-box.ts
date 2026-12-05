@@ -46,10 +46,14 @@ export interface PendingMerge {
   closeSource: boolean;
   /** The message as Robert edits it, or null before the draft came and he typed. */
   text: string | null;
+  /** Whether the draft came, so a reload asks for none again. */
+  drafted?: boolean;
   /** The picked blocks by their `at`, or null for the default: the source's last reply. */
   picked: number[] | null;
   /** For all turns: with the tool calls and their results. */
   calls: boolean;
+  /** The request ID and time of the last POST, kept while its body stays the same, so a retry merges once. */
+  sent?: { body: string; id: string; at: number };
 }
 
 /** What the box knows from the server about a merge: the plan, the draft, and why either failed. */
@@ -107,6 +111,21 @@ export function startMerge(
   closeSource: boolean,
 ): void {
   const key = keyOf(machine, target.id);
+  const waiting = mergeOf(key);
+  // A message in the box stays: the new merge changes only its way, or,
+  // from another source, waits until that one is merged or cancelled.
+  if (waiting?.text?.trim()) {
+    if (waiting.source === source.id) {
+      waiting.way = way;
+      waiting.closeSource = closeSource;
+    } else
+      echo(
+        `A merge of ${waiting.sourceName} with a message waits in ${target.name}'s box: merge or cancel it first`,
+      );
+    focusNext.add(key);
+    changed(key);
+    return;
+  }
   merges.set(key, {
     source: source.id,
     sourceName: source.name,
@@ -153,7 +172,7 @@ function ask(machine: string, agent: string): void {
         if (asked.get(key) === mine) changed(key);
       });
   }
-  if (merge.way !== "message" || known.drafting || known.draft) return;
+  if (merge.way !== "message" || merge.drafted || known.drafting) return;
   if (known.draftError) return;
   known.drafting = true;
   const mine = known;
@@ -163,10 +182,12 @@ function ask(machine: string, agent: string): void {
         mine.draft = draft;
         const now = mergeOf(key);
         // Robert's text stays: the draft goes after it.
-        if (now && asked.get(key) === mine)
+        if (now && asked.get(key) === mine) {
           now.text = now.text?.trim()
             ? `${now.text.trimEnd()}\n\n${draft.draft}`
             : draft.draft;
+          now.drafted = true;
+        }
       },
       (err) => {
         mine.draftError = errorMessage(err);
@@ -241,13 +262,31 @@ export function createMergeBox(options: {
   node.setAttribute("aria-label", "Merge");
   let agent: { machine: string; id: string } | null = null;
   const key = () => (agent ? keyOf(agent.machine, agent.id) : "");
+  // The message's field stays across renders, so its caret and its undo
+  // history stay while Robert types and the draft or the plan comes.
+  const area = document.createElement("textarea");
+  area.className = "merge-text";
+  area.dataset.part = "text";
+  area.rows = 6;
+  area.spellcheck = false;
+  area.addEventListener("input", () => {
+    set((m) => {
+      m.text = area.value;
+    }, false);
+    renderShare();
+  });
+  let renderShare = () => {};
 
-  function set(change: (merge: PendingMerge) => void, render = true): void {
+  /** Changes the merge, and renders every box of it, or with `self` false every other box, as after typing in this one. */
+  function set(change: (merge: PendingMerge) => void, self = true): void {
     const merge = mergeOf(key());
     if (!merge) return;
     change(merge);
-    if (render) changed(key());
-    else sessionStorage.setItem(item(key()), JSON.stringify(merge));
+    if (self) changed(key());
+    else {
+      sessionStorage.setItem(item(key()), JSON.stringify(merge));
+      for (const other of boxes.get(key()) ?? []) if (other !== render) other();
+    }
   }
 
   function render(): void {
@@ -261,10 +300,12 @@ export function createMergeBox(options: {
     ask(agent.machine, agent.id);
     const known = asked.get(key());
     const plan = known?.plan ?? null;
-    // The field with the focus keeps it across the render.
+    // The field with the focus keeps it across the render, and the
+    // message its caret.
     const focused = node.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.part
       : undefined;
+    const caret = [area.selectionStart, area.selectionEnd] as const;
 
     const sourceChip = chip(
       merge.sourceName,
@@ -309,19 +350,8 @@ export function createMergeBox(options: {
               : `This text goes into the conversation as a prompt.${closes}`,
         ),
       );
-      const area = document.createElement("textarea");
-      area.className = "merge-text";
-      area.dataset.part = "text";
-      area.rows = 6;
-      area.spellcheck = false;
-      area.value = merge.text ?? "";
+      if (area.value !== (merge.text ?? "")) area.value = merge.text ?? "";
       area.placeholder = known?.drafting ? "The draft is on its way…" : "";
-      area.addEventListener("input", () => {
-        set((m) => {
-          m.text = area.value;
-        }, false);
-        renderShare();
-      });
       parts.push(area);
       if (known?.draftError)
         parts.push(
@@ -423,21 +453,28 @@ export function createMergeBox(options: {
     const share = el("span", "merge-share");
     parts.push(el("div", "merge-row", "", [ok, cancelButton, share]));
     node.replaceChildren(...parts);
+    // While the merge's POST runs, the box shows what it sends.
+    for (const field of node.querySelectorAll<
+      HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement
+    >("textarea, input, .merge-way, .merge-ok"))
+      field.disabled = !!known?.merging;
 
-    function renderShare(): void {
+    renderShare = () => {
       const now = mergeOf(key());
       share.textContent =
         now && plan
           ? shareText(mergeTokens(now, plan), plan.context, now.targetName)
           : "";
-    }
+    };
     renderShare();
 
     if (focusNext.delete(key())) focusBox();
-    else if (focused)
+    else if (focused) {
       node
         .querySelector<HTMLElement>(`[data-part="${CSS.escape(focused)}"]`)
         ?.focus();
+      if (focused === "text") area.setSelectionRange(...caret);
+    }
     options.changed();
   }
 
@@ -477,32 +514,42 @@ export function createMergeBox(options: {
       echo(why);
       return;
     }
+    const body = JSON.stringify({
+      source: merge.source,
+      way: merge.way,
+      ...(merge.way === "message" && { text: merge.text }),
+      ...(merge.way === "blocks" &&
+        known?.plan && { blocks: pickedBlocks(merge, known.plan) }),
+      ...(merge.way === "turns" && { calls: merge.calls }),
+      ...(merge.closeSource && { closeSource: true }),
+    });
+    // A retry of the same merge keeps its ID, as a prompt's does, so the
+    // server merges it once when only its answer got lost.
+    if (merge.sent?.body !== body)
+      merge.sent = { body, id: crypto.randomUUID(), at: Date.now() };
+    const { id, at } = merge.sent;
     if (known) known.merging = true;
-    echo(`Merging ${merge.sourceName}…`, true);
+    changed(k);
+    const { signal } = options;
+    echo(`Merging ${merge.sourceName}…`, true, signal);
     try {
       const answer = await postJson<MergeAnswer>(
         agentUrl(target.machine, target.id, "merge"),
-        {
-          source: merge.source,
-          way: merge.way,
-          ...(merge.way === "message" && { text: merge.text }),
-          ...(merge.way === "blocks" &&
-            known?.plan && { blocks: pickedBlocks(merge, known.plan) }),
-          ...(merge.way === "turns" && { calls: merge.calls }),
-          ...(merge.closeSource && { closeSource: true }),
-          at: Date.now(),
-        },
+        { ...JSON.parse(body), id, at },
       );
       if (mergeOf(k) === merge) {
         merges.delete(k);
         changed(k);
       }
-      echo(mergedText(merge, answer));
+      echo(mergedText(merge, answer), false, signal);
     } catch (err) {
       if (known) known.merging = false;
-      echo("");
-      if (!options.signal.aborted)
+      changed(k);
+      echo("", false, signal);
+      if (!signal.aborted) {
         options.notice(`The merge failed: ${errorMessage(err)}`);
+        focusBox();
+      }
     }
   }
 
