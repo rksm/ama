@@ -1073,19 +1073,21 @@ export function followInOtherWindow(
 /**
  * The log's q, as Emacs's quit-window: the window of `root` shows its
  * previous buffer, or else closes, unless it is the only window, and the
- * window after it in the order of C-x o takes the keys.
+ * window after it in the order of C-x o takes the keys and, as the window
+ * that showBeside split, the closed window's space.
  */
 export function quitWindow(root: HTMLElement): void {
   const id = windowOf(root);
   const window = id && windowById(id);
   if (!id || !window) return;
-  const rest = deleteWindow(layout, id);
+  const next = otherWindow(layout, id);
+  // The window after it, which the log was split off, gets its width back.
+  const rest = deleteWindow(layout, id, next);
   if (window.back.length || !rest) {
     if (window.back.length) setWindows([previousBuffer(window)]);
     else echo("This is the only window");
     return;
   }
-  const next = otherWindow(layout, id);
   layout = rest;
   enter(next);
 }

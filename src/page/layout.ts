@@ -136,19 +136,39 @@ export function splitBefore(
 
 /**
  * Close the window `id`. Its siblings share its space in proportion to their
- * shares. Returns undefined for the last window, which stays.
+ * shares. With `heir`, the sibling right after it takes all of its space,
+ * when that sibling is or holds the window `heir`: so a window that was
+ * split off another one gives its space back to that one, as the log's
+ * window does (splitBefore). Returns undefined for the last window, which
+ * stays.
  */
-export function deleteWindow(layout: Layout, id: string): Layout | undefined {
+export function deleteWindow(
+  layout: Layout,
+  id: string,
+  heir?: string,
+): Layout | undefined {
   if (!("split" in layout)) return undefined;
-  return tidy(without(layout, id));
+  return tidy(without(layout, id, heir));
 }
 
-function without(layout: Split, id: string): Split {
+function without(layout: Split, id: string, heir?: string): Split {
+  const at = layout.children.findIndex(
+    (child) => "id" in child.node && child.node.id === id,
+  );
+  const gone = layout.children[at];
+  const after = layout.children[at + 1];
+  const taker =
+    gone &&
+    after &&
+    heir !== undefined &&
+    windows(after.node).some((window) => window.id === heir)
+      ? after
+      : undefined;
   const children = layout.children
-    .filter((child) => !("id" in child.node && child.node.id === id))
+    .filter((child) => child !== gone)
     .map((child) => ({
-      share: child.share,
-      node: "split" in child.node ? without(child.node, id) : child.node,
+      share: child === taker && gone ? child.share + gone.share : child.share,
+      node: "split" in child.node ? without(child.node, id, heir) : child.node,
     }));
   const total = children.reduce((sum, child) => sum + child.share, 0);
   return {

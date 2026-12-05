@@ -372,6 +372,29 @@ test("RET goes to the row's conversation and makes it current, and q puts the wi
   expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${c}`);
 });
 
+test("q gives the log's width back to the conversation that it was split off", async () => {
+  await load(new URL(`agents/local/${b}`, base).href);
+  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  // Two windows side by side, with the cursor in the right one.
+  await press("C-x 3");
+  await press("C-x o");
+  const widths = () =>
+    js<number[]>(
+      `[...document.querySelectorAll(".windows > .window")].map((w) => w.getBoundingClientRect()).sort((a, b) => a.left - b.left).map((box) => Math.round(box.width))`,
+    );
+  const before = await widths();
+  expect(before).toHaveLength(2);
+  await press("C-x g");
+  await until(`document.querySelector(".window.active .buffer.log") !== null`);
+  expect(await widths()).toHaveLength(3);
+  await press("q");
+  await waitFor(
+    async () => (await addresses()).length === 2,
+    "two windows again",
+  );
+  expect(await widths()).toEqual(before);
+});
+
 test("the current branch is the one whose conversation had the cursor last", async () => {
   await openLog();
   // The cursor on the root's R2 shows the root beside the log; the current
