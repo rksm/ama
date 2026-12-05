@@ -304,6 +304,10 @@
   .ref .more {
     color: var(--dim);
   }
+  .ref.current .more {
+    color: inherit;
+    opacity: 0.75;
+  }
 
   .log-hint {
     position: sticky;

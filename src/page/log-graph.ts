@@ -13,9 +13,9 @@
 // Each lane with rows of its own takes a column: the root the first, and
 // the others the leftmost one that is free from the row where the lane
 // leaves its parent to its last row, or to the last merge of it into
-// another lane. A lane without rows of its own, such as a branch that took
-// no turn yet, takes no column: its label stands at its branch point. A
-// folded lane keeps its newest row, and the lanes that left it hide.
+// another lane. A branch that took no turn yet has a row of its own after
+// its branch point. A folded lane keeps its newest row, and the lanes that
+// left it hide.
 
 import type { MergeWay } from "../conversation/marker.ts";
 import type { SideExchange } from "../shared/side.ts";

@@ -34,7 +34,7 @@
 
 import type { Change } from "../server/state.ts";
 import type { FamilyJson } from "../view/branches.ts";
-import { STATUS, type Status, statusOf } from "../view/view.ts";
+import { findMachine, STATUS, type Status, statusOf } from "../view/view.ts";
 import {
   type BranchAt,
   openBranchMenu,
@@ -50,7 +50,6 @@ import {
   openAllNotes,
   openAllPins,
   quitWindow,
-  remember,
   setAddress,
   type ViewStart,
 } from "./frame.ts";
@@ -127,8 +126,8 @@ interface SavedLog {
   current: string;
 }
 
-/** What a window keeps of its view of the log (remember in frame.ts), also after a reload. */
-interface Remembered {
+/** What a view of the log keeps in the reload snapshot: q's way back in its window. */
+interface WayBack {
   /** What q shows again in the conversation's window: the address that C-x g came from. */
   back: string | null;
   /** Whether the cursor moved the conversation since the log opened. */
@@ -266,12 +265,11 @@ export function openLog(
     /** Where the cursor goes once the family came, from the address's hash. */
     let starting = startOf(start.address.hash);
     if (starting) begin(starting.from);
-    // q's way back belongs to the window, since two windows can show the log.
-    const memory = start.memory as Partial<Remembered> | undefined;
-    const way: Remembered = starting
+    // q's way back belongs to the view, since two windows can show the log.
+    const saved = start.saved as Partial<WayBack> | undefined;
+    const way: WayBack = starting
       ? { back: starting.back, followed: false }
-      : { back: memory?.back ?? null, followed: memory?.followed ?? false };
-    remember(root, way);
+      : { back: saved?.back ?? null, followed: saved?.followed ?? false };
     // A reload starts at the view's place, not at the hash again.
     if (start.address.hash) setAddress(root, start.address.pathname);
     let resolveRestored: () => void = () => {};
@@ -402,10 +400,7 @@ export function openLog(
       if (!row || !graph) return;
       const address = rowAddress(row);
       if (!address) return echo("No page shows this row");
-      if (!way.followed) {
-        way.followed = true;
-        remember(root, way);
-      }
+      way.followed = true;
       followInOtherWindow(root, address, focus);
     }
 
@@ -520,7 +515,6 @@ export function openLog(
         anchor: item,
         show: (address) => {
           way.followed = true;
-          remember(root, way);
           followInOtherWindow(root, address, true);
         },
         notice: setNotice,
@@ -635,10 +629,11 @@ export function openLog(
               .map(decodeURIComponent)
           : [];
         const known = family.family;
+        const infos = [...store.targets.values()].map((t) => t.info);
         if (
           page === "agents" &&
           known &&
-          (there === machine || there === known.machine) &&
+          findMachine(infos, there)?.id === findMachine(infos, machine)?.id &&
           known.branches.some((b) => b.id === id && b.agent)
         )
           setCurrent(id);
@@ -649,7 +644,7 @@ export function openLog(
     render();
 
     return {
-      snapshot: () => undefined,
+      snapshot: () => way,
       restored: restored.then(() => restoreDialog(root)),
     };
   }
