@@ -310,6 +310,7 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     search: {},
     notes: {},
+    log: {},
     palette: {},
   },
   defaultAgent: "claude",

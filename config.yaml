@@ -525,6 +525,7 @@ keys:
     jump: [M-j]
     backward-block: [C-c C-p]
     forward-block: [C-c C-n]
+    branch-point: ["^"]
     manage-global-mcp: []
     reset-filters: []
     reload: [g]
@@ -782,6 +783,9 @@ keys:
     cancel-edit: [ESC, C-c k, C-c C-k]
     fetch-quota: []
     quota-window: []
+    branch-log: [C-x g]
+    next-branch: [M-N]
+    previous-branch: [M-P]
   # The Recently closed page at /closed.
   closed:
     next-row: [n, C-n, ↓]
@@ -851,6 +855,20 @@ keys:
     rename-section: [RET, e]
     show-state: [t d]
     sort-by: [t s]
+  # The log of a conversation's branches at /branches/<machine>/<agent>.
+  log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    next-branch: [M-n]
+    previous-branch: [M-p]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    visit: [RET]
+    show-row: [SPC]
+    level-1: ["1"]
+    level-2: ["2"]
+    level-3: ["3"]
+    quit: [q]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

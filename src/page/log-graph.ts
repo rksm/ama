@@ -462,3 +462,21 @@ export const tipOrder = (graph: Graph): Lane[] =>
         (a.tip?.index ?? 0) - (b.tip?.index ?? 0) ||
         graph.lanes.indexOf(a) - graph.lanes.indexOf(b),
     );
+
+/**
+ * The address of the conversation page that shows `row`, at the row's
+ * block: the page of its lane's conversation, with #block=<at>.<n>.<stamp>
+ * (agent-links.ts), whose stamp is the entry's time in base 36, as
+ * stamp() makes it. A row without an entry or a time names the page alone.
+ * Null when the family names no page for it.
+ */
+export function rowAddress(graph: Graph, row: Row): string | null {
+  const page = graph.lanes.find(
+    (lane) => lane.id === row.lane.conversation && lane.agent,
+  )?.agent?.address;
+  if (!page) return null;
+  const { entry, time } = row;
+  return entry && time !== null
+    ? `${page}#block=${entry.at}.${entry.n}.${time.toString(36)}`
+    : page;
+}

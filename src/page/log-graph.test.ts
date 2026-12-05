@@ -4,6 +4,7 @@ import {
   buildGraph,
   type Graph,
   railsOf,
+  rowAddress,
   rowOfEntry,
   tipOrder,
 } from "./log-graph.ts";
@@ -264,4 +265,26 @@ test("tipOrder goes by the tips' rows", () => {
     "b",
     "root",
   ]);
+});
+
+test("rowAddress names the page of the row's conversation at its block", () => {
+  const graph = buildGraph(
+    FAMILY,
+    new Map([["b", [{ question: "q", response: "a" }]]]),
+    2,
+    new Set(),
+  );
+  const at = (key: string) => {
+    const row = graph.rows.find((r) => r.key === key);
+    if (!row) throw new Error(`no row ${key}`);
+    return rowAddress(graph, row);
+  };
+  expect(at("b#900.0")).toBe(
+    `/agents/storm/b#block=900.0.${(2500).toString(36)}`,
+  );
+  // A rewound part shows on the page of the agent that rewound.
+  expect(at("root@250#200.0")).toBe(
+    `/agents/storm/root#block=200.0.${(1500).toString(36)}`,
+  );
+  expect(at("b~side#side0")).toBe("/agents/storm/b");
 });

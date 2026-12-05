@@ -46,7 +46,10 @@ function chatOf(key: string): SideChat | undefined {
   return chats.get(key);
 }
 
-/** Saves the chat, or its end, and shows it in every box of the agent. */
+/** What hears of each change of any chat, as the log does (watchSides). */
+const watchers = new Set<() => void>();
+
+/** Saves the chat, or its end, and shows it in every box of the agent and every watcher. */
 function changed(key: string): void {
   const chat = chats.get(key);
   if (chat) {
@@ -57,6 +60,18 @@ function changed(key: string): void {
     );
   } else sessionStorage.removeItem(item(key));
   for (const render of boxes.get(key) ?? []) render();
+  for (const heard of watchers) heard();
+}
+
+/** Calls `heard` at each change of any agent's side chat, until `signal` aborts. */
+export function watchSides(signal: AbortSignal, heard: () => void): void {
+  watchers.add(heard);
+  signal.addEventListener("abort", () => watchers.delete(heard));
+}
+
+/** The questions and answers of the agent's side chat, also while it is set aside, or none. */
+export function sideExchanges(key: string): SideExchange[] {
+  return chatOf(key)?.exchanges ?? [];
 }
 
 /** Whether a question of the agent's side chat is on its way. */

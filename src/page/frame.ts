@@ -131,11 +131,13 @@ import {
   readLayout,
   replaceWindow,
   resize,
+  splitBefore,
   splitWindow,
   type Window,
   windmove,
   windows,
 } from "./layout.ts";
+import { openLog } from "./log.ts";
 import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
 import { NEW_NOTE_ADDRESS } from "./note.ts";
@@ -225,6 +227,7 @@ const OPENS: Record<BufferKind, Open> = {
   agent: openConversation,
   subagent: openConversation,
   "closed-agent": openConversation,
+  log: openLog,
 };
 
 /** The page module of an address, or undefined for an address that is no buffer. */
@@ -1005,6 +1008,74 @@ export function displayOtherWindow(
       focus,
     );
   }
+}
+
+/**
+ * Shows `address` beside the window of `root`, as C-x g shows a
+ * conversation's log (log.ts): in a window that shows its buffer already,
+ * or else in a new window on the left of root's, which takes 40% of its
+ * width. That window becomes the active one.
+ */
+export function showBeside(root: HTMLElement, address: string): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id) return;
+  const url = addressOf(new URL(address, location.href));
+  const there = windows(layout).find(
+    (window) => bufferOf(window.address) === bufferOf(url),
+  );
+  if (there) {
+    setWindows([showBuffer(there, url)]);
+    enter(there.id);
+    return;
+  }
+  const before = new Set(windows(layout).map((window) => window.id));
+  const next = splitBefore(layout, id, url, 0.4);
+  const made = windows(next).find((window) => !before.has(window.id));
+  setLayout(next);
+  if (made) enter(made.id);
+}
+
+/**
+ * Shows `address` in the other window of the window of `root` in place of
+ * what it shows, without a change of its lists, as the log's cursor moves
+ * the conversation beside it (log.ts). With `focus`, that window becomes
+ * the active one, as the log's RET does.
+ */
+export function followInOtherWindow(
+  root: HTMLElement,
+  address: string,
+  focus = false,
+): void {
+  const own = windowOf(root);
+  const id = own === BOX ? active : own;
+  if (!id) return;
+  const target = otherWindowOf(id);
+  const window = windowById(target);
+  if (!window) return;
+  const url = addressOf(new URL(address, location.href));
+  if (window.address !== url) setWindows([replaceBuffer(window, url)]);
+  if (focus) enter(target);
+}
+
+/**
+ * The log's q, as Emacs's quit-window: the window of `root` shows its
+ * previous buffer, or else closes, unless it is the only window, and the
+ * window after it in the order of C-x o takes the keys.
+ */
+export function quitWindow(root: HTMLElement): void {
+  const id = windowOf(root);
+  const window = id && windowById(id);
+  if (!id || !window) return;
+  const rest = deleteWindow(layout, id);
+  if (window.back.length || !rest) {
+    if (window.back.length) setWindows([previousBuffer(window)]);
+    else echo("This is the only window");
+    return;
+  }
+  const next = otherWindow(layout, id);
+  layout = rest;
+  enter(next);
 }
 
 /**

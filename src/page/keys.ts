@@ -1802,6 +1802,39 @@ const AVY = {
   ],
 } as const;
 
+/**
+ * The conversation's way into the log of its branches and between them
+ * (conversation-branches.ts, BRANCHES.org, "The log"). M-n and M-p move from
+ * prompt to prompt here, so the branches take M-N and M-P.
+ */
+export const BRANCH_MOVES = {
+  title: "Branches",
+  context: "list",
+  commands: [
+    {
+      name: "branch-log",
+      label: "Show the log of the conversation's branches, at this block",
+      keys: ["C-x g"],
+    },
+    {
+      name: "next-branch",
+      label: "Show the next branch of the conversation here",
+      keys: ["M-N"],
+    },
+    {
+      name: "previous-branch",
+      label: "Show the previous branch of the conversation here",
+      keys: ["M-P"],
+    },
+    {
+      name: "branch-point",
+      label:
+        "Go to the branch point of this conversation, in its parent's conversation",
+      keys: ["^"],
+    },
+  ],
+} as const;
+
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
   NOTE,
@@ -2066,6 +2099,7 @@ export const CONVERSATION = [
       },
     ],
   },
+  BRANCH_MOVES,
   {
     title: "The agent",
     context: "list",
@@ -2785,6 +2819,104 @@ export const NOTES = [
 ] as const satisfies Table;
 
 /**
+ * The log's bindings (log.ts, BRANCHES.org, "The log"): a conversation's
+ * branches as a graph, whose cursor the conversation in the other window
+ * follows.
+ */
+export const LOG = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Next row: the conversation follows",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Previous row: the conversation follows",
+        keys: ["p", "C-p", "↑"],
+      },
+      {
+        name: "next-branch",
+        label: "The next branch's newest row",
+        keys: ["M-n"],
+      },
+      {
+        name: "previous-branch",
+        label: "The previous branch's newest row",
+        keys: ["M-p"],
+      },
+      {
+        name: "branch-point",
+        label: "The branch point of the row's branch, in its parent",
+        keys: ["^"],
+      },
+      { name: "first-row", label: "First row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Last row", keys: ["M->", "End"] },
+      { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
+      { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Scroll the row to the center, top, or bottom, in turn",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The row",
+    context: "list",
+    commands: [
+      {
+        name: "visit",
+        label:
+          "Go there: the row's branch becomes the current one, and the cursor moves to its conversation",
+        keys: ["RET"],
+      },
+      {
+        name: "show-row",
+        label: "Show the row's block in the conversation, and stay in the log",
+        keys: ["SPC"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Fold the row's branch into one row, or unfold it",
+        keys: ["TAB"],
+      },
+    ],
+  },
+  {
+    title: "The log",
+    context: "list",
+    commands: [
+      {
+        name: "level-1",
+        label: "Show only where branches start, part, meet, and end",
+        keys: ["1"],
+      },
+      { name: "level-2", label: "Show every turn", keys: ["2"] },
+      {
+        name: "level-3",
+        label: "Show every turn with its replies",
+        keys: ["3"],
+      },
+      {
+        name: "quit",
+        label:
+          "Back: the log's window goes, and the conversation shows what it showed before the log",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The keys of the palette (palette.ts), the same on every page. They apply
  * in the palette's text field, as an "everywhere" section does, so none may
  * type a character.
@@ -2876,6 +3008,7 @@ export const TABLES = {
   quota: QUOTA,
   search: SEARCH,
   notes: NOTES,
+  log: LOG,
   palette: PALETTE,
 } as const;
 

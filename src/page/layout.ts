@@ -109,6 +109,32 @@ export function splitWindow(
 }
 
 /**
+ * Split the window `id` side by side, with a new window before it, on the
+ * left, which takes `share` of its width and shows `address` with empty
+ * lists, as the log's window beside a conversation does (log.ts).
+ */
+export function splitBefore(
+  layout: Layout,
+  id: string,
+  address: string,
+  share: number,
+): Layout {
+  const next = Math.max(...windows(layout).map((window) => Number(window.id)));
+  return tidy(
+    replaceWindow(layout, id, (window) => ({
+      split: "row",
+      children: [
+        {
+          share,
+          node: { id: String(next + 1), address, back: [], forward: [] },
+        },
+        { share: 1 - share, node: window },
+      ],
+    })),
+  );
+}
+
+/**
  * Close the window `id`. Its siblings share its space in proportion to their
  * shares. Returns undefined for the last window, which stays.
  */

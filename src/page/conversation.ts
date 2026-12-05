@@ -133,6 +133,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { branchCommands } from "./conversation-branches.ts";
 import { copyLines } from "./copilot.ts";
 import {
   type DockManual,
@@ -6189,6 +6190,15 @@ export function openConversation(
 
     const RUN: Run<typeof CONVERSATION> = {
       ...margin.run,
+      ...branchCommands({
+        root,
+        page: start.address.pathname,
+        machine,
+        agent: pane,
+        selected: () => entries.get(selectedItem()?.key ?? ""),
+        echo,
+        signal,
+      }),
       "note-block": () => void writeNote(),
       "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
       "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
