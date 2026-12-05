@@ -129,7 +129,7 @@ export interface Place {
   anchor?: { key: string; y: number };
   /** The text selection or cursor in a conversation's blocks (point.ts). */
   text?: TextSelection;
-  /** The cursor in the text of the note beside a block, when the keys were in it (margin-notes.ts). */
+  /** The cursor in the text of the note beside a block, when the keys were in it (cards.ts). */
   note?: TextSelection;
   /** The cursor and selection in the page's prompt box (agent-panel.ts). */
   prompt?: FieldSelection;

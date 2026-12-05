@@ -4371,7 +4371,7 @@ export function openConversation(
       });
     }
 
-    /** M-,: goes back to where the last M-. left, a pinned block's or a note's (margin-notes.ts). */
+    /** M-,: goes back to where the last M-. left, a pinned block's. */
     let jumpBack: (() => void) | null = null;
 
     /** M-.: goes to the pinned block in the conversation, also on an older page. Returns whether it did. */

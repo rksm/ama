@@ -1,6 +1,6 @@
-// A note's two forms, and what the notes page (notes.ts) and the notes
-// beside a conversation's blocks (margin-notes.ts) do with a note
-// (BRIEF.org, "Notes"). A note is one Markdown text. It shows rendered, and
+// A Markdown note's two forms, and what the old notes page (old-notes.ts)
+// does with a note (BRIEF.org, "Notes"), until step 5 of ORG-NOTES.org
+// removes them. A note is one Markdown text. It shows rendered, and
 // the page's point (point.ts) moves through its text as through a
 // conversation's blocks. RET or e turns the note into its source, in the
 // prompt box's editor (createTextEditor) and its Iosevka, which saves as it
@@ -568,11 +568,6 @@ const noteUrl = (id: string) => `/api/notes/${encodeURIComponent(id)}`;
 export async function createNote(draft: Partial<NoteDraft>): Promise<Note> {
   const { note } = await postJson<{ note: Note }>("/api/notes", draft);
   return note;
-}
-
-/** Deletes a new note whose edit never started, as when its view went meanwhile, unless it holds text. */
-export function dropEmpty(note: Note): void {
-  if (!note.body.trim()) void post(noteUrl(note.id), { action: "delete" });
 }
 
 /** Marks a note done, or active again. */

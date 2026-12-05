@@ -1814,7 +1814,7 @@ const BLOCK_MOVES = [
 
 /**
  * The commands of the notes beside a conversation's blocks that act on the
- * selected block (margin-notes.ts). The conversation page binds them in the
+ * selected block (cards.ts). The conversation page binds them in the
  * list and in the panel, so that the C-c n keys work from the prompt box too.
  */
 const MARGIN_NOTES = [
