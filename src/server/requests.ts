@@ -81,8 +81,10 @@ import {
   isLabel,
   MAX_LABEL_LENGTH,
 } from "./actions.ts";
+import { type FamilyDeps, lineSplit, readFamily } from "./branches.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import type { Cleaner } from "./cleanup.ts";
+import type { ClosedList } from "./closed.ts";
 import type { ConversationReader } from "./conversation.ts";
 import {
   COMPACTS,
@@ -152,7 +154,8 @@ export async function runnerRoute(
   cleaner: Cleaner,
   switcher: Switcher,
   save: () => void,
-  reader: Pick<ConversationReader, "lineEntries" | "newestPage">,
+  reader: Pick<ConversationReader, "lineEntries" | "newestPage" | "olderPage">,
+  closed: ClosedList,
   list: SessionLister,
   ask: ProgramAsker,
 ): Promise<Response> {
@@ -240,17 +243,21 @@ export async function runnerRoute(
     // The runner reads the source's transcripts, and a draft asks the
     // source a side question, which can take minutes.
     server.timeout(req, 0);
-    const query = new URL(req.url).searchParams;
-    const source = mergeSource(
-      store,
-      found.target.id,
-      query.get("source"),
+    const source = await mergeSource(
+      { store, closed, reader },
+      found.target,
       path.pane,
+      new URL(req.url).searchParams.get("source"),
+      req.signal,
     );
     if (source instanceof Response) return source;
-    const from = Number(query.get("from") ?? 0);
     const planned = () =>
-      preview({ type: "merge", source: source.request, from, way: "turns" });
+      preview({
+        type: "merge",
+        source: source.request,
+        from: source.from,
+        way: "turns",
+      });
     if (path.action === "merge") {
       const previewed = await planned();
       if (!previewed.ok) return previewed;
@@ -869,14 +876,20 @@ export async function runnerRoute(
       const error = mergeBodyError(body);
       if (error) return errorResponse(400, error);
       const merge = body as MergeBody;
-      const source = mergeSource(store, found.target.id, merge.source, pane);
-      if (source instanceof Response) return source;
-      // The runner reads the source's transcripts first.
+      // The family's read and the runner's read of the source take a while.
       server.timeout(req, 0);
+      const source = await mergeSource(
+        { store, closed, reader },
+        found.target,
+        pane,
+        merge.source,
+        req.signal,
+      );
+      if (source instanceof Response) return source;
       const sent = await call({
         type: "merge",
         source: source.request,
-        from: merge.from ?? 0,
+        from: source.from,
         way: merge.way,
         ...(merge.way === "message" && { text: merge.text }),
         ...(merge.way === "blocks" && { blocks: merge.blocks }),
@@ -937,25 +950,34 @@ export async function runnerRoute(
 }
 
 /**
- * The source of a merge into the agent `target`, from the agent's ID on the
- * target's machine: an open or a closed agent with a conversation, as the
- * runner's request merge takes it.
- * lessismore: any other agent of the machine can be the source, also one
- * of another family. Revisit when the family's answer (chunk A) lands.
+ * The source of a merge into the agent `targetId`, an agent of its family,
+ * open or closed, and `from`, where the source's next turn starts in its
+ * page transcript, after where its line left the target's (lineSplit), or
+ * null when it has no further turn. The runner starts after the last merge
+ * from the source, when that ended later. Answers the refusal otherwise.
  */
-function mergeSource(
-  store: Store,
+async function mergeSource(
+  deps: FamilyDeps,
+  target: Target,
   targetId: string,
   id: string | null,
-  target: string,
-):
-  | { request: MergeSource & { conversation: Conversation }; closed: boolean }
-  | Response {
+  signal: AbortSignal,
+): Promise<
+  | {
+      request: MergeSource & { conversation: Conversation };
+      closed: boolean;
+      from: number | null;
+    }
+  | Response
+> {
   if (!id) return errorResponse(400, "source names no agent");
-  if (id === target)
+  if (id === targetId)
     return errorResponse(400, "an agent merges nothing of its own");
-  const record = store.findRecord(targetId, id);
-  if (!record) return errorResponse(404, `no agent ${id} on this machine`);
+  const family = await readFamily(deps, target, targetId, signal);
+  const split = family && lineSplit(family, id, targetId);
+  const record = family?.lines.get(id)?.member?.record;
+  if (!split || !record)
+    return errorResponse(404, `no agent ${id} in ${targetId}'s family`);
   // The record's whole conversation, as forkRunner reads it.
   const conversation = record.conversation as Conversation | undefined;
   if (!conversation) return errorResponse(409, `${id} names no conversation`);
@@ -968,6 +990,7 @@ function mergeSource(
       conversation,
     },
     closed: record.runner.closed !== null,
+    from: split.from,
   };
 }
 

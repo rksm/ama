@@ -1895,17 +1895,19 @@ export async function startRunner(
           );
         }
         const way = r.way as MergeWay;
-        const from = r.from as number;
+        // null: the source holds no turn after where its line left this
+        // agent's, so the merge can bring nothing.
+        const from =
+          r.from === null ? Number.POSITIVE_INFINITY : (r.from as number);
         if (
           !MERGE_WAYS.includes(way) ||
-          !Number.isInteger(from) ||
-          from < 0 ||
+          (r.from !== null && !(Number.isInteger(from) && from >= 0)) ||
           ("calls" in r && typeof r.calls !== "boolean") ||
           ("preview" in r && typeof r.preview !== "boolean")
         ) {
           return refuse(
             "bad_request",
-            `merge takes a way (${MERGE_WAYS.join(", ")}), a byte to start from, and calls and preview as true or false`,
+            `merge takes a way (${MERGE_WAYS.join(", ")}), a byte to start from or null, and calls and preview as true or false`,
           );
         }
         const picks = r.blocks;
@@ -1950,7 +1952,7 @@ export async function startRunner(
           const all = calls ? turns : mergedTurns(read.stints, true);
           const bare = mergedTurns(read.stints, false);
           return ok({
-            from: start,
+            from: Math.min(start, read.upto),
             upto: read.upto,
             blocks: blocks.map(({ harness: _, model: __, ...block }) => block),
             turns: {
