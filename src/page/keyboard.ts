@@ -4089,13 +4089,23 @@ document
 
 const ARG_COMMAND_SET = new Set<string>(ARG_COMMANDS);
 
-/** M-x: every command of the active page's table once, then the page's own entries. */
+/**
+ * M-x: every command of the active page's table once, then the page's own
+ * entries. The sections that apply where the focus is come first, so words
+ * that fit commands of several places, as "copy as a quote" fits a block's
+ * and a note's, pick the one for here.
+ */
 function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
   const page = active();
   if (!page) return [];
+  const here = contexts();
+  const sections = [
+    ...page.table.filter((s) => here.includes(s.context)),
+    ...page.table.filter((s) => !here.includes(s.context)),
+  ];
   const entries: PaletteEntry[] = [];
   const listed = new Set<string>();
-  for (const { commands } of page.table) {
+  for (const { commands } of sections) {
     for (const { name, label, keys } of commands) {
       // Argument introducers construct input for a following key, not for M-x.
       // A command of the list and the panel, such as stop, shows once.
