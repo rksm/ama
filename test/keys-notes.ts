@@ -1434,13 +1434,18 @@ test("a reload during an edit comes back into the edit", async () => {
 
 test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {
   await setWidth(390);
-  /** The height of the page's mode line: one row is 36 px. */
+  /** The height of the page's mode line, one row is 36 px, when no segment that shows lies over the next. */
   const modeLineHeight = () =>
-    js<number>(
-      `document.querySelector(".notes-page .mode-line").getBoundingClientRect().height`,
-    );
+    js<number>(`(() => {
+      const line = document.querySelector(".notes-page .mode-line");
+      const shown = [...line.querySelectorAll(".segment")]
+        .filter((s) => s.checkVisibility())
+        .map((s) => s.getBoundingClientRect());
+      const apart = shown.every((r, i) => i === 0 || shown[i - 1].right <= r.left + 0.5);
+      return apart ? line.getBoundingClientRect().height : -1;
+    })()`);
   try {
-    expect(await modeLineHeight()).toBeLessThan(40);
+    expect(await modeLineHeight()).toBeWithin(30, 40);
     // A source block's language stands above its code, not over it.
     expect(
       await js<boolean>(`(() => {
@@ -1457,7 +1462,13 @@ test("in a narrow window the edit shows in the document's part, and the tree in 
     await untilEditing(true);
     await type("x");
     expect(await modeLine()).toBe("Editing *");
-    expect(await modeLineHeight()).toBeLessThan(40);
+    expect(await modeLineHeight()).toBeWithin(30, 40);
+    // The file's path shortens only as far as the room asks.
+    expect(
+      await js<string>(
+        `(() => { const f = document.querySelector("#file"); return f.scrollWidth <= f.clientWidth ? "whole" : "short"; })()`,
+      ),
+    ).toBe("whole");
     expect(await shows(".edit")).toBe(true);
     expect(await shows(".tree")).toBe(false);
     expect(

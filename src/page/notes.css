@@ -240,8 +240,8 @@
   }
   /* On a phone the mode line keeps one row, as the conversation page's
      does: Commands without its key, no Keys (? and the palette show them),
-     and the first zone takes the room that is left, where the file's path
-     shortens. */
+     and the first zone takes all the room that is left, where the file's
+     path shortens. */
   @container (max-width: 480px) {
     .mode-line kbd,
     .mode-line [data-command="help"] {
@@ -249,6 +249,9 @@
     }
     .mode-line > .zone:first-child {
       flex: 1 1 0;
+    }
+    .mode-line .spacer {
+      display: none;
     }
   }
 }
