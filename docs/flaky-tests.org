@@ -17,14 +17,6 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
 - Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
 
-** "C-l during isearch recenters the current match line through center, top, and bottom without ending the search"
-
-- File :: =test/keys-point.ts=, in ~just keys~.
-- Seen :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
-- Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
-- Seen again :: [2026-12-04 Fri], twice in a row at a load of about 6.8, with the margin notes' marked text uncommitted on =meta-1-opus-xcz29= (no change to the isearch or to =C-l=): once in a run of the file after =test/keys-conversation.ts=, and once in a run of the file alone. The third run of the file passed, 24 of 24.
-- Seen again :: [2026-12-04 Fri], once, at a load of about 2.5, in one ~just keys~ run of five files, with =test/keys-point.ts= second after =test/keys-notes.ts=, on =meta-1-opus-xcz29= with a change to the cursor's move by a line. The file passed alone right after, 24 of 24.
-
 ** "while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel"
 
 - File :: =test/keys.ts=, in ~just keys~.
@@ -67,6 +59,12 @@ These fail each time, so a rerun does not help. They are here so that nobody tak
 - File :: =test/keys-point.ts=, in ~just keys~.
 - Seen :: [2026-12-02 Wed]: it failed every run, alone too, at =main= from before the desktop app's merge, at =live='s head of 2026-12-01 (ecaf35d8), and at =live=. Robert found =C-l= during isearch working by hand the same day.
 - Fix :: [2026-12-02 Wed]: it passes in ~just keys~ at =live= 5b43bd7, after the text cursor's commits fe4e6ace and 1fbd6110 changed the check.
+- Seen again :: [2026-12-04 Fri], once, in a full run of ~just keys~ at 8241da69 (the notes on =live=), at a load of about 4 to 6: after =RET= the scroll stood 200 px off its place before the key, where the check allows 2 px. The whole file passed alone right after, 24 of 24. The check failed every run once before, until 2026-12-02 (see "Fixed").
+- Seen again :: [2026-12-04 Fri], once, at a load of about 1.7, in one ~just keys~ run of eight files, with =test/keys-point.ts= second after =test/keys-avy.ts=: the scroll stood 178 px off. The file passed alone right after, 24 of 24. So the order of the files may matter more than the load.
+- Seen again :: [2026-12-04 Fri], twice in a row at a load of about 6.8, with the margin notes' marked text uncommitted on =meta-1-opus-xcz29= (no change to the isearch or to =C-l=): once in a run of the file after =test/keys-conversation.ts=, and once in a run of the file alone. The third run of the file passed, 24 of 24.
+- Seen again :: [2026-12-04 Fri], once, at a load of about 2.5, in one ~just keys~ run of five files, with =test/keys-point.ts= second after =test/keys-notes.ts=, on =meta-1-opus-xcz29= with a change to the cursor's move by a line. The file passed alone right after, 24 of 24.
+- Seen again :: [2026-12-05 Sat], in 4 of 8 runs of the file at =live= 6b638f41 (the note links) with the harness update, at a load of about 2.3, and in 0 of 5 at =main=. After the jump to "para 50", the blocks between rendered a frame late (=content-visibility: auto=), and the browser's scroll anchoring moved =scrollTop= by 200 px while the line stayed in place. When that frame came after a =C-l=, the next =C-l= found =scrollTop= changed and started the cycle at the center again.
+- Fix :: [2026-12-05 Sat]: =recenter= in =src/page/point.ts= compares where the line stands in the view, not =scrollTop=. The file passed 8 of 8 runs after it.
 
 ** "names a pool stale at once when its applies in this run all failed"
 
