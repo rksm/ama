@@ -135,6 +135,7 @@ import {
   openMergeMenu,
   openSideMenu,
   pendingReset,
+  resetBranch,
   takeReset,
 } from "./branch-commands.ts";
 import {
@@ -6741,6 +6742,7 @@ export function openConversation(
       },
       "new-branch": forkAgent,
       "branch-menu": () => branchMenu(openBranchMenu),
+      "reset-branch": () => branchMenu(resetBranch),
       "merge-menu": () => branchMenu(openMergeMenu),
       "side-menu": () => branchMenu(openSideMenu),
       merge: () => mergeBox.merge(),

@@ -40,6 +40,7 @@ import {
   openBranchMenu,
   openMergeMenu,
   openSideMenu,
+  resetBranch,
 } from "./branch-commands.ts";
 import { type FamilyState, watchFamily } from "./family.ts";
 import {
@@ -116,6 +117,7 @@ const MARKUP = `
   <span><kbd data-key="visit"></kbd> go there</span>
   <span><kbd data-key="toggle-fold"></kbd> fold</span>
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
+  <span><kbd data-key="reset-branch"></kbd> reset</span>
   <span><kbd data-key="quit"></kbd> back</span>
   <button type="button" class="tool" data-command="help">Keys <kbd data-key="help"></kbd></button>
 </footer>
@@ -514,7 +516,6 @@ export function openLog(
         branch: side ? row.lane.conversation : row.lane.id,
         block: side ? null : row.entry,
         side,
-        reset: true,
         current,
         anchor: item,
         show: (address) => {
@@ -559,6 +560,7 @@ export function openLog(
       },
       "toggle-fold": fold,
       "branch-menu": () => menu(openBranchMenu),
+      "reset-branch": () => menu(resetBranch),
       "merge-menu": () => menu(openMergeMenu),
       "side-menu": () => menu(openSideMenu),
       "level-1": () => setLevel(1),

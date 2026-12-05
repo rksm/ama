@@ -530,6 +530,7 @@ keys:
     backward-block: [C-c C-p]
     forward-block: [C-c C-n]
     branch-point: ["^"]
+    reset-branch: [x]
     manage-global-mcp: []
     reset-filters: []
     reload: [g]

@@ -400,10 +400,9 @@ test("q gives the log's width back to the conversation that it was split off", a
   expect(await widths()).toEqual(before);
 });
 
-test("b x resets the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
+test("x, and b x, reset the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
   await openLog();
   // The cursor is on b's last turn, B4: nothing comes after it.
-  await press("b");
   await press("x");
   await until(
     `document.querySelector("#echo")?.textContent.includes("ends with this turn already")`,

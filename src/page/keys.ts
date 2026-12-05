@@ -2132,6 +2132,12 @@ export const CONVERSATION = [
         label: "Rewind the agent to the selected prompt",
         keys: ["r"],
       },
+      {
+        name: "reset-branch",
+        label:
+          "Reset the branch to the selected block's turn: a rewind that drops the turns after it",
+        keys: ["x"],
+      },
       RESUME,
       FORK,
       RESTART,
@@ -2154,7 +2160,7 @@ export const CONVERSATION = [
       {
         name: "branch-menu",
         label:
-          "The branch menu, for the selected block: new branch, rename, close",
+          "The branch menu, for the selected block: new branch, rename, reset, close",
         keys: ["C-c g b"],
       },
       {
@@ -2940,6 +2946,12 @@ export const LOG = [
         keys: ["b"],
       },
       {
+        name: "reset-branch",
+        label:
+          "Reset the row's branch to the row's turn: a rewind that drops the turns after it",
+        keys: ["x"],
+      },
+      {
         name: "merge-menu",
         label:
           "The merge menu: the row's branch into the current one, or the current one into another",
@@ -3001,7 +3013,7 @@ export const BRANCH_MENU = [
       { name: "branch-rename", label: "Rename the branch", keys: ["m"] },
       {
         name: "branch-reset",
-        label: "In the log, reset the branch to the row's turn",
+        label: "Reset the branch to the block's turn",
         keys: ["x"],
       },
       { name: "branch-close", label: "Close the branch", keys: ["k"] },
