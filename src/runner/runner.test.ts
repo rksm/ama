@@ -2533,6 +2533,38 @@ test("a merge of turns appends the source's new turns as history, and starts no 
   await nextTurnIsOurs(agent, record.turns);
 });
 
+test("a merge from a source that got a merge as a prompt brings its reply, not that merge", async () => {
+  const { agent } = await switchable();
+  const sourceId = crypto.randomUUID();
+  const got = mergeMarkerText({
+    id: newMergeId(),
+    way: "message",
+    source: { agent: "third", name: "a third", harness: "pi", model: null },
+    upto: 5,
+  });
+  await claudeTranscript(root, "fake-src", sourceId, [
+    ["Name a color.", "Teal."],
+    [`${got}\n\nThe third found the leak.`, "Noted: the leak."],
+  ]);
+  const source = {
+    agent: "source-agent",
+    name: "the source",
+    harness: "claude",
+    model: "opus",
+    conversation: claudeConversation("fake-src", sourceId),
+  };
+  const plan = await call(agent, {
+    type: "merge",
+    source,
+    from: 0,
+    way: "turns",
+    preview: true,
+  });
+  expect(
+    (plan.blocks as { kind: string; text: string }[]).map((b) => b.text),
+  ).toEqual(["Name a color.", "Teal.", "Noted: the leak."]);
+});
+
 test("a merge of turns that stopped before its end counts as none", async () => {
   const { agent, transcript } = await switchable();
   const sourceId = crypto.randomUUID();
