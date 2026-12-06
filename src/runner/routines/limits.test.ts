@@ -10,7 +10,7 @@ import {
   type RoutineUse,
   weekOf,
 } from "../../view/routines.ts";
-import { checkLimits, runLimit } from "./limits.ts";
+import { checkLimits, routinePools, runLimit } from "./limits.ts";
 import { readRun, routineStateDir, writeRun } from "./store.ts";
 
 const settings: RoutineSettings = {
@@ -30,8 +30,32 @@ const use: RoutineUse = {
 };
 const known = {
   unpriced: [],
-  shares: [{ name: "Claude, 7 days", share: 0.04 }],
+  shares: [{ provider: "claude", name: "Claude, 7 days", share: 0.04 }],
 };
+
+test("a routine's share counts the pools of its run's model and of its triage (P29)", () => {
+  const triage = { ask: "A bike?", wakeOn: ["bike"] };
+  const gate = { ...settings.gate, triage };
+  const run = (model: string | null) => ({ ...settings.run, model });
+  expect(routinePools(settings, "claude")).toEqual(["claude"]);
+  expect(routinePools({ ...settings, gate }, "claude")).toEqual([
+    "claude",
+    "codex",
+  ]);
+  // The model decides, as Claude Code on a GPT model draws on Codex's.
+  expect(
+    routinePools({ ...settings, run: run("gpt-6-sol") }, "claude"),
+  ).toEqual(["codex"]);
+  expect(routinePools({ ...settings, run: run("sonnet") }, "claude")).toEqual([
+    "claude",
+  ]);
+  expect(
+    routinePools({ ...settings, run: run("claude-opus-5-5") }, "antigravity"),
+  ).toEqual(["antigravity"]);
+  // A profile that the machine does not know, or Pi's, has no pool.
+  expect(routinePools(settings, null)).toEqual([]);
+  expect(routinePools(settings, "pi")).toEqual([]);
+});
 
 test("a run starts within every limit", () => {
   expect(runLimit(settings, use, known, 10)).toBeNull();
@@ -67,7 +91,7 @@ test("the first limit that a routine reached is the reason it waits", () => {
   expect(runLimit(settings, { ...use, dollars: 2.001 }, known, 10)).toBe(
     "$2.00 of $2.00 this week",
   );
-  const codex = { name: "Codex, 7 days", share: 0.1 };
+  const codex = { provider: "codex", name: "Codex, 7 days", share: 0.1 };
   expect(
     runLimit(settings, use, { ...known, shares: [...known.shares, codex] }, 10),
   ).toBe(

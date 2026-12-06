@@ -2,15 +2,17 @@
 // from ROUTINE.md (D27, P12), and the share of each pool's week that the
 // machine's config gives all its routines together (D20, D35). The tick
 // asks before it starts a run; a routine that a limit stops shows as
-// waiting, with the limit as its reason. An urgent event's message does not
+// waiting, with the limit as its reason. Only the pools that a routine
+// uses count for it (P29). An urgent event's message does not
 // wait for the limits (D32): the tick sends it before.
 //
 // The limits per run go to the run's start: run.max-minutes, which the tick
 // counts (runs.ts), and budget.dollars-per-run, the Agent SDK's
 // maxBudgetUsd (runStart of the sandbox).
 
-import { readConfig } from "../../server/config.ts";
+import { type Config, readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
+import { modelPool } from "../../view/quota.ts";
 import {
   dayOf,
   missingLimits,
@@ -20,8 +22,11 @@ import {
   weekOf,
 } from "../../view/routines.ts";
 import { configFile } from "../paths.ts";
+import { withRoutineProfile } from "../profiles.ts";
+import type { Harness } from "../record.ts";
 import type { RoutineContext } from "./seams.ts";
 import { readLines, readRun } from "./store.ts";
+import { TRIAGE_MODEL } from "./triage.ts";
 import {
   countRun,
   dollarsOf,
@@ -99,20 +104,54 @@ export async function checkLimits(
     week,
     dollars,
   };
+  let config: Config;
+  try {
+    config = readConfig(configFile(ctx.env));
+  } catch (err) {
+    // Not the default share, which may be more than Robert meant.
+    return { ...record, use, limit: `config.yaml: ${errorMessage(err)}` };
+  }
+  const harness =
+    withRoutineProfile(config.profiles)[settings.run.profile]?.harness ?? null;
+  const pools = routinePools(settings, harness);
   const known = snapshot && {
     unpriced,
     shares: poolShares(
       await machineUsage(ctx.session, ctx.env, now),
       snapshot,
       now,
-    ),
+    ).filter((pool) => pools.includes(pool.provider)),
   };
-  let share: number;
-  try {
-    share = readConfig(configFile(ctx.env)).routines.share;
-  } catch (err) {
-    // Not the default share, which may be more than Robert meant.
-    return { ...record, use, limit: `config.yaml: ${errorMessage(err)}` };
-  }
+  const { share } = config.routines;
   return { ...record, use, limit: runLimit(settings, use, known, share) };
+}
+
+/** The pool of each harness's own models. */
+const HARNESS_POOLS: Partial<Record<Harness, string>> = {
+  claude: "claude",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+
+/**
+ * The pools that a routine's calls draw on, whose share counts for it
+ * (P29): its run's model's, and its triage's. A run's model decides its
+ * pool, as Claude Code on a GPT model draws on Codex's; a name such as
+ * "sonnet", or none, leaves it to the harness. Antigravity serves every
+ * model from its own pool.
+ */
+export function routinePools(
+  settings: RoutineSettings,
+  harness: Harness | null,
+): string[] {
+  const pools = new Set<string>();
+  const model = settings.run.model ? modelPool(settings.run.model) : null;
+  const run =
+    harness === "antigravity"
+      ? "antigravity"
+      : (model?.provider ?? (harness && HARNESS_POOLS[harness]));
+  if (run) pools.add(run);
+  const triage = settings.gate.triage && modelPool(TRIAGE_MODEL);
+  if (triage) pools.add(triage.provider);
+  return [...pools];
 }

@@ -17,6 +17,9 @@ import type { ModelUse } from "./usage.ts";
 /** The label of an event that fits none of the routine's wake-on. */
 export const NO_LABEL = "none";
 
+/** The model that the triage asks. */
+export const TRIAGE_MODEL = DEFAULT_CODEX.model;
+
 type Triage = NonNullable<RoutineSettings["gate"]["triage"]>;
 
 /**
@@ -34,7 +37,7 @@ const askCodex: AskModel = async (prompt, schema) => {
     schema,
     DEFAULT_CODEX,
   );
-  return { answer, use: tokens && { model: DEFAULT_CODEX.model, ...tokens } };
+  return { answer, use: tokens && { model: TRIAGE_MODEL, ...tokens } };
 };
 
 /** The triage's label for the event, one of wake-on or NO_LABEL, and what the call used. */

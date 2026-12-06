@@ -52,6 +52,8 @@ export interface UsageLine extends ModelUse {
 
 /** The share of a pool's week that the machine's routines took. */
 export interface PoolShare {
+  /** The pool, such as "claude". */
+  provider: string;
   /** Such as "Claude, 7 days". */
   name: string;
   /** Of the pool's week, 0 to 1 and more. */
@@ -110,6 +112,7 @@ export function poolShares(
           weight += weightOf(line);
       }
       shares.push({
+        provider: pool.provider,
         name: `${poolName(pool.provider)}, ${windowLabel(window.name)}`,
         share: (weight * rate) / pool.accounts,
       });
