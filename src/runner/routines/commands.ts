@@ -43,6 +43,7 @@ import {
   CHECKS,
   dropTaken,
   LOG,
+  readChanges,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -483,8 +484,8 @@ export async function routineView(
   now: number,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
-  const [read, sandbox, changed, record, checks, runs, log] = await Promise.all(
-    [
+  const [read, sandbox, changed, record, checks, runs, log, changes] =
+    await Promise.all([
       readRoutineAtHead(m.repo, name, m.env),
       readSandbox(m.repo, name, m.env),
       git(
@@ -505,14 +506,20 @@ export async function routineView(
       readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
       readRuns(ctx.state, 20),
       readLines<LogEntry>(ctx.state, LOG, 200),
-    ],
-  );
+      readChanges(ctx.state),
+    ]);
   const open = runs.find((r) => r.n === record?.openRun);
   return {
     name,
     machine: m.session,
     folder: ctx.folder,
-    state: routineState(record, read.settings, now, open?.verdict ?? null),
+    state: routineState(
+      record,
+      read.settings,
+      now,
+      open?.verdict ?? null,
+      changes.filter((c) => c.state === "asks").length,
+    ),
     settings: read.settings,
     // Each entry is "XY path".
     changed: changed

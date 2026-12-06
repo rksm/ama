@@ -29,7 +29,6 @@ import {
 import { send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
-import { writeWhole } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
 import { parseRoutine, ROUTINE_FILE } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
@@ -39,6 +38,7 @@ import {
   addLog,
   crashPoint,
   readRun,
+  writeChange,
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
@@ -499,8 +499,7 @@ export async function commitRun(
       commit: null,
     };
     // The change's file first, so a crash before the undo loses no change.
-    await mkdir(join(ctx.state, "changes"), { recursive: true });
-    await writeWhole(join(ctx.state, "changes", `${change.id}.json`), change);
+    await writeChange(ctx.state, change);
     await git(repo, ["reset", "--quiet", "--", path], ctx.env);
     const tracked = await git(
       repo,
