@@ -58,6 +58,7 @@ import {
   addEvents,
   addLog,
   addSeen,
+  crashPoint,
   INBOX,
   readLines,
   readRoutineRecord,
@@ -225,9 +226,11 @@ export async function tickRoutine(
     }
     record = { ...record, pending, waiting: addNew(record.waiting, passed) };
     decided.push(...passed);
+    crashPoint(ctx.env, "triage");
 
     // The gate's results, before a run starts.
     await writeRoutineRecord(ctx.state, record);
+    crashPoint(ctx.env, "record");
     await addEvents(ctx.state, decided);
     await addSeen(ctx.state, sorted.newIds);
     if (inbox.length > 0) await rm(join(ctx.state, INBOX), { force: true });

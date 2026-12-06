@@ -198,3 +198,11 @@ async function readJson<T>(file: string): Promise<T | null> {
     throw new Error(`${file}: ${(err as Error).message}`);
   }
 }
+
+/**
+ * Ends the process at the named point of the tick when AMA_TICK_CRASH names
+ * it, so that the crash check (test/routines.ts) cuts the tick at each step.
+ */
+export function crashPoint(env: Env, point: string): void {
+  if (env.AMA_TICK_CRASH === point) process.exit(137);
+}

@@ -34,7 +34,13 @@ import { SELF, shownRecord } from "../units.ts";
 import { git } from "./git.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
-import { addLog, readRun, writeRun } from "./store.ts";
+import {
+  addLog,
+  crashPoint,
+  readRun,
+  writeRoutineRecord,
+  writeRun,
+} from "./store.ts";
 
 /** The workspace of every routine's runs. */
 export const WORKSPACE = "routines";
@@ -97,6 +103,8 @@ export async function startRun(
       dollars: record.use.week === week ? record.use.dollars : 0,
     },
   };
+  crashPoint(ctx.env, "run-file");
+  await writeRoutineRecord(ctx.state, opened);
   return lookAtRun(ctx, opened, settings, sandbox, seams, now);
 }
 
@@ -219,6 +227,7 @@ async function lookAt(
       await finishRun(ctx, run, now);
       return true;
     }
+    crashPoint(ctx.env, "start");
     return lookAt(ctx, run, settings, sandbox, seams, now);
   }
   if (agent.closed) {
