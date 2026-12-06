@@ -18,6 +18,7 @@ import {
   sessionName,
 } from "./runner/paths.ts";
 import { quotaCommand } from "./runner/quota.ts";
+import { routineCommand } from "./runner/routines/commands.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
 import { appCommand } from "./server/app.ts";
@@ -35,6 +36,9 @@ if (args[0] === "run") {
 }
 if (args[0] === "agent" || args[0] === "workspace") {
   process.exit(await machineCommand(args, process.env));
+}
+if (args[0] === "routine") {
+  process.exit(await routineCommand(args.slice(1), process.env));
 }
 if (args[0] === "mcp") {
   process.exit(await mcpCommand(args.slice(1), process.env));

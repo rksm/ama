@@ -56,6 +56,11 @@ export function loadSaved(file: string): Promise<Saved> {
       ...(typeof saved.autoSummaries === "boolean" && {
         autoSummaries: saved.autoSummaries,
       }),
+      ...(typeof saved.staleDaysOverride === "number" &&
+        Number.isFinite(saved.staleDaysOverride) &&
+        saved.staleDaysOverride > 0 && {
+          staleDaysOverride: saved.staleDaysOverride,
+        }),
       ...(Array.isArray(saved.cleanups) && {
         cleanups: saved.cleanups.filter(isSavedCleanup),
       }),

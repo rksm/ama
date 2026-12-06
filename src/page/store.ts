@@ -31,8 +31,14 @@ export const store = {
   /** Whether the stream has been down for a while (stream.ts). */
   down: false,
   staleDays: 7,
-  /** The server's switches. While "Show sub-agents" is off, the server sends no sub-agents. */
-  settings: { showSubAgents: false, autoSummaries: false } as Settings,
+  /** config.yaml's stale-days, used when staleDaysOverride is null. */
+  configStaleDays: 7,
+  /** The server's switches and overrides. While "Show sub-agents" is off, the server sends no sub-agents. */
+  settings: {
+    showSubAgents: false,
+    autoSummaries: false,
+    staleDaysOverride: null,
+  } as Settings,
   targets: new Map<
     string,
     { info: TargetInfo; agents: Map<string, AgentView> }
@@ -77,9 +83,11 @@ export function storeState(): State {
 export function apply(change: Change): void {
   if (change.type === "state") {
     store.loaded = true;
+    const { showSubAgents, autoSummaries, staleDaysOverride } = change.state;
+    store.settings = { showSubAgents, autoSummaries, staleDaysOverride };
+    if (staleDaysOverride === null)
+      store.configStaleDays = change.state.staleDays;
     store.staleDays = change.state.staleDays;
-    const { showSubAgents, autoSummaries } = change.state;
-    store.settings = { showSubAgents, autoSummaries };
     store.clippy = change.state.clippy;
     const maybeIssues = (
       change.state as State & { statusIssues?: HealthIssue[] }
@@ -96,13 +104,15 @@ export function apply(change: Change): void {
     const target = store.targets.get(change.target.id);
     if (target) target.info = change.target;
   } else if (change.type === "settings") {
-    const { showSubAgents, autoSummaries } = change;
-    store.settings = { showSubAgents, autoSummaries };
+    const { showSubAgents, autoSummaries, staleDaysOverride } = change;
+    store.settings = { showSubAgents, autoSummaries, staleDaysOverride };
+    store.staleDays = staleDaysOverride ?? store.configStaleDays;
   } else if (change.type === "config") {
     const { config } = change;
     store.config = config;
     store.configError = change.error;
-    store.staleDays = config.staleDays;
+    store.configStaleDays = config.staleDays;
+    store.staleDays = store.settings.staleDaysOverride ?? config.staleDays;
     // The pages read these through start.ts, and so does the next load.
     saveView({
       maxWidth: config.maxWidth,

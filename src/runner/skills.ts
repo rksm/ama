@@ -11,8 +11,13 @@
 // on its command line. `live` says how a meta agent changes the running app.
 // It stays out of the plugin, and only `ama skill live` prints it.
 // `reboot-recovery` also stays out of the plugin, reached by `ama skill
-// reboot-recovery` from Clippy and meta agents. `clippy`
-// holds Clippy's instructions, which the server writes into Clippy's folder
+// reboot-recovery` from Clippy and meta agents, and so does `keeper`, which
+// the first prompt of a routine's keeper has it read with `ama skill keeper`
+// (ROUTINES.org, "The keeper and the rehearsal"). `routine`, how a run of a
+// routine tells Robert and ends with its verdict, stays out too: a run's
+// first prompt holds its text (src/runner/routines/runs.ts), so that no
+// other agent lists it. `clippy` holds Clippy's
+// instructions, which the server writes into Clippy's folder
 // (src/server/clippy.ts).
 //
 // A skill of the same name among the user's own does not go away: Claude
@@ -26,6 +31,7 @@ import { startNotes } from "../notes/project.ts";
 import type { Env } from "./paths.ts";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
+import keeper from "./skills/keeper/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import logs from "./skills/logs/SKILL.md" with { type: "text" };
 import notes from "./skills/notes/SKILL.md" with { type: "text" };
@@ -33,6 +39,7 @@ import quota from "./skills/quota/SKILL.md" with { type: "text" };
 import rebootRecovery from "./skills/reboot-recovery/SKILL.md" with {
   type: "text",
 };
+import routine from "./skills/routine/SKILL.md" with { type: "text" };
 import show from "./skills/show/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
@@ -44,6 +51,8 @@ export const SKILLS: Record<string, string> = {
   quota,
   notes,
   logs,
+  routine,
+  keeper,
   live,
   clippy,
   "reboot-recovery": rebootRecovery,
@@ -81,8 +90,8 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta agent
-  // needs live, and the repo's AGENTS.md has it read `ama skill live`.
+  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta
+  // agent needs live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
   "skills/close/SKILL.md": close,

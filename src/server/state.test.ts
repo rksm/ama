@@ -230,6 +230,7 @@ test("the switch shows and hides sub-agents at once, with no old activity", () =
     type: "settings",
     showSubAgents: true,
     autoSummaries: false,
+    staleDaysOverride: null,
   });
   const shown = changes[1];
   if (shown?.type !== "agents") throw new Error("expected an agents change");
@@ -798,4 +799,32 @@ test("a machine names its closed kin: each closed parent of a shown agent, up it
   // Without the open agents, nothing is kin.
   store.applySnapshot("local", { workspaces: [], agents: [] });
   expect(kin()).toBeUndefined();
+});
+
+test("staleDaysOverride overrides config.staleDays, survives config reloads, saves, and resets to config", () => {
+  const { store, changes } = storeWithLog();
+  expect(store.state().staleDays).toBe(7);
+  expect(store.state().staleDaysOverride).toBeNull();
+  expect(store.saved().staleDaysOverride).toBeUndefined();
+
+  store.setSettings({ staleDaysOverride: 0.5 });
+  expect(store.state().staleDays).toBe(0.5);
+  expect(store.state().staleDaysOverride).toBe(0.5);
+  expect(store.saved().staleDaysOverride).toBe(0.5);
+  expect(changes.at(-1)).toEqual({
+    type: "settings",
+    showSubAgents: false,
+    autoSummaries: false,
+    staleDaysOverride: 0.5,
+  });
+
+  // Changing config.yaml does not clobber the dynamic override.
+  store.setConfig({ ...store.getConfig(), staleDays: 3 }, null);
+  expect(store.state().staleDays).toBe(0.5);
+
+  // Resetting the override falls back to the current config value.
+  store.setSettings({ staleDaysOverride: null });
+  expect(store.state().staleDays).toBe(3);
+  expect(store.state().staleDaysOverride).toBeNull();
+  expect(store.saved().staleDaysOverride).toBeUndefined();
 });

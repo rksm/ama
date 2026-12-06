@@ -7,6 +7,7 @@ import { USAGE as LIVE_USAGE } from "../live/commands.ts";
 import { NOTES_USAGE } from "../notes/command.ts";
 import { USAGE } from "./commands.ts";
 import { QUOTA_USAGE } from "./quota.ts";
+import { USAGE as ROUTINE_USAGE } from "./routines/commands.ts";
 import {
   INSTRUCTIONS,
   pluginDir,
@@ -30,15 +31,9 @@ test("the agent's folder gets the plugin with the skills spawn, show, close, quo
     readFileSync(join(pluginDir(dir), ".claude-plugin", "plugin.json"), "utf8"),
   );
   expect(plugin.name).toBe("ama");
-  expect(readdirSync(skillsDir(dir)).sort()).toEqual([
-    "close",
-    "logs",
-    "notes",
-    "quota",
-    "show",
-    "spawn",
-  ]);
-  for (const name of ["close", "logs", "notes", "quota", "show", "spawn"]) {
+  const names = ["close", "logs", "notes", "quota", "show", "spawn"];
+  expect(readdirSync(skillsDir(dir)).sort()).toEqual(names);
+  for (const name of names) {
     expect(readdirSync(join(skillsDir(dir), name))).toEqual(["SKILL.md"]);
     const skill = readFileSync(join(skillsDir(dir), name, "SKILL.md"), "utf8");
     // The frontmatter that each harness lists the skill by.
@@ -196,4 +191,31 @@ test("ama skill prints a skill's text, and names the skills for another name", a
   expect(other.code).toBe(2);
   expect(other.out).toBe("");
   expect(other.err).toContain("spawn");
+});
+
+test("the skill routine names only verdicts and commands that ama routine has", () => {
+  const skill = SKILLS.routine ?? "";
+  const commands = new Set(
+    [...skill.matchAll(/ama routine ([a-z]+)/g)].map((m) => m[1] as string),
+  );
+  expect([...commands].sort()).toEqual(["change", "done", "once", "tell"]);
+  for (const command of commands)
+    expect(ROUTINE_USAGE).toContain(`ama routine ${command} `);
+  for (const [, verdict] of skill.matchAll(/ama routine done ([a-z-]+)/g)) {
+    expect(ROUTINE_USAGE).toContain(verdict as string);
+  }
+});
+
+test("the skill keeper names only commands and options that ama routine has", () => {
+  const skill = SKILLS.keeper ?? "";
+  const uses = [...skill.matchAll(/ama routine ([a-z]+)([^`\n]*)/g)];
+  expect(uses.length).toBeGreaterThan(0);
+  for (const [, command, rest] of uses) {
+    expect(ROUTINE_USAGE).toMatch(
+      new RegExp(`^  ama routine ${command}\\b`, "m"),
+    );
+    for (const [option] of (rest ?? "").matchAll(/--[a-z][a-z-]*/g)) {
+      if (option !== "--help") expect(ROUTINE_USAGE).toContain(option);
+    }
+  }
 });

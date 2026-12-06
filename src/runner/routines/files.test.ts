@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createRoutine,
+  listRoutines,
+  mayCommands,
+  parseRoutine,
+  parseSandbox,
+  readRoutine,
+  repoDir,
+  withMayCommands,
+} from "./files.ts";
+import { git } from "./git.ts";
+
+let dir = "";
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-files-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const MAIL_FILER = `---
+every: 5m
+gate:
+  triage:
+    ask: Does this mail carry a document worth keeping?
+    wake-on: [invoice, contract, tax, insurance, official]
+  batch: 15m
+run:
+  profile: routine
+  model: sonnet
+  effort: low
+  max-minutes: 10
+may:
+  write: [~/Documents/**]
+  ask-first: [delete, send-mail]
+tell: digest 18:00
+budget:
+  runs-per-day: 12
+  dollars-per-week: 5
+keep:
+  quiet: 14d
+---
+
+File the documents of new mail.
+`;
+
+test("ROUTINE.md's settings and instructions", () => {
+  const { settings, instructions } = parseRoutine(MAIL_FILER);
+  expect(settings).toEqual({
+    every: 300_000,
+    gate: {
+      triage: {
+        ask: "Does this mail carry a document worth keeping?",
+        wakeOn: ["invoice", "contract", "tax", "insurance", "official"],
+      },
+      batch: 900_000,
+    },
+    run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
+    may: {
+      write: ["~/Documents/**"],
+      run: [],
+      askFirst: ["delete", "send-mail"],
+    },
+    tell: { at: "digest", time: "18:00" },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: null },
+    keep: { quiet: 14 * 86_400_000 },
+  });
+  expect(instructions).toBe("File the documents of new mail.");
+});
+
+test("an error in ROUTINE.md names the file's line", () => {
+  const error = (text: string) => {
+    try {
+      parseRoutine(text);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(error(MAIL_FILER.replace("every: 5m", "every: often"))).toBe(
+    'line 2: every must be a duration such as 5m, 2h, or 14d, not "often"',
+  );
+  expect(
+    error(MAIL_FILER.replace("  max-minutes: 10", "  max-minutez: 10")),
+  ).toStartWith("line 12: no setting run.max-minutez");
+  expect(
+    error(MAIL_FILER.replace("dollars-per-week: 5", "dollars-per-week: -1")),
+  ).toBe("line 19: dollars-per-week must be a number above 0");
+  expect(
+    error(MAIL_FILER.replace("tell: digest 18:00", "tell: [later")),
+  ).toStartWith("line 16: ");
+  expect(
+    error(MAIL_FILER.replace("tell: digest 18:00", "tell: digest 25:00")),
+  ).toBe(
+    'line 16: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+  );
+  expect(error("every: 5m\n")).toStartWith("line 1: ");
+  expect(error("---\nevery: 5m\n")).toBe(
+    'line 3: the settings end with a "---" line',
+  );
+  expect(error("---\nevery: 30s\n---\n")).toBe(
+    "line 2: every is a minute or longer",
+  );
+  expect(
+    error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
+  ).toBe(
+    'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
+  );
+});
+
+test("SANDBOX.yaml's entries, and an error that names the line", () => {
+  expect(
+    parseSandbox(
+      "mail-filer:\n  write: [~/Documents]\n  domains: [api.fastmail.com]\ninfra-guard:\n  sandbox: off\n",
+    ),
+  ).toEqual({
+    "mail-filer": {
+      sandbox: true,
+      write: ["~/Documents"],
+      domains: ["api.fastmail.com"],
+    },
+    "infra-guard": { sandbox: false, write: [], domains: [] },
+  });
+  expect(() => parseSandbox("a:\n  write: [x]\n  sandbox: maybe\n")).toThrow(
+    "line 3: sandbox is on or off",
+  );
+  expect(() => parseSandbox("a:\n  domain: [x]\n")).toThrow(
+    "line 2: no setting domain",
+  );
+  expect(parseSandbox("")).toEqual({});
+});
+
+test("may.run's commands with their days, written back as a block list", () => {
+  // No run yet: it goes below may's other keys' indent.
+  const added = withMayCommands(MAIL_FILER, [
+    { rule: "git log *", date: "2026-12-06" },
+  ]);
+  expect(added).toContain(
+    'may:\n  run:\n    - "git log *"  # allowed 2026-12-06\n  write: [~/Documents/**]\n',
+  );
+  expect(mayCommands(added)).toEqual([
+    { rule: "git log *", date: "2026-12-06" },
+  ]);
+  // A hand-written flow list becomes a block list, and keeps its order.
+  const flow = MAIL_FILER.replace(
+    "  ask-first:",
+    "  run: [date, 'ls -l']\n  ask-first:",
+  );
+  expect(mayCommands(flow)).toEqual([
+    { rule: "date", date: null },
+    { rule: "ls -l", date: null },
+  ]);
+  const more = withMayCommands(flow, [
+    ...mayCommands(flow),
+    { rule: "jq *", date: "2026-12-06" },
+  ]);
+  expect(parseRoutine(more).settings).toEqual({
+    ...parseRoutine(MAIL_FILER).settings,
+    may: {
+      write: ["~/Documents/**"],
+      run: ["date", "ls -l", "jq *"],
+      askFirst: ["delete", "send-mail"],
+    },
+  });
+  // Taking out the last one leaves an empty list.
+  expect(withMayCommands(added, [])).toContain("may:\n  run: []\n");
+  // No may at all: it goes at the settings' end.
+  const bare = "---\nevery: 5m\n---\nDo it.\n";
+  expect(withMayCommands(bare, [{ rule: "date", date: null }])).toBe(
+    '---\nevery: 5m\nmay:\n  run:\n    - "date"\n---\nDo it.\n',
+  );
+  expect(() =>
+    withMayCommands(
+      MAIL_FILER.replace(
+        "may:\n  write: [~/Documents/**]\n  ask-first: [delete, send-mail]",
+        "may: {write: [x]}",
+      ),
+      [{ rule: "date", date: null }],
+    ),
+  ).toThrow("may is written on one line");
+});
+
+test("the repo and a new routine's subfolder, committed", async () => {
+  const repo = join(dir, "storm");
+  await createRoutine(repo, "bike-watch", process.env);
+  expect(existsSync(join(repo, "bike-watch", "notes"))).toBe(true);
+  expect(await listRoutines(repo, process.env)).toEqual(["bike-watch"]);
+  const read = await readRoutine(join(repo, "bike-watch"));
+  expect(read.error).toBeNull();
+  expect(read.settings?.every).toBe(3_600_000);
+  expect(await git(repo, ["status", "--porcelain"], process.env)).toBe("");
+  expect(await git(repo, ["log", "--format=%s"], process.env)).toBe(
+    "New routine bike-watch\nStart the routines\n",
+  );
+  await expect(createRoutine(repo, "bike-watch", process.env)).rejects.toThrow(
+    "exists",
+  );
+  await expect(createRoutine(repo, "Bad Name", process.env)).rejects.toThrow(
+    "bad routine name",
+  );
+});
+
+test("a test's session never falls back to the repo that Syncthing carries", () => {
+  expect(() => repoDir("ama-test-1-1", { HOME: dir })).toThrow(
+    "needs AMA_ROUTINES_DIR",
+  );
+  expect(repoDir("ama-test-1-1", { AMA_ROUTINES_DIR: dir })).toBe(dir);
+  expect(repoDir("storm", { HOME: "/h" })).toBe(
+    "/h/projects/ai/routines/storm",
+  );
+});

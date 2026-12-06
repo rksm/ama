@@ -1955,6 +1955,86 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
   await until(`!location.search.includes("workspace=")`);
 });
 
+test("view-set-stale-age dialog overrides config stale-days and resets back to config", async () => {
+  try {
+    // Open the Stale age dialog via M-x.
+    await press("M-x");
+    await type("view-set-stale-age");
+    await press("RET");
+    await until(`document.getElementById("stale-dialog")?.open === true`);
+    expect(await text("#stale-status")).toBe(
+      "Currently 7 days (from config.yaml).",
+    );
+    expect(
+      await js<boolean>(`document.getElementById("stale-reset").disabled`),
+    ).toBe(true);
+    expect(
+      await js<string>(`document.getElementById("stale-age-input").value`),
+    ).toBe("7d");
+
+    // Invalid input keeps the dialog open with an error.
+    await type("0h");
+    await press("RET");
+    expect(await isOpen("stale-dialog")).toBe(true);
+    expect(await text("#stale-error")).toContain("above 0");
+
+    // Valid input overrides the config value and updates the overview.
+    await press("C-x h");
+    await type("12h");
+    await press("RET");
+    await until(`document.getElementById("stale-dialog")?.open === false`);
+    await until(
+      `document.querySelector("#echo")?.textContent?.includes("Stale age set to 12 hours")`,
+    );
+
+    // + filter menu and stale chip reflect the override.
+    await openMenuOf("add-filter");
+    expect(await menuItems()).toContain(
+      "stale: hide the agents idle over 12 hours (overridden)",
+    );
+    await pick("stale");
+    await until(`location.search.includes("stale=hide")`);
+    expect(await text('[data-ctl="stale"]')).toBe("stale:hide > 12h ▾");
+
+    // Reopening the dialog shows the override and enables Reset to config.
+    await openMenuOf("stale");
+    await pick("Set stale age");
+    await until(`document.getElementById("stale-dialog")?.open === true`);
+    expect(await text("#stale-status")).toBe(
+      "Currently 12 hours (overriding config.yaml's 7 days).",
+    );
+    expect(
+      await js<boolean>(`document.getElementById("stale-reset").disabled`),
+    ).toBe(false);
+    // C-g closes the dialog without changing the override.
+    await press("C-g");
+    await until(`document.getElementById("stale-dialog")?.open === false`);
+
+    // M-x view-reset-stale-age resets back to config.yaml.
+    await press("M-x");
+    await type("view-reset-stale-age");
+    await press("RET");
+    await until(
+      `document.querySelector("#echo")?.textContent?.includes("Stale age reset to config (7 days)")`,
+    );
+    await until(
+      `document.querySelector('[data-ctl="stale"]')?.textContent === "stale:hide ▾"`,
+    );
+
+    await clickCtl("remove-stale");
+    await until(`!location.search.includes("stale=")`);
+  } finally {
+    await fetch(`${base}/api/settings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: base,
+      },
+      body: JSON.stringify({ staleDaysOverride: null }),
+    });
+  }
+});
+
 test("ama's menu switches the theme and compact rows, the chip line's buttons open the palette and the keys, and ⋯ opens the panel", async () => {
   await openMenuOf("app");
   expect(await text(".menu-note")).toMatch(/^Live: 4 agents on local\./);

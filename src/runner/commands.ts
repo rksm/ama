@@ -83,19 +83,23 @@ import {
   checkName,
   configFile,
   type Env,
+  isName,
   type SessionPaths,
   sessionName,
   sessionPaths,
   socketFile,
 } from "./paths.ts";
+import { withRoutineProfile } from "./profiles.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
   type BranchLink,
   type Conversation,
+  type Guard,
   HARNESSES,
   type Harness,
   isConversation,
+  isGuard,
   isObject,
   isProfile,
   type Profile,
@@ -135,7 +139,7 @@ import { closedAgents, watch } from "./watch.ts";
 export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
-                  [--effort E] [--permission-mode MODE]
+                  [--effort E] [--permission-mode MODE] [--guard JSON]
                   [--continue CONVERSATION | --fork CONVERSATION |
                    --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
@@ -144,7 +148,9 @@ export const USAGE = `Usage:
       characters after them, or two random words without a name. A start with the ID of an agent that exists
       starts nothing and prints that agent. --profile
       NAME takes a profile of this machine's config.yaml, or the default
-      profile of claude, codex, or pi, whose permission mode asks nothing;
+      profile of claude, codex, or pi, whose permission mode asks nothing,
+      or routine, the lean profile of a routine's runs: Claude Code with a
+      bare config folder in ama's state folder, in the mode that asks;
       --profile - reads the profile from stdin as JSON with harness, name,
       command, args, and env. With --json, the options come from stdin as
       one JSON object, keyed as the flags, and its profile can be such a
@@ -158,6 +164,11 @@ export const USAGE = `Usage:
       which an agent's runner sets. With --standalone, the new agent takes
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
+      --guard, for a routine's run or an agent that edits a routine, on
+      Claude Code only, holds its sandbox,
+      Claude Code's settings, maxTurns, and maxBudgetUsd, which the agent
+      gets at each start (ROUTINES.org, "The sandbox"). A branch keeps its
+      parent's guard.
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
       --branch-of starts a branch of the agent ID, open or closed: a fork of
       its conversation whose record names ID as its parent. It runs with
@@ -365,7 +376,7 @@ const FILES = "files";
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 /** Bad arguments, which exit with 2. */
-class UsageError extends Error {}
+export class UsageError extends Error {}
 
 type Command = (args: string[], env: Env) => Promise<number>;
 
@@ -419,6 +430,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       fork: { type: "string" },
       "branch-of": { type: "string" },
       at: { type: "string" },
+      guard: { type: "string" },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
@@ -1141,6 +1153,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       throw new UsageError("an agent cannot move itself to another folder");
     }
     const folder = resolve(dir);
+    checkStays(await recordOf(paths, id), folder);
     await checkFolder(folder);
     // lessismore: a prompt that comes between this check and the stop gets
     // cut. Revisit when a move cuts a turn in real use.
@@ -1470,7 +1483,7 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
  * profile, as --profile - takes it, and the whole conversation to continue
  * or to fork, as a record names it, so that its chain goes with it.
  */
-const OBJECTS = ["profile", "continue", "fork"];
+const OBJECTS = ["profile", "continue", "fork", "guard", "routine"];
 
 /**
  * The command's options: its flags, or with --json the object on stdin,
@@ -1498,7 +1511,9 @@ async function jsonOptions(
   }
   if (!isObject(data)) throw new UsageError("the options are no object");
   for (const [key, value] of Object.entries(data)) {
-    if (options[key]?.type !== "string") {
+    // routine is an option of the JSON only, which the tick of a routine
+    // gives (src/runner/routines/runs.ts).
+    if (options[key]?.type !== "string" && !OBJECTS.includes(key)) {
       throw new UsageError(`no option ${key}`);
     }
     if (typeof value === "string") values[key] = value;
@@ -1560,7 +1575,14 @@ async function startParams(
   // without a conversation keeps its caller's.
   const own =
     twin && values.model === undefined && (from === undefined || branched);
+  // A branch of a routine's run keeps its walls, and so its folder.
+  const given = guardOf(objects.guard ?? values.guard, harness);
+  if (given && branched?.record.guard) {
+    throw new UsageError("a branch keeps its parent's guard");
+  }
+  const guard = given ?? branched?.record.guard ?? null;
   const cwd = resolve(folderOf);
+  if (branched) checkStays(branched.record, cwd);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
   if (!workspaceId) {
@@ -1589,7 +1611,52 @@ async function startParams(
             ...(branched?.cut && { cut: branched.cut }),
           },
     ...(branched && { branch: branched.branch }),
+    ...(guard && { guard }),
+    ...routineOf(objects),
   };
+}
+
+/** A routine's run, as the start's JSON gives it; its walls come as the guard. */
+function routineOf(
+  objects: Record<string, unknown>,
+): Pick<StartParams, "routine"> {
+  const { routine } = objects;
+  if (routine === undefined) return {};
+  if (
+    !isObject(routine) ||
+    typeof routine.name !== "string" ||
+    !isName(routine.name) ||
+    !Number.isSafeInteger(routine.run) ||
+    (routine.run as number) < 1
+  ) {
+    throw new UsageError("routine needs a name and a run number");
+  }
+  return { routine: { name: routine.name, run: routine.run as number } };
+}
+
+/**
+ * A routine's walls and limits, as JSON text or as the object of --json. Only
+ * Claude Code knows them (ROUTINES.org, D13).
+ */
+function guardOf(given: unknown, harness: Harness): Guard | null {
+  if (given === undefined) return null;
+  let data = given;
+  if (typeof given === "string") {
+    try {
+      data = JSON.parse(given);
+    } catch {
+      throw new UsageError("--guard is no JSON");
+    }
+  }
+  if (!isGuard(data)) {
+    throw new UsageError(
+      "--guard needs sandbox, settings, maxTurns, and maxBudgetUsd",
+    );
+  }
+  if (harness !== "claude") {
+    throw new UsageError(`a guard needs Claude Code, not ${harness}`);
+  }
+  return data;
 }
 
 /**
@@ -1658,9 +1725,10 @@ async function branchFrom(
 /**
  * A profile of this machine's config.yaml by its name, with its permission
  * mode, or the whole profile, as JSON on stdin for "-" or as the object of
- * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones.
+ * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones,
+ * and over the routine runs' lean profile, which needs no line there.
  */
-async function readProfile(
+export async function readProfile(
   value: unknown,
   environment: Env,
 ): Promise<{
@@ -1669,7 +1737,7 @@ async function readProfile(
   permissionMode: string | null;
 }> {
   if (typeof value === "string" && value !== "-") {
-    const { profiles } = machineConfig(environment);
+    const profiles = withRoutineProfile(machineConfig(environment).profiles);
     const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
       throw new UsageError(
@@ -1817,6 +1885,18 @@ async function markBoot(
   }
 }
 
+/**
+ * Refuses another folder for a sandboxed routine's run: its guard's walls
+ * name the folder that it started in (ROUTINES.org, "The sandbox").
+ */
+function checkStays(record: AgentRecord, folder: string) {
+  if (record.guard?.sandbox && folder !== record.cwd) {
+    throw new UsageError(
+      `the agent ${record.id} is a sandboxed routine's run, whose walls name its folder`,
+    );
+  }
+}
+
 /** What a resume can change: the profile, as --profile takes it, and the folder, as an absolute path. */
 interface ResumeGiven {
   profile?: string;
@@ -1868,6 +1948,7 @@ async function resumeAgent(
     params.profile = profile;
   }
   const folder = given.folder ?? record.cwd;
+  checkStays(record, folder);
   await checkFolder(folder);
   if (folder !== record.cwd) params.cwd = folder;
   if (params.profile || params.cwd) {
@@ -1946,7 +2027,7 @@ function printAnswer(answer: RunnerAnswer): number {
  * `--machine LABEL` among a command's arguments, before a "--", and the
  * arguments without it. The label is null without the flag.
  */
-function machineFlag(args: string[]): {
+export function machineFlag(args: string[]): {
   machine: string | null;
   args: string[];
 } {
@@ -1968,7 +2049,7 @@ function machineFlag(args: string[]): {
  * the SSH prefix of the dashboard, with this process's input and output.
  * The machine's session comes first, so a --session in `args` wins.
  */
-async function onMachine(
+export async function onMachine(
   label: string,
   args: string[],
   env: Env,

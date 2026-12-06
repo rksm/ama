@@ -110,6 +110,11 @@ import {
   saveOnReload,
 } from "./reload.ts";
 import {
+  openStaleDialog,
+  resetStaleAge,
+  staleDialogKey,
+} from "./stale-dialog.ts";
+import {
   savedEmacsSelection,
   savedLinksOnDesktop,
   savedWindmovePrompts,
@@ -4279,6 +4284,8 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
+  "set-stale-age": () => openStaleDialog(echo),
+  "reset-stale-age": () => void resetStaleAge(echo),
   "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [
@@ -4417,7 +4424,11 @@ function modalKey(dialog: Element, name: string): boolean {
   if (hasPendingKeys(modalKeyState)) return editingKey(name);
   if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
   if (dialog !== help)
-    return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
+    return (
+      staleDialogKey(name) ||
+      (active()?.page.dialogKey?.(name) ?? false) ||
+      editingKey(name)
+    );
   return helpKey(name) || editingKey(name);
 }
 

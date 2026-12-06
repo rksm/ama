@@ -208,3 +208,22 @@ test("Clippy's mark loads, and a mark of the wrong shape counts as none", async 
     expect((await loadSaved(file)).clippy).toBeUndefined();
   });
 });
+
+test("staleDaysOverride loads when positive and ignores invalid values", async () => {
+  await withDir(async (dir) => {
+    const file = join(dir, "summaries.json");
+    const { summaries } = saved("now");
+    await Bun.write(
+      file,
+      JSON.stringify({ summaries, lines: {}, staleDaysOverride: 2.5 }),
+    );
+    expect((await loadSaved(file)).staleDaysOverride).toBe(2.5);
+    for (const bad of [0, -1, "2", null]) {
+      await Bun.write(
+        file,
+        JSON.stringify({ summaries, lines: {}, staleDaysOverride: bad }),
+      );
+      expect((await loadSaved(file)).staleDaysOverride).toBeUndefined();
+    }
+  });
+});

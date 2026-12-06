@@ -423,6 +423,90 @@ test("--json takes the options of a start and a create from stdin, with any text
   }
 });
 
+test("a start takes a routine's guard only for Claude Code", async () => {
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "w",
+    "--folder",
+    folder,
+  ]);
+  const guard = {
+    sandbox: { enabled: true },
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: 0.5,
+  };
+  const options = { id: "g1", folder, workspace: "w1", guard };
+  await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, profile: "claude" }),
+  );
+  const params: StartParams = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "g1"), START),
+      "utf8",
+    ),
+  );
+  expect(params.guard).toEqual(guard);
+  const fake = await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, id: "g2", profile: JSON.parse(fakeProfile) }),
+  );
+  expect(fake.code).toBe(2);
+  expect(fake.stderr).toContain("a guard needs Claude Code");
+  const broken = await ama([
+    "agent",
+    "start",
+    "--id",
+    "g4",
+    "--profile",
+    "claude",
+    "--folder",
+    folder,
+    "--workspace",
+    "w1",
+    "--guard",
+    JSON.stringify({ ...guard, maxTurns: -1 }),
+  ]);
+  expect(broken.code).toBe(2);
+  expect(broken.stderr).toContain("--guard needs");
+});
+
+test("a sandboxed routine's run resumes only in its own folder", async () => {
+  const live = await startAgent("a1");
+  await ama(["agent", "close", "a1"]);
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  const guard = {
+    sandbox: {},
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
+  await mkdir(agentDir(paths, "g5"), { recursive: true });
+  await writeWhole(join(agentDir(paths, "g5"), RECORD), {
+    ...live,
+    id: "g5",
+    closed,
+    guard,
+  });
+  const other = await mkdtemp(join(tmpdir(), "ama-other-"));
+  const moved = await ama(["agent", "resume", "g5", "--folder", other]);
+  expect(moved.code).toBe(2);
+  expect(moved.stderr).toContain("whose walls name its folder");
+  await rm(other, { recursive: true });
+});
+
 test("the short forms reach the runner", async () => {
   const id = "a1";
   await startAgent(id);

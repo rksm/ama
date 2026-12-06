@@ -96,6 +96,7 @@ import {
   type Closed,
   type Conversation,
   chainOf,
+  type Guard,
   HARNESSES,
   type Harness,
   isConversation,
@@ -108,6 +109,7 @@ import {
   type Profile,
   type QueuedMerge,
   type QueuedPrompt,
+  type RoutineLink,
   type RunnerInfo,
   readRecord,
   type Stint,
@@ -217,6 +219,10 @@ export interface StartParams {
   from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
   /** For a branch, where its conversation leaves its parent's. */
   branch?: BranchLink;
+  /** For a routine's run on Claude Code, its walls and limits. */
+  guard?: Guard;
+  /** For a routine's run, its routine and its number. */
+  routine?: RoutineLink;
 }
 
 /**
@@ -1057,6 +1063,7 @@ export async function startRunner(
         : await harnessSetup({
             cwd: record.cwd,
             unitEnv: env,
+            harness: as.harness,
             profile: as.profile,
             agentEnv: {
               AMA_AGENT: record.id,
@@ -1140,6 +1147,7 @@ export async function startRunner(
       model: as.model,
       effort: as.effort,
       permissionMode: as.permissionMode,
+      guard: record.guard,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.
         // A harness that ended meanwhile reaches the next logic's hello.
@@ -1872,6 +1880,14 @@ export async function startRunner(
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
+        // Only Claude Code knows the guard: a routine's sandbox (D13), and
+        // the keeper's question before a write to SANDBOX.yaml (D11).
+        if (record.guard && profile.harness !== "claude") {
+          return refuse(
+            "bad_request",
+            "an agent with a routine's guard stays on Claude Code",
+          );
+        }
         if (profile.name === record.profile.name) {
           return refuse(
             "bad_request",
@@ -2398,6 +2414,8 @@ function newRecord(
     effort: params.effort,
     permissionMode: params.permissionMode,
     ...(params.branch && { branch: { ...params.branch, told: false } }),
+    ...(params.guard && { guard: params.guard }),
+    ...(params.routine && { routine: params.routine }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",

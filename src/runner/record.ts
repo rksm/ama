@@ -9,6 +9,7 @@
 
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import type { SandboxSettings, Settings } from "@anthropic-ai/claude-agent-sdk";
 import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
@@ -116,13 +117,41 @@ export interface AgentRecord {
    */
   branch?: BranchLink;
   /**
+   * The routine and the run of an agent that a routine's tick started
+   * (ROUTINES.org, "A run"). Absent for any other agent, and in a record of
+   * an older runner.
+   */
+  routine?: RoutineLink;
+  /**
    * The newest merge from each source that went into the agent's
    * conversation, for the overview's marks (BRIEF.org, "On the overview").
    * Absent before the first merge, and in a record of an older runner.
    */
   merges?: MergeNote[];
+  /**
+   * The walls and limits of a routine's run, or the rules of an agent that
+   * edits a routine (D11), which the Claude adapter sets at each start of
+   * the harness. Absent for any other agent.
+   */
+  guard?: Guard;
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/**
+ * What a routine's run, or an agent that edits a routine (D11), gets on
+ * Claude Code at each start (ROUTINES.org, "The sandbox" and "A run"). With `sandbox`, the run reads no settings file and
+ * no MCP server, so that neither its folder nor its profile's config folder
+ * can add a hook, an MCP server, or a rule.
+ */
+export interface Guard {
+  /** The Agent SDK's `sandbox` option, or null outside the sandbox. */
+  sandbox: SandboxSettings | null;
+  /** Claude Code's settings in the flag layer, such as its rules, or null. */
+  settings: Settings | null;
+  /** The Agent SDK's limits of a query (F5), or null for none. */
+  maxTurns: number | null;
+  maxBudgetUsd: number | null;
 }
 
 /** A model call, as the record keeps the last one. */
@@ -146,6 +175,12 @@ export interface MergeNote {
   at: number;
   /** How many turns the source had ended then, or null when its record was gone. */
   turns: number | null;
+}
+
+/** A run's link to its routine: the routine's name and the run's number. */
+export interface RoutineLink {
+  name: string;
+  run: number;
 }
 
 /**
@@ -552,6 +587,14 @@ export const isBranchLink = hasFields({
   told: (v) => v === undefined || typeof v === "boolean",
 }) as (v: unknown) => v is BranchLink;
 
+// The settings inside are Claude Code's, which Claude Code checks itself.
+export const isGuard = hasFields({
+  sandbox: orNull(isObject),
+  settings: orNull(isObject),
+  maxTurns: orNull(isCount),
+  maxBudgetUsd: orNull((v) => isNumber(v) && (v as number) > 0),
+}) as (v: unknown) => v is Guard;
+
 const isWorkspace = (v: unknown): v is Workspace =>
   isWorkspaceRef(v) && isNumber((v as Workspace).order);
 
@@ -637,6 +680,8 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       }),
     )(v),
   branch: (v) => v === undefined || isBranchLink(v),
+  routine: (v) =>
+    v === undefined || hasFields({ name: isText, run: isCount })(v),
   merges: (v) =>
     v === undefined ||
     isList(
@@ -647,6 +692,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
         turns: orNull(isCount),
       }),
     )(v),
+  guard: (v) => v === undefined || isGuard(v),
   closed: orNull(
     hasFields({
       at: isTime,
