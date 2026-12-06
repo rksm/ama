@@ -257,6 +257,18 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           commit: "9e0f2a1",
           text: null,
         },
+        // After Robert's correction of run 30 (step 8).
+        {
+          at: now - 2 * HOUR + 30 * MIN,
+          routine: "mail-filer",
+          kind: "change",
+          by: "correction",
+          run: 30,
+          files: ["memory.md"],
+          commit: "4c1d7b2",
+          text: "Learned",
+          diff: "--- a/memory.md\n+++ b/memory.md\n@@ -4,0 +5 @@\n+- Letters of the car insurance go to Documents/Auto/Versicherung/, not Documents/Auto/.\n",
+        },
       ],
     },
   );

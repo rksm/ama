@@ -355,6 +355,8 @@ export type LogEntry = {
       commit: string;
       /** "Learned" after a correction; the approver's or the run's reason. */
       text: string | null;
+      /** The commit's diff, which the log book shows with its undo, when the machine sends it. */
+      diff?: string;
     }
   /** ama undid a run's change of a closed file, and made it a request (P18). */
   | { kind: "undone"; run: number; file: string; change: string }
