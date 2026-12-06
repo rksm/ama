@@ -134,10 +134,18 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "allow", name, args: [run, request] });
       find(target, name);
     },
-    disallow: async (target, name, kind, line) => {
-      sent.push({ action: "disallow", name, args: [kind, line] });
+    disallow: async (target, name, rule) => {
+      sent.push({ action: "disallow", name, args: [rule] });
       const may = find(target, name).settings?.may;
-      if (may) may[kind] = may[kind].filter((l) => l !== line);
+      if (may) may.run = may.run.filter((r) => r !== rule);
+    },
+    mark: async (target, name, key, done) => {
+      sent.push({ action: "mark", name, args: [key, done] });
+      const view = find(target, name);
+      if (!view.unknown.includes(key))
+        throw new Error(`no action ${key} waits for a mark`);
+      view.unknown = view.unknown.filter((k) => k !== key);
+      did(view, "mark", `marked ${key} as ${done ? "done" : "not-done"}`);
     },
   };
 }

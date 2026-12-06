@@ -9,10 +9,12 @@ const json = (routines = fixtureRoutines(now)) => ({
   at: now,
 });
 
-test("what waits: bike-watch's open question and its script change; what is new: mail-filer's result", () => {
-  expect(counts(json())).toEqual({ waits: 2, new: 1 });
+test("what waits: bike-watch's open question and its script change, and infra-guard's unknown action; what is new: mail-filer's result", () => {
+  expect(counts(json())).toEqual({ waits: 3, new: 1 });
   const routines = fixtureRoutines(now);
   for (const c of routines.flatMap((r) => r.changes)) c.state = "applied";
+  expect(counts(json(routines)).waits).toBe(2);
+  for (const r of routines) r.unknown = [];
   expect(counts(json(routines)).waits).toBe(1);
 });
 
@@ -22,6 +24,7 @@ test("the phone's log book shows what waits first, and a quiet run only on trial
   expect(first?.day).toBe("waits");
   expect(first?.lines.map((l) => l.view.name)).toEqual([
     "bike-watch",
+    "infra-guard",
     "bike-watch",
   ]);
   const quietRuns = days

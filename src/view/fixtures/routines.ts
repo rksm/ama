@@ -208,7 +208,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     },
     may: {
       write: ["~/Documents/**"],
-      run: [],
+      run: ["notmuch search *"],
       askFirst: ["delete", "send-mail"],
     },
     tell: { at: "digest", time: "18:00" },

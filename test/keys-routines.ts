@@ -8,10 +8,9 @@
 // routine as a tick starts it: bike-watch run 7 asks a
 // question (the fake harness's Red or Blue), and mail-filer-r31 ended.
 //
-// The forms whose machine commands other workers build (start, correct,
-// undo, answer, disallow) post to the stand-in, whose `sent` shows what
-// the page sent. The last check starts bike-watch run 6, which asks for a
-// permission.
+// The forms post to the stand-in, whose `sent` shows what the page sent;
+// test/keys-routines-machine.ts runs them over the real machine side. The
+// permission check starts bike-watch run 6, which asks for a permission.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
@@ -258,7 +257,7 @@ test("w on a result opens its correction, which goes to the run by default, and 
   });
 });
 
-test("an opened routine applies a script change and takes a line out of may", async () => {
+test("an opened routine applies a script change and takes a rule out of may.run", async () => {
   await routinesPage();
   await press("n n RET");
   await until(`document.querySelector("${OPENED} [data-change]")`);
@@ -285,8 +284,26 @@ test("an opened routine applies a script change and takes a line out of may", as
   expect(await sentNext("disallow")).toEqual({
     action: "disallow",
     name: "mail-filer",
-    args: ["write", "~/Documents/**"],
+    args: ["notmuch search *"],
   });
+});
+
+test("the log book asks whether an outside action of unknown outcome happened (P8)", async () => {
+  await routinesPage();
+  const unknown = `${LOG} #rows .entry.k-unknown`;
+  expect(await text(unknown)).toContain("Check whether it happened");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll('${unknown} [data-answer]')].map((b) => b.textContent)`,
+    ),
+  ).toEqual(["it happened", "it did not"]);
+  await js(`document.querySelector('${unknown} [data-answer="1"]').click()`);
+  expect(await sentNext("mark")).toEqual({
+    action: "mark",
+    name: "infra-guard",
+    args: ["restart-proxy", false],
+  });
+  await until(`!document.querySelector("${unknown} .segs")`);
 });
 
 test("a run that asks for a permission offers allow for this routine in its verdict block", async () => {

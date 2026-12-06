@@ -11,7 +11,11 @@
 // checks pass fixtureRoutinesBackend (fixtures/routines.ts).
 
 import { errorMessage } from "../shared/errors.ts";
-import { type RoutineView, routineNameError } from "../view/routines.ts";
+import {
+  type RoutineView,
+  routineNameError,
+  runAgentId,
+} from "../view/routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -65,24 +69,18 @@ export interface RoutinesBackend {
   correct(target: Target, name: string, correction: Correction): Promise<void>;
   /** The undo of a change of the routine's folder by its commit: a Learned entry's, the approver's, or the keeper's (P21, D33). */
   undo(target: Target, name: string, commit: string): Promise<void>;
-  /** "Allow for this routine" (P10): yes to a run's permission request, whose command goes into `may`. */
+  /** "Allow for this routine" (P10): yes to a run's permission request, whose command goes into may.run. */
   allow(
     target: Target,
     name: string,
     run: number,
     request: string,
   ): Promise<void>;
-  /** Takes a line out of `may` (P10). */
-  disallow(
-    target: Target,
-    name: string,
-    kind: MayKind,
-    line: string,
-  ): Promise<void>;
+  /** Takes a rule out of may.run (P10). */
+  disallow(target: Target, name: string, rule: string): Promise<void>;
+  /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
+  mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
 }
-
-/** A list of `may` in ROUTINE.md. */
-export type MayKind = "write" | "run";
 
 /** Where Robert sends a correction (D7): the run that erred, the keeper, or a new agent (D19). */
 export type CorrectionTarget =
@@ -109,18 +107,14 @@ export interface Correction {
  */
 const AGENT_MS = 300_000;
 
-const notYet = (what: string) => async (): Promise<never> => {
-  throw new Error(`the machine has no command for ${what} yet`);
-};
-
 /**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
  * RoutineView per line. Over SSH, the machine's shell parses each word
  * again, so only words go as arguments: a routine's name, which act allows
  * only for a name that the machine printed or a new one that
- * routineNameError allows, and the checked words of a correction. Robert's
- * own text goes on stdin.
+ * routineNameError allows, and the checked words of the other actions.
+ * Robert's own text goes on stdin.
  */
 export function machineRoutines(
   machines: ReadonlyMap<string, MachineClient>,
@@ -188,12 +182,16 @@ export function machineRoutines(
       );
     },
     undo: (target, name, commit) => action(target, ["undo", name, commit]),
-    // lessismore: the sandbox's worker builds the script changes and `may`
-    // on the machine (step 6). Revisit when its commands exist: each then
-    // runs as the others do, with a request's or a line's text on stdin.
-    answer: notYet("a script change's answer"),
-    allow: notYet("allow for this routine"),
-    disallow: notYet("taking a line out of may"),
+    answer: (target, name, change, apply) =>
+      action(target, [apply ? "apply" : "reject", name, change]),
+    // The machine takes the command that the run's agent asks about.
+    allow: (target, name, run, request) =>
+      action(target, ["allow", runAgentId(name, run), "--request", request]),
+    disallow: async (target, name, rule) => {
+      await routine(target, ["disallow", name, "-"], rule);
+    },
+    mark: (target, name, key, done) =>
+      action(target, ["mark", name, key, done ? "done" : "not-done"]),
   };
 }
 
@@ -217,6 +215,7 @@ export const ROUTINE_ACTIONS = [
   "undo",
   "allow",
   "disallow",
+  "mark",
 ] as const;
 
 /** A text from a request's body, of at most `max` characters. */
@@ -225,8 +224,8 @@ const isText = (v: unknown, max: number): v is string =>
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 /**
- * A profile's, a model's, or an effort's name, which goes to the machine as
- * a word of a command: over SSH, its shell parses the words again, so it
+ * A name or an ID, such as a profile's or a change's, which goes to the
+ * machine as a word of a command: over SSH, its shell parses the words again, so it
  * holds no space, quote, or glob, and starts with no "-" of a flag.
  */
 const isWord = (v: unknown): v is string =>
@@ -419,8 +418,8 @@ export class Routines {
         if (typeof body.on !== "boolean") return "on must be true or false";
         return b.trial(target, name, body.on);
       case "answer":
-        if (typeof body.change !== "string" || typeof body.apply !== "boolean")
-          return "change must be a text and apply true or false";
+        if (!isWord(body.change) || typeof body.apply !== "boolean")
+          return `change must be ${WORD}, and apply true or false`;
         return b.answer(target, name, body.change, body.apply);
       case "read":
         if (!isTime(body.until)) return "until must be a time in ms";
@@ -444,16 +443,17 @@ export class Routines {
           return "commit must be a commit's hash";
         return b.undo(target, name, body.commit);
       case "allow":
-        if (!isCount(body.run) || !isText(body.request, 200))
-          return "allow needs a run and a request";
+        if (!isCount(body.run) || !isWord(body.request))
+          return `allow needs a run, and a request that is ${WORD}`;
         return b.allow(target, name, body.run, body.request);
       case "disallow":
-        if (
-          (body.kind !== "write" && body.kind !== "run") ||
-          !isText(body.line, 2000)
-        )
-          return "disallow needs a kind, write or run, and a line";
-        return b.disallow(target, name, body.kind, body.line);
+        if (!isText(body.rule, 2000) || body.rule.includes("\n"))
+          return "disallow needs a rule of one line";
+        return b.disallow(target, name, body.rule);
+      case "mark":
+        if (!isWord(body.key) || typeof body.done !== "boolean")
+          return `mark needs a key that is ${WORD}, and done true or false`;
+        return b.mark(target, name, body.key, body.done);
     }
   }
 }

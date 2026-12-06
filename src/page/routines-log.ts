@@ -6,7 +6,8 @@
 // what waits for Robert first: the phone's view of the routines.
 //
 // A run's question shows its answers in place, and a script change that
-// waits shows the approver's verdict, its diff, and apply and reject. A
+// waits shows the approver's verdict, its diff, and apply and reject. An
+// outside action of unknown outcome asks whether it happened (P8). A
 // day's quiet work is one grey line. A result has "open run", and "wrong",
 // the correction's form with its three targets (routines-forms.ts, D7). A
 // change of the routine's folder, such as "Learned" after a correction,
@@ -191,12 +192,31 @@ export function openRoutinesLog(
       ];
     }
 
+    /** Robert's word on an outside action that may have run (P8). */
+    function markChoices(view: RoutineView, key: string): Choice[] {
+      const send = (done: boolean) => () =>
+        void routineAction(
+          view,
+          "mark",
+          { key, done },
+          done
+            ? `Marked ${key} as done: it does not run again`
+            : `Marked ${key} as not done: the next run that names it runs it`,
+          signal,
+        );
+      return [
+        { label: "it happened", send: send(true) },
+        { label: "it did not", send: send(false) },
+      ];
+    }
+
     /** The answers that an entry offers in place, or none. */
     function answers(line: LogLine): Choice[] {
       if (line.kind !== "entry" || !waits(line.entry, line.view)) return [];
       const { entry, view } = line;
       if (entry.kind === "run") return choices(view, entry.run);
       if (entry.kind === "asks") return changeChoices(view, entry.change);
+      if (entry.kind === "unknown") return markChoices(view, entry.key);
       return [];
     }
 
@@ -361,7 +381,7 @@ export function openRoutinesLog(
           return `<b>Asks to change <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)}${approver}${state}${diff}`;
         }
         case "unknown":
-          return `<b class="bad">Unknown outcome</b> of <code>${esc(entry.command.join(" "))}</code> in run ${entry.run}: a crash cut it. Check it, and mark it.`;
+          return `<b class="bad">Unknown outcome</b> of <code>${esc(entry.command.join(" "))}</code> in run ${entry.run}: a crash cut it. Check whether it happened.`;
         case "loose":
           return `Runs ${entry.runs.join(", ")} ended quiet in a row: the gate lets too much through.`;
         case "forgot":

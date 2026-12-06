@@ -38,8 +38,13 @@ export function runBlocks(
 ): { woke: string; verdict: string } {
   const found = runOf(store.routines, machine, link);
   if (!found) return { woke: "", verdict: "" };
+  // The machine allows a command, which Claude Code's question about a
+  // Bash call names (ama routine allow).
   const permission =
-    question && "kind" in question && question.kind === "permission"
+    question &&
+    "kind" in question &&
+    question.kind === "permission" &&
+    question.tool === "Bash"
       ? question
       : null;
   return {
@@ -47,7 +52,7 @@ export function runBlocks(
     verdict:
       verdict(found.view, found.run) +
       (permission
-        ? `<p class="allow">It asks: ${esc(askText(permission))} <button type="button" class="seg go" data-allow="${esc(permission.callId)}" title="Yes, and write the command into may in ROUTINE.md, so later runs do it without asking">allow for this routine</button></p>`
+        ? `<p class="allow">It asks: ${esc(askText(permission))} <button type="button" class="seg go" data-allow="${esc(permission.callId)}" title="Yes, and write the command into may.run in ROUTINE.md, so later runs do it without asking">allow for this routine</button></p>`
         : ""),
   };
 }
@@ -67,7 +72,7 @@ export function allowForRoutine(
     found.view,
     "allow",
     { run: found.run.n, request },
-    `Allowed it for ${found.view.name}: later runs do it without asking`,
+    `Allowed it for ${found.view.name}: from its next run on${found.view.record?.trial ? ", once its trial ends" : ""}, runs do it without asking`,
     signal,
   );
 }

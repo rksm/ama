@@ -12,7 +12,6 @@
 // the routine is the store's. Each view has its selection, over the lines
 // that RET opens something from, and its keys, the Ledger's (ROUTINES).
 
-import type { MayKind } from "../server/routines.ts";
 import type { Change } from "../server/state.ts";
 import {
   type CheckLine,
@@ -281,13 +280,18 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       const box = s.sandbox
         ? `in the sandbox: its commands write only its own files${s.write.length ? ` and ${s.write.map((w) => `<code>${esc(w)}</code>`).join(", ")}` : ""}, and reach ${s.domains.length ? s.domains.map((d) => `<code>${esc(d)}</code>`).join(", ") : "no domain"}`
         : `<span class="bad">outside the sandbox</span>: its runs have all of Robert's rights, on any harness`;
-      // Each line of may, which "allow for this routine" adds to (P10), with
-      // RET or its button to take it out.
-      const line = (kind: MayKind, text: string) =>
-        `<div class="fact line" data-key="may ${kind} ${esc(text)}" data-may="${kind}" data-text="${esc(text)}"><span class="name">${kind}</span><span class="note"><code>${esc(text)}</code> <button type="button" class="seg" data-act="take-out" title="Take the line out of may in ROUTINE.md">take out</button></span></div>`;
+      // The rules of may.run, which "allow for this routine" adds to (P10),
+      // with RET or its button to take one out. The writes come only from
+      // ROUTINE.md, which Robert or the keeper edits.
       const lines = [
-        ...(may?.write ?? []).map((w) => line("write", w)),
-        ...(may?.run ?? []).map((r) => line("run", r)),
+        ...(may?.write ?? []).map(
+          (w) =>
+            `<div class="fact"><span class="name">write</span><span class="note"><code>${esc(w)}</code></span></div>`,
+        ),
+        ...(may?.run ?? []).map(
+          (r) =>
+            `<div class="fact line" data-key="may ${esc(r)}" data-may="${esc(r)}"><span class="name">run</span><span class="note"><code>${esc(r)}</code> <button type="button" class="seg" data-act="take-out" title="Take the rule out of may.run in ROUTINE.md">take out</button></span></div>`,
+        ),
       ];
       return `<h2 class="section">May do by itself</h2>
         <div class="fact"><span class="name">sandbox</span><span class="note">${box} <span class="dim">(SANDBOX.yaml)</span></span></div>
@@ -319,12 +323,12 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       );
     }
 
-    async function takeOut(view: RoutineView, kind: MayKind, text: string) {
+    async function takeOut(view: RoutineView, rule: string) {
       const yes = await askConfirm(
         {
-          question: `Take the line out of ${view.name}'s may?`,
-          title: `${kind} ${text}`,
-          detail: "The next run asks first again for what this line allowed.",
+          question: `Take the rule out of ${view.name}'s may.run?`,
+          title: rule,
+          detail: "The next run asks first again for what this rule allowed.",
           yes: "Take out",
         },
         signal,
@@ -333,8 +337,8 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         await routineAction(
           view,
           "disallow",
-          { kind, line: text },
-          `Took ${kind} ${text} out of ${view.name}'s may`,
+          { rule },
+          `Took ${rule} out of ${view.name}'s may.run`,
           signal,
         );
     }
@@ -403,8 +407,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         );
         if (line === "keeper") void talkToKeeper(root, view, signal);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
-        else if (el?.dataset.may)
-          void takeOut(view, el.dataset.may as MayKind, el.dataset.text ?? "");
+        else if (el?.dataset.may) void takeOut(view, el.dataset.may);
         else if (el?.dataset.change) {
           const change = el.dataset.change;
           openPalette(
@@ -459,8 +462,8 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         const view = routineOf(key);
         if (!button || !el || !view) return;
         const { act } = button.dataset;
-        if (act === "take-out")
-          void takeOut(view, el.dataset.may as MayKind, el.dataset.text ?? "");
+        if (act === "take-out" && el.dataset.may)
+          void takeOut(view, el.dataset.may);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
           answerChange(view, el.dataset.change, act === "apply");
       },

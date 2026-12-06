@@ -117,7 +117,7 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   expect(await status("storm/mail-filer/run", {})).toBe(200);
 });
 
-test("start, keeper, correct, undo, allow, and disallow check their bodies, and reach the backend", async () => {
+test("start, keeper, correct, undo, answer, allow, disallow, and mark check their bodies, and reach the backend", async () => {
   const backend = fixtureRoutinesBackend();
   routines = new Routines(store, targets, backend);
   await routines.load();
@@ -173,21 +173,35 @@ test("start, keeper, correct, undo, allow, and disallow check their bodies, and 
   expect(await status("storm/mail-filer/undo", { commit: "4c1d7b2" })).toBe(
     200,
   );
+  // IDs and keys go to the machine as words, too.
+  expect(
+    await status("storm/bike-watch/answer", { change: "c 3", apply: true }),
+  ).toBe(400);
+  expect(
+    await status("storm/bike-watch/answer", { change: "c-3", apply: true }),
+  ).toBe(200);
   expect(await status("storm/bike-watch/allow", { run: 7 })).toBe(400);
+  expect(
+    await status("storm/bike-watch/allow", { run: 7, request: "-x" }),
+  ).toBe(400);
   expect(
     await status("storm/bike-watch/allow", { run: 7, request: "call-1" }),
   ).toBe(200);
-  expect(
-    await status("storm/mail-filer/disallow", { kind: "read", line: "x" }),
-  ).toBe(400);
+  expect(await status("storm/mail-filer/disallow", { rule: "a\nb" })).toBe(400);
   const after = (await (
-    await act("storm/mail-filer/disallow", {
-      kind: "write",
-      line: "~/Documents/**",
-    })
+    await act("storm/mail-filer/disallow", { rule: "notmuch search *" })
   ).json()) as RoutinesJson;
   expect(
-    after.routines.find((r) => r.name === "mail-filer")?.settings?.may.write,
+    after.routines.find((r) => r.name === "mail-filer")?.settings?.may.run,
+  ).toEqual([]);
+  expect(await status("storm/infra-guard/mark", { key: "restart-proxy" })).toBe(
+    400,
+  );
+  const marked = (await (
+    await act("storm/infra-guard/mark", { key: "restart-proxy", done: false })
+  ).json()) as RoutinesJson;
+  expect(
+    marked.routines.find((r) => r.name === "infra-guard")?.unknown,
   ).toEqual([]);
   expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
     ["start", "tax-papers", false],
@@ -202,7 +216,8 @@ test("start, keeper, correct, undo, allow, and disallow check their bodies, and 
     ],
     ["undo", "mail-filer", "4c1d7b2"],
     ["allow", "bike-watch", 7, "call-1"],
-    ["disallow", "mail-filer", "write", "~/Documents/**"],
+    ["disallow", "mail-filer", "notmuch search *"],
+    ["mark", "infra-guard", "restart-proxy", false],
   ]);
 });
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
@@ -244,6 +259,11 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     to: { kind: "new", profile: "codex", model: null, effort: "high" },
   });
   await backend.undo(remote, "a", "4c1d7b2");
+  await backend.answer(remote, "a", "r3-17", true);
+  await backend.answer(remote, "a", "r3-17", false);
+  await backend.allow(remote, "a", 3, "call-1");
+  await backend.disallow(remote, "a", "git log *");
+  await backend.mark(remote, "a", "mail-7", false);
   expect(calls.slice(1)).toEqual([
     ["routine", "pause", "a", "--until", "5"],
     ["routine", "pause", "a"],
@@ -267,9 +287,14 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       "-",
     ],
     ["routine", "undo", "a", "4c1d7b2"],
+    ["routine", "apply", "a", "r3-17"],
+    ["routine", "reject", "a", "r3-17"],
+    ["routine", "allow", "a-r3", "--request", "call-1"],
+    ["routine", "disallow", "a", "-"],
+    ["routine", "mark", "a", "mail-7", "not-done"],
   ]);
-  // Robert's line goes on stdin, never as words that a shell parses.
-  expect(stdins).toEqual(["it is; wrong", "again"]);
+  // Robert's text goes on stdin, never as words that a shell parses.
+  expect(stdins).toEqual(["it is; wrong", "again", "git log *"]);
 
   routines = new Routines(store, [remote], backend);
   const before = Date.now();

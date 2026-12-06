@@ -153,6 +153,7 @@ export function waits(entry: LogEntry, view: RoutineView): boolean {
     return view.changes.some(
       (c) => c.id === entry.change && c.state === "asks",
     );
+  if (entry.kind === "unknown") return view.unknown.includes(entry.key);
   return false;
 }
 
