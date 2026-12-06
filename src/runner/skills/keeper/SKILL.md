@@ -91,7 +91,7 @@ Durations are a number and s, m, h, or d. A routine commits and turns on only wi
 
 ## The rehearsal
 
-`ama routine rehearse NAME` runs the gate as the tick would, but starts no run and leaves the routine's state alone. It takes one check now (the working folder's watch script, with a copy of `./state/`), the events of the last two weeks that ama recorded, and the test events. It prints the funnel (events, seen, dropped by reason, triaged by label, wakes), the events that would have woken a run, the test events that the gate got wrong, and the cost per week. Each triage asks a model, so rehearse when something changed, not in a loop.
+`ama routine rehearse NAME` runs the gate as the tick would, but starts no run and leaves the routine's state alone. It takes one check now (the working folder's watch script, with a copy of `./state/`), the events of the last two weeks that ama recorded, and the test events. It prints the funnel (events, seen, dropped by reason, triaged by label, wakes), the events that would have woken a run, the test events that the gate got wrong, and the cost: of a run and a triage call, each from the routine's own past calls or from ama's measurement, and per week once ama has recorded events. Without a price it prints the tokens and says that the price is unknown. Each triage asks a model, so rehearse when something changed, not in a loop.
 
 Show Robert the would-wake events, and ask him which are good and which are bad. Fix the script's drops or the triage's question and labels, and rehearse again.
 
@@ -102,6 +102,8 @@ Propose them from the rehearsal's numbers, and say how you got each:
 - `runs-per-day`: above the busiest day of the rehearsal's wakes, with room for a busy day.
 - `dollars-per-week`: about one and a half times the rehearsal's cost per week.
 - `max-minutes` and `dollars-per-run`: from what one run has to do.
+
+When the rehearsal says that the price is unknown, do not make up a dollar value. Show Robert the tokens per run and per week (the runs a week times a run's tokens, plus the triage calls a week times a call's tokens), and ask him for `dollars-per-week` and `dollars-per-run`. Say whether the tokens are the routine's own average or ama's measurement, as the rehearsal does. A new routine has no weekly rate yet: then show him the tokens per run and per call, and the wakes he expects a week.
 
 ## SANDBOX.yaml
 
