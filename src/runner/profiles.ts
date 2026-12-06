@@ -2,10 +2,12 @@
 // mode that asks nothing. `ama agent start --profile claude` takes them on a
 // machine without config.yaml, and config.yaml's profiles go over them.
 
+import { join } from "node:path";
 import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import { usesOmniSession } from "./omnisession.ts";
+import { type Env, stateDir } from "./paths.ts";
 import type { Harness } from "./record.ts";
 
 export { isMetaProfile, META_PROFILE, usesOmniSession };
@@ -38,6 +40,37 @@ export const DEFAULT_PROFILES: Record<string, ProfileConfig> = {
   // modes (src/runner/antigravity.ts).
   antigravity: { ...harness("antigravity", null), command: "agy" },
 };
+
+/**
+ * The lean profile of a routine's runs (ROUTINES.org, D21). Every machine
+ * has it without a line in config.yaml, and a profile of its name there goes
+ * over it. It stays out of DEFAULT_PROFILES, so that the pages do not offer
+ * it among the profiles. Its mode asks, since a run does without a question
+ * only what its routine allows.
+ */
+export const ROUTINE_PROFILE = "routine";
+export const ROUTINE_PROFILE_CONFIG: ProfileConfig = harness(
+  "claude",
+  "default",
+);
+
+/**
+ * The lean profile's own config folder on this machine, in ama's state
+ * folder, unless the profile names one. Its Claude Code then reads none of
+ * Robert's settings, CLAUDE.md, skills, plugins, hooks, or MCP servers, but
+ * still gets ama's skills, which the adapter passes as a plugin, and the
+ * proxy's login, which the `claude` wrapper sets. Step 0's trial: 19,352
+ * input tokens for a wake against 24,861 with his whole setup.
+ */
+export function routineConfigDir(
+  harness: Harness,
+  profile: { name: string; env: Record<string, string> },
+  environment: Env,
+): string | null {
+  const lean = profile.name === ROUTINE_PROFILE && harness === "claude";
+  if (!lean || profile.env.CLAUDE_CONFIG_DIR) return null;
+  return join(stateDir(environment), "routine-claude");
+}
 
 /**
  * Each harness's permission modes, and the one that asks nothing. Pi,

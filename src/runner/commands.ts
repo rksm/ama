@@ -88,6 +88,12 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
+import {
+  type ProfileConfig,
+  ROUTINE_PROFILE,
+  ROUTINE_PROFILE_CONFIG,
+  routineConfigDir,
+} from "./profiles.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -144,7 +150,9 @@ export const USAGE = `Usage:
       characters after them, or two random words without a name. A start with the ID of an agent that exists
       starts nothing and prints that agent. --profile
       NAME takes a profile of this machine's config.yaml, or the default
-      profile of claude, codex, or pi, whose permission mode asks nothing;
+      profile of claude, codex, or pi, whose permission mode asks nothing,
+      or routine, the lean profile of a routine's runs: Claude Code with a
+      bare config folder in ama's state folder, in the mode that asks;
       --profile - reads the profile from stdin as JSON with harness, name,
       command, args, and env. With --json, the options come from stdin as
       one JSON object, keyed as the flags, and its profile can be such a
@@ -1655,21 +1663,40 @@ async function branchFrom(
   return { record, branch, cut: { last: last.id, next: next.id } };
 }
 
+type ReadProfile = {
+  harness: Harness;
+  profile: Profile;
+  permissionMode: string | null;
+};
+
 /**
  * A profile of this machine's config.yaml by its name, with its permission
  * mode, or the whole profile, as JSON on stdin for "-" or as the object of
  * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones.
+ * The routine profile gets its own config folder here, on the machine that
+ * starts the agent, which ama makes in its state folder.
  */
 async function readProfile(
   value: unknown,
   environment: Env,
-): Promise<{
-  harness: Harness;
-  profile: Profile;
-  permissionMode: string | null;
-}> {
+): Promise<ReadProfile> {
+  const read = await givenProfile(value, environment);
+  const folder = routineConfigDir(read.harness, read.profile, environment);
+  if (!folder) return read;
+  await mkdir(folder, { recursive: true });
+  const env = { ...read.profile.env, CLAUDE_CONFIG_DIR: folder };
+  return { ...read, profile: { ...read.profile, env } };
+}
+
+async function givenProfile(
+  value: unknown,
+  environment: Env,
+): Promise<ReadProfile> {
   if (typeof value === "string" && value !== "-") {
-    const { profiles } = machineConfig(environment);
+    const profiles: Record<string, ProfileConfig> = {
+      [ROUTINE_PROFILE]: ROUTINE_PROFILE_CONFIG,
+      ...machineConfig(environment).profiles,
+    };
     const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
       throw new UsageError(
