@@ -585,6 +585,8 @@ keys:
     recently-closed: []
     stats: []
     quota: []
+    routines: []
+    routine-start: []
     status: []
     toggle-follow: [f]
     toggle-wrap: [t w, W]
@@ -606,6 +608,7 @@ keys:
     reset-filters: []
     reload: [g]
     overview: [q]
+    quit: [q]
     help: ["?"]
     prefix-argument: [C-u]
     digit-argument: [C-1, C-2, C-3, C-4, C-5, C-6, C-7, C-8, C-9]
@@ -923,6 +926,28 @@ keys:
     windows-later: ["]"]
     windows-now: [.]
     fetch-quota: [g]
+  # The routines' Ledger at /routines and an opened routine at
+  # /routines/<machine>/<name>.
+  routines:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-routine: [RET]
+    pause-routine: [P]
+    run-routine: [r]
+    toggle-trial: [t t]
+    talk-to-keeper: [K]
+  # The routines' log book at /routines/log.
+  routines-log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-run: [RET]
+    answer-entry: [a]
+    wrong-result: [w]
+    undo-change: [u]
   # The search of all sessions at /search.
   search:
     next-row: [n, C-n, ↓]
@@ -998,7 +1023,6 @@ keys:
     level-1: ["1"]
     level-2: ["2"]
     level-3: ["3"]
-    quit: [q]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

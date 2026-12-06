@@ -1,0 +1,464 @@
+// The routines of the machines, for the Routines pages (ROUTINES.org, "The
+// pages"): GET /api/routines and the routes of the pages' actions.
+//
+// The server reads each machine's routines through a RoutinesBackend, keeps
+// the last answer, and sends it to the pages as the change "routines",
+// which the store keeps. It reads again each minute while a frame page is
+// open, at each page's connect, and at each GET, and the action's machine
+// after each action: a routine changes at its machine's tick, once a
+// minute, and at Robert's actions. The backend is the one seam to the
+// machine: machineRoutines runs `ama routine` there, and the tests and
+// checks pass fixtureRoutinesBackend (fixtures/routines.ts).
+
+import { errorMessage } from "../shared/errors.ts";
+import {
+  type RoutineView,
+  routineNameError,
+  runAgentId,
+} from "../view/routines.ts";
+import { findMachine } from "../view/view.ts";
+import { errorResponse } from "./checks.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import type { Store } from "./state.ts";
+
+/** What GET /api/routines answers, and the change "routines" carries. */
+export interface RoutinesJson {
+  /** The routines of every machine that answered, each with its machine's label. */
+  routines: RoutineView[];
+  /**
+   * The machines whose routines the server could not read, with why, and
+   * when it read the routines that it still shows of each, or null for none.
+   */
+  errors: { machine: string; error: string; since: number | null }[];
+  /** When the server read them, or 0 before the first read. */
+  at: number;
+}
+
+/**
+ * The machine's side of the pages: one function per read and per action.
+ * Each action names the routine by its name on the target's machine.
+ */
+export interface RoutinesBackend {
+  list(target: Target): Promise<RoutineView[]>;
+  /** Robert's pause (P9), until a time or for good with null. */
+  pause(target: Target, name: string, until: number | null): Promise<void>;
+  /** The end of a pause, with or without a catch-up of the events that waited (P9). */
+  resume(target: Target, name: string, catchUp: boolean): Promise<void>;
+  /** A run now, with the events that wait, or a scheduled one. */
+  run(target: Target, name: string): Promise<void>;
+  /** The trial's switch (D26). */
+  trial(target: Target, name: string, on: boolean): Promise<void>;
+  /** Robert's answer to a script change that waits for him (P21, P25). */
+  answer(
+    target: Target,
+    name: string,
+    change: string,
+    apply: boolean,
+  ): Promise<void>;
+  /** Robert read the routine's log book up to `until`. */
+  read(target: Target, name: string, until: number): Promise<void>;
+  /** A new routine, in the sandbox or not (D9), and its keeper (D2): the keeper's agent ID. */
+  start(
+    target: Target,
+    name: string,
+    sandbox: boolean,
+  ): Promise<{ keeper: string }>;
+  /** Robert talks to the routine's keeper: it resumes, or starts when it is missing. */
+  keeper(target: Target, name: string): Promise<{ keeper: string }>;
+  /** Robert's correction of a run's result (D6, D7, D19). */
+  correct(target: Target, name: string, correction: Correction): Promise<void>;
+  /** The undo of a change of the routine's folder by its commit: a Learned entry's, the approver's, or the keeper's (P21, D33). */
+  undo(target: Target, name: string, commit: string): Promise<void>;
+  /** "Allow for this routine" (P10): yes to a run's permission request, whose command goes into may.run. */
+  allow(
+    target: Target,
+    name: string,
+    run: number,
+    request: string,
+  ): Promise<void>;
+  /** Takes a rule out of may.run (P10). */
+  disallow(target: Target, name: string, rule: string): Promise<void>;
+  /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
+  mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
+}
+
+/** Where Robert sends a correction (D7): the run that erred, the keeper, or a new agent (D19). */
+export type CorrectionTarget =
+  | { kind: "run" }
+  | { kind: "keeper" }
+  | {
+      kind: "new";
+      profile: string;
+      model: string | null;
+      effort: string | null;
+    };
+
+/** Robert's correction of a run's result: his one line, and its target (D6, D7). */
+export interface Correction {
+  run: number;
+  line: string;
+  to: CorrectionTarget;
+}
+
+/**
+ * How long a command that starts or resumes an agent may take: the keeper's
+ * or a run's program takes up to two minutes to start, after the routine's
+ * lock, which a tick may hold meanwhile.
+ */
+const AGENT_MS = 300_000;
+
+/**
+ * The machines' routines through their `ama routine` commands, which each
+ * machine's client runs (machine.ts, run): `list --json` prints a
+ * RoutineView per line. Over SSH, the machine's shell parses each word
+ * again, so only words go as arguments: a routine's name, which act allows
+ * only for a name that the machine printed or a new one that
+ * routineNameError allows, and the checked words of the other actions.
+ * Robert's own text goes on stdin.
+ */
+export function machineRoutines(
+  machines: ReadonlyMap<string, MachineClient>,
+): RoutinesBackend {
+  const routine = (
+    target: Target,
+    args: string[],
+    stdin = "",
+    timeoutMs?: number,
+  ) => {
+    const machine = machines.get(target.id);
+    if (!machine)
+      throw new Error(`the machine ${target.label} is not followed`);
+    return machine.run(["routine", ...args], stdin, timeoutMs);
+  };
+  /** The keeper that a command with --format json names. */
+  const keeperOf = async (target: Target, args: string[]) => {
+    const { keeper } = JSON.parse(
+      await routine(target, [...args, "--format", "json"], "", AGENT_MS),
+    ) as { keeper: string };
+    return { keeper };
+  };
+  const action = async (target: Target, args: string[]) => {
+    await routine(target, args);
+  };
+  return {
+    async list(target) {
+      const out = await routine(target, ["list", "--json"]);
+      // A machine whose ama predates the field prints no unknown: none
+      // waits there, until its live sync brings the field.
+      return out
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => ({ unknown: [], ...JSON.parse(line) }) as RoutineView);
+    },
+    pause: (target, name, until) =>
+      action(target, [
+        "pause",
+        name,
+        ...(until === null ? [] : ["--until", String(until)]),
+      ]),
+    resume: (target, name, catchUp) =>
+      action(target, ["resume", name, ...(catchUp ? [] : ["--skip"])]),
+    run: (target, name) => action(target, ["run", name]),
+    trial: (target, name, on) =>
+      action(target, ["trial", name, on ? "on" : "off"]),
+    read: (target, name, until) =>
+      action(target, ["read", name, "--until", String(until)]),
+    start: (target, name, sandbox) =>
+      keeperOf(target, ["create", name, ...(sandbox ? [] : ["--no-sandbox"])]),
+    keeper: (target, name) => keeperOf(target, ["keeper", name]),
+    correct: async (target, name, { run, line, to }) => {
+      const agent =
+        to.kind === "new"
+          ? [
+              "--profile",
+              to.profile,
+              ...(to.model === null ? [] : ["--model", to.model]),
+              ...(to.effort === null ? [] : ["--effort", to.effort]),
+            ]
+          : [];
+      await routine(
+        target,
+        ["correct", name, String(run), "--to", to.kind, ...agent, "-"],
+        line,
+        AGENT_MS,
+      );
+    },
+    undo: (target, name, commit) => action(target, ["undo", name, commit]),
+    answer: (target, name, change, apply) =>
+      action(target, [apply ? "apply" : "reject", name, change]),
+    // The machine takes the command that the run's agent asks about.
+    allow: (target, name, run, request) =>
+      action(target, ["allow", runAgentId(name, run), "--request", request]),
+    disallow: async (target, name, rule) => {
+      await routine(target, ["disallow", name, "-"], rule);
+    },
+    mark: (target, name, key, done) =>
+      action(target, ["mark", name, key, done ? "done" : "not-done"]),
+  };
+}
+
+/** A time from a request's body: whole ms from 0 up, since the machine reads only digits as ms, and JSON reads 1e999 as Infinity. */
+const isTime = (v: unknown): v is number =>
+  Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** How often the server reads the routines again while a page is open. */
+const READ_MS = 60_000;
+
+export const ROUTINE_ACTIONS = [
+  "pause",
+  "resume",
+  "run",
+  "trial",
+  "answer",
+  "read",
+  "start",
+  "keeper",
+  "correct",
+  "undo",
+  "allow",
+  "disallow",
+  "mark",
+] as const;
+
+/** A text from a request's body, of at most `max` characters. */
+const isText = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.trim() !== "" && v.length <= max;
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+/**
+ * A name or an ID, such as a profile's or a change's, which goes to the
+ * machine as a word of a command: over SSH, its shell parses the words again, so it
+ * holds no space, quote, or glob, and starts with no "-" of a flag.
+ */
+const isWord = (v: unknown): v is string =>
+  typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(v);
+const WORD = `one word of letters, digits, and . _ : / @ + -`;
+
+/** The correction in a request's body, or what is wrong with it. */
+function correctionOf(body: Record<string, unknown>): Correction | string {
+  const to = body.to as Record<string, unknown> | null | undefined;
+  if (!isCount(body.run) || !isText(body.line, 2000) || !to)
+    return "a correction needs a run, a line, and a target: the run, the keeper, or a new agent";
+  if (to.kind === "run" || to.kind === "keeper")
+    return { run: body.run, line: body.line, to: { kind: to.kind } };
+  if (to.kind !== "new") return "the target is the run, the keeper, or new";
+  for (const field of ["profile", "model", "effort"] as const)
+    if (!isWord(to[field]) && (field === "profile" || to[field] !== null))
+      return `the ${field} must be ${WORD}`;
+  return {
+    run: body.run,
+    line: body.line,
+    to: {
+      kind: "new",
+      profile: to.profile as string,
+      model: to.model as string | null,
+      effort: to.effort as string | null,
+    },
+  };
+}
+export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
+
+export class Routines {
+  private json: RoutinesJson = { routines: [], errors: [], at: 0 };
+  private readonly timer: ReturnType<typeof setInterval>;
+  /** The number of the last read that started. */
+  private started = 0;
+  /**
+   * Each machine's last applied read: its number, so an older read of the
+   * machine never replaces a newer one, and the time of its last answer.
+   */
+  private readonly reads = new Map<string, { n: number; at: number | null }>();
+
+  /** `watched` says whether a frame page is open, which the minute's read needs. */
+  constructor(
+    private readonly store: Store,
+    private readonly targets: readonly Target[],
+    private readonly backend: RoutinesBackend,
+    watched: () => boolean = () => true,
+  ) {
+    this.timer = setInterval(() => {
+      if (watched()) void this.load();
+    }, READ_MS);
+    void this.load();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+  }
+
+  /** The last answer, as the stream sends it at a page's connect. */
+  change(): { type: "routines"; routines: RoutinesJson } {
+    return { type: "routines", routines: this.json };
+  }
+
+  /**
+   * Reads every machine's routines, or only `only`'s after an action there,
+   * so an offline machine does not hold up the action's answer, and tells
+   * the pages. A machine that does not answer keeps the routines of its last
+   * read, as the overview keeps an offline machine's agents, and its error
+   * says since when.
+   */
+  async load(only?: Target): Promise<RoutinesJson> {
+    const n = ++this.started;
+    const read = await Promise.all(
+      (only ? [only] : this.targets).map(async (target) => {
+        const { label } = target;
+        try {
+          const views = await this.backend.list(target);
+          return {
+            label,
+            views: views.map((v) => ({ ...v, machine: label })),
+            error: "",
+            at: Date.now() as number | null,
+          };
+        } catch (err) {
+          return { label, views: null, error: errorMessage(err), at: null };
+        }
+      }),
+    );
+    const now = Date.now();
+    const fresh = new Map<string, (typeof read)[number]>();
+    for (const r of read) {
+      if ((this.reads.get(r.label)?.n ?? 0) > n) continue;
+      const at = r.at ?? this.reads.get(r.label)?.at ?? null;
+      this.reads.set(r.label, { n, at });
+      fresh.set(r.label, r);
+    }
+    if (!fresh.size) return this.json;
+    const kept = (label: string) =>
+      this.json.routines.filter((v) => v.machine === label);
+    this.json = {
+      routines: this.targets.flatMap(
+        ({ label }) => fresh.get(label)?.views ?? kept(label),
+      ),
+      errors: this.targets.flatMap(({ label }) => {
+        const r = fresh.get(label);
+        if (!r) return this.json.errors.filter((e) => e.machine === label);
+        if (r.views) return [];
+        const since = kept(label).length
+          ? (this.reads.get(label)?.at ?? null)
+          : null;
+        return [{ machine: label, error: r.error, since }];
+      }),
+      at: now,
+    };
+    // Each read goes to the pages, also an unchanged one: their times, such
+    // as the week's funnel and "Today", move with it.
+    this.store.routinesChanged(this.json);
+    return this.json;
+  }
+
+  /** GET /api/routines: reads anew. */
+  async respond(req: Request): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    return Response.json(await this.load());
+  }
+
+  /** POST /api/routines/:machine/:name/:action, with the action's fields in the body, after checkAction. */
+  async act(
+    req: Request,
+    params: { machine: string; name: string; action: string },
+  ): Promise<Response> {
+    const target = findMachine(this.targets, params.machine);
+    if (!target) return errorResponse(404, `No machine ${params.machine}`);
+    const action = ROUTINE_ACTIONS.find((a) => a === params.action);
+    if (!action) return errorResponse(404, `No action ${params.action}`);
+    const exists = this.json.routines.some(
+      (r) => r.machine === target.label && r.name === params.name,
+    );
+    // A new routine's name goes to the machine as a word of a command.
+    if (action === "start") {
+      const bad = routineNameError(params.name);
+      if (bad) return errorResponse(400, bad);
+      if (exists)
+        return errorResponse(
+          409,
+          `${target.label} has a routine ${params.name}`,
+        );
+    } else if (!exists)
+      return errorResponse(404, `No routine ${params.name} on ${target.label}`);
+    const body = (await req.json().catch(() => null)) as Record<
+      string,
+      unknown
+    > | null;
+    if (!body || typeof body !== "object")
+      return errorResponse(400, "The body must be a JSON object");
+    const call = this.call(target, params.name, action, body);
+    if (typeof call === "string") return errorResponse(400, call);
+    let answer: unknown;
+    try {
+      answer = await call;
+    } catch (err) {
+      // A failed action may have changed the routine too, as an allow
+      // whose rule holds while its answer failed.
+      await this.load(target);
+      return errorResponse(502, errorMessage(err));
+    }
+    // A start and a talk to the keeper answer the keeper too, whose
+    // conversation the page shows.
+    return Response.json({
+      ...(await this.load(target)),
+      ...(answer as { keeper: string } | undefined),
+    });
+  }
+
+  /** The backend's call for an action, or what the body lacks. */
+  private call(
+    target: Target,
+    name: string,
+    action: RoutineAction,
+    body: Record<string, unknown>,
+  ): Promise<unknown> | string {
+    const b = this.backend;
+    switch (action) {
+      case "pause":
+        if (body.until !== null && !isTime(body.until))
+          return "until must be a time in ms or null";
+        return b.pause(target, name, body.until);
+      case "resume":
+        return b.resume(target, name, body.catchUp === true);
+      case "run":
+        return b.run(target, name);
+      case "trial":
+        if (typeof body.on !== "boolean") return "on must be true or false";
+        return b.trial(target, name, body.on);
+      case "answer":
+        if (!isWord(body.change) || typeof body.apply !== "boolean")
+          return `change must be ${WORD}, and apply true or false`;
+        return b.answer(target, name, body.change, body.apply);
+      case "read":
+        if (!isTime(body.until)) return "until must be a time in ms";
+        return b.read(target, name, body.until);
+      case "start":
+        if (typeof body.sandbox !== "boolean")
+          return "sandbox must be true or false";
+        return b.start(target, name, body.sandbox);
+      case "keeper":
+        return b.keeper(target, name);
+      case "correct": {
+        const correction = correctionOf(body);
+        if (typeof correction === "string") return correction;
+        return b.correct(target, name, correction);
+      }
+      case "undo":
+        if (
+          typeof body.commit !== "string" ||
+          !/^[0-9a-f]{4,40}$/.test(body.commit)
+        )
+          return "commit must be a commit's hash";
+        return b.undo(target, name, body.commit);
+      case "allow":
+        if (!isCount(body.run) || !isWord(body.request))
+          return `allow needs a run, and a request that is ${WORD}`;
+        return b.allow(target, name, body.run, body.request);
+      case "disallow":
+        if (!isText(body.rule, 2000) || body.rule.includes("\n"))
+          return "disallow needs a rule of one line";
+        return b.disallow(target, name, body.rule);
+      case "mark":
+        if (!isWord(body.key) || typeof body.done !== "boolean")
+          return `mark needs a key that is ${WORD}, and done true or false`;
+        return b.mark(target, name, body.key, body.done);
+    }
+  }
+}

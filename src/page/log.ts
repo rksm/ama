@@ -12,7 +12,7 @@
 // other window. SPC shows the row there: its branch's conversation at the
 // row's block. M-RET does the same and makes the row's branch the current
 // one, and the log keeps the keys. RET also moves to that conversation,
-// and q puts the windows back as they were before the log. On a branch's
+// and q closes the log and leaves the conversation as it is. On a branch's
 // newest row, RET and M-RET show the end of the conversation, its last
 // block, since the agent went on after the row's prompt. In a window too
 // narrow for two (style.css), only the active window shows, so the log
@@ -26,8 +26,8 @@
 // conversation's window.
 //
 // The address's hash names where the log's cursor starts: #from=<agent
-// ID>&block=<at>.<n>&back=<address>, the conversation that opened it, its
-// selected block, and the address that q shows again.
+// ID>&block=<at>.<n>, the conversation that opened it and its selected
+// block.
 //
 // It is a page module as frame.ts says. The buffer holds the family, the
 // level, the folds, and the current branch, and each view its DOM, its
@@ -117,7 +117,7 @@ const MARKUP = `
     </div>
     <span class="spacer"></span>
     <div class="zone quiet">
-      <button type="button" class="segment" data-command="quit" id="quit">back <kbd data-key="quit"></kbd></button>
+      <button type="button" class="segment" data-command="quit" id="quit">close <kbd data-key="quit"></kbd></button>
     </div>
   </nav>
 </header>
@@ -137,7 +137,7 @@ const MARKUP = `
   <span><kbd data-key="branch-menu"></kbd> <kbd data-key="merge-menu"></kbd> <kbd data-key="side-menu"></kbd> branch, merge, side chat</span>
   <span><kbd data-key="reset-branch"></kbd> reset</span>
   <span><kbd data-key="close"></kbd> close</span>
-  <span><kbd data-key="quit"></kbd> back</span>
+  <span><kbd data-key="quit"></kbd> close</span>
   <button type="button" class="tool" data-command="help">Keys <kbd data-key="help"></kbd></button>
 </footer>
 `;
@@ -148,19 +148,10 @@ interface SavedLog {
   current: string;
 }
 
-/** What a view of the log keeps in the reload snapshot: q's way back in its window. */
-interface WayBack {
-  /** What q shows again in the conversation's window: the address that C-x g came from. */
-  back: string | null;
-  /** Whether the cursor moved the conversation since the log opened. */
-  followed: boolean;
-}
-
 /** Where the cursor starts, from the address's hash: the agent and its block. */
 function startOf(hash: string): {
   from: string;
   block: { at: number; n: number } | null;
-  back: string | null;
 } | null {
   const params = new URLSearchParams(hash.slice(1));
   const from = params.get("from");
@@ -173,7 +164,7 @@ function startOf(hash: string): {
     Number.isInteger(n)
       ? { at, n }
       : null;
-  return { from, block, back: params.get("back") };
+  return { from, block };
 }
 
 export function openLog(
@@ -318,11 +309,6 @@ export function openLog(
     /** Where the cursor goes once the family came, from the address's hash. */
     let starting = startOf(start.address.hash);
     if (starting) begin(starting.from);
-    // q's way back belongs to the view, since two windows can show the log.
-    const saved = start.saved as Partial<WayBack> | undefined;
-    const way: WayBack = starting
-      ? { back: starting.back, followed: false }
-      : { back: saved?.back ?? null, followed: saved?.followed ?? false };
     // A reload starts at the view's place, not at the hash again.
     if (start.address.hash) setAddress(root, start.address.pathname);
     let resolveRestored: () => void = () => {};
@@ -475,7 +461,6 @@ export function openLog(
       if (!row || !graph) return;
       const address = rowAddress(row, end);
       if (!address) return echo("No page shows this row");
-      way.followed = true;
       followInOtherWindow(root, address, focus);
     }
 
@@ -563,7 +548,6 @@ export function openLog(
         current,
         anchor: item,
         show: (address) => {
-          way.followed = true;
           followInOtherWindow(root, address, true);
         },
         notice: setNotice,
@@ -585,11 +569,6 @@ export function openLog(
           );
         },
       });
-
-    function quit(): void {
-      if (way.followed && way.back) followInOtherWindow(root, way.back);
-      quitWindow(root);
-    }
 
     const RUN: Run<typeof LOG> = {
       "next-row": (arg) => moveSelection("next-row", arg),
@@ -630,7 +609,7 @@ export function openLog(
       "level-1": () => setLevel(1),
       "level-2": () => setLevel(2),
       "level-3": () => setLevel(3),
-      quit,
+      quit: () => quitWindow(root),
       pins: openAllPins,
       "list-notes": openAllNotes,
     };
@@ -717,7 +696,7 @@ export function openLog(
     render();
 
     return {
-      snapshot: () => way,
+      snapshot: () => undefined,
       restored: restored.then(() => restoreDialog(root)),
     };
   }

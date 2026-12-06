@@ -339,6 +339,8 @@ export const DEFAULT_CONFIG: Config = {
     closed: {},
     stats: {},
     quota: {},
+    routines: {},
+    "routines-log": {},
     search: {},
     notes: {},
     status: {},

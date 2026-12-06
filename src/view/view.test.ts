@@ -31,6 +31,7 @@ import {
   tasksLine,
   unknownNames,
   viewJson,
+  WAITING_RUNS,
   workspaceFilterStands,
 } from "./view.ts";
 
@@ -172,6 +173,25 @@ test("the view leaves Clippy out: no row, no count, and no group of its own", ()
   expect(names).toContain("agent-1:w1:p1");
   expect(view.groups.map((g) => g.key)).not.toContain("workspace local w2");
   expect(buildView(state(), all, NOW).rows.length).toBe(view.rows.length + 1);
+});
+
+test("a routine's run that waits heads the overview, and another run does not show (D4)", () => {
+  const all = { ...DEFAULT_FILTERS, statuses: ALL_STATUSES };
+  const runOf = (t: { label: string }, a: AgentView) =>
+    t.label !== "storm"
+      ? null
+      : a.record.id === "w1:p1"
+        ? "waits"
+        : a.record.id === "w1:p2"
+          ? "hides"
+          : null;
+  for (const group of ["workspace", "none"] as const) {
+    const view = buildView(state(), { ...all, group }, NOW, undefined, runOf);
+    const [first] = view.groups;
+    expect(first?.label).toBe(WAITING_RUNS);
+    expect(first?.rows.map((r) => r.agent.record.id)).toEqual(["w1:p1"]);
+    expect(view.rows.map((r) => r.agent.record.id)).not.toContain("w1:p2");
+  }
 });
 
 test("Herdr's blocked and working win over the AI status", () => {

@@ -5,6 +5,7 @@
 // pages read them there.
 
 import type { Config } from "../server/config.ts";
+import type { RoutinesJson } from "../server/routines.ts";
 import type {
   AgentView,
   Change,
@@ -51,6 +52,8 @@ export const store = {
   configError: null as string | null,
   /** The problem of each snippet file that the server skipped, as the server words it. */
   snippetProblems: [] as string[],
+  /** The machines' routines as the server read them last (ROUTINES.org, "The pages"). */
+  routines: { routines: [], errors: [], at: 0 } as RoutinesJson,
   /** The model accounts' quota as the server fetched it last, or null (BRIEF.org, "Quota"). */
   quota: null as QuotaJson | null,
   /** Why the server's last fetch of the quota failed, or null. */
@@ -139,6 +142,8 @@ export function apply(change: Change): void {
     store.quota = change.quota;
     store.quotaError = change.error;
     store.prices = { ownPrices: change.ownPrices, prices: change.prices };
+  } else if (change.type === "routines") {
+    store.routines = change.routines;
   } else if (change.type === "agents") {
     const target = store.targets.get(change.target);
     if (!target) return;

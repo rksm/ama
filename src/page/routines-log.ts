@@ -1,0 +1,585 @@
+// The routines' log book, the frame's buffer at /routines/log (ROUTINES.org,
+// "The pages", D4): what the routines did, by day, newest first. It shows
+// in the window beside the Ledger (routines.ts), which sets its address's
+// #routine=<machine>/<name> to the routine under its cursor; without one it
+// shows every routine. On a narrow screen it is the window that shows, with
+// what waits for Robert first: the phone's view of the routines.
+//
+// A run's question shows its answers in place, and a script change that
+// waits shows the approver's verdict, its diff, and apply and reject. An
+// outside action of unknown outcome asks whether it happened (P8). A
+// day's quiet work is one grey line. A result has "open run", and "wrong",
+// the correction's form with its three targets (routines-forms.ts, D7). A
+// change of the routine's folder, such as "Learned" after a correction,
+// shows its diff and an undo. The entries that were new when the view
+// showed them keep their dot, while the view tells the server that Robert
+// read them.
+//
+// It is a page module as frame.ts says. The buffer holds nothing of its
+// own: the routines are the store's.
+
+import type { Change } from "../server/state.ts";
+import type { Delivery, LogEntry, RoutineView } from "../view/routines.ts";
+import { routineKey } from "../view/routines.ts";
+import {
+  closedAddress,
+  conversationAddress,
+  findMachine,
+} from "../view/view.ts";
+import { act } from "./agent-panel.ts";
+import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import {
+  type BufferHandle,
+  go,
+  inActiveWindow,
+  ONE_WINDOW,
+  openAllNotes,
+  openAllPins,
+  type ViewHandle,
+  type ViewStart,
+} from "./frame.ts";
+import { bindReferences, esc } from "./html.ts";
+import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
+import { ROUTINES_LOG } from "./keys.ts";
+import { openPalette } from "./palette.ts";
+import {
+  markAction,
+  reloadRoutines,
+  routineAction,
+} from "./routines-actions.ts";
+import { askCorrection } from "./routines-forms.ts";
+import {
+  clock,
+  counts,
+  dayTitle,
+  dollars,
+  isNew,
+  type LogLine,
+  logBook,
+  quietText,
+  waits,
+} from "./routines-text.ts";
+import { savedKeys } from "./start.ts";
+import { store } from "./store.ts";
+
+const MARKUP = `
+<header class="top">
+  <nav class="mode-line" aria-label="Log book">
+    <span class="zone">
+      <a href="/routines" class="segment back" title="The routines' Ledger">◀ <span class="roomy">Routines</span></a>
+      <h1 class="segment title">Log book</h1>
+      <span class="segment" id="scope"></span>
+    </span>
+    <span class="spacer"></span>
+    <span class="zone quiet">
+      <span class="segment" id="counts"></span>
+    </span>
+  </nav>
+</header>
+<main>
+  <div id="rows" role="list"></div>
+</main>`;
+
+/** An option of a run's question, as one answer in place. */
+interface Choice {
+  label: string;
+  send: () => void;
+}
+
+/** What became of a message, after its text: nothing for one that went out. */
+function delivery(d: Delivery | undefined, error: string | undefined): string {
+  switch (d) {
+    case "failed":
+      return ` <span class="bad">Not sent: ${esc(error ?? "the send failed")}.</span>`;
+    case "not-sent":
+      return ` <span class="dim">Not sent: the machine has no bot.</span>`;
+    case "unknown":
+      return ` <span class="bad">Maybe not sent: a crash came during its send.</span>`;
+    case "digest":
+      return ` <span class="dim">In the day's digest.</span>`;
+    default:
+      return "";
+  }
+}
+
+/** Opens the log book's buffer (frame.ts, Open). */
+export function openRoutinesLog(
+  _address: URL,
+  _signal: AbortSignal,
+): BufferHandle {
+  const views = new Set<{ render(): void; changed(change?: Change): void }>();
+  /**
+   * The entries that were new when a view showed them first. They keep their
+   * dot while the buffer lives, though the view tells the server at once
+   * that Robert read them.
+   */
+  const shownNew = new Set<string>();
+  /** The questions answered in place, by call ID, so a second click sends nothing. */
+  const answered = new Set<string>();
+
+  function view(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): ViewHandle {
+    root.classList.add("routines", "routines-log");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
+    const rows = find("rows");
+    const scope =
+      new URLSearchParams(start.address.hash.slice(1)).get("routine") ?? null;
+    /** The reads that this view sent, as "<routine> <until>", so a render sends each once. */
+    const sent = new Set<string>();
+    const narrow = matchMedia(ONE_WINDOW);
+    narrow.addEventListener("change", () => render(), { signal });
+    // A tab that shows again marks what it shows read (markRead).
+    document.addEventListener("visibilitychange", () => render(), { signal });
+
+    const scoped = () =>
+      store.routines.routines.filter(
+        (r) => scope === null || routineKey(r) === scope,
+      );
+
+    /** The agent of a run, while its machine lists it. */
+    function agentOf(view: RoutineView, run: number) {
+      const id = view.runs.find((r) => r.n === run)?.agent;
+      const infos = [...store.targets.values()].map((t) => t.info);
+      const target = store.targets.get(
+        findMachine(infos, view.machine)?.id ?? "",
+      );
+      return id && target
+        ? { label: target.info.label, id, agent: target.agents.get(id) }
+        : undefined;
+    }
+
+    /** The answers of a run's question in place: one per option of a single question with single picks. */
+    function choices(view: RoutineView, run: number): Choice[] {
+      const found = agentOf(view, run);
+      const question = found?.agent?.question;
+      const [only, ...more] = question?.questions ?? [];
+      if (!found || !question || !only || more.length || only.multiSelect)
+        return [];
+      return only.options.map((option, i) => ({
+        label: option.label,
+        send: () => {
+          if (answered.has(question.callId)) return;
+          answered.add(question.callId);
+          void act(found.label, found.id, "answer", {
+            callId: question.callId,
+            answers: [{ picks: [i], text: "" }],
+          }).then((error) => {
+            if (error) answered.delete(question.callId);
+            echo(
+              error ?? `Answered run ${run}: ${option.label}`,
+              false,
+              signal,
+            );
+          });
+        },
+      }));
+    }
+
+    /** The answers of a script change that waits (P21). */
+    function changeChoices(view: RoutineView, change: string): Choice[] {
+      const send = (apply: boolean) => () =>
+        void routineAction(
+          view,
+          "answer",
+          { change, apply },
+          `${apply ? "Applied" : "Rejected"} the change of ${view.name}`,
+          signal,
+        );
+      return [
+        { label: "apply", send: send(true) },
+        { label: "reject", send: send(false) },
+      ];
+    }
+
+    /** Robert's word on an outside action that may have run (P8). */
+    function markChoices(view: RoutineView, key: string): Choice[] {
+      const send = (done: boolean) => () =>
+        void markAction(view, key, done, signal);
+      return [
+        { label: "it happened", send: send(true) },
+        { label: "it did not", send: send(false) },
+      ];
+    }
+
+    /** The answers that an entry offers in place, or none. */
+    function answers(line: LogLine): Choice[] {
+      if (line.kind !== "entry" || !waits(line.entry, line.view)) return [];
+      const { entry, view } = line;
+      if (entry.kind === "run") return choices(view, entry.run);
+      if (entry.kind === "asks") return changeChoices(view, entry.change);
+      if (entry.kind === "unknown") return markChoices(view, entry.key);
+      return [];
+    }
+
+    function render(): void {
+      const shown = scoped();
+      const one = scope === null ? null : (shown[0] ?? null);
+      find("scope").textContent = scope === null ? "all routines" : scope;
+      const days = logBook(shown, narrow.matches);
+      const lines = days.flatMap((day) => day.lines);
+      for (const line of lines)
+        if (line.kind === "entry" && isNew(line.entry, line.view))
+          shownNew.add(line.key);
+      const fresh = lines.filter((line) => shownNew.has(line.key)).length;
+      const { waits: waiting } = counts({ ...store.routines, routines: shown });
+      find("counts").innerHTML = [
+        waiting
+          ? `<span class="asks">${waiting} ${waiting === 1 ? "waits" : "wait"}</span>`
+          : "",
+        fresh
+          ? `<span class="unread-dot" aria-hidden="true"></span>${fresh} new`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const now = Date.now();
+      let html = "";
+      for (const day of days) {
+        html += `<h2 class="day">${day.day === "waits" ? "Waits for you" : esc(dayTitle(day.day, now))}</h2>`;
+        for (const line of day.lines) html += lineHtml(line, one, now);
+      }
+      rows.innerHTML =
+        html ||
+        `<p class="empty">${scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
+      updateSelection();
+      markRead(shown);
+    }
+
+    function lineHtml(
+      line: LogLine,
+      one: RoutineView | null,
+      now: number,
+    ): string {
+      if (line.kind === "quiet")
+        return `<div class="entry quiet" role="listitem" data-key="${esc(line.key)}"><span class="t"></span><span class="mark"></span><span class="who">${one ? "quiet" : esc(line.view.name)}</span><span class="txt">${one ? "" : "quiet: "}${esc(quietText(line.quiet))}</span><span class="cost"></span></div>`;
+      const { entry, view } = line;
+      const waiting = waits(entry, view);
+      const mark = waiting
+        ? `<span class="asks" title="Waits for you">!</span>`
+        : shownNew.has(line.key)
+          ? `<span class="unread-dot" title="New"></span>`
+          : "";
+      const who = one ? whoOf(entry) : `${view.name} · ${whoOf(entry)}`;
+      const segs = segments(line, waiting).join("");
+      const cost =
+        entry.kind === "run" && entry.dollars !== null
+          ? dollars(entry.dollars)
+          : "";
+      return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt">${textOf(entry, view)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
+    }
+
+    /** The segments of an entry: its answers in place, then what it opens. */
+    function segments(
+      line: Extract<LogLine, { kind: "entry" }>,
+      waiting: boolean,
+    ): string[] {
+      const { entry } = line;
+      const segs = answers(line).map(
+        (c, i) =>
+          `<button type="button" class="seg${i === 0 ? " go" : ""}" data-answer="${i}">${esc(c.label)}</button>`,
+      );
+      if (entry.kind === "run") {
+        segs.push(
+          `<button type="button" class="seg" data-act="open-run">open run <kbd data-key="open-run"></kbd></button>`,
+        );
+        if (entry.verdict === "done")
+          segs.push(
+            `<button type="button" class="seg warn" data-act="wrong-result" title="Correct this result: your line, to the run, the keeper, or a new agent">wrong <kbd data-key="wrong-result"></kbd></button>`,
+          );
+      }
+      if (entry.kind === "change")
+        segs.push(
+          `<button type="button" class="seg" data-act="undo-change" title="Undo the commit ${esc(entry.commit)}">undo <kbd data-key="undo-change"></kbd></button>`,
+        );
+      if (waiting && entry.kind === "run" && segs.length === 1)
+        segs.unshift(`<span class="dim">answer in the run</span>`);
+      return segs;
+    }
+
+    function whoOf(entry: LogEntry): string {
+      switch (entry.kind) {
+        case "run":
+          return `run ${entry.run}`;
+        case "you":
+          return "you";
+        case "told":
+          return "told you";
+        case "change":
+          return entry.by === "run" && entry.run !== null
+            ? `run ${entry.run}`
+            : entry.by === "correction"
+              ? "learned"
+              : entry.by;
+        case "undone":
+          return `run ${entry.run}`;
+        case "asks":
+          return "asks";
+        default:
+          return entry.kind;
+      }
+    }
+
+    function textOf(entry: LogEntry, view: RoutineView): string {
+      switch (entry.kind) {
+        case "run": {
+          const line = esc(entry.line ?? "");
+          if (entry.verdict === "needs-you") return `<b>Asks:</b> ${line}`;
+          if (entry.verdict === "failed")
+            return `<b class="bad">Failed:</b> ${line}`;
+          if (entry.verdict === "quiet") return `<b>Ended quiet:</b> ${line}`;
+          if (entry.verdict === "unknown")
+            return `<b class="bad">Unknown:</b> ${line}`;
+          return line;
+        }
+        case "you":
+          return esc(entry.text);
+        case "told":
+          return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${esc(entry.text)}${delivery(entry.delivery, entry.error)}`;
+        case "broken":
+          return `<b class="bad">Broke:</b> ${esc(entry.reason)}. It checks once an hour and says when it works again.`;
+        case "works":
+          return `Works again, after ${entry.failures} failed checks.`;
+        case "change": {
+          const files = entry.files.map((f) => `<code>${esc(f)}</code>`);
+          // A Learned entry's text is its title.
+          const text =
+            entry.text && entry.by !== "correction"
+              ? `: ${esc(entry.text)}`
+              : "";
+          const diff = entry.diff
+            ? `<pre class="diff">${esc(entry.diff)}</pre>`
+            : "";
+          return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} <span class="dim">commit ${esc(entry.commit)}</span>${diff}`;
+        }
+        case "undone":
+          return `Undid run ${entry.run}'s change of <code>${esc(entry.file)}</code>, and made it a request.`;
+        case "asks": {
+          const change = view.changes.find((c) => c.id === entry.change);
+          // The machine keeps only the newest changes beside those that wait
+          // (readChanges), so an old entry's change may be gone.
+          const approver = !change
+            ? ""
+            : change.approver
+              ? ` The approver (${esc(change.approver.model)}) said ${change.approver.yes ? "yes" : "no"}: ${esc(change.approver.reason)}`
+              : " No approver answered.";
+          const state =
+            change && change.state !== "asks"
+              ? ` <span class="dim">${change.state}</span>`
+              : "";
+          const diff = change?.diff
+            ? `<pre class="diff">${esc(change.diff)}</pre>`
+            : "";
+          return `<b>Asks to change <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)}${approver}${state}${diff}`;
+        }
+        case "unknown":
+          return `<b class="bad">Unknown outcome</b> of <code>${esc(entry.command.join(" "))}</code> in run ${entry.run}: a crash cut it. Check whether it happened.`;
+        case "loose":
+          return `Runs ${entry.runs.join(", ")} ended quiet in a row: the gate lets too much through.`;
+        case "forgot":
+          return `Forgot the agents of runs ${entry.runs.join(", ")}.`;
+      }
+    }
+
+    /**
+     * Tells the server that Robert read the shown routines' new entries,
+     * while the view shows: in a tab that shows, beside the Ledger, or on a
+     * narrow screen, where only the active window shows, in that window.
+     */
+    function markRead(shown: RoutineView[]): void {
+      if (document.visibilityState !== "visible") return;
+      if (narrow.matches && !inActiveWindow(root)) return;
+      for (const view of shown) {
+        const newest = Math.max(
+          0,
+          ...view.log.filter((e) => isNew(e, view)).map((e) => e.at),
+        );
+        const read = `${routineKey(view)} ${newest}`;
+        if (!newest || sent.has(read)) continue;
+        sent.add(read);
+        void routineAction(view, "read", { until: newest }, "", signal);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Keys
+
+    const selectedLine = ():
+      | Extract<LogLine, { kind: "entry" }>
+      | undefined => {
+      const key = selectedItem()?.key;
+      for (const day of logBook(scoped(), narrow.matches))
+        for (const line of day.lines)
+          if (line.key === key && line.kind === "entry") return line;
+      return undefined;
+    };
+
+    function openRun(line = selectedLine()): void {
+      const found =
+        line?.entry.kind === "run"
+          ? agentOf(line.view, line.entry.run)
+          : undefined;
+      if (!found) {
+        echo("No run with an agent selected", false, signal);
+        return;
+      }
+      go(
+        root,
+        found.agent
+          ? conversationAddress(found.label, found.id)
+          : closedAddress(found.label, found.id),
+      );
+    }
+
+    function answer(line = selectedLine()): void {
+      const all = line ? answers(line) : [];
+      if (!all.length) {
+        echo("Nothing to answer here", false, signal);
+        return;
+      }
+      openPalette(
+        all.map((c) => ({ label: c.label, run: c.send })),
+        "Answer",
+        { signal },
+      );
+    }
+
+    function wrong(line = selectedLine()): void {
+      if (line?.entry.kind !== "run" || line.entry.verdict !== "done") {
+        echo("No result selected", false, signal);
+        return;
+      }
+      askCorrection(line.view, line.entry.run, signal);
+    }
+
+    async function undo(line = selectedLine()): Promise<void> {
+      if (line?.entry.kind !== "change") {
+        echo("No change selected", false, signal);
+        return;
+      }
+      const { view, entry } = line;
+      const yes = await askConfirm(
+        {
+          question: `Undo the change of ${view.name}?`,
+          title: `${entry.files.join(", ")}, commit ${entry.commit}`,
+          detail:
+            "ama commits the change's reverse in the routine's folder, and the log book shows it.",
+          yes: "Undo",
+        },
+        signal,
+      );
+      if (yes)
+        await routineAction(
+          view,
+          "undo",
+          { commit: entry.commit },
+          `Undid ${entry.commit} of ${view.name}`,
+          signal,
+        );
+    }
+
+    const screen = () =>
+      root.clientHeight -
+      (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
+    const RUN: Run<typeof ROUTINES_LOG> = {
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveSelection("last-row"),
+      "page-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * screen();
+      },
+      "page-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * screen();
+      },
+      recenter: () => recenter(),
+      "open-run": () => openRun(),
+      "answer-entry": () => answer(),
+      "wrong-result": () => wrong(),
+      "undo-change": () => void undo(),
+      reload: () => void reloadRoutines(signal),
+      overview: () => go(root, "/"),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
+    };
+
+    const {
+      bindKeys,
+      moveSelection,
+      recenter,
+      select,
+      selectedItem,
+      showCommandKeys,
+      updateSelection,
+    } = registerKeys(
+      root,
+      {
+        table: ROUTINES_LOG,
+        place: start.place,
+        run: RUN,
+        items: "#rows .entry[data-key]",
+        dialogKey: confirmDialogKey,
+      },
+      signal,
+    );
+    bindKeys(savedKeys("routines-log"), savedKeys("palette"));
+
+    rows.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target as Element;
+        const row = target.closest<HTMLElement>(".entry");
+        if (!row?.dataset.key) return;
+        select(row.dataset.key);
+        const line = selectedLine();
+        const button = target.closest<HTMLElement>("button");
+        if (!line || !button) return;
+        if (button.dataset.answer !== undefined)
+          answers(line)[Number(button.dataset.answer)]?.send();
+        else if (button.dataset.act === "open-run") openRun(line);
+        else if (button.dataset.act === "wrong-result") wrong(line);
+        else if (button.dataset.act === "undo-change") void undo(line);
+      },
+      { signal },
+    );
+
+    const hooks = {
+      render() {
+        render();
+        showCommandKeys();
+      },
+      changed(change?: Change) {
+        if (change?.type === "routines" || change?.type === "agents")
+          hooks.render();
+        if (change?.type === "config")
+          bindKeys(
+            change.config.keys["routines-log"],
+            change.config.keys.palette,
+          );
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks));
+    hooks.render();
+    return { snapshot: () => undefined, restored: Promise.resolve() };
+  }
+
+  return {
+    title: () => "Log book",
+    view,
+    live: () => store.routines,
+    snapshot: () => undefined,
+    changed: (change) => {
+      for (const view of views) view.changed(change);
+    },
+    activated: () => {
+      for (const view of views) view.render();
+    },
+  };
+}

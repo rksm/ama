@@ -1,0 +1,158 @@
+// A stand-in for the machines' routines (routines.ts, RoutinesBackend): the
+// made-up routines of src/view/fixtures/routines.ts on the first machine
+// that the dashboard follows, and none on the others. Its actions change
+// the routines in memory and write a "you" line into the log book, as the
+// machine's commands will, so a check sees the page follow them.
+
+import { fixtureRoutines } from "../../view/fixtures/routines.ts";
+import {
+  type LogEntry,
+  type RoutineView,
+  routineState,
+  type YouAction,
+} from "../../view/routines.ts";
+import type { Target } from "../machine.ts";
+import type { RoutinesBackend } from "../routines.ts";
+
+export function fixtureRoutinesBackend(
+  now: number = Date.now(),
+): RoutinesBackend & {
+  views: RoutineView[];
+  sent: { action: string; name: string; args: unknown[] }[];
+} {
+  const views = fixtureRoutines(now);
+  const sent: { action: string; name: string; args: unknown[] }[] = [];
+  let first: string | null = null;
+
+  /** The routine `name`, on the first machine that asked only; one that is off only with `off`. */
+  function find(target: Target, name: string, off = false): RoutineView {
+    const view =
+      target.id === first ? views.find((v) => v.name === name) : undefined;
+    if (!view || (!view.record && !off)) throw new Error(`${name} is off`);
+    return view;
+  }
+
+  /** Writes Robert's line into the log book and computes the state again. */
+  function did(view: RoutineView, action: YouAction, text: string): void {
+    const at = Date.now();
+    const entry: LogEntry = {
+      at,
+      routine: view.name,
+      kind: "you",
+      action,
+      text,
+    };
+    view.log = [...view.log, entry];
+    const open = view.runs.find((r) => r.n === view.record?.openRun);
+    view.state = routineState(
+      view.record,
+      view.settings,
+      at,
+      open?.verdict ?? null,
+      view.changes.filter((c) => c.state === "asks").length +
+        view.unknown.length,
+    );
+  }
+
+  return {
+    views,
+    sent,
+    list: async (target) => {
+      first ??= target.id;
+      return target.id === first ? structuredClone(views) : [];
+    },
+    pause: async (target, name, until) => {
+      const view = find(target, name);
+      if (view.record) view.record.paused = { since: Date.now(), until };
+      did(view, "pause", until === null ? "Paused for good." : "Paused.");
+    },
+    // On the machine, a resume turns an off routine on; the stand-in only
+    // writes it down.
+    resume: async (target, name, catchUp) => {
+      const view = find(target, name, true);
+      sent.push({ action: "resume", name, args: [catchUp] });
+      if (view.record) view.record.paused = null;
+      did(
+        view,
+        "resume",
+        catchUp ? "Resumed, and caught up." : "Resumed, without a catch-up.",
+      );
+    },
+    run: async (target, name) => {
+      did(find(target, name), "run", "Asked for a run now.");
+    },
+    trial: async (target, name, on) => {
+      const view = find(target, name);
+      if (view.record) view.record.trial = on ? { since: Date.now() } : null;
+      did(
+        view,
+        on ? "trial-on" : "trial-off",
+        on ? "Turned the trial on." : "Turned the trial off.",
+      );
+    },
+    answer: async (target, name, change, apply) => {
+      const view = find(target, name);
+      const asked = view.changes.find(
+        (c) => c.id === change && c.state === "asks",
+      );
+      if (!asked) throw new Error(`no change ${change} waits`);
+      asked.state = apply ? "applied" : "rejected";
+      did(
+        view,
+        "mark",
+        `${apply ? "Applied" : "Rejected"} the change ${change}.`,
+      );
+    },
+    read: async (target, name, until) => {
+      const view = find(target, name);
+      if (view.record)
+        view.record.readUntil = Math.max(view.record.readUntil, until);
+    },
+    // The actions beyond the record's switches: each writes
+    // down what the page sent, and changes the fixtures as little as a
+    // check needs.
+    start: async (target, name, sandbox) => {
+      sent.push({ action: "start", name, args: [sandbox] });
+      const off = views.find((v) => !v.record);
+      if (target.id !== first || !off) throw new Error("no machine for it");
+      views.push({ ...structuredClone(off), name, folder: `${name}/` });
+      return { keeper: `${name}-keeper` };
+    },
+    keeper: async (target, name) => {
+      sent.push({ action: "keeper", name, args: [] });
+      if (target.id !== first) throw new Error(`no routine ${name}`);
+      return { keeper: `${name}-keeper` };
+    },
+    correct: async (target, name, correction) => {
+      sent.push({ action: "correct", name, args: [correction] });
+      did(
+        find(target, name),
+        "mark",
+        `Sent a correction of run ${correction.run}.`,
+      );
+    },
+    undo: async (target, name, commit) => {
+      sent.push({ action: "undo", name, args: [commit] });
+      did(find(target, name), "mark", `Undid ${commit}.`);
+    },
+    allow: async (target, name, run, request) => {
+      sent.push({ action: "allow", name, args: [run, request] });
+      find(target, name);
+    },
+    disallow: async (target, name, rule) => {
+      sent.push({ action: "disallow", name, args: [rule] });
+      const may = find(target, name).settings?.may;
+      if (!may?.run.includes(rule))
+        throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
+      may.run = may.run.filter((r) => r !== rule);
+    },
+    mark: async (target, name, key, done) => {
+      sent.push({ action: "mark", name, args: [key, done] });
+      const view = find(target, name);
+      if (!view.unknown.some((a) => a.key === key))
+        throw new Error(`no action ${key} waits for a mark`);
+      view.unknown = view.unknown.filter((a) => a.key !== key);
+      did(view, "mark", `marked ${key} as ${done ? "done" : "not-done"}`);
+    },
+  };
+}

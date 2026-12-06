@@ -561,6 +561,8 @@ export interface Row {
   date: number | null;
   /** Idle for longer than the server's stale days. */
   stale: boolean;
+  /** A routine's run that waits for Robert, which shows under the routines' heading (ROUTINES.org, D4). */
+  waitingRun?: boolean;
 }
 
 export interface RowGroup {
@@ -672,16 +674,23 @@ export const isClippy = (
   agent: string,
 ): boolean => clippy?.target === target && clippy.agent === agent;
 
+/** The heading of the routines' runs that wait for Robert, the first group of every grouping. */
+export const WAITING_RUNS = "routines · runs that wait for you";
+
 /**
  * The agents of `state` as `filters` show them. `kept` names an agent that
  * shows though the filters hide it, by its machine's ID or label and its
  * ID: the overview keeps the agent that Robert came back from (main.ts).
+ * `runOf` names the agents that are routines' runs: one that waits for
+ * Robert shows in a group of its own first, and the others not at all
+ * (ROUTINES.org, D4).
  */
 export function buildView(
   state: State,
   filters: Filters,
   now: number,
   kept?: { machine: string; id: string },
+  runOf?: (target: TargetInfo, agent: AgentView) => "waits" | "hides" | null,
 ): View {
   const rowOf = (target: TargetInfo, agent: AgentView): Row => {
     const workspace = target.workspaces.find(
@@ -706,7 +715,9 @@ export function buildView(
     for (const agent of agents) {
       // Clippy shows only in its box (CLIPPY.org).
       if (isClippy(state.clippy, target.id, agent.record.id)) continue;
-      rows.push(rowOf(target, agent));
+      const run = runOf?.(target, agent) ?? null;
+      if (run === "hides") continue;
+      rows.push({ ...rowOf(target, agent), ...(run && { waitingRun: true }) });
     }
     // A change of the agents can reach the page before the kin's.
     for (const agent of target.closedKin ?? [])
@@ -756,17 +767,27 @@ export function buildView(
       ? byWorkspaceActivity(filtered)
       : filtered.sort(COMPARE[filters.sort]);
 
+  const runs = shown.filter((row) => row.waitingRun);
+  const first: RowGroup[] = runs.length
+    ? [{ key: "routines", label: WAITING_RUNS, rows: runs, date: newest(runs) }]
+    : [];
+  const others = shown.filter((row) => !row.waitingRun);
   if (filters.group === "none") {
     const group = {
       key: "none",
       label: null,
-      rows: shown,
-      date: newest(shown),
+      rows: others,
+      date: newest(others),
     };
-    return { rows, shown, groups: shown.length ? [group] : [], kin };
+    return {
+      rows,
+      shown,
+      groups: [...first, ...(others.length ? [group] : [])],
+      kin,
+    };
   }
-  const groups = new Map<string, RowGroup>();
-  for (const row of shown) {
+  const groups = new Map<string, RowGroup>(first.map((g) => [g.key, g]));
+  for (const row of others) {
     const { id, label } = GROUP[filters.group](row);
     const key = `${filters.group} ${id}`;
     const group = groups.get(key) ?? { key, label, rows: [], date: null };

@@ -1,0 +1,278 @@
+// What the Routines pages say about a routine, without DOM code
+// (ROUTINES.org, "The pages"): the trigger, the week's funnel
+// and cost, the next check, the log book's days, and what waits for Robert
+// and what is new. The Ledger (routines.ts), the opened routine
+// (routines-open.ts), the log book (routines-log.ts), the overview, and a
+// run's conversation page (routines-run.ts) share them.
+
+import type { RoutinesJson } from "../server/routines.ts";
+import {
+  dayOf,
+  type LogEntry,
+  type QuietDay,
+  quietDays,
+  type RoutineRun,
+  type RoutineView,
+  routineKey,
+} from "../view/routines.ts";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+/** The span of the Ledger's funnel and cost. */
+export const WEEK = 7 * DAY;
+
+/** A span, such as "5 min", "2 h", or "3 d". */
+export function span(ms: number): string {
+  if (ms < HOUR) return `${Math.max(1, Math.round(ms / MIN))} min`;
+  if (ms < DAY) return `${Math.round(ms / HOUR)} h`;
+  return `${Math.round(ms / DAY)} d`;
+}
+
+/** A time as the log book says it: the clock today, else the weekday and the clock. */
+export function clock(at: number, now: number): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (dayOf(at) === dayOf(now)) return time;
+  const days = Math.abs(now - at) / DAY;
+  const day = d.toLocaleDateString("en-GB", {
+    weekday: "short",
+    ...(days > 6 && { day: "numeric", month: "short" }),
+  });
+  return `${day} ${time}`;
+}
+
+/** A day's heading in the log book, such as "Today, Sun 6 Dec". */
+export function dayTitle(day: string, now: number): string {
+  const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  const name = date.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  if (day === dayOf(now)) return `Today, ${name}`;
+  if (day === dayOf(now - DAY)) return `Yesterday, ${name}`;
+  return name;
+}
+
+/** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
+export function trigger(view: RoutineView): string {
+  const s = view.settings;
+  if (!s) return "ROUTINE.md does not parse";
+  const parts = [s.every === null ? "pushed events" : `every ${span(s.every)}`];
+  if (s.gate.triage) parts.push("triage");
+  if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
+  return parts.join(" · ");
+}
+
+/** The week's funnel of a routine: what its checks found and what woke a run. */
+export interface Funnel {
+  checks: number;
+  failed: number;
+  skipped: number;
+  /** Events that the checks printed, with those seen before. */
+  events: number;
+  seen: number;
+  /** Events that the script dropped, by reason. */
+  dropped: Record<string, number>;
+  /** Events that the triage dropped, by label. */
+  triaged: Record<string, number>;
+  passed: number;
+  runs: RoutineRun[];
+}
+
+/** The funnel of the checks and runs of the last 7 days. */
+export function funnel(view: RoutineView, now: number): Funnel {
+  const f: Funnel = {
+    checks: 0,
+    failed: 0,
+    skipped: 0,
+    events: 0,
+    seen: 0,
+    dropped: {},
+    triaged: {},
+    passed: 0,
+    runs: view.runs.filter((r) => r.startedAt > now - WEEK),
+  };
+  const add = (to: Record<string, number>, from: Record<string, number>) => {
+    for (const [k, n] of Object.entries(from)) to[k] = (to[k] ?? 0) + n;
+  };
+  for (const c of view.checks) {
+    if (c.at <= now - WEEK) continue;
+    if (c.outcome === "skipped") f.skipped++;
+    else f.checks++;
+    if (c.outcome === "failed") f.failed++;
+    f.events += c.events;
+    f.seen += c.seen;
+    add(f.dropped, c.dropped);
+    add(f.triaged, c.triaged);
+    f.passed += c.passed;
+  }
+  return f;
+}
+
+export const sum = (counts: Record<string, number>) =>
+  Object.values(counts).reduce((a, b) => a + b, 0);
+
+/** The dollars of the runs of the last 7 days. */
+export const weekCost = (view: RoutineView, now: number) =>
+  funnel(view, now).runs.reduce((a, r) => a + (r.dollars ?? 0), 0);
+
+export const dollars = (n: number) => `$${n.toFixed(2)}`;
+
+/** When the routine checks next, as the Ledger's last column says it. */
+export function next(view: RoutineView, now: number): string {
+  const r = view.record;
+  if (!r) return "off";
+  if (r.paused)
+    return r.paused.until === null
+      ? "paused"
+      : `paused to ${clock(r.paused.until, now)}`;
+  // A routine without `every` has no next check (nextCheck null).
+  if (r.nextCheck === null || !view.settings || view.settings.every === null)
+    return "on events";
+  if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
+  return clock(Math.max(r.nextCheck, now), now);
+}
+
+/** The open run of a routine, or undefined. */
+export const openRun = (view: RoutineView) =>
+  view.record?.openRun == null
+    ? undefined
+    : view.runs.find((r) => r.n === view.record?.openRun);
+
+/** Whether an entry waits for Robert: an open run's question, a script change that asks, or an outside action of unknown outcome. */
+export function waits(entry: LogEntry, view: RoutineView): boolean {
+  if (entry.kind === "run")
+    return entry.verdict === "needs-you" && openRun(view)?.n === entry.run;
+  if (entry.kind === "asks")
+    return view.changes.some(
+      (c) => c.id === entry.change && c.state === "asks",
+    );
+  if (entry.kind === "unknown")
+    return view.unknown.some((a) => a.key === entry.key && a.run === entry.run);
+  return false;
+}
+
+/** Whether an entry is new: a result or a failure that Robert has not read. */
+export const isNew = (entry: LogEntry, view: RoutineView) =>
+  entry.kind === "run" &&
+  (entry.verdict === "done" || entry.verdict === "failed") &&
+  entry.at > (view.record?.readUntil ?? Infinity);
+
+/** What waits for Robert and what is new, over all routines, as the overview's segment counts them. */
+export function counts(json: RoutinesJson): { waits: number; new: number } {
+  let w = 0;
+  let n = 0;
+  for (const view of json.routines) {
+    // The changes and actions count from the view, also once their entry
+    // has left the log's newest lines.
+    w +=
+      view.changes.filter((c) => c.state === "asks").length +
+      view.unknown.length;
+    for (const entry of view.log) {
+      if (entry.kind === "run" && waits(entry, view)) w++;
+      if (isNew(entry, view)) n++;
+    }
+  }
+  return { waits: w, new: n };
+}
+
+/** A line of the log book: an entry of a routine, or a day's quiet work as one grey line. */
+export type LogLine =
+  | { kind: "entry"; view: RoutineView; entry: LogEntry; key: string }
+  | { kind: "quiet"; view: RoutineView; quiet: QuietDay; key: string };
+
+export interface LogDay {
+  day: string;
+  lines: LogLine[];
+}
+
+/**
+ * The log book: the entries of the routines by day, newest first, and after
+ * each day's entries the quiet line of each routine that checked that day.
+ * A run that ended quiet is an entry only while its routine is on trial
+ * (P5); else the quiet line counts it. With `waitsFirst`, as on the phone,
+ * a day of its own named "Waits for you" comes first.
+ */
+export function logBook(
+  views: readonly RoutineView[],
+  waitsFirst = false,
+): LogDay[] {
+  const entries: Extract<LogLine, { kind: "entry" }>[] = [];
+  const quiet: Extract<LogLine, { kind: "quiet" }>[] = [];
+  for (const view of views) {
+    const id = routineKey(view);
+    for (const entry of view.log) {
+      if (
+        entry.kind === "run" &&
+        entry.verdict === "quiet" &&
+        !view.record?.trial
+      )
+        continue;
+      entries.push({
+        kind: "entry",
+        view,
+        entry,
+        key: `${id} ${entry.kind} ${entry.at}`,
+      });
+    }
+    for (const q of quietDays(view.checks))
+      quiet.push({
+        kind: "quiet",
+        view,
+        quiet: q,
+        key: `${id} quiet ${q.day}`,
+      });
+  }
+  entries.sort((a, b) => b.entry.at - a.entry.at);
+  const days = new Map<string, LogLine[]>();
+  const waiting: LogLine[] = [];
+  for (const line of entries) {
+    if (waitsFirst && waits(line.entry, line.view)) {
+      waiting.push(line);
+      continue;
+    }
+    const day = dayOf(line.entry.at);
+    days.set(day, [...(days.get(day) ?? []), line]);
+  }
+  for (const line of quiet)
+    days.set(line.quiet.day, [...(days.get(line.quiet.day) ?? []), line]);
+  const sorted = [...days.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([day, lines]) => ({ day, lines }));
+  return waiting.length
+    ? [{ day: "waits", lines: waiting }, ...sorted]
+    : sorted;
+}
+
+/** A day's quiet work in words, such as "48 checks, 9 new, 8 dropped, 1 woke run 7". */
+export function quietText(q: QuietDay): string {
+  const parts = [`${q.checks} ${q.checks === 1 ? "check" : "checks"}`];
+  if (q.failed) parts.push(`${q.failed} failed`);
+  parts.push(`${q.events} new`);
+  if (q.dropped) parts.push(`${q.dropped} dropped`);
+  if (q.woke.length)
+    parts.push(
+      `woke ${q.woke.length === 1 ? "run" : "runs"} ${q.woke.join(", ")}`,
+    );
+  return parts.join(", ");
+}
+
+/** The routine and run of an agent on `machine`, from its record's link (the record's routine). */
+export function runOf(
+  json: RoutinesJson,
+  machine: string,
+  link: { name: string; run: number } | undefined,
+): { view: RoutineView; run: RoutineRun } | undefined {
+  if (!link) return undefined;
+  const view = json.routines.find(
+    (r) => r.machine === machine && r.name === link.name,
+  );
+  const run = view?.runs.find((r) => r.n === link.run);
+  return view && run ? { view, run } : undefined;
+}
