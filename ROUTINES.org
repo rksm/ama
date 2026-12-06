@@ -549,17 +549,18 @@ How the work runs:
   - The server reads each machine's routines through one seam, ~RoutinesBackend~ in =src/server/routines.ts=. Its default, ~machineRoutines~, runs ~ama routine list --json~ through each machine's client, and the actions run ~ama routine pause [--until]~, ~resume [--skip]~, ~run~, ~trial NAME on|off~, and ~read --until~. Tests pass ~fixtureRoutinesBackend~.
   - The server reads at a GET, at a page's connect, after each action, and once a minute while a frame page is open. It skips a read at a machine's connect: the minute's read covers it. A machine that fails keeps the routines of its last read, and the Ledger says since when, as the overview keeps an offline machine's agents.
   - A run's agent is found by its record's ~routine~ (~{name, run}~), not by agent IDs.
-  - Commits in routines-core's files, small and on their own: d8712aa9 (=src/runner/routines/commands.ts=, =store.ts=, =gate.test.ts=, =test/routines.ts=). It adds ~readUntil~, ~memory~, and ~changes~ to what ~routineView~ prints, ~ama routine trial NAME on|off~ (none switched the trial before), and ~ama routine read NAME --until MS~, which marks the log book as read up to an entry.
-  - Shape: 8fe724b6 adds ~diff~ to a change entry of the log book, and the fixtures a Learned entry.
-- The page parts of steps 6 and 8, behind the seam (f2d7b622, dea8dc2b, e2cee921). Each posts to a route of its own; ~machineRoutines~ refuses it (marked lessismore) until its worker's command exists, and the key checks run it on the stand-in:
-  - "Start routine" (palette ~routine-start~, no key): machine, name (~routineNameError~), sandbox on by default (D9); then the keeper's conversation. Waits for the keeper worker's ~ama routine new~ (step 8).
-  - "wrong" (~w~) on a result: Robert's line, to the run by default, the keeper, or a new agent with profile, model, and effort (D6, D7, D19). Waits for step 8.
-  - The log book's change entries show their diff, a correction's as "Learned", and ~u~ undoes one after a confirm (step 8, D33). Waits for step 8.
-  - The opened routine lists the script changes that wait, with the approver's verdict and reason and the diff; RET or a button applies or rejects one (D14, P21). Waits for the sandbox worker (step 6).
-  - Each line of ~may~ has "take out" (P10), and a run's verdict block offers "allow for this routine" while its agent asks for a permission. Waits for step 6.
+  - Commits in other workers' files, small and on their own: d8712aa9, 057475d2, and c583aed3 in routines-core's (~routineView~ prints ~readUntil~, ~memory~, and ~changes~; ~ama routine trial NAME on|off~; ~ama routine read NAME --until MS~; ~readChanges~ sends the changes that wait and the newest 5 others), and c203b607 in routines-keeper's (~ama routine correct~ reads its line from stdin on "-").
+  - Shape: 8fe724b6 adds ~diff~ to a change entry of the log book, and the fixtures a Learned entry. 3e2dde27 moves the pages' paths (~routineKey~, ~routineAddress~, ~logAddress~) to =src/view/routines.ts=, where the runner's messages take them.
+- The page parts of steps 6 and 8 (f2d7b622, dea8dc2b, e2cee921; served in f2773b51). Each posts to a route of its own, and the key checks run each on the stand-in; the check over the real machine side runs the served ones:
+  - "Start routine" (palette ~routine-start~, no key): machine, name (~routineNameError~), sandbox on by default (D9). It runs ~ama routine create~, then shows the keeper's conversation.
+  - Talk to the keeper (~K~): an open keeper shows; else ~ama routine keeper~ resumes it, or starts a missing one, and it shows.
+  - "wrong" (~w~) on a result: Robert's line, to the run by default, the keeper, or a new agent with profile, model, and effort (D6, D7, D19), through ~ama routine correct~. The line goes on stdin, since a remote machine's shell parses each word of an SSH command again; the server takes a profile, a model, and an effort only as plain words.
+  - The log book's change entries show their diff, a correction's as "Learned", and ~u~ undoes one after a confirm, a keeper's change too, through ~ama routine undo~ (step 8, D33).
+  - Still waiting for the sandbox worker (step 6), refused by ~machineRoutines~ (marked lessismore): the opened routine's script changes that wait, with the approver's verdict and reason, the diff, and apply and reject (D14, P21); "take out" on each line of ~may~ (P10); and "allow for this routine" in a run's verdict block while its agent asks for a permission. Their text must go on stdin too.
+- From routines-triage and routines-messages: the Ledger's row and the opened routine name the limit that holds a waiting routine's events (~RoutineRecord.limit~); the limits' segment says what the routine used today and this week; the log book says when a message did not go out (~delivery~ and ~error~).
 - Facts found:
-  - The fixtures' bike-watch funnel reads 2 → 0 → 2: its checks give run 7 no ~passed~ or ~woke~ count, so the gate counts none of the runs that it woke.
   - A ~may~ line has no date, so the opened routine cannot say when "allow for this routine" added it.
+  - ~ama routine list~ names a folder with a bad name on stderr, which the machine client drops: the pages do not show it.
 - [X] The routines in the machine's watch, and the server's routes: the routes, the stream, the actions, and the real reader, with a key check over a scratch routines repo.
 - [X] The Ledger.
 - [X] The log book, beside it, which follows the Ledger's cursor.
