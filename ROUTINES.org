@@ -535,15 +535,25 @@ How the work runs:
 - [X] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
-** DOING 4: The pages [6/7]
+** DOING 4: The pages [7/7]
 - Needs: 1 for the data's shape. It starts on fixtures.
 - Who: routines-pages (worker of ~ama-bold-owl-k7nkp~), 2026-12-06
-- Result: the pages work on the fixtures, on branch ~routines-pages~ (6982ad48, key checks 495611b8). The server reads each machine's routines through one seam, ~RoutinesBackend~ in =src/server/routines.ts=: its default ~machineRoutines~ lists none until ~ama routine show --json~ exists (step 2), and tests pass ~fixtureRoutinesBackend~. Screenshots: =/tmp/ama-routines/screens/=. Facts found:
-  - No agent record names its routine yet, so the pages find a run by joining ~RoutineRun.agent~ with the agents of the machine that ~RoutineView.machine~ names (step 2's record field replaces the join).
+- Result: the pages work on the machines' real routines, on branch ~routines-pages~ (pages 6982ad48, key checks 495611b8, real reader 94040c80, check over the real machine side ffdb43a0). The branch waits for Robert's look at the pages before its merge into ~routines~. Screenshots and their index: =/tmp/ama-routines/screens/=.
+  - The server reads each machine's routines through one seam, ~RoutinesBackend~ in =src/server/routines.ts=. Its default, ~machineRoutines~, runs ~ama routine list --json~ through each machine's client, and the actions run ~ama routine pause [--until]~, ~resume [--skip]~, ~run~, ~trial NAME on|off~, and ~read --until~. Tests pass ~fixtureRoutinesBackend~.
+  - The server reads at a GET, at a page's connect, after each action, and once a minute while a frame page is open. It skips a read at a machine's connect: the minute's read covers it. A machine that fails keeps the routines of its last read, and the Ledger says since when, as the overview keeps an offline machine's agents.
+  - A run's agent is found by its record's ~routine~ (~{name, run}~), not by agent IDs.
+  - Commits in routines-core's files, small and on their own: d8712aa9 (=src/runner/routines/commands.ts=, =store.ts=, =gate.test.ts=, =test/routines.ts=). It adds ~readUntil~, ~memory~, and ~changes~ to what ~routineView~ prints, ~ama routine trial NAME on|off~ (none switched the trial before), and ~ama routine read NAME --until MS~, which marks the log book as read up to an entry.
+  - Shape: 8fe724b6 adds ~diff~ to a change entry of the log book, and the fixtures a Learned entry.
+- The page parts of steps 6 and 8, behind the seam (f2d7b622, dea8dc2b, e2cee921). Each posts to a route of its own; ~machineRoutines~ refuses it (marked lessismore) until its worker's command exists, and the key checks run it on the stand-in:
+  - "Start routine" (palette ~routine-start~, no key): machine, name (~routineNameError~), sandbox on by default (D9); then the keeper's conversation. Waits for the keeper worker's ~ama routine new~ (step 8).
+  - "wrong" (~w~) on a result: Robert's line, to the run by default, the keeper, or a new agent with profile, model, and effort (D6, D7, D19). Waits for step 8.
+  - The log book's change entries show their diff, a correction's as "Learned", and ~u~ undoes one after a confirm (step 8, D33). Waits for step 8.
+  - The opened routine lists the script changes that wait, with the approver's verdict and reason and the diff; RET or a button applies or rejects one (D14, P21). Waits for the sandbox worker (step 6).
+  - Each line of ~may~ has "take out" (P10), and a run's verdict block offers "allow for this routine" while its agent asks for a permission. Waits for step 6.
+- Facts found:
   - The fixtures' bike-watch funnel reads 2 → 0 → 2: its checks give run 7 no ~passed~ or ~woke~ count, so the gate counts none of the runs that it woke.
-  - ~routineState~ derives ~asks~ from an open run that needs Robert, not from a script change in state ~asks~; the log book and the overview's segment count both.
-  - Shape fields added: ~RoutineRecord.readUntil~ (what is new), ~RoutineView.memory~, and ~RoutineView.changes~ (script changes that ask).
-- [ ] The routines in the machine's watch, and the server's routes. The routes, the stream, and the actions are done; the machine's side waits for step 2's ~ama routine show --json~.
+  - A ~may~ line has no date, so the opened routine cannot say when "allow for this routine" added it.
+- [X] The routines in the machine's watch, and the server's routes: the routes, the stream, the actions, and the real reader, with a key check over a scratch routines repo.
 - [X] The Ledger.
 - [X] The log book, beside it, which follows the Ledger's cursor.
 - [X] A routine, opened, with the trial's switch and the sandbox entry.
