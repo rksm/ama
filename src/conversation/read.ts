@@ -1597,6 +1597,10 @@ function parseLine(
   bytes: number,
   previous: unknown,
 ): { entries: Entry[]; items: Item[]; line: unknown } {
+  // lessismore: a cut line is no tool result to the branch reader, so a
+  // Claude rewind to the call of a result above 1 MB shows on the page and
+  // in a follower as a cache miss, where the stats' read sees the rewind.
+  // Revisit when such a rewind shows up in a real session.
   if (bytes > LINE_BYTES) {
     const large = { ...largeItem(text, bytes), at, n: 0 };
     return { entries: [large], items: [], line: large };
