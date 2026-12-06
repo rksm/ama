@@ -465,6 +465,10 @@
   #conversation-notes:has(> .card-box) {
     position: relative;
   }
+  /* A block's content-visibility contains its paint, which would cut the box at the block's end. */
+  #entries > .entry:has(> .card-box) {
+    content-visibility: visible;
+  }
   .card-box {
     position: absolute;
     z-index: 3;
