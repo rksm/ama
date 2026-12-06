@@ -5,7 +5,8 @@
 // a copy of its notes, and the seen-list stays as it is. It reads the
 // working folder, so that the keeper rehearses a change before its commit.
 
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -15,9 +16,15 @@ import type {
 } from "../../view/routines.ts";
 import { parseLines, runCheck } from "./check.ts";
 import { readRoutine, WATCH } from "./files.ts";
-import { type GateItem, sortEvents } from "./gate.ts";
+import { sortEvents } from "./gate.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
-import { EVENTS, readLines, readRoutineRecord } from "./store.ts";
+import {
+  EVENTS,
+  readLines,
+  readRoutineRecord,
+  readSeen,
+  withLock,
+} from "./store.ts";
 
 /** The file of a routine's test events: event lines, each with `wake`. */
 export const TEST_EVENTS = "test-events.jsonl";
@@ -55,10 +62,15 @@ export interface Wake {
 
 export interface TestResult extends Wake {
   expected: boolean;
-  woke: boolean;
-  /** Why it did not wake: the script's drop, the triage's label, or the cap. */
+  /** Null when the gate could not judge it: past the cap, or a failed triage call. */
+  woke: boolean | null;
+  /** Why it did not wake: the script's drop, the triage's label, or why it was not judged. */
   why: string | null;
 }
+
+const NOT_ASKED = "not asked: past the rehearsal's triage calls";
+const TRIAGE_FAILED = "the triage failed";
+const NOT_JUDGED = [NOT_ASKED, TRIAGE_FAILED];
 
 export interface Rehearsal {
   name: string;
@@ -82,42 +94,56 @@ export async function rehearse(
   if (!read.settings)
     throw new Error(`${ctx.name} does not rehearse: ${read.error}`);
   const settings = read.settings;
-  const record = await readRoutineRecord(ctx.state);
-  // A run's files stay in the folder until its end (P18), and the
-  // rehearsal runs the folder's script outside the sandbox.
-  if (record?.openRun)
-    throw new Error(
-      `run ${record.openRun} of ${ctx.name} is open: rehearse after its end`,
-    );
-  const now = Date.now();
-
   const tests = await readTests(join(ctx.folder, TEST_EVENTS));
+  const now = Date.now();
+  // A run's files stay in the folder until its end (P18), and the check
+  // runs the folder's script outside the sandbox: under the routine's lock,
+  // so that no run starts meanwhile.
+  const { record, check, seen } = await withLock(ctx.state, async () => {
+    const record = await readRoutineRecord(ctx.state);
+    if (record?.openRun)
+      throw new Error(
+        `run ${record.openRun} of ${ctx.name} is open: rehearse after its end`,
+      );
+    const seen = await readSeen(ctx.state);
+    for (const id of record?.unseen ?? []) seen.add(id);
+    return { record, check: await checkNow(ctx), seen };
+  });
+
   const testSorted = sortEvents(
     tests.map((t) => ({ line: t.line, source: "inbox", planned: now })),
     new Set(),
     now,
   );
 
+  // The recorded events go through the gate again, past the seen-list; the
+  // check's events stop at it, as at a tick, and at the recorded ones.
   const since = now - RECORDED_DAYS * DAY;
   const recorded = (await readLines<RoutineEvent>(ctx.state, EVENTS)).filter(
     (e) => e.at >= since,
   );
-  const check = await checkNow(ctx);
-  const items: GateItem[] = [
-    ...recorded.map((e) => ({
+  for (const e of recorded) seen.add(e.id);
+  const fromRecords = sortEvents(
+    recorded.map((e) => ({
       line: e.line,
       source: e.source,
       planned: e.planned,
     })),
-    ...(check?.lines ?? []).map((line) => ({
+    new Set(),
+    now,
+  );
+  const fromCheck = sortEvents(
+    (check?.lines ?? []).map((line) => ({
       line,
       source: "watch" as const,
       planned: now,
     })),
-  ];
-  // The recorded events first, so that the check's events that ama has
-  // already seen count as seen.
-  const sorted = sortEvents(items, new Set(), now);
+    seen,
+    now,
+  );
+  const drops = { ...fromRecords.drops };
+  for (const [reason, n] of Object.entries(fromCheck.drops))
+    drops[reason] = (drops[reason] ?? 0) + n;
 
   // The triage, test events first, up to MAX_TRIAGE calls.
   let calls = 0;
@@ -125,14 +151,14 @@ export async function rehearse(
     const triage = settings.gate.triage;
     if (!triage) return { wakes: true, label: null, why: null };
     if (calls >= MAX_TRIAGE)
-      return { wakes: false, label: null, why: "not asked" };
+      return { wakes: false, label: null, why: NOT_ASKED };
     calls++;
     try {
       const label = await seams.triage(ctx, triage, event);
       const wakes = label === null || triage.wakeOn.includes(label);
       return { wakes, label, why: wakes ? null : `triage: ${label}` };
     } catch {
-      return { wakes: false, label: null, why: "the triage failed" };
+      return { wakes: false, label: null, why: TRIAGE_FAILED };
     }
   };
   const shouldWake = new Map(tests.map((t) => [t.line.id, t.wake]));
@@ -146,7 +172,7 @@ export async function rehearse(
       ...wakeOf(event, label),
       source: TEST_EVENTS,
       expected: shouldWake.get(event.id) === true,
-      woke: why === null,
+      woke: why === null ? true : NOT_JUDGED.includes(why) ? null : false,
       why,
     });
   for (const event of testSorted.dropped)
@@ -161,9 +187,9 @@ export async function rehearse(
   }
 
   const funnel: Funnel = {
-    events: items.length,
-    seen: sorted.seen,
-    dropped: sorted.drops,
+    events: recorded.length + (check?.lines.length ?? 0),
+    seen: fromRecords.seen + fromCheck.seen,
+    dropped: drops,
     triaged: {},
     unasked: 0,
     failed: 0,
@@ -173,24 +199,26 @@ export async function rehearse(
   // The times of the recorded events that wake, for the runs per week.
   const recordedAt = new Map(recorded.map((e) => [e.id, e.at]));
   const wakeTimes: number[] = [];
-  for (const event of sorted.fresh) {
+  for (const event of [...fromRecords.fresh, ...fromCheck.fresh]) {
     const { wakes: woke, label, why } = await judge(event);
     if (woke) {
       wakes.push(wakeOf(event, label));
       const at = recordedAt.get(event.id);
       if (at !== undefined) wakeTimes.push(at);
-    } else if (why === "not asked") funnel.unasked++;
-    else if (why === "the triage failed") funnel.failed++;
+    } else if (why === NOT_ASKED) funnel.unasked++;
+    else if (why === TRIAGE_FAILED) funnel.failed++;
     else if (label !== null)
       funnel.triaged[label] = (funnel.triaged[label] ?? 0) + 1;
   }
   funnel.wakes = wakes.length;
 
   // The rates come from the recorded events alone: the check now may hold
-  // a backlog. A routine that is off has none.
-  const days = record
-    ? Math.max(1, Math.min(RECORDED_DAYS, (now - record.createdAt) / DAY))
-    : 0;
+  // a backlog. A routine that is off has none, and events past the cap
+  // leave the wakes unknown.
+  const days =
+    record && funnel.unasked === 0
+      ? Math.max(1, Math.min(RECORDED_DAYS, (now - record.createdAt) / DAY))
+      : 0;
   const triageCalls = settings.gate.triage
     ? recorded.filter((e) => e.fate.kind !== "dropped").length
     : 0;
@@ -222,18 +250,26 @@ async function readTests(file: string): Promise<TestEvent[]> {
     .catch(() => "");
   const lines = parseLines(text);
   if (!Array.isArray(lines)) throw new Error(`${TEST_EVENTS}: ${lines.detail}`);
+  const ids = new Set<string>();
   return lines.map(({ wake, ...line }, i) => {
     if (typeof wake !== "boolean")
       throw new Error(
         `${TEST_EVENTS}: the event ${i + 1} (${line.id}) needs "wake": true or false`,
       );
+    if (ids.has(line.id))
+      throw new Error(
+        `${TEST_EVENTS}: the event ${i + 1} has the ID ${line.id} of an earlier one`,
+      );
+    ids.add(line.id);
     return { line, wake };
   });
 }
 
 /**
  * One check of the working folder's watch script, from a copy of the folder
- * with a copy of the scripts' notes, so that it changes neither.
+ * with a copy of the scripts' notes, so that it changes neither. The copy
+ * keeps its links as they are, and a script that writes through
+ * $AMA_ROUTINE_FOLDER writes the working folder, as at a tick.
  */
 async function checkNow(
   ctx: RoutineContext,
@@ -242,11 +278,16 @@ async function checkNow(
   const scratch = await mkdtemp(join(tmpdir(), "ama-rehearse-"));
   try {
     const copy = join(scratch, ctx.name);
-    await cp(ctx.folder, copy, { recursive: true });
+    await cp(ctx.folder, copy, { recursive: true, verbatimSymlinks: true });
     await rm(join(copy, "state"), { recursive: true, force: true });
-    await cp(join(ctx.state, "state"), join(copy, "state"), {
-      recursive: true,
-    }).catch(() => {});
+    // A routine that never ticked has no notes yet, but has ./state/.
+    const notes = join(ctx.state, "state");
+    if (existsSync(notes))
+      await cp(notes, join(copy, "state"), {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
+    else await mkdir(join(copy, "state"));
     const result = await runCheck(join(copy, WATCH), copy, {
       ...ctx.env,
       AMA_ROUTINE_FOLDER: ctx.folder,
@@ -364,20 +405,29 @@ export function rehearsalText(r: Rehearsal): string {
   }
   if (r.tests.length === 0) lines.push(`Test events: none in ${TEST_EVENTS}.`);
   else {
-    const wrong = r.tests.filter((t) => t.woke !== t.expected);
+    const open = r.tests.filter((t) => t.woke === null);
+    const wrong = r.tests.filter(
+      (t) => t.woke !== null && t.woke !== t.expected,
+    );
+    const right = r.tests.length - open.length - wrong.length;
     lines.push(
-      `Test events: ${r.tests.length - wrong.length} of ${r.tests.length} right.`,
+      `Test events: ${right} of ${r.tests.length} right${open.length ? `, ${open.length} not judged` : ""}.`,
     );
     for (const t of wrong)
       lines.push(
         `  wrong: ${t.title} (${t.id}) should ${t.expected ? "wake" : "not wake"}, but ${t.woke ? "wakes" : `does not: ${t.why}`}`,
       );
+    for (const t of open)
+      lines.push(`  not judged: ${t.title} (${t.id}): ${t.why}`);
   }
   const c = r.cost;
   const money = (d: number) => `$${d.toFixed(2)}`;
+  const noRate = f.unasked
+    ? "the triage judged only some of the events, so no rate"
+    : "no recorded events yet, so no rate";
   lines.push(
     c.perWeek === null
-      ? `Cost: no recorded events yet, so no rate. About ${money(c.perRun)} a run and $${c.perTriage} a triage call.`
+      ? `Cost: ${noRate}. About ${money(c.perRun)} a run and $${c.perTriage} a triage call.`
       : `Cost: about ${money(c.perWeek)} a week: ${c.runsPerWeek?.toFixed(1)} runs at ${money(c.perRun)} and ${c.triagePerWeek?.toFixed(0)} triage calls at $${c.perTriage}.`,
   );
   return lines.join("\n");

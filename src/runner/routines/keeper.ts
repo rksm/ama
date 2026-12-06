@@ -5,11 +5,13 @@
 // his works (D33), and commits through `ama routine commit` (P27), whose
 // entries in the log book name the keeper.
 
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keeperId } from "../../view/routines.ts";
 import { shownRecord } from "../units.ts";
 import {
+  atHead,
   createRoutine,
   ensureRepo,
   parseSandbox,
@@ -39,22 +41,41 @@ export async function createWithKeeper(
   const repo = join(ctx.folder, "..");
   await ensureRepo(repo, ctx.env);
   await withRepo(repo, async () => {
-    // The entry goes first: a routine whose create stops before its entry
-    // would run in the sandbox that Robert did not want.
-    if (!sandbox) await addSandboxOff(repo, ctx);
+    // Every check before the first write: an entry of another routine of
+    // the same name would change how that routine runs.
+    if (existsSync(ctx.folder))
+      throw new Error(
+        `the routine ${ctx.name} exists: start or resume its keeper with ama routine keeper ${ctx.name}`,
+      );
+    const file = join(repo, SANDBOX_FILE);
+    const text = await Bun.file(file)
+      .text()
+      .catch(() => "");
+    const head = (await atHead(repo, SANDBOX_FILE, ctx.env)) ?? "";
+    if ([text, head].some((t) => Object.hasOwn(parseSandbox(t), ctx.name)))
+      throw new Error(`${SANDBOX_FILE} has an entry for ${ctx.name} already`);
+    if (!sandbox) {
+      // Its commit takes the whole file, which holds only what HEAD has.
+      if (text !== head)
+        throw new Error(
+          `${SANDBOX_FILE} has changes that are not committed: commit them with ama routine commit NAME --sandbox first`,
+        );
+      // The entry goes first: a routine whose create stops before its entry
+      // would run in the sandbox that Robert did not want.
+      await addSandboxOff(repo, file, text, ctx);
+    }
     await createRoutine(repo, ctx.name, ctx.env);
   });
   return talkToKeeper(ctx, keeperPrompt(ctx, sandbox), choice);
 }
 
-/** Adds and commits `NAME: {sandbox: off}` to SANDBOX.yaml. Call it under withRepo. */
-async function addSandboxOff(repo: string, ctx: RoutineContext) {
-  const file = join(repo, SANDBOX_FILE);
-  const text = await Bun.file(file)
-    .text()
-    .catch(() => "");
-  if (Object.hasOwn(parseSandbox(text), ctx.name))
-    throw new Error(`${SANDBOX_FILE} has an entry for ${ctx.name} already`);
+/** Adds and commits `NAME: {sandbox: off}` to SANDBOX.yaml, whose text is `text`. Call it under withRepo. */
+async function addSandboxOff(
+  repo: string,
+  file: string,
+  text: string,
+  ctx: RoutineContext,
+) {
   const gap = text === "" || text.endsWith("\n") ? "" : "\n";
   await writeFile(file, `${text}${gap}${ctx.name}:\n  sandbox: off\n`);
   await commitPaths(
@@ -108,7 +129,7 @@ export async function startAgent(
 }
 
 /** The keeper's first prompt. Its instructions are the skill `keeper`. */
-function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
+export function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
   return `You are the keeper of the new routine ${ctx.name}: you build it with Robert, rehearse it, and hand it to him to turn on. Your folder is the routine's folder, ${ctx.folder}, in the machine's repo of routines.
 
 Run \`ama skill keeper\` first, and read all of it: it says how a routine works, what you write, and in which order.

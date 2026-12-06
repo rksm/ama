@@ -23,7 +23,7 @@ import {
   type Verdict,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
-import { git } from "./git.ts";
+import { commitPaths, git } from "./git.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -180,8 +180,7 @@ export async function createRoutine(
     join(dir, ROUTINE_FILE),
     "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n",
   );
-  await git(repo, ["add", name], env);
-  await git(repo, ["commit", "--quiet", "-m", `New routine ${name}`], env);
+  await commitPaths(repo, [name], `New routine ${name}`, env);
   return dir;
 }
 

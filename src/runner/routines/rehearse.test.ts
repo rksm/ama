@@ -3,7 +3,14 @@
 // It starts no agent and leaves the routine's record and notes alone.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routineCommand } from "./commands.ts";
@@ -108,4 +115,45 @@ test("a rehearsal runs the gate on recorded, new, and test events, and changes n
   expect(await readFile(notes, "utf8")).toBe("x\n");
   expect(await readSeen(ctx.state)).toEqual(seen);
   expect(await Bun.file(join(folder, "state")).exists()).toBe(false);
+});
+
+test("a new routine rehearses with ./state/ and its seen-list, and counts a failed triage as not judged", async () => {
+  const folder = await createRoutine(m.repo, "fresh", m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n---\nWatch.\n",
+  );
+  const watch = join(folder, "watch");
+  await writeFile(
+    watch,
+    `#!/bin/sh\nset -e\ndate > ./state/last\necho '{"id":"old","kind":"bike"}'\necho '{"id":"new","kind":"bike"}'\n`,
+  );
+  await chmod(watch, 0o755);
+  const ctx = routineContext(m, "fresh");
+  // An ID that ama saw long ago, past the recorded events' two weeks.
+  await mkdir(ctx.state, { recursive: true });
+  await writeFile(join(ctx.state, "seen"), "old\n");
+  await writeFile(
+    join(folder, TEST_EVENTS),
+    '{"id":"t1","kind":"fail","wake":false}\n',
+  );
+  const failing: Seams = {
+    ...seams,
+    async triage(c, t, event) {
+      if (event.line.kind === "fail") throw new Error("the model is down");
+      return seams.triage(c, t, event);
+    },
+  };
+  const r = await rehearse(ctx, failing);
+  expect(r.check).toEqual({ events: 2, failure: null });
+  expect(r.funnel.seen).toBe(1);
+  expect(r.wakes.map((w) => w.id)).toEqual(["new"]);
+  expect(r.tests.map((t) => [t.id, t.woke])).toEqual([["t1", null]]);
+  expect(r.cost.perWeek).toBeNull();
+
+  await writeFile(
+    join(folder, TEST_EVENTS),
+    '{"id":"t1","wake":true}\n{"id":"t1","wake":false}\n',
+  );
+  await expect(rehearse(ctx, failing)).rejects.toThrow("of an earlier one");
 });
