@@ -43,6 +43,13 @@ The workers of the first wave, started 2026-12-06 15:40:
 | ~routines-pages~ | ~routines-pages~ | Step 4 on fixtures, then the server's reader of the machines' routines and the page side of steps 6 and 8. |
 | ~routines-messages~ | ~routines-messages~ | Step 7: ~ama routine tell~, the kinds of message, the limit per day, the urgent message, and the digest. |
 
+The state on 2026-12-06, 18:40:
+
+- The branch ~routines~ holds the machine's side of steps 0 to 3 and 5 to 9: the files, the gate, the tick, the runs, the timer's units, the listener and the webhook, the triage, the limits and the cost, the sandbox with ~may~ and the approver, the messages, and the keeper with the rehearsal and corrections. Each part went through its worker's review rounds. Each step's block says what its worker built, found, and left.
+- The pages (step 4) and their wiring to the machines are on the branch ~routines-pages~. They wait for Robert's look at the screenshots.
+- ~just routines-live~ runs one routine from a made-up event through the real triage call and a real run to ama's commit, outside and inside the sandbox.
+- What waits for Robert: the proposals P25 to P29, the open points O20 and O21, the points "for Robert to decide" in the blocks of steps 5 to 8, the Telegram bot with its token and chat (none exists), the cluster's login (F23), the pages, and step 10's talk with the keeper.
+
 * Goal
 
 Robert's words, on 2026-12-06:
