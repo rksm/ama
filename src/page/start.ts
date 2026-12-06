@@ -1,8 +1,9 @@
 // What the frame does first: it refuses to run in a frame of another page,
 // and it shows the theme that the overview's menu saved. The pages also
 // share config.yaml's max-width, the conversation page its conversation
-// section, the overview its overview section, the overview and the conversation page their prompt height, its
-// completion settings, and its emacs-selection, and every page its keys,
+// section, the overview its overview section, the overview and the
+// conversation page their prompt height, its completion settings, and its
+// emacs-selection, and every page its keys,
 // its key-hints, its windmove-prompts, its open-files, and its open-links.
 // The frame (frame.ts) saves them in the saved view each time the server
 // sends config.yaml, and the pages read them there.
