@@ -35,6 +35,12 @@ export interface RoutineContext {
   /** The folder of ama's record of it. */
   state: string;
   env: Env;
+  /**
+   * The problems that this tick found, one line each, such as a failed
+   * commit. The tick prints a problem only when it starts and when it
+   * ends, not at each tick that it lasts.
+   */
+  problems: string[];
 }
 
 export interface Seams {
@@ -82,9 +88,11 @@ export interface Seams {
     routine: RoutineContext,
   ): Promise<"runs" | "started" | { ended: string }>;
   /**
-   * Ends the routine's listener, if one runs: the tick calls it at each look
-   * at a routine without `listen` in its last commit, such as one that
-   * Robert removed or renamed.
+   * Ends the routine's listener, if one runs, as stopListener(session,
+   * routine, record, env) of the worker routines-timer does: the tick calls
+   * it at each look at a routine without `listen` in its last commit, such
+   * as one that Robert removed or renamed. It holds the routine's lock but
+   * not the inbox's, so the listener's last lines still reach the inbox.
    */
   stopListener(routine: RoutineContext): Promise<void>;
 }

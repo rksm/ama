@@ -9,6 +9,7 @@
 // - events.jsonl: each new event with what the gate made of it
 // - checks.jsonl: one line per check
 // - runs/<n>.json: one file per run, written whole, and runs/<n>/outbox/
+// - changes/<id>.json: one file per script change (P18, P25), written whole
 // - log.jsonl: the log book's entries
 // - copy/<key>/: the copy of the scripts of the last commit (P27), and
 //   state/: the scripts' own notes, which the copy links as ./state
@@ -36,6 +37,7 @@ import {
   type RoutineRecord,
   type RoutineRun,
   routineNameError,
+  type ScriptChange,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -49,6 +51,7 @@ export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
 const RUNS = "runs";
+const CHANGES = "changes";
 
 /** The folder of a routine's record in the session. */
 export function routineStateDir(
@@ -244,6 +247,28 @@ export async function takeInbox(dir: string): Promise<EventLine[]> {
 
 export async function dropTaken(dir: string): Promise<void> {
   await rm(join(dir, TAKEN), { force: true });
+}
+
+/** Writes a script change, whole, as changes/<id>.json. */
+export async function writeChange(
+  dir: string,
+  change: ScriptChange,
+): Promise<void> {
+  await mkdir(join(dir, CHANGES), { recursive: true });
+  await writeWhole(join(dir, CHANGES, `${change.id}.json`), change);
+}
+
+/** The routine's script changes, oldest first. */
+export async function readChanges(dir: string): Promise<ScriptChange[]> {
+  const names = await readdir(join(dir, CHANGES)).catch(() => []);
+  const changes = await Promise.all(
+    names
+      .filter((n) => n.endsWith(".json"))
+      .map((n) => readJson<ScriptChange>(join(dir, CHANGES, n))),
+  );
+  return changes
+    .filter((c): c is ScriptChange => c !== null)
+    .sort((a, b) => a.at - b.at);
 }
 
 export const addLog = (dir: string, entries: LogEntry[]) =>

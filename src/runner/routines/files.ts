@@ -193,9 +193,12 @@ export async function listRoutines(repo: string): Promise<string[]> {
   } catch {
     return [];
   }
+  // lessismore: a subfolder whose name is no routine's name is left out
+  // without a word. Revisit when Robert makes routines' folders by hand.
   return entries
     .filter(
-      (e) => !e.startsWith(".") && existsSync(join(repo, e, ROUTINE_FILE)),
+      (e) =>
+        routineNameError(e) === null && existsSync(join(repo, e, ROUTINE_FILE)),
     )
     .sort();
 }

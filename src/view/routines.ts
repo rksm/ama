@@ -438,17 +438,22 @@ export function failureWait(failures: number): number {
   return FAILURE_WAITS[failures - 1] ?? (failures > 0 ? BROKEN_WAIT : 0);
 }
 
-/** A routine's state, from its record, its settings, and the time. */
+/**
+ * A routine's state, from its record, its settings, the time, the open
+ * run's verdict, and the number of script changes that wait for Robert.
+ */
 export function routineState(
   record: RoutineRecord | null,
   settings: RoutineSettings | null,
   now: number,
   openVerdict: Verdict | null = null,
+  changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
   if (record.paused && (record.paused.until ?? Infinity) > now) return "paused";
   if (record.broken || !settings) return "broken";
-  if (openVerdict === "needs-you") return "asks";
+  // A run or a script change waits for Robert (P14).
+  if (openVerdict === "needs-you" || changesAsking > 0) return "asks";
   if (
     settings.budget.runsPerDay !== null &&
     record.waiting.length > 0 &&

@@ -29,7 +29,6 @@ import {
 import { send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
-import { writeWhole } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
 import { parseRoutine, ROUTINE_FILE } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
@@ -39,6 +38,7 @@ import {
   addLog,
   crashPoint,
   readRun,
+  writeChange,
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
@@ -164,9 +164,7 @@ async function takeOutbox(
 ): Promise<(() => Promise<void>)[]> {
   const { requests, problems } = await readOutbox(outboxDir(ctx.state, run.n));
   for (const problem of problems) {
-    console.error(
-      `${ctx.name} run ${run.n}: a request that ama refused: ${problem}`,
-    );
+    ctx.problems.push(`run ${run.n}: a request that ama refused: ${problem}`);
   }
   const removes: (() => Promise<void>)[] = [];
   for (const { request, done } of requests) {
@@ -223,8 +221,10 @@ async function lookAt(
   if (ended) {
     if (agent && !agent.closed) {
       // The run closes itself at its turn's end; one that stays open, or
-      // works on past its minutes, closes now.
-      if (isIdle(agent) || overTime) await closeAgent(ctx, run.agent);
+      // works on past its minutes, closes now. Not in the tick that took
+      // its verdict: the agent was read before, and closes at once then.
+      if (run.endedAt !== now && (isIdle(agent) || overTime))
+        await closeAgent(ctx, run.agent);
       return false;
     }
     // The run stays open until its commit works, so a failed commit runs again at the next tick.
@@ -428,7 +428,7 @@ async function finishRun(
     await addLog(ctx.state, log);
     return true;
   } catch (err) {
-    console.error(`${ctx.name} run ${run.n}: no commit: ${errorMessage(err)}`);
+    ctx.problems.push(`run ${run.n}: no commit: ${errorMessage(err)}`);
     return false;
   }
 }
@@ -499,8 +499,7 @@ export async function commitRun(
       commit: null,
     };
     // The change's file first, so a crash before the undo loses no change.
-    await mkdir(join(ctx.state, "changes"), { recursive: true });
-    await writeWhole(join(ctx.state, "changes", `${change.id}.json`), change);
+    await writeChange(ctx.state, change);
     await git(repo, ["reset", "--quiet", "--", path], ctx.env);
     const tracked = await git(
       repo,
@@ -630,7 +629,8 @@ async function prompt(
  */
 async function closeAgent(ctx: RoutineContext, id: string): Promise<void> {
   await send(sessionPaths(ctx.session, ctx.env), id, { type: "close" }).catch(
-    (err) => console.error(`the close of ${id} failed: ${errorMessage(err)}`),
+    (err) =>
+      ctx.problems.push(`the close of ${id} failed: ${errorMessage(err)}`),
   );
 }
 
