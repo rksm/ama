@@ -16,7 +16,8 @@ import type { Guard, Harness } from "../record.ts";
  * The names in a routine's folder that stay closed to a run also while they
  * do not exist: the scripts that the tick runs (D14), the scripts' own
  * notes, git, and what direnv or a harness would load from the folder, since
- * an agent that Robert starts there runs without the sandbox.
+ * an agent that Robert starts there runs without the sandbox. Only the top
+ * level: such a name deeper down, as in notes/, is the run's end's to undo.
  */
 const CLOSED = [
   "watch",

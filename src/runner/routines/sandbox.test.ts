@@ -53,25 +53,29 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
 test("the folder's names at the start and the names a harness loads are closed", () => {
   const { guard } = runStart(place, DEFAULT_SANDBOX, noBudget, "claude");
   const closed = guard?.sandbox?.filesystem?.denyWrite ?? [];
-  // What exists, what the tick runs, git, and what each harness loads.
-  for (const name of [
-    "watch",
-    "lib",
-    "listen",
-    ".git",
-    ".claude",
-    "CLAUDE.local.md",
-    ".codex",
-    "AGENTS.override.md",
-    ".pi",
-    ".agents",
-    "GEMINI.md",
-  ]) {
-    expect(closed).toContain(`${folder}/${name}`);
-  }
-  for (const name of ["ROUTINE.md", "memory.md", "notes"]) {
-    expect(closed).not.toContain(`${folder}/${name}`);
-  }
+  // What exists, what the tick runs, git, and what direnv and each harness
+  // load; not ROUTINE.md, memory.md, and notes/.
+  expect(closed.map((path) => path.slice(folder.length + 1)).sort()).toEqual(
+    [
+      "watch",
+      "lib",
+      "listen",
+      "state",
+      ".git",
+      ".envrc",
+      ".claude",
+      ".mcp.json",
+      "CLAUDE.md",
+      "CLAUDE.local.md",
+      "AGENTS.md",
+      "AGENTS.override.md",
+      "GEMINI.md",
+      ".codex",
+      ".pi",
+      ".agents",
+      ".agent",
+    ].sort(),
+  );
   const deny = guard?.settings?.permissions?.deny ?? [];
   expect(deny).toContain(`Edit(/${folder}/lib)`);
   expect(deny).toContain(`Edit(/${folder}/lib/**)`);

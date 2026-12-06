@@ -1291,8 +1291,9 @@ const LOGIN = [
  * and no MCP server: the profile's config folder can allow every command
  * and WebFetch, which the sandbox's domains do not cover, and a hook or an
  * MCP server of either runs outside the sandbox (step 0's Result). Its
- * commands see only the variables of SHOWN, and not Claude's login or the
- * keys that the runner's unit, a profile, or direnv give Claude. A profile's command and
+ * commands see, of the environment that ama gives Claude, only the variables
+ * of SHOWN, and never Claude's login; what a profile's wrapper adds after
+ * ama, such as ANTHROPIC_BASE_URL, they see too. A profile's command and
  * args are Robert's config, and the guard trusts them.
  */
 function guardOptions(
