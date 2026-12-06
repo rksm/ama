@@ -5,6 +5,7 @@
 // machine's commands will, so a check sees the page follow them.
 
 import { fixtureRoutines } from "../../view/fixtures/routines.ts";
+import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
   type RoutineView,
@@ -70,6 +71,16 @@ export function fixtureRoutinesBackend(
       if (fails) throw new Error(fails);
       first ??= target.id;
       return target.id === first ? structuredClone(views) : [];
+    },
+    // A few weeks of made-up rows, with each routine's state of now.
+    stats: async (target) => {
+      if (fails) throw new Error(fails);
+      first ??= target.id;
+      if (target.id !== first) return [];
+      return fixtureRoutineStats(now).map((rows) => ({
+        ...rows,
+        state: views.find((v) => v.name === rows.name)?.state ?? rows.state,
+      }));
     },
     pause: async (target, name, until) => {
       const view = find(target, name);

@@ -16,6 +16,10 @@ import {
   routineNameError,
   runAgentId,
 } from "../view/routines.ts";
+import type {
+  RoutineStatsJson,
+  RoutinesStatsJson,
+} from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -40,6 +44,8 @@ export interface RoutinesJson {
  */
 export interface RoutinesBackend {
   list(target: Target): Promise<RoutineView[]>;
+  /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
+  stats(target: Target): Promise<RoutineStatsJson[]>;
   /** Robert's pause (P9), until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
   /** The end of a pause, with or without a catch-up of the events that waited (P9). */
@@ -125,6 +131,9 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files"> = {
   },
 };
 
+/** What a machine whose ama predates `ama routine stats` says to it: it then has no rows. */
+const OLDER_STATS = "no command routine stats";
+
 /**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
@@ -165,6 +174,20 @@ export function machineRoutines(
         .split("\n")
         .filter((line) => line.trim())
         .map((line) => ({ ...OLDER, ...JSON.parse(line) }) as RoutineView);
+    },
+    async stats(target) {
+      let out: string;
+      try {
+        out = await routine(target, ["stats"]);
+      } catch (err) {
+        // A machine whose ama predates the command has no rows yet.
+        if (errorMessage(err).includes(OLDER_STATS)) return [];
+        throw err;
+      }
+      return out
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as RoutineStatsJson);
     },
     pause: (target, name, until) =>
       action(target, [
@@ -284,6 +307,8 @@ export class Routines {
    * machine never replaces a newer one, and the time of its last answer.
    */
   private readonly reads = new Map<string, { n: number; at: number | null }>();
+  /** Each machine's last rows for the stats page, by its label. */
+  private readonly statsRows = new Map<string, RoutineStatsJson[]>();
 
   /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
@@ -362,6 +387,34 @@ export class Routines {
     // as the week's funnel and "Today", move with it.
     this.store.routinesChanged(this.json);
     return this.json;
+  }
+
+  /**
+   * GET /api/routines/stats: each machine's routines' rows for the stats
+   * page, read anew at each request, as the page asks when it opens and at
+   * its reload. A machine that fails keeps the rows of its last read.
+   */
+  async respondStats(req: Request): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const errors: RoutinesStatsJson["errors"] = [];
+    await Promise.all(
+      this.targets.map(async (target) => {
+        try {
+          const rows = await this.backend.stats(target);
+          this.statsRows.set(
+            target.label,
+            rows.map((r) => ({ ...r, machine: target.label })),
+          );
+        } catch (err) {
+          errors.push({ machine: target.label, error: errorMessage(err) });
+        }
+      }),
+    );
+    const json: RoutinesStatsJson = {
+      routines: this.targets.flatMap((t) => this.statsRows.get(t.label) ?? []),
+      errors,
+    };
+    return Response.json(json);
   }
 
   /** GET /api/routines: reads anew. */

@@ -23,6 +23,7 @@ import {
 import { listSubagents } from "../conversation/subagents.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { ROUTINES_WORKSPACE } from "../view/routines.ts";
 import {
   type PricesJson,
   projectOf,
@@ -457,11 +458,15 @@ export class Stats {
           : projectOf(record.cwd ?? "", folders),
         kind: job.sub
           ? "worker"
-          : isMetaProfile(record.runner.profile)
-            ? "meta"
-            : job.labels.includes("scratch")
-              ? "scratch"
-              : "agent",
+          : record.runner.routine
+            ? "routine"
+            : record.workspaceId === ROUTINES_WORKSPACE
+              ? "keeper"
+              : isMetaProfile(record.runner.profile)
+                ? "meta"
+                : job.labels.includes("scratch")
+                  ? "scratch"
+                  : "agent",
         parent:
           record.runner.parent !== null
             ? `${target.label}:${record.runner.parent}`

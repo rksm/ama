@@ -10,6 +10,7 @@ import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage } from "../../shared/errors.ts";
 import {
+  type CheckLine,
   dayOf,
   keeperId,
   type LogEntry,
@@ -58,6 +59,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { SEAMS } from "./seams.ts";
+import { statsRows } from "./stats.ts";
 import {
   addEvents,
   addInbox,
@@ -109,6 +111,10 @@ export const USAGE = `Usage:
       Lists the routines of this machine's repo, one line each: the state,
       the trial, the next check, the open run, and the waiting events.
       With --json, prints each routine as ama routine show does, one per line.
+  ama routine stats
+      Prints each routine's numbers for the dashboard's stats page, one
+      JSON object per line: its model calls, runs, checks that failed or
+      found events, corrections, and messages, as rows since its start.
   ama routine show NAME
       Prints the routine as JSON: its settings, its sandbox entry, ama's
       record, its newest checks, runs, and log book entries, its memory.md,
@@ -377,6 +383,26 @@ const COMMANDS: Record<string, Command> = {
         view.error ?? "",
       ];
       console.log(parts.filter(Boolean).join("  "));
+    }
+    return 0;
+  },
+
+  async stats(m) {
+    const now = Date.now();
+    const { names } = await routineNames(m);
+    const snapshot = await machineSnapshot(m.session, m.env);
+    for (const name of names) {
+      const { state } = await routineView(m, name, now);
+      const dir = routineContext(m, name).state;
+      const [usage, runs, checks, log] = await Promise.all([
+        readLines<UsageLine>(dir, USAGE_FILE),
+        readRuns(dir, Infinity),
+        readLines<CheckLine>(dir, CHECKS),
+        readLines<LogEntry>(dir, LOG),
+      ]);
+      const routine = { name, machine: m.session, state };
+      const files = { usage, runs, checks, log };
+      console.log(JSON.stringify(statsRows(routine, files, snapshot)));
     }
     return 0;
   },

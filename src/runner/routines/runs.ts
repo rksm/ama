@@ -17,6 +17,7 @@ import { errorMessage } from "../../shared/errors.ts";
 import {
   dayOf,
   type LogEntry,
+  ROUTINES_WORKSPACE,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineRun,
@@ -59,7 +60,7 @@ import {
 } from "./store.ts";
 
 /** The workspace of every routine's runs. */
-export const WORKSPACE = "routines";
+export const WORKSPACE = ROUTINES_WORKSPACE;
 
 /**
  * Starts the run of the waiting events: its file, the record, and its
@@ -398,6 +399,9 @@ async function lookAt(
     }
     if (agent.seq === run.askedSeq) return false;
     // Robert answered, and the run goes on.
+    if (run.askedAt !== undefined)
+      run.waited = (run.waited ?? 0) + now - run.askedAt;
+    delete run.askedAt;
     run.verdict = null;
     run.line = null;
     run.askedSeq = null;
@@ -445,6 +449,8 @@ export async function setVerdict(
   run.line = line;
   run.endedAt = verdict === "needs-you" ? null : now;
   run.askedSeq = null;
+  if (verdict === "needs-you") run.askedAt = now;
+  else delete run.askedAt;
   await addLog(ctx.state, [
     {
       at: now,

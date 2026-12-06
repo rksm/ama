@@ -15,8 +15,12 @@ export interface StatsAgentJson {
   name: string;
   /** Its folder's name, without a worktree's suffix (projectOf). */
   project: string;
-  /** "worker" is a sub-agent: an agent that another agent started. */
-  kind: "agent" | "meta" | "scratch" | "worker";
+  /**
+   * "worker" is a sub-agent: an agent that another agent started. "routine"
+   * is a routine's run, and "keeper" another agent of the routines'
+   * workspace: a routine's keeper, or a correction's new agent.
+   */
+  kind: "agent" | "meta" | "scratch" | "worker" | "routine" | "keeper";
   /** For a worker, its parent's ID (`<machine>:<agent ID>`), or null. */
   parent: string | null;
   /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
@@ -815,9 +819,12 @@ export function series(
   };
 }
 
-/** The turns of each bucket. The turns come oldest first, and so do the buckets. */
-export function perBucket(rows: readonly StatTurn[], all: readonly Bucket[]) {
-  const per: StatTurn[][] = all.map(() => []);
+/** The turns, or other rows with a time, of each bucket. The rows come oldest first, and so do the buckets. */
+export function perBucket<T extends { at: number }>(
+  rows: readonly T[],
+  all: readonly Bucket[],
+) {
+  const per: T[][] = all.map(() => []);
   let i = 0;
   for (const t of rows) {
     while (i < all.length - 1 && t.at >= (all[i]?.to ?? 0)) i++;

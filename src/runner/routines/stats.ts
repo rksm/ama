@@ -1,0 +1,87 @@
+// A routine's numbers for the stats page (`ama routine stats`, BRIEF.org,
+// "Stats"): its records as rows with a time and a few numbers, and no
+// texts (src/view/stats-routines.ts). Nothing trims these files, so the
+// rows reach back to the routine's start.
+
+import type { QuotaSnapshot } from "../../view/quota.ts";
+import type {
+  CheckLine,
+  LogEntry,
+  RoutineRun,
+  RoutineState,
+} from "../../view/routines.ts";
+import type {
+  CheckRow,
+  Mark,
+  MarkRow,
+  RoutineStatsJson,
+  RunRow,
+} from "../../view/stats-routines.ts";
+import { isUndo } from "./corrections.ts";
+import { callOf, dollarsOf, type UsageLine } from "./usage.ts";
+
+/** What a log book entry counts for, or null for nothing. */
+function markOf(entry: LogEntry): Mark | null {
+  if (entry.kind === "you" && entry.action === "correct") return "wrong";
+  if (isUndo(entry)) return "undo";
+  if (entry.kind !== "told" || entry.delivery === undefined) return null;
+  if (entry.delivery === "sent" || entry.delivery === "digest")
+    return entry.delivery;
+  return "not-sent";
+}
+
+/** The stats page's rows of a routine's records. */
+export function statsRows(
+  routine: { name: string; machine: string; state: RoutineState },
+  files: {
+    usage: readonly UsageLine[];
+    runs: readonly RoutineRun[];
+    checks: readonly CheckLine[];
+    log: readonly LogEntry[];
+  },
+  snapshot: QuotaSnapshot | null,
+): RoutineStatsJson {
+  // A run's questions are its log book's needs-you entries.
+  const asks = new Map<number, number[]>();
+  for (const e of files.log)
+    if (e.kind === "run" && e.verdict === "needs-you")
+      asks.set(e.run, [...(asks.get(e.run) ?? []), e.at]);
+  const runs = files.runs.map((r): RunRow => {
+    const asked = asks.get(r.n) ?? [];
+    const asking =
+      r.verdict === "needs-you" && r.endedAt === null
+        ? (r.askedAt ?? asked.at(-1) ?? null)
+        : null;
+    return [
+      r.n,
+      r.startedAt,
+      r.endedAt,
+      r.verdict,
+      r.dollars,
+      asked.length,
+      r.waited ?? null,
+      asking,
+    ];
+  });
+  const checks = files.checks.flatMap((c): CheckRow[] => {
+    const failed = c.outcome === "failed";
+    const found = c.events - c.seen;
+    return failed || found > 0 ? [[c.at, failed ? 1 : 0, found, c.passed]] : [];
+  });
+  const marks = files.log.flatMap((e): MarkRow[] => {
+    const mark = markOf(e);
+    return mark ? [[e.at, mark]] : [];
+  });
+  return {
+    ...routine,
+    calls: files.usage.map((line) => {
+      const { dollars, unpriced } = dollarsOf([line], snapshot);
+      // A millionth of a dollar is precise enough, and keeps the rows short.
+      const priced = unpriced.length ? null : Math.round(dollars * 1e6) / 1e6;
+      return [line.at, callOf(line), line.model, priced];
+    }),
+    runs,
+    checks,
+    marks,
+  };
+}
