@@ -6,9 +6,9 @@
 // which the store keeps. It reads again each minute while a frame page is
 // open, at each page's connect, and at each GET, and the action's machine
 // after each action: a routine changes at its machine's tick, once a
-// minute, and at Robert's actions. The backend is the one seam to the machine: machineRoutines runs
-// `ama routine` there, and the tests and checks pass fixtureRoutinesBackend
-// (fixtures/routines.ts).
+// minute, and at Robert's actions. The backend is the one seam to the
+// machine: machineRoutines runs `ama routine` there, and the tests and
+// checks pass fixtureRoutinesBackend (fixtures/routines.ts).
 
 import { errorMessage } from "../shared/errors.ts";
 import { type RoutineView, routineNameError } from "../view/routines.ts";
@@ -158,8 +158,7 @@ export function machineRoutines(
   };
 }
 
-/** A time in ms from a request's body: JSON reads 1e999 as Infinity. */
-// The machine reads a time as whole ms only when it has digits alone.
+/** A time from a request's body: whole ms from 0 up, since the machine reads only digits as ms, and JSON reads 1e999 as Infinity. */
 const isTime = (v: unknown): v is number =>
   Number.isSafeInteger(v) && (v as number) >= 0;
 
@@ -265,9 +264,10 @@ export class Routines {
             label,
             views: views.map((v) => ({ ...v, machine: label })),
             error: "",
+            at: Date.now() as number | null,
           };
         } catch (err) {
-          return { label, views: null, error: errorMessage(err) };
+          return { label, views: null, error: errorMessage(err), at: null };
         }
       }),
     );
@@ -275,7 +275,7 @@ export class Routines {
     const fresh = new Map<string, (typeof read)[number]>();
     for (const r of read) {
       if ((this.reads.get(r.label)?.n ?? 0) > n) continue;
-      const at = r.views ? now : (this.reads.get(r.label)?.at ?? null);
+      const at = r.at ?? this.reads.get(r.label)?.at ?? null;
       this.reads.set(r.label, { n, at });
       fresh.set(r.label, r);
     }

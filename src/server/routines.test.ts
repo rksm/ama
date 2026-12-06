@@ -50,9 +50,11 @@ test("an action reads only its machine again, so a machine that hangs does not h
   const backend = {
     ...fixture,
     list: (target: Target) =>
-      hang && target.id === "agent-1"
-        ? new Promise<RoutineView[]>(() => {})
-        : fixture.list(target),
+      target.id !== "agent-1"
+        ? fixture.list(target)
+        : hang
+          ? new Promise<RoutineView[]>(() => {})
+          : Promise.resolve([{ name: "far" } as RoutineView]),
   };
   routines = new Routines(store, targets, backend);
   await routines.load();
@@ -60,7 +62,9 @@ test("an action reads only its machine again, so a machine that hangs does not h
   const params = { machine: "storm", name: "mail-filer", action: "run" };
   const res = await routines.act(post("storm/mail-filer/run", {}), params);
   const json = (await res.json()) as RoutinesJson;
-  expect(json.routines.length).toBe(8);
+  // agent-1 hangs, and keeps the routine of its last read.
+  expect(json.routines.length).toBe(9);
+  expect(json.routines.find((r) => r.name === "far")?.machine).toBe("agent-1");
   expect(
     json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),
   ).toMatchObject({ kind: "you", action: "run" });
@@ -216,11 +220,19 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   ]);
 
   routines = new Routines(store, [remote], backend);
+  const before = Date.now();
   const first = await routines.load();
   down = true;
   const json = await routines.load();
   expect(json.routines.map((r) => r.name)).toEqual(["a", "b"]);
   expect(json.errors).toEqual([
-    { machine: "agent-1", error: "agent-1 does not answer", since: first.at },
+    {
+      machine: "agent-1",
+      error: "agent-1 does not answer",
+      since: expect.any(Number),
+    },
   ]);
+  // Since the machine's last answer, in the first read.
+  const since = json.errors[0]?.since ?? 0;
+  expect(since >= before && since <= first.at).toBe(true);
 });

@@ -328,9 +328,13 @@ export function openRoutinesLog(
           return `Undid run ${entry.run}'s change of <code>${esc(entry.file)}</code>, and made it a request.`;
         case "asks": {
           const change = view.changes.find((c) => c.id === entry.change);
-          const approver = change?.approver
-            ? ` The approver (${esc(change.approver.model)}) said ${change.approver.yes ? "yes" : "no"}: ${esc(change.approver.reason)}`
-            : " No approver answered.";
+          // The machine keeps only the newest changes beside those that wait
+          // (readChanges), so an old entry's change may be gone.
+          const approver = !change
+            ? ""
+            : change.approver
+              ? ` The approver (${esc(change.approver.model)}) said ${change.approver.yes ? "yes" : "no"}: ${esc(change.approver.reason)}`
+              : " No approver answered.";
           const state =
             change && change.state !== "asks"
               ? ` <span class="dim">${change.state}</span>`
