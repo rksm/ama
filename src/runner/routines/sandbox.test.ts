@@ -36,6 +36,11 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
       allowAllUnixSockets: false,
     },
   });
+  // Commands do not see the proxy's token, which Claude Code itself keeps.
+  expect(guard?.sandbox?.credentials?.envVars).toContainEqual({
+    name: "ANTHROPIC_AUTH_TOKEN",
+    mode: "deny",
+  });
   expect(guard?.settings).toMatchObject({
     permissions: {
       allow: [],
