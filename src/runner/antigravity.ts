@@ -673,7 +673,11 @@ export async function startAntigravity(
     ...WHERE,
     // Antigravity keeps it with the session, also for a resume (E1).
     _meta: {
-      antigravity: { systemPrompt: { append: appended(options.dir) } },
+      antigravity: {
+        systemPrompt: {
+          append: appended(options.instructions ?? INSTRUCTIONS, options.dir),
+        },
+      },
     },
   };
 
@@ -1273,9 +1277,9 @@ function restoreElicitFields(questions: Question[]): ElicitField[] | null {
  * instructions reaches only new conversations. Revisit when they change in
  * a way that an older conversation must follow.
  */
-function appended(dir: string): string {
+function appended(instructions: string, dir: string): string {
   const skills = skillsDir(dir);
-  return `${INSTRUCTIONS}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, ${skills}/show/SKILL.md how you show a page or a picture in your conversation, ${skills}/close/SKILL.md how you close yourself, and ${skills}/quota/SKILL.md how you check model pool quota and pace work. Read a skill's file before you use it.`;
+  return `${instructions}\n\nThe skills of ama are files. ${skills}/spawn/SKILL.md says how you start another agent and give it a task, ${skills}/show/SKILL.md how you show a page or a picture in your conversation, ${skills}/close/SKILL.md how you close yourself, and ${skills}/quota/SKILL.md how you check model pool quota and pace work. Read a skill's file before you use it.`;
 }
 
 export { AGENT_FOLDERS };

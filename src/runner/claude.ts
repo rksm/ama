@@ -498,7 +498,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           systemPrompt: {
             type: "preset",
             preset: "claude_code",
-            append: INSTRUCTIONS,
+            append: options.instructions ?? INSTRUCTIONS,
           },
           // The settings files may not hold the effort that the record names (E1).
           model: known.model ?? undefined,

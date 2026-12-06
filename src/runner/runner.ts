@@ -116,7 +116,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { writeSkills } from "./skills.ts";
+import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
   bootId,
@@ -1070,6 +1070,11 @@ export async function startRunner(
       };
       return harnessProcess;
     };
+    // The list of the project's notes is as of a start: an attach keeps the
+    // harness that started with its own.
+    const instructions = attach
+      ? undefined
+      : await startInstructions(record.cwd, env);
     const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${as.harness}`);
@@ -1100,6 +1105,7 @@ export async function startRunner(
       cwd: record.cwd,
       env: setup.env,
       dir,
+      instructions,
       from,
       model: as.model,
       effort: as.effort,

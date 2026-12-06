@@ -129,7 +129,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     extension,
     ...skills,
     "--append-system-prompt",
-    INSTRUCTIONS,
+    options.instructions ?? INSTRUCTIONS,
   ];
   const fixed = [options.command, ...options.args, ...own];
   const configDir =
