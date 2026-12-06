@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addLines, addSeen, readLines, readSeen, withLock } from "./store.ts";
+import type { ScriptChange } from "../../view/routines.ts";
+import {
+  addLines,
+  addSeen,
+  readChanges,
+  readLines,
+  readSeen,
+  withLock,
+} from "./store.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -31,4 +39,34 @@ test("lines that a crash cut short are skipped, and the seen-list reads back", a
   expect(await readLines(dir, "x.jsonl", 1)).toEqual([{ n: 2 }]);
   await addSeen(dir, ["a", "b"]);
   expect([...(await readSeen(dir))]).toEqual(["a", "b"]);
+});
+
+test("readChanges gives the changes that wait and the newest others, oldest first", async () => {
+  await mkdir(join(dir, "changes"));
+  const states: ScriptChange["state"][] = [
+    "asks",
+    "applied",
+    "rejected",
+    "applied",
+    "undone",
+  ];
+  for (const [i, state] of states.entries()) {
+    const change: ScriptChange = {
+      id: `c-${i}`,
+      run: i,
+      file: "watch",
+      reason: "",
+      diff: "",
+      at: 1000 + i,
+      approver: null,
+      state,
+      commit: null,
+    };
+    await writeFile(
+      join(dir, "changes", `c-${i}.json`),
+      JSON.stringify(change),
+    );
+  }
+  const ids = (await readChanges(dir, 2)).map((c) => c.id);
+  expect(ids).toEqual(["c-0", "c-3", "c-4"]);
 });
