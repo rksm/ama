@@ -41,14 +41,18 @@
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import {
-  DEFAULT_TODO,
-  type Heading,
-  type Org,
-  parseOrg,
-} from "../shared/org.ts";
+import { DEFAULT_TODO, type Org, parseOrg } from "../shared/org.ts";
 import { ticked } from "../shared/org-edit.ts";
-import type { Name, OrgFileTextJson, OrgTreeJson } from "../view/org.ts";
+import {
+  type Name,
+  noOrgFilter,
+  type OrgFileTextJson,
+  type OrgFilters,
+  type OrgHeading,
+  type OrgTreeJson,
+  orgFilterQuery,
+  readOrgFilters,
+} from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
@@ -78,7 +82,7 @@ import {
   OUTLINE,
   type PrefixArg,
 } from "./keys.ts";
-import { showMenu } from "./menu.ts";
+import { type MenuItem, showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
 import { createEdit, type SavedEdit } from "./notes-edit.ts";
 import {
@@ -104,6 +108,7 @@ import {
   type Taken,
 } from "./org-change.ts";
 import { type OutlineCommand, runOutline } from "./org-editor.ts";
+import { pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -126,15 +131,25 @@ const MARKUP = `
       <button type="button" class="segment" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
   </nav>
+  <search class="chip-line">
+    <span class="filter-chip" data-chip="state"><button type="button" aria-haspopup="menu" aria-expanded="false" title="Filter by state (t d)"><span class="word">state:</span><span data-value></span> <span class="drop">▾</span></button></span>
+    <span class="filter-chip" data-chip="tag"><button type="button" aria-haspopup="menu" aria-expanded="false" title="Filter by tag (t l)"><span class="word">tag:</span><span data-value></span> <span class="drop">▾</span></button></span>
+    <input type="search" id="q" class="filter-text" aria-label="Search the notes" placeholder="search the titles and the text of all files  /" spellcheck="false" autocomplete="off" />
+  </search>
 </header>
 <p id="notice" class="notice" role="status" hidden></p>
 <div class="panes">
-  <nav class="tree" id="tree" aria-label="The notes folder"><div id="rows"></div></nav>
+  <nav class="tree" id="tree" aria-label="The notes folder"><p class="found" id="found" hidden></p><div id="rows"></div></nav>
   <div class="main">
     <div class="edit text-editor" id="edit" hidden></div>
     <article class="doc" id="doc" aria-label="The document"></article>
   </div>
 </div>`;
+
+/** The least length of the tree's search text: a shorter one finds most headings, and answers many megabytes (O16). */
+const MIN_SEARCH = 3;
+/** The pause in the typing of the search text before the tree's filter reads, in ms. */
+const TYPING_MS = 250;
 
 /** A file that a view showed: its text as the server answered it, and its parse. */
 type File = OrgFileTextJson & { org: Org };
@@ -150,7 +165,7 @@ type Row = { key: string; depth: number } & (
       ties: number;
     }
   | { kind: "problem"; path: string; problem: string }
-  | { kind: "heading"; path: string; heading: Heading }
+  | { kind: "heading"; path: string; heading: OrgHeading }
 );
 
 /** The part of a view that has the keys. */
@@ -312,6 +327,23 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     const editEl = element("edit");
     const fileEl = element("file");
     const say = (text: string) => echo(text, false, viewSignal);
+    const searchEl = element("q") as HTMLInputElement;
+    const foundEl = element("found");
+    /** The tree's filters (D40), which the window's address keeps in its query. */
+    let filters: OrgFilters = readOrgFilters(
+      start.address.searchParams,
+    ).filters;
+    /** The headings that the filters found, by file, or null without a filter. */
+    let found: OrgTreeJson | null = null;
+    let foundError = "";
+    let foundReads = 0;
+    let typing: ReturnType<typeof setTimeout> | undefined;
+    /** The address `address` of the notes page with the filters in its query. */
+    const withFilters = (address: string) => {
+      const query = String(orgFilterQuery(filters));
+      return address.replace(/^\/notes/, `/notes${query ? `?${query}` : ""}`);
+    };
+    const here = (at: Place) => withFilters(addressOf(at));
 
     const memory = start.memory as Partial<Memory> | undefined;
     const asked = new URLSearchParams(start.address.hash.slice(1));
@@ -334,7 +366,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
               heading: typeof kept.heading === "string" ? kept.heading : null,
             }
           : null;
-    if (place && !askedFile) setAddress(root, addressOf(place));
+    if (place && !askedFile) setAddress(root, here(place));
     /** The open folders and files, by their rows' keys, which the window remembers. */
     const open = new Set<string>(
       Array.isArray(memory?.open)
@@ -447,7 +479,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           if (viewSignal.aborted) return;
           place = { file, heading: lookup };
           openTo(place);
-          setAddress(root, addressOf(place));
+          setAddress(root, here(place));
           rememberView();
           scrollPending = true;
           keys.select(rowKey(place));
@@ -461,12 +493,18 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         },
       );
 
+    /**
+     * The tree's rows: the folders, the files, and an open file's headings,
+     * or with a filter all files that hold a heading that matches, open, and
+     * under each the headings that match.
+     */
     function treeRows(): Row[] {
-      if (!tree) return [];
+      const shown = filtered() ? found : tree;
+      if (!shown) return [];
       const out: Row[] = [];
       const entries = [
-        ...tree.files.map((file) => ({ path: file.path, file })),
-        ...tree.problems
+        ...shown.files.map((file) => ({ path: file.path, file })),
+        ...(found ? [] : shown.problems)
           .filter((p) => p.path)
           .map((p) => ({ path: p.path, problem: p.problem })),
       ];
@@ -484,7 +522,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         )) {
           const key = `d:${prefix}${name}`;
           out.push({ kind: "folder", key, depth, name, files: count });
-          if (open.has(key)) walk(`${prefix}${name}/`, depth + 1);
+          if (found || open.has(key)) walk(`${prefix}${name}/`, depth + 1);
         }
         const here = inside
           .filter((e) => !rest(e.path).includes("/"))
@@ -495,13 +533,20 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
             out.push({ kind: "problem", key, depth, ...e });
             continue;
           }
-          const { path, title, notes, ties } = e.file;
+          const { path, title, ties, matches } = e.file;
+          const notes = matches?.length ?? e.file.notes;
           out.push({ kind: "file", key, depth, path, title, notes, ties });
-          const org = !open.has(key)
-            ? undefined
-            : path === edit.path()
-              ? (edit.org() ?? undefined)
-              : files.get(path)?.org;
+          // lessismore: with a filter, a heading without an ID is named
+          // among the headings that match, so an earlier heading of its
+          // title that does not match gives its row the wrong name. Revisit
+          // when two such headings share a title in one file.
+          const org = found
+            ? { headings: matches ?? [] }
+            : !open.has(key)
+              ? undefined
+              : path === edit.path()
+                ? (edit.org() ?? undefined)
+                : files.get(path)?.org;
           if (!org) continue;
           const names = headingNames(org);
           for (const [n, heading] of org.headings.entries())
@@ -582,7 +627,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         namedPlace(place, files.get(place.file)?.org);
       if (named) {
         place = named;
-        setAddress(root, addressOf(named));
+        setAddress(root, here(named));
         rememberView();
         keys.select(rowKey(named));
       }
@@ -593,9 +638,15 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         noticeEl.hidden = false;
       }
       treeShown = true;
+      const empty = !filtered()
+        ? "The notes folder holds no org file."
+        : found
+          ? "No heading matches the filters."
+          : foundError || "Searching the notes…";
       rowsEl.innerHTML = rows.length
         ? rows.map(rowHtml).join("")
-        : `<p class="empty">The notes folder holds no org file.</p>`;
+        : `<p class="empty">${esc(empty)}</p>`;
+      showFilters();
       keys.updateSelection();
       renderDocument();
       if (restore && (place === null || files.has(place.file))) {
@@ -617,6 +668,98 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         } else if (pane === "document") doc.enter();
       }
     }
+
+    // -----------------------------------------------------------------------
+    // The tree's filters (D40): / narrows it to the headings whose title or
+    // text matches, in all files, and the chips filter by state and by tag.
+
+    /** The filters that the route gets: the search text only from MIN_SEARCH characters on. */
+    function applied(): OrgFilters {
+      const search = filters.search.trim();
+      return { ...filters, search: search.length >= MIN_SEARCH ? search : "" };
+    }
+    const filtered = () => !noOrgFilter(applied());
+
+    /** Reads the headings that the filters find (GET /api/org/tree), or drops them without a filter. */
+    async function readFound(): Promise<void> {
+      const n = ++foundReads;
+      const asked = applied();
+      if (noOrgFilter(asked)) found = null;
+      else
+        try {
+          const answer = await getJson<OrgTreeJson>(
+            `/api/org/tree?${orgFilterQuery(asked)}`,
+            viewSignal,
+          );
+          if (n !== foundReads) return;
+          found = answer;
+          foundError = "";
+        } catch (err) {
+          if (viewSignal.aborted || n !== foundReads) return;
+          foundError = `Filtering the notes failed: ${errorMessage(err)}`;
+        }
+      render();
+    }
+
+    /** Sets the filters, which the window's address keeps, and reads what they find after `wait` ms. */
+    function setFilters(next: OrgFilters, wait = 0): void {
+      filters = next;
+      setAddress(root, place ? here(place) : withFilters("/notes"));
+      showFilters();
+      clearTimeout(typing);
+      typing = setTimeout(() => void readFound(), wait);
+    }
+
+    /** The chips' values, and the line over the tree that says what the filters found. */
+    function showFilters(): void {
+      const value = (chip: string, text: string) => {
+        const el = root.querySelector(`[data-chip="${chip}"] [data-value]`);
+        if (el) el.textContent = text;
+      };
+      value("state", filters.state ?? "all");
+      value("tag", filters.tags.join(", ") || "any");
+      const search = filters.search.trim();
+      const count = (n: number, one: string) =>
+        `${n} ${one}${n === 1 ? "" : "s"}`;
+      const headings =
+        found?.files.reduce((n, f) => n + (f.matches?.length ?? 0), 0) ?? 0;
+      foundEl.textContent =
+        search && search.length < MIN_SEARCH
+          ? `Type ${MIN_SEARCH} characters or more to search`
+          : !found || !filtered()
+            ? ""
+            : (found.matched ?? 0) > headings
+              ? `The first ${headings} of ${found.matched} headings that match: narrow the search`
+              : `${count(headings, "heading")} in ${count(found.files.length, "file")}`;
+      foundEl.hidden = !foundEl.textContent;
+    }
+
+    const STATES = [null, "open", "done"] as const;
+    const stateItems = (): MenuItem[] =>
+      STATES.map((state) => ({
+        label: state ? `${state[0]?.toUpperCase()}${state.slice(1)}` : "All",
+        checked: filters.state === state,
+        run: () => setFilters({ ...filters, state }),
+      }));
+    /** The tags of the notes folder: a pick adds one to the filter, or takes it out. */
+    const tagItems = (): MenuItem[] => [
+      {
+        label: "Any tag",
+        checked: !filters.tags.length,
+        run: () => setFilters({ ...filters, tags: [] }),
+      },
+      ...(tree?.tags ?? []).map((tag) => ({
+        label: tag,
+        checked: filters.tags.includes(tag),
+        run: () =>
+          setFilters({
+            ...filters,
+            tags: filters.tags.includes(tag)
+              ? filters.tags.filter((t) => t !== tag)
+              : [...filters.tags, tag],
+          }),
+      })),
+    ];
 
     /** Shows the document's file, or why it shows none, once its text or its file changed. */
     function renderDocument(): void {
@@ -688,7 +831,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       if (!next) return;
       place = next;
       want(next.file);
-      setAddress(root, addressOf(next));
+      setAddress(root, here(next));
       rememberView();
       if (editing !== null) return;
       if (pane === "tree") scrollPending = true;
@@ -1021,11 +1164,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         )?.[0];
         const hash = new URLSearchParams(holder ? { file: holder } : {});
         hash.set("heading", `id:${id}`);
-        goFollowed(`/notes#${hash}`);
+        goFollowed(withFilters(`/notes#${hash}`));
       } else if (kind === "note" || kind === "agent") followLink(root, target);
       else if (kind === "url" && /^(?:https?|mailto):/i.test(target))
         openLink(target);
-      else if (inFolder) goFollowed(addressOf(inFolder));
+      else if (inFolder) goFollowed(here(inFolder));
       else say(`The notes page does not follow the link ${target}`);
     }
 
@@ -1102,6 +1245,14 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         OUTLINE.map(({ name }) => [name, () => outline(name)]),
       ) as Record<OutlineCommand, () => unknown>),
       "move-note": moveHeading,
+      search: () => {
+        searchEl.focus();
+        searchEl.select();
+      },
+      "filter-state": () =>
+        pickOption(stateItems(), "Filter the tree by state", viewSignal),
+      "filter-tag": () =>
+        pickOption(tagItems(), "Filter the tree by tag", viewSignal),
       overview: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -1177,9 +1328,40 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         signal: viewSignal,
       });
 
+    for (const [chip, items] of [
+      ["state", stateItems],
+      ["tag", tagItems],
+    ] as const) {
+      const button = root.querySelector<HTMLElement>(
+        `[data-chip="${chip}"] > button`,
+      );
+      button?.addEventListener("click", () => showMenu(button, items()), {
+        signal: viewSignal,
+      });
+    }
+    searchEl.value = filters.search;
+    searchEl.addEventListener(
+      "input",
+      () => setFilters({ ...filters, search: searchEl.value }, TYPING_MS),
+      { signal: viewSignal },
+    );
+    searchEl.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        searchEl.blur();
+        setPane("tree");
+      },
+      { signal: viewSignal },
+    );
+    if (filtered()) void readFound();
+
     const hooks = {
       render,
       changed(change?: Change) {
+        // Files changed on disk: the filters find again.
+        if ((!change || change.type === "org") && filtered()) void readFound();
         if (change?.type === "config")
           keys.bindKeys(change.config.keys.notes, change.config.keys.palette);
       },

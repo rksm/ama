@@ -914,6 +914,9 @@ keys:
     fold-heading: [TAB]
     cycle-folds: [S-TAB]
     follow-link: [RET]
+    search: [/]
+    filter-state: [t d]
+    filter-tag: [t l]
   # The old notes page at /old-notes, until the org notes replace it.
   old-notes:
     note-in-editor: ["C-c '"]

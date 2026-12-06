@@ -3293,6 +3293,28 @@ export const NOTES = [
     ],
   },
   {
+    title: "The tree's filters, over all files",
+    context: "list",
+    commands: [
+      {
+        name: "search",
+        label:
+          "Narrow the tree to the headings whose title or text holds the search text",
+        keys: ["/"],
+      },
+      {
+        name: "filter-state",
+        label: "Filter the tree by state: open, done, or all",
+        keys: ["t d"],
+      },
+      {
+        name: "filter-tag",
+        label: "Filter the tree by tag",
+        keys: ["t l"],
+      },
+    ],
+  },
+  {
     title:
       "On a heading: the one at the document's cursor, or the tree's selected row",
     context: "list",

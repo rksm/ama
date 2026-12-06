@@ -419,6 +419,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "rename-section": { mx: "note-section-rename", section: "Notes" },
   "delete-section": { mx: "note-section-delete", section: "Notes" },
   "show-state": { mx: "note-filter-state", section: "Notes" },
+  "filter-state": { mx: "note-filter-tree-state", section: "Notes" },
+  "filter-tag": { mx: "note-filter-tree-tag", section: "Notes" },
 
   // Pins
   "all-pins": { mx: "pin-list-all", section: "Pins" },
@@ -767,6 +769,7 @@ const PAGE_OVERRIDES: Partial<
     "note-source": { mx: "note-goto-source", section: "Notes" },
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
     "move-note": { mx: "note-move", section: "Notes" },
+    search: { mx: "note-search-tree", section: "Notes" },
   },
   "old-notes": {
     // On /old-notes, edit runs openNoteFile (same as note-in-editor), and next/previous-note move by row.

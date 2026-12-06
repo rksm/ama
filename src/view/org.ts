@@ -247,6 +247,15 @@ export function readOrgFilters(params: URLSearchParams): {
   };
 }
 
+/** The query of `filters`, which readOrgFilters reads back: the notes page's address and the tree's route take it. */
+export function orgFilterQuery(filters: OrgFilters): URLSearchParams {
+  const query = new URLSearchParams();
+  if (filters.search) query.set("search", filters.search);
+  if (filters.state) query.set("state", filters.state);
+  for (const tag of filters.tags) query.append("tag", tag);
+  return query;
+}
+
 /** Whether `filters` set nothing, so that every heading passes. */
 export const noOrgFilter = (filters: OrgFilters): boolean =>
   !filters.search && !filters.state && !filters.tags.length;
