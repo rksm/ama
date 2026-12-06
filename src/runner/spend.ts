@@ -169,7 +169,7 @@ async function readAgentTurns(
       );
       if (read) {
         const fold = emptyFold();
-        foldTurns(fold, read.items);
+        foldTurns(fold, read.lines);
         for (const turn of fold.turns) {
           out.push({ turn, harness: part.conversation.agent, isWorker });
         }
@@ -190,7 +190,7 @@ async function readAgentTurns(
         );
         if (!read) continue;
         const fold = emptyFold();
-        foldTurns(fold, read.items, true);
+        foldTurns(fold, read.lines, true);
         for (const turn of fold.turns) {
           out.push({ turn, harness: part.conversation.agent, isWorker });
         }

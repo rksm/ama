@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Item } from "../conversation/entries.ts";
 import type { ConversationRef } from "../conversation/read.ts";
-import type { Turn } from "../conversation/stats.ts";
+import type { Turn, TurnLine } from "../conversation/stats.ts";
 import { ClosedList } from "./closed.ts";
 import { Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
@@ -28,6 +28,10 @@ const claude = (value: string): ConversationRef => ({
 });
 const time = (s: number) =>
   new Date(Date.UTC(2026, 10, 27, 9, 0, s)).toISOString();
+/** Each item on a line of its own. */
+const byLine = (items: Item[]): TurnLine[] =>
+  items.map((item, at) => ({ at, items: [item] }));
+
 const turn = (s: number, text: string, output: number): Item[] => [
   { kind: "prompt", text, absorbed: false, images: [], time: time(s) },
   {
@@ -94,7 +98,7 @@ test("a read takes only what a transcript got since the last one, and nothing of
           ),
         );
       }
-      return { items, reached: size };
+      return { lines: byLine(items), reached: size };
     },
     async (conversation) => [
       { conversation, start: 0, end: sizes[conversation.value] ?? 0, at: 0 },
@@ -231,7 +235,7 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
       const items = agent.subagent
         ? turn(start, "", 7).slice(1)
         : turn(start, "go", 7);
-      return { items: from ? [] : items, reached: 10 };
+      return { lines: byLine(from ? [] : items), reached: 10 };
     },
     async (conversation) => [{ conversation, start: 0, end: 10, at: 0 }],
     async (agent) =>
@@ -365,7 +369,7 @@ test("a closed scan from before SCAN_VERSION rescans once and then stays cached"
     new Prices(null),
     async (agent) => {
       reads.push(agent.conversation?.value ?? "");
-      return { items: turn(20, "pi", 100), reached: 100 };
+      return { lines: byLine(turn(20, "pi", 100)), reached: 100 };
     },
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
     async () => [],
@@ -415,12 +419,12 @@ test("a turn's cache misses reach the JSON, priced at its model's price", async 
     new Prices(null),
     async () => ({
       // A pause of 10 minutes, past the 5 minutes of an unknown life.
-      items: [
+      lines: byLine([
         prompt(0),
         call(1, 0, 100_000),
         prompt(601),
         call(602, 0, 101_000),
-      ],
+      ]),
       reached: 100,
     }),
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
@@ -475,7 +479,7 @@ test("a scan of an older version keeps its turns until a read replaces it", asyn
     [target],
     new Prices(null),
     async () =>
-      readable ? { items: turn(30, "new", 10), reached: 100 } : null,
+      readable ? { lines: byLine(turn(30, "new", 10)), reached: 100 } : null,
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
     async () => [],
   );

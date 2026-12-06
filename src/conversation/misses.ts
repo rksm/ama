@@ -1,7 +1,8 @@
-// The dividers of a conversation's cache misses: a fold over a transcript's
-// parsed lines, oldest first, that hands each model call with the call
-// before it to the core rule (cache.ts). The reader runs it over a page and
-// over the lines that it follows (read.ts). See BRIEF.org, "Agent
+// A conversation's cache misses: a fold over a transcript's parsed lines,
+// oldest first, that hands each model call with the active call before it to
+// the core rule (cache.ts). The page's reader runs it over a page and over
+// the lines that it follows (read.ts), and the stats run it over the turns
+// (stats.ts), so both name the same misses. See BRIEF.org, "Agent
 // conversation page".
 
 import { type Call, miss } from "./cache.ts";
@@ -16,6 +17,9 @@ export type Calls = {
    * calls after its target, so the next call compares with the one that
    * the conversation went back to.
    */
+  // lessismore: only the last KEPT calls stay, so a rewind past them leaves
+  // the next call without one to compare with. Revisit when such a rewind
+  // hides a miss in use.
   kept: (Call & { at: number; id?: string })[];
   /** The model of the calls that follow, where a line of its own names it (Codex). */
   model: string | null;
@@ -29,6 +33,8 @@ export type Calls = {
   branch: boolean;
 };
 
+const KEPT = 64;
+
 export const noCalls = (): Calls => ({
   kept: [],
   model: null,
@@ -40,6 +46,9 @@ export const noCalls = (): Calls => ({
  * The divider of a call in the items of the line at `at` that missed the
  * cache, as an entry before the blocks of the line where the call's output
  * starts (`n` -1, since a page sorts by place), or none. Advances `calls`.
+ * A line that repeats the last call's ID repeats that call, and a line
+ * without billed tokens has no `spent` (as Codex's context updates): neither
+ * is a call.
  */
 export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
   const out: Entry[] = [];
@@ -87,6 +96,7 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
           n: -1,
         });
       calls.kept.push(call);
+      if (calls.kept.length > KEPT) calls.kept.shift();
       calls.branch = false;
     }
   }

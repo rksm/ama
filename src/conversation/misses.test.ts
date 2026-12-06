@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import type { Item } from "./entries.ts";
 import { missDividers, noCalls } from "./misses.ts";
 import { parseLines } from "./read.ts";
-import { emptyFold, foldTurns } from "./stats.ts";
+import { emptyFold, foldTurns, type TurnLine } from "./stats.ts";
+
+/** Each item on a line of its own. */
+const byLine = (items: Item[]): TurnLine[] =>
+  items.map((item, at) => ({ at, items: [item] }));
 
 const at = (minute: number) =>
   new Date(Date.UTC(2026, 11, 5, 20, minute)).toISOString();
@@ -127,7 +131,7 @@ test("a branch's first call misses at the branch's start; a shrunk prompt is non
   ]);
 });
 
-test("a Codex call that its rollout repeats counts once, for the dividers and the stats", () => {
+test("a Codex call that its rollout repeats counts once, and a context update counts nowhere", () => {
   let total = 0;
   const tokenCount = (minute: number, input: number, cached: number) => {
     total += input + 10;
@@ -153,6 +157,24 @@ test("a Codex call that its rollout repeats counts once, for the dividers and th
     timestamp: at(3),
   });
   const second = tokenCount(2, 12_000, 10_000);
+  // After a compaction, the context's new size: nothing billed, and the
+  // thread's total of the call before.
+  const compacted = {
+    ...second,
+    timestamp: at(4),
+    payload: {
+      type: "token_count",
+      info: {
+        total_token_usage: { total_tokens: total },
+        last_token_usage: {
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: 3_000,
+        },
+      },
+    },
+  };
   const items = parseLines(
     [
       {
@@ -164,6 +186,7 @@ test("a Codex call that its rollout repeats counts once, for the dividers and th
       second,
       // Codex writes the second call's count again, with its total.
       repeat(second),
+      compacted,
     ]
       .map((l) => JSON.stringify(l))
       .join("\n"),
@@ -172,7 +195,7 @@ test("a Codex call that its rollout repeats counts once, for the dividers and th
   const calls = noCalls();
   expect(missDividers(calls, 0, items)).toEqual([]);
   const fold = emptyFold();
-  foldTurns(fold, items);
+  foldTurns(fold, byLine(items));
   expect(fold.turns[0]).toMatchObject({ input: 12_000, cacheRead: 10_000 });
   expect(fold.turns[0]?.misses).toEqual([]);
 });

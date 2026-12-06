@@ -33,6 +33,7 @@ import {
   shellQuote,
   transcriptPaths,
 } from "./read.ts";
+import { emptyFold, foldTurns, readTurnItems } from "./stats.ts";
 
 // The Pi parser turns each line below into one prompt entry. The tests that
 // check entries depend on it.
@@ -2451,6 +2452,77 @@ test("each cache miss shows once: on the newest page, on older pages, and in the
   } finally {
     follower.stop();
   }
+});
+
+test("after a Pi rewind, the stats and the page compare a call with the one the rewind went back to", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  const line = (id: string, parentId: string | null, message: object) =>
+    JSON.stringify({
+      type: "message",
+      id,
+      parentId,
+      timestamp: time(0),
+      message,
+    });
+  const ask = (id: string, parentId: string | null) =>
+    line(id, parentId, { role: "user", content: [{ type: "text", text: id }] });
+  const answer = (
+    id: string,
+    parentId: string,
+    input: number,
+    cacheRead: number,
+    minute: number,
+  ) =>
+    JSON.stringify({
+      ...JSON.parse(
+        line(id, parentId, {
+          role: "assistant",
+          content: [{ type: "text", text: id }],
+          provider: "anthropic",
+          model: "claude-opus-5-5",
+          stopReason: "stop",
+          usage: {
+            input,
+            cacheRead,
+            cacheWrite: 0,
+            output: 10,
+            totalTokens: input + cacheRead + 10,
+          },
+        }),
+      ),
+      timestamp: time(minute),
+    });
+  const { path } = await transcript("pi-rewind.jsonl", [
+    ask("p0", null),
+    answer("a0", "p0", 40_000, 0, 0),
+    ask("p1", "a0"),
+    answer("a1", "p1", 90_000, 40_000, 1),
+    // The rewind back to a0's answer, and a call that reads nothing.
+    ask("p2", "a0"),
+    answer("a2", "p2", 55_000, 0, 2),
+  ]);
+  const read = await readTurnItems(pi(path), 0, machine);
+  const fold = emptyFold();
+  foldTurns(fold, read?.lines ?? []);
+  // Every billed call counts, and the miss compares with a0, not a1.
+  expect(fold.turns.map((t) => t.input + t.cacheRead)).toEqual([
+    40_000, 130_000, 55_000,
+  ]);
+  expect(fold.turns.flatMap((t) => t.misses)).toEqual([
+    {
+      cause: "unexplained",
+      lost: 40_000,
+      wrote: false,
+      model: "claude-opus-5-5",
+    },
+  ]);
+  const page = await newestPage(pi(path), machine);
+  expect(
+    page?.entries.flatMap((e) =>
+      e.kind === "divider" && e.miss ? [e.miss.lost] : [],
+    ),
+  ).toEqual([40_000]);
 });
 
 test("a page that starts inside a Codex turn prices its misses with the turn's model", async () => {

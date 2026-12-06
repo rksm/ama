@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import type { Item } from "./entries.ts";
 import { parseLines } from "./read.ts";
-import { emptyFold, foldTurns } from "./stats.ts";
+import { emptyFold, foldTurns, type TurnLine } from "./stats.ts";
+
+/** Each item on a line of its own. */
+const byLine = (items: Item[]): TurnLine[] =>
+  items.map((item, at) => ({ at, items: [item] }));
 
 const at = (seconds: number) =>
   new Date(Date.UTC(2026, 10, 27, 10, 0, seconds)).toISOString();
@@ -45,7 +49,7 @@ test("a turn runs from its prompt to the last line before the next prompt", () =
     },
     { kind: "divider", label: "Interrupted", text: "", time: at(101) },
   ];
-  foldTurns(fold, items);
+  foldTurns(fold, byLine(items));
   expect(fold.turns).toHaveLength(2);
   expect(fold.turns[0]).toMatchObject({
     at: Date.parse(at(10)),
@@ -90,10 +94,15 @@ test("lines that repeat a model call's ID count once, with the last line's count
   });
   const fold = emptyFold();
   // A later read goes on with the same call.
-  foldTurns(fold, parseLines([prompt, line("a", 10, 1)].join("\n"), "claude"));
   foldTurns(
     fold,
-    parseLines([line("a", 30, 2), line("b", 5, 3)].join("\n"), "claude"),
+    byLine(parseLines([prompt, line("a", 10, 1)].join("\n"), "claude")),
+  );
+  foldTurns(
+    fold,
+    byLine(
+      parseLines([line("a", 30, 2), line("b", 5, 3)].join("\n"), "claude"),
+    ),
   );
   expect(fold.turns[0]).toMatchObject({
     model: "claude-opus-5-5",
@@ -148,7 +157,7 @@ test("Codex names the model in a line of its own, before the calls", () => {
   const fold = emptyFold();
   foldTurns(
     fold,
-    parseLines(codex.map((l) => JSON.stringify(l)).join("\n"), "codex"),
+    byLine(parseLines(codex.map((l) => JSON.stringify(l)).join("\n"), "codex")),
   );
   expect(fold.turns[0]).toMatchObject({
     model: "gpt-6-astra",
@@ -175,38 +184,51 @@ test("a merge of turns counts nowhere, and a merge as a prompt is a turn", () =>
     time: at(s),
   });
   const fold = emptyFold();
-  foldTurns(fold, [
-    prompt("first", 0),
-    { kind: "reply", text: "one", final: true, time: at(5) },
-    {
-      kind: "divider",
-      label: "Merged from branch",
-      text: "",
-      time: at(30),
-      merge: { id: "bm-1", way: "turns", source, upto: 9, as: "history" },
-    },
-  ]);
+  foldTurns(
+    fold,
+    byLine([
+      prompt("first", 0),
+      { kind: "reply", text: "one", final: true, time: at(5) },
+      {
+        kind: "divider",
+        label: "Merged from branch",
+        text: "",
+        time: at(30),
+        merge: { id: "bm-1", way: "turns", source, upto: 9, as: "history" },
+      },
+    ]),
+  );
   // A later read goes on inside the merge.
-  foldTurns(fold, [
-    prompt("merged", 30),
-    { kind: "call", id: "1", tool: "Bash", title: "", input: "", time: at(31) },
-    { kind: "reply", text: "merged reply", final: true, time: at(32) },
-    {
-      kind: "divider",
-      label: "End of the merge from branch",
-      text: "",
-      time: at(33),
-      mergeEnd: "bm-1",
-    },
-    {
-      kind: "divider",
-      label: "Merged from branch",
-      text: "the branch found it",
-      time: at(40),
-      merge: { id: "bm-2", way: "message", source, upto: 12, as: "prompt" },
-    },
-    { kind: "reply", text: "noted", final: true, time: at(42) },
-  ]);
+  foldTurns(
+    fold,
+    byLine([
+      prompt("merged", 30),
+      {
+        kind: "call",
+        id: "1",
+        tool: "Bash",
+        title: "",
+        input: "",
+        time: at(31),
+      },
+      { kind: "reply", text: "merged reply", final: true, time: at(32) },
+      {
+        kind: "divider",
+        label: "End of the merge from branch",
+        text: "",
+        time: at(33),
+        mergeEnd: "bm-1",
+      },
+      {
+        kind: "divider",
+        label: "Merged from branch",
+        text: "the branch found it",
+        time: at(40),
+        merge: { id: "bm-2", way: "message", source, upto: 12, as: "prompt" },
+      },
+      { kind: "reply", text: "noted", final: true, time: at(42) },
+    ]),
+  );
   expect(fold.turns).toHaveLength(2);
   expect(fold.turns[0]).toMatchObject({ took: 5, tools: {} });
   expect(fold.turns[1]).toMatchObject({
@@ -308,7 +330,7 @@ test("late Pi spend adds cost without stretching took or overwriting model, and 
   ];
   foldTurns(
     fold,
-    parseLines(piLines.map((l) => JSON.stringify(l)).join("\n"), "pi"),
+    byLine(parseLines(piLines.map((l) => JSON.stringify(l)).join("\n"), "pi")),
   );
   expect(fold.turns).toHaveLength(2);
   expect(fold.turns[0]).toMatchObject({
@@ -357,22 +379,25 @@ test("each model call that missed the cache counts to its turn, with its cause",
     time: at(seconds),
   });
   const fold = emptyFold();
-  foldTurns(fold, [
-    // The history that a fork copied: the cache lives an hour.
-    prompt(0),
-    call(1, 0, 50_000, 3600),
-    call(2, 50_000, 2_000),
-    // The branch's first call wrote it all again.
-    prompt(600, "<branch-start>"),
-    call(601, 0, 52_000),
-    // Within the hour, a miss has no cause that the rule knows.
-    call(602, 40_000, 12_000, undefined, "total 52110"),
-    // Codex at times writes a call's count twice, with the same ID: one call.
-    call(602, 40_000, 12_000, undefined, "total 52110"),
-    // After a pause longer than the cache's life.
-    prompt(5000),
-    call(5001, 0, 53_000),
-  ]);
+  foldTurns(
+    fold,
+    byLine([
+      // The history that a fork copied: the cache lives an hour.
+      prompt(0),
+      call(1, 0, 50_000, 3600),
+      call(2, 50_000, 2_000),
+      // The branch's first call wrote it all again.
+      prompt(600, "<branch-start>"),
+      call(601, 0, 52_000),
+      // Within the hour, a miss has no cause that the rule knows.
+      call(602, 40_000, 12_000, undefined, "total 52110"),
+      // Codex at times writes a call's count twice, with the same ID: one call.
+      call(602, 40_000, 12_000, undefined, "total 52110"),
+      // After a pause longer than the cache's life.
+      prompt(5000),
+      call(5001, 0, 53_000),
+    ]),
+  );
   expect(fold.turns.map((t) => t.misses)).toEqual([
     [],
     [
@@ -382,7 +407,7 @@ test("each model call that missed the cache counts to its turn, with its cause",
     [{ cause: "pause", lost: 52_010, wrote: true }],
   ]);
   // A read goes on with the call before it.
-  foldTurns(fold, [call(5002, 0, 53_200)]);
+  foldTurns(fold, byLine([call(5002, 0, 53_200)]));
   expect(fold.turns.at(-1)?.misses).toHaveLength(2);
 });
 
@@ -396,19 +421,22 @@ test("two calls with equal counts and different IDs both count", () => {
     time: at(seconds),
   });
   const fold = emptyFold();
-  foldTurns(fold, [
-    {
-      kind: "prompt",
-      text: "go",
-      absorbed: false,
-      images: [],
-      time: at(0),
-    },
-    call(1, "total 50110"),
-    // The same counts after a pause longer than the cache's life: a call of
-    // its own, which wrote it all again.
-    call(1000, "total 100220"),
-  ]);
+  foldTurns(
+    fold,
+    byLine([
+      {
+        kind: "prompt",
+        text: "go",
+        absorbed: false,
+        images: [],
+        time: at(0),
+      },
+      call(1, "total 50110"),
+      // The same counts after a pause longer than the cache's life: a call of
+      // its own, which wrote it all again.
+      call(1000, "total 100220"),
+    ]),
+  );
   expect(fold.turns[0]).toMatchObject({ input: 20, cacheWrite: 100_000 });
   expect(fold.turns[0]?.misses).toEqual([
     { cause: "pause", lost: 50_010, wrote: true },
@@ -431,13 +459,16 @@ test("a miss keeps its call's model, also where the turn changes model later", (
     time: at(seconds),
   });
   const fold = emptyFold();
-  foldTurns(fold, [
-    { kind: "prompt", text: "go", absorbed: false, images: [], time: at(0) },
-    call(1, "claude-opus-5-5", 0),
-    // Ten minutes later, past the cache's 5 minutes.
-    call(601, "claude-opus-5-5", 0),
-    call(602, "claude-haiku-5-5", 50_000),
-  ]);
+  foldTurns(
+    fold,
+    byLine([
+      { kind: "prompt", text: "go", absorbed: false, images: [], time: at(0) },
+      call(1, "claude-opus-5-5", 0),
+      // Ten minutes later, past the cache's 5 minutes.
+      call(601, "claude-opus-5-5", 0),
+      call(602, "claude-haiku-5-5", 50_000),
+    ]),
+  );
   expect(fold.turns[0]?.model).toBe("claude-haiku-5-5");
   expect(fold.turns[0]?.misses).toEqual([
     { cause: "pause", lost: 50_001, wrote: true, model: "claude-opus-5-5" },

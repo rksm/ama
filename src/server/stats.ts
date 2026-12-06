@@ -276,7 +276,7 @@ export class Stats {
           fold: emptyFold(),
           version: SCAN_VERSION,
         };
-        foldTurns(scan.fold, read.items);
+        foldTurns(scan.fold, read.lines);
         scan.reached = read.reached;
         this.scans.set(key, scan);
       } else if (part !== parts.at(-1)) {
@@ -319,7 +319,7 @@ export class Stats {
         fold: emptyFold(),
         version: SCAN_VERSION,
       };
-      foldTurns(next.fold, read.items, true);
+      foldTurns(next.fold, read.lines, true);
       next.reached = read.reached;
       next.written = lastWrite;
       this.scans.set(subKey, next);
