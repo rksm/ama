@@ -6,6 +6,7 @@
 // turn times. A subagent's transcript, subagents/agent-<id>.jsonl next to the
 // session's, holds the same lines, each marked isSidechain.
 
+import { claudeLife } from "./cache.ts";
 import { type Image, type Item, image } from "./entries.ts";
 import { markerDivider } from "./marker.ts";
 
@@ -44,6 +45,10 @@ type Usage = {
   input_tokens?: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  cache_creation?: {
+    ephemeral_1h_input_tokens?: number;
+    ephemeral_5m_input_tokens?: number;
+  } | null;
   output_tokens?: number;
 };
 
@@ -182,6 +187,7 @@ function assistantItems(e: Line, time: string | null): Item[] {
     (u?.cache_read_input_tokens ?? 0) +
     (u?.output_tokens ?? 0);
   if (tokens > 0) {
+    const life = claudeLife(u);
     items.push({
       kind: "usage",
       tokens,
@@ -195,6 +201,7 @@ function assistantItems(e: Line, time: string | null): Item[] {
         cacheRead: u?.cache_read_input_tokens ?? 0,
         cacheWrite: u?.cache_creation_input_tokens ?? 0,
         output: u?.output_tokens ?? 0,
+        ...(life !== null && { life }),
       },
       time,
     });

@@ -546,6 +546,22 @@ test("an assistant line's usage: the tokens it read and wrote, in a window of 1M
   });
 });
 
+test("an assistant line's usage names the cache's life that its writes asked for", () => {
+  const base = line("thinking") as {
+    message: { usage: Record<string, unknown> };
+  };
+  const withLife = (cache_creation: object) => {
+    const usage = { ...base.message.usage, cache_creation };
+    const message = { ...base.message, usage };
+    const items = claudeItems({ ...base, message }, undefined);
+    const last = items.at(-1);
+    return last?.kind === "usage" ? last.spent?.life : "no usage";
+  };
+  expect(withLife({ ephemeral_1h_input_tokens: 40 })).toBe(3600);
+  expect(withLife({ ephemeral_5m_input_tokens: 40 })).toBe(300);
+  expect(withLife({})).toBe(undefined);
+});
+
 test("a call keeps its tool's arguments as the transcript holds them, and clip drops them", () => {
   const [call] = claudeItems(line("bash-call"), undefined);
   expect(call).toMatchObject({

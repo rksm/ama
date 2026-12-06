@@ -325,3 +325,61 @@ test("late Pi spend adds cost without stretching took or overwriting model, and 
     cost: 0.001,
   });
 });
+
+test("each model call that missed the cache counts to its turn, with its cause", () => {
+  const prompt = (seconds: number, branchStart?: string): Item => ({
+    kind: "prompt",
+    text: "go on",
+    absorbed: false,
+    images: [],
+    time: at(seconds),
+    ...(branchStart !== undefined && { branchStart }),
+  });
+  const call = (
+    seconds: number,
+    cacheRead: number,
+    cacheWrite: number,
+    life?: number,
+  ): Item => ({
+    kind: "usage",
+    tokens: 0,
+    window: null,
+    model: null,
+    spent: {
+      input: 10,
+      cacheRead,
+      cacheWrite,
+      output: 100,
+      ...(life !== undefined && { life }),
+    },
+    time: at(seconds),
+  });
+  const fold = emptyFold();
+  foldTurns(fold, [
+    // The history that a fork copied: the cache lives an hour.
+    prompt(0),
+    call(1, 0, 50_000, 3600),
+    call(2, 50_000, 2_000),
+    // The branch's first call wrote it all again.
+    prompt(600, "<branch-start>"),
+    call(601, 0, 52_000),
+    // Within the hour, a miss has no cause that the rule knows.
+    call(602, 40_000, 12_000),
+    // Codex at times writes a call's count twice: one call.
+    call(602, 40_000, 12_000),
+    // After a pause longer than the cache's life.
+    prompt(5000),
+    call(5001, 0, 53_000),
+  ]);
+  expect(fold.turns.map((t) => t.misses)).toEqual([
+    [],
+    [
+      { cause: "branch", lost: 52_010, wrote: true },
+      { cause: "unexplained", lost: 12_010, wrote: true },
+    ],
+    [{ cause: "pause", lost: 52_010, wrote: true }],
+  ]);
+  // A read goes on with the call before it.
+  foldTurns(fold, [call(5002, 0, 53_200)]);
+  expect(fold.turns.at(-1)?.misses).toHaveLength(2);
+});

@@ -174,6 +174,8 @@ export type Item = { time: string | null } & (
  * tokens that it wrote. `id` names the call where several lines repeat its
  * counts, as Claude's lines of one message do: the last one counts. `cost`
  * is the harness's own price of the call in dollars, which only Pi records.
+ * `life` is how long the cache lives, in seconds, as the call's writes asked
+ * for it (claudeLife in cache.ts); only Claude's lines name it.
  */
 export type Spent = {
   id?: string;
@@ -184,6 +186,7 @@ export type Spent = {
   cacheWrite: number;
   output: number;
   cost?: number;
+  life?: number;
 };
 
 /**
