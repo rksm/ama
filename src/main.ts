@@ -34,7 +34,9 @@ import { errorMessage } from "./shared/errors.ts";
  * Ends a command once stdout took all that it wrote. Bun writes
  * process.stdout.write to a pipe later, and process.exit drops what still
  * waits: `ama agent list | jq` got only the first 64 KiB. The end's
- * callback comes once all of it went out, or the reader is gone.
+ * callback comes once all of it went out, or the reader is gone. Nothing may
+ * write to process.stdout after its command returned: in Bun, a write while
+ * the end waits keeps the process spinning for good.
  */
 async function exit(code: number): Promise<never> {
   await new Promise<void>((resolve) => process.stdout.end(() => resolve()));
@@ -75,8 +77,8 @@ if (args[0] === "skill") {
     console.error(`ama skill: give one of ${Object.keys(SKILLS).join(", ")}`);
     process.exit(2);
   }
-  await Bun.write(Bun.stdout, text);
-  process.exit(0);
+  process.stdout.write(text);
+  await exit(0);
 }
 if (COMMANDS.some((command) => command === args[0])) {
   await exit(await runCli(args, process.env));
