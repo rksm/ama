@@ -14,10 +14,10 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 1. Ask Robert what you need (see "Ask Robert").
 2. Write `watch` or `listen`, and `ROUTINE.md` with its instructions.
 3. Write test events for both outcomes, in `test-events.jsonl`.
-4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
+4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result in a few lines: the funnel, the events that would wake a run, and the cost. Fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
-6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees.
-7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself.
+6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees. Before your first commit, he has seen the rehearsal's result and the limits.
+7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him that on trial, a run asks him before each command outside its folder, a read too.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 
@@ -84,6 +84,8 @@ keep:
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
 ```
 
+When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
+
 Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
 
 ## Test events
@@ -126,4 +128,4 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 ## A correction
 
-Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned".
+Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". Before you close, tell Robert in one or two lines what you changed.
