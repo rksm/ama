@@ -14,12 +14,12 @@
 
 import {
   type Heading,
-  isTag,
   type Org,
   PROPERTY_LINE,
   parseOrg,
   type Tie,
   type TodoWords,
+  tagError,
 } from "./org.ts";
 
 /**
@@ -342,12 +342,8 @@ function headingLine(
   title: string,
   tags: string[],
 ): string {
-  const invalid = tags.find((tag) => !isTag(tag));
-  if (invalid !== undefined) {
-    throw new OrgEditError(
-      `${JSON.stringify(invalid)} is no tag: a tag holds letters, digits, "_", "@", "#", and "%"`,
-    );
-  }
+  const invalid = tags.map(tagError).find((error) => error !== null);
+  if (invalid) throw new OrgEditError(invalid);
   const stars = "*".repeat(level);
   const head = [stars, todo, title.trim()].filter(Boolean).join(" ");
   const tagged = tags.length ? `:${tags.join(":")}:` : "";

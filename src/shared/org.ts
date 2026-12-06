@@ -160,6 +160,12 @@ const KEYWORD = /^[ \t]*#\+(\S+?):[ \t]*(.*)$/;
 /** Whether the name is a tag of org. */
 export const isTag = (name: string): boolean => IS_TAG.test(name);
 
+/** Why the name is no tag of org, or null for a tag. */
+export const tagError = (name: string): string | null =>
+  isTag(name)
+    ? null
+    : `${JSON.stringify(name)} is no tag: a tag holds letters, digits, "_", "@", "#", and "%"`;
+
 /** The tag of one of ama's labels: org takes no hyphen in a tag, so each becomes "_". */
 export const tagOf = (label: string): string => label.replaceAll("-", "_");
 

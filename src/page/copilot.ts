@@ -34,6 +34,33 @@ export function nextPart(text: string, part: Part): string {
 /** The most characters of the document before the draft that go to Copilot: its end. */
 export const MAX_BEFORE = 12_000;
 
+/**
+ * The part of a file's text around the cursor that an org editor sends as
+ * the draft, with the cursor's place in it: from the first line start at
+ * most MAX_BEFORE characters before the cursor, to the last line start at
+ * most MAX_BEFORE characters after it. The cursor's line stays whole, so a
+ * suggestion that Copilot gives for that line still fits. The prompt box
+ * sends its whole draft.
+ */
+export function draftWindow(
+  text: string,
+  cursor: number,
+): { draft: string; cursor: number } {
+  // The cursor's line, with its end of line.
+  const lineStart = text.lastIndexOf("\n", cursor - 1) + 1;
+  const lineEnd = text.indexOf("\n", cursor);
+  const lineTo = lineEnd < 0 ? text.length : lineEnd + 1;
+  let from = 0;
+  if (cursor > MAX_BEFORE) {
+    const newline = text.indexOf("\n", cursor - MAX_BEFORE - 1);
+    from = newline < 0 ? lineStart : Math.min(lineStart, newline + 1);
+  }
+  let to = text.length;
+  if (cursor + MAX_BEFORE < text.length)
+    to = Math.max(lineTo, text.lastIndexOf("\n", cursor + MAX_BEFORE - 1) + 1);
+  return { draft: text.slice(from, to), cursor: cursor - from };
+}
+
 const INSTRUCTION = "## My instruction\n\n";
 const REPLY = "## The agent's reply\n\n> ";
 
@@ -114,15 +141,21 @@ export function follow(
 
 /**
  * Whether a pause in the typing asks for a suggestion: never in an empty
- * box, and unless `insideText` (config.yaml's completion.copilot-inside-text)
- * holds, only with nothing but white space after the cursor.
+ * box, anywhere while `insideText` (config.yaml's
+ * completion.copilot-inside-text) holds, and else only at the end of the
+ * cursor's line (nothing but white space follows the cursor before the next
+ * newline or the end of the text).
  */
 export function pauseAsks(
   value: string,
   cursor: number,
   insideText: boolean,
 ): boolean {
-  return value !== "" && (insideText || value.slice(cursor).trim() === "");
+  if (value === "") return false;
+  if (insideText) return true;
+  const lineEnd = value.indexOf("\n", cursor);
+  const rest = lineEnd < 0 ? value.slice(cursor) : value.slice(cursor, lineEnd);
+  return rest.trim() === "";
 }
 
 export interface Copilot {
@@ -176,11 +209,12 @@ export function copyLines(
  * Adds Copilot's suggestions to a prompt box. `preview` is OverType's copy
  * of the box's text. `ask` asks the server for the texts to insert at the
  * cursor, with the box's text and the cursor's place. `on` says whether
- * config.yaml turns Copilot on, `delay` gives its pause in milliseconds,
- * `insideText` says whether a pause asks with text after the cursor,
- * `busy` says whether the box shows something else at the cursor, such as
- * the completion's list, `maxHeight` is the tallest the box grows, in
- * pixels, `echo` shows a message in the page's echo area, `mark` sets the
+ * config.yaml turns Copilot on for this box (completion.copilot, and in
+ * the notes' editors notes.copilot too), `delay` gives its pause in
+ * milliseconds, `insideText` says whether a pause asks with text after
+ * the cursor, `busy` says whether the box shows something else at the
+ * cursor, such as the completion's list, `maxHeight` is the tallest the
+ * box grows, in pixels, `echo` shows a message in the page's echo area, `mark` sets the
  * mark at the cursor before an accept puts text in, and
  * `acceptButton` shows while a suggestion does and puts all of it in.
  * style.css shows it only on a touch screen, whose keyboard has no →.
@@ -418,8 +452,7 @@ export function createCopilot(options: {
       return true;
     },
     complete() {
-      if (!options.on())
-        echo("Copilot is off in config.yaml's completion section");
+      if (!options.on()) echo("Copilot is off here in config.yaml");
       else void ask(true, true);
     },
     toggle() {
@@ -437,7 +470,7 @@ export function createCopilot(options: {
           ? "Copilot's suggestions are off in this browser"
           : options.on()
             ? "Copilot's suggestions are on"
-            : "Copilot's suggestions are on in this browser, but off in config.yaml's completion section",
+            : "Copilot's suggestions are on in this browser, but off here in config.yaml",
       );
     },
   };

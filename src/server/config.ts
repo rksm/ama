@@ -240,8 +240,12 @@ export interface Config {
    * folder "notes" in the state folder (see src/server/org.ts).
    */
   notesDir: string | null;
-  /** The org notes: the TODO words of a file without a #+TODO line (ORG-NOTES.org, D47). */
-  notes: { todoWords: TodoWords };
+  /**
+   * The org notes: the TODO words of a file without a #+TODO line
+   * (ORG-NOTES.org, D47), and whether Copilot's suggestions show in the
+   * notes' editors while completion.copilot is on.
+   */
+  notes: { todoWords: TodoWords; copilot: boolean };
   /** The stats page: Robert's own price of a model's tokens, which wins over the fetched one (see src/server/prices.ts). */
   stats: { prices: Record<string, Price> };
   /**
@@ -338,7 +342,7 @@ export const DEFAULT_CONFIG: Config = {
   metaRepo: null,
   scratchDir: "~/.cache/all-my-agents/scratch",
   notesDir: null,
-  notes: { todoWords: DEFAULT_TODO },
+  notes: { todoWords: DEFAULT_TODO, copilot: true },
   stats: { prices: {} },
   quota: {
     machine: null,
@@ -511,6 +515,11 @@ function parseNotes(value: unknown, problems: string[]): Config["notes"] {
     return notes;
   }
   for (const [key, v] of Object.entries(value)) {
+    if (key === "copilot") {
+      if (typeof v === "boolean") notes.copilot = v;
+      else problems.push("notes.copilot must be true or false");
+      continue;
+    }
     // The value of an org #+TODO line: one "|" at most, and a done word.
     const words =
       typeof v === "string" && v.split("|").length <= 2 ? todoWords(v) : null;

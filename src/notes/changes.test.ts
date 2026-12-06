@@ -389,6 +389,11 @@ describe("done, open again, and tags", () => {
     );
     expect((await tag(["speed", "gaps"], ["clock"])).kind).toBe("done");
     expect(text("journal.org")).toContain(":gaps:speed:\n");
+    // A tag with uppercase letters goes on and comes off as written.
+    expect((await tag(["URGENT", "Later"])).kind).toBe("done");
+    expect(text("journal.org")).toContain(":gaps:speed:URGENT:Later:\n");
+    expect((await tag([], ["URGENT", "later"])).kind).toBe("done");
+    expect(text("journal.org")).toContain(":gaps:speed:Later:\n");
     const refused = await tagNote(
       folder,
       "journal.org",

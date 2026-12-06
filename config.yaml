@@ -259,9 +259,10 @@ completion:
   # For how many milliseconds your typing pauses before a suggestion is
   # asked for.
   copilot-idle-delay: 300
-  # Whether a pause asks for a suggestion with the cursor inside the text.
-  # With false, a pause asks only when nothing but white space follows the
-  # cursor. copilot-complete asks anywhere.
+  # Whether a pause asks for a suggestion with non-white-space text after
+  # the cursor on the same line. With false, a pause asks at the end of a
+  # line (trailing white space ignored); with true, it asks anywhere.
+  # copilot-complete asks anywhere.
   copilot-inside-text: false
   # The command of GitHub's Copilot language server, for copilot-model
   # github, as a list of words. The server runs it on its own machine and
@@ -395,8 +396,14 @@ notes-dir: null
 # Without a "|", the last word is the done one. For example:
 #   notes:
 #     todo-words: TODO NEXT WAIT REVIEW | MAYBE CANCELED DONE
+# copilot says whether Copilot's suggestions show in the notes' editors, as
+# in the prompt box. It matters only while completion.copilot is on, and
+# follows completion.copilot-inside-text. copilot-complete asks anywhere.
+# The model gets the text around the cursor: with completion.copilot-model
+# github, that part of your notes goes to GitHub.
 notes:
   todo-words: TODO | DONE
+  copilot: true
 
 # The stats page. Its estimated cost counts each turn's tokens at its
 # model's price. The page's "Fetch prices" gets a public price list, and

@@ -500,12 +500,7 @@ async function changeRoute(
     case "open":
       return answer(await markOpen(folder, file, heading));
     case "tags":
-      return answer(
-        await tagNote(folder, file, heading, {
-          add: change.add.map(tagOf),
-          remove: change.remove.map(tagOf),
-        }),
-      );
+      return answer(await tagNote(folder, file, heading, change));
     case "move":
       return answer(await moveNote(folder, file, heading, change.to));
     case "delete":

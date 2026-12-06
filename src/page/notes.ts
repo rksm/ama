@@ -46,6 +46,8 @@ import {
   type Heading,
   type Org,
   parseOrg,
+  tagError,
+  tagOf,
 } from "../shared/org.ts";
 import { markdownLink, noteLink } from "../view/agent-links.ts";
 import type {
@@ -77,7 +79,7 @@ import {
   type Run,
   registerKeys,
 } from "./keyboard.ts";
-import { hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
+import { COPILOT, hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
 import { pickLabels } from "./labels.ts";
 import { showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
@@ -874,6 +876,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         title: `Tags of ${heading.title}`,
         has: heading.tags,
         inUse: [...new Set(inUse)],
+        // Org tags as written, in either case. A hyphen becomes "_", as at
+        // the route.
+        typed: (typed) => {
+          const name = tagOf(typed.trim());
+          return { name, error: tagError(name) };
+        },
         change: async (label, add) => {
           const answer = await changeHeading(key, {
             action: "tags",
@@ -1086,6 +1094,12 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       // The writing aids, in the edit's text field.
       newline: (arg) => edit.text()?.newline(arg),
       "complete-word": () => edit.text()?.completeWord(),
+      ...(Object.fromEntries(
+        COPILOT.map(({ name }) => [
+          name,
+          () => edit.text()?.copilotCommands[name](),
+        ]),
+      ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
       "insert-snippet": () => void edit.text()?.insertSnippet(),
       "insert-date": () => edit.text()?.insertDate(),
       indent: () => edit.text()?.shiftLines("in"),

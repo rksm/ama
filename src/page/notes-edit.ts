@@ -32,7 +32,7 @@ import { cancel, echo } from "./keyboard.ts";
 import type { Taken } from "./notes.ts";
 import type { Anchor } from "./notes-document.ts";
 import { lineOf } from "./notes-places.ts";
-import { savedCompletion } from "./start.ts";
+import { savedNotesCompletion } from "./start.ts";
 
 /** Where the document goes at the end of an edit: its cursor, and the line that keeps its height, as places in `text`. */
 export interface EditEnd {
@@ -248,10 +248,10 @@ export function createEdit(options: {
         schedule();
       },
       // No agent: the completion offers the words of the text and the
-      // snippets. Copilot is off, since it would send the whole file.
+      // snippets, and Copilot gets the text around the cursor.
       agent: () => null,
       entries: () => [],
-      completion: () => ({ ...savedCompletion(), copilot: false }),
+      completion: savedNotesCompletion,
       maxHeight: () => host.clientHeight,
       acceptButton,
       refusal: () => edit?.busy ?? null,

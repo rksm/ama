@@ -3,7 +3,9 @@ import type { Entry } from "../conversation/entries.ts";
 import { DEFAULT_COMPLETION } from "./completion.ts";
 import {
   documentBefore,
+  draftWindow,
   follow,
+  MAX_BEFORE,
   nextPart,
   pauseAsks,
   type Suggestion,
@@ -77,10 +79,48 @@ test("A suggestion stays while it is typed on, and any other change drops it", (
   expect(follow(shown, "Please a no", 8)).toBeNull();
 });
 
-test("A pause asks only at the end of the text, white space aside, unless copilot-inside-text holds", () => {
+test("A pause asks at the end of a line, trailing white space aside, unless copilot-inside-text holds", () => {
+  // End of text, with or without trailing white space.
   expect(pauseAsks("Say", 3, false)).toBe(true);
+  expect(pauseAsks("Say   ", 3, false)).toBe(true);
   expect(pauseAsks("Say \n  ", 3, false)).toBe(true);
+  // End of a line before another line (paragraph, list item, heading, blank).
+  expect(pauseAsks("Say\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say \t\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say\n\nmore", 3, false)).toBe(true);
+  expect(pauseAsks("Say\n\nmore", 4, false)).toBe(true);
+  expect(pauseAsks("Say\n  \nmore", 4, false)).toBe(true);
+  // Non-white-space text after the cursor before a newline suppresses a pause.
   expect(pauseAsks("Say it", 3, false)).toBe(false);
+  expect(pauseAsks("Say it\nmore", 3, false)).toBe(false);
+  expect(pauseAsks("Say  it\nmore", 3, false)).toBe(false);
+  // copilot-inside-text asks anywhere, and an empty text never asks on pause.
   expect(pauseAsks("Say it", 3, true)).toBe(true);
+  expect(pauseAsks("Say it\nmore", 3, true)).toBe(true);
+  expect(pauseAsks("Say it", 0, true)).toBe(true);
+  expect(pauseAsks("", 0, false)).toBe(false);
   expect(pauseAsks("", 0, true)).toBe(false);
+});
+
+test("An org editor sends the text around the cursor, cut at line starts, with the cursor's line whole", () => {
+  // A short text goes whole.
+  expect(draftWindow("* A\nb", 3)).toEqual({ draft: "* A\nb", cursor: 3 });
+  // A file of 200 kB: lines of 50 characters, the cursor inside a line.
+  const line = `${"x".repeat(49)}\n`;
+  const text = line.repeat(4_000);
+  const cursor = 100_000 + 7;
+  const { draft, cursor: at } = draftWindow(text, cursor);
+  expect(draft.length).toBeLessThanOrEqual(2 * MAX_BEFORE);
+  expect(draft.length).toBeGreaterThan(2 * MAX_BEFORE - 2 * line.length);
+  expect(draft.startsWith(line) && draft.endsWith("\n")).toBe(true);
+  expect(draft.slice(at)).toBe(text.slice(cursor, cursor + draft.length - at));
+  // A cursor's line longer than the window stays whole, at the file's
+  // start and at its end.
+  const long = "y".repeat(3 * MAX_BEFORE);
+  const longLine = `${long}\n${line}`;
+  expect(draftWindow(longLine, 2 * MAX_BEFORE).draft).toBe(`${long}\n`);
+  const lastLine = `${line.repeat(400)}${long}`;
+  const end = draftWindow(lastLine, lastLine.length - 5);
+  expect(end.draft).toBe(long);
+  expect(end.cursor).toBe(long.length - 5);
 });

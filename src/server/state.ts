@@ -254,6 +254,12 @@ export interface TargetInfo {
   workspaces: WorkspaceView[];
   /** The last live sync to the machine: what its take said, or why it failed (src/live/sync.ts). */
   live?: string;
+  /**
+   * The closed agents that the overview's outline shows or counts: each
+   * closed parent of a shown agent, up its line, and each closed branch of a
+   * shown agent or of such a parent (BRIEF.org, "Branches on the overview").
+   */
+  closedKin?: AgentView[];
 }
 
 export interface TargetView extends TargetInfo {
@@ -384,6 +390,10 @@ export class Store {
     this.pins = new Map(Object.entries(saved.pins));
     this.clippyMark = saved.clippy ?? null;
     for (const { id, label } of targets) this.addEntry(id, label);
+    // A close, a forget, and a resume change which closed agents are kin.
+    this.closed?.listen(() => {
+      for (const id of this.targets.keys()) this.showClosedKin(id);
+    });
   }
 
   private addEntry(id: string, label: string): void {
@@ -1075,6 +1085,46 @@ export class Store {
     target.agents = next;
     if (upsert.length || remove.length)
       this.emit({ type: "agents", target: id, upsert, remove });
+    this.showClosedKin(id);
+  }
+
+  /** Sets the target's closed kin (TargetInfo.closedKin) from its shown agents and the closed list. */
+  private showClosedKin(id: string): void {
+    const { agents } = this.entry(id);
+    const closed = new Map(
+      (this.closed?.ofMachine(id) ?? [])
+        // A close can reach the list before the agent leaves the machine's.
+        .filter((e) => !agents.has(e.record.id))
+        .map((e) => [e.record.id, e]),
+    );
+    const parentOf = ({ runner }: RecordView) =>
+      closed.get(runner.branch?.parent ?? runner.parent ?? "");
+    const parents = new Set<string>();
+    for (const { record } of agents.values())
+      for (
+        let up = parentOf(record);
+        up && !parents.has(up.record.id);
+        up = parentOf(up.record)
+      )
+        parents.add(up.record.id);
+    const kin = [...closed.values()].filter(({ record }) => {
+      const from = record.runner.branch?.parent;
+      return (
+        parents.has(record.id) ||
+        (from !== undefined && (agents.has(from) || parents.has(from)))
+      );
+    });
+    const views = kin
+      .sort((a, b) => a.record.id.localeCompare(b.record.id))
+      .map((e) => ({
+        ...this.agentView(id, e.record, -1, e.lastActivity),
+        // What the dashboard knew when the agent closed.
+        summary: e.summary,
+        manualStatus: e.manualStatus,
+        outdated: e.outdated,
+      }));
+    // A machine without closed kin names none, as before there were any.
+    this.updateInfo(id, { closedKin: views.length ? views : undefined });
   }
 
   /**

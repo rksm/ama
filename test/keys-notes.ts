@@ -17,7 +17,7 @@
 // It starts one fake agent, which an agent link and a tie name.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   cdp,
@@ -779,6 +779,45 @@ test("a link to another site goes to the server's opener, an agent link to the a
   );
 });
 
+test("a log link opens the log's buffer at its address, and Back comes back to the note", async () => {
+  const path = join(FOLDER, "logs.org");
+  const key = "h:logs.org::*Runner logs";
+  await Bun.write(
+    path,
+    "#+TITLE: Logs\n\n* Runner logs\nSee [[ama:log:runner:local:alpha?source=unit][the unit log]].\n",
+  );
+  try {
+    // The tree lists the new file before the page loads at it.
+    await waitFor(async () => {
+      const res = await fetch(new URL("api/org/tree", base));
+      const tree = (await res.json()) as { files: { path: string }[] };
+      return tree.files.some((f) => f.path === "logs.org");
+    }, "logs.org in the tree");
+    await load(
+      new URL(
+        `/notes#${new URLSearchParams({ file: "logs.org", heading: "*Runner logs" })}`,
+        base,
+      ).href,
+    );
+    await untilShows(key, "Runner logs");
+    await press("RET");
+    await until(
+      `document.querySelector(".notes-page").classList.contains("in-document")`,
+    );
+    await followByKey("the unit log");
+    await until(`location.pathname === "/status/log/runner/local/alpha"`);
+    expect(await js<string>("location.search")).toBe("?source=unit");
+    await until(
+      `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
+    );
+    await js("history.back()");
+    await untilPlace({ file: "logs.org", heading: "*Runner logs" });
+    await untilShows(key, "Runner logs");
+  } finally {
+    rmSync(path, { force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // A heading's commands
 
@@ -810,6 +849,38 @@ test("l edits the heading's tags in the label picker", async () => {
   await waitFor(
     async () => (await disk("journal.org")).includes(":kiln:relay:\n"),
     "the new tag on disk",
+  );
+  await press("ESC");
+  await until(`!document.querySelector("#palette[open]")`);
+});
+
+test("l takes off an org tag with uppercase letters, and puts a new one on as written", async () => {
+  await Bun.write(
+    join(FOLDER, "journal.org"),
+    (await disk("journal.org")).replace(
+      ":kiln:relay:\n",
+      ":kiln:relay:URGENT:\n",
+    ),
+  );
+  // A tag is a mark, whose text is its data-mark.
+  await until(
+    `!!${section(KILN)}.querySelector('.org-tag[data-mark="URGENT"]')`,
+  );
+  await press("l");
+  await until(`!!document.querySelector("#palette[open]")`);
+  await type("URGENT");
+  await press("RET");
+  await waitFor(
+    async () => (await disk("journal.org")).includes(":kiln:relay:\n"),
+    "URGENT off on disk",
+  );
+  // The picker stays open with the typed text.
+  await press("C-a C-k");
+  await type("Later");
+  await press("RET");
+  await waitFor(
+    async () => (await disk("journal.org")).includes(":kiln:relay:Later:\n"),
+    "Later on disk",
   );
   await press("ESC");
   await until(`!document.querySelector("#palette[open]")`);
@@ -1430,6 +1501,90 @@ test("a reload during an edit comes back into the edit", async () => {
   await untilEditBack(kept);
   await press("C-c C-k");
   await untilEditing(false);
+});
+
+test("Copilot's suggestion shows in the edit at the end of a line while notes.copilot holds, and none with it off", async () => {
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  /** Turns Copilot on, and notes.copilot to `on`, and waits until the page has it. copilot-inside-text keeps its default, false. */
+  const notesCopilot = async (on: boolean) => {
+    await Bun.write(
+      file,
+      `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\nnotes:\n  copilot: ${on}\n`,
+    );
+    await until(
+      `(() => { const v = JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}"); return v.completion?.copilot === true && v.notesCopilot === ${on}; })()`,
+    );
+  };
+  const suggestion = () => text(".edit .copilot");
+  /** Opens the edit at the end of the line of `part`, and types a word there. */
+  const typeAtEnd = async (part: string) => {
+    await placeCursor(part, 4);
+    await press("e");
+    await untilEditing(true);
+    await press("C-e");
+    await type(" and");
+  };
+  try {
+    await notesCopilot(true);
+    // The end of a line in the middle of the file, before a heading.
+    await typeAtEnd("It clicks twice");
+    // The stand-in gets the file's text and no conversation.
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion at the line's end",
+    );
+    await press("C-M-<right>");
+    await waitFor(
+      async () => (await suggestion()) === " two\nthree blind",
+      "the rest of the suggestion",
+    );
+    expect((await fieldValue()).includes(" and one\n* Glaze tests\n")).toBe(
+      true,
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
+    // The end of a line before a list item asks too.
+    await typeAtEnd("The kiln reached");
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion at the end of a line before a list item",
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
+    // Inside a line with text after the cursor: a pause asks nothing,
+    // and copilot-complete asks by hand.
+    await placeCursor("The kiln reached", 4);
+    await press("e");
+    await untilEditing(true);
+    await type(" and");
+    await Bun.sleep(500);
+    expect(await suggestion()).toBeNull();
+    await press("C-c q c");
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion of copilot-complete",
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
+    await notesCopilot(false);
+    await typeAtEnd("It clicks twice");
+    await Bun.sleep(500);
+    expect(await suggestion()).toBeNull();
+    await press("C-c q c");
+    await waitFor(
+      async () => (await echoText()) === "Copilot is off here in config.yaml",
+      "the echo of copilot-complete",
+    );
+    expect(await suggestion()).toBeNull();
+    await press("C-c C-k");
+    await untilEditing(false);
+  } finally {
+    await Bun.write(file, saved);
+  }
 });
 
 test("in a narrow window the edit shows in the document's part, and the tree in its own", async () => {

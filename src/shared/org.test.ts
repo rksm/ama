@@ -11,6 +11,7 @@ import {
   type Org,
   parseOrg,
   type Run,
+  tagError,
   tagOf,
   todoWords,
 } from "./org.ts";
@@ -621,6 +622,10 @@ test("the check of a tag's name, and the tag of a label", () => {
   }
   expect(tagOf("needs-review")).toBe("needs_review");
   expect(isTag(tagOf("needs-review-2"))).toBe(true);
+  expect(tagError("URGENT")).toBeNull();
+  expect(tagError("a b")).toBe(
+    '"a b" is no tag: a tag holds letters, digits, "_", "@", "#", and "%"',
+  );
 });
 
 test("any text parses, and its pieces hold the source's text", () => {

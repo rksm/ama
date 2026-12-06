@@ -3029,8 +3029,8 @@ export const OLD_NOTES = [
  * the rows, and in the document the cursor. The document's own keys are in
  * the context "note", which comes first while it has the keys. While the
  * edit's text field has the focus, the keys of "note-editor" and the
- * writing aids apply there, without Copilot, which would send the whole
- * file, and without the aids that need an agent.
+ * writing aids apply there, with Copilot while config.yaml's
+ * notes.copilot holds, and without the aids that need an agent.
  */
 export const NOTES = [
   // The edit's keys come first, while its text field has the focus.
@@ -3060,7 +3060,14 @@ export const NOTES = [
   {
     title: "Writing in the edit",
     context: "writing",
-    commands: [NEWLINE, COMPLETE_WORD, INSERT_SNIPPET, INSERT_DATE, ...INDENT],
+    commands: [
+      NEWLINE,
+      COMPLETE_WORD,
+      ...COPILOT,
+      INSERT_SNIPPET,
+      INSERT_DATE,
+      ...INDENT,
+    ],
   },
   MULTIPLE_CURSORS,
   LINES,
