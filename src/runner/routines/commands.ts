@@ -4,14 +4,14 @@
 // run's outbox, which the tick takes (P26). `tick` is what the timer runs
 // each minute.
 
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   dayOf,
   type LogEntry,
-  missingLimits,
   type RoutineRecord,
   type RoutineView,
   routineState,
@@ -26,20 +26,19 @@ import { parseLines } from "./check.ts";
 import {
   atHead,
   ensureRepo,
-  listRoutines,
   type MayCommand,
   mayCommands,
   parseSandbox,
   ROUTINE_FILE,
-  readRoutine,
   readRoutineAtHead,
   readSandbox,
   repoDir,
   routineDir,
   SANDBOX_FILE,
+  stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
-import { commitPaths, git, withRepo } from "./git.ts";
+import { commitStaged, git, withRepo } from "./git.ts";
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import {
   addEvents,
@@ -56,7 +55,13 @@ import {
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
-import { type Machine, routineContext, tick, tickRoutine } from "./tick.ts";
+import {
+  type Machine,
+  routineContext,
+  routineNames,
+  tick,
+  tickRoutine,
+} from "./tick.ts";
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
@@ -74,8 +79,8 @@ export const USAGE = `Usage:
   ama routine resume NAME [--skip]
       Turns a routine on, on trial, or resumes a paused one. With --skip,
       the events that the pause kept, and those in the inbox, are dropped
-      instead of caught up. A
-      routine turns on only when its ROUTINE.md parses and names its limits.
+      instead of caught up. A routine turns on only when its ROUTINE.md is
+      a file that parses and names its limits. ama then commits its folder.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
@@ -95,8 +100,11 @@ export const USAGE = `Usage:
       Commits the changes of the routine's folder, and with --sandbox those
       of SANDBOX.yaml too. The tick sees a routine only as of the repo's
       last commit (P27), so a change takes effect only once committed. It
-      refuses while a run is open, and a ROUTINE.md or SANDBOX.yaml that
-      does not parse.
+      prints the files that it commits. It refuses while a run is open, a
+      SANDBOX.yaml that does not parse, and a ROUTINE.md that is a link,
+      does not parse, or lacks one of its four limits (budget.runs-per-day,
+      budget.dollars-per-week, budget.dollars-per-run, run.max-minutes),
+      as a new routine's does.
   ama routine may NAME [--json]
       Prints the commands of may.run in the last commit's ROUTINE.md, one
       per line, with the day when ama routine allow added each.
@@ -201,7 +209,7 @@ export async function routineCommand(
 const COMMANDS: Record<string, Command> = {
   async list(m, values) {
     const now = Date.now();
-    for (const name of await listRoutines(m.repo)) {
+    for (const name of await routineNames(m)) {
       const view = await routineView(m, name, now);
       if (values.json) {
         console.log(JSON.stringify(view));
@@ -339,11 +347,8 @@ const COMMANDS: Record<string, Command> = {
       const record = await readRoutineRecord(ctx.state);
       if (record?.openRun)
         throw new Error(
-          `run ${record.openRun} of ${name} is open: commit after its end`,
+          `run ${record.openRun} of ${name} is open. Commit after its end. Its end undoes uncommitted changes outside ROUTINE.md, memory.md, and notes/, and files each as a change request of the run's, with its diff.`,
         );
-      const read = await readRoutine(ctx.folder);
-      if (!read.settings)
-        throw new Error(`${name} is not committed: ${read.error}`);
       const paths = [name];
       if (values.sandbox) {
         const sandbox = await Bun.file(join(m.repo, SANDBOX_FILE))
@@ -366,13 +371,19 @@ const COMMANDS: Record<string, Command> = {
           paths.push(SANDBOX_FILE);
       }
       const text = values.message === undefined ? null : String(values.message);
-      const { commit, files } = await withRepo(m.repo, () =>
-        commitPaths(m.repo, paths, text ?? `Change ${name}`, m.env),
-      );
+      const { commit, files } = await commitChecked(
+        m,
+        name,
+        paths,
+        text ?? `Change ${name}`,
+      ).catch((err) => {
+        throw new Error(`${name} is not committed: ${errorMessage(err)}`);
+      });
       if (!commit) {
         console.log(`${name}: nothing to commit`);
         return 0;
       }
+      for (const file of files) console.log(`  ${file}`);
       const now = Date.now();
       await addLog(ctx.state, [
         {
@@ -571,24 +582,36 @@ async function changeMay(
 ): Promise<{ routine: string; commit: string | null; may: MayCommand[] }> {
   const file = join(name, ROUTINE_FILE);
   const path = join(m.repo, file);
+  // A run outside the sandbox may have put links in place of its folder or
+  // file: ama writes through none.
+  if (!(await lstat(join(m.repo, name))).isDirectory())
+    throw new Error(`${name}'s folder is a link or a file`);
+  const write = (body: string) =>
+    writeFile(path, body, {
+      flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
+    });
   const { commit, may } = await withRepo(m.repo, async () => {
     const head = await atHead(m.repo, file, m.env);
     if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = edit(mayCommands(head));
     const committed = withMayCommands(head, may);
-    const working = await Bun.file(path).text();
+    const working = await readFile(path, {
+      encoding: "utf8",
+      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
+    });
     // A folder's file that does not parse stays as it is; the run's end
     // then puts back the committed one (P18).
     let kept = working;
     try {
       kept = withMayCommands(working, edit(mayCommands(working)));
     } catch {}
-    await Bun.write(path, committed);
+    await write(committed);
     try {
-      const { commit } = await commitPaths(m.repo, [file], text, m.env);
+      await git(m.repo, ["add", "--", file], m.env);
+      const { commit } = await commitStaged(m.repo, [file], text, m.env);
       return { commit, may };
     } finally {
-      await Bun.write(path, kept);
+      await write(kept);
     }
   });
   if (commit)
@@ -614,18 +637,11 @@ async function changeMay(
  */
 async function turnOn(m: Machine, name: string): Promise<number> {
   const ctx = routineContext(m, name);
-  const read = await readRoutine(ctx.folder);
-  if (!read.settings)
-    throw new Error(`${name} does not turn on: ${read.error}`);
-  const missing = missingLimits(read.settings);
-  if (missing.length > 0)
-    throw new Error(
-      `${name} does not turn on: its ROUTINE.md names no ${missing.join(", ")}`,
-    );
   await ensureRepo(m.repo, m.env);
-  await withRepo(m.repo, () =>
-    commitPaths(m.repo, [name], `Turn ${name} on`, m.env),
-  );
+  await commitChecked(m, name, [name], `Turn ${name} on`).catch((err) => {
+    throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+  });
+  const read = await readRoutineAtHead(m.repo, name, m.env);
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
@@ -655,6 +671,28 @@ async function turnOn(m: Machine, name: string): Promise<number> {
     ]);
     console.log(`${name}: ${text}`);
     return 0;
+  });
+}
+
+/**
+ * Commits Robert's changes in `paths`, when the routine's ROUTINE.md, as
+ * the tick will read it once committed, is a file that parses and names
+ * its limits (D27, P27). Throws why not, and leaves the index as it was.
+ */
+async function commitChecked(
+  m: Machine,
+  name: string,
+  paths: string[],
+  message: string,
+): Promise<{ commit: string | null; files: string[] }> {
+  return withRepo(m.repo, async () => {
+    await git(m.repo, ["add", "-A", "--", ...paths], m.env);
+    const error = await stagedRoutineError(m.repo, name, m.env);
+    if (error) {
+      await git(m.repo, ["reset", "--quiet", "--", ...paths], m.env);
+      throw new Error(error);
+    }
+    return commitStaged(m.repo, paths, message, m.env);
   });
 }
 

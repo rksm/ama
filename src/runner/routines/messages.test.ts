@@ -204,6 +204,7 @@ test("the digest: once a day at its time, with what each routine did, what waits
     startedAt: at(9),
     workSince: at(9),
     endedAt: verdict === "needs-you" ? null : at(10),
+    commitError: null,
     verdict,
     line,
     dollars: n === 1 ? 0.25 : null,

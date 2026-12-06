@@ -22,7 +22,7 @@ import {
   type RoutineUse,
   weekOf,
 } from "../../view/routines.ts";
-import { configFile } from "../paths.ts";
+import { configFile, type Env } from "../paths.ts";
 import { withRoutineProfile } from "../profiles.ts";
 import type { Harness } from "../record.ts";
 import type { RoutineContext } from "./seams.ts";
@@ -125,6 +125,31 @@ export async function checkLimits(
   };
   const { share } = config.routines;
   return { ...record, use, limit: runLimit(settings, use, known, share) };
+}
+
+/**
+ * Why a test session's tick must not start the routine's run, or null. A
+ * test session (ama-test-*) starts runs only on the fake harness, unless
+ * the check wants a real one with AMA_TEST_REAL_HARNESS=1, as
+ * test/routines-live.ts. A unit test once started the lean profile's
+ * installed claude, whose units sent real prompts and lived on.
+ */
+export function testHarnessRefusal(
+  session: string,
+  env: Env,
+  settings: RoutineSettings,
+): string | null {
+  if (!session.startsWith("ama-test-") || env.AMA_TEST_REAL_HARNESS === "1")
+    return null;
+  let harness: Harness | null = null;
+  try {
+    const profiles = withRoutineProfile(readConfig(configFile(env)).profiles);
+    harness = profiles[settings.run.profile]?.harness ?? null;
+  } catch {
+    // Unknown, and so refused.
+  }
+  if (harness === "fake") return null;
+  return `the test session ${session} starts runs only on the fake harness, and the profile ${settings.run.profile} runs ${harness ?? "an unknown harness"}: set AMA_TEST_REAL_HARNESS=1 for a real one`;
 }
 
 /** The pool of each harness's own models. */

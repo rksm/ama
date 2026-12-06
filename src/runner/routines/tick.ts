@@ -39,6 +39,7 @@ import type { Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { runCheck } from "./check.ts";
 import {
+  dropOldCopies,
   LISTEN,
   listRoutines,
   readRoutineAtHead,
@@ -57,7 +58,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { checkLimits } from "./limits.ts";
+import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -99,6 +100,18 @@ export function routineContext(m: Machine, name: string): RoutineContext {
 }
 
 /**
+ * The machine's routines: those of the repo's last commit, and those with
+ * a record, such as one that Robert removed or renamed, whose record stays.
+ */
+export async function routineNames(m: Machine): Promise<string[]> {
+  const names = new Set([
+    ...(await listRoutines(m.repo, m.env)),
+    ...(await listRecords(m.session, m.env)),
+  ]);
+  return [...names].sort();
+}
+
+/**
  * Ticks every routine of the repo that is on. Returns the problems that
  * started at this tick, which it printed, one line each.
  */
@@ -107,12 +120,7 @@ export async function tick(
   seams: Seams = SEAMS,
 ): Promise<string[]> {
   const started: string[] = [];
-  // Also a routine whose run deleted its ROUTINE.md: its record stays.
-  const names = new Set([
-    ...(await listRoutines(m.repo)),
-    ...(await listRecords(m.session, m.env)),
-  ]);
-  for (const name of names) {
+  for (const name of await routineNames(m)) {
     try {
       started.push(...(await tickRoutine(m, name, seams)));
     } catch (err) {
@@ -161,6 +169,9 @@ export async function tickRoutine(
  * those that started. A problem that lasts prints no line, so a tick with
  * nothing new prints nothing.
  */
+// lessismore: a problem of a step that a tick skipped, such as the triage
+// of a paused routine, prints as ended, and again as started later.
+// Revisit when these lines go anywhere but stderr.
 async function reportProblems(ctx: RoutineContext): Promise<string[]> {
   const file = join(ctx.state, "problems");
   const before: string[] = await Bun.file(file)
@@ -253,6 +264,9 @@ async function tickOn(
       tells.push(...after.tell);
     }
   }
+  // Only now does no listener run from an older copy: the listener moved
+  // to this copy, or ended, or the routine has none.
+  if (copy && (!hasListen || waited)) await dropOldCopies(ctx.state, copy);
 
   // 3. The check.
   const checks = settings.every !== null && (hasWatch || !hasListen);
@@ -344,16 +358,19 @@ async function tickOn(
     const most = triage ? TRIAGE_PER_TICK : pending.length;
     const asked = pending.slice(0, most);
     pending = pending.slice(most);
-    for (const event of asked) {
+    for (const [i, event] of asked.entries()) {
       let label: string | null = null;
       if (triage) {
         try {
           label = await seams.triage(ctx, triage, event);
         } catch (err) {
-          // The event waits for the next tick's triage.
+          // The first failed call ends this tick's triage, so a model that
+          // is down costs one call a tick. The event goes last, so that one
+          // which always fails holds up no other.
           ctx.problems.push(`triage: ${errorMessage(err)}`);
           failed.push(event);
-          continue;
+          pending = [...asked.slice(i + 1), ...pending];
+          break;
         }
       }
       if (label === null || triage?.wakeOn.includes(label)) {
@@ -375,8 +392,7 @@ async function tickOn(
   }
   record = {
     ...record,
-    // A failed triage's events go first at the next tick, in their order.
-    pending: [...failed, ...pending],
+    pending: [...pending, ...failed],
     waiting: addNew(record.waiting, passed),
     unseen: sorted.newIds,
   };
@@ -402,6 +418,9 @@ async function tickOn(
     (run !== null ||
       (!paused && batchOver(record, settings, now) && record.limit === null))
   ) {
+    // The events stay waiting: the record above holds them.
+    const refused = testHarnessRefusal(ctx.session, ctx.env, settings);
+    if (refused) throw new Error(refused);
     record = await startRun(ctx, record, settings, sandbox, seams, now);
     if (check) check.woke = record.openRun;
   }

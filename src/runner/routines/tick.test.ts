@@ -2,33 +2,39 @@
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
   mkdtemp,
   readdir,
   rm,
+  stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type CheckLine,
+  DEFAULT_SANDBOX,
   type RoutineRun,
   routineState,
 } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
-import { commitRun } from "./runs.ts";
+import { commitRun, lookAtRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
   CHECKS,
   INBOX,
   readLines,
   readRoutineRecord,
+  readRun,
   readSeen,
   writeRoutineRecord,
+  writeRun,
 } from "./store.ts";
 import { type Machine, routineContext, tickRoutine } from "./tick.ts";
 
@@ -217,7 +223,19 @@ test("while a limit holds a routine, the tick asks no triage, and an urgent even
   expect((await record()).openRun).toBeNull();
 });
 
-test("a failed triage keeps its event for the next tick, and the others go on", async () => {
+test("a test session's tick starts no run on a real harness", async () => {
+  await writeSnapshot();
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  const [problem] = await tickRoutine(m, "bike-watch", seams);
+  expect(problem).toContain(
+    "starts runs only on the fake harness, and the profile routine runs claude: set AMA_TEST_REAL_HARNESS=1",
+  );
+  const r = await record();
+  expect(r.openRun).toBeNull();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+});
+
+test("a failed triage call ends the tick's triage, and its event goes last", async () => {
   await writeSnapshot();
   await routine(
     `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
@@ -233,13 +251,13 @@ test("a failed triage keeps its event for the next tick, and the others go on", 
   };
   await tickRoutine(m, "bike-watch", flaky);
   let r = await record();
-  expect(r.pending.map((e) => e.id)).toEqual(["a"]);
-  expect(r.waiting.map((e) => e.id)).toEqual(["b"]);
+  expect(r.pending.map((e) => e.id)).toEqual(["b", "c", "a"]);
+  expect(r.waiting).toEqual([]);
   const [check] = await readLines<CheckLine>(state(), CHECKS);
   expect([check?.triageFailed, check?.triaged, check?.passed]).toEqual([
     1,
-    { none: 1 },
-    1,
+    {},
+    0,
   ]);
   down = false;
   await tickRoutine(m, "bike-watch", flaky);
@@ -314,6 +332,108 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
   expect(second.commit).toBeNull();
   expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
   expect(second.log.map((e) => e.kind)).toEqual(["undone", "asks"]);
+  // So does one that links elsewhere; a deleted note is the run's to delete.
+  await rm(join(folder, "ROUTINE.md"));
+  await symlink("notes/seen.txt", join(folder, "ROUTINE.md"));
+  await rm(join(folder, "notes", "seen.txt"));
+  const third = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 3 },
+    Date.now(),
+  );
+  expect(third.commit).not.toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(
+    await git(m.repo, ["show", "--name-only", "--format=", "HEAD"], m.env),
+  ).toBe("bike-watch/notes/seen.txt\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+  // A .gitignore that hides itself and a planted hook, and a folder in
+  // place of ROUTINE.md: all go back, and the run still ends.
+  await writeFile(join(folder, ".gitignore"), "*\n");
+  await mkdir(join(folder, ".claude"));
+  await writeFile(join(folder, ".claude", "settings.json"), "{}");
+  await rm(join(folder, "ROUTINE.md"));
+  await mkdir(join(folder, "ROUTINE.md"));
+  await writeFile(join(folder, "ROUTINE.md", "x"), "x");
+  const fourth = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 4 },
+    Date.now(),
+  );
+  expect(fourth.commit).toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(existsSync(join(folder, ".gitignore"))).toBe(false);
+  expect(existsSync(join(folder, ".claude", "settings.json"))).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+});
+
+test("the undo of a run follows no link that the run made, out of the repo", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  for (const f of ["lib/data/list", "bin/a.sh"]) {
+    await mkdir(join(folder, dirname(f)), { recursive: true });
+    await writeFile(join(folder, f), `${f}\n`);
+  }
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "helpers"], m.env);
+  // Robert's files outside the repo, with the paths of the routine's.
+  const outside = join(dir, "outside");
+  await mkdir(join(outside, "data", "list"), { recursive: true });
+  await writeFile(join(outside, "data", "list", "keep"), "Robert's\n");
+  await writeFile(join(outside, "a.sh"), "Robert's\n");
+  // A link in place of a tracked folder, a file in place of another, and
+  // a link under a new name.
+  await rm(join(folder, "lib"), { recursive: true });
+  await symlink(outside, join(folder, "lib"));
+  await rm(join(folder, "bin"), { recursive: true });
+  await writeFile(join(folder, "bin"), "a file\n");
+  await symlink(outside, join(folder, "planted"));
+  const { commit } = await commitRun(
+    routineContext(m, "bike-watch"),
+    { n: 1, verdict: "quiet", line: null } as RoutineRun,
+    Date.now(),
+  );
+  expect(commit).toBeNull();
+  expect(await Bun.file(join(outside, "data", "list", "keep")).text()).toBe(
+    "Robert's\n",
+  );
+  expect(await Bun.file(join(outside, "a.sh")).text()).toBe("Robert's\n");
+  expect(await Bun.file(join(folder, "lib", "data", "list")).text()).toBe(
+    "lib/data/list\n",
+  );
+  expect(await Bun.file(join(folder, "bin", "a.sh")).text()).toBe("bin/a.sh\n");
+  expect(existsSync(join(folder, "planted"))).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+});
+
+test("a run that swapped its folder for a link fails, and ama touches nothing", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  const outside = join(dir, "outside");
+  await mkdir(outside);
+  await writeFile(join(outside, "keep"), "Robert's\n");
+  await chmod(join(outside, "keep"), 0o400);
+  await rm(folder, { recursive: true });
+  await symlink(outside, folder);
+  const ctx = routineContext(m, "bike-watch");
+  const run = { n: 1, agent: "bike-watch-r1", verdict: "done", line: "ok" };
+  await writeRun(ctx.state, run as RoutineRun);
+  const after = await lookAtRun(
+    ctx,
+    { ...(await record()), openRun: 1 },
+    null,
+    DEFAULT_SANDBOX,
+    seams,
+    Date.now(),
+  );
+  expect(after.openRun).toBeNull();
+  expect(await readRun(ctx.state, 1)).toMatchObject({
+    verdict: "failed",
+    line: "its folder is a link or a file, so ama commits nothing of it",
+  });
+  expect(told).toEqual([
+    "failed: bike-watch run 1 failed: its folder is a link or a file, so ama commits nothing of it",
+  ]);
+  // Not even the commit's chmod went through the link.
+  expect((await stat(join(outside, "keep"))).mode & 0o777).toBe(0o400);
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {

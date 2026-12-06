@@ -189,7 +189,7 @@ test("the repo and a new routine's subfolder, committed", async () => {
   const repo = join(dir, "storm");
   await createRoutine(repo, "bike-watch", process.env);
   expect(existsSync(join(repo, "bike-watch", "notes"))).toBe(true);
-  expect(await listRoutines(repo)).toEqual(["bike-watch"]);
+  expect(await listRoutines(repo, process.env)).toEqual(["bike-watch"]);
   const read = await readRoutine(join(repo, "bike-watch"));
   expect(read.error).toBeNull();
   expect(read.settings?.every).toBe(3_600_000);
