@@ -150,6 +150,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Stats: a turn's times, prompt, and tool calls | yes | yes | yes | yes | `foldTurns` in `src/conversation/stats.ts`, over each parser's items |
 | Stats: a turn's tokens, with the cache's share | yes | yes | yes | partial | the `spent` of each parser's `usage` item |
 | Stats: a turn's model and effort            | yes    | yes   | partial | partial     | `spent`, and for Codex the `model` item of its turn context           |
+| Conversation: a divider at each cache miss  | yes    | yes   | yes     | yes         | `missDividers` in `src/conversation/misses.ts`, over each parser's `usage` items; only Claude's name the cache's life |
 | Stats: API errors                           | yes    | no    | partial | no          | the dividers "API error" and "Error"                                  |
 | Stats: the harness's own cost               | n/a    | n/a   | yes     | n/a         | `spent.cost` and `spend` items (`compaction`, `branch_summary`, `usage`, `toolResult.usage`, aborted/errored calls) in `src/conversation/pi.ts` |
 | Stats: a read takes only the new lines      | yes    | yes   | no      | no          | `readsOn`, `readTurnItems` in `src/conversation/stats.ts`             |

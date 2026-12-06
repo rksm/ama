@@ -897,6 +897,16 @@
     flex: 1;
     border-top: 1px solid var(--rule);
   }
+  /* A cache miss's divider (entryNode): the dim mono style, tinted amber, between dashed amber rules. */
+  .cache-miss > .head,
+  .cache-miss .who {
+    font: 12px / 18px var(--mono);
+    color: light-dark(#7a4600, #f0b35c);
+  }
+  .cache-miss > .head::before,
+  .cache-miss > .head::after {
+    border-top: 1px dashed light-dark(#d98a00, #f0b35c);
+  }
   /* A harness switch's divider names both sides, and on a phone only the side that it went to (entryNode). */
   .divider .short {
     display: none;

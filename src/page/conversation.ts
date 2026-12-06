@@ -30,6 +30,7 @@
 
 import type { Link } from "../ai/summary.ts";
 import {
+  type CacheMiss,
   type Entry,
   type Image,
   imageFromUrl,
@@ -74,6 +75,7 @@ import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
   poolName,
+  type QuotaPrice,
   quotaTime,
   shownWindow,
   windowLabel,
@@ -153,6 +155,7 @@ import {
   turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
+import { missText } from "./cache-miss.ts";
 import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
 import { minimizeClippy } from "./clippy.ts";
@@ -3193,6 +3196,13 @@ export function openConversation(
           );
         case "divider": {
           if (entry.merge) return mergeNode(entry, entry.merge);
+          if (entry.miss) {
+            const node = el("div", "divider cache-miss");
+            node.append(
+              head(missText(entry.miss, missPrice(entry.miss)), entry.time),
+            );
+            return node;
+          }
           const node = el("div", "divider");
           const top = head(entry.label, entry.time);
           // A harness switch's divider starts each later stint, and its text
@@ -3236,6 +3246,12 @@ export function openConversation(
           return node;
         }
       }
+    }
+
+    // TODO(cache-state's lookup): the price of the miss's model from the
+    // quota snapshot's prices, once the page store keeps them.
+    function missPrice(_miss: CacheMiss): QuotaPrice | null {
+      return null;
     }
 
     /**
