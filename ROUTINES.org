@@ -23,7 +23,23 @@ Robert asked for a brainstorm on 2026-12-06, with the meta agent ~ama-bold-owl-k
 
 On the same day he went through the open points of the plan's first version in rounds of questions. D9 to D27 hold his answers. Those answers opened five new points. He went through them in a second set of rounds, and through every proposal. D28 to D38 hold those answers.
 
-No code exists. Robert reviews this plan before anyone builds a part of it. Three points are open ([[*Open points]]), and one proposal (P25).
+On 2026-12-06 Robert asked the meta agent to implement the plan while he is away: to orchestrate, to delegate the work to workers (Claude Code, Opus, high effort) that run side by side, and to have each worker run a review-and-fix round on a finished chunk. He also allowed the changes of agent-1 through =/etc/nixos= without a further word: the timer, the bot's token, and the cluster's login.
+
+How the work runs since then:
+
+- The branch ~routines~ (worktree =all-my-agents.routines=) joins the workers' branches. Each worker has a worktree and a branch of its own, named after its ID.
+- A worker edits only its own step's block in this file. The meta agent writes everything else.
+- The pages stay on the branch until Robert has seen their screenshots. The machine's side may go live when its checks pass, since the timer on agent-1 needs it.
+- Treat P25 as accepted until Robert says otherwise.
+
+The workers of the first wave, started 2026-12-06 15:40:
+
+| Worker | Branch | Its part |
+|--------+--------+----------|
+| ~routines-core~ | ~routines-core~ | Steps 1 and 2: the shapes, the files, the gate, the tick, the runs, the commands. |
+| ~routines-sandbox~ | ~routines-sandbox~ | Step 0's sandbox, ~may~, and limits trials, then the sandbox in the Claude adapter (step 6, first part). |
+| ~routines-triage~ | ~routines-triage~ | Step 0's cost and triage trials, then the triage's call and the lean profile (step 5, first part). |
+| ~routines-timer~ | ~routines-timer~ | Step 3, and step 9's listener and webhook listener. The launchd check on airy. |
 
 * Goal
 
