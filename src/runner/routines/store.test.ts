@@ -78,5 +78,6 @@ test("readChanges gives all changes, or those that wait and the newest others, o
   }
   const ids = (await readChanges(dir, 2)).map((c) => c.id);
   expect(ids).toEqual(["c-0", "c-3", "c-4"]);
-  // Without others, as undo and the approver read them, all of them. expect((await readChanges(dir)).length).toBe(5);
+  // Without others, as undo and the approver read them, all of them.
+  expect((await readChanges(dir)).length).toBe(5);
 });

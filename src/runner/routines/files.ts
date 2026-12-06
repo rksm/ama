@@ -717,5 +717,6 @@ function word(value: unknown, line: number, key: string): string {
 function texts(value: unknown, line: number, key: string): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
     throw new LineError(line, `${key} must be a list, such as [a, b]`);
-  return value;
+  // Trimmed, as ama routine disallow and allow compare a rule trimmed.
+  return value.map((v) => v.trim());
 }
