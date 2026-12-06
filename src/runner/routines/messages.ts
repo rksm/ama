@@ -268,7 +268,7 @@ export async function sendDigest(
     );
     const after = last ? decisions.indexOf(last) + 1 : 0;
     const held = decisions.slice(after).flatMap((d) =>
-      d.at < from || d.routine === null
+      d.at < now - MOST_DAYS * DAY || d.routine === null
         ? []
         : d.to === "digest"
           ? [{ routine: d.routine, text: d.text }]
