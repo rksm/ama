@@ -14,9 +14,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckLine, RoutineRun } from "../../view/routines.ts";
+import {
+  type CheckLine,
+  type RoutineRun,
+  routineState,
+} from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
-import { createRoutine } from "./files.ts";
+import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import { commitRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
@@ -26,6 +30,7 @@ import {
   readLines,
   readRoutineRecord,
   readSeen,
+  writeRoutineRecord,
 } from "./store.ts";
 import { type Machine, routineContext, tickRoutine } from "./tick.ts";
 
@@ -37,6 +42,10 @@ const seams: Seams = {
   async tell(_ctx, message) {
     told.push(`${message.why}: ${message.text}`);
   },
+  // No test here starts a unit: test/units.ts checks the listener's.
+  async ensureListener() {
+    return "runs";
+  },
 };
 
 beforeEach(async () => {
@@ -44,6 +53,8 @@ beforeEach(async () => {
   const env = {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
@@ -68,8 +79,19 @@ async function routine(settings: string, watch: string): Promise<string> {
 }
 
 const LIMITS =
-  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5";
+  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\nrun:\n  max-minutes: 5";
 const state = () => routineContext(m, "bike-watch").state;
+/** A dashboard's quota snapshot, without which no limit lets a routine go. */
+async function writeSnapshot(): Promise<void> {
+  await mkdir(join(dir, "run"), { recursive: true });
+  await writeFile(
+    join(dir, "run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+}
 const record = async () => {
   const r = await readRoutineRecord(state());
   if (!r) throw new Error("no record");
@@ -154,7 +176,49 @@ test("a paused routine checks and keeps its events, but asks no triage", async (
   expect((await record()).pending).toEqual([]);
 });
 
+test("a routine that a limit stops waits, with the limit as its reason", async () => {
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  await tickRoutine(m, "bike-watch", seams);
+  const r = await record();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+  expect(r.openRun).toBeNull();
+  expect(r.limit).toStartWith("no quota snapshot yet");
+  // With a snapshot, the runs of the day stop it.
+  await writeSnapshot();
+  await writeRoutineRecord(state(), { ...r, use: { ...r.use, runs: 3 } });
+  await tickRoutine(m, "bike-watch", seams);
+  expect((await record()).limit).toBe("3 of 3 runs today");
+});
+
+test("while a limit holds a routine, the tick asks no triage, and an urgent event still tells (P28)", async () => {
+  const folder = await routine(
+    `every: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
+    `echo '{"id":"a","title":"Cube","urgent":true}'; echo '{"id":"b"}'`,
+  );
+  const asked: string[] = [];
+  const counting: Seams = {
+    ...seams,
+    async triage(_ctx, _triage, event) {
+      asked.push(event.id);
+      return "bike";
+    },
+  };
+  // No quota snapshot yet: a limit.
+  await tickRoutine(m, "bike-watch", counting);
+  const r = await record();
+  expect(asked).toEqual([]);
+  expect(r.pending.map((e) => e.id)).toEqual(["a", "b"]);
+  expect(told).toEqual(["urgent: bike-watch: Cube"]);
+  const { settings } = await readRoutine(folder);
+  expect(routineState(r, settings, Date.now())).toBe("waiting");
+  // Once the limit lets go, the triage asks.
+  await writeSnapshot();
+  await tickRoutine(m, "bike-watch", counting);
+  expect(asked).toEqual(["a", "b"]);
+});
+
 test("a failed triage call ends the tick's triage, and its event goes last", async () => {
+  await writeSnapshot();
   await routine(
     `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
     `echo '{"id":"a"}'; echo '{"id":"b"}'; echo '{"id":"c"}'`,

@@ -75,6 +75,13 @@ describe("the model calls of a machine's transcripts", () => {
         join(project, SESSION, "subagents", "agent-a1.jsonl"),
         `${claudeLine("msg_4", "2026-11-28T10:07:00.000Z", 80)}\n`,
       );
+      // A routine's run, in the lean profile's folder.
+      const routine = join(home, "routine-claude", "projects", "-run");
+      await mkdir(routine, { recursive: true });
+      await Bun.write(
+        join(routine, `${THREAD}.jsonl`),
+        `${claudeLine("msg_5", "2026-11-28T11:00:00.000Z", 90)}\n`,
+      );
       const day = join(home, ".codex", "sessions", "2026", "11", "28");
       await mkdir(day, { recursive: true });
       const usage = {
@@ -114,7 +121,10 @@ describe("the model calls of a machine's transcripts", () => {
           .join("\n"),
       );
       const calls = await readCalls(null, 35, undefined, {
-        claude: shellQuote(join(home, ".claude")),
+        claude: [
+          shellQuote(join(home, ".claude")),
+          shellQuote(join(home, "routine-claude")),
+        ],
         codex: shellQuote(join(home, ".codex")),
       });
       const claude = {
@@ -143,6 +153,11 @@ describe("the model calls of a machine's transcripts", () => {
             output: 80,
           },
           {
+            ...claude,
+            at: Date.parse("2026-11-28T11:00:00.000Z"),
+            output: 90,
+          },
+          {
             harness: "codex",
             at: Date.parse("2026-11-28T20:47:45.216Z"),
             model: "gpt-6.2-sol",
@@ -153,11 +168,11 @@ describe("the model calls of a machine's transcripts", () => {
           },
         ]),
       );
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(5);
       // A machine without the folders has no calls.
       expect(
         await readCalls(null, 35, undefined, {
-          claude: shellQuote(join(home, "none")),
+          claude: [shellQuote(join(home, "none"))],
           codex: shellQuote(join(home, "none")),
         }),
       ).toEqual([]);

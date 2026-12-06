@@ -33,7 +33,7 @@ import {
   stagedRoutineError,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
-import { ownOutbox, writeRequest } from "./outbox.ts";
+import { ownOutbox, parseRequest, writeRequest } from "./outbox.ts";
 import {
   addEvents,
   addInbox,
@@ -56,6 +56,7 @@ import {
   tick,
   tickRoutine,
 } from "./tick.ts";
+import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
   ama routine list [--json]
@@ -85,14 +86,19 @@ export const USAGE = `Usage:
       comes, as the watch script prints them: one object per line, each
       with an id. It refuses another line, and exits with 1 then. The next
       tick takes them through the gate.
+  ama routine webhook --port PORT
+      ama's listener for webhooks, which a routine's listen runs: takes
+      POSTs on 127.0.0.1:PORT under a secret path and prints each as an
+      event. ama routine webhook --help says more.
   ama routine commit NAME [-m TEXT] [--sandbox]
       Commits the changes of the routine's folder, and with --sandbox those
       of SANDBOX.yaml too. The tick sees a routine only as of the repo's
       last commit (P27), so a change takes effect only once committed. It
       prints the files that it commits. It refuses while a run is open, a
       SANDBOX.yaml that does not parse, and a ROUTINE.md that is a link,
-      does not parse, or names no limits (budget.runs-per-day,
-      budget.dollars-per-week, run.max-minutes), as a new routine's does.
+      does not parse, or lacks one of its four limits (budget.runs-per-day,
+      budget.dollars-per-week, budget.dollars-per-run, run.max-minutes),
+      as a new routine's does.
   ama routine tick
       Does what is due for each routine that is on, and ends. A timer runs
       it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
@@ -105,6 +111,10 @@ export const USAGE = `Usage:
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
+  ama routine tell KEY TEXT...
+      For a run only: tells Robert TEXT, once per KEY and routine: at once,
+      or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
+      1 to 100 letters, digits, and . _ : -. The tick sends it within a minute.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -140,6 +150,8 @@ export async function routineCommand(
     console.log(USAGE);
     return name === undefined ? 2 : 0;
   }
+  // It runs in the listener's unit, with flags of its own.
+  if (name === "webhook") return webhookCommand(rest, env);
   try {
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null)
@@ -377,6 +389,26 @@ const COMMANDS: Record<string, Command> = {
     const started = await tick(m);
     return started.length > 0 ? 1 : 0;
   },
+
+  async tell(_m, _values, positionals, env) {
+    const [key, ...words] = positionals;
+    let request: ReturnType<typeof parseRequest>;
+    try {
+      request = parseRequest({
+        kind: "tell",
+        at: Date.now(),
+        key,
+        text: words.join(" "),
+      });
+    } catch (err) {
+      throw new UsageError(errorMessage(err));
+    }
+    await writeRequest(ownOutbox(env), request);
+    console.log(
+      "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
+    );
+    return 0;
+  },
 };
 
 /** `ama routine done`: a run's verdict, as a request in its outbox (P26). */
@@ -468,6 +500,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       runs: runs.at(-1)?.n ?? 0,
       keeper: null,
       use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+      limit: null,
     };
     await writeRoutineRecord(ctx.state, record);
     const text = `Turned ${name} on, on trial.`;

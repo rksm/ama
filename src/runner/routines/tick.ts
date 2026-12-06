@@ -9,7 +9,8 @@
 // 4. takes the events of the check and of the inbox, drops each whose ID the
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
-// 5. asks the triage about up to 20 of them, one at a time
+// 5. checks the limits, and while none holds the routine, asks the triage
+//    about up to 20 of the events, one at a time
 // 6. holds the passed events until the batch's time is over
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
@@ -28,14 +29,11 @@ import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   type CheckLine,
-  dayOf,
   type EventLine,
   failureWait,
   type LogEntry,
-  missingLimits,
   type RoutineEvent,
   type RoutineRecord,
-  type RoutineSettings,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -60,6 +58,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
+import { checkLimits } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -131,6 +130,11 @@ export async function tick(
       started.push(line);
     }
   }
+  await seams.digest(m).catch((err) => {
+    const line = `digest: ${errorMessage(err)}`;
+    console.error(line);
+    started.push(line);
+  });
   return started;
 }
 
@@ -326,21 +330,30 @@ async function tickOn(
     })),
   );
   const sorted = sortEvents(items, seen, now);
+  // At once, before the triage and any limit (D32). The key tells it once
+  // also when a crash makes the next tick see the event again.
   for (const event of sorted.fresh.filter((e) => e.urgent)) {
-    tells.push({ why: "urgent", text: `${name}: ${event.title}` });
+    await seams.tell(ctx, {
+      why: "urgent",
+      text: `${name}: ${event.title}`,
+      run: null,
+      key: `urgent ${event.id}`,
+    });
   }
 
-  // 5. The triage, which a paused routine does not ask (P9).
+  // 5. The triage, which a paused routine does not ask (P9), nor one that a
+  // limit holds (P28, limits.ts).
   const paused =
     record.paused !== null && (record.paused.until ?? Infinity) > now;
   if (record.paused && !paused) record.paused = null;
+  record = await checkLimits(ctx, record, settings, now);
+  const triage = settings.gate.triage;
   let pending = addNew(record.pending, sorted.fresh);
   const decided: RoutineEvent[] = [...sorted.dropped];
   const triaged: Record<string, number> = {};
   const failed: RoutineEvent[] = [];
   const passed: RoutineEvent[] = [];
-  if (!paused) {
-    const triage = settings.gate.triage;
+  if (!paused && !(triage && record.limit !== null)) {
     // Only the triage's calls have a pace; without one, all pass at once.
     const most = triage ? TRIAGE_PER_TICK : pending.length;
     const asked = pending.slice(0, most);
@@ -398,14 +411,12 @@ async function tickOn(
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
 
-  // 6 and 7. The batch, and the run.
+  // 6 and 7. The batch, and the run within the limits of step 5.
   if (
     record.openRun === null &&
     record.waiting.length > 0 &&
     (run !== null ||
-      (!paused &&
-        batchOver(record, settings, now) &&
-        limitsAllow(record, settings, now)))
+      (!paused && batchOver(record, settings, now) && record.limit === null))
   ) {
     record = await startRun(ctx, record, settings, sandbox, seams, now);
     if (check) check.woke = record.openRun;
@@ -434,19 +445,6 @@ async function tickOn(
       now,
     );
   }
-}
-
-/** Whether the routine's limits allow a run now (D27, P12). Step 5 adds the dollars and the pools. */
-function limitsAllow(
-  record: RoutineRecord,
-  settings: RoutineSettings,
-  now: number,
-): boolean {
-  if (missingLimits(settings).length > 0) return false;
-  const runs = record.use.day === dayOf(now) ? record.use.runs : 0;
-  return (
-    settings.budget.runsPerDay === null || runs < settings.budget.runsPerDay
-  );
 }
 
 function checkLine(planned: number, now: number, ms: number): CheckLine {

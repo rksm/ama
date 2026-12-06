@@ -11,6 +11,7 @@
 // conversation, in the agent's workspace, with its profile, model, and
 // effort, whose record names the agent as its parent.
 
+import { withRoutineProfile } from "../runner/profiles.ts";
 import type { AgentRecord } from "../runner/record.ts";
 import { conversationAddress } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
@@ -105,7 +106,10 @@ export async function forkRunner(
   const blocked = await checkEnvrc(target, agent.cwd, allowEnvrc);
   if (blocked) return blocked;
   const profileName = agent.runner.profile;
-  const profile = currentProfile(agent, store.getConfig().profiles);
+  // A fork must name a profile, also for a routine's run, whose lean profile
+  // needs no line in config.yaml. A resume keeps the record's own instead.
+  const profiles = withRoutineProfile(store.getConfig().profiles);
+  const profile = currentProfile(agent, profiles);
   if (!profile) {
     return errorResponse(
       409,

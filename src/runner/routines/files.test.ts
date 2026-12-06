@@ -92,6 +92,11 @@ test("an error in ROUTINE.md names the file's line", () => {
   expect(
     error(MAIL_FILER.replace("tell: digest 18:00", "tell: [later")),
   ).toStartWith("line 16: ");
+  expect(
+    error(MAIL_FILER.replace("tell: digest 18:00", "tell: digest 25:00")),
+  ).toBe(
+    'line 16: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+  );
   expect(error("every: 5m\n")).toStartWith("line 1: ");
   expect(error("---\nevery: 5m\n")).toBe(
     'line 3: the settings end with a "---" line',
