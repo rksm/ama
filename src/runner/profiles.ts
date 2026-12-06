@@ -72,8 +72,11 @@ export function routineConfigDir(
 ): string | null {
   const lean = profile.name === ROUTINE_PROFILE && harness === "claude";
   if (!lean || profile.env.CLAUDE_CONFIG_DIR) return null;
-  return join(stateDir(environment), "routine-claude");
+  return join(stateDir(environment), ROUTINE_CLAUDE_DIR);
 }
+
+/** The lean profile's config folder's name in ama's state folder. */
+export const ROUTINE_CLAUDE_DIR = "routine-claude";
 
 /**
  * Each harness's permission modes, and the one that asks nothing. Pi,
