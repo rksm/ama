@@ -46,10 +46,11 @@ export interface Turn {
   interrupted: boolean;
   /**
    * Its model calls that missed the prompt cache (cache.ts): the cause, the
-   * tokens lost, and whether the call wrote to the cache, which sets what a
-   * lost token cost (lostCost).
+   * tokens lost, and what prices them (lostCost): whether the call wrote to
+   * the cache, and the call's model, where it names one. A turn can change
+   * its model between calls.
    */
-  misses: { cause: Cause; lost: number; wrote: boolean }[];
+  misses: { cause: Cause; lost: number; wrote: boolean; model?: string }[];
 }
 
 /**
@@ -185,7 +186,13 @@ function cache(fold: TurnFold, turn: Turn, spent: Spent, time: number): void {
   const missed = previous && miss(previous, call, fold.branching);
   if (missed) {
     const { cause, lost } = missed;
-    turn.misses.push({ cause, lost, wrote: spent.cacheWrite > 0 });
+    const model = spent.model ?? fold.named?.model;
+    turn.misses.push({
+      cause,
+      lost,
+      wrote: spent.cacheWrite > 0,
+      ...(model && { model }),
+    });
   }
   fold.call = call;
   fold.branching = false;

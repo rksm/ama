@@ -385,3 +385,32 @@ test("each model call that missed the cache counts to its turn, with its cause",
   foldTurns(fold, [call(5002, 0, 53_200)]);
   expect(fold.turns.at(-1)?.misses).toHaveLength(2);
 });
+
+test("a miss keeps its call's model, also where the turn changes model later", () => {
+  const call = (seconds: number, model: string, cacheRead: number): Item => ({
+    kind: "usage",
+    tokens: 0,
+    window: null,
+    model: null,
+    spent: {
+      model,
+      input: seconds,
+      cacheRead,
+      cacheWrite: 50_000,
+      output: 100,
+    },
+    time: at(seconds),
+  });
+  const fold = emptyFold();
+  foldTurns(fold, [
+    { kind: "prompt", text: "go", absorbed: false, images: [], time: at(0) },
+    call(1, "claude-opus-5-5", 0),
+    // Ten minutes later, past the cache's 5 minutes.
+    call(601, "claude-opus-5-5", 0),
+    call(602, "claude-haiku-5-5", 50_000),
+  ]);
+  expect(fold.turns[0]?.model).toBe("claude-haiku-5-5");
+  expect(fold.turns[0]?.misses).toEqual([
+    { cause: "pause", lost: 50_001, wrote: true, model: "claude-opus-5-5" },
+  ]);
+});

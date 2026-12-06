@@ -604,7 +604,7 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
         misses: [],
       },
       cost,
-      null,
+      () => null,
       2,
       2,
       2,
@@ -642,24 +642,33 @@ test("a turn's cache misses come priced from the row, and count to the hit rate 
     misses: [
       { cause: "pause" as const, lost: 200, wrote: true },
       { cause: "unexplained" as const, lost: 100, wrote: false },
+      // The turn changed its model between calls: this call's model prices it.
+      { cause: "pause" as const, lost: 100, wrote: true, model: "haiku" },
     ],
   };
-  const price = { input: 10_000, cacheRead: 1_000, cacheWrite: 12_500 };
-  data.turns = [toRow(turn, null, price, 0, 0, 0, 0, 0)];
+  const prices: Record<
+    string,
+    { input: number; cacheRead: number; cacheWrite: number }
+  > = {
+    opus: { input: 10_000, cacheRead: 1_000, cacheWrite: 12_500 },
+    haiku: { input: 1_000, cacheRead: 100, cacheWrite: 1_250 },
+  };
+  data.turns = [toRow(turn, null, (m) => prices[m] ?? null, 0, 0, 0, 0, 0)];
   // Without a price, a miss counts, but adds no dollars.
   data.turns.push(
-    toRow({ ...turn, at: at(24, 13) }, null, null, 0, 0, 0, 0, 0),
+    toRow({ ...turn, at: at(24, 13) }, null, () => null, 0, 0, 0, 0, 0),
   );
   const turns = readTurns(data);
   expect(turns[0]?.misses).toEqual([
     { cause: "pause", lost: 200, cost: 2.3 },
     { cause: "unexplained", lost: 100, cost: 0.9 },
+    { cause: "pause", lost: 100, cost: 0.115 },
   ]);
-  expect(MEASURES.lost.of(turns)).toBeCloseTo(3.2);
-  expect(lostOf(turns, "pause")).toBeCloseTo(2.3);
-  expect(missesOf(turns)).toBe(4);
+  expect(MEASURES.lost.of(turns)).toBeCloseTo(3.315);
+  expect(lostOf(turns, "pause")).toBeCloseTo(2.415);
+  expect(missesOf(turns)).toBe(6);
   expect(missesOf(turns, "branch")).toBe(0);
-  // Read 1,200 of 2,000 sent, and 1,800 were possible.
+  // Read 1,200 of 2,000 sent, and 2,000 were possible.
   expect(MEASURES.cache.of(turns)).toBeCloseTo(0.6);
-  expect(MEASURES.possible.of(turns)).toBeCloseTo(0.9);
+  expect(MEASURES.possible.of(turns)).toBeCloseTo(1);
 });

@@ -838,7 +838,13 @@ export function openStats(
             id === "cache"
               ? series(shown, range, unit, "possible").groups[0]?.values
               : undefined;
-          const misses = missesOf(shown);
+          let second = "";
+          if (id === "cache")
+            second = `of ${MEASURES.possible.format(MEASURES.possible.of(shown))} possible`;
+          if (id === "lost") {
+            const misses = missesOf(shown);
+            second = `${fmt.num(misses)} ${misses === 1 ? "miss" : "misses"}`;
+          }
           html += statRowHtml(
             id,
             measure.label,
@@ -856,11 +862,7 @@ export function openStats(
               },
             ),
             byHarness(measure, shown),
-            id === "cache"
-              ? `of ${MEASURES.possible.format(MEASURES.possible.of(shown))} possible`
-              : id === "lost"
-                ? `${fmt.num(misses)} ${misses === 1 ? "miss" : "misses"}`
-                : "",
+            second,
           );
         }
       }

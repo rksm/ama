@@ -111,12 +111,15 @@ const usd = (n: number) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Puts a turn into its row. `cost` is the turn's price, by the harness or by
- * the prices, and `price` its model's price, which prices its cache misses.
+ * the prices, and `priceOf` gives a model's price, which prices each cache
+ * miss at its call's model, or else at the turn's.
  */
 export function toRow(
   turn: Turn,
   cost: number | null,
-  price: { input: number; cacheRead: number; cacheWrite: number } | null,
+  priceOf: (
+    model: string,
+  ) => { input: number; cacheRead: number; cacheWrite: number } | null,
   agent: number,
   harness: number,
   model: number,
@@ -142,11 +145,14 @@ export function toRow(
     turn.errors,
     turn.interrupted ? 1 : 0,
     sub,
-    turn.misses.map((m) => [
-      m.cause,
-      m.lost,
-      price ? usd(lostCost(m.lost, m.wrote, price)) : null,
-    ]),
+    turn.misses.map((m) => {
+      const price = priceOf(m.model ?? turn.model ?? "unknown");
+      return [
+        m.cause,
+        m.lost,
+        price ? usd(lostCost(m.lost, m.wrote, price)) : null,
+      ];
+    }),
   ];
 }
 
