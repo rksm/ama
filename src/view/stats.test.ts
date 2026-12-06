@@ -31,6 +31,8 @@ import {
   statsQuery,
   type TurnRow,
   toggled,
+  toolBreakdown,
+  topToolsByDimension,
   toRow,
   unitFor,
   week,
@@ -671,4 +673,69 @@ test("a turn's cache misses come priced from the row, and count to the hit rate 
   // Read 1,200 of 2,000 sent, and 2,000 were possible.
   expect(MEASURES.cache.of(turns)).toBeCloseTo(0.6);
   expect(MEASURES.possible.of(turns)).toBeCloseTo(1);
+});
+
+test("toolBreakdown ranks top 30 tools and breaks them down by dimension with OTHER", () => {
+  const data = json();
+  // Create 35 distinct tools across 7 models to exercise both top-30 and top-5+other caps.
+  const models = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+  data.models = models;
+  data.turns = [];
+  for (let m = 0; m < models.length; m++) {
+    const tools: Record<string, number> = {};
+    for (let i = 1; i <= 35; i++) {
+      // Tool t01 has highest counts; model m1 has the most calls overall.
+      tools[`t${String(i).padStart(2, "0")}`] = (36 - i) * (7 - m);
+    }
+    const row: TurnRow = [
+      m % 2,
+      m % 2,
+      m,
+      0,
+      at(24, 10 + m),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      tools,
+      0,
+      [],
+      0,
+      0,
+      [],
+    ];
+    data.turns.push(row);
+  }
+  const turns = readTurns(data);
+
+  const plain = toolBreakdown(turns);
+  expect(plain.totalTools).toBe(35);
+  expect(plain.tools).toHaveLength(30);
+  expect(plain.groups).toEqual([]);
+  expect(plain.tools[0]?.tool).toBe("t01");
+  expect(plain.tools[0]?.total).toBe(35 * (7 + 6 + 5 + 4 + 3 + 2 + 1));
+  expect(plain.tools[29]?.tool).toBe("t30");
+
+  const byModel = toolBreakdown(turns, "model");
+  expect(byModel.groups).toEqual(["m1", "m2", "m3", "m4", "m5", "other"]);
+  expect(byModel.tools[0]?.by).toEqual([
+    { key: "m1", count: 35 * 7 },
+    { key: "m2", count: 35 * 6 },
+    { key: "m3", count: 35 * 5 },
+    { key: "m4", count: 35 * 4 },
+    { key: "m5", count: 35 * 3 },
+    { key: "other", count: 35 * (2 + 1) },
+  ]);
+
+  // topToolsByDimension ignores its own dimension filter so the filter can widen again.
+  const span: [number, number] = [at(24, 0), at(25, 0)];
+  const filtered = toggled(DEFAULT_FILTER, "harness", "codex");
+  const byHarness = topToolsByDimension(turns, filtered, span, "harness", 3);
+  expect(byHarness.map((g) => g.key)).toEqual(["claude", "codex"]);
+  expect(byHarness[0]?.top).toHaveLength(3);
+  expect(byHarness[0]?.top[0]?.tool).toBe("t01");
 });
