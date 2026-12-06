@@ -259,6 +259,8 @@ export interface KeyPage<T extends Table> {
   dialogKey?: (name: string) => boolean;
   /** Palette entries after the commands, such as the settings without keys of their own. */
   paletteEntries?: () => PaletteEntry[];
+  /** Whether a toggle command of the page is on, for its check mark in M-x, or undefined for a command that is no toggle. */
+  checked?: (command: string) => boolean | undefined;
   /** A note under the help's tables, such as the keys of the page's dialog. */
   helpNote?: string;
   /** Hears each change of the selected item, by its data-key. */
@@ -4254,6 +4256,7 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
     page: pageTableName(page.page.table),
     contexts: contexts(),
     run: (name) => () => run(page, name, arg),
+    checked: page.page.checked,
     extra: page.page.paletteEntries?.(),
   });
 }

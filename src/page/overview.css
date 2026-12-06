@@ -107,6 +107,25 @@
     font-size: 13px;
     text-align: right;
   }
+  /* The prompt cache's pill (cachePill, t C): amber under 10 minutes, red once cold. */
+  .cache-pill {
+    display: inline-block;
+    margin-left: 1ch;
+    padding: 0 7px;
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    color: var(--dim);
+    font: 11.5px / 17px var(--mono);
+    white-space: nowrap;
+  }
+  .cache-pill.soon {
+    border-color: var(--needs);
+    color: var(--needs);
+  }
+  .cache-pill.cold {
+    border-color: var(--blocked);
+    color: var(--blocked);
+  }
   tr.compact .line .dot {
     width: 10px;
     height: 10px;

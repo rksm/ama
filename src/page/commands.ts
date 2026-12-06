@@ -539,6 +539,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "hide-stale": { mx: "view-toggle-hide-stale", section: "View & Filters" },
   "sub-agents": { mx: "view-toggle-sub-agents", section: "View & Filters" },
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
+  "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
   "group-by": { mx: "view-group-by", section: "View & Filters" },
   "toggle-group": {
     mx: "view-toggle-workspace-grouping",
@@ -809,6 +810,8 @@ export interface MxItem<T> {
   keys?: string;
   section?: string;
   tag?: string;
+  /** For a toggle: whether it is on, which the list shows as a check mark. */
+  checked?: boolean | "excluded";
   run: T;
 }
 
@@ -826,9 +829,11 @@ export function buildMxEntries<T>(options: {
   page?: PageTableName;
   contexts: readonly Context[];
   run: (name: string) => T;
+  /** Whether a toggle command of the page is on, or undefined for a command that is no toggle. */
+  checked?: (name: string) => boolean | undefined;
   extra?: readonly MxItem<T>[];
 }): MxItem<T>[] {
-  const { table, page, contexts, run, extra = [] } = options;
+  const { table, page, contexts, run, checked, extra = [] } = options;
   const activeSections = [
     ...table.filter((s) => contexts.includes(s.context)),
     ...table.filter((s) => !contexts.includes(s.context)),
@@ -841,6 +846,7 @@ export function buildMxEntries<T>(options: {
     keys: string[];
     section?: string;
     tag?: string;
+    checked?: boolean | "excluded";
     run: T;
   }
   const byMx = new Map<string, Collected>();
@@ -860,10 +866,12 @@ export function buildMxEntries<T>(options: {
         }
         continue;
       }
+      const on = checked?.(name);
       const item: Collected = {
         label: spec ? spec.mx : label,
         ...(spec ? { doc: label, section: spec.section } : {}),
         ...(spec?.tag ? { tag: spec.tag } : {}),
+        ...(on !== undefined && { checked: on }),
         keys: [...keys],
         run: run(name),
       };
@@ -881,6 +889,7 @@ export function buildMxEntries<T>(options: {
       keys: entry.keys ? [entry.keys] : [],
       section: entry.section,
       tag: entry.tag,
+      checked: entry.checked,
       run: entry.run,
     });
   }
@@ -893,6 +902,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     }));
   }
@@ -935,6 +945,7 @@ export function buildMxEntries<T>(options: {
         ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
         section,
         ...(item.tag ? { tag: item.tag } : {}),
+        ...(item.checked !== undefined && { checked: item.checked }),
         run: item.run,
       });
     }
@@ -945,6 +956,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     });
   }
