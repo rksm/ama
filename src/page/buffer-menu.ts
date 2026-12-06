@@ -49,7 +49,6 @@ const KIND_SECTION: Record<BufferKind, string> = {
   quota: "Pages",
   search: "Pages",
   notes: "Pages",
-  "old-notes": "Pages",
   status: "Pages",
   "status-log": "Logs",
   "closed-agent": "Closed",
@@ -107,14 +106,6 @@ export function openBufferMenu(
       {
         label: "Notes",
         detail: "The org files of the notes folder, as a tree beside a file",
-        chip: page,
-      },
-    ],
-    [
-      "/old-notes",
-      {
-        label: "Old notes",
-        detail: "Every Markdown note, beside its conversation or without one",
         chip: page,
       },
     ],

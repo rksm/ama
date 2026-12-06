@@ -12,7 +12,7 @@
 import type { Pin } from "../view/pins.ts";
 
 // A block's first words live in src/view/pins.ts, since a note's title
-// uses them too (src/view/notes.ts).
+// uses them too (src/view/notes.ts, which goes with the old `ama notes`).
 export { firstWords } from "../view/pins.ts";
 
 /** Listeners for pin changes on closed agents (which have no live SSE stream), by `<machine>/<id>`. */

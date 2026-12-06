@@ -1,7 +1,7 @@
 // The label pickers, in the palette: l edits the labels of an agent or a
-// workspace on the overview, of the agent on the conversation page, of a
-// note (note.ts), and the org tags of a heading of the notes page
-// (notes.ts), where a typed tag keeps its case. And
+// workspace on the overview, of the agent on the conversation page, and the
+// org tags of a heading of the notes page (notes.ts), where a typed tag
+// keeps its case. And
 // the palette's "Rename a label" and "Remove a label everywhere" change a
 // label on everything. RET on a label turns it on or off, and the picker
 // stays open. The overview's filter picker (t l) is in main.ts. See
@@ -18,18 +18,12 @@ import {
 import { post, postJson } from "./agent-panel.ts";
 import { echo } from "./keyboard.ts";
 import { closePalette, openPalette, type PaletteEntry } from "./palette.ts";
-import { store, storeState } from "./store.ts";
+import { storeState } from "./store.ts";
 
 const FROM_AI = "from the AI";
 
 /** The picker's requests, in the order of the changes. */
 let requests: Promise<void> = Promise.resolve();
-
-/** The labels `inUse` and those of the notes, sorted: a picker offers both. */
-function withNoteLabels(inUse: readonly string[]): string[] {
-  const notes = [...store.notes.values()].flatMap((n) => n.labels);
-  return [...new Set([...inUse, ...notes])].sort();
-}
 
 /** The labels that the agents in the tab's store have, as the overview counts them. */
 export function agentLabels(): string[] {
@@ -97,7 +91,7 @@ export function editLabels(
 }
 
 /**
- * The label picker of an agent, a workspace, or a note (note.ts). It lists
+ * The label picker of an agent, a workspace, or a heading of the notes page. It lists
  * the labels that the thing has first, then the others `inUse`. The list
  * keeps this order while the picker is open, so a label stays in its place
  * when it turns on or off. A typed name that is no label yet adds the entry
@@ -123,7 +117,7 @@ export function pickLabels(options: {
   const on = new Set(has);
   const names = [
     ...has,
-    ...withNoteLabels(options.inUse).filter((l) => !on.has(l)),
+    ...[...options.inUse].sort().filter((l) => !on.has(l)),
   ];
 
   // The picker shows the change at once. The pages follow the server.
@@ -244,9 +238,9 @@ function pickLabel(
   placeholder: string,
   picked: (label: string) => void,
 ): void {
-  const all = withNoteLabels(inUse);
+  const all = [...inUse].sort();
   if (!all.length) {
-    echo("No agent or note has a label");
+    echo("No agent has a label");
     return;
   }
   const entries = all.map((label) => ({ label, run: () => picked(label) }));

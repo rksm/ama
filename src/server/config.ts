@@ -317,7 +317,6 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     search: {},
     notes: {},
-    "old-notes": {},
     status: {},
     "status-log": {},
     log: {},

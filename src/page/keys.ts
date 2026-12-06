@@ -124,8 +124,8 @@ export function typedChar(name: string): string | undefined {
 /**
  * Where a binding applies. "list": the focus is neither in the page's panel,
  * such as the overview's agent panel, nor in a text field. "note": as
- * "list", while the cursor is in a note's rendered text (note.ts), on the
- * notes page and beside a conversation's blocks; its bindings come before
+ * "list", while the cursor is in a note's rendered text, on the notes page
+ * and in a card beside a conversation's blocks; its bindings come before
  * the list's. "note-editor": the focus is in a note's text field, where
  * "text" applies too. "panel": the
  * focus is in the panel. "editor": the focus is in the conversation page's
@@ -442,11 +442,6 @@ export const WINDOWS = {
       name: "new-note",
       label: "Create note in chosen section",
       keys: ["C-c n s"],
-    },
-    {
-      name: "old-notes",
-      label: "Open the old notes page, of the Markdown notes",
-      keys: [],
     },
     {
       name: "search-sessions",
@@ -925,110 +920,6 @@ export const SUB_AGENTS = {
   name: "sub-agents",
   label: "Toggle sub-agents visibility",
   keys: ["t a"],
-} as const;
-
-/**
- * The commands on a note, which the notes page and the conversation page
- * bind both in their note section and in their note editor's section
- * (NOTE, NOTE_EDITOR). In the note's text field, a key that types a
- * character types it, so only the C-c keys apply there.
- */
-const NOTE_DONE = {
-  name: "toggle-note-done",
-  label: "Toggle note done status",
-  keys: ["x", "C-c C-t"],
-} as const;
-const NOTE_LABELS = {
-  name: "note-labels",
-  label: "Edit note labels",
-  keys: ["l", "C-c C-q"],
-} as const;
-const DELETE_NOTE = {
-  name: "delete-note",
-  label: "Delete note",
-  keys: ["k", "C-c C-d"],
-} as const;
-const TOGGLE_TASK = {
-  name: "toggle-task",
-  label: "Toggle task checkbox (or finish editing)",
-  keys: ["C-c C-c"],
-} as const;
-const NOTE_IN_EDITOR = {
-  name: "note-in-editor",
-  label: "Edit note file in $EDITOR",
-  keys: ["C-c '"],
-} as const;
-
-/** The keys of a note whose rendered text has the cursor (note.ts). */
-const NOTE = {
-  title: "In a note, with the cursor in its text",
-  context: "note",
-  commands: [
-    {
-      name: "open-note",
-      label: "Follow link at cursor, or edit note",
-      keys: ["RET"],
-    },
-    { name: "edit-note", label: "Edit note at cursor", keys: ["e"] },
-    {
-      name: "next-note",
-      label: "Select next note or group header",
-      keys: ["n"],
-    },
-    {
-      name: "previous-note",
-      label: "Select previous note or group header",
-      keys: ["p"],
-    },
-    {
-      name: "next-link",
-      label: "Jump to next link in notes",
-      keys: ["TAB"],
-    },
-    {
-      name: "previous-link",
-      label: "Jump to previous link in notes",
-      keys: ["S-TAB"],
-    },
-    TOGGLE_TASK,
-    NOTE_DONE,
-    NOTE_LABELS,
-    DELETE_NOTE,
-    {
-      name: "note-source",
-      label: "Jump to note's source conversation or block",
-      keys: ["M-."],
-    },
-    {
-      name: "copy-note-link",
-      label: "Copy ama:note: link",
-      keys: ["w l"],
-    },
-    {
-      name: "copy-note-quote",
-      label: "Copy linked quote of note or selection",
-      keys: ["w <"],
-    },
-    NOTE_IN_EDITOR,
-  ],
-} as const;
-
-/** The keys of a note's text field while it is edited (note.ts). The writing keys of the prompt box and the editing keys of "text" apply there too. */
-const NOTE_EDITOR = {
-  title: "While a note is edited (it saves as you type)",
-  context: "note-editor",
-  commands: [
-    {
-      name: "leave-note",
-      label: "Finish editing note (or clear selection)",
-      keys: ["ESC", "C-g"],
-    },
-    TOGGLE_TASK,
-    NOTE_DONE,
-    NOTE_LABELS,
-    DELETE_NOTE,
-    NOTE_IN_EDITOR,
-  ],
 } as const;
 
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
@@ -2927,186 +2818,6 @@ export const SEARCH = [
 ] as const satisfies Table;
 
 /**
- * The old notes page's bindings (old-notes.ts). See BRIEF.org, "Notes". The
- * selected item is a group's heading or a note. While a note is selected,
- * the cursor is in its text, and the note's keys come first.
- */
-export const OLD_NOTES = [
-  NOTE,
-  {
-    title:
-      "The cursor in a note's text and in the groups' headings (also the arrows, Home, and End)",
-    context: "list",
-    commands: EDITING.commands.filter((c) => POINT.includes(c.name)),
-  },
-  NOTE_EDITOR,
-  {
-    title: "Moving",
-    context: "list",
-    commands: [
-      {
-        name: "next-row",
-        label: "Select next note or group header",
-        keys: ["n"],
-      },
-      {
-        name: "previous-row",
-        label: "Select previous note or group header",
-        keys: ["p"],
-      },
-      { name: "next-group", label: "Select next group header", keys: ["M-n"] },
-      {
-        name: "previous-group",
-        label: "Select previous group header",
-        keys: ["M-p"],
-      },
-      {
-        name: "backward-block",
-        label: "Move to start of current or previous note or header",
-        keys: ["C-c C-p"],
-      },
-      {
-        name: "forward-block",
-        label: "Move to start of next note or header",
-        keys: ["C-c C-n"],
-      },
-      {
-        name: "jump",
-        label: "Jump to group or note",
-        keys: ["M-j"],
-      },
-      {
-        name: "first-row",
-        label: "Jump to first note or group header",
-        keys: ["M-<"],
-      },
-      {
-        name: "last-row",
-        label: "Jump to end of last note",
-        keys: ["M->"],
-      },
-      {
-        name: "page-down",
-        label: "Scroll down one screen",
-        keys: ["C-v", "PgDn"],
-      },
-      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
-      {
-        name: "recenter",
-        label: "Recenter selected note (center, top, bottom)",
-        keys: ["C-l"],
-      },
-    ],
-  },
-  {
-    title: "Groups",
-    context: "list",
-    commands: [
-      {
-        name: "toggle-fold",
-        label: "Toggle group fold",
-        keys: ["TAB"],
-      },
-      {
-        name: "toggle-fold-all",
-        label: "Fold all groups (or unfold all if all folded)",
-        keys: ["S-TAB"],
-      },
-      {
-        name: "fold",
-        label: "Fold group on header (else move cursor left)",
-        keys: ["←"],
-      },
-      {
-        name: "unfold",
-        label: "Unfold group on header (else move cursor right)",
-        keys: ["→"],
-      },
-      {
-        name: "delete-section",
-        label: "Delete all notes in section",
-        keys: ["k", "C-c C-d"],
-      },
-      {
-        name: "rename-section",
-        label: "Rename custom note section",
-        keys: ["RET", "e"],
-      },
-    ],
-  },
-  {
-    title: "The notes",
-    context: "list",
-    commands: [
-      {
-        name: "add-note",
-        label: "Add note to current section",
-        keys: ["a"],
-      },
-      {
-        name: "add-section",
-        label: "Create note section",
-        keys: ["A"],
-      },
-      {
-        name: "search",
-        label: "Focus search field",
-        keys: ["/"],
-      },
-      {
-        name: "show-state",
-        label: "Filter notes by state (active, done, all)",
-        keys: ["t d"],
-      },
-      {
-        name: "filter-label",
-        label: "Filter notes by label",
-        keys: ["t l"],
-      },
-      {
-        name: "group-by",
-        label: "Pick grouping mode",
-        keys: ["t g"],
-      },
-      {
-        name: "sort-by",
-        label: "Pick sort order",
-        keys: ["t s"],
-      },
-    ],
-  },
-  {
-    title: "The page",
-    context: "list",
-    commands: [{ name: "overview", label: "Open overview", keys: ["q"] }, HELP],
-  },
-  AVY,
-  {
-    title: "Scrolling, also in text fields",
-    context: "everywhere",
-    commands: [
-      {
-        name: "scroll-line-down",
-        label: "Scroll down a few lines",
-        keys: ["S-↓"],
-      },
-      {
-        name: "scroll-line-up",
-        label: "Scroll up a few lines",
-        keys: ["S-↑"],
-      },
-    ],
-  },
-  GLOBAL_LISTS,
-  EVERYWHERE,
-  WINDOWS,
-  WRITING,
-  MULTIPLE_CURSORS,
-  LINES,
-  EDITING,
-] as const satisfies Table;
-
-/**
  * The notes page's bindings (notes.ts; ORG-NOTES.org, "The notes page" and
  * "Keys"): the tree of the notes folder beside the document of one file.
  * Either the tree or the document has the keys. The selected item is a row
@@ -3892,7 +3603,6 @@ export const TABLES = {
   quota: QUOTA,
   search: SEARCH,
   notes: NOTES,
-  "old-notes": OLD_NOTES,
   status: STATUS,
   "status-log": STATUS_LOG,
   log: LOG,

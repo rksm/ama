@@ -344,6 +344,17 @@
    * block's commands follow its cards, as a row. The notes on the whole
    * conversation stand in a row above the first block.
    */
+  /* The notes' icon (cards.ts), on the line of the notes on the whole conversation and on the mode line. */
+  .note-icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-right: 0.6ch;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+    vertical-align: -2px;
+  }
   .card {
     min-width: 0;
     padding: 5px 9px 6px;

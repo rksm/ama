@@ -85,13 +85,6 @@ import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
-import {
-  editNoteRoute,
-  Notes,
-  noteRoute,
-  notesRoute,
-  renameSectionRoute,
-} from "./notes.ts";
 import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
@@ -310,14 +303,6 @@ async function startDashboardWithLogs(
     (snippets) => store.setSnippets(snippets),
     options.pollMs,
   );
-  // The Markdown notes stay in the state folder, whatever notes-dir says,
-  // until the org notes replace them (ORG-NOTES.org, step 5). They read only
-  // the .md files at the folder's top, and the org notes only .org files.
-  const notes = new Notes(
-    () => join(options.stateDir, "notes"),
-    (change) => store.notesChanged(change),
-  );
-  await notes.start(options.pollMs);
   await followOrg();
   // watchConfig has read the file by now. A later change to on-at-start waits
   // for the next start, and a switch that Robert set stays as he left it.
@@ -538,7 +523,6 @@ async function startDashboardWithLogs(
     closed,
     stats,
     quota,
-    notes,
     org,
     editor: options.editor,
     configFile: options.configFile,
@@ -603,7 +587,6 @@ async function startDashboardWithLogs(
       stopTracking();
       stopConfig();
       stopSnippets();
-      notes.stop();
       org.stop();
       server.stop(true);
       await Promise.all([
@@ -664,8 +647,6 @@ export interface ServeOptions {
   stats?: Stats;
   /** The model accounts' quota. Without it, the quota route answers 404. */
   quota?: Quota;
-  /** The notes' files. Without them, the notes routes answer 404. */
-  notes?: Notes;
   /** The org notes' cache. Without it, the routes of /api/org answer 404. */
   org?: OrgNotes;
   waitMs?: number;
@@ -715,7 +696,6 @@ export function serve(options: ServeOptions): Server<undefined> {
     browser,
     pages,
     app,
-    notes,
     org,
     status,
   } = options;
@@ -812,7 +792,6 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/quota": framePage,
       "/search": framePage,
       "/notes": framePage,
-      "/old-notes": framePage,
       "/status": framePage,
       "/status/log/*": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
@@ -833,7 +812,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, notes, org, pages, status),
+        eventStream(req, server, store, org, pages, status),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -1003,25 +982,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/labels/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        renameLabel(req, req.params.action, store, closed, notes, save),
-      "/api/notes": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        (req.method === "GET" ? undefined : checkAction(req)) ??
-        (notes
-          ? notesRoute(req, notes, locate)
-          : errorResponse(404, "Not found")),
-      "/api/notes/:id": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        (req.method === "GET" ? undefined : checkAction(req)) ??
-        (notes
-          ? noteRoute(req, req.params.id, notes, locate)
-          : errorResponse(404, "Not found")),
-      "/api/notes/:id/editor": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (notes
-          ? editNoteRoute(req, req.params.id, notes, editor)
-          : errorResponse(404, "Not found")),
+        renameLabel(req, req.params.action, store, closed, save),
       "/api/org/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1033,12 +994,6 @@ export function serve(options: ServeOptions): Server<undefined> {
         (req.method === "GET" ? undefined : checkAction(req)) ??
         (org
           ? orgRoute(req, req.params.what, org, locate)
-          : errorResponse(404, "Not found")),
-      "/api/sections/rename": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (notes
-          ? renameSectionRoute(req, notes)
           : errorResponse(404, "Not found")),
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -1523,17 +1478,15 @@ function listPins(store: Store, closed: ClosedList): Response {
 /**
  * POST /api/labels/rename gives a label another name, `{from, to}`, and
  * POST /api/labels/remove takes a label off everything, `{label}`: stored
- * labels of agents, workspaces, and sessions that are gone, the labels of
- * closed agents, and the notes' labels. Answers in how many places it was
- * stored: `{changed}` counts each agent, session, workspace, closed entry,
- * and note.
+ * labels of agents, workspaces, and sessions that are gone, and the labels
+ * of closed agents. Answers in how many places it was stored: `{changed}`
+ * counts each agent, session, workspace, and closed entry.
  */
 async function renameLabel(
   req: Request,
   action: string,
   store: Store,
   closed: ClosedList,
-  notes: Notes | undefined,
   save: () => void,
 ): Promise<Response> {
   if (action !== "rename" && action !== "remove") {
@@ -1546,10 +1499,7 @@ async function renameLabel(
   if (error) return errorResponse(400, error);
   const to: string | null = action === "rename" ? body.to : null;
   if (from === to) return Response.json({ changed: 0 });
-  // The notes' files first: a write that fails leaves the rest as it was.
-  const inNotes = (await notes?.renameLabel(from as string, to)) ?? 0;
   const changed =
-    inNotes +
     store.renameLabel(from as string, to) +
     closed.renameLabel(from as string, to);
   save();
@@ -1561,7 +1511,6 @@ function eventStream(
   req: Request,
   server: Server<undefined>,
   store: Store,
-  notes: Notes | undefined,
   org: OrgNotes | undefined,
   pages: PageStreams | undefined,
   status: StatusService | undefined,
@@ -1592,7 +1541,6 @@ function eventStream(
       send(store.configChange());
       send(store.snippetsChange());
       send(store.quotaChange());
-      if (notes) send({ type: "notes", ...notes.snapshot() });
       if (org) send({ type: "org", ...org.snapshot() });
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>

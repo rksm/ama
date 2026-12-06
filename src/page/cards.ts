@@ -39,7 +39,6 @@ import { esc } from "./html.ts";
 import { openLink } from "./keyboard.ts";
 import { hasPrefixArg, type PrefixArg } from "./keys.ts";
 import { type Draft, draftText, orgQuote } from "./new-note.ts";
-import { NOTE_ICON, placeChildren } from "./note.ts";
 import { addressOf } from "./notes-places.ts";
 import {
   caretOf,
@@ -64,6 +63,9 @@ const MARKED = "ama-noted";
 const LIT = "ama-noted-lit";
 /** The key of a new note's draft, as a card's edit names it. */
 const DRAFT = "draft";
+/** The icon of the notes, on the line of the notes on the whole conversation and on the mode line's segment (conversation.css). */
+const NOTE_ICON =
+  '<svg class="note-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3M5.6 8h4.8M5.6 10.6h4.8"/></svg>';
 
 /** The card commands of the conversation page (keys.ts, CONVERSATION). */
 type Command =
@@ -1270,4 +1272,23 @@ export function createCards(options: {
     editText: edits.text,
     newNote,
   };
+}
+
+/**
+ * Puts `children` into `parent` in this order, and moves only those out of
+ * place, so a render keeps the focus and the scroll. The cursor of the
+ * point (point.ts) stays where it is.
+ */
+function placeChildren(parent: HTMLElement, children: HTMLElement[]): void {
+  const wanted = new Set<Node>(children);
+  for (const child of [...parent.children])
+    if (!wanted.has(child) && !child.classList.contains("point"))
+      child.remove();
+  let at = parent.firstElementChild;
+  for (const child of children) {
+    while (at?.classList.contains("point") && at !== child)
+      at = at.nextElementSibling;
+    if (child === at) at = at.nextElementSibling;
+    else parent.insertBefore(child, at);
+  }
 }

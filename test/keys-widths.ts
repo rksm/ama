@@ -236,12 +236,6 @@ beforeAll(async () => {
       },
       body: JSON.stringify(body),
     });
-  // A Markdown note for the old notes page, until step 5 removes it.
-  const old = await post("api/notes", {
-    body: `# ${NOTE_TITLE}\n\n${NOTE_TEXT}`,
-    labels: LABELS,
-  });
-  if (!old.ok) throw new Error(`no note: ${await old.text()}`);
   const noted = await post("api/org/notes", {
     title: NOTE_TITLE,
     text: NOTE_TEXT,
@@ -313,11 +307,6 @@ const PAGES: [string, () => string, string][] = [
     "the notes page's tree",
     () => ORG_PAGE,
     `!!document.querySelector("#doc .org-section")`,
-  ],
-  [
-    "the old notes page",
-    () => "/old-notes",
-    `document.querySelectorAll(".np-note").length === 1`,
   ],
   [
     "the closed agents",
@@ -419,23 +408,6 @@ test("a conversation's new note, the box of a note, and the capture box never sc
   await until(`!!document.activeElement?.closest(".card.draft")`);
   await press("C-c C-k");
   await until(`!document.querySelector(".card.draft")`);
-});
-
-test("the old notes page while a note is edited never scrolls sideways", async () => {
-  await load(new URL("/old-notes#new", base).href);
-  // #new asks for the section, then the title, and then edits the note.
-  const asks = (prompt: string) =>
-    until(
-      `document.getElementById("palette").open && document.querySelector("#palette input").placeholder === ${JSON.stringify(prompt)}`,
-    );
-  await asks("The note's section, or a new section's name");
-  await type("Widths");
-  await press("RET");
-  await asks("The new note's title");
-  await type("A new note");
-  await press("RET");
-  await until(`document.activeElement?.matches("textarea.note-src")`);
-  expect(await tooWide()).toEqual([]);
 });
 
 test("the confirmation of a harness switch never scrolls sideways", async () => {
