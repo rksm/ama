@@ -292,12 +292,17 @@ function measure<T extends { at: number }>(def: {
       if (list) list.push(row);
       else map.set(k, [row]);
     }
-    return [...map]
-      .map(([key, rows]) => ({ key, rows, value: of(rows) }))
-      .sort(
-        (a, b) =>
-          (b.value ?? 0) - (a.value ?? 0) || b.rows.length - a.rows.length,
-      );
+    const ranked = [...map].map(([key, rows]) => ({
+      key,
+      rows,
+      value: of(rows),
+    }));
+    // The verdicts keep their fixed order; the others go largest first.
+    return ranked.sort((a, b) =>
+      by === "verdict"
+        ? RUN_ENDS.indexOf(a.key as RunEnd) - RUN_ENDS.indexOf(b.key as RunEnd)
+        : (b.value ?? 0) - (a.value ?? 0) || b.rows.length - a.rows.length,
+    );
   };
   return {
     label: def.label,
@@ -312,13 +317,6 @@ function measure<T extends { at: number }>(def: {
       const all = buckets(span, unit);
       const values = (list: readonly T[]) => perBuckets(list, all);
       const ranked = groups(rows(r), by);
-      // The order of a split such as the verdict's stays fixed.
-      if (by === "verdict")
-        ranked.sort(
-          (a, b) =>
-            RUN_ENDS.indexOf(a.key as RunEnd) -
-            RUN_ENDS.indexOf(b.key as RunEnd),
-        );
       const rest = ranked
         .slice(top)
         .flatMap((g) => g.rows)

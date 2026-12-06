@@ -22,12 +22,22 @@ import { join } from "node:path";
 import type { AgentRecord } from "../src/runner/record.ts";
 import type { ClosedEntry } from "../src/server/closed.ts";
 import { record } from "../src/server/fixtures/record.ts";
+import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
 import { agentOf } from "../src/server/records.ts";
 import {
+  DEFAULT_FILTER,
+  fmt,
   type PricesJson,
   readTurns,
   type StatsJson,
 } from "../src/view/stats.ts";
+import {
+  ROUTINE_MEASURES,
+  type RoutinesStatsJson,
+  readRoutineRows,
+  routineLines,
+  selectRoutineRows,
+} from "../src/view/stats-routines.ts";
 import {
   cdp,
   js,
@@ -142,7 +152,9 @@ beforeAll(async () => {
     join(session.dir, "state", "closed.json"),
     JSON.stringify(ENTRIES),
   );
-  dashboard = await startTestDashboard(session);
+  dashboard = await startTestDashboard(session, 0, [], {
+    routines: fixtureRoutinesBackend(),
+  });
   base = dashboard.url.href;
   // The first request starts the read, and the answers after it hold the turns.
   let json: StatsJson | undefined;
@@ -327,7 +339,12 @@ test("RET on an agent's row opens the agent's page, and Back shows the stats pag
   await press("<right>");
   await js(`document.getElementById("share-all").click()`);
   await until(`document.querySelectorAll("#agents .agent-row").length === 2`);
+  // The last item is the last routine; the last agent's row is above them.
   await press("M->");
+  const routines = await js<number>(
+    `document.querySelectorAll("#routine-lines .routine-line[data-key]").length`,
+  );
+  for (let i = 0; i < routines; i++) await press("p");
   const [key] = await selected();
   expect(key).toMatch(/^agent:local:with-/);
   const before = {
@@ -422,6 +439,73 @@ test("Most used tool expands into top tools, breaks down by any dimension, and f
     `document.querySelector('#rows .detail[data-detail="tools"] .splits [data-dimension="harness"] [data-pick="pi"]').click()`,
   );
   await until(`new URLSearchParams(location.search).get("harness") === "pi"`);
+});
+
+test("Routines counts the routines' own rows, opens its cost by routine and its runs by verdict, and its table opens a routine", async () => {
+  // The stand-in's made-up rows (src/view/fixtures/stats-routines.ts).
+  const json = (await (
+    await fetch(new URL("api/routines/stats", base))
+  ).json()) as RoutinesStatsJson;
+  const filter = { ...DEFAULT_FILTER, days: 0 };
+  const all = selectRoutineRows(readRoutineRows(json.routines), filter, null);
+  const value = (id: string) => text(`#rows .stat[data-key="${id}"] .value`);
+  await until(
+    `document.querySelector('#rows .stat[data-key="routineRuns"] .value').textContent !== "0"`,
+  );
+  expect(await value("routineCost")).toBe(
+    fmt.usd(ROUTINE_MEASURES.routineCost.value(all)),
+  );
+  expect(await value("routineRuns")).toStartWith(
+    fmt.num(ROUTINE_MEASURES.routineRuns.value(all)),
+  );
+  expect(await text("#rows")).toContain("the model only to the cost");
+  // infra-guard's preview model has no price.
+  expect(await text("#rows")).toContain("claude-opus-5-5-preview");
+
+  await js(
+    `document.querySelector('#rows .stat[data-key="routineCost"]').click()`,
+  );
+  await until(
+    `document.querySelector('#rows .detail[data-detail="routineCost"] svg.chart')`,
+  );
+  expect(
+    await dataOf(
+      '#rows .detail[data-detail="routineCost"] [data-split]',
+      "split",
+    ),
+  ).toEqual(["routine", "kind", "model", "machine"]);
+  expect(
+    await text('#rows .detail[data-detail="routineCost"] .legend'),
+  ).toContain("mail-filer");
+  await js(
+    `document.querySelector('#rows .stat[data-key="routineRuns"]').click()`,
+  );
+  await until(
+    `document.querySelector('#rows .detail[data-detail="routineRuns"] svg.chart')`,
+  );
+  // bike-watch's run waits for an answer.
+  const legend = await text('#rows .detail[data-detail="routineRuns"] .legend');
+  expect(legend).toContain("done");
+  expect(legend).toContain("needs-you");
+  // The machine's split filters the routines too.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="routineRuns"] [data-split="machine"] [data-pick="local"]').click()`,
+  );
+  await until(
+    `new URLSearchParams(location.search).get("machine") === "local"`,
+  );
+
+  // The table: the costliest first, each a link to its page.
+  const lines = routineLines(json.routines, all, all, filter);
+  expect(await keysOf("#routine-lines .routine-line[data-key]")).toEqual(
+    lines.map((l) => `routine:${l.key}`),
+  );
+  const first = lines[0]?.name ?? "";
+  await js(
+    `document.querySelector('#routine-lines .routine-line[data-key="routine:local/${first}"]').click()`,
+  );
+  await press("RET");
+  await until(`location.pathname === "/routines/local/${first}"`);
 });
 
 test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {

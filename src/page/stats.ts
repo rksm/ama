@@ -439,7 +439,7 @@ export function openStats(
   );
   let json: StatsJson | null = null;
   let turns: StatTurn[] = [];
-  /** The routines' rows (GET /api/routines/stats), or null before they came. */
+  /** The routines' rows (GET /api/routines/stats), or null before their first load ended. */
   let routinesJson: RoutinesStatsJson | null = null;
   let routineRows: RoutineRows = readRoutineRows([]);
   /** The routines' keys, the costliest of all time first, which picks their colors. */
@@ -538,6 +538,8 @@ export function openStats(
     } catch (err) {
       if (signal.aborted) return;
       routinesError = `Could not load the routines: ${errorMessage(err)}`;
+      // The rows wait for this load to end, as it may: without routines.
+      routinesJson ??= { routines: [], errors: [] };
     }
     update();
   }
@@ -647,10 +649,10 @@ export function openStats(
         drawn.abort();
         drawn = new AbortController();
         renderChrome(shown);
-        // The rows come with the turns, all at once: the selection and the
-        // scroll then go back to the place where the window left the page
-        // (keyboard.ts, updateSelection).
-        if (!json) return;
+        // The rows come with the turns and the routines, all at once: the
+        // selection and the scroll then go back to the place where the window
+        // left the page (keyboard.ts, updateSelection).
+        if (!json || !routinesJson) return;
         renderLedger(range, shown);
         renderPrices(shown);
         renderWeek(shown);
@@ -1722,21 +1724,17 @@ export function openStats(
 
     /** The routines of the span, the costliest first, each a link to its page. */
     function renderRoutines(range: Span): void {
-      const lines = routinesJson
-        ? routineLines(
-            routinesJson.routines,
-            selectRoutineRows(routineRows, filter, range),
-            selectRoutineRows(routineRows, filter, null),
-            filter,
-          )
-        : [];
+      const lines = routineLines(
+        routinesJson?.routines ?? [],
+        selectRoutineRows(routineRows, filter, range),
+        selectRoutineRows(routineRows, filter, null),
+        filter,
+      );
       find("routines-note").textContent =
         routinesError ||
-        (!routinesJson
-          ? "Reading the routines…"
-          : lines.length
-            ? `${spanLabel(filter)}, the costliest first. A bar splits the runs by how they ended.`
-            : "none");
+        (lines.length
+          ? `${spanLabel(filter)}, the costliest first. A bar splits the runs by how they ended.`
+          : "none");
       find("routine-lines").innerHTML = lines
         .map((r) => {
           const page = routineAddress(r);
