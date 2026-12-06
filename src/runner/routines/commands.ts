@@ -631,7 +631,12 @@ const COMMANDS: Record<string, Command> = {
       console.log(JSON.stringify({ ...result, rule, holds, answer }));
     else
       console.log(
-        `${name}: allowed ${JSON.stringify(rule)} in ${result.commit ?? "no new commit"}. ${holds}${answer.ok ? "" : ` The question got no answer: ${String(answer.message)}`}`,
+        `${name}: allowed ${JSON.stringify(rule)} in ${result.commit ?? "no new commit"}. ${holds}`,
+      );
+    // On stderr, which the dashboard shows of a command that failed.
+    if (!answer.ok)
+      console.error(
+        `ama: the rule holds, but the question got no answer: ${String(answer.message)}`,
       );
     return answer.ok ? 0 : 1;
   },
