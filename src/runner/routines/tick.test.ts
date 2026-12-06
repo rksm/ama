@@ -30,6 +30,7 @@ import { SEAMS, type Seams } from "./seams.ts";
 import {
   CHECKS,
   INBOX,
+  readChanges,
   readLines,
   readRoutineRecord,
   readRun,
@@ -469,6 +470,35 @@ test("a run that met an action without a result ends as unknown, and the routine
     await routineCommand(["mark", "bike-watch", "mail-7", "done"], m.env),
   ).toBe(0);
   expect((await view()).state).not.toBe("asks");
+});
+
+test("a script that a run changed itself waits for Robert as a request, who can apply it (P18, P25)", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  await writeFile(join(folder, "watch"), "#!/bin/sh\necho new\n");
+  const ctx = routineContext(m, "bike-watch");
+  const run = { n: 1, agent: "bike-watch-r1", verdict: "done", line: "ok" };
+  await writeRun(ctx.state, run as RoutineRun);
+  await lookAtRun(
+    ctx,
+    { ...(await record()), openRun: 1 },
+    null,
+    DEFAULT_SANDBOX,
+    seams,
+    Date.now(),
+  );
+  expect(await Bun.file(join(folder, "watch")).text()).toBe(
+    "#!/bin/sh\ntrue\n",
+  );
+  const [change] = await readChanges(ctx.state);
+  expect(told).toEqual([
+    `change: bike-watch run 1 asks to change watch: run 1 changed watch, which a run may not change. Since no approver is named in config.yaml, it waits for you: ama routine apply bike-watch ${change?.id}, or ama routine reject bike-watch ${change?.id}.`,
+  ]);
+  expect(
+    await routineCommand(["apply", "bike-watch", change?.id as string], m.env),
+  ).toBe(0);
+  expect(await Bun.file(join(folder, "watch")).text()).toBe(
+    "#!/bin/sh\necho new\n",
+  );
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {

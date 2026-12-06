@@ -22,9 +22,10 @@ import {
   envWithoutHerdr,
   runCodexCounted,
 } from "../../ai/summary.ts";
+import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import type { ScriptChange } from "../../view/routines.ts";
-import type { Env } from "../paths.ts";
+import { configFile, type Env } from "../paths.ts";
 import { atHead, readRoutineAtHead } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
 import type { OutboxRequest } from "./outbox.ts";
@@ -237,16 +238,6 @@ export async function takeChange(
     );
     return;
   }
-  let answer: { yes: boolean; reason: string } | null = null;
-  let why = "no approver is named in config.yaml";
-  if (approver) {
-    try {
-      answer = await approve(approver, ctx, request.file, current, diff);
-      why = `the approver ${approver.model} said no: ${answer.reason}`;
-    } catch (err) {
-      why = `the approver ${approver.model} could not answer: ${errorMessage(err)}`;
-    }
-  }
   const change: ScriptChange = {
     id,
     run,
@@ -254,27 +245,15 @@ export async function takeChange(
     reason: request.reason,
     diff,
     at: request.at,
-    approver: answer && approver && { model: approver.model, ...answer },
+    approver: null,
     state: "asks",
     commit: null,
   };
   // The change's file first, so a crash loses no request.
   await writeChange(ctx.state, change);
-  if (answer?.yes) {
-    try {
-      await applyChange(ctx, change, "apply", {
-        by: "approver",
-        text: answer.reason,
-      });
-      return;
-    } catch (err) {
-      why = `the approver said yes, but ${errorMessage(err)}`;
-    }
-  }
-  const now = Date.now();
   await addLog(ctx.state, [
     {
-      at: now,
+      at: Date.now(),
       routine: ctx.name,
       kind: "asks",
       change: id,
@@ -282,12 +261,77 @@ export async function takeChange(
       reason: request.reason,
     },
   ]);
+  await decideChange(
+    ctx,
+    change,
+    approver,
+    tell,
+    `change r${run} ${request.at}`,
+  );
+}
+
+/**
+ * Asks the approver about a change that waits, a run's request or one
+ * that the run's end undid (P18): its yes puts the change in place; else
+ * ama tells Robert once per key that the change waits for him.
+ */
+export async function decideChange(
+  ctx: RoutineContext,
+  change: ScriptChange,
+  approver: Approver | null,
+  tell: Seams["tell"],
+  key: string,
+): Promise<void> {
+  let why = "no approver is named in config.yaml";
+  if (approver) {
+    try {
+      const repo = join(ctx.folder, "..");
+      const current = await atHead(repo, `${ctx.name}/${change.file}`, ctx.env);
+      const answer = await approve(
+        approver,
+        ctx,
+        change.file,
+        current,
+        change.diff,
+      );
+      const asked = {
+        ...change,
+        approver: { model: approver.model, ...answer },
+      };
+      await writeChange(ctx.state, asked);
+      why = `the approver ${approver.model} said no: ${answer.reason}`;
+      if (answer.yes) {
+        try {
+          await applyChange(ctx, asked, "apply", {
+            by: "approver",
+            text: answer.reason,
+          });
+          return;
+        } catch (err) {
+          why = `the approver said yes, but ${errorMessage(err)}`;
+        }
+      }
+    } catch (err) {
+      why = `the approver ${approver.model} could not answer: ${errorMessage(err)}`;
+    }
+  }
   await tell(ctx, {
     why: "change",
-    text: `${ctx.name} run ${run} asks to change ${request.file}: ${request.reason}. Since ${why}, it waits for you: ama routine apply ${ctx.name} ${id}, or ama routine reject ${ctx.name} ${id}.`,
-    run,
-    key: `change r${run} ${request.at}`,
+    text: `${ctx.name} run ${change.run} asks to change ${change.file}: ${change.reason}. Since ${why}, it waits for you: ama routine apply ${ctx.name} ${change.id}, or ama routine reject ${ctx.name} ${change.id}.`,
+    run: change.run,
+    key,
   });
+}
+
+/** The approver of the machine's config.yaml, or null for none or a config that does not read. */
+export function configuredApprover(ctx: RoutineContext): Approver | null {
+  try {
+    return approverOf(readConfig(configFile(ctx.env)).routines.approver);
+  } catch (err) {
+    // Then the change waits for Robert, as without an approver (P25).
+    ctx.problems.push(`config.yaml: ${errorMessage(err)}`);
+    return null;
+  }
 }
 
 /**

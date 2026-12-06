@@ -18,16 +18,14 @@
 // and removes its file once the seam returns: a seam that throws gets the
 // same request again at the next tick.
 
-import { readConfig } from "../../server/config.ts";
-import { errorMessage } from "../../shared/errors.ts";
 import type {
   RoutineEvent,
   RoutineSettings,
   TellReason,
 } from "../../view/routines.ts";
-import { configFile, type Env } from "../paths.ts";
+import type { Env } from "../paths.ts";
 import { ensureListener } from "../units.ts";
-import { approverOf, takeChange } from "./change.ts";
+import { configuredApprover, takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
@@ -124,16 +122,8 @@ export const SEAMS: Seams = {
   tell: (routine, message) => tellRobert(routine, message),
   digest: (machine) => sendDigest(machine),
   action: (routine, run, request) => takeAction(routine.state, run, request),
-  async change(routine, run, request) {
-    let named = null;
-    try {
-      named = readConfig(configFile(routine.env)).routines.approver;
-    } catch (err) {
-      // Then the change waits for Robert, as without an approver (P25).
-      routine.problems.push(`config.yaml: ${errorMessage(err)}`);
-    }
-    await takeChange(routine, run, request, approverOf(named), tellRobert);
-  },
+  change: (routine, run, request) =>
+    takeChange(routine, run, request, configuredApprover(routine), tellRobert),
   ensureListener(routine) {
     return ensureListener(
       routine.session,
