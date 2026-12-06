@@ -12,7 +12,7 @@
 // and takes file names only inside the routine's subfolder.
 
 import { constants } from "node:fs";
-import { mkdir, open, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rm } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import { VERDICTS, type Verdict } from "../../view/routines.ts";
 import { type Env, isName, sessionName } from "../paths.ts";
@@ -73,20 +73,29 @@ export async function writeRequest(
 /**
  * The requests in the outbox, oldest first, each with the function that
  * removes its file once the tick acted on it. A file that does not parse
- * is removed with a problem.
+ * is removed with a problem. Throws when ama cannot read the outbox, so
+ * that the run waits for the next tick.
  */
 export async function readOutbox(outbox: string): Promise<{
   requests: { request: OutboxRequest; done: () => Promise<void> }[];
   problems: string[];
 }> {
-  let names: string[] = [];
-  try {
-    names = (await readdir(outbox))
-      .filter((n) => /^\d{15}-[0-9a-f]{8}\.json$/.test(n))
-      .sort();
-  } catch {
-    return { requests: [], problems: [] };
+  const info = await lstat(outbox).catch((err) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (!info) return { requests: [], problems: [] };
+  if (!info.isDirectory()) {
+    // The rm removes a link, not what it points to.
+    await rm(outbox, { force: true });
+    return {
+      requests: [],
+      problems: ["a link or a file stood in the outbox's place"],
+    };
   }
+  const names = (await readdir(outbox))
+    .filter((n) => /^\d{15}-[0-9a-f]{8}\.json$/.test(n))
+    .sort();
   const requests: { request: OutboxRequest; done: () => Promise<void> }[] = [];
   const problems: string[] = [];
   for (const name of names) {
@@ -96,6 +105,9 @@ export async function readOutbox(outbox: string): Promise<{
     try {
       requests.push({ request: parseRequest(await readRequest(file)), done });
     } catch (err) {
+      // An error of the system, such as too many open files, is no fault
+      // of the request's.
+      if ((err as NodeJS.ErrnoException).code) throw err;
       problems.push(`${name}: ${(err as Error).message}`);
       await done().catch(() => null);
     }
@@ -112,8 +124,11 @@ async function readRequest(file: string): Promise<unknown> {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  ).catch(() => {
-    throw new Error("no file that ama can open");
+  ).catch((err) => {
+    // What a run can do to the file: a link, no read right, or gone.
+    if (["ELOOP", "EACCES", "EPERM", "ENOENT"].includes(err.code))
+      throw new Error("no file that ama can open");
+    throw err;
   });
   try {
     const info = await handle.stat();

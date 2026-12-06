@@ -10,7 +10,7 @@
 // only to an idle agent that has had no turn.
 
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -267,6 +267,9 @@ async function lookAt(
     await setVerdict(ctx, run, "failed", line, seams, now);
     if (agent && !agent.closed) await closeAgent(ctx, run.agent);
   };
+  // The run stays open until its requests and its commit work, which the
+  // next tick tries again.
+  const finish = async () => !held && (await finishRun(ctx, run, seams, now));
   const maxMinutes = settings?.run.maxMinutes ?? null;
   const overTime =
     maxMinutes !== null && now - run.workSince > maxMinutes * 60_000;
@@ -280,23 +283,20 @@ async function lookAt(
         await closeAgent(ctx, run.agent);
       return false;
     }
-    // The run stays open until its requests and its commit work, which
-    // the next tick tries again.
-    if (held) return false;
-    return finishRun(ctx, run, seams, now);
+    return finish();
   }
   if (!agent) {
     if (!settings) {
       await fail(
         "its routine's file does not parse, so its agent cannot start",
       );
-      return finishRun(ctx, run, seams, now);
+      return finish();
     }
     try {
       await startAgent(ctx, run, settings, sandbox);
     } catch (err) {
       await fail(`its agent did not start: ${errorMessage(err)}`);
-      return finishRun(ctx, run, seams, now);
+      return finish();
     }
     crashPoint(ctx.env, "start");
     const started = await shownRecord(ctx.session, run.agent, ctx.env);
@@ -311,7 +311,7 @@ async function lookAt(
         seams,
         now,
       );
-      return finishRun(ctx, run, seams, now);
+      return finish();
     }
     return lookAt(ctx, run, started, settings, sandbox, seams, now, held);
   }
@@ -643,16 +643,38 @@ export async function commitRun(
     );
     for (const path of deepest) {
       await git(repo, ["reset", "--quiet", "--", path], ctx.env);
-      await rm(join(repo, path), { force: true, recursive: true });
       const tracked = await git(
         repo,
         ["ls-tree", "--name-only", "HEAD", "--", path],
         ctx.env,
       );
+      // Git's checkout replaces a link, a file, or a folder in a tracked
+      // path's way, and writes through no link.
       if (tracked.trim())
         await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
+      else await removeInside(repo, path);
     }
   }
+}
+
+/**
+ * Removes `path`, named from `root`, unless a link or a file stands in for
+ * one of the folders above it: then the path is gone already, and the rm
+ * would follow a link that a run made, out of the repo. The rm itself
+ * removes a link, not what it points to.
+ *
+ * lessismore: a process that swaps a folder for a link between the look
+ * and the rm gets through. Revisit when an unsandboxed run leaves a
+ * process behind (step 6 closes it).
+ */
+async function removeInside(root: string, path: string): Promise<void> {
+  let dir = root;
+  for (const part of path.split("/").slice(0, -1)) {
+    dir = join(dir, part);
+    const info = await lstat(dir).catch(() => null);
+    if (!info?.isDirectory()) return;
+  }
+  await rm(join(root, path), { recursive: true, force: true });
 }
 
 /**

@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type CheckLine,
   type RoutineRun,
@@ -327,6 +327,44 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
   expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
   expect(existsSync(join(folder, ".gitignore"))).toBe(false);
   expect(existsSync(join(folder, ".claude", "settings.json"))).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+});
+
+test("the undo of a run follows no link that the run made, out of the repo", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  for (const f of ["lib/data/list", "bin/a.sh"]) {
+    await mkdir(join(folder, dirname(f)), { recursive: true });
+    await writeFile(join(folder, f), `${f}\n`);
+  }
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "helpers"], m.env);
+  // Robert's files outside the repo, with the paths of the routine's.
+  const outside = join(dir, "outside");
+  await mkdir(join(outside, "data", "list"), { recursive: true });
+  await writeFile(join(outside, "data", "list", "keep"), "Robert's\n");
+  await writeFile(join(outside, "a.sh"), "Robert's\n");
+  // A link in place of a tracked folder, a file in place of another, and
+  // a link under a new name.
+  await rm(join(folder, "lib"), { recursive: true });
+  await symlink(outside, join(folder, "lib"));
+  await rm(join(folder, "bin"), { recursive: true });
+  await writeFile(join(folder, "bin"), "a file\n");
+  await symlink(outside, join(folder, "planted"));
+  const { commit } = await commitRun(
+    routineContext(m, "bike-watch"),
+    { n: 1, verdict: "quiet", line: null } as RoutineRun,
+    Date.now(),
+  );
+  expect(commit).toBeNull();
+  expect(await Bun.file(join(outside, "data", "list", "keep")).text()).toBe(
+    "Robert's\n",
+  );
+  expect(await Bun.file(join(outside, "a.sh")).text()).toBe("Robert's\n");
+  expect(await Bun.file(join(folder, "lib", "data", "list")).text()).toBe(
+    "lib/data/list\n",
+  );
+  expect(await Bun.file(join(folder, "bin", "a.sh")).text()).toBe("bin/a.sh\n");
+  expect(existsSync(join(folder, "planted"))).toBe(false);
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });
 
