@@ -23,10 +23,14 @@ function routine(
   };
 }
 
+/** What each run on Claude Code does without a question, also on trial. */
 const ownFiles = [
   `Edit(/${folder}/ROUTINE.md)`,
   `Edit(/${folder}/memory.md)`,
   `Edit(/${folder}/notes/**)`,
+  "Bash(ama routine done *)",
+  "Bash(ama routine tell *)",
+  "Bash(ama routine change *)",
 ];
 
 test("the default sandbox opens only the run's own places, in the mode that asks", () => {
@@ -169,23 +173,28 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
   ).toThrow("may.write names /srv/x");
 });
 
-test("a run outside the sandbox gets may's rules and its budget, and only on Claude Code", () => {
+test("a run outside the sandbox gets the same rules and its budget in its profile's mode, and only on Claude Code", () => {
   const off = { ...DEFAULT_SANDBOX, sandbox: false };
-  expect(runStart(place, off, routine({}, 2), false, "claude")).toEqual({
-    guard: { sandbox: null, settings: null, maxTurns: null, maxBudgetUsd: 2 },
+  const may = routine({ run: ["date"] }, 2);
+  expect(runStart(place, off, may, false, "claude")).toEqual({
+    guard: {
+      sandbox: null,
+      settings: {
+        permissions: {
+          allow: [...ownFiles, "Bash(date)"],
+          additionalDirectories: [],
+        },
+      },
+      maxTurns: null,
+      maxBudgetUsd: 2,
+    },
     permissionMode: null,
   });
-  expect(runStart(place, off, routine(), false, "claude").guard).toBeNull();
   expect(
-    runStart(place, off, routine({ run: ["date"] }), false, "claude").guard
-      ?.settings,
-  ).toEqual({
-    permissions: { allow: ["Bash(date)"], additionalDirectories: [] },
-  });
-  expect(
-    runStart(place, off, routine({ run: ["date"] }), true, "claude").guard,
-  ).toBeNull();
-  expect(runStart(place, off, routine({}, 2), false, "pi").guard).toBeNull();
+    runStart(place, off, may, true, "claude").guard?.settings?.permissions
+      ?.allow,
+  ).toEqual(ownFiles);
+  expect(runStart(place, off, may, false, "pi").guard).toBeNull();
 });
 
 test("a sandboxed routine runs only on Claude Code", () => {

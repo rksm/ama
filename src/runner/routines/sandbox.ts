@@ -43,6 +43,13 @@ export const HARNESS_FILES = [
 const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
 
 /**
+ * The routine skill's commands that a run gives without a question: each
+ * only writes a request into its outbox. Not `once`, which runs the
+ * command that it names.
+ */
+const OWN_COMMANDS = ["done", "tell", "change"];
+
+/**
  * What commands do not read outside the home folder: the machine's config,
  * whose secrets git-crypt leaves decrypted on disk.
  */
@@ -91,10 +98,10 @@ export function secretCache(env: Env): string {
  * harness. A null mode leaves the profile's. Throws for a folder of the entry
  * that is no absolute path.
  *
- * A sandboxed run starts in the mode that asks: it writes its own files,
- * runs the commands of `may`, and writes the files of may.write without a
- * question, and asks before everything else; on trial only its own files go
- * without one (P5). Its commands read nothing in the home folder but its own
+ * Each run on Claude Code writes its own files and gives the routine
+ * skill's commands without a question, and, off trial (P5), runs the
+ * commands of `may` and writes the files of may.write. A sandboxed run
+ * starts in the mode that asks, so it asks before everything else. Its commands read nothing in the home folder but its own
  * folder, its outbox, its agent's folder, and the entry's folders, nor the
  * machine's config and Robert's secret cache, and the Claude adapter hides
  * the environment's keys from them. They write those folders but the
@@ -103,8 +110,8 @@ export function secretCache(env: Env): string {
  * within the entry's. In its folder, everything that exists at the start is
  * closed but ROUTINE.md, memory.md, and notes/, and so are the names that a
  * harness loads. No mode skips the questions. A run outside the sandbox on
- * Claude Code gets the rules of `may` and the limit of its dollars, which
- * only Claude Code knows (F5).
+ * Claude Code gets those rules in its profile's mode, and the limit of its
+ * dollars, which only Claude Code knows (F5).
  */
 export function runStart(
   place: RunPlace,
@@ -133,23 +140,34 @@ export function runStart(
       wild < 0 ? dirname(full) : full.slice(0, full.lastIndexOf("/", wild));
     return { full, dir: dir || "/" };
   });
-  const allowed = trial
-    ? []
-    : [
-        ...routine.may.run.map((command) => `Bash(${command})`),
-        ...may.map(({ full }) => `Edit(/${full})`),
-      ];
+  const allowed = [
+    // A run's own files and the routine skill's commands, also on trial.
+    ...RUN_WRITABLE.map((name) =>
+      name.endsWith("/")
+        ? `Edit(/${folder}/${name}**)`
+        : `Edit(/${folder}/${name})`,
+    ),
+    ...OWN_COMMANDS.map((command) => `Bash(ama routine ${command} *)`),
+    ...(trial
+      ? []
+      : [
+          ...routine.may.run.map((command) => `Bash(${command})`),
+          ...may.map(({ full }) => `Edit(/${full})`),
+        ]),
+  ];
   const folders = [...new Set(may.map(({ dir }) => dir))];
   if (!entry.sandbox) {
-    const settings =
-      allowed.length > 0
-        ? {
-            permissions: { allow: allowed, additionalDirectories: folders },
-          }
-        : null;
+    // Only Claude Code takes the rules and the dollars (F5).
     const guard =
-      harness === "claude" && (maxBudgetUsd !== null || settings)
-        ? { sandbox: null, settings, maxTurns: null, maxBudgetUsd }
+      harness === "claude"
+        ? {
+            sandbox: null,
+            settings: {
+              permissions: { allow: allowed, additionalDirectories: folders },
+            },
+            maxTurns: null,
+            maxBudgetUsd,
+          }
         : null;
     return { guard, permissionMode: null };
   }
@@ -204,12 +222,6 @@ export function runStart(
       settings: {
         permissions: {
           allow: [
-            // The run's own files, also on trial.
-            ...RUN_WRITABLE.map((name) =>
-              name.endsWith("/")
-                ? `Edit(/${folder}/${name}**)`
-                : `Edit(/${folder}/${name})`,
-            ),
             ...allowed,
             // The sandbox's domains do not cover WebFetch, which runs in
             // Claude Code's own process. Another domain asks.
