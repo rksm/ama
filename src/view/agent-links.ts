@@ -85,6 +85,17 @@ export function agentMarkdownLink(agent: {
 /** The link to the note `id`, as ama:note:relay-plan-wen8j. */
 export const noteLink = (id: string) => `ama:note:${encodeURIComponent(id)}`;
 
+/**
+ * The link to the note `id` with the text `title` that C-c n i inserts
+ * (D10): an id: link in org source, and a note link in Markdown. An org
+ * link's text cannot hold brackets, so they become braces.
+ */
+export function noteLinkText(id: string, title: string, org: boolean): string {
+  if (!org) return markdownLink(title, noteLink(id));
+  const text = title.replaceAll("[", "{").replaceAll("]", "}");
+  return `[[id:${id}][${text}]]`;
+}
+
 /** The ID of the note that a note link names, or null for another link. */
 export function noteOfLink(url: string): string | null {
   const [, id] = url.match(/^ama:note:([^\s#?/]+)$/) ?? [];

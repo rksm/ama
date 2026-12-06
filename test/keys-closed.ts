@@ -1216,11 +1216,16 @@ test("R on a workspace header resurrects all of its agents and opens the overvie
 }, 45_000);
 
 test("global pin and note shortcuts work on /closed, also from the search field", async () => {
-  // The list of all notes comes back on the org notes with step 6
-  // (ORG-NOTES.org); until then its keys say so.
-  const later = `document.getElementById("echo").textContent.includes("comes back with step 6")`;
-  await press("C-c n l");
-  await until(later);
+  // C-c n l lists all notes here, as outside a conversation.
+  await waitFor(async () => {
+    await press("C-c n l");
+    return isOpen("palette");
+  }, "note list palette via C-c n l");
+  expect(
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("All notes");
+  await press("C-g");
+  expect(await isOpen("palette")).toBe(false);
 
   // In the search field (#q), C-x r l, C-c n L, and C-c n a all work.
   await press("/");
@@ -1230,7 +1235,12 @@ test("global pin and note shortcuts work on /closed, also from the search field"
     `document.getElementById("echo").textContent.includes("No pins.")`,
   );
   await press("C-c n L");
-  await until(later);
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("All notes");
+  await press("C-g");
+  await press("/");
   expect(await focused()).toBe("q");
   await press("C-c n a");
   await until(`location.pathname === "/notes"`);

@@ -101,6 +101,7 @@ import {
   keyName,
   type PrefixArg,
 } from "./keys.ts";
+import { insertNoteLink } from "./note-commands.ts";
 import { createOrgCopy, type OrgCopy } from "./org-editor.ts";
 import {
   openActions,
@@ -1190,9 +1191,20 @@ export function createTextEditor(options: {
     );
   }
 
-  /** C-c n i: inserts a note's link, which comes back on the org notes with step 6 (ORG-NOTES.org). */
+  /** C-c n i: the link of a note that Robert picks goes in at the cursor (note-commands.ts). */
   function insertNoteLinks(): void {
-    echo("Inserting a note's link comes back with step 6");
+    const refusal = options.refusal();
+    if (refusal) {
+      echo(refusal, true);
+      return;
+    }
+    const owner = options.owner();
+    insertNoteLink(
+      box,
+      options.org !== undefined,
+      () => options.owner() === owner && !options.refusal(),
+      ended.signal,
+    );
   }
 
   async function insertSnippet(): Promise<void> {

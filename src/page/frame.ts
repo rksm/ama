@@ -144,6 +144,7 @@ import {
 import { openLog } from "./log.ts";
 import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
+import { captureNote, findNote, noteAddress } from "./note-commands.ts";
 import { openNotes } from "./notes.ts";
 import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
@@ -210,6 +211,8 @@ export interface ViewHandle {
   snapshot(): unknown;
   /** Settles once the view restored its part of the snapshot. */
   restored: Promise<unknown>;
+  /** On a conversation page, the file of its next note (D7), which a capture offers first. */
+  noteFile?(): string | null;
 }
 
 /** Opens the buffer of `address` until `signal` aborts (see the contract above). */
@@ -1243,9 +1246,11 @@ export function openAllPins(): void {
   void openPinList((address) => show(active, address), openAllPins);
 }
 
-/** C-c n L (and C-c n l outside a conversation): the list of all notes, which comes back on the org notes with step 6 (ORG-NOTES.org). */
+/** C-c n L (and C-c n l outside a conversation): the list of all notes (D40). */
 export function openAllNotes(): void {
-  echo("The list of all notes comes back with step 6");
+  findNote("All notes", (note) => show(active, noteAddress(note)), {
+    resume: openAllNotes,
+  });
 }
 
 /** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
@@ -1260,8 +1265,10 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
   },
-  // C-c n s: the capture from any page, which comes back on the org notes with step 6 (ORG-NOTES.org).
-  "new-note": () => echo("The capture of a note comes back with step 6"),
+  "new-note": () =>
+    captureNote(shown.get(active)?.view.noteFile?.() ?? null, (address) =>
+      show(active, address),
+    ),
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),

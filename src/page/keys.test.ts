@@ -672,7 +672,7 @@ describe("lookup", () => {
         { key: "n a", label: "Open notes page" },
         {
           key: "n s",
-          label: "Create note in chosen section",
+          label: "Capture a new note at the end of a file that you pick",
         },
         { key: "←" },
         { key: "→" },
