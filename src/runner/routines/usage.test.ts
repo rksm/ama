@@ -129,7 +129,14 @@ test("the routines keep a copy of the machine's snapshot for after a reboot", as
 
 test("a closed run's tokens count once per model, and its dollars once every model has a price", async () => {
   const state = routineStateDir(session, "bike-watch", env);
-  const ctx = { name: "bike-watch", session, folder: dir, state, env };
+  const ctx = {
+    name: "bike-watch",
+    session,
+    folder: dir,
+    state,
+    env,
+    problems: [],
+  };
   const run = {
     n: 1,
     agent: "bike-watch-r1",

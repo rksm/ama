@@ -94,7 +94,14 @@ test("checkLimits counts a run only once it is no longer open, and a bad config 
     }),
   );
   const state = routineStateDir(session, "bike-watch", env);
-  const ctx = { name: "bike-watch", session, folder: dir, state, env };
+  const ctx = {
+    name: "bike-watch",
+    session,
+    folder: dir,
+    state,
+    env,
+    problems: [],
+  };
   const now = Date.now();
   // A verdict is in, but the agent's turn has not ended: the run is open.
   await writeRun(state, {

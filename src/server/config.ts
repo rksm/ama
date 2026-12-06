@@ -276,10 +276,20 @@ export interface Config {
    */
   app: AppSettings;
   /**
-   * The machine's routines (ROUTINES.org): share is the percent of each
-   * quota pool's week that they may take together (D20, D35).
+   * This machine's routines (ROUTINES.org). share is the percent of each
+   * quota pool's week that they may take together (D20, D35). The messages to Robert go
+   * through one Telegram bot and one chat (D5, D18): the bot's token is in
+   * tokenFile, which /etc/nixos places, and no bot means no send. Beyond
+   * messagesPerDay a day, a message waits for the digest, but a question
+   * or an urgent event does not (P15). dashboard is the dashboard's tailnet
+   * address for the messages' links (P23), or null for none.
    */
-  routines: { share: number };
+  routines: {
+    share: number;
+    telegram: { tokenFile: string | null; chat: string | null };
+    messagesPerDay: number;
+    dashboard: string | null;
+  };
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -365,7 +375,12 @@ export const DEFAULT_CONFIG: Config = {
     url: null,
     spellcheck: ["en-US", "de-DE"],
   },
-  routines: { share: 10 },
+  routines: {
+    share: 10,
+    telegram: { tokenFile: null, chat: null },
+    messagesPerDay: 10,
+    dashboard: null,
+  },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -646,10 +661,11 @@ function parseQuota(value: unknown, problems: string[]): Config["quota"] {
 
 /** The routines section. A missing key keeps its default. */
 function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
-  const routines = { ...DEFAULT_CONFIG.routines };
+  const defaults = DEFAULT_CONFIG.routines;
+  const routines = { ...defaults, telegram: { ...defaults.telegram } };
   if (value === null) return routines;
   if (typeof value !== "object" || Array.isArray(value)) {
-    problems.push("routines must hold keys, such as share: 10");
+    problems.push("routines must hold keys, such as messages-per-day: 10");
     return routines;
   }
   for (const [key, v] of Object.entries(value)) {
@@ -658,6 +674,51 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
       else
         problems.push(
           `routines.share must be a percent from 0 to 100, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "telegram") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          "routines.telegram must hold keys, such as token-file: /run/secrets/telegram",
+        );
+        continue;
+      }
+      for (const [k, w] of Object.entries(v)) {
+        if (k === "token-file") {
+          if (w === null || (typeof w === "string" && /^(\/|~\/)./.test(w)))
+            routines.telegram.tokenFile = w;
+          else
+            problems.push(
+              `routines.telegram.token-file must be an absolute path or one from ~/, or null, not ${JSON.stringify(w)}`,
+            );
+        } else if (k === "chat") {
+          // YAML reads a chat's ID as a number; Telegram takes it as text too.
+          if (w === null) routines.telegram.chat = null;
+          else if (Number.isSafeInteger(w)) routines.telegram.chat = String(w);
+          else if (typeof w === "string" && /^(-?\d+|@\w+)$/.test(w))
+            routines.telegram.chat = w;
+          else
+            problems.push(
+              `routines.telegram.chat must be a chat's ID, such as 123456789, or null, not ${JSON.stringify(w)}`,
+            );
+        } else problems.push(`unknown key "routines.telegram.${k}"`);
+      }
+    } else if (key === "messages-per-day") {
+      if (Number.isSafeInteger(v) && (v as number) >= 0)
+        routines.messagesPerDay = v as number;
+      else
+        problems.push(
+          `routines.messages-per-day must be a whole number from 0 on, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "dashboard") {
+      if (
+        v === null ||
+        (typeof v === "string" && /^https:\/\/[^/\s]+$/.test(v))
+      )
+        routines.dashboard = v;
+      else
+        problems.push(
+          `routines.dashboard must be the dashboard's https address without a path, such as https://storm.example.ts.net:8443, or null, not ${JSON.stringify(v)}`,
         );
     } else problems.push(`unknown key "routines.${key}"`);
   }

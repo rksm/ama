@@ -92,12 +92,22 @@ test("an error in ROUTINE.md names the file's line", () => {
   expect(
     error(MAIL_FILER.replace("tell: digest 18:00", "tell: [later")),
   ).toStartWith("line 16: ");
+  expect(
+    error(MAIL_FILER.replace("tell: digest 18:00", "tell: digest 25:00")),
+  ).toBe(
+    'line 16: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+  );
   expect(error("every: 5m\n")).toStartWith("line 1: ");
   expect(error("---\nevery: 5m\n")).toBe(
     'line 3: the settings end with a "---" line',
   );
   expect(error("---\nevery: 30s\n---\n")).toBe(
     "line 2: every is a minute or longer",
+  );
+  expect(
+    error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
+  ).toBe(
+    'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
   );
 });
 

@@ -29,16 +29,16 @@ import {
 import { send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
-import { writeWhole } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
 import { parseRoutine, ROUTINE_FILE } from "./files.ts";
-import { git, withRepo } from "./git.ts";
+import { commitPaths, git, withRepo } from "./git.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
   crashPoint,
   readRun,
+  writeChange,
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
@@ -164,16 +164,22 @@ async function takeOutbox(
 ): Promise<(() => Promise<void>)[]> {
   const { requests, problems } = await readOutbox(outboxDir(ctx.state, run.n));
   for (const problem of problems) {
-    console.error(
-      `${ctx.name} run ${run.n}: a request that ama refused: ${problem}`,
-    );
+    ctx.problems.push(`run ${run.n}: a request that ama refused: ${problem}`);
   }
   const removes: (() => Promise<void>)[] = [];
   for (const { request, done } of requests) {
     if (request.kind === "done") {
       // A run that ended keeps its verdict.
       if (run.verdict === null || run.verdict === "needs-you") {
-        await setVerdict(ctx, run, request.verdict, request.line, seams, now);
+        await setVerdict(
+          ctx,
+          run,
+          request.verdict,
+          request.line,
+          seams,
+          now,
+          `${request.verdict} r${run.n} ${request.at}`,
+        );
         if (request.verdict !== "needs-you") {
           await send(sessionPaths(ctx.session, ctx.env), run.agent, {
             type: "close",
@@ -223,8 +229,10 @@ async function lookAt(
   if (ended) {
     if (agent && !agent.closed) {
       // The run closes itself at its turn's end; one that stays open, or
-      // works on past its minutes, closes now.
-      if (isIdle(agent) || overTime) await closeAgent(ctx, run.agent);
+      // works on past its minutes, closes now. Not in the tick that took
+      // its verdict: the agent was read before, and closes at once then.
+      if (run.endedAt !== now && (isIdle(agent) || overTime))
+        await closeAgent(ctx, run.agent);
       return false;
     }
     // The run stays open until its commit works, so a failed commit runs again at the next tick.
@@ -297,6 +305,7 @@ async function lookAt(
         `waits on a ${agent.requests[0]?.kind} request: ${question ?? ""}`.trim(),
         seams,
         now,
+        `needs-you r${run.n} ${agent.requests[0]?.id}`,
       );
     }
     run.askedSeq = agent.seq;
@@ -355,6 +364,8 @@ export async function setVerdict(
   line: string | null,
   seams: Seams,
   now: number,
+  /** What caused a question, so that the tick tells it once also when it takes it again after a crash. */
+  key?: string,
 ): Promise<void> {
   run.verdict = verdict;
   run.line = line;
@@ -373,7 +384,12 @@ export async function setVerdict(
   ]);
   if (verdict === "needs-you" || verdict === "failed") {
     const text = `${ctx.name} run ${run.n} ${verdict === "failed" ? "failed" : "asks"}: ${line ?? ""}`;
-    await seams.tell(ctx, { why: verdict, text: text.trim(), run: run.n });
+    await seams.tell(ctx, {
+      why: verdict,
+      text: text.trim(),
+      run: run.n,
+      ...(key !== undefined && { key }),
+    });
   }
 }
 
@@ -428,7 +444,7 @@ async function finishRun(
     await addLog(ctx.state, log);
     return true;
   } catch (err) {
-    console.error(`${ctx.name} run ${run.n}: no commit: ${errorMessage(err)}`);
+    ctx.problems.push(`run ${run.n}: no commit: ${errorMessage(err)}`);
     return false;
   }
 }
@@ -446,6 +462,11 @@ function writable(routine: string, path: string): boolean {
  * undoes its changes of every other file, each of which becomes a script
  * change that waits for Robert (D14, P25). Returns the commit, or null when
  * the run changed nothing that stays.
+ *
+ * lessismore: every change in the working folder counts as the run's, also
+ * one that Robert or the keeper left uncommitted (`ama routine commit`): a
+ * script change becomes a request with its diff, and a memory.md change
+ * goes into the run's commit. Revisit when the keeper edits while runs are open.
  */
 export async function commitRun(
   ctx: RoutineContext,
@@ -455,7 +476,8 @@ export async function commitRun(
   const repo = join(ctx.folder, "..");
   if (!existsSync(join(repo, ".git"))) return { commit: null, log: [] };
   const name = ctx.name;
-  await git(repo, ["add", "-A", "--", name], ctx.env);
+  // Also a file that a .gitignore of the run's would hide.
+  await git(repo, ["add", "-A", "-f", "--", name], ctx.env);
   const changed = (
     await git(
       repo,
@@ -493,8 +515,7 @@ export async function commitRun(
       commit: null,
     };
     // The change's file first, so a crash before the undo loses no change.
-    await mkdir(join(ctx.state, "changes"), { recursive: true });
-    await writeWhole(join(ctx.state, "changes", `${change.id}.json`), change);
+    await writeChange(ctx.state, change);
     await git(repo, ["reset", "--quiet", "--", path], ctx.env);
     const tracked = await git(
       repo,
@@ -526,10 +547,8 @@ export async function commitRun(
   const kept = changed.filter(stays);
   if (kept.length === 0) return { commit: null, log };
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
-  await git(repo, ["commit", "--quiet", "-m", message, "--", ...kept], ctx.env);
-  const commit = (
-    await git(repo, ["rev-parse", "--short", "HEAD"], ctx.env)
-  ).trim();
+  const { commit } = await commitPaths(repo, kept, message, ctx.env);
+  if (!commit) return { commit: null, log };
   log.push({
     at: now,
     routine: name,
@@ -626,7 +645,8 @@ async function prompt(
  */
 async function closeAgent(ctx: RoutineContext, id: string): Promise<void> {
   await send(sessionPaths(ctx.session, ctx.env), id, { type: "close" }).catch(
-    (err) => console.error(`the close of ${id} failed: ${errorMessage(err)}`),
+    (err) =>
+      ctx.problems.push(`the close of ${id} failed: ${errorMessage(err)}`),
   );
 }
 

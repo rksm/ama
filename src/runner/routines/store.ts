@@ -3,26 +3,41 @@
 //
 // - routine.json: the record (RoutineRecord), written whole
 // - seen: the seen-list (P4), one event ID per line
-// - inbox.jsonl: pushed events that wait for the next tick (P22)
+// - inbox.jsonl: pushed events that wait for the next tick (P22), and
+//   inbox.taken.jsonl: those that a tick took and has not yet put through
+//   the gate
 // - events.jsonl: each new event with what the gate made of it
 // - checks.jsonl: one line per check
-// - runs/<n>.json: one file per run, written whole
+// - runs/<n>.json: one file per run, written whole, and runs/<n>/outbox/
+// - changes/<id>.json: one file per script change (P18, P25), written whole
 // - log.jsonl: the log book's entries
+// - copy/<key>/: the copy of the scripts of the last commit (P27), and
+//   state/: the scripts' own notes, which the copy links as ./state
 //
 // Several short processes write here: the tick, a run's commands, and
 // Robert's. Each takes the routine's lock first (withLock), and writes a
-// file whole or adds a line.
+// file whole or adds a line. The inbox has a short lock of its own, so a
+// pushed event never waits for a whole tick.
 
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, open, readdir, readFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CheckLine,
+  type EventLine,
   type LogEntry,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineRun,
   routineNameError,
+  type ScriptChange,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -30,10 +45,13 @@ import { writeWhole } from "../record.ts";
 export const RECORD = "routine.json";
 export const SEEN = "seen";
 export const INBOX = "inbox.jsonl";
+const TAKEN = "inbox.taken.jsonl";
+const INBOX_LOCK = "inbox.lock";
 export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
 const RUNS = "runs";
+const CHANGES = "changes";
 
 /** The folder of a routine's record in the session. */
 export function routineStateDir(
@@ -61,10 +79,11 @@ export function routinesStateDir(session: string, env: Env): string {
 export async function withLock<T>(
   dir: string,
   work: () => Promise<T>,
+  lock = "lock",
 ): Promise<T> {
   await mkdir(dir, { recursive: true });
   const holder = Bun.spawn(
-    ["flock", join(dir, "lock"), "sh", "-c", "echo locked; exec cat"],
+    ["flock", join(dir, lock), "sh", "-c", "echo locked; exec cat"],
     { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
   );
   try {
@@ -199,6 +218,57 @@ export async function readLines<T>(
     }
   }
   return values.slice(-limit);
+}
+
+/** Puts pushed events into the inbox, under the inbox's own lock. */
+export function addInbox(dir: string, lines: EventLine[]): Promise<void> {
+  return withLock(dir, () => addLines(dir, INBOX, lines), INBOX_LOCK);
+}
+
+/**
+ * Takes the inbox's events: they move to inbox.taken.jsonl under the
+ * inbox's lock, and stay there until the tick, which holds the routine's
+ * lock, has put them through the gate and calls dropTaken. Returns them
+ * with any that a cut tick left there.
+ */
+export async function takeInbox(dir: string): Promise<EventLine[]> {
+  await withLock(
+    dir,
+    async () => {
+      const text = await readFile(join(dir, INBOX), "utf8").catch(() => "");
+      if (!text) return;
+      await appendText(join(dir, TAKEN), text);
+      await rm(join(dir, INBOX), { force: true });
+    },
+    INBOX_LOCK,
+  );
+  return readLines<EventLine>(dir, TAKEN);
+}
+
+export async function dropTaken(dir: string): Promise<void> {
+  await rm(join(dir, TAKEN), { force: true });
+}
+
+/** Writes a script change, whole, as changes/<id>.json. */
+export async function writeChange(
+  dir: string,
+  change: ScriptChange,
+): Promise<void> {
+  await mkdir(join(dir, CHANGES), { recursive: true });
+  await writeWhole(join(dir, CHANGES, `${change.id}.json`), change);
+}
+
+/** The routine's script changes, oldest first. */
+export async function readChanges(dir: string): Promise<ScriptChange[]> {
+  const names = await readdir(join(dir, CHANGES)).catch(() => []);
+  const changes = await Promise.all(
+    names
+      .filter((n) => n.endsWith(".json"))
+      .map((n) => readJson<ScriptChange>(join(dir, CHANGES, n))),
+  );
+  return changes
+    .filter((c): c is ScriptChange => c !== null)
+    .sort((a, b) => a.at - b.at);
 }
 
 export const addLog = (dir: string, entries: LogEntry[]) =>

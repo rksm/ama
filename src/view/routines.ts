@@ -191,6 +191,8 @@ export interface CheckLine {
   dropped: Record<string, number>;
   /** Events that the triage dropped, by label. */
   triaged: Record<string, number>;
+  /** Triage calls that failed: their events wait for the next tick. */
+  triageFailed: number;
   /** Events that passed the gate at this tick. */
   passed: number;
   urgent: number;
@@ -343,8 +345,19 @@ export type LogEntry = {
     }
   /** Something that Robert did, such as turning the routine on or the trial off. */
   | { kind: "you"; action: YouAction; text: string }
-  /** A message to Robert (D5): a run's `ama routine tell`, an urgent event's title, a question. */
-  | { kind: "told"; why: TellReason; text: string; run: number | null }
+  /**
+   * A message to Robert (D5): a run's `ama routine tell`, an urgent event's
+   * title, a question. delivery says what became of it (messages.ts), and
+   * error why a send failed.
+   */
+  | {
+      kind: "told";
+      why: TellReason;
+      text: string;
+      run: number | null;
+      delivery?: Delivery;
+      error?: string;
+    }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
   | { kind: "works"; failures: number }
@@ -387,7 +400,17 @@ export type TellReason =
   | "needs-you"
   | "failed"
   | "broken"
-  | "works";
+  | "works"
+  /** A script change that waits for Robert (D14, P25). */
+  | "change";
+
+/**
+ * What became of a message: sent to the chat; held for the day's digest;
+ * not sent, since the machine has no bot; failed, as Telegram or the
+ * network answered; or unknown, since a crash came between the send and its
+ * record, and ama never sends it again (F15).
+ */
+export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
 
 // ---------------------------------------------------------------------------
 // What a machine says about its routines
@@ -400,8 +423,14 @@ export interface RoutineView {
   /** The routine's folder. */
   folder: string;
   state: RoutineState;
-  /** The settings, or null when ROUTINE.md does not parse. */
+  /** The settings as of the repo's last commit, or null when ROUTINE.md does not parse (P27). */
   settings: RoutineSettings | null;
+  /**
+   * The files, named from the repo, in which the routine's folder or
+   * SANDBOX.yaml differs from the last commit: changes that take effect
+   * only once Robert or the keeper commits them (P27).
+   */
+  changed: string[];
   /** Why ROUTINE.md or SANDBOX.yaml does not parse, with the line, or null. */
   error: string | null;
   sandbox: SandboxEntry;
@@ -436,17 +465,22 @@ export function failureWait(failures: number): number {
   return FAILURE_WAITS[failures - 1] ?? (failures > 0 ? BROKEN_WAIT : 0);
 }
 
-/** A routine's state, from its record, its settings, and the time. */
+/**
+ * A routine's state, from its record, its settings, the time, the open
+ * run's verdict, and the number of script changes that wait for Robert.
+ */
 export function routineState(
   record: RoutineRecord | null,
   settings: RoutineSettings | null,
   now: number,
   openVerdict: Verdict | null = null,
+  changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
   if (record.paused && (record.paused.until ?? Infinity) > now) return "paused";
   if (record.broken || !settings) return "broken";
-  if (openVerdict === "needs-you") return "asks";
+  // A run or a script change waits for Robert (P14).
+  if (openVerdict === "needs-you" || changesAsking > 0) return "asks";
   if (
     record.waiting.length > 0 &&
     record.openRun === null &&
