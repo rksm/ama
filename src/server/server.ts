@@ -119,6 +119,7 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
+import { machineRoutines, Routines, type RoutinesBackend } from "./routines.ts";
 import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
@@ -205,6 +206,8 @@ export interface DashboardOptions {
   readCalls?: ReadCalls;
   /** Searches the sessions' transcripts on the machines for GET /api/search (search.ts). Tests pass a stand-in, so no check scans Robert's transcripts. */
   searchSessions?: SearchSessions;
+  /** Reads the machines' routines and runs their actions (routines.ts): machineRoutines by default. Tests pass fixtureRoutinesBackend (fixtures/routines.ts), the made-up routines. */
+  routines?: RoutinesBackend;
   /** Runs `ama mcp`, its sign-ins, and their SSH tunnels on the machines (mcp.ts): realMcpBackend. Tests pass a stand-in (fixtures/mcp.ts), so no check reads or writes Robert's config files or signs in. */
   mcp: McpBackend;
   /** Optional shared status log buffers; created per dashboard instance when omitted. */
@@ -532,6 +535,11 @@ async function startDashboardWithLogs(
     savedIssues: savedStatusIssues,
     saveIssues: statusIssuesSaver.save,
   });
+  const routines = new Routines(
+    store,
+    targets,
+    options.routines ?? machineRoutines,
+  );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
   const server = serve({
@@ -559,6 +567,7 @@ async function startDashboardWithLogs(
     closed,
     stats,
     quota,
+    routines,
     org,
     editor: options.editor,
     configFile: options.configFile,
@@ -614,6 +623,7 @@ async function startDashboardWithLogs(
       stopAuto();
       stopQuotaSync();
       quota.stop();
+      routines.stop();
       quotaPusher.stop();
       refresher.stop();
       stopCopilot();
@@ -683,6 +693,8 @@ export interface ServeOptions {
   stats?: Stats;
   /** The model accounts' quota. Without it, the quota route answers 404. */
   quota?: Quota;
+  /** The machines' routines. Without them, the routines routes answer 404. */
+  routines?: Routines;
   /** The org notes' cache. Without it, the routes of /api/org answer 404. */
   org?: OrgNotes;
   waitMs?: number;
@@ -826,6 +838,8 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/branches/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
+      "/routines": framePage,
+      "/routines/*": framePage,
       "/search": framePage,
       "/notes": framePage,
       "/status": framePage,
@@ -848,7 +862,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, org, pages, status),
+        eventStream(req, server, store, org, options.routines, pages, status),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -1154,6 +1168,15 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/quota": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.quota?.respond(req) ??
+        errorResponse(404, "Not found"),
+      "/api/routines": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.routines?.respond(req) ??
+        errorResponse(404, "Not found"),
+      "/api/routines/:machine/:name/:action": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        checkAction(req) ??
+        options.routines?.act(req, req.params) ??
         errorResponse(404, "Not found"),
       "/api/quota/policy": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -1571,6 +1594,7 @@ function eventStream(
   server: Server<undefined>,
   store: Store,
   org: OrgNotes | undefined,
+  routines: Routines | undefined,
   pages: PageStreams | undefined,
   status: StatusService | undefined,
 ): Response {
@@ -1601,6 +1625,7 @@ function eventStream(
       send(store.snippetsChange());
       send(store.quotaChange());
       if (org) send({ type: "org", ...org.snapshot() });
+      if (routines) send(routines.change());
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>
         write(`event: status-issues\ndata: ${JSON.stringify(issues)}\n\n`),

@@ -29,6 +29,7 @@ import type {
   Snapshot,
   SnapshotWorkspace,
 } from "./records.ts";
+import type { RoutinesJson } from "./routines.ts";
 import type { Snippets } from "./snippets.ts";
 
 /** The labels that the store gives by what an agent's record says (Store.ruleLabels). */
@@ -308,6 +309,8 @@ export type Change =
     } & QuotaPrices)
   /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the quota. */
   | ({ type: "org" } & OrgChangeJson)
+  /** The routines of the machines after each read (routines.ts). The stream sends them after the org notes. */
+  | { type: "routines"; routines: RoutinesJson }
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
 interface TargetEntry {
@@ -886,6 +889,11 @@ export class Store {
   /** Tells the pages of a change of the org notes. */
   orgChanged(change: OrgChangeJson): void {
     this.emit({ type: "org", ...change });
+  }
+
+  /** Tells the pages of the routines that the server read. */
+  routinesChanged(routines: RoutinesJson): void {
+    this.emit({ type: "routines", routines });
   }
 
   quotaChange(): Change {
