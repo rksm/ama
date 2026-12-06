@@ -761,6 +761,36 @@ test("a reload during an edit comes back into the edit", async () => {
   await untilEditing(false);
 });
 
+test("Back and a switch of the buffer keep an open edit", async () => {
+  await intoCard("Edit me too");
+  await press("e");
+  await untilEditing(true);
+  await press("M-> C-e");
+  await type(" Away.");
+  const kept = await field();
+  const at = await js<number>(`${FIELD}.selectionStart`);
+  // The window keeps the edit at a pause in the typing.
+  await Bun.sleep(700);
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  await type("Overview");
+  await press("RET");
+  await until(`location.pathname === "/"`);
+  await press("C-x <left>");
+  await until(`location.pathname === "/agents/local/work"`);
+  await untilEditing(true);
+  expect(await field()).toBe(kept);
+  expect(await js<number>(`${FIELD}.selectionStart`)).toBe(at);
+  await js(`document.activeElement.blur(); location.assign("/notes")`);
+  await until(`location.pathname === "/notes"`);
+  await js("history.back()");
+  await until(`location.pathname === "/agents/local/work"`);
+  await untilEditing(true);
+  expect(await field()).toBe(kept);
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
 test("k deletes the note into trash.org after the question, and its card goes", async () => {
   await intoCard("Delete me");
   await press("k");
