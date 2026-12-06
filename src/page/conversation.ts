@@ -29,6 +29,7 @@
 // (see frame.ts and BRIEF.org, "Frame and buffers").
 
 import type { Link } from "../ai/summary.ts";
+import { lostCost } from "../conversation/cache.ts";
 import {
   type Entry,
   type Image,
@@ -76,6 +77,7 @@ import {
   poolName,
   quotaTime,
   shownWindow,
+  snapshotPrice,
   windowLabel,
   windowShort,
 } from "../view/quota.ts";
@@ -83,6 +85,7 @@ import { fmt } from "../view/stats.ts";
 import {
   age,
   buildView,
+  cacheState,
   canMarkUnread,
   contextTitle,
   countLabels,
@@ -310,6 +313,7 @@ const MARKUP = `
       <!-- The agent's notes (cards.ts): a click shows them beside their blocks, or hides them. -->
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
+      <span class="segment" id="cache" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
@@ -395,7 +399,8 @@ const NOTICE_MS = 6_000;
 /**
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
- * counts, its word "context", the quota's and session cost's words, the MCP
+ * counts and the cache's time and tokens, the words "context" and "cache",
+ * the quota's and session cost's words, the MCP
  * issues' words (or the MCP button without issues), and the gauges go; the
  * folder shows its last part; the workspace goes; the model drops its effort,
  * and then shows its name short; the labels go; the status drops the agent's
@@ -1850,6 +1855,54 @@ export function openConversation(
     }
 
     /**
+     * The prompt cache's state after the agent's last model call (BRIEF.org,
+     * "Agent conversation page"): while the agent works, or without a known
+     * life, the share that the call read from the cache; idle, until when the
+     * cache holds, or that it is cold and what writing the prompt again costs.
+     */
+    function renderCache(now: number): void {
+      const segment = byId("cache");
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const cache = agent?.record.runner.cache;
+      segment.hidden = !agent || !cache;
+      if (!agent || !cache) return;
+      const state = cacheState(cache, agent.record.status === "working", now);
+      const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+      const label = el("span", "cache-label wide", "cache");
+      segment.className = `segment${state.kind === "cold" ? " cache-cold" : ""}`;
+      if (state.kind === "share") {
+        const percent = Math.round(state.share * 100);
+        const gauge = el("span", "gauge");
+        gauge.append(el("span"));
+        (gauge.firstChild as HTMLElement).style.width = `${percent}%`;
+        segment.replaceChildren(label, gauge, `${percent}%`);
+        segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
+      } else if (state.kind === "warm") {
+        const left = `${Math.ceil((state.until - now) / 60_000)}m`;
+        const until = quotaTime(state.until, now);
+        segment.replaceChildren(
+          label,
+          " warm",
+          el("span", "muted tokens", " until"),
+          el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
+          el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
+        );
+        segment.title = `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
+      } else {
+        const model = agent.model?.model ?? agent.record.runner.model;
+        const price = model ? snapshotPrice(model, store.prices) : null;
+        const usd = price ? lostCost(state.tokens, true, price) : null;
+        const cost = usd === null ? "" : ` ≈ ${fmt.usd(usd)}`;
+        segment.replaceChildren(
+          label,
+          " cold",
+          el("span", "tokens", ` · ${k(state.tokens)}${cost}`),
+        );
+        segment.title = `Prompt cache: cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
+      }
+    }
+
+    /**
      * The quota of the agent's pool: the mode line's segment shows the
      * pool's week, or the window that Robert picked, and "out until" first
      * while no account serves the model. A window with less than 10% left
@@ -1865,6 +1918,7 @@ export function openConversation(
       segment.hidden = !found || (!shown && !found.quota.out);
       warning.hidden = true;
       renderCost(now);
+      renderCache(now);
       if (!found || segment.hidden) return;
       const { model, quota } = found;
       const name = poolName(quota.provider);

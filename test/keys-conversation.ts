@@ -320,6 +320,27 @@ test("the mode line names the machine and the working directory, and a click or 
   await untilClipboard(cwd);
 });
 
+test("the mode line's cache segment says until when the cache holds while the agent is idle, and its last call's read while it works", async () => {
+  const segment = `document.getElementById("cache")`;
+  // A turn's end gives the record its last model call, from an hour's cache
+  // (src/runner/fake.ts).
+  await session.prompt(pane, "work 20000");
+  await session.reportAgent(pane, "claude", "idle");
+  await until(
+    `/^cache warm until \\d\\d:\\d\\d \\(60m\\)$/.test(${segment}.textContent)`,
+  );
+  // It sits between the context and the quota's place.
+  expect(
+    await js<string | undefined>(`${segment}.previousElementSibling?.id`),
+  ).toBe("context");
+  expect(await js<string>(`${segment}.title`)).toContain("warm until");
+  await session.prompt(pane, "work 20000");
+  await until(`/^cache\\d+%$/.test(${segment}.textContent)`);
+  expect(await js<boolean>(`!!${segment}.querySelector(".gauge")`)).toBe(true);
+  await session.reportAgent(pane, "claude", "idle");
+  await until(`${segment}.textContent.includes("warm until")`);
+});
+
 test("w i copies the agent's ID, w I its Markdown ama link, and w s the session ID", async () => {
   await press("w i");
   await untilClipboard(pane);

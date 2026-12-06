@@ -977,6 +977,36 @@ export function contextTitle({ tokens, window }: ContextUse): string {
 }
 
 /**
+ * What the agent's next prompt finds in the prompt cache, from its last
+ * model call (the record's `cache`). While the agent works, or when the
+ * cache's life is unknown: the share of that call that came from the
+ * cache. Otherwise whether the cache still holds: warm until when, and
+ * `soon` under 10 minutes left, or cold, so that the next call writes the
+ * last call's whole prompt again.
+ */
+export type CacheState =
+  | { kind: "share"; share: number }
+  | { kind: "warm"; until: number; soon: boolean }
+  | { kind: "cold"; tokens: number };
+
+export function cacheState(
+  cache: CacheCall,
+  working: boolean,
+  now: number,
+): CacheState {
+  if (working || cache.life === null) {
+    return {
+      kind: "share",
+      share: cache.prompt ? cache.read / cache.prompt : 0,
+    };
+  }
+  const until = cache.at + cache.life * 1000;
+  return until > now
+    ? { kind: "warm", until, soon: until - now < 10 * 60_000 }
+    : { kind: "cold", tokens: cache.prompt };
+}
+
+/**
  * A Claude agent's open work in one line, such as "tasks 1/3: Profiling the
  * relay · 2 in background": how many tasks of its list are done, the one it
  * works on or the next, and its running background tasks. Null when
