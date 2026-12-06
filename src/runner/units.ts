@@ -503,17 +503,13 @@ export async function ensureListener(
   const ranFrom = join(record, LISTEN_FOLDER);
   // A unit that ends is failed at the next look.
   if (LIVE_STATES.includes(state) || state === "deactivating") {
-    // The folder is a copy of the routine's last commit (P27), which moves
-    // with each commit, and a listener that runs an older copy starts again
-    // from the new one.
-    // lessismore: the kill loses the lines that the event command still
-    // holds while it waits for the tick's lock, and the webhook answered 202
-    // for them; and the port is closed for a moment. Revisit when a
-    // routine's runs commit often while its webhook gets events.
+    // The folder is a copy of the routine's scripts (P27), which moves when
+    // one of them changes, and a listener that runs an older copy starts
+    // again from the new one.
     if ((await readFile(ranFrom, "utf8").catch(() => "")) === folder) {
       return "runs";
     }
-    await killNamed(unit, env);
+    await endListener(unit, record, env);
   } else if (state === "failed") {
     const log = Bun.file(join(record, LISTEN_LOG));
     // A negative start gives "" for a small file on macOS (seen on airy).
@@ -540,16 +536,18 @@ export async function ensureListener(
   };
   // The errors of each start go to a log of their own, in place of the
   // journal, which loses the unit of a line whose process ended at once.
-  // When either side of the pipe ends, the SIGKILL of the process group
-  // ends the other side and fails the unit, since a listener whose event
-  // command died would lose each line. The event command runs this code,
-  // so a listener moves to a live commit only at its next start.
+  // `listen` runs in a process group of its own (set -m), whose leader's PID
+  // goes into listen.pid, so that endListener can end it alone. When either
+  // side of the pipe ends, a SIGKILL of both groups ends the other side and
+  // fails the unit, since a listener whose event command died would lose
+  // each line. The event command runs this code, so a listener moves to a
+  // live commit only at its next start.
   // lessismore: the log grows while the listener runs. Revisit when a
   // listener writes much to stderr.
   const command = [
     "/bin/sh",
     "-c",
-    `exec 2>"$AMA_ROUTINE_DIR/${LISTEN_LOG}"; { ./listen; echo "the listener ended with exit code $?" >&2; } | { "$@"; echo "ama routine event ended with exit code $?" >&2; kill -KILL 0; }; exit 1`,
+    `r=$AMA_ROUTINE_DIR; exec 2>"$r/${LISTEN_LOG}"; rm -f "$r/${LISTEN_PID}"; { set -m; ./listen & echo $! > "$r/${LISTEN_PID}"; wait $!; echo "the listener ended with exit code $?" >&2; } | { "$@"; echo "ama routine event ended with exit code $?" >&2; kill -KILL -"$(cat "$r/${LISTEN_PID}")" 0 2>/dev/null; }; exit 1`,
     "ama-listen",
     ...SELF,
     "routine",
@@ -606,13 +604,53 @@ export async function ensureListener(
 export function stopListener(
   session: string,
   routine: string,
+  record: string,
   env: Env,
 ): Promise<void> {
-  return killNamed(listenerName(session, routine), env);
+  return endListener(listenerName(session, routine), record, env);
+}
+
+/** How long endListener waits for the event command to write what it holds. */
+const DRAIN_MS = 5_000;
+
+/**
+ * Ends a listener without losing a line that it printed, such as one that
+ * the webhook answered 202 for: a SIGTERM ends the group of `listen` first,
+ * the event command then reads to the end of its input and writes what it
+ * holds, and its end ends the unit. A unit that is still there after
+ * DRAIN_MS goes by SIGKILL.
+ * lessismore: the event command takes the routine's lock for each line, so
+ * while the caller holds the lock, as the tick does, the drain waits out
+ * DRAIN_MS and the kill loses the lines. Revisit when the event command
+ * writes without the lock.
+ */
+async function endListener(
+  unit: string,
+  record: string,
+  env: Env,
+): Promise<void> {
+  const pid = Number(
+    await readFile(join(record, LISTEN_PID), "utf8").catch(() => ""),
+  );
+  const runs = async () =>
+    [...LIVE_STATES, "deactivating"].includes(await stateOf(unit, env));
+  if (pid > 0 && (await runs())) {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // The group ended meanwhile.
+    }
+    const deadline = Date.now() + DRAIN_MS;
+    while (Date.now() < deadline && (await runs())) await Bun.sleep(20);
+  }
+  await killNamed(unit, env);
 }
 
 /** The file in a routine's record folder that takes the errors of its listener's last start. */
 const LISTEN_LOG = "listen.log";
+
+/** The file in a routine's record folder that names the PID of its listen's process group. */
+const LISTEN_PID = "listen.pid";
 
 /** The file in a routine's record folder that names the folder of its listener's last start. */
 const LISTEN_FOLDER = "listen.folder";

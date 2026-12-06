@@ -919,11 +919,11 @@ test("a routine's listener puts its lines into the inbox, and the next look afte
   const record = routineStateDir(session, routine, env);
   await mkdir(dir, { recursive: true });
   await mkdir(record, { recursive: true });
-  // It names its process group, which holds the event command, prints one
-  // event, and waits for the file stop.
+  // It names its parent's process group, which holds the event command (its
+  // own group holds only it), prints one event, and waits for the file stop.
   await writeFile(
     join(dir, "listen"),
-    '#!/bin/sh\nps -o pgid= -p $$ > group\necho "$AMA_ROUTINE_DIR" > seen\necho \'{"id":"e1","title":"first"}\'\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
+    '#!/bin/sh\nps -o pgid= -p $PPID > group\necho "$AMA_ROUTINE_DIR" > seen\necho \'{"id":"e1","title":"first"}\'\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
     { mode: 0o755 },
   );
   const look = () => ensureListener(session, routine, dir, record, env);
@@ -974,16 +974,17 @@ test("a routine's listener puts its lines into the inbox, and the next look afte
     });
 
     expect(await look()).toBe("started");
-    await stopListener(session, routine, env);
+    await stopListener(session, routine, record, env);
     expect(await look()).toBe("started");
 
-    // A new commit of the routine moves its copy (P27): the listener starts
-    // again from the new folder, which is no end.
+    // A change of a script moves the routine's copy (P27): the listener
+    // starts again from the new folder, which is no end. The last line that
+    // the old listener prints at its SIGTERM still reaches the inbox.
     const moved = join(root, "copy-2");
     await mkdir(moved);
     await writeFile(
       join(moved, "listen"),
-      '#!/bin/sh\necho \'{"id":"e2"}\'\nexec sleep 600\n',
+      '#!/bin/sh\ntrap \'echo "{\\"id\\":\\"bye\\"}"; exit 0\' TERM\necho \'{"id":"e2"}\'\nwhile :; do sleep 0.1; done\n',
       { mode: 0o755 },
     );
     const lookMoved = () =>
@@ -994,7 +995,9 @@ test("a routine's listener puts its lines into the inbox, and the next look afte
     }
     expect(await inbox()).toContain('"id":"e2"');
     expect(await lookMoved()).toBe("runs");
+    await stopListener(session, routine, record, env);
+    expect(await inbox()).toContain('"id":"bye"');
   } finally {
-    await stopListener(session, routine, env);
+    await stopListener(session, routine, record, env);
   }
 }, 30_000);

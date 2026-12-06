@@ -6,7 +6,7 @@
 // the port to the tailnet. The secret is in ama's record of the routine, not
 // in the routine's folder, where a run could read it.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { writeSync } from "node:fs";
 import { link, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,8 +18,10 @@ const USAGE = `Usage:
   ama routine webhook --port PORT
 
 Takes POSTs on 127.0.0.1:PORT under the routine's secret path, and prints
-each as one event line: {"id": "<new UUID>", "body": <the body>}. The body is
-JSON when it parses, and else text. A routine's listen runs it. The secret
+each as one event line: {"id": "<SHA-256 of the body>", "body": <the body>}.
+The body is JSON when it parses, and else text. A sender's retry of the same
+body is the same event, which the seen-list drops. A routine's listen runs
+it. The secret
 path is the file webhook-secret in ama's record of the routine, which the
 listener's unit names in $AMA_ROUTINE_DIR. The first start writes it.`;
 
@@ -133,11 +135,12 @@ export function serveWebhook(
       } catch {
         // Text stays text.
       }
-      // lessismore: the headers stay out of the event, so a sender's retry
-      // gets a new ID and passes the seen-list. Revisit when a sender names
-      // what matters only in a header, as GitHub's X-GitHub-Event and
-      // X-GitHub-Delivery do.
-      print(JSON.stringify({ id: crypto.randomUUID(), body }));
+      // The ID is a hash of the body, so that a sender's retry of the same
+      // body is the same event, which the seen-list drops.
+      // lessismore: the headers stay out of the event. Revisit when a sender
+      // names what matters only in a header, as GitHub's X-GitHub-Event does.
+      const id = createHash("sha256").update(text).digest("hex");
+      print(JSON.stringify({ id, body }));
       return new Response(null, { status: 202 });
     },
   });
