@@ -53,19 +53,31 @@ export interface OrgFileJson {
   /** How many headings it has, and how many of them have a tie. */
   notes: number;
   ties: number;
-  /** With a filter: the headings that match, in the file's order. */
+  /**
+   * With a filter: the headings that match, in the file's order, and the
+   * version of the text that their places are in, as a change names a
+   * heading without an ID.
+   */
   matches?: OrgHeading[];
+  version?: string;
 }
 
 /**
  * GET /api/org/tree: the notes folder's files that read, in the paths'
- * order, and its problems. The folders are those of the paths. With a
- * filter, only the files with a heading that matches.
+ * order, its problems, and the tags of its headings, own and inherited. The
+ * folders are those of the paths. With a filter, only the files with a
+ * heading that matches, which hold the first MATCH_CAP headings that match,
+ * and `matched` counts all of them (O16).
  */
 export interface OrgTreeJson {
   files: OrgFileJson[];
   problems: OrgProblem[];
+  tags: string[];
+  matched?: number;
 }
+
+/** The most headings that the tree's filter answers: a broad search would answer many megabytes (O16). */
+export const MATCH_CAP = 500;
 
 /**
  * A file's whole text, as GET /api/org/file and each change answer it.
