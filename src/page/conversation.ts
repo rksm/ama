@@ -6746,7 +6746,6 @@ export function openConversation(
       ...cards.run,
       ...branchCommands({
         root,
-        page: start.address.pathname,
         machine,
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),

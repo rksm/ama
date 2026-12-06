@@ -3653,7 +3653,7 @@ export const LOG = [
       },
       {
         name: "quit",
-        label: "Close branch log and restore previous view",
+        label: "Close branch log",
         keys: ["q"],
       },
       HELP,
