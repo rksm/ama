@@ -266,10 +266,15 @@ export function openRoutinesLog(
           : "";
       const who = one ? whoOf(entry) : `${view.name} · ${whoOf(entry)}`;
       const segs = segments(line, waiting).join("");
-      const cost =
-        entry.kind === "run" && entry.dollars !== null
-          ? dollars(entry.dollars)
-          : "";
+      // The machine writes a run's entry at its verdict, and its dollars
+      // only after the run closed, into the run.
+      const spent =
+        entry.kind === "run"
+          ? (entry.dollars ??
+            view.runs.find((r) => r.n === entry.run)?.dollars ??
+            null)
+          : null;
+      const cost = spent === null ? "" : dollars(spent);
       return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt">${textOf(entry, view)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
     }
 
