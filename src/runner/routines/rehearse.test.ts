@@ -1,0 +1,111 @@
+// The rehearsal on a made-up routine: the gate on recorded events, on one
+// check of the working folder, and on test events, with a stand-in triage.
+// It starts no agent and leaves the routine's record and notes alone.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { routineCommand } from "./commands.ts";
+import { createRoutine } from "./files.ts";
+import { rehearse, TEST_EVENTS } from "./rehearse.ts";
+import { SEAMS, type Seams } from "./seams.ts";
+import { readSeen } from "./store.ts";
+import { type Machine, routineContext, tickRoutine } from "./tick.ts";
+
+let dir = "";
+let m: Machine;
+let asked: string[] = [];
+// The triage's label is the event's own field kind.
+const seams: Seams = {
+  ...SEAMS,
+  async triage(_ctx, _triage, event) {
+    asked.push(event.id);
+    return typeof event.line.kind === "string" ? event.line.kind : "none";
+  },
+  async ensureListener() {
+    return "runs";
+  },
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-rehearse-"));
+  const env = {
+    ...process.env,
+    AMA_STATE_DIR: join(dir, "state"),
+    AMA_ROUTINES_DIR: join(dir, "repo"),
+    AMA_SESSION: `ama-test-${process.pid}-1`,
+  };
+  m = { session: env.AMA_SESSION, repo: env.AMA_ROUTINES_DIR, env };
+  asked = [];
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const EVENTS = `echo '{"id":"a","title":"Cube","kind":"bike"}'
+echo '{"id":"b","drop":"too dear"}'
+echo '{"id":"c","title":"Sofa","kind":"sofa"}'`;
+
+test("a rehearsal runs the gate on recorded, new, and test events, and changes nothing", async () => {
+  const folder = await createRoutine(m.repo, "bikes", m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch for bikes.\n",
+  );
+  const watch = join(folder, "watch");
+  await writeFile(watch, `#!/bin/sh\necho x >> ./state/n\n${EVENTS}\n`);
+  await chmod(watch, 0o755);
+  expect(await routineCommand(["resume", "bikes"], m.env)).toBe(0);
+  await tickRoutine(m, "bikes", seams);
+  const ctx = routineContext(m, "bikes");
+  const seen = await readSeen(ctx.state);
+  const notes = join(ctx.state, "state", "n");
+  expect(await readFile(notes, "utf8")).toBe("x\n");
+
+  // A change that is not committed: the rehearsal runs it.
+  await writeFile(
+    watch,
+    `#!/bin/sh\necho x >> ./state/n\n${EVENTS}\necho '{"id":"d","title":"Bianchi","kind":"bike"}'\n`,
+  );
+  await writeFile(
+    join(folder, TEST_EVENTS),
+    [
+      '{"id":"t1","kind":"bike","wake":true}',
+      '{"id":"t2","kind":"sofa","wake":true}',
+      '{"id":"t3","drop":"spam","wake":false}',
+    ].join("\n"),
+  );
+  asked = [];
+  const r = await rehearse(ctx, seams);
+
+  expect(r.check).toEqual({ events: 4, failure: null });
+  expect(r.recorded.events).toBe(3);
+  expect(r.funnel).toEqual({
+    events: 7,
+    seen: 3,
+    dropped: { "too dear": 1 },
+    triaged: { sofa: 1 },
+    unasked: 0,
+    failed: 0,
+    wakes: 2,
+  });
+  expect(r.wakes.map((w) => [w.id, w.label])).toEqual([
+    ["a", "bike"],
+    ["d", "bike"],
+  ]);
+  expect(r.tests.map((t) => [t.id, t.expected, t.woke])).toEqual([
+    ["t3", false, false],
+    ["t1", true, true],
+    ["t2", true, false],
+  ]);
+  expect(asked.sort()).toEqual(["a", "c", "d", "t1", "t2"]);
+  // One day of records: one run of the recorded wake, and two triage calls.
+  expect(r.cost.runsPerWeek).toBe(7);
+  expect(r.cost.triagePerWeek).toBe(14);
+
+  // The routine's notes, its seen-list, and its folder stay as they were.
+  expect(await readFile(notes, "utf8")).toBe("x\n");
+  expect(await readSeen(ctx.state)).toEqual(seen);
+  expect(await Bun.file(join(folder, "state")).exists()).toBe(false);
+});
