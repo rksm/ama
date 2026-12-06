@@ -39,7 +39,9 @@ The workers of the first wave, started 2026-12-06 15:40:
 | ~routines-core~ | ~routines-core~ | Steps 1 and 2: the shapes, the files, the gate, the tick, the runs, the commands. |
 | ~routines-sandbox~ | ~routines-sandbox~ | Step 0's sandbox, ~may~, and limits trials, then the sandbox in the Claude adapter (step 6, first part). |
 | ~routines-triage~ | ~routines-triage~ | Step 0's cost and triage trials, then the triage's call and the lean profile (step 5, first part). |
-| ~routines-timer~ | ~routines-timer~ | Step 3, and step 9's listener and webhook listener. The launchd check on airy. |
+| ~routines-timer~ | ~routines-timer~, then ~routines-keeper~ | Step 3, and step 9's listener and webhook listener. The launchd check on airy. Then the machine's side of step 8: a new routine with its keeper, the rehearsal, and corrections. |
+| ~routines-pages~ | ~routines-pages~ | Step 4 on fixtures, then the server's reader of the machines' routines and the page side of steps 6 and 8. |
+| ~routines-messages~ | ~routines-messages~ | Step 7: ~ama routine tell~, the kinds of message, the limit per day, the urgent message, and the digest. |
 
 * Goal
 
@@ -469,6 +471,7 @@ On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. 
 | F20 | On 2026-12-06 the forecast for the Claude pool's week was 72% at the week's rate and 92% at Robert's usual rate, from his own work. | ~ama quota~, 2026-12-06 |
 | F21 | ama's Antigravity adapter already starts a process in a mount namespace of its own, with ~unshare --user --map-current-user~. | =src/runner/antigravity.ts=, read 2026-12-06 |
 | F22 | agent-1 is a server without a graphical session, so no dashboard server runs there (F2). | The agent's notes on the machines, not checked on 2026-12-06 |
+| F23 | agent-1 has ~kubectl~, lingering, and Robert's kubeconfig at =~/configs/.kube/config=, which Syncthing brings. Its =~/.kube= is a folder of its own, not the link that storm has, so a script there sets ~KUBECONFIG~ to the synced file and needs no change of =/etc/nixos=. No context of that file logs in today, from agent-1 or from storm: ~podwriter~ answers "Unauthorized", ~cluster-1~ and ~cluster-2~ name minikube files that are not there, ~greenesy~ has no route, and ~proxmox~ does not answer. agent-1 has no timer of ama's and no routines repo yet. | ~kubectl get --raw /readyz~ per context on agent-1 and on storm, 2026-12-06 |
 
 * Open points
 
@@ -478,7 +481,7 @@ Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers 
 |-----+-------|
 | O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). |
 | O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
-| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. |
+| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. What the meta agent found on 2026-12-06 is F23: the cluster's login needs no deploy, but no login of the kubeconfig works today, so Robert must name the cluster and renew its login. |
 
 * Steps
 
