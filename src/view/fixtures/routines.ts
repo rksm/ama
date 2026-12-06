@@ -472,7 +472,16 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           command: ["systemctl", "--user", "restart", "cli-proxy-api"],
         },
       ],
-      unknown: ["restart-proxy"],
+      unknown: [
+        {
+          key: "restart-proxy",
+          run: 11,
+          command: ["systemctl", "--user", "restart", "cli-proxy-api"],
+          at: now - 5 * HOUR - 4 * MIN,
+          result: null,
+          marked: null,
+        },
+      ],
     },
   );
 

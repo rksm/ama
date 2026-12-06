@@ -8,6 +8,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   rm,
   stat,
   symlink,
@@ -25,6 +26,7 @@ import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import { takeAction } from "./once.ts";
+import { outboxDir } from "./outbox.ts";
 import { commitRun, firstPrompt, lookAtRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
@@ -465,10 +467,23 @@ test("a run that met an action without a result ends as unknown, and the routine
   });
   expect(told).toEqual([`unknown: bike-watch run 1 unknown: ${line}`]);
   const view = () => routineView(m, "bike-watch", Date.now());
-  expect(await view()).toMatchObject({ state: "asks", unknown: ["mail-7"] });
+  expect(await view()).toMatchObject({
+    state: "asks",
+    unknown: [{ key: "mail-7", run: 1, command: ["send", "mail"] }],
+  });
+  // Run 2 is open meanwhile: the mark reaches its once, which reads the
+  // actions from its outbox.
+  await writeRoutineRecord(ctx.state, { ...(await record()), openRun: 2 });
+  await mkdir(outboxDir(ctx.state, 2), { recursive: true });
   expect(
     await routineCommand(["mark", "bike-watch", "mail-7", "done"], m.env),
   ).toBe(0);
+  expect(
+    JSON.parse(
+      await readFile(join(outboxDir(ctx.state, 2), "actions.json"), "utf8"),
+    )["mail-7"].marked,
+  ).toBe("done");
+  await writeRoutineRecord(ctx.state, { ...(await record()), openRun: null });
   expect((await view()).state).not.toBe("asks");
   expect((await view()).unknown).toEqual([]);
 });
