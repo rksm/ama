@@ -2452,3 +2452,97 @@ test("each cache miss shows once: on the newest page, on older pages, and in the
     follower.stop();
   }
 });
+
+test("a page that starts inside a Codex turn prices its misses with the turn's model", async () => {
+  const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const dir = join(home, ".codex/sessions/2026/12/05");
+  await mkdir(dir, { recursive: true });
+  const time = (i: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, 10 * i)).toISOString();
+  let total = 0;
+  // One turn of 150 calls, 10 minutes apart, each reading nothing.
+  const lines = [
+    json({ type: "session_meta", payload: { id } }),
+    json({
+      timestamp: time(0),
+      type: "turn_context",
+      payload: { model: "gpt-6.2-sol", effort: "high" },
+    }),
+    json({
+      timestamp: time(0),
+      type: "event_msg",
+      payload: { type: "user_message", message: "go" },
+    }),
+    ...Array.from({ length: 150 }, (_, i) => {
+      const input = 10_000 * (i + 1);
+      total += input;
+      return [
+        json({
+          timestamp: time(i),
+          type: "event_msg",
+          payload: {
+            type: "agent_message",
+            message: `${i} ${"x".repeat(9000)}`,
+          },
+        }),
+        json({
+          timestamp: time(i),
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: { total_tokens: total },
+              last_token_usage: { input_tokens: input, total_tokens: input },
+            },
+          },
+        }),
+      ];
+    }).flat(),
+  ];
+  await transcript(join(dir, `rollout-2026-12-05T00-00-00-${id}.jsonl`), lines);
+  const agent: Agent = {
+    conversation: { agent: "codex", kind: "id", value: id },
+  };
+  const models: (string | null)[] = [];
+  let page = await newestPage(agent, machine);
+  let pages = 0;
+  for (;;) {
+    pages++;
+    for (const e of page?.entries ?? [])
+      if (e.kind === "divider" && e.miss) models.push(e.miss.model);
+    if (page?.before == null) break;
+    page = await olderPage(agent, machine, page.before);
+  }
+  expect(pages).toBe(2);
+  expect(models).toHaveLength(149);
+  expect(new Set(models)).toEqual(new Set(["gpt-6.2-sol"]));
+});
+
+test("following after a line above 1 MB still finds the call before it", async () => {
+  const { path, end } = await transcript("miss-gap.jsonl", [
+    ...piCall(0),
+    // A prompt that the agent did not answer yet, larger than any window.
+    piLine(2, "y".repeat(1_200_000)).replace(
+      '"parentId":"e1"',
+      '"parentId":"a0"',
+    ),
+  ]);
+  const arrived: Entry[] = [];
+  const follower = follow(pi(path), machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(
+      path,
+      piCall(1)
+        .map((l) => `${l}\n`)
+        .join(""),
+    );
+    await until(() => arrived.some((e) => e.kind === "reply"));
+    expect(arrived.filter((e) => e.kind === "divider")).toMatchObject([
+      { miss: { cause: "pause", gap: 600, lost: 10_000 } },
+    ]);
+  } finally {
+    follower.stop();
+  }
+});
