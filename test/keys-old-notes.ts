@@ -679,7 +679,9 @@ test("a on a conversation's note adds a note on the conversation, and k deletes 
   );
 });
 
-test("M-. goes from a note on the notes page to its block in its conversation, and M-, back to the same place in the note", async () => {
+// The way back by M-, went with the Markdown notes' code of the
+// conversation page (ORG-NOTES.org, "What ends").
+test("M-. goes from a note on the notes page to its block in its conversation", async () => {
   await load(new URL(`/old-notes#note=${plan}`, base).href);
   await until(
     `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
@@ -687,20 +689,11 @@ test("M-. goes from a note on the notes page to its block in its conversation, a
   await press("C-n");
   await press("C-n");
   await press("C-f");
-  const there = await point();
-  const after = await js<string | null>(AFTER_POINT);
   await press("M-.");
   await until(`location.pathname === "/agents/local/work"`);
   await until(
     `document.querySelector("#entries > .selected")?.dataset.block === ${JSON.stringify(RELAY)}`,
   );
-  await press("M-,");
-  await until(`location.pathname === "/old-notes"`);
-  await until(
-    `document.querySelector(".np-note.selected")?.dataset.key.endsWith("|${plan}")`,
-  );
-  expect(await point()).toEqual(there);
-  expect(await js<string | null>(AFTER_POINT)).toBe(after);
 });
 
 test("C-c n s on the overview opens the notes page and asks for a section, also a new one", async () => {

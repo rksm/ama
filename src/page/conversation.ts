@@ -4430,19 +4430,11 @@ export function openConversation(
       return true;
     }
 
-    /**
-     * M-,: back to where M-. left from on this page, or else to the notes
-     * page that the window showed before, whose M-. came here, at its place.
-     */
+    /** M-,: back to where M-. left from on this page. */
     function backFromPinned(): void {
       const back = jumpBack;
       jumpBack = null;
       if (back) back();
-      else if (
-        start.from &&
-        new URL(start.from, location.href).pathname === "/old-notes"
-      )
-        go(root, start.from);
       else echo("M-. left no place to go back to");
     }
 

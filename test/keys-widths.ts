@@ -383,6 +383,44 @@ test("the notes page's document and its edit never scroll sideways", async () =>
   expect(await tooWide(".tree, .edit textarea")).toEqual([]);
 });
 
+// The page's own width is the check of the conversation page above. Here
+// the box and the draft stay inside the window and do not scroll sideways.
+// The whole page is no measure here: the mode line's subagents button,
+// which shows once the subagents load, makes a window of 520 px scroll
+// sideways by itself.
+test("a conversation's new note, the box of a note, and the capture box never scroll sideways", async () => {
+  await setWidth(1440);
+  await load(new URL(`/agents/local/${pane}`, base).href);
+  await until(`!!document.querySelector("#entries .card")`);
+  const reply = `document.querySelector('#entries > .entry[data-block="${REPLY}"]')`;
+  /** Whether the element is inside the window and does not scroll sideways itself. */
+  const fits = (selector: string, width: number) =>
+    `(() => { const e = document.querySelector("${selector}"); return !!e && e.getBoundingClientRect().right <= ${width} && e.scrollWidth <= e.clientWidth; })()`;
+  // Under 1000 px, the note on the reply shows in a box over it.
+  for (const width of WIDTHS.filter((w) => w < 1000)) {
+    await setWidth(width);
+    await js(`${reply}.querySelector(":scope > .head > .noted").click()`);
+    await until(fits(".card-box", width));
+    await press("ESC");
+    await until(`!document.querySelector(".card-box")`);
+  }
+  // A new note's draft on the reply: beside it, or in the capture box.
+  await js(`document.activeElement?.blur(); ${reply}.click()`);
+  await until(`${reply}.classList.contains("selected")`);
+  for (const width of WIDTHS) {
+    await setWidth(width);
+    if (!(await js<boolean>(`!!document.querySelector(".card.draft")`))) {
+      await press("N");
+      await until(`!!document.activeElement?.closest(".card.draft")`);
+    }
+    await until(fits(".card.draft", width));
+    await until(fits(".card.draft textarea", width));
+  }
+  await until(`!!document.activeElement?.closest(".card.draft")`);
+  await press("C-c C-k");
+  await until(`!document.querySelector(".card.draft")`);
+});
+
 test("the old notes page while a note is edited never scrolls sideways", async () => {
   await load(new URL("/old-notes#new", base).href);
   // #new asks for the section, then the title, and then edits the note.

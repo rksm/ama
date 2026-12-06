@@ -385,6 +385,11 @@ export function createCards(options: {
   function render(): void {
     const list = entries();
     if (signal.aborted || !list) return;
+    // A card that moves to another place, as between the margin and the
+    // capture box, loses the focus, and gets it back at the end.
+    const had = document.activeElement;
+    const focus =
+      had instanceof HTMLElement && had.closest(".card") ? had : null;
     const notes = [...(options.notes() ?? [])];
     // The note of an open edit stays, also once its heading went.
     const editing = edits.key();
@@ -514,6 +519,8 @@ export function createCards(options: {
     measure();
     // A card that moved into a new node of its block took the point along.
     if (current !== null && editing === null) point.restore();
+    if (focus?.isConnected && document.activeElement !== focus)
+      focus.focus({ preventScroll: true });
     if (pending && options.notes() !== null) {
       const saved = pending;
       pending = null;
