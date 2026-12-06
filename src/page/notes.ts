@@ -46,18 +46,10 @@ import {
   type Heading,
   type Org,
   parseOrg,
-  tagError,
-  tagOf,
 } from "../shared/org.ts";
-import { markdownLink, noteLink } from "../view/agent-links.ts";
-import type {
-  Name,
-  OrgChangeAnswer,
-  OrgFileTextJson,
-  OrgTreeJson,
-} from "../view/org.ts";
-import { AnswerError, getJson, postJson } from "./agent-panel.ts";
-import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import type { Name, OrgFileTextJson, OrgTreeJson } from "../view/org.ts";
+import { getJson } from "./agent-panel.ts";
+import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   followLink,
@@ -73,14 +65,12 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import {
   checkedCount,
-  copyToClipboard,
   echo,
   openLink,
   type Run,
   registerKeys,
 } from "./keyboard.ts";
 import { COPILOT, hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
-import { pickLabels } from "./labels.ts";
 import { showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
 import { createEdit, type SavedEdit } from "./notes-edit.ts";
@@ -97,6 +87,15 @@ import {
   rowKey,
 } from "./notes-places.ts";
 import type { LinkKind } from "./org.ts";
+import {
+  askDelete,
+  copyHeadingLink,
+  openInEmacs,
+  pickTags,
+  sendChange,
+  type Taken,
+  ticked,
+} from "./org-change.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -128,9 +127,6 @@ const MARKUP = `
     <article class="doc" id="doc" aria-label="The document"></article>
   </div>
 </div>`;
-
-/** The answers of a change that the page takes: a done change, and an overlap, which the edit shows. */
-export type Taken = Extract<OrgChangeAnswer, { kind: "done" | "overlap" }>;
 
 /** A file that a view showed: its text as the server answered it, and its parse. */
 type File = OrgFileTextJson & { org: Org };
@@ -270,27 +266,17 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     path: string,
     body: object,
   ): Promise<Taken | string> {
-    let answer: OrgChangeAnswer | undefined;
-    let error = "";
-    try {
-      answer = await postJson<OrgChangeAnswer>(
-        `/api/org/${what}`,
-        body,
-        signal,
-      );
-    } catch (err) {
-      if (signal.aborted) return "";
-      const reply = err instanceof AnswerError ? err.reply : undefined;
-      if (reply && Array.isArray(reply.files))
-        answer = reply as unknown as OrgChangeAnswer;
-      else error = errorMessage(err);
-    }
-    for (const file of answer?.files ?? []) take(file);
-    if (answer?.kind === "done" || answer?.kind === "overlap") {
+    const answer = await sendChange(what, body, signal);
+    if (signal.aborted) return "";
+    if (typeof answer !== "string") for (const file of answer.files) take(file);
+    if (
+      typeof answer !== "string" &&
+      (answer.kind === "done" || answer.kind === "overlap")
+    ) {
       update();
       return answer;
     }
-    error = answer && "error" in answer ? answer.error : error;
+    const error = typeof answer === "string" ? answer : answer.error;
     notice = `The change of ${path} failed: ${error}`;
     void readFile(path);
     update();
@@ -872,16 +858,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const inUse = [...files.values()].flatMap((file) =>
         file.org.headings.flatMap((h) => h.tags),
       );
-      pickLabels({
-        title: `Tags of ${heading.title}`,
+      pickTags({
+        title: heading.title,
         has: heading.tags,
         inUse: [...new Set(inUse)],
-        // Org tags as written, in either case. A hyphen becomes "_", as at
-        // the route.
-        typed: (typed) => {
-          const name = tagOf(typed.trim());
-          return { name, error: tagError(name) };
-        },
         change: async (label, add) => {
           const answer = await changeHeading(key, {
             action: "tags",
@@ -902,13 +882,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const below = file.org.headings.filter(
         (h) => h.start > heading.start && h.start < heading.end,
       ).length;
-      const yes = await askConfirm(
-        {
-          question: "Delete this heading?",
-          title: heading.title,
-          detail: `It moves from ${file.path} into trash.org${below ? `, with the ${below} ${below === 1 ? "heading" : "headings"} under it` : ""}.`,
-          yes: "Delete",
-        },
+      const yes = await askDelete(
+        { title: heading.title, file: file.path, below },
         viewSignal,
       );
       if (yes) void changeHeading(key, { action: "delete" });
@@ -921,30 +896,23 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       else say("The heading has no tie to a conversation");
     }
 
-    async function copyHeadingLink(): Promise<void> {
+    function copyLink(): Promise<void> | undefined {
       const found = chosenHeading();
       if (!found) return;
-      let id = found.heading.id;
-      if (!id) {
-        const answer = await changeHeading(found.key, { action: "id" });
-        if (typeof answer === "string" || answer.kind !== "done") return;
-        id = answer.id ?? null;
-      }
-      if (!id) {
-        say("The server named no ID");
-        return;
-      }
-      const link = markdownLink(found.heading.title, noteLink(id));
-      try {
-        await copyToClipboard(link);
-        say(`Copied ${link}`);
-      } catch (err) {
-        say(`Copying failed: ${errorMessage(err)}`);
-      }
+      return copyHeadingLink(
+        found.heading,
+        async () => {
+          const answer = await changeHeading(found.key, { action: "id" });
+          return typeof answer !== "string" && answer.kind === "done"
+            ? (answer.id ?? null)
+            : null;
+        },
+        say,
+      );
     }
 
     /** C-u C-c ': opens the file in Emacs at the cursor's line, or at the selected heading's (D34). */
-    async function openInEmacs(arg?: PrefixArg): Promise<void> {
+    async function toEmacs(arg?: PrefixArg): Promise<void> {
       if (!hasPrefixArg(arg)) return startEdit();
       const file = place && files.get(place.file);
       if (!file) {
@@ -955,12 +923,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const line =
         (pane === "document" ? doc.cursorLine() : null) ??
         (heading ? lineOf(file.text, heading.start) : 1);
-      try {
-        await postJson("/api/org/open", { path: file.path, line }, viewSignal);
-        say(`Opened ${file.path}:${line}`);
-      } catch (err) {
-        say(`Opening ${file.path} failed: ${errorMessage(err)}`);
-      }
+      await openInEmacs(file.path, line, say, viewSignal);
     }
 
     /** The ⋯ of a heading's line: the heading's commands as a menu. */
@@ -985,11 +948,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           ...item("Go to its block", "note-source", toSource),
           disabled: !found.heading.tie,
         },
-        item("Copy its link", "copy-note-link", copyHeadingLink),
+        item("Copy its link", "copy-note-link", copyLink),
         {
           label: "Open in Emacs",
           key: emacs && `C-u ${emacs}`,
-          run: () => void openInEmacs({ kind: "universal", value: 4 }),
+          run: () => void toEmacs({ kind: "universal", value: 4 }),
         },
       ]);
     }
@@ -998,12 +961,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     function tick(at: number): void {
       const file = place && files.get(place.file);
       if (!file) return;
-      const mark = file.text[at + 1] === " " ? "X" : " ";
-      const edited = `${file.text.slice(0, at + 1)}${mark}${file.text.slice(at + 2)}`;
       void change("file", file.path, {
         path: file.path,
         start: file.text,
-        edited,
+        edited: ticked(file.text, at),
       });
     }
 
@@ -1085,8 +1046,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "note-labels": editTags,
       "delete-note": () => void deleteHeading(),
       "note-source": toSource,
-      "copy-note-link": () => void copyHeadingLink(),
-      "open-in-emacs": (arg) => void openInEmacs(arg),
+      "copy-note-link": () => void copyLink(),
+      "open-in-emacs": (arg) => void toEmacs(arg),
       "edit-document": startEdit,
       "accept-edit": () => void edit.accept(),
       "reject-edit": () => void edit.reject(true),
