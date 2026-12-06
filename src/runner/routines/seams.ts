@@ -25,6 +25,7 @@ import type {
 import type { Env } from "../paths.ts";
 import { ensureListener } from "../units.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
+import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines, addLog } from "./store.ts";
 import { triageEvent } from "./triage.ts";
@@ -118,10 +119,7 @@ export const SEAMS: Seams = {
   },
   tell: (routine, message) => tellRobert(routine, message),
   digest: (machine) => sendDigest(machine),
-  // Today the intent and the result only go into actions.jsonl.
-  async action(routine, run, request) {
-    await addLines(routine.state, "actions.jsonl", [{ run, ...request }]);
-  },
+  action: (routine, run, request) => takeAction(routine.state, run, request),
   // Today the request waits for Robert in the log book (P25).
   async change(routine, run, request) {
     await addLog(routine.state, [

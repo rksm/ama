@@ -156,7 +156,9 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
   expect(guard?.settings?.permissions?.allow).toEqual([
     ...ownFiles,
     "Bash(date)",
+    "Bash(ama routine once * -- date)",
     "Bash(git log *)",
+    "Bash(ama routine once * -- git log *)",
     "Edit(//home/r/Documents/bills/**)",
     "Edit(//home/r/Documents/todo.md)",
   ]);
@@ -181,7 +183,11 @@ test("a run outside the sandbox gets the same rules and its budget in its profil
       sandbox: null,
       settings: {
         permissions: {
-          allow: [...ownFiles, "Bash(date)"],
+          allow: [
+            ...ownFiles,
+            "Bash(date)",
+            "Bash(ama routine once * -- date)",
+          ],
           additionalDirectories: [],
         },
       },

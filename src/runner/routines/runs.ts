@@ -38,6 +38,7 @@ import {
   stagedRoutineError,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
+import { unknownOfRun, writeActionsView } from "./once.ts";
 import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
 import {
   HARNESS_FILES,
@@ -111,8 +112,10 @@ export async function startRun(
     forgotten: null,
   };
   await writeRun(ctx.state, run);
-  // The one folder outside its own that the run writes (P26).
+  // The one folder outside its own that the run writes (P26), with the
+  // routine's outside actions for its `once` (P8).
   await mkdir(outboxDir(ctx.state, n), { recursive: true });
+  await writeActionsView(ctx.state, n);
   const day = dayOf(now);
   const week = weekOf(now);
   const opened: RoutineRecord = {
@@ -451,8 +454,12 @@ export async function setVerdict(
       dollars: run.dollars,
     },
   ]);
-  if (verdict === "needs-you" || verdict === "failed") {
-    const text = `${ctx.name} run ${run.n} ${verdict === "failed" ? "failed" : "asks"}: ${line ?? ""}`;
+  if (
+    verdict === "needs-you" ||
+    verdict === "failed" ||
+    verdict === "unknown"
+  ) {
+    const text = `${ctx.name} run ${run.n} ${verdict === "needs-you" ? "asks" : verdict}: ${line ?? ""}`;
     await seams.tell(ctx, {
       why: verdict,
       text: text.trim(),
@@ -529,6 +536,31 @@ async function finishRun(
   now: number,
 ): Promise<boolean> {
   try {
+    // An action that the run met may have run, and nobody knows (P8).
+    const unknown = await unknownOfRun(ctx.state, run.n);
+    if (unknown.length > 0 && run.verdict !== "unknown") {
+      await addLog(
+        ctx.state,
+        unknown.map(({ key, command }) => ({
+          at: now,
+          routine: ctx.name,
+          kind: "unknown" as const,
+          run: run.n,
+          key,
+          command,
+        })),
+      );
+      const keys = unknown.map((a) => a.key).join(", ");
+      await setVerdict(
+        ctx,
+        run,
+        "unknown",
+        `${keys} may have run, and has no result: check it, and mark it with ama routine mark ${ctx.name} KEY done or not-done`,
+        seams,
+        now,
+        `unknown r${run.n}`,
+      );
+    }
     const repo = join(ctx.folder, "..");
     // A run outside the sandbox can swap its folder, a child of the repo,
     // for a link, which the commit's chmod and undo would follow out of the

@@ -45,7 +45,7 @@ const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
 /**
  * The routine skill's commands that a run gives without a question: each
  * only writes a request into its outbox. Not `once`, which runs the
- * command that it names.
+ * command that it names: it goes without a question for may's commands.
  */
 const OWN_COMMANDS = ["done", "tell", "change"];
 
@@ -151,7 +151,10 @@ export function runStart(
     ...(trial
       ? []
       : [
-          ...routine.may.run.map((command) => `Bash(${command})`),
+          ...routine.may.run.flatMap((command) => [
+            `Bash(${command})`,
+            `Bash(ama routine once * -- ${command})`,
+          ]),
           ...may.map(({ full }) => `Edit(/${full})`),
         ]),
   ];

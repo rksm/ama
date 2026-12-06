@@ -21,9 +21,10 @@ import {
   type RoutineRun,
   routineState,
 } from "../../view/routines.ts";
-import { routineCommand } from "./commands.ts";
+import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
+import { takeAction } from "./once.ts";
 import { commitRun, lookAtRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
@@ -434,6 +435,40 @@ test("a run that swapped its folder for a link fails, and ama touches nothing", 
   ]);
   // Not even the commit's chmod went through the link.
   expect((await stat(join(outside, "keep"))).mode & 0o777).toBe(0o400);
+});
+
+test("a run that met an action without a result ends as unknown, and the routine asks (P8)", async () => {
+  await routine(`every: 5m\n${LIMITS}`, "true");
+  const ctx = routineContext(m, "bike-watch");
+  await takeAction(ctx.state, 1, {
+    kind: "intent",
+    at: 1,
+    key: "mail-7",
+    command: ["send", "mail"],
+  });
+  const run = { n: 1, agent: "bike-watch-r1", verdict: "done", line: "ok" };
+  await writeRun(ctx.state, run as RoutineRun);
+  await lookAtRun(
+    ctx,
+    { ...(await record()), openRun: 1 },
+    null,
+    DEFAULT_SANDBOX,
+    seams,
+    Date.now(),
+  );
+  const line =
+    "mail-7 may have run, and has no result: check it, and mark it with ama routine mark bike-watch KEY done or not-done";
+  expect(await readRun(ctx.state, 1)).toMatchObject({
+    verdict: "unknown",
+    line,
+  });
+  expect(told).toEqual([`unknown: bike-watch run 1 unknown: ${line}`]);
+  const view = () => routineView(m, "bike-watch", Date.now());
+  expect((await view()).state).toBe("asks");
+  expect(
+    await routineCommand(["mark", "bike-watch", "mail-7", "done"], m.env),
+  ).toBe(0);
+  expect((await view()).state).not.toBe("asks");
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {

@@ -407,7 +407,9 @@ export type TellReason =
   | "broken"
   | "works"
   /** A script change that waits for Robert (D14, P25). */
-  | "change";
+  | "change"
+  /** A run's outside action that may have run, which Robert checks (P8). */
+  | "unknown";
 
 /**
  * What became of a message: sent to the chat; held for the day's digest;

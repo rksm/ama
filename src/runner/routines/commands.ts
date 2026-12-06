@@ -39,6 +39,14 @@ import {
   withMayCommands,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
+import {
+  ACTIONS,
+  type ActionLine,
+  foldActions,
+  isUnknown,
+  markAction,
+  once,
+} from "./once.ts";
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import {
   addEvents,
@@ -128,6 +136,16 @@ export const USAGE = `Usage:
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
+  ama routine once KEY -- COMMAND...
+      For a run only: runs COMMAND once per KEY and routine, an outside
+      action such as a sent mail (P8). It writes the intent first and the
+      result after. A KEY with a result runs nothing again: it prints the
+      stored output and exits with the stored code. A KEY with an intent
+      and no result may have run: it runs nothing, exits with 3, and the
+      run ends as unknown, so that Robert checks it.
+  ama routine mark NAME KEY done|not-done [--json]
+      Robert's word on an unknown action of NAME: done, so it never runs
+      again, or not-done, so the next run that names KEY runs it.
   ama routine tell KEY TEXT...
       For a run only: tells Robert TEXT, once per KEY and routine: at once,
       or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
@@ -174,6 +192,8 @@ export async function routineCommand(
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null)
       return await onMachine(machine, ["routine", name, ...given], env);
+    // A run's once passes the command's own flags on as they are.
+    if (name === "once") return await onceCommand(given, env);
     const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
     if (!command && name !== "done")
       throw new UsageError(`no command routine ${name}`);
@@ -484,6 +504,27 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async mark(m, values, positionals) {
+    const [given, key, marked, ...extra] = positionals;
+    const name = oneName(m, given === undefined ? [] : [given]);
+    if (!key || (marked !== "done" && marked !== "not-done") || extra.length)
+      throw new UsageError("give the routine, the key, and done or not-done");
+    const ctx = routineContext(m, name);
+    const action = await withLock(ctx.state, () =>
+      markAction(ctx.state, key, marked),
+    );
+    const text = `marked ${key} as ${marked}`;
+    await addLog(ctx.state, [
+      { at: Date.now(), routine: name, kind: "you", action: "mark", text },
+    ]);
+    if (values.json) console.log(JSON.stringify({ routine: name, action }));
+    else
+      console.log(
+        `${name}: ${text}. ${marked === "done" ? "It does not run again." : "The next run that names it runs it."}`,
+      );
+    return 0;
+  },
+
   async tick(m) {
     // The tick printed each problem that started; one that lasts is no new failure.
     const started = await tick(m);
@@ -531,6 +572,19 @@ async function done(positionals: string[], env: Env): Promise<number> {
       : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
   );
   return 0;
+}
+
+/** `ama routine once KEY -- COMMAND...`: a run's outside action (P8). */
+async function onceCommand(args: string[], env: Env): Promise<number> {
+  const [key, dashes, ...command] = args;
+  if (dashes !== "--" || command.length === 0)
+    throw new UsageError("give the key, --, and the command");
+  try {
+    parseRequest({ kind: "intent", at: 0, key, command });
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+  return once(key as string, command, env);
 }
 
 /** The one routine that the positionals name, which must have its folder. */
@@ -703,7 +757,7 @@ export async function routineView(
   now: number,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
-  const [read, sandbox, changed, record, checks, runs, log, changes] =
+  const [read, sandbox, changed, record, checks, runs, log, changes, actions] =
     await Promise.all([
       readRoutineAtHead(m.repo, name, m.env),
       readSandbox(m.repo, name, m.env),
@@ -726,6 +780,7 @@ export async function routineView(
       readRuns(ctx.state, 20),
       readLines<LogEntry>(ctx.state, LOG, 200),
       readChanges(ctx.state),
+      readLines<ActionLine>(ctx.state, ACTIONS),
     ]);
   const open = runs.find((r) => r.n === record?.openRun);
   return {
@@ -737,7 +792,12 @@ export async function routineView(
       read.settings,
       now,
       open?.verdict ?? null,
-      changes.filter((c) => c.state === "asks").length,
+      // An unknown action waits for Robert's mark as a change does (P8);
+      // the open run's may still run.
+      changes.filter((c) => c.state === "asks").length +
+        Object.values(foldActions(actions)).filter(
+          (a) => isUnknown(a) && a.run !== record?.openRun,
+        ).length,
     ),
     settings: read.settings,
     // Each entry is "XY path".

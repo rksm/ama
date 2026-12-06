@@ -21,6 +21,16 @@ ama routine tell bike-ad-4711 "Maybe your bike: Cube Nuroad, 58 cm, 450 €, htt
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
+## Act outside once
+
+Run each action that changes something outside the folder, such as a sent mail, a filed document, or a post, through `ama routine once`, with a key that names the thing:
+
+```sh
+ama routine once mail-invoice-2871 -- ./notes/send-mail.sh invoice-2871.pdf
+```
+
+A key runs its command once per routine, also across runs. A key that ran prints its stored output and exits with its stored code, and runs nothing. A key that started and has no result, since a crash cut it, may have run: `once` exits with 3 and runs nothing. Then do not run the action in another way: end the run with its verdict as you would, and ama marks the run as unknown, so that Robert checks it.
+
 ## End the run
 
 End every run with exactly one verdict and its one line, then end your turn:
