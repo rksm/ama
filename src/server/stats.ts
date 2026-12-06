@@ -63,6 +63,10 @@ interface Scan {
  */
 const SCAN_VERSION = 3;
 
+/** The scan, unless an older version wrote it: then a read starts anew. */
+const current = (scan: Scan | undefined) =>
+  scan?.version === SCAN_VERSION ? scan : undefined;
+
 /** An agent to read: its machine, its record, and what the dashboard knows about it. */
 interface Job {
   target: Target;
@@ -140,10 +144,13 @@ export class Stats {
     private readonly chain = readChain,
     private readonly subagents = listSubagents,
   ) {
-    // A scan of an older version is read again whole.
-    this.scans = new Map(
-      Object.entries(saved).filter(([, s]) => s.version === SCAN_VERSION),
-    );
+    // A scan of an older version counts as it is, without the data that
+    // it lacks, until a read of its transcript from the start replaces it:
+    // a machine that is offline, or a transcript that is gone, keeps its
+    // turns.
+    for (const scan of Object.values(saved))
+      for (const turn of scan.fold.turns) turn.misses ??= [];
+    this.scans = new Map(Object.entries(saved));
   }
 
   /** What stats.json holds. */
@@ -246,6 +253,7 @@ export class Stats {
     // from before the stats counted them, and gets one.
     if (
       newest?.subagents &&
+      newest.version === SCAN_VERSION &&
       job.closedAt !== undefined &&
       newest.closedAt === job.closedAt
     )
@@ -254,7 +262,7 @@ export class Stats {
     for (const part of parts) {
       const key = keyOf(target, part.conversation);
       const on = readsOn(part.conversation.agent);
-      const had = on ? this.scans.get(key) : undefined;
+      const had = on ? current(this.scans.get(key)) : undefined;
       const from = Math.max(had?.reached ?? 0, part.start);
       if (!had || from < part.end) {
         const read = await this.read(
@@ -298,8 +306,8 @@ export class Stats {
     for (const { id, lastWrite } of subagents) {
       const subKey = `${key}|${id}`;
       const had = this.scans.get(subKey);
-      if (had && had.written === lastWrite) continue;
-      const on = readsOn(conversation.agent) ? had : undefined;
+      if (had?.version === SCAN_VERSION && had.written === lastWrite) continue;
+      const on = readsOn(conversation.agent) ? current(had) : undefined;
       const read = await this.read(
         { conversation, subagent: id },
         on?.reached ?? 0,

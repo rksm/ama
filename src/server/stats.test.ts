@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Item } from "../conversation/entries.ts";
 import type { ConversationRef } from "../conversation/read.ts";
+import type { Turn } from "../conversation/stats.ts";
 import { ClosedList } from "./closed.ts";
 import { Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
@@ -429,4 +430,65 @@ test("a turn's cache misses reach the JSON, priced at its model's price", async 
   const rows = stats.json(PRICES).turns;
   // 100,000 tokens written again, at $5 less $0.20 read per million.
   expect(rows.map((r) => r[18])).toEqual([[], [["pause", 100_000, 0.48]]]);
+});
+
+test("a scan of an older version keeps its turns until a read replaces it", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const open = { record: record("a", claude("one"), "/p/ama") };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [open] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  // As stats.json held it before the turns had their misses.
+  const old = {
+    at: Date.parse(time(0)),
+    took: 5,
+    first: null,
+    chars: 5,
+    model: "claude-opus-5-5",
+    effort: null,
+    input: 1_000,
+    cacheRead: 0,
+    cacheWrite: 0,
+    output: 10,
+    cost: null,
+    tools: {},
+    failed: 0,
+    errors: [],
+    interrupted: false,
+  };
+  let readable = false;
+  const stats = new Stats(
+    {
+      "local|claude|one": {
+        reached: 100,
+        fold: { turns: [old as unknown as Turn], last: null, named: null },
+        subagents: [],
+      },
+    },
+    () => {},
+    store,
+    new ClosedList([]),
+    [target],
+    new Prices(null),
+    async () =>
+      readable ? { items: turn(30, "new", 10), reached: 100 } : null,
+    async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
+    async () => [],
+  );
+  // The transcript cannot be read: the old turn stays, without misses.
+  await stats.refresh();
+  expect(stats.json(PRICES).turns.map((r) => [r[4], r[18]])).toEqual([
+    [old.at, []],
+  ]);
+  expect(stats.saved()["local|claude|one"]?.fold.turns).toHaveLength(1);
+  // A read from the start replaces it.
+  readable = true;
+  await stats.refresh();
+  expect(stats.json(PRICES).turns.map((r) => r[4])).toEqual([
+    Date.parse(time(30)),
+  ]);
 });
