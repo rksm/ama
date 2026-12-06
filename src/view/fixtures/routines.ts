@@ -54,6 +54,7 @@ function record(
     runs: 0,
     keeper: `${name}-keeper`,
     use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    readUntil: now - 3 * HOUR,
     ...over,
   };
 }
@@ -153,6 +154,7 @@ function view(
     checks: [],
     runs,
     log: [],
+    memory: null,
     ...rest,
   };
 }
@@ -222,6 +224,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
         domains: ["api.fastmail.com"],
       },
       runs: mailRuns,
+      memory:
+        "# What mail-filer learned\n\n- Stadtwerke invoices go to Documents/Haus/Nebenkosten/.\n- Tax letters go to Documents/Steuer/<year>/, by the year that they name.\n- Newsletters from the bank carry no document.\n",
       checks: checks(now, 5 * MIN, 6 * HOUR, 40, (i, c) =>
         i === 50
           ? {
@@ -296,6 +300,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     {
       runs: bikeRuns,
+      memory:
+        "# The bike\n\nCube Nuroad Pro, 58 cm, olive, frame number WCU 2871 4410.\nA brown Brooks saddle, a dent in the top tube.\n\n# Listings that are not it\n\n- Kleinanzeigen 2690: Leipzig, 520 €, another frame number.\n",
       checks: checks(now, 30 * MIN, 2 * DAY, 210, (i, c) =>
         i === 10
           ? { ...c, events: 212, seen: 210, dropped: { "over 900 €": 2 } }

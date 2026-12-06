@@ -229,6 +229,8 @@ export interface RoutineRecord {
   keeper: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
+  /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
+  readUntil: number;
 }
 
 /** What a routine used of its limits. */
@@ -388,6 +390,8 @@ export interface RoutineView {
   runs: RoutineRun[];
   /** The newest entries of the log book, newest last. */
   log: LogEntry[];
+  /** The text of memory.md, or null when the routine has none. */
+  memory: string | null;
 }
 
 // ---------------------------------------------------------------------------
