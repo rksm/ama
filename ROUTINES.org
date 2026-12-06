@@ -533,9 +533,9 @@ How the work runs:
 - [ ] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
-** TODO 4: The pages [0/7]
+** DOING 4: The pages [0/7]
 - Needs: 1 for the data's shape. It starts on fixtures.
-- Who:
+- Who: routines-pages (worker of ~ama-bold-owl-k7nkp~), 2026-12-06
 - Result:
 - [ ] The routines in the machine's watch, and the server's routes.
 - [ ] The Ledger.
