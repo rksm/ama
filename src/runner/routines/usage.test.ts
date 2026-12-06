@@ -155,7 +155,15 @@ test("a closed run's tokens count once per model, and its dollars once every mod
   await countRun(ctx, { ...run, n: 2 }, null, async () => [opus]);
   await countRun(ctx, { ...run, n: 2 }, null, read);
   expect(await counted()).toEqual(["claude-opus-5-5", "claude-fable-5-2"]);
-  // With every price, the dollars mark the run as counted.
-  await countRun(ctx, run, snapshot, async () => [opus]);
-  expect((await readRun(state, 1))?.dollars).toBeCloseTo(0.005);
+  // With every price, the dollars mark the run as counted. They come from
+  // the stored lines, also once ama forgot the run's agent.
+  const priced: QuotaSnapshot = {
+    ...snapshot,
+    prices: {
+      ...snapshot.prices,
+      "anthropic/claude-fable-5.2": { ...tokens, input: 10 },
+    },
+  };
+  await countRun(ctx, { ...run, n: 2 }, priced, async () => []);
+  expect((await readRun(state, 2))?.dollars).toBeCloseTo(0.025);
 });

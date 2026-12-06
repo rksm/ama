@@ -139,7 +139,8 @@ export async function machineSnapshot(
   if (!fresh?.quota) return saved;
   // A snapshot leaves out empty prices and rates: the saved ones stay.
   const newest = { ...saved, ...fresh };
-  if (fresh.quota.fetchedAt !== saved?.quota?.fetchedAt) {
+  // The server may send the rates later with the same fetchedAt.
+  if (JSON.stringify(newest) !== JSON.stringify(saved)) {
     await mkdir(dir, { recursive: true });
     await writeWhole(copy, newest);
   }
@@ -209,17 +210,15 @@ export async function countRun(
   const lines = (await read(ctx, run.agent)).map(
     (use): UsageLine => ({ ...use, at: endedAt, run: run.n }),
   );
-  const counted = new Set(
-    (await readLines<UsageLine>(ctx.state, USAGE))
-      .filter((line) => line.run === run.n)
-      .map((line) => line.model),
+  const stored = (await readLines<UsageLine>(ctx.state, USAGE)).filter(
+    (line) => line.run === run.n,
   );
-  await addLines(
-    ctx.state,
-    USAGE,
-    lines.filter((line) => !counted.has(line.model)),
+  const added = lines.filter(
+    (line) => !stored.some((s) => s.model === line.model),
   );
-  const { dollars, unpriced } = dollarsOf(lines, snapshot);
+  await addLines(ctx.state, USAGE, added);
+  // The stored lines price the run: a forgotten agent's transcripts are gone.
+  const { dollars, unpriced } = dollarsOf([...stored, ...added], snapshot);
   if (snapshot && unpriced.length === 0)
     await writeRun(ctx.state, { ...run, dollars });
 }
