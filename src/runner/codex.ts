@@ -322,6 +322,19 @@ export async function startCodex(
             window: usage.modelContextWindow,
           });
         }
+        // A resume repeats the last turn's usage, which is no new call.
+        // Codex's input tokens hold the cached ones. Its cache's life varies
+        // by hours, so it stays unknown.
+        if (turnId !== null && params.turnId === turnId) {
+          onEvent({
+            type: "cache",
+            call: {
+              prompt: usage.last.inputTokens,
+              read: usage.last.cachedInputTokens,
+              life: null,
+            },
+          });
+        }
         return;
       }
       case "error":

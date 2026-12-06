@@ -114,6 +114,10 @@ const MCP_ATTENTION = "MCP servers need attention:";
 /** The dialogs of an extension that wait for an answer (rpc-extension-ui.md). */
 const DIALOGS = ["select", "confirm", "input", "editor"];
 
+/** A token count that Pi reports, or 0 when it names none. */
+const tokenCount = (v: unknown) =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+
 export async function startPi(options: AdapterOptions): Promise<Adapter> {
   const { onEvent, log, attach } = options;
   const extension = join(options.dir, "pi-extension.ts");
@@ -373,20 +377,16 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       }
       if (typeof stats.cost === "number" && Number.isFinite(stats.cost)) {
         const tokens = stats.tokens as Line | undefined;
-        const count = (v: unknown) =>
-          typeof v === "number" && Number.isFinite(v) && v >= 0
-            ? Math.round(v)
-            : 0;
         onEvent({
           type: "cost",
           cost:
             stats.cost > 0
               ? {
                   usd: stats.cost,
-                  input: count(tokens?.input),
-                  cacheRead: count(tokens?.cacheRead),
-                  cacheWrite: count(tokens?.cacheWrite),
-                  output: count(tokens?.output),
+                  input: tokenCount(tokens?.input),
+                  cacheRead: tokenCount(tokens?.cacheRead),
+                  cacheWrite: tokenCount(tokens?.cacheWrite),
+                  output: tokenCount(tokens?.output),
                 }
               : null,
         });
@@ -416,6 +416,19 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       case "message_start": {
         const m = line.message as Line | undefined;
         writing = m?.role === "assistant" ? piMessageId(m) : null;
+        return;
+      }
+      // Each model call ends in an assistant message with its usage. Pi's
+      // input tokens leave out the cached ones.
+      case "message_end": {
+        const m = line.message as Line | undefined;
+        const usage = m?.role === "assistant" ? (m.usage as Line) : undefined;
+        const read = tokenCount(usage?.cacheRead);
+        const prompt =
+          tokenCount(usage?.input) + read + tokenCount(usage?.cacheWrite);
+        if (prompt > 0) {
+          onEvent({ type: "cache", call: { prompt, read, life: null } });
+        }
         return;
       }
       case "message_update": {
