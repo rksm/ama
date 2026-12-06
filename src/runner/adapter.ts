@@ -43,6 +43,12 @@ export interface AdapterOptions {
   /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
   dir: string;
   /**
+   * What the harness gets on top of its own system prompt (skills.ts):
+   * INSTRUCTIONS with the list of the project's notes at the start, or
+   * INSTRUCTIONS alone when left out.
+   */
+  instructions?: string;
+  /**
    * The conversation to continue, or to fork into a new one, or a history
    * to start a new one from at a harness switch, or null for a new
    * conversation. The adapter names a new one, when its harness lets it,

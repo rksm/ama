@@ -11,6 +11,7 @@ import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
+import { NOTES_FILE, notesJson } from "../notes/machine.ts";
 import framePage from "../page/frame.html";
 import { dashboardStateDir, type Env } from "../runner/paths.ts";
 import { LAUNCHD } from "../runner/units.ts";
@@ -125,6 +126,7 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
+import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
 import { answerSearch, type SearchSessions } from "./search.ts";
@@ -291,11 +293,37 @@ async function startDashboardWithLogs(
       notesFolder(store.getConfig().notesDir, options.stateDir),
       store.getConfig().notes.todoWords,
     );
+  // Each machine learns the notes folder at each connect, and again when
+  // config.yaml names another one or other TODO words (src/notes/machine.ts).
+  // The writes to one machine run in turn, each with the config of its turn.
+  const notesWrites = new Map<string, Promise<void>>();
+  const pushNotes = (target: Target) => {
+    const write = (notesWrites.get(target.id) ?? Promise.resolve())
+      .then(() => {
+        const { notesDir, notes } = store.getConfig();
+        const dir = notesFolder(notesDir, options.stateDir);
+        const line = notesJson(dir, target.label, notes.todoWords);
+        return writeRuntimeFile(target, NOTES_FILE, line);
+      })
+      .catch((err) =>
+        console.warn(
+          `ama: writing ${NOTES_FILE} on ${target.label} failed: ${errorMessage(err)}`,
+        ),
+      );
+    notesWrites.set(target.id, write);
+  };
+  /** The notes folder and its words as the machines know them, or null before the first read. */
+  let notesNamed: string | null = null;
   const stopConfig = watchConfig(
     options.configFile,
     (config, error) => {
       store.setConfig(config, error);
       void followOrg();
+      const named = JSON.stringify([config.notesDir, config.notes.todoWords]);
+      // The first read only notes them: each machine learns them at its connect.
+      if (notesNamed !== null && named !== notesNamed)
+        for (const target of onlineTargets()) pushNotes(target);
+      notesNamed = named;
       const list = JSON.stringify(config.machines);
       // The first read only notes the list: the targets came with the options.
       if (followed !== null && list !== followed) {
@@ -440,7 +468,10 @@ async function startDashboardWithLogs(
       if (!wasOnline.has(change.target.id)) {
         wasOnline.add(change.target.id);
         const target = targets.find((t) => t.id === change.target.id);
-        if (target) quotaPusher.sync(target);
+        if (target) {
+          quotaPusher.sync(target);
+          pushNotes(target);
+        }
       }
     } else {
       wasOnline.delete(change.target.id);
