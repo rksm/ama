@@ -75,7 +75,7 @@ test("the requests come back oldest first, and a file that breaks the rules goes
   expect(await readdir(box)).toEqual(["notes.txt"]);
 });
 
-test("a link or a FIFO in place of a request is refused, without a wait or its text", async () => {
+test("a link, a FIFO, or a folder in place of a request is refused, without a wait or its text", async () => {
   const box = outboxDir(dir, 4);
   await mkdir(box, { recursive: true });
   const secret = join(dir, "secret.json");
@@ -86,11 +86,15 @@ test("a link or a FIFO in place of a request is refused, without a wait or its t
     join(box, "000000000000002-abcdef02.json"),
   ]);
   expect(fifo.exitCode).toBe(0);
+  await mkdir(join(box, "000000000000003-abcdef03.json", "x"), {
+    recursive: true,
+  });
   const { requests, problems } = await readOutbox(box);
   expect(requests).toEqual([]);
   expect(problems).toEqual([
     "000000000000001-abcdef01.json: no file that ama can open",
     "000000000000002-abcdef02.json: no file of 64 kB or less",
+    "000000000000003-abcdef03.json: no file of 64 kB or less",
   ]);
   expect(await readdir(box)).toEqual([]);
 });

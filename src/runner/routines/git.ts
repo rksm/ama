@@ -37,7 +37,12 @@ export async function git(
       ...args,
     ],
     {
-      env: { ...rest, GIT_LITERAL_PATHSPECS: "1" } as Record<string, string>,
+      // A read, such as the view's status, takes no index lock that a commit would meet.
+      env: {
+        ...rest,
+        GIT_LITERAL_PATHSPECS: "1",
+        GIT_OPTIONAL_LOCKS: "0",
+      } as Record<string, string>,
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -54,10 +59,10 @@ export async function git(
 }
 
 /**
- * Commits the changes in `paths` (also of files that a .gitignore names),
- * and only those. Returns the short commit and the changed files as git
- * names them from the repo, or a null commit when nothing changed. Call it
- * under withRepo.
+ * Commits the changes in `paths`, and only those, as `git add -A` stages
+ * them: a file that the repo's .gitignore names stays out. Returns the
+ * short commit and the changed files as git names them from the repo, or
+ * a null commit when nothing changed. Call it under withRepo.
  */
 export async function commitPaths(
   repo: string,
@@ -65,7 +70,17 @@ export async function commitPaths(
   message: string,
   env: Env,
 ): Promise<{ commit: string | null; files: string[] }> {
-  await git(repo, ["add", "-A", "-f", "--", ...paths], env);
+  await git(repo, ["add", "-A", "--", ...paths], env);
+  return commitStaged(repo, paths, message, env);
+}
+
+/** Commits what the index holds for `paths`, as commitPaths does after its add. */
+export async function commitStaged(
+  repo: string,
+  paths: string[],
+  message: string,
+  env: Env,
+): Promise<{ commit: string | null; files: string[] }> {
   const files = (
     await git(
       repo,

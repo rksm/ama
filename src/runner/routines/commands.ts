@@ -25,7 +25,6 @@ import { parseLines } from "./check.ts";
 import {
   atHead,
   ensureRepo,
-  listRoutines,
   parseSandbox,
   readRoutine,
   readRoutineAtHead,
@@ -33,8 +32,9 @@ import {
   repoDir,
   routineDir,
   SANDBOX_FILE,
+  stagedRoutineError,
 } from "./files.ts";
-import { commitPaths, git, withRepo } from "./git.ts";
+import { commitPaths, commitStaged, git, withRepo } from "./git.ts";
 import { ownOutbox, writeRequest } from "./outbox.ts";
 import {
   addEvents,
@@ -51,7 +51,13 @@ import {
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
-import { type Machine, routineContext, tick, tickRoutine } from "./tick.ts";
+import {
+  type Machine,
+  routineContext,
+  routineNames,
+  tick,
+  tickRoutine,
+} from "./tick.ts";
 
 export const USAGE = `Usage:
   ama routine list [--json]
@@ -173,7 +179,7 @@ export async function routineCommand(
 const COMMANDS: Record<string, Command> = {
   async list(m, values) {
     const now = Date.now();
-    for (const name of await listRoutines(m.repo)) {
+    for (const name of await routineNames(m)) {
       const view = await routineView(m, name, now);
       if (values.json) {
         console.log(JSON.stringify(view));
@@ -311,11 +317,8 @@ const COMMANDS: Record<string, Command> = {
       const record = await readRoutineRecord(ctx.state);
       if (record?.openRun)
         throw new Error(
-          `run ${record.openRun} of ${name} is open: commit after its end`,
+          `run ${record.openRun} of ${name} is open. Commit after its end. Its end undoes uncommitted changes outside ROUTINE.md, memory.md, and notes/, and files each as a change request of the run's, with its diff.`,
         );
-      const read = await readRoutine(ctx.folder);
-      if (!read.settings)
-        throw new Error(`${name} is not committed: ${read.error}`);
       const paths = [name];
       if (values.sandbox) {
         const sandbox = await Bun.file(join(m.repo, SANDBOX_FILE))
@@ -338,13 +341,21 @@ const COMMANDS: Record<string, Command> = {
           paths.push(SANDBOX_FILE);
       }
       const text = values.message === undefined ? null : String(values.message);
-      const { commit, files } = await withRepo(m.repo, () =>
-        commitPaths(m.repo, paths, text ?? `Change ${name}`, m.env),
-      );
+      const { commit, files } = await withRepo(m.repo, async () => {
+        // The check reads ROUTINE.md as the tick will once it is committed.
+        await git(m.repo, ["add", "-A", "--", ...paths], m.env);
+        const error = await stagedRoutineError(m.repo, name, m.env);
+        if (error) {
+          await git(m.repo, ["reset", "--quiet", "--", ...paths], m.env);
+          throw new Error(`${name} is not committed: ${error}`);
+        }
+        return commitStaged(m.repo, paths, text ?? `Change ${name}`, m.env);
+      });
       if (!commit) {
         console.log(`${name}: nothing to commit`);
         return 0;
       }
+      for (const file of files) console.log(`  ${file}`);
       const now = Date.now();
       await addLog(ctx.state, [
         {

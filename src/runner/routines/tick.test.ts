@@ -2,7 +2,14 @@
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckLine, RoutineRun } from "../../view/routines.ts";
@@ -145,7 +152,7 @@ test("a paused routine checks and keeps its events, but asks no triage", async (
   expect((await record()).pending).toEqual([]);
 });
 
-test("a failed triage keeps its event for the next tick, and the others go on", async () => {
+test("a failed triage call ends the tick's triage, and its event goes last", async () => {
   await routine(
     `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
     `echo '{"id":"a"}'; echo '{"id":"b"}'; echo '{"id":"c"}'`,
@@ -160,13 +167,13 @@ test("a failed triage keeps its event for the next tick, and the others go on", 
   };
   await tickRoutine(m, "bike-watch", flaky);
   let r = await record();
-  expect(r.pending.map((e) => e.id)).toEqual(["a"]);
-  expect(r.waiting.map((e) => e.id)).toEqual(["b"]);
+  expect(r.pending.map((e) => e.id)).toEqual(["b", "c", "a"]);
+  expect(r.waiting).toEqual([]);
   const [check] = await readLines<CheckLine>(state(), CHECKS);
   expect([check?.triageFailed, check?.triaged, check?.passed]).toEqual([
     1,
-    { none: 1 },
-    1,
+    {},
+    0,
   ]);
   down = false;
   await tickRoutine(m, "bike-watch", flaky);
@@ -220,6 +227,21 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
   expect(second.commit).toBeNull();
   expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
   expect(second.log.map((e) => e.kind)).toEqual(["undone", "asks"]);
+  // So does one that links elsewhere; a deleted note is the run's to delete.
+  await rm(join(folder, "ROUTINE.md"));
+  await symlink("notes/seen.txt", join(folder, "ROUTINE.md"));
+  await rm(join(folder, "notes", "seen.txt"));
+  const third = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 3 },
+    Date.now(),
+  );
+  expect(third.commit).not.toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(
+    await git(m.repo, ["show", "--name-only", "--format=", "HEAD"], m.env),
+  ).toBe("bike-watch/notes/seen.txt\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {

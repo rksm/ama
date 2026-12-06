@@ -91,12 +91,13 @@ export async function readOutbox(outbox: string): Promise<{
   const problems: string[] = [];
   for (const name of names) {
     const file = join(outbox, name);
-    const done = () => rm(file, { force: true });
+    // Also a folder that the run made in a request's place.
+    const done = () => rm(file, { force: true, recursive: true });
     try {
       requests.push({ request: parseRequest(await readRequest(file)), done });
     } catch (err) {
       problems.push(`${name}: ${(err as Error).message}`);
-      await done();
+      await done().catch(() => null);
     }
   }
   return { requests, problems };
