@@ -225,11 +225,13 @@ export const readsOn = (format: string) =>
   format === "claude" || format === "codex";
 
 /**
- * The items of the agent's transcript from byte `from` on, a line start, and
- * the offset that the read reached. The read starts no earlier than the
- * transcript's own part: after what a harness switch imported, or after the
- * history that a subagent got as a copy. A last line that the agent still
- * writes waits for the next read. Null without a transcript.
+ * The items of the agent's transcript from byte `from` on, a line start, the
+ * offset that the read reached, and the transcript's end as the read
+ * measured it. The read starts no earlier than the transcript's own part:
+ * after what a harness switch imported, or after the history that a
+ * subagent got as a copy. A last line that the agent still writes waits for
+ * the next read, so `reached` stays before `end` then. Null without a
+ * transcript.
  */
 // lessismore: a line of more than 1 MB leaves the machine cut and counts
 // nowhere, such as a prompt with large images. Revisit when the prompt
@@ -239,7 +241,7 @@ export async function readTurnItems(
   from: number,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<{ items: Item[]; reached: number } | null> {
+): Promise<{ items: Item[]; reached: number; end: number } | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
   const lines = file.format === "claude" ? ` | ${CLAUDE_LINES}` : "";
@@ -248,8 +250,10 @@ export async function readTurnItems(
 from=${from}
 [ "$from" -ge "$base" ] || from=$base
 [ "$from" -le "$size" ] || from=$size
-[ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$from
-echo "$size"
+end=$size
+# The read stops after the last whole line.
+[ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$((size - $(bytes "$from" "$((size - from))" | tail -n 1 | wc -c)))
+echo "$size $end"
 bytes "$from" "$((size - from))"${lines} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
     ssh,
     signal,
@@ -257,8 +261,10 @@ bytes "$from" "$((size - from))"${lines} | LC_ALL=C cut -b 1-${LINE_BYTES}`,
   );
   if (text === null) return null;
   const header = text.indexOf("\n");
+  const [reached = 0, end = 0] = text.slice(0, header).split(" ").map(Number);
   return {
     items: parseLines(text.slice(header + 1), file.format),
-    reached: Number(text.slice(0, header)),
+    reached,
+    end,
   };
 }
