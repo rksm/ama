@@ -564,8 +564,15 @@ test("a token count: the last call's tokens in the model's window, and none befo
       tokens: 43_493,
       window: 258_400,
       model: null,
-      // What the stats count of the call: the input without the cached part.
-      spent: { input: 2_687, cacheRead: 40_000, cacheWrite: 0, output: 806 },
+      // What the stats count of the call: the input without the cached part,
+      // named by the thread's total, which a repeat of its count repeats.
+      spent: {
+        id: "total 90000",
+        input: 2_687,
+        cacheRead: 40_000,
+        cacheWrite: 0,
+        output: 806,
+      },
       time: "2026-11-01T10:00:16.000Z",
     },
   ]);

@@ -71,6 +71,8 @@ type Payload = {
   num_turns?: number;
   /** A token_count event's counts. Null before the first model call. */
   info?: {
+    /** The thread's counts so far: a line that repeats a call's count repeats them. */
+    total_token_usage?: { total_tokens?: number };
     last_token_usage?: {
       total_tokens?: number;
       /** With the cached ones. */
@@ -317,7 +319,11 @@ function eventItems(
       const tokens = last?.total_tokens ?? 0;
       const window = p.info?.model_context_window ?? null;
       const cacheRead = last?.cached_input_tokens ?? 0;
+      // Codex at times writes a call's count again, with the thread's same
+      // total: the total names the call (Spent.id), so it counts once.
+      const total = p.info?.total_token_usage?.total_tokens;
       const spent = {
+        ...(total !== undefined && { id: `total ${total}` }),
         input: Math.max(0, (last?.input_tokens ?? 0) - cacheRead),
         cacheRead,
         cacheWrite: last?.cache_write_input_tokens ?? 0,

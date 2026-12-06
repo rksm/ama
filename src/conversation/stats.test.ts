@@ -340,12 +340,14 @@ test("each model call that missed the cache counts to its turn, with its cause",
     cacheRead: number,
     cacheWrite: number,
     life?: number,
+    id?: string,
   ): Item => ({
     kind: "usage",
     tokens: 0,
     window: null,
     model: null,
     spent: {
+      ...(id !== undefined && { id }),
       input: 10,
       cacheRead,
       cacheWrite,
@@ -364,9 +366,9 @@ test("each model call that missed the cache counts to its turn, with its cause",
     prompt(600, "<branch-start>"),
     call(601, 0, 52_000),
     // Within the hour, a miss has no cause that the rule knows.
-    call(602, 40_000, 12_000),
-    // Codex at times writes a call's count twice: one call.
-    call(602, 40_000, 12_000),
+    call(602, 40_000, 12_000, undefined, "total 52110"),
+    // Codex at times writes a call's count twice, with the same ID: one call.
+    call(602, 40_000, 12_000, undefined, "total 52110"),
     // After a pause longer than the cache's life.
     prompt(5000),
     call(5001, 0, 53_000),

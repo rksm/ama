@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Item } from "./entries.ts";
 import { missDividers, noCalls } from "./misses.ts";
+import { parseLines } from "./read.ts";
+import { emptyFold, foldTurns } from "./stats.ts";
 
 const at = (minute: number) =>
   new Date(Date.UTC(2026, 11, 5, 20, minute)).toISOString();
@@ -123,4 +125,54 @@ test("a branch's first call misses at the branch's start; a shrunk prompt is non
   expect(missDividers(calls, 40, [usage(91, 30_000, 0)])).toMatchObject([
     { miss: { cause: "unexplained", life: 3600 } },
   ]);
+});
+
+test("a Codex call that its rollout repeats counts once, for the dividers and the stats", () => {
+  let total = 0;
+  const tokenCount = (minute: number, input: number, cached: number) => {
+    total += input + 10;
+    return {
+      timestamp: at(minute),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: { total_tokens: total },
+          last_token_usage: {
+            input_tokens: input,
+            cached_input_tokens: cached,
+            output_tokens: 10,
+            total_tokens: input + 10,
+          },
+        },
+      },
+    };
+  };
+  const repeat = (line: ReturnType<typeof tokenCount>) => ({
+    ...line,
+    timestamp: at(3),
+  });
+  const second = tokenCount(2, 12_000, 10_000);
+  const items = parseLines(
+    [
+      {
+        timestamp: at(0),
+        type: "event_msg",
+        payload: { type: "user_message", message: "go" },
+      },
+      tokenCount(1, 10_000, 0),
+      second,
+      // Codex writes the second call's count again, with its total.
+      repeat(second),
+    ]
+      .map((l) => JSON.stringify(l))
+      .join("\n"),
+    "codex",
+  );
+  const calls = noCalls();
+  expect(missDividers(calls, 0, items)).toEqual([]);
+  const fold = emptyFold();
+  foldTurns(fold, items);
+  expect(fold.turns[0]).toMatchObject({ input: 12_000, cacheRead: 10_000 });
+  expect(fold.turns[0]?.misses).toEqual([]);
 });
