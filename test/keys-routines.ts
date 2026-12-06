@@ -93,7 +93,7 @@ async function routinesPage(): Promise<void> {
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 }
 
-test("the palette opens the Ledger beside the log book, which follows the cursor", async () => {
+test("the palette opens the Ledger beside the log book, which follows the cursor, and its button opens the start form", async () => {
   await routinesPage();
   expect(
     await js<number>(`document.querySelectorAll(".windows > .window").length`),
@@ -117,6 +117,14 @@ test("the palette opens the Ledger beside the log book, which follows the cursor
     `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
   );
   expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
+
+  // The Ledger's own button opens the start form, without the palette.
+  await js(
+    `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
+  );
+  await until(`document.getElementById("routine-start-dialog").open`);
+  await press("ESC");
+  await until(`!document.getElementById("routine-start-dialog").open`);
 });
 
 test("RET opens a routine, t t switches its trial, and q goes back", async () => {
