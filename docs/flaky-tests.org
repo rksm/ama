@@ -58,6 +58,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: after the new entry, the selected block was not in view (line 3059). The file passed alone right after, 97 of 97.
 
+** "ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written"
+
+- File :: =test/keys-cards.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, on the branch ~org-notes~ at 8fb742af, as the first key check file right after a full ~just test~, at a load of about 6: the draft's text field did not get the focus within 3 s after =N= (line 1015). The file passed alone right after, 35 of 35.
+
 * Failing every run, not flaky
 
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
