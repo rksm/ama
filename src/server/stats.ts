@@ -48,11 +48,16 @@ interface Scan {
   fold: TurnFold;
   /** When its agent closed, once a read saw all of it: such a transcript needs no further read. */
   closedAt?: number;
+  /** Bumped when transcript parsing gains new cost/turn data so closed scans refresh once. */
+  version?: number;
   /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
   subagents?: string[];
   /** For a subagent's transcript: when it last changed, as the read found it. An unchanged one needs no read. */
   written?: number | null;
 }
+
+/** Current scan format version: v2 adds Pi non-assistant spend and abandoned branches. */
+const SCAN_VERSION = 2;
 
 /** An agent to read: its machine, its record, and what the dashboard knows about it. */
 interface Job {
@@ -234,6 +239,7 @@ export class Stats {
     // from before the stats counted them, and gets one.
     if (
       newest?.subagents &&
+      newest.version === SCAN_VERSION &&
       job.closedAt !== undefined &&
       newest.closedAt === job.closedAt
     )
@@ -262,7 +268,10 @@ export class Stats {
       await this.scanSubagents(target, part.conversation, key);
     }
     const read = this.scans.get(keyOf(target, conversation));
-    if (read && job.closedAt !== undefined) read.closedAt = job.closedAt;
+    if (read && job.closedAt !== undefined) {
+      read.closedAt = job.closedAt;
+      read.version = SCAN_VERSION;
+    }
   }
 
   /**

@@ -36,7 +36,7 @@ import {
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { promptBranch, promptMerge } from "./marker.ts";
-import { activeBranch, piItems } from "./pi.ts";
+import { piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
   type BackgroundTask,
@@ -1089,7 +1089,8 @@ export const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 /**
  * The items of the lines in `text`, a part of a transcript in `format`, each
  * parsed without the line before it. A line that does not parse, such as a
- * cut one, gives none. Pi's lines follow the active branch.
+ * cut one, gives none. Pi lines stay in file order so stats count every
+ * billed branch, matching Claude Code and Pi's own session totals.
  */
 export function parseLines(text: string, format: string): Item[] {
   const parse = PARSERS[format];
@@ -1101,7 +1102,6 @@ export function parseLines(text: string, format: string): Item[] {
       return []; // such as a cut line, or one the agent is still writing
     }
   });
-  if (format === "pi") lines = activeBranch(lines);
   if (format === "antigravity") {
     lines = antigravityActiveWalk(lines as { step_index?: unknown }[]).active;
   }

@@ -128,7 +128,7 @@ export function toRow(
     turn.cacheRead,
     turn.cacheWrite,
     turn.output,
-    cost === null ? null : Math.round(cost * 1e4) / 1e4,
+    cost === null ? null : Math.round(cost * 1e6) / 1e6,
     turn.tools,
     turn.failed,
     turn.errors,
@@ -297,6 +297,8 @@ export const fmt = {
     if (n === null) return "–";
     if (n >= 1e4) return `$${(n / 1e3).toFixed(1)}k`;
     if (n >= 100) return `$${Math.round(n).toLocaleString("en-US")}`;
+    if (n > 0 && n < 0.0005) return "<$0.001";
+    if (n > 0 && n < 0.1) return `$${n.toFixed(3)}`;
     return `$${n.toFixed(2)}`;
   },
   pct(n: number | null): string {
@@ -328,6 +330,8 @@ export interface Measure {
   adds: boolean;
   /** Whether less is better, for the color of a change. Without it, a change has no color. */
   less?: boolean;
+  /** Limits the turns that this measure groups and splits over (for example, Pi-only cost). */
+  scope?: (t: StatTurn) => boolean;
 }
 
 const tokens = (t: StatTurn) => t.input + t.cacheRead + t.cacheWrite + t.output;
@@ -443,6 +447,18 @@ export const MEASURES = {
   cost: {
     label: "Estimated cost",
     of: (turns) => sum(turns, (t) => t.cost ?? 0),
+    format: fmt.usd,
+    adds: true,
+    less: true,
+  },
+  piCost: {
+    label: "Pi cost",
+    scope: (t) => t.harness === "pi",
+    of: (turns) =>
+      sum(
+        turns.filter((t) => t.harness === "pi"),
+        (t) => t.cost ?? 0,
+      ),
     format: fmt.usd,
     adds: true,
     less: true,
@@ -724,7 +740,8 @@ export function series(
   top = 5,
 ): Series {
   const all = buckets(span, unit);
-  const { of, adds } = MEASURES[measure] as Measure;
+  const { of, adds, scope } = MEASURES[measure] as Measure;
+  const scoped = scope ? turns.filter(scope) : turns;
   const values = (rows: readonly StatTurn[]) => {
     const per: StatTurn[][] = all.map(() => []);
     let i = 0;
@@ -736,9 +753,9 @@ export function series(
     return per.map((x) => (x.length ? of(x) : adds ? 0 : null));
   };
   if (!dimension) {
-    return { buckets: all, groups: [{ key: measure, values: values(turns) }] };
+    return { buckets: all, groups: [{ key: measure, values: values(scoped) }] };
   }
-  const groups = groupBy(turns, DIMENSIONS[dimension].of);
+  const groups = groupBy(scoped, DIMENSIONS[dimension].of);
   const rest = groups.slice(top).flatMap((g) => g.turns);
   rest.sort((a, b) => a.at - b.at);
   return {

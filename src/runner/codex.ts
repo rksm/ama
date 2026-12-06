@@ -823,12 +823,13 @@ export async function startCodex(
   } = { model: "", effort: null, approvalPolicy: null, sandboxPolicy: null };
   /** thread/revert takes only the threads that Codex writes since 0.147. */
   let paginated = false;
+  const instructions = options.instructions ?? INSTRUCTIONS;
   /** Starts a new thread. An undefined model leaves the field out: Codex keeps its own. */
   const start = () =>
     request("thread/start", {
       cwd,
       model: model ?? undefined,
-      developerInstructions: INSTRUCTIONS,
+      developerInstructions: instructions,
     });
   /** Goes on in the thread that Codex opened. */
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
@@ -870,7 +871,7 @@ export async function startCodex(
             cwd,
             model: model ?? undefined,
             excludeTurns: true,
-            developerInstructions: INSTRUCTIONS,
+            developerInstructions: instructions,
           })
         : from
           ? request(from.fork ? "thread/fork" : "thread/resume", {
@@ -880,7 +881,7 @@ export async function startCodex(
               cwd,
               model: model ?? undefined,
               excludeTurns: true,
-              developerInstructions: INSTRUCTIONS,
+              developerInstructions: instructions,
             })
           : start()
     ).catch(async (err: Error) => {

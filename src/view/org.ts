@@ -6,7 +6,14 @@
 // tree's filters, and the match of a heading against them. It uses no Bun or
 // DOM APIs.
 
-import { type Heading, type Tie, tagError, tagOf } from "../shared/org.ts";
+import {
+  type Heading,
+  type Org,
+  type Tie,
+  tagError,
+  tagOf,
+} from "../shared/org.ts";
+import { noteText } from "../shared/org-edit.ts";
 import { agentName } from "./agent-links.ts";
 import { labelError } from "./view.ts";
 
@@ -46,19 +53,31 @@ export interface OrgFileJson {
   /** How many headings it has, and how many of them have a tie. */
   notes: number;
   ties: number;
-  /** With a filter: the headings that match, in the file's order. */
+  /**
+   * With a filter: the headings that match, in the file's order, and the
+   * version of the text that their places are in, as a change names a
+   * heading without an ID.
+   */
   matches?: OrgHeading[];
+  version?: string;
 }
 
 /**
  * GET /api/org/tree: the notes folder's files that read, in the paths'
- * order, and its problems. The folders are those of the paths. With a
- * filter, only the files with a heading that matches.
+ * order, its problems, and the tags of its headings, own and inherited. The
+ * folders are those of the paths. With a filter, only the files with a
+ * heading that matches, which hold the first MATCH_CAP headings that match,
+ * and `matched` counts all of them (O16).
  */
 export interface OrgTreeJson {
   files: OrgFileJson[];
   problems: OrgProblem[];
+  tags: string[];
+  matched?: number;
 }
+
+/** The most headings that the tree's filter answers: a broad search would answer many megabytes (O16). */
+export const MATCH_CAP = 500;
 
 /**
  * A file's whole text, as GET /api/org/file and each change answer it.
@@ -228,6 +247,15 @@ export function readOrgFilters(params: URLSearchParams): {
   };
 }
 
+/** The query of `filters`, which readOrgFilters reads back: the notes page's address and the tree's route take it. */
+export function orgFilterQuery(filters: OrgFilters): URLSearchParams {
+  const query = new URLSearchParams();
+  if (filters.search) query.set("search", filters.search);
+  if (filters.state) query.set("state", filters.state);
+  for (const tag of filters.tags) query.append("tag", tag);
+  return query;
+}
+
 /** Whether `filters` set nothing, so that every heading passes. */
 export const noOrgFilter = (filters: OrgFilters): boolean =>
   !filters.search && !filters.state && !filters.tags.length;
@@ -256,6 +284,25 @@ export function orgHeading(heading: Heading): OrgHeading {
   const { start, level, todo, done, title, tags, inheritedTags, id, tie } =
     heading;
   return { start, level, todo, done, title, tags, inheritedTags, id, tie };
+}
+
+/**
+ * The note of a file in the form of GET /api/org/notes: the server's cache
+ * builds it so, and a page from the text that a change answered.
+ */
+export function noteOf(
+  path: string,
+  org: Org,
+  heading: Heading,
+  version: string,
+): OrgNoteJson {
+  return {
+    ...orgHeading(heading),
+    tie: heading.tie as Tie,
+    file: path,
+    text: noteText(org, heading),
+    version,
+  };
 }
 
 /** Whether the tie names the conversation of `agent`, "<machine>:<agent ID>", or a block of it. */

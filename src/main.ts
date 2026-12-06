@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { COMMANDS, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
+import { notesCommand } from "./notes/command.ts";
 import { showCommand } from "./runner/artifacts.ts";
 import { machineCommand } from "./runner/commands.ts";
 import { mcpCommand } from "./runner/mcp-cli.ts";
@@ -43,6 +44,9 @@ if (args[0] === "live") {
 }
 if (args[0] === "show") {
   process.exit(await showCommand(args.slice(1), process.env));
+}
+if (args[0] === "notes") {
+  process.exit(await notesCommand(args.slice(1), process.env));
 }
 if (args[0] === "quota") {
   process.exit(await quotaCommand(args.slice(1), process.env));

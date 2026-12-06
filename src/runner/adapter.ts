@@ -43,6 +43,12 @@ export interface AdapterOptions {
   /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
   dir: string;
   /**
+   * What the harness gets on top of its own system prompt (skills.ts):
+   * INSTRUCTIONS with the list of the project's notes at the start, or
+   * INSTRUCTIONS alone when left out.
+   */
+  instructions?: string;
+  /**
    * The conversation to continue, or to fork into a new one, or a history
    * to start a new one from at a harness switch, or null for a new
    * conversation. The adapter names a new one, when its harness lets it,
@@ -160,6 +166,20 @@ export type AdapterEvent =
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
+  /**
+   * The session's accumulated cost and tokens, as Pi's `get_session_stats`
+   * reports it, or null when zero.
+   */
+  | {
+      type: "cost";
+      cost: {
+        usd: number;
+        input: number;
+        cacheRead: number;
+        cacheWrite: number;
+        output: number;
+      } | null;
+    }
   /**
    * What the harness runs in the background, all of it after each change:
    * the descriptions of the tasks whose end starts a turn of their own, such

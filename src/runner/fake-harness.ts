@@ -29,6 +29,9 @@
 //                      Claude's background shells do: the turn goes on, and
 //                      the task's end starts a turn of its own
 //   clear              goes on in a new conversation, as Claude's /clear
+//   run <command>      a tool call that runs the command in sh, in the
+//                      harness's folder and environment, as an agent's shell
+//                      does, and writes its output to stderr
 //
 // Other text does nothing, so a plain prompt ends its turn at once. The
 // program ends when its stdin closes.
@@ -139,6 +142,17 @@ async function runStep(words: string[], stop: AbortSignal): Promise<void> {
       send({ type: "text", id: arg, text: i === 0 ? word : ` ${word}` });
       await wait(Number(ms) / said.length, stop);
     }
+  } else if (verb === "run") {
+    const command = words.slice(1).join(" ");
+    send({ type: "call-start", id, tool: "Bash", title: command });
+    // stdout carries the harness's lines, so the command's goes to stderr.
+    const child = Bun.spawn(["sh", "-c", command], {
+      stdin: "ignore",
+      stdout: 2,
+      stderr: "inherit",
+    });
+    await child.exited;
+    send({ type: "call-end", id });
   } else if (verb === "clear") {
     send(named("conversation", crypto.randomUUID()));
   } else if (verb === "exit") {

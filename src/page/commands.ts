@@ -12,7 +12,6 @@ import {
   type Context,
   LOG,
   NOTES,
-  OLD_NOTES,
   OVERVIEW,
   QUOTA,
   SEARCH,
@@ -98,7 +97,6 @@ export type PageTableName =
   | "quota"
   | "search"
   | "notes"
-  | "old-notes"
   | "status"
   | "status-log"
   | "log";
@@ -121,7 +119,6 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   quota: "Quota",
   search: "Search",
   notes: "Notes",
-  "old-notes": "Notes",
   status: "Status & Logs",
   "status-log": "Status & Logs",
   log: "Branching",
@@ -343,7 +340,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
 
   // Notes
   notes: { mx: "note-open-page", section: "Notes" },
-  "old-notes": { mx: "note-open-old-page", section: "Notes" },
   // The notes page (notes.ts): its tree, its document, and the document's edit.
   "open-row": { mx: "note-open-row", section: "Notes" },
   "close-row": { mx: "note-close-row", section: "Notes" },
@@ -359,6 +355,33 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "list-notes": { mx: "note-list-all", section: "Notes" },
   "insert-note-links": { mx: "note-insert-links", section: "Notes" },
   "note-block": { mx: "note-add-on-block", section: "Notes" },
+  "note-file": { mx: "note-pick-file", section: "Notes", tag: "editor" },
+  "move-note": { mx: "note-move", section: "Notes", tag: "note" },
+  "promote-heading": {
+    mx: "note-promote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "demote-heading": {
+    mx: "note-demote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-up": {
+    mx: "note-move-subtree-up",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-down": {
+    mx: "note-move-subtree-down",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-heading": {
+    mx: "note-insert-heading",
+    section: "Notes",
+    tag: "editor",
+  },
   "into-note": { mx: "note-focus-margin", section: "Notes" },
   "toggle-margin": { mx: "note-toggle-margin", section: "Notes" },
   "leave-notes": { mx: "note-leave-margin", section: "Notes", tag: "note" },
@@ -374,7 +397,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "open-note": { mx: "note-open", section: "Notes", tag: "note" },
   "edit-note": { mx: "note-edit", section: "Notes", tag: "note" },
-  "leave-note": { mx: "note-leave-edit", section: "Notes", tag: "note" },
   "next-note": { mx: "note-next", section: "Notes", tag: "note" },
   "previous-note": { mx: "note-previous", section: "Notes", tag: "note" },
   "next-link": { mx: "note-next-link", section: "Notes", tag: "note" },
@@ -386,12 +408,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "note-source": { mx: "note-goto-source", section: "Notes", tag: "note" },
   "copy-note-link": { mx: "note-copy-link", section: "Notes", tag: "note" },
   "copy-note-quote": { mx: "note-copy-quote", section: "Notes", tag: "note" },
-  "note-in-editor": { mx: "note-edit-file", section: "Notes", tag: "note" },
-  "add-note": { mx: "note-add", section: "Notes" },
-  "add-section": { mx: "note-section-new", section: "Notes" },
-  "rename-section": { mx: "note-section-rename", section: "Notes" },
-  "delete-section": { mx: "note-section-delete", section: "Notes" },
-  "show-state": { mx: "note-filter-state", section: "Notes" },
+  "filter-state": { mx: "note-filter-tree-state", section: "Notes" },
+  "filter-tag": { mx: "note-filter-tree-tag", section: "Notes" },
 
   // Pins
   "all-pins": { mx: "pin-list-all", section: "Pins" },
@@ -739,26 +757,8 @@ const PAGE_OVERRIDES: Partial<
     "delete-note": { mx: "note-delete", section: "Notes" },
     "note-source": { mx: "note-goto-source", section: "Notes" },
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
-  },
-  "old-notes": {
-    // On /old-notes, edit runs openNoteFile (same as note-in-editor), and next/previous-note move by row.
-    edit: { mx: "note-edit-file", section: "Notes" },
-    "note-in-editor": { mx: "note-edit-file", section: "Notes" },
-    "next-note": { mx: "nav-next-row", section: "Navigation" },
-    "previous-note": { mx: "nav-previous-row", section: "Navigation" },
-    // On /old-notes, note-context commands are primary to the page, so drop the "note" scope tag.
-    "open-note": { mx: "note-open", section: "Notes" },
-    "edit-note": { mx: "note-edit", section: "Notes" },
-    "leave-note": { mx: "note-leave-edit", section: "Notes" },
-    "next-link": { mx: "note-next-link", section: "Notes" },
-    "previous-link": { mx: "note-previous-link", section: "Notes" },
-    "toggle-task": { mx: "note-toggle-task", section: "Notes" },
-    "toggle-note-done": { mx: "note-toggle-done", section: "Notes" },
-    "note-labels": { mx: "note-edit-labels", section: "Notes" },
-    "delete-note": { mx: "note-delete", section: "Notes" },
-    "note-source": { mx: "note-goto-source", section: "Notes" },
-    "copy-note-link": { mx: "note-copy-link", section: "Notes" },
-    "copy-note-quote": { mx: "note-copy-quote", section: "Notes" },
+    "move-note": { mx: "note-move", section: "Notes" },
+    search: { mx: "note-search-tree", section: "Notes" },
   },
 };
 
@@ -773,7 +773,6 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [QUOTA, "quota"],
   [SEARCH, "search"],
   [NOTES, "notes"],
-  [OLD_NOTES, "old-notes"],
   [STATUS, "status"],
   [STATUS_LOG, "status-log"],
   [LOG, "log"],

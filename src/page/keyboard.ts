@@ -221,12 +221,12 @@ export interface KeyPage<T extends Table> {
   /** The selector of the page's merge box (merge-box.ts). While the focus is in it, the "merge" bindings apply. */
   merge?: string;
   /**
-   * The page's notes (note.ts): while the focus is in a note's text field,
+   * The page's notes (notes.ts, cards.ts): while the focus is in a note's text field,
    * which `editor` selects, the "note-editor" bindings apply, and then the
    * "writing" ones, as in the prompt box. While the cursor is in a note's
    * rendered text (`has`), the "note" bindings come before the list's.
    */
-  notes?: { editor: string; has(): boolean };
+  notes?: { editor?: string; has(): boolean };
   /**
    * The page's cursor in its text, as the conversation page's (point.ts),
    * for the keys of the list. `commands` are the editing commands that the
@@ -4271,7 +4271,7 @@ function contexts(): Context[] {
   if (panel?.contains(focus)) return ["panel", "writing", "text", "everywhere"];
   if (editor && focus?.closest(editor))
     return ["editor", "writing", "text", "everywhere"];
-  if (notes && focus?.closest(notes.editor))
+  if (notes?.editor && focus?.closest(notes.editor))
     return ["note-editor", "writing", "text", "everywhere"];
   if (isTextField(focus)) return ["text", "everywhere"];
   if (notes?.has()) return ["note", "list", "everywhere"];

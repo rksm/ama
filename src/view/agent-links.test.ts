@@ -7,6 +7,7 @@ import {
   logLink,
   logMarkdownLink,
   logOfLink,
+  noteLinkText,
 } from "./agent-links.ts";
 
 test("logLink, logOfLink, logApiPath, and logBufferPath cover all seven kinds", () => {
@@ -225,4 +226,13 @@ test("logOfLink rejects invalid kinds, malformed syntax, bad query params, and p
   for (const url of bad) {
     expect(logOfLink(url)).toBeNull();
   }
+});
+
+test("noteLinkText writes an id: link in org and a note link in Markdown (D10)", () => {
+  expect(noteLinkText("tide-pool", "Tide [pool] plan", true)).toBe(
+    "[[id:tide-pool][Tide {pool} plan]]",
+  );
+  expect(noteLinkText("tide-pool", "Tide [pool] plan", false)).toBe(
+    "[Tide \\[pool\\] plan](ama:note:tide-pool)",
+  );
 });

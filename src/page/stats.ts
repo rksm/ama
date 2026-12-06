@@ -276,7 +276,7 @@ const LEDGER: [string, RowId[]][] = [
   ["Speed", ["took", "took90", "first", "longest"]],
   [
     "Tokens and cost",
-    ["tokens", "output", "subTokens", "cache", "cost", "perPrompt"],
+    ["tokens", "output", "subTokens", "cache", "cost", "piCost", "perPrompt"],
   ],
   ["Errors", ["errors", "failed", "statuses"]],
   ["Tools", ["calls", "callsPerPrompt", "tools"]],
@@ -554,7 +554,8 @@ export function openStats(
 
     /** A stat's cell "By harness": the shares as one thin bar, or each harness's value. */
     function byHarness(measure: Measure, shown: readonly StatTurn[]): string {
-      const by = groupBy(shown, (t) => t.harness);
+      const rows = measure.scope ? shown.filter(measure.scope) : shown;
+      const by = groupBy(rows, (t) => t.harness);
       if (measure.adds) {
         return byHarnessParts(
           by.map((g) => ({ key: g.key, value: measure.of(g.turns) ?? 0 })),
@@ -1086,10 +1087,14 @@ export function openStats(
         const dimension = box.dataset.dimension as Dimension;
         const only = filter.only[dimension] ?? [];
         // The chart of a dimension shows what the other filters leave, so its own filter can widen again.
-        const by = groupBy(
-          select(turns, filter, range, dimension),
-          DIMENSIONS[dimension].of,
-        );
+        const pool = select(turns, filter, range, dimension);
+        const scoped = measure.scope ? pool.filter(measure.scope) : pool;
+        const by = groupBy(scoped, DIMENSIONS[dimension].of);
+        if (measure.scope) {
+          by.sort(
+            (a, b) => (measure.of(b.turns) ?? 0) - (measure.of(a.turns) ?? 0),
+          );
+        }
         box.innerHTML = barsHtml(
           by.slice(0, 6).map((g) => ({
             key: g.key,

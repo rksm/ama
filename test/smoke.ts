@@ -6,11 +6,12 @@
 // image and a file, a read, and an unread reach the agent through the
 // dashboard's HTTP API. The test stops only the units of its own session.
 //
-// It also runs the CLI against the dashboard: GET /api/agents, a refresh
-// that waits for its summary, and `ama notes`, which takes a note on the
-// agent into the state folder's notes. An org note that POST /api/org/notes
+// It also runs the CLI against the dashboard: GET /api/agents, and a
+// refresh that waits for its summary. An org note that POST /api/org/notes
 // writes, its change by hand, and a change of notes-dir reach the SSE
-// stream. Then it closes agents through the dashboard
+// stream, and a note that an agent adds with `ama notes add --here` on the
+// files of the folder that the dashboard named to the machine shows for the
+// agent's conversation. Then it closes agents through the dashboard
 // and finds them in GET /api/closed and in `ama closed`. `ama search` finds
 // a closed agent's and an outside session's text through GET /api/search
 // and the machine's own `ama agent search`, in a home folder of the test's.
@@ -40,6 +41,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { machineNotes } from "../src/notes/machine.ts";
 import { claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import type { LiveMessage, OlderPage } from "../src/server/conversation.ts";
 import { testMcpBackend } from "../src/server/fixtures/mcp.ts";
@@ -47,8 +49,11 @@ import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
-import type { Note } from "../src/view/notes.ts";
-import type { OrgChangeAnswer, OrgHead } from "../src/view/org.ts";
+import type {
+  OrgChangeAnswer,
+  OrgHead,
+  OrgNotesJson,
+} from "../src/view/org.ts";
 import type { SearchAnswerJson } from "../src/view/search.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import { fakeConfigProfile, fakeSession, waitFor } from "./fake-session.ts";
@@ -66,7 +71,6 @@ const MACHINE = session.target.label;
 const seen = {
   workspaces: [] as WorkspaceView[],
   agents: new Map<string, AgentView>(),
-  notes: new Map<string, Note>(),
   /** The tied org notes. */
   org: [] as OrgHead[],
 };
@@ -80,10 +84,6 @@ function apply(change: Change) {
   } else if (change.type === "agents") {
     for (const a of change.upsert) seen.agents.set(a.record.id, a);
     for (const paneId of change.remove) seen.agents.delete(paneId);
-  } else if (change.type === "notes") {
-    if (change.full) seen.notes.clear();
-    for (const note of change.notes) seen.notes.set(note.id, note);
-    for (const id of change.gone) seen.notes.delete(id);
   } else if (change.type === "org") {
     const kept = change.full
       ? []
@@ -407,55 +407,6 @@ test("the CLI and GET /api/agents show the agent, and a refresh waits for its su
   expect(bad.stderr).toContain('no machine "nowhere"');
 }, 40_000);
 
-test("ama notes takes a note on the agent, which the SSE stream and the notes' folder show", async () => {
-  const added = await cli(
-    "notes",
-    "add",
-    "--title",
-    "Smoke note",
-    "--label",
-    "smoke",
-    "--source",
-    `ama:${paneId}`,
-    "--body",
-    "- [ ] check the echo",
-  );
-  expect([added.code, added.stderr]).toEqual([0, ""]);
-  const id = /^Made note (\S+): Smoke note$/m.exec(added.stdout)?.[1] ?? "";
-  expect(id).toMatch(/^smoke-note-/);
-  await waitFor(() => seen.notes.has(id), "the note on the SSE stream");
-  expect(seen.notes.get(id)?.sources).toEqual([
-    {
-      link: `ama:${MACHINE}:${paneId}`,
-      agent: "smoke worker",
-      workspace: "smoke",
-      what: null,
-    },
-  ]);
-
-  const appended = await cli("notes", "append", id, "--text", "Echo works.");
-  expect(appended.code).toBe(0);
-  expect((await cli("notes", "done", id)).code).toBe(0);
-  const listed = await cli(
-    "notes",
-    "list",
-    "--agent",
-    `${MACHINE}:${paneId}`,
-    "--state",
-    "done",
-    "--format",
-    "json",
-  );
-  const { notes } = JSON.parse(listed.stdout) as { notes: Note[] };
-  expect(notes.map((n) => [n.id, n.body, n.done])).toEqual([
-    [id, "# Smoke note\n\n- [ ] check the echo\n\nEcho works.\n", true],
-  ]);
-  const file = readFileSync(join(STATE_DIR, "notes", `${id}.md`), "utf8");
-  expect(file).toContain("done: true");
-  expect(file).toEndWith("Echo works.\n");
-  await waitFor(() => seen.notes.get(id)?.done === true, "the done note");
-}, 30_000);
-
 test("an org note that a route writes, and its change by hand, reach the SSE stream, as the notes of a new notes-dir do", async () => {
   const base = dashboard?.url;
   if (!base) throw new Error("no dashboard");
@@ -517,6 +468,64 @@ test("an org note that a route writes, and its change by hand, reach the SSE str
     () => head("Smoke org note, by hand") !== undefined,
     "the notes of the state folder again",
   );
+}, 30_000);
+
+test("a fake agent adds a note with ama notes add --here, and the dashboard shows it for the conversation", async () => {
+  const base = dashboard?.url;
+  if (!base) throw new Error("no dashboard");
+  // The dashboard named the notes folder to the machine at its connect, and
+  // again after each change of notes-dir.
+  await waitFor(async () => {
+    const named = await machineNotes(process.env);
+    return typeof named !== "string" && named.dir === join(STATE_DIR, "notes");
+  }, "notes.json with the state folder's notes");
+  const proc = Bun.spawn(
+    [
+      "bun",
+      join(import.meta.dir, "..", "src", "main.ts"),
+      "notes",
+      "add",
+      "--title",
+      "Smoke agent note",
+      "--here",
+      "--body",
+      "- [ ] check the echo",
+    ],
+    {
+      env: { ...process.env, AMA_AGENT: paneId },
+      cwd: session.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  expect([code, stderr]).toEqual([0, ""]);
+  const id = /^Made note (\S+) in agents\/\S+\/ama\.org:/.exec(stdout)?.[1];
+  expect(id).toMatch(/^smoke-agent-note-/);
+  await waitFor(
+    () => seen.org.some((h) => h.title === "Smoke agent note"),
+    "the agent's note on the SSE stream",
+  );
+  const res = await fetch(
+    new URL(`api/org/notes?agent=${MACHINE}:${paneId}`, base),
+  );
+  const { notes } = (await res.json()) as OrgNotesJson;
+  expect(
+    notes
+      .filter((n) => n.id === id)
+      .map((n) => [n.title, n.text, n.tie, n.file.startsWith("agents/")]),
+  ).toEqual([
+    [
+      "Smoke agent note",
+      "Smoke agent note\n- [ ] check the echo",
+      { source: `ama:${MACHINE}:${paneId}`, range: null, from: paneId },
+      true,
+    ],
+  ]);
 }, 30_000);
 
 test("closed agents show in GET /api/closed and in the CLI", async () => {

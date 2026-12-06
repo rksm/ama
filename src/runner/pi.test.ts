@@ -620,6 +620,71 @@ test("a dialog goes away when its time has passed", async () => {
   expect((await pi.next("exit")).code).toBe(0);
 });
 
+test("get_session_stats reports session cost even after compaction, and entry_appended usage re-reads it", async () => {
+  const recording = join(root, "cost.jsonl");
+  await writeFile(
+    recording,
+    [
+      { dir: "in", msg: { id: "1", type: "get_state" } },
+      out({ id: "1", command: "get_state", data: { sessionFile: "/s.jsonl" } }),
+      { dir: "in", msg: { id: "2", type: "get_session_stats" } },
+      // Right after compaction, contextUsage.tokens is null, but cost still arrives.
+      out({
+        id: "2",
+        command: "get_session_stats",
+        data: {
+          cost: 0.0042,
+          tokens: { input: 5000, output: 120, cacheRead: 12000, cacheWrite: 0 },
+          contextUsage: { tokens: null, contextWindow: 1048576, percent: null },
+        },
+      }),
+      // Between turns, idle cache warming emits entry_appended with type "usage".
+      {
+        dir: "out",
+        msg: {
+          type: "entry_appended",
+          entry: { type: "usage", kind: "cache_warm" },
+        },
+      },
+      { dir: "in", msg: { id: "3", type: "get_session_stats" } },
+      out({
+        id: "3",
+        command: "get_session_stats",
+        data: {
+          cost: 0.0051,
+          tokens: { input: 5000, output: 120, cacheRead: 20000, cacheWrite: 0 },
+          contextUsage: { tokens: 5120, contextWindow: 1048576, percent: 0.5 },
+        },
+      }),
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  const pi = await start(recording);
+  expect(await pi.next("cost")).toEqual({
+    type: "cost",
+    cost: {
+      usd: 0.0042,
+      input: 5000,
+      cacheRead: 12000,
+      cacheWrite: 0,
+      output: 120,
+    },
+  });
+  expect(await pi.next("cost")).toEqual({
+    type: "cost",
+    cost: {
+      usd: 0.0051,
+      input: 5000,
+      cacheRead: 20000,
+      cacheWrite: 0,
+      output: 120,
+    },
+  });
+  await pi.adapter.stop();
+  expect((await pi.next("exit")).code).toBe(0);
+});
+
 function conversation(value: string) {
   return {
     source: "ama:pi",

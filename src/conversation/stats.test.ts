@@ -215,3 +215,113 @@ test("a merge of turns counts nowhere, and a merge as a prompt is a turn", () =>
     first: 2,
   });
 });
+
+test("late Pi spend adds cost without stretching took or overwriting model, and abandoned branches count", () => {
+  const fold = emptyFold();
+  const piLines = [
+    // Spend before the first prompt is dropped cleanly.
+    {
+      type: "usage",
+      id: "u0",
+      parentId: null,
+      timestamp: at(0),
+      usage: {
+        input: 50,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        cost: { total: 0.001 },
+      },
+    },
+    {
+      type: "message",
+      id: "p1",
+      parentId: "u0",
+      timestamp: at(10),
+      message: { role: "user", content: "first" },
+    },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "p1",
+      timestamp: at(14),
+      message: {
+        role: "assistant",
+        provider: "openrouter",
+        model: "z-ai/glm-5.3-flash",
+        content: [{ type: "text", text: "done" }],
+        usage: {
+          input: 100,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 120,
+          cost: { total: 0.002 },
+        },
+      },
+    },
+    // Idle cache warming 20 minutes later adds spend without stretching `took`.
+    {
+      type: "usage",
+      id: "u1",
+      parentId: "a1",
+      timestamp: at(1210),
+      kind: "cache_warm",
+      provider: "openrouter",
+      model: "other/helper",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 400,
+        cacheWrite: 0,
+        cost: { total: 0.0005 },
+      },
+    },
+    // Rewind to a new branch from u0: the abandoned branch above still counts.
+    {
+      type: "message",
+      id: "p2",
+      parentId: "u0",
+      timestamp: at(1300),
+      message: { role: "user", content: "second" },
+    },
+    {
+      type: "message",
+      id: "a2",
+      parentId: "p2",
+      timestamp: at(1303),
+      message: {
+        role: "assistant",
+        provider: "openrouter",
+        model: "z-ai/glm-5.3-flash",
+        content: [{ type: "text", text: "again" }],
+        usage: {
+          input: 80,
+          output: 10,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 90,
+          cost: { total: 0.001 },
+        },
+      },
+    },
+  ];
+  foldTurns(
+    fold,
+    parseLines(piLines.map((l) => JSON.stringify(l)).join("\n"), "pi"),
+  );
+  expect(fold.turns).toHaveLength(2);
+  expect(fold.turns[0]).toMatchObject({
+    took: 4,
+    model: "z-ai/glm-5.3-flash",
+    input: 100,
+    cacheRead: 400,
+    output: 20,
+  });
+  expect(fold.turns[0]?.cost).toBeCloseTo(0.0025, 6);
+  expect(fold.turns[1]).toMatchObject({
+    took: 3,
+    model: "z-ai/glm-5.3-flash",
+    cost: 0.001,
+  });
+});

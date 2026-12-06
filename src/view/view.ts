@@ -152,8 +152,7 @@ export function readLabelTerm(term: string): {
 
 /**
  * The sorted terms of a label filter's query value, such as
- * "herdr,!urgent", or why it names none. The overview's agents and the
- * notes (src/view/notes.ts) share the filter.
+ * "herdr,!urgent", or why it names none, for the overview's agents.
  */
 export function readLabelFilter(value: string | null): string[] | string {
   const labels = [...new Set((value ?? "").split(",").filter(Boolean))].sort();

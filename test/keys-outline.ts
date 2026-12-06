@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { OlderPage } from "../src/server/conversation.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
+  cdp,
   js,
   load,
   press,
@@ -341,6 +342,102 @@ test("a parent that the filters hide stays as a slim row, so the tree keeps its 
   await select(header);
   await press("^");
   expect(await selected()).toEqual([`agent local/${b}`]);
+});
+
+test("in compact view, branch rows indent and their stems and guides align with the status dots", async () => {
+  type Geom = {
+    dot: { left: number; cx: number; cy: number; bottom: number };
+    stem: { left: number; cx: number; top: number } | null;
+    own: { cls: string; left: number; right: number; bottom: number } | null;
+  };
+  const geom = (id: string) =>
+    js<Geom>(`(() => {
+      const tr = ${row(id)};
+      const dot = tr.querySelector(".dot").getBoundingClientRect();
+      const stem = tr.querySelector(".stem")?.getBoundingClientRect();
+      const own = tr.querySelector(".guides i:last-child");
+      const rect = own?.getBoundingClientRect();
+      return {
+        dot: { left: dot.left, cx: (dot.left + dot.right) / 2, cy: (dot.top + dot.bottom) / 2, bottom: dot.bottom },
+        stem: stem ? { left: stem.left, cx: (stem.left + stem.right) / 2, top: stem.top } : null,
+        own: rect ? { cls: own.className, left: rect.left, right: rect.right, bottom: rect.bottom } : null,
+      };
+    })()`);
+
+  try {
+    await overview("?sort=age-desc");
+    await press("t");
+    await press("c");
+    await until(
+      `document.querySelector(".buffer.overview").classList.contains("compact")`,
+    );
+
+    for (const width of [1280, 800]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 700,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      const r = await geom("relay");
+      const m = await geom(b);
+      const w = await geom("review");
+      const h = await geom(header);
+
+      // Each level indents its dot by a full step.
+      expect(m.dot.left - r.dot.left).toBeGreaterThanOrEqual(14);
+      expect(w.dot.left - m.dot.left).toBeGreaterThanOrEqual(14);
+      expect(Math.abs(h.dot.left - w.dot.left)).toBeLessThan(1);
+
+      // Each parent's stem leaves under the center of its dot, and lines up with its children's guides.
+      if (!r.stem || !m.stem || !m.own || !w.own || !h.own) {
+        throw new Error("expected compact outline stems and guides");
+      }
+      expect(r.stem.top).toBeGreaterThan(r.dot.bottom);
+      expect(Math.abs(r.stem.cx - r.dot.cx)).toBeLessThan(1);
+      expect(Math.abs(m.stem.cx - m.dot.cx)).toBeLessThan(1);
+      expect(Math.abs(m.own.left - r.stem.left)).toBeLessThan(0.5);
+      expect(Math.abs(w.own.left - m.stem.left)).toBeLessThan(0.5);
+      expect(Math.abs(h.own.left - m.stem.left)).toBeLessThan(0.5);
+
+      // The horizontal arm stops before the child's dot and elbows meet the dot's middle.
+      expect(m.own.right).toBeLessThan(m.dot.left);
+      expect(h.own.right).toBeLessThan(h.dot.left);
+      expect(Math.abs(m.own.bottom - m.dot.cy)).toBeLessThan(1.5);
+      expect(Math.abs(h.own.bottom - h.dot.cy)).toBeLessThan(1.5);
+    }
+
+    // A slim ancestor in compact view keeps its elbow centered on its status dot.
+    await overview("?status=working");
+    if (
+      !(await js<boolean>(
+        `document.querySelector(".buffer.overview").classList.contains("compact")`,
+      ))
+    ) {
+      await press("t");
+      await press("c");
+      await until(
+        `document.querySelector(".buffer.overview").classList.contains("compact")`,
+      );
+    }
+    const slimB = await geom(b);
+    if (!slimB.own) throw new Error("expected guide on slim compact row");
+    expect(Math.abs(slimB.own.bottom - slimB.dot.cy)).toBeLessThan(1.5);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+    await overview("?sort=age-desc");
+    if (
+      await js<boolean>(
+        `document.querySelector(".buffer.overview").classList.contains("compact")`,
+      )
+    ) {
+      await press("t");
+      await press("c");
+      await until(
+        `!document.querySelector(".buffer.overview").classList.contains("compact")`,
+      );
+    }
+  }
 });
 
 test("grouped by status, the rows stand flat, and a branch names its line of parents", async () => {

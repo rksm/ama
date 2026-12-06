@@ -91,6 +91,14 @@ export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
       continue;
     }
     if (fold.merging) continue;
+    // Non-context spend (such as Pi's idle cache warming, compaction, or
+    // nested tool usage) adds to the active turn without stretching `took`
+    // (cache warming can arrive up to 30 minutes after a turn ended).
+    if (item.kind === "spend") {
+      const turn = fold.turns.at(-1);
+      if (turn) spend(fold, turn, item.spent);
+      continue;
+    }
     // A merge as a prompt is a divider, and the target's turn on it.
     const prompt =
       item.kind === "prompt" || (item.kind === "divider" && item.merge)

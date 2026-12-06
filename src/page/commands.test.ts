@@ -13,7 +13,6 @@ import {
   CONVERSATION,
   LOG,
   NOTES,
-  OLD_NOTES,
   OVERVIEW,
   QUOTA,
   SEARCH,
@@ -31,7 +30,6 @@ const PAGE_TABLES: [PageTableName, Table][] = [
   ["quota", QUOTA],
   ["search", SEARCH],
   ["notes", NOTES],
-  ["old-notes", OLD_NOTES],
   ["status", STATUS],
   ["status-log", STATUS_LOG],
   ["log", LOG],
@@ -90,22 +88,6 @@ describe("commands.ts", () => {
     expect(entries.find((e) => e.label === "note-list-all")?.doc).toBe(
       "List all notes",
     );
-  });
-
-  test("old notes page deduplicates edit/note-in-editor and next-note/next-row", () => {
-    const entries = buildMxEntries({
-      table: OLD_NOTES,
-      page: "old-notes",
-      contexts: ["note", "list", "everywhere"],
-      run: (name) => name,
-    });
-    expect(entries.filter((e) => e.label === "note-edit-file")).toHaveLength(1);
-    expect(entries.filter((e) => e.label === "nav-next-row")).toHaveLength(1);
-    expect(entries.filter((e) => e.label === "nav-previous-row")).toHaveLength(
-      1,
-    );
-    expect(entries.find((e) => e.label === "edit-in-editor")).toBeUndefined();
-    expect(entries.find((e) => e.label === "note-next")).toBeUndefined();
   });
 
   test("focus-local section floats to the top, and noisy sections stay at the bottom", () => {
@@ -194,28 +176,6 @@ describe("commands.ts", () => {
     expect(commandSlug("last 24 hours")).toBe("last-24-hours");
     expect(commandSlug("My Workspace (prod)")).toBe("my-workspace-prod");
     expect(commandSlug("   ")).toBe("item");
-  });
-
-  test("copy-quote wins on a conversation block and note-copy-quote wins inside a note", () => {
-    const onBlock = buildMxEntries({
-      table: CONVERSATION,
-      page: "conversation",
-      contexts: ["list", "everywhere"],
-      run: (name) => name,
-    }).map((e) => e.label);
-    expect(onBlock.indexOf("copy-quote")).toBeLessThan(
-      onBlock.indexOf("note-copy-quote"),
-    );
-
-    const inNote = buildMxEntries({
-      table: CONVERSATION,
-      page: "conversation",
-      contexts: ["note", "list", "everywhere"],
-      run: (name) => name,
-    }).map((e) => e.label);
-    expect(inNote.indexOf("note-copy-quote")).toBeLessThan(
-      inNote.indexOf("copy-quote"),
-    );
   });
 
   test("SECTION_ORDER has no duplicates", () => {

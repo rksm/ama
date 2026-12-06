@@ -8,7 +8,7 @@
 import type { Link } from "../ai/summary.ts";
 import type { ContextUse } from "../conversation/entries.ts";
 import type { ModelSetting } from "../conversation/model.ts";
-import type { ToolCall } from "../runner/record.ts";
+import type { AgentRecord, ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
 import type { Pin } from "./pins.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
@@ -126,6 +126,8 @@ export interface ClosedAgentJson {
   model: ModelSetting | null;
   /** How full the model's context was when the agent closed, or null when unknown. */
   context: ContextUse | null;
+  /** The session's accumulated cost when the agent closed, or null when absent. */
+  cost?: AgentRecord["cost"] | null;
   /** A shell command for the entry's machine that resumes the session in its directory. */
   resume: string | null;
   /**

@@ -23,7 +23,6 @@ export type BufferKind =
   | "quota"
   | "search"
   | "notes"
-  | "old-notes"
   | "status"
   | "status-log"
   | "agent"
@@ -38,7 +37,6 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/quota$/, "quota"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
-  [/^\/old-notes$/, "old-notes"],
   [/^\/status$/, "status"],
   [/^\/agents\/[^/]+\/[^/]+$/, "agent"],
   [/^\/agents\/[^/]+\/[^/]+\/subagents\/[^/]+$/, "subagent"],
@@ -129,7 +127,7 @@ export interface Place {
   anchor?: { key: string; y: number };
   /** The text selection or cursor in a conversation's blocks (point.ts). */
   text?: TextSelection;
-  /** The cursor in the text of the note beside a block, when the keys were in it (margin-notes.ts). */
+  /** The cursor in the text of the note beside a block, when the keys were in it (cards.ts). */
   note?: TextSelection;
   /** The cursor and selection in the page's prompt box (agent-panel.ts). */
   prompt?: FieldSelection;
@@ -442,7 +440,6 @@ export function rankBuffers({
     "/quota",
     "/search",
     "/notes",
-    "/old-notes",
     "/status",
     ...open,
     ...closed,

@@ -263,18 +263,25 @@
       text-indent: 0;
     }
   }
-  tr.agent.compact > td {
-    --step: 14px;
-    padding-left: calc(10px + var(--depth, 0) * var(--step));
-  }
-  tr.agent.compact .guides {
-    left: 8px;
+  /* Compact rows sit in a single cell over the whole row: the guides and
+     stem follow the cell's own --guide-pad and --step (set at the end of the
+     scope so its padding-left beats style.css without descending specificity)
+     and meet each row's status dot at its middle. */
+  #agents tr.agent.compact .guides {
+    left: calc(var(--guide-pad) - 1.75px);
     --at: 50%;
+  }
+  #agents tr.agent.compact .guides i.elbow {
+    height: calc(var(--at) + 1.75px);
+  }
+  #agents tr.agent.compact .guides i.tee::after {
+    top: calc(var(--at) - 0.75px);
+    width: calc(var(--step) - 9.5px);
   }
   /* A compact row is one line: the stem leaves under its status dot. */
   #agents tr.agent.compact .stem {
     top: calc(50% + 7px);
-    left: calc(14px + var(--depth, 0) * var(--step));
+    left: calc(var(--guide-pad) + 4.25px + var(--depth, 0) * var(--step));
   }
   /* The mark of a branch (⑂) or a worker (↳) before its name, and the line
      under its ID that names where it left its parent. */
@@ -361,7 +368,7 @@
     color: var(--dim);
     font-size: 13px;
   }
-  #agents tr.slim .guides {
+  #agents tr.slim:not(.compact) .guides {
     --at: 12px;
   }
   #agents tr.slim td.status .badge {
@@ -887,6 +894,19 @@
       content: "";
       position: absolute;
       inset: -17px;
+    }
+  }
+  /* Compact row outline indentation: beats style.css's :first-child and
+     narrow-row cell padding, and lives after the other td rules. */
+  .top + main #agents tr.agent.compact > td:first-child {
+    --guide-pad: 2ch;
+    --step: 18px;
+    padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+  }
+  @container (max-width: 1050px) {
+    .top + main #agents tr.agent.compact > td:first-child {
+      --guide-pad: 12px;
+      --step: 16px;
     }
   }
 }

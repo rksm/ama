@@ -22,7 +22,6 @@ import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
-import type { NotesChange } from "./notes.ts";
 import type { ModelChoice } from "./programs.ts";
 import type {
   RecordView,
@@ -299,9 +298,7 @@ export type Change =
   | { type: "snippets"; problems: string[] }
   /** The model accounts' quota after each fetch (quota.ts), and why the last fetch failed. The stream sends it after the snippets. */
   | { type: "quota"; quota: QuotaJson | null; error: string | null }
-  /** The notes that changed or went, and the problems of the notes' folder (notes.ts). The stream sends all of them after the quota. */
-  | ({ type: "notes" } & NotesChange)
-  /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the notes. */
+  /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the quota. */
   | ({ type: "org" } & OrgChangeJson)
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
@@ -869,11 +866,6 @@ export class Store {
   setSnippets(snippets: Snippets): void {
     this.snippets = snippets;
     this.emit(this.snippetsChange());
-  }
-
-  /** Tells the pages of a change of the notes. */
-  notesChanged(change: NotesChange): void {
-    this.emit({ type: "notes", ...change });
   }
 
   /** Tells the pages of a change of the org notes. */

@@ -66,6 +66,18 @@ export interface AgentRecord {
    */
   handled: HandledRequest[];
   context: { tokens: number; window: number } | null;
+  /**
+   * The session's accumulated cost in dollars and cumulative tokens, as Pi's
+   * `get_session_stats` reports it while cost > 0. Absent for other harnesses,
+   * while zero, and in records of older runners.
+   */
+  cost?: {
+    usd: number;
+    input: number;
+    cacheRead: number;
+    cacheWrite: number;
+    output: number;
+  };
   /** What Robert should know, such as a request that the runner declined. */
   notes: { at: number; text: string }[];
   /** The newest runner. Stays after it ends; null before the first one. */
@@ -567,6 +579,15 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
   context: orNull(hasFields({ tokens: isNumber, window: isNumber })),
+  cost: (v) =>
+    isAbsent(v) ||
+    hasFields({
+      usd: (n) => isNumber(n) && (n as number) >= 0,
+      input: isCount,
+      cacheRead: isCount,
+      cacheWrite: isCount,
+      output: isCount,
+    })(v),
   notes: isList(hasFields({ at: isTime, text: isText })),
   run: orNull(
     hasFields({

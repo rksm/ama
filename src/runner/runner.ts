@@ -116,7 +116,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { writeSkills } from "./skills.ts";
+import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
   bootId,
@@ -646,6 +646,7 @@ export async function startRunner(
           // window of its own, and it reports its own MCP servers.
           Object.assign(record, naming.setup, {
             context: null,
+            cost: undefined,
             background: [],
             mcpIssues: undefined,
           });
@@ -687,6 +688,12 @@ export async function startRunner(
       case "context":
         record.context = { tokens: event.tokens, window: event.window };
         break;
+      case "cost": {
+        const next = event.cost ?? undefined;
+        if (JSON.stringify(record.cost) === JSON.stringify(next)) return;
+        record.cost = next;
+        break;
+      }
       case "settings":
         Object.assign(record, event.settings);
         break;
@@ -1070,6 +1077,11 @@ export async function startRunner(
       };
       return harnessProcess;
     };
+    // The list of the project's notes is as of a start: an attach keeps the
+    // harness that started with its own.
+    const instructions = attach
+      ? undefined
+      : await startInstructions(record.cwd, env);
     const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${as.harness}`);
@@ -1100,6 +1112,7 @@ export async function startRunner(
       cwd: record.cwd,
       env: setup.env,
       dir,
+      instructions,
       from,
       model: as.model,
       effort: as.effort,
@@ -1751,6 +1764,7 @@ export async function startRunner(
         adapter = null;
         generation += 1;
         record.conversation = to;
+        record.cost = undefined;
         // The harness that asked them is gone.
         record.requests = [];
         setActivity("starting");
@@ -1789,6 +1803,7 @@ export async function startRunner(
         // The new conversation starts empty, so how full the old one was no
         // longer holds. It has no chain, since naming stays null.
         record.context = null;
+        record.cost = undefined;
         await (adapter as Adapter).clear();
         return accept(r);
       },
