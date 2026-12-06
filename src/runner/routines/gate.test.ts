@@ -30,6 +30,7 @@ function record(over: Partial<RoutineRecord> = {}): RoutineRecord {
     broken: null,
     waiting: [],
     pending: [],
+    unseen: [],
     openRun: null,
     runs: 0,
     keeper: null,
@@ -38,7 +39,11 @@ function record(over: Partial<RoutineRecord> = {}): RoutineRecord {
   };
 }
 
-const watch = (line: EventLine) => ({ line, source: "watch" as const });
+const watch = (line: EventLine) => ({
+  line,
+  source: "watch" as const,
+  planned: now,
+});
 
 test("a second look at an event, and the script's drops by reason", () => {
   const lines = [

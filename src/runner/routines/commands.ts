@@ -5,6 +5,8 @@
 // each minute.
 
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -29,7 +31,7 @@ import {
   repoDir,
   routineDir,
 } from "./files.ts";
-import { git } from "./git.ts";
+import { git, withRepo } from "./git.ts";
 import { ownOutbox, writeRequest } from "./outbox.ts";
 import {
   addEvents,
@@ -60,11 +62,13 @@ export const USAGE = `Usage:
       starts no run (P9).
   ama routine resume NAME [--skip]
       Turns a routine on, on trial, or resumes a paused one. With --skip,
-      the events that the pause kept are dropped instead of caught up. A
+      the events that the pause kept, and those in the inbox, are dropped
+      instead of caught up. A
       routine turns on only when its ROUTINE.md parses and names its limits.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
-      the events that wait. While a run is open, it waits for that run's end.
+      the events that wait. While a run is open, its event waits as any
+      other: for that run's end, the batch, the limits, and a pause's end.
   ama routine log NAME [--lines N]
       Prints the routine's log book, newest last.
   ama routine event NAME
@@ -117,7 +121,8 @@ export async function routineCommand(
     if (machine !== null)
       return await onMachine(machine, ["routine", name, ...given], env);
     const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-    if (!command) throw new UsageError(`no command routine ${name}`);
+    if (!command && name !== "done")
+      throw new UsageError(`no command routine ${name}`);
     let parsed: ReturnType<
       typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>
     >;
@@ -130,6 +135,8 @@ export async function routineCommand(
     } catch (err) {
       throw new UsageError(errorMessage(err));
     }
+    // A run's done needs no repo: it finds its outbox from its own agent.
+    if (!command) return await done(parsed.positionals, env);
     const session = sessionName(parsed.values.session, env);
     const m: Machine = { session, repo: repoDir(session, env), env };
     return await command(m, parsed.values, parsed.positionals, env);
@@ -205,7 +212,10 @@ const COMMANDS: Record<string, Command> = {
       r.pending = [];
       r.waiting = [];
       await addEvents(ctx.state, dropped);
-      return `Resumed, and dropped the ${dropped.length} events that the pause kept.`;
+      // The inbox's events have not passed the gate, so they leave no event line.
+      const inbox = await readLines(ctx.state, INBOX);
+      await rm(join(ctx.state, INBOX), { force: true });
+      return `Resumed, and dropped the ${dropped.length + inbox.length} events that the pause kept.`;
     });
   },
 
@@ -280,30 +290,29 @@ const COMMANDS: Record<string, Command> = {
     for (const problem of problems) console.error(problem);
     return problems.length > 0 ? 1 : 0;
   },
-
-  async done(_m, _values, positionals, env) {
-    const [verdict, ...words] = positionals;
-    if (!VERDICTS.includes(verdict as Verdict) || verdict === "unknown")
-      throw new UsageError(
-        "give the verdict quiet, done, needs-you, or failed",
-      );
-    const line = words.join(" ").trim() || null;
-    if (verdict !== "quiet" && line === null)
-      throw new UsageError(`the verdict ${verdict} needs its one line`);
-    await writeRequest(ownOutbox(env), {
-      kind: "done",
-      at: Date.now(),
-      verdict: verdict as Exclude<Verdict, "unknown">,
-      line,
-    });
-    console.log(
-      verdict === "needs-you"
-        ? "ama takes the verdict within a minute and tells Robert. End your turn now, and wait for his answer."
-        : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
-    );
-    return 0;
-  },
 };
+
+/** `ama routine done`: a run's verdict, as a request in its outbox (P26). */
+async function done(positionals: string[], env: Env): Promise<number> {
+  const [verdict, ...words] = positionals;
+  if (!VERDICTS.includes(verdict as Verdict) || verdict === "unknown")
+    throw new UsageError("give the verdict quiet, done, needs-you, or failed");
+  const line = words.join(" ").trim() || null;
+  if (verdict !== "quiet" && line === null)
+    throw new UsageError(`the verdict ${verdict} needs its one line`);
+  await writeRequest(ownOutbox(env), {
+    kind: "done",
+    at: Date.now(),
+    verdict: verdict as Exclude<Verdict, "unknown">,
+    line,
+  });
+  console.log(
+    verdict === "needs-you"
+      ? "ama takes the verdict within a minute and tells Robert. End your turn now, and wait for his answer."
+      : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
+  );
+  return 0;
+}
 
 /** The one routine that the positionals name, which must have its folder. */
 function oneName(m: Machine, positionals: string[]): string {
@@ -356,19 +365,21 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       `${name} does not turn on: its ROUTINE.md names no ${missing.join(", ")}`,
     );
   await ensureRepo(m.repo, m.env);
-  await git(m.repo, ["add", "-A", "--", name], m.env);
-  const staged = await git(
-    m.repo,
-    ["diff", "--cached", "--name-only", "--", name],
-    m.env,
-  );
-  if (staged.trim()) {
-    await git(
+  await withRepo(m.repo, async () => {
+    await git(m.repo, ["add", "-A", "--", name], m.env);
+    const staged = await git(
       m.repo,
-      ["commit", "--quiet", "-m", `Turn ${name} on`, "--", name],
+      ["diff", "--cached", "--name-only", "--", name],
       m.env,
     );
-  }
+    if (staged.trim()) {
+      await git(
+        m.repo,
+        ["commit", "--quiet", "-m", `Turn ${name} on`, "--", name],
+        m.env,
+      );
+    }
+  });
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
@@ -384,6 +395,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       broken: null,
       waiting: [],
       pending: [],
+      unseen: [],
       openRun: null,
       runs: runs.at(-1)?.n ?? 0,
       keeper: null,

@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -68,6 +75,26 @@ test("the requests come back oldest first, and a file that breaks the rules goes
   expect(await readdir(box)).toEqual(["notes.txt"]);
 });
 
+test("a link or a FIFO in place of a request is refused, without a wait or its text", async () => {
+  const box = outboxDir(dir, 4);
+  await mkdir(box, { recursive: true });
+  const secret = join(dir, "secret.json");
+  await writeFile(secret, '{"kind":"tell","at":1,"key":"k","text":"secret"}');
+  await symlink(secret, join(box, "000000000000001-abcdef01.json"));
+  const fifo = Bun.spawnSync([
+    "mkfifo",
+    join(box, "000000000000002-abcdef02.json"),
+  ]);
+  expect(fifo.exitCode).toBe(0);
+  const { requests, problems } = await readOutbox(box);
+  expect(requests).toEqual([]);
+  expect(problems).toEqual([
+    "000000000000001-abcdef01.json: no file that ama can open",
+    "000000000000002-abcdef02.json: no file of 64 kB or less",
+  ]);
+  expect(await readdir(box)).toEqual([]);
+});
+
 test("each kind parses strictly, and paths stay in the routine's folder", () => {
   const error = (value: unknown) => {
     try {
@@ -129,4 +156,7 @@ test("each kind parses strictly, and paths stay in the routine's folder", () => 
       reason: "r",
     }),
   ).toContain("file");
+  expect(
+    error({ kind: "change", at: 1, file: "watch", from: "watch", reason: "r" }),
+  ).toContain("from must be a file in notes/");
 });

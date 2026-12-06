@@ -1,7 +1,11 @@
 // Git in the machine's repo of routines. ama commits as itself, so a
 // machine's own git identity, or a test's lack of one, changes nothing.
+// Paths are literal, since a run names its files, and no excludes file of
+// the machine hides a file that a run wrote.
 
+import { join } from "node:path";
 import type { Env } from "../paths.ts";
+import { withLock } from "./store.ts";
 
 /** Runs git in `repo` and returns its output. Throws with git's message on a failure. */
 export async function git(
@@ -28,9 +32,15 @@ export async function git(
       "user.email=ama@localhost",
       "-c",
       "commit.gpgsign=false",
+      "-c",
+      "core.excludesFile=/dev/null",
       ...args,
     ],
-    { env: rest as Record<string, string>, stdout: "pipe", stderr: "pipe" },
+    {
+      env: { ...rest, GIT_LITERAL_PATHSPECS: "1" } as Record<string, string>,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   );
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
@@ -41,4 +51,12 @@ export async function git(
     throw new Error(`git ${args[0]}: ${err.trim() || `exit ${code}`}`);
   }
   return out;
+}
+
+/**
+ * Runs `work` while it holds the repo's lock: the routines of a machine
+ * share one git index, so one writer at a time.
+ */
+export function withRepo<T>(repo: string, work: () => Promise<T>): Promise<T> {
+  return withLock(join(repo, ".git", "ama"), work);
 }

@@ -85,7 +85,8 @@ echo '{"id":"c","title":"Proxy down","urgent":true}'`,
   expect(r.waiting.map((e) => e.id)).toEqual(["a", "c"]);
   expect(r.openRun).toBeNull();
   expect(told).toEqual(["urgent: bike-watch: Proxy down"]);
-  expect([...(await readSeen(state()))]).toEqual(["a", "b", "c"]);
+  // The record holds the new IDs, and the seen-list file takes them at the next tick.
+  expect(r.unseen).toEqual(["a", "b", "c"]);
   // A pushed event, at a tick without a check: the seen-list stops the repeats.
   expect(r.nextCheck).toBeGreaterThan(Date.now());
   await writeFile(
@@ -95,6 +96,9 @@ echo '{"id":"c","title":"Proxy down","urgent":true}'`,
   await tickRoutine(m, "bike-watch", seams);
   r = await record();
   expect(r.waiting.map((e) => e.id)).toEqual(["a", "c", "d"]);
+  expect([...(await readSeen(state()))]).toEqual(["a", "b", "c"]);
+  expect(r.unseen).toEqual(["d"]);
+  // A tick without a check writes no check line.
   const checks = await readLines<CheckLine>(state(), CHECKS);
   expect(
     checks.map((c) => [
@@ -105,10 +109,7 @@ echo '{"id":"c","title":"Proxy down","urgent":true}'`,
       c.passed,
       c.urgent,
     ]),
-  ).toEqual([
-    ["ok", 3, 0, { "over 900 €": 1 }, 2, 1],
-    ["ok", 2, 1, {}, 1, 0],
-  ]);
+  ).toEqual([["ok", 3, 0, { "over 900 €": 1 }, 2, 1]]);
   expect(told.length).toBe(1);
 });
 
@@ -178,6 +179,17 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
     "asks",
     "change",
   ]);
+  // A ROUTINE.md that no longer parses goes back, as a closed file does.
+  const before = await Bun.file(join(folder, "ROUTINE.md")).text();
+  await writeFile(join(folder, "ROUTINE.md"), "no settings\n");
+  const second = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 2 },
+    Date.now(),
+  );
+  expect(second.commit).toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(second.log.map((e) => e.kind)).toEqual(["undone", "asks"]);
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {

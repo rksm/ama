@@ -11,7 +11,8 @@
 // run: the tick parses it strictly, takes only the known kinds and fields,
 // and takes file names only inside the routine's subfolder.
 
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readdir, rm } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import { VERDICTS, type Verdict } from "../../view/routines.ts";
 import { type Env, isName, sessionName } from "../paths.ts";
@@ -92,19 +93,40 @@ export async function readOutbox(outbox: string): Promise<{
     const file = join(outbox, name);
     const done = () => rm(file, { force: true });
     try {
-      const info = await stat(file);
-      if (!info.isFile() || info.size > MOST_BYTES)
-        throw new Error("no file of 64 kB or less");
-      requests.push({
-        request: parseRequest(JSON.parse(await readFile(file, "utf8"))),
-        done,
-      });
+      requests.push({ request: parseRequest(await readRequest(file)), done });
     } catch (err) {
       problems.push(`${name}: ${(err as Error).message}`);
       await done();
     }
   }
   return { requests, problems };
+}
+
+/**
+ * The JSON of a request file. A run may put a link or a FIFO in its place:
+ * the open follows no link and waits for no writer, and the checks look at
+ * what it opened. The errors hold none of the file's text.
+ */
+async function readRequest(file: string): Promise<unknown> {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  ).catch(() => {
+    throw new Error("no file that ama can open");
+  });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > MOST_BYTES)
+      throw new Error("no file of 64 kB or less");
+    const text = await handle.readFile("utf8");
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error("no JSON");
+    }
+  } finally {
+    await handle.close();
+  }
 }
 
 /** A request from its JSON, or throws: only the known kinds, with exactly their fields. */
@@ -164,15 +186,19 @@ export function parseRequest(value: unknown): OutboxRequest {
         exit: v.exit as number,
         output: v.output.slice(-LINE),
       };
-    case "change":
+    case "change": {
       fields("file", "from", "reason");
+      const from = ownPath(v.from, "from");
+      if (!from.startsWith("notes/"))
+        throw new Error("from must be a file in notes/");
       return {
         kind: "change",
         at,
         file: ownPath(v.file, "file"),
-        from: ownPath(v.from, "from"),
+        from,
         reason: text(v.reason, "reason"),
       };
+    }
     default:
       throw new Error(
         "a request's kind is done, tell, intent, result, or change",
@@ -192,7 +218,11 @@ function key(value: unknown): string {
   return value;
 }
 
-/** A path inside the routine's subfolder, relative to it, or throws. */
+/**
+ * A path inside the routine's subfolder, relative to it, or throws. Only
+ * its text: a link in the folder points anywhere, so whoever reads the
+ * file resolves its real path and checks it again.
+ */
 export function ownPath(value: unknown, name: string): string {
   if (
     typeof value !== "string" ||
