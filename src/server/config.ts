@@ -284,7 +284,9 @@ export interface Config {
    * or an urgent event does not (P15). dashboard is the dashboard's tailnet
    * address for the messages' links (P23), or null for none. approver is
    * the model and the effort that approve a run's script change (D14,
-   * D37), or null, which sends each request to Robert (P25).
+   * D37), or null, which sends each request to Robert (P25). keeper is
+   * how a new keeper starts where its command names no flag; a null key
+   * keeps the profile claude, or the profile's own model and effort.
    */
   routines: {
     share: number;
@@ -292,6 +294,11 @@ export interface Config {
     messagesPerDay: number;
     dashboard: string | null;
     approver: { model: string; effort: string } | null;
+    keeper: {
+      profile: string | null;
+      model: string | null;
+      effort: string | null;
+    };
   };
 }
 
@@ -386,6 +393,7 @@ export const DEFAULT_CONFIG: Config = {
     messagesPerDay: 10,
     dashboard: null,
     approver: null,
+    keeper: { profile: null, model: null, effort: null },
   },
 };
 
@@ -525,6 +533,11 @@ export function parseConfig(text: string): Config {
   )
     problems.push(
       `clippy-profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.clippyProfile)}`,
+    );
+  const keeperProfile = config.routines.keeper.profile;
+  if (keeperProfile !== null && !Object.hasOwn(config.profiles, keeperProfile))
+    problems.push(
+      `routines.keeper.profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(keeperProfile)}`,
     );
   if (config.metaRepo !== null && !Object.hasOwn(config.profiles, "meta"))
     problems.push(
@@ -668,7 +681,11 @@ function parseQuota(value: unknown, problems: string[]): Config["quota"] {
 /** The routines section. A missing key keeps its default. */
 function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
   const defaults = DEFAULT_CONFIG.routines;
-  const routines = { ...defaults, telegram: { ...defaults.telegram } };
+  const routines = {
+    ...defaults,
+    telegram: { ...defaults.telegram },
+    keeper: { ...defaults.keeper },
+  };
   if (value === null) return routines;
   if (typeof value !== "object" || Array.isArray(value)) {
     problems.push("routines must hold keys, such as messages-per-day: 10");
@@ -743,6 +760,30 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
         problems.push(
           `routines.approver must hold a model and an effort, such as model: opus and effort: high, or be null, not ${JSON.stringify(v)}`,
         );
+    } else if (key === "keeper") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.keeper must hold keys, such as model: opus and effort: medium, or be null, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      // The profile must name one of the profiles, checked in parseConfig.
+      const patterns = {
+        profile: /^\S+$/,
+        model: /^[\w.:/-]+$/,
+        effort: /^\w+$/,
+      };
+      for (const [k, w] of Object.entries(v)) {
+        if (k !== "profile" && k !== "model" && k !== "effort")
+          problems.push(`unknown key "routines.keeper.${k}"`);
+        else if (w === null || (typeof w === "string" && patterns[k].test(w)))
+          routines.keeper[k] = w;
+        else
+          problems.push(
+            `routines.keeper.${k} must be one word or null, not ${JSON.stringify(w)}`,
+          );
+      }
     } else problems.push(`unknown key "routines.${key}"`);
   }
   return routines;
