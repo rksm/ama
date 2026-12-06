@@ -324,8 +324,19 @@ export type LogEntry = {
     }
   /** Something that Robert did, such as turning the routine on or the trial off. */
   | { kind: "you"; action: YouAction; text: string }
-  /** A message to Robert (D5): a run's `ama routine tell`, an urgent event's title, a question. */
-  | { kind: "told"; why: TellReason; text: string; run: number | null }
+  /**
+   * A message to Robert (D5): a run's `ama routine tell`, an urgent event's
+   * title, a question. delivery says what became of it (messages.ts), and
+   * error why a send failed.
+   */
+  | {
+      kind: "told";
+      why: TellReason;
+      text: string;
+      run: number | null;
+      delivery?: Delivery;
+      error?: string;
+    }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
   | { kind: "works"; failures: number }
@@ -368,7 +379,17 @@ export type TellReason =
   | "needs-you"
   | "failed"
   | "broken"
-  | "works";
+  | "works"
+  /** A script change that waits for Robert (D14, P25). */
+  | "change";
+
+/**
+ * What became of a message: sent to the chat; held for the day's digest;
+ * not sent, since the machine has no bot; failed, as Telegram or the
+ * network answered; or unknown, since a crash came between the send and its
+ * record, and ama never sends it again (F15).
+ */
+export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
 
 // ---------------------------------------------------------------------------
 // What a machine says about its routines

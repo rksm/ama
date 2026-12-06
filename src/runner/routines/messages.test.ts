@@ -1,0 +1,272 @@
+// The messages to Robert on a made-up routine. The send is a stand-in:
+// no test reaches Telegram.
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { DEFAULT_CONFIG } from "../../server/config.ts";
+import type { LogEntry, RoutineRun } from "../../view/routines.ts";
+import { routineCommand } from "./commands.ts";
+import { createRoutine } from "./files.ts";
+import { machinePost, type Post, sendDigest, tellRobert } from "./messages.ts";
+import { outboxDir, readOutbox } from "./outbox.ts";
+import { type RoutineContext, SEAMS } from "./seams.ts";
+import { LOG, readLines, routinesStateDir, writeRun } from "./store.ts";
+import { type Machine, routineContext, tickRoutine } from "./tick.ts";
+
+let dir = "";
+let m: Machine;
+let ctx: RoutineContext;
+let sent: string[] = [];
+const DASHBOARD = "https://storm.example.ts.net:8443";
+const post = (settings: Partial<Post["settings"]> = {}): Post => ({
+  settings: { ...DEFAULT_CONFIG.routines, dashboard: DASHBOARD, ...settings },
+  send: async (text) => {
+    sent.push(text);
+  },
+});
+const LIMITS =
+  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5";
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-messages-"));
+  const env = {
+    ...process.env,
+    AMA_STATE_DIR: join(dir, "state"),
+    AMA_ROUTINES_DIR: join(dir, "repo"),
+    AMA_SESSION: `ama-test-${process.pid}-1`,
+    AMA_CONFIG: join(dir, "config.yaml"),
+  };
+  m = { session: env.AMA_SESSION, repo: env.AMA_ROUTINES_DIR, env };
+  ctx = routineContext(m, "bike-watch");
+  sent = [];
+  await createRoutine(m.repo, "bike-watch", m.env);
+  await setTell("tell: now");
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const setTell = (tell: string) =>
+  writeFile(
+    join(ctx.folder, "ROUTINE.md"),
+    `---\n${tell}\n${LIMITS}\n---\nWatch for the bike.\n`,
+  );
+
+const told = async () =>
+  (await readLines<LogEntry>(ctx.state, LOG)).flatMap((e) =>
+    e.kind === "told" ? [`${e.why} ${e.delivery}: ${e.text}`] : [],
+  );
+
+test("a machine without a bot puts the message into the log book as not sent", async () => {
+  const none = machinePost(m.session, m.env);
+  expect(none.send).toBeNull();
+  await tellRobert(ctx, { why: "urgent", text: "proxy down", run: null }, none);
+  expect(await told()).toEqual(["urgent not-sent: proxy down"]);
+});
+
+test("a message carries the link to its routine, and a question the link to its run", async () => {
+  await tellRobert(
+    ctx,
+    { why: "urgent", text: "bike-watch: Cube", run: null },
+    post(),
+  );
+  await tellRobert(
+    ctx,
+    { why: "needs-you", text: "may I buy it?", run: 4 },
+    post(),
+  );
+  const machine = encodeURIComponent(hostname());
+  expect(sent).toEqual([
+    `bike-watch: Cube\n${DASHBOARD}/routines/${machine}/bike-watch`,
+    `may I buy it?\n${DASHBOARD}/agents/${machine}/bike-watch-r4`,
+  ]);
+  expect(await told()).toEqual([
+    "urgent sent: bike-watch: Cube",
+    "needs-you sent: may I buy it?",
+  ]);
+});
+
+test("beyond the limit a message waits for the digest, but questions and urgent events come through", async () => {
+  const limited = post({ messagesPerDay: 1, dashboard: null });
+  await tellRobert(ctx, { why: "tell", text: "found one", run: 1 }, limited);
+  await tellRobert(
+    ctx,
+    { why: "failed", text: "run 2 failed", run: 2 },
+    limited,
+  );
+  await tellRobert(
+    ctx,
+    { why: "urgent", text: "stolen again", run: null },
+    limited,
+  );
+  await tellRobert(
+    ctx,
+    { why: "change", text: "asks to change watch", run: 3 },
+    limited,
+  );
+  expect(sent).toEqual([
+    "bike-watch: found one",
+    "stolen again",
+    "asks to change watch",
+  ]);
+  expect(await told()).toContain("failed digest: run 2 failed");
+});
+
+test("a run's tell tells once per key, and follows tell: digest", async () => {
+  const message = {
+    why: "tell" as const,
+    text: "found one",
+    run: 1,
+    key: "ad-77",
+  };
+  await tellRobert(ctx, message, post());
+  await tellRobert(ctx, { ...message, run: 2 }, post());
+  expect(sent).toHaveLength(1);
+  await setTell("tell: digest 18:00");
+  await tellRobert(ctx, { ...message, key: "ad-78" }, post());
+  expect(sent).toHaveLength(1);
+  expect(await told()).toContain("tell digest: found one");
+});
+
+test("a send that a crash cut is unknown, and ama never sends it again; a failed send stays failed", async () => {
+  const journal = join(routinesStateDir(m.session, m.env), ".messages");
+  await mkdir(journal, { recursive: true });
+  await appendFile(
+    join(journal, "journal.jsonl"),
+    `${JSON.stringify({ id: "x", at: 1, routine: "bike-watch", why: "broken", text: "it broke", run: null, key: null, to: "chat" })}\n`,
+  );
+  const failing: Post = {
+    ...post(),
+    send: async () => {
+      throw new Error("Telegram answered 401: Unauthorized");
+    },
+  };
+  await tellRobert(
+    ctx,
+    { why: "works", text: "works again", run: null },
+    failing,
+  );
+  await tellRobert(ctx, { why: "urgent", text: "down", run: null }, post());
+  expect(await told()).toEqual([
+    "broken unknown: it broke",
+    "works failed: works again",
+    "urgent sent: down",
+  ]);
+  expect(sent).toHaveLength(1);
+  const log = await readLines<LogEntry>(ctx.state, LOG);
+  expect(log.find((e) => e.kind === "told" && e.why === "works")).toMatchObject(
+    {
+      error: "Telegram answered 401: Unauthorized",
+    },
+  );
+});
+
+test("the digest: once a day at its time, with what each routine did, what waits, the cost, and the held messages", async () => {
+  await setTell("tell: digest 18:00");
+  const at = (h: number) => new Date(2026, 11, 6, h).getTime();
+  const run = (
+    n: number,
+    verdict: RoutineRun["verdict"],
+    line: string,
+  ): RoutineRun => ({
+    n,
+    agent: `bike-watch-r${n}`,
+    events: [],
+    planned: at(9),
+    checked: at(9),
+    startedAt: at(9),
+    endedAt: verdict === "needs-you" ? null : at(10),
+    verdict,
+    line,
+    dollars: n === 1 ? 0.25 : null,
+    resumes: 0,
+    reminded: null,
+    askedSeq: null,
+    commit: null,
+    forgotten: null,
+  });
+  await writeRun(ctx.state, run(1, "done", "Cube at 450 € on Kleinanzeigen"));
+  await writeRun(ctx.state, run(2, "quiet", ""));
+  await tellRobert(
+    ctx,
+    { why: "tell", text: "found one", run: 1 },
+    post(),
+    at(10),
+  );
+
+  await sendDigest(m, post(), at(17));
+  expect(sent).toEqual([]);
+  await sendDigest(m, post(), at(18));
+  expect(sent).toEqual([
+    [
+      `Routines on ${hostname()}, since 2026-12-05 18:00`,
+      "bike-watch: 2 runs (1 done, 1 quiet)",
+      "- done: Cube at 450 € on Kleinanzeigen",
+      "- found one",
+      "Cost: $0.25, and 1 run without a cost yet",
+      `${DASHBOARD}/routines/log`,
+    ].join("\n"),
+  ]);
+  await sendDigest(m, post(), at(20));
+  expect(sent).toHaveLength(1);
+});
+
+test("the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again", async () => {
+  await setTell(
+    "every: 5m\ngate:\n  triage:\n    ask: Is it my bike?\n    wake-on: [mine]",
+  );
+  await writeFile(
+    join(ctx.folder, "watch"),
+    `#!/bin/sh\necho '{"id":"p1","title":"Proxy down","urgent":true}'\n`,
+  );
+  await chmod(join(ctx.folder, "watch"), 0o755);
+  const order: string[] = [];
+  const seams = {
+    ...SEAMS,
+    async triage() {
+      order.push("triage");
+      return "none";
+    },
+    async tell(c: RoutineContext, message: Parameters<typeof tellRobert>[1]) {
+      order.push(`tell ${message.text}`);
+      await tellRobert(c, message, post({ dashboard: null }));
+    },
+  };
+  await tickRoutine(m, "bike-watch", seams);
+  expect(order).toEqual(["tell bike-watch: Proxy down", "triage"]);
+  // As after a crash before the seen-list took the event.
+  await rm(join(ctx.state, "seen"));
+  await rm(join(ctx.state, "routine.json"));
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  await tickRoutine(m, "bike-watch", seams);
+  expect(order.filter((o) => o.startsWith("tell"))).toHaveLength(2);
+  expect(sent).toEqual(["bike-watch: Proxy down"]);
+});
+
+test("ama routine tell leaves the message in the run's outbox, and refuses a bad key", async () => {
+  const env = { ...m.env, AMA_AGENT: "bike-watch-r3" };
+  expect(
+    await routineCommand(["tell", "ad-4711", "Maybe", "your", "bike"], env),
+  ).toBe(0);
+  expect(await routineCommand(["tell", "ad 4711", "Maybe"], env)).toBe(2);
+  expect(await routineCommand(["tell", "ad-4712"], env)).toBe(2);
+  const { requests } = await readOutbox(outboxDir(ctx.state, 3));
+  expect(requests.map((r) => r.request)).toEqual([
+    {
+      kind: "tell",
+      at: expect.any(Number),
+      key: "ad-4711",
+      text: "Maybe your bike",
+    },
+  ]);
+});

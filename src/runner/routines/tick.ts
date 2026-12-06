@@ -103,6 +103,9 @@ export async function tick(
       problems.push(`${name}: ${errorMessage(err)}`);
     }
   }
+  await seams
+    .digest(m)
+    .catch((err) => problems.push(`digest: ${errorMessage(err)}`));
   return problems;
 }
 
@@ -221,8 +224,15 @@ export async function tickRoutine(
     items.push(...inbox.map((line) => ({ line, source: "inbox" as const })));
     if (inbox.length > 0 && !check) check = checkLine(now, now, 0);
     const sorted = sortEvents(items, await readSeen(ctx.state), now);
+    // At once, before the triage and any limit (D32). The key tells it once
+    // also when a crash makes the next tick see the event again.
     for (const event of sorted.fresh.filter((e) => e.urgent)) {
-      tells.push({ why: "urgent", text: `${name}: ${event.title}` });
+      await seams.tell(ctx, {
+        why: "urgent",
+        text: `${name}: ${event.title}`,
+        run: null,
+        key: `urgent ${event.id}`,
+      });
     }
 
     // 5. The triage, which a paused routine does not ask (P9).

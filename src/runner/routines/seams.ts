@@ -3,8 +3,9 @@
 // worker fills it in:
 //
 // - triage (step 5, worker routines-triage): one label per event
-// - tell (step 7, messages): a message to Robert, by Telegram; also a run's
-//   `ama routine tell` from its outbox (P26)
+// - tell (step 7, messages.ts): a message to Robert, by Telegram; also a
+//   run's `ama routine tell` from its outbox (P26)
+// - digest (step 7, messages.ts): the day's digest, once per tick of the machine
 // - action (step 6, worker routines-sandbox): a run's `ama routine once`,
 //   its intent and its result, from its outbox (P8, P26)
 // - change (step 6, worker routines-sandbox): a run's `ama routine change`
@@ -21,6 +22,7 @@ import type {
   TellReason,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
+import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines, addLog } from "./store.ts";
 
@@ -46,7 +48,10 @@ export interface Seams {
     triage: NonNullable<RoutineSettings["gate"]["triage"]>,
     event: RoutineEvent,
   ): Promise<string | null>;
-  /** Tells Robert a message. A run's `ama routine tell` names a key, which tells once. */
+  /**
+   * Tells Robert a message. A message with a key tells once per routine: a
+   * run's `ama routine tell`, and an urgent event's title.
+   */
   tell(
     routine: RoutineContext,
     message: {
@@ -56,6 +61,8 @@ export interface Seams {
       key?: string;
     },
   ): Promise<void>;
+  /** Sends the machine's digest of the day when it is due. */
+  digest(machine: DigestMachine): Promise<void>;
   /** Takes a run's outside action: its intent before the command, or its result after. */
   action(
     routine: RoutineContext,
@@ -84,12 +91,8 @@ export const SEAMS: Seams = {
   async triage() {
     return null;
   },
-  // Today the message only goes into the log book.
-  async tell(routine, { why, text, run }) {
-    await addLog(routine.state, [
-      { at: Date.now(), routine: routine.name, kind: "told", why, text, run },
-    ]);
-  },
+  tell: (routine, message) => tellRobert(routine, message),
+  digest: (machine) => sendDigest(machine),
   // Today the intent and the result only go into actions.jsonl.
   async action(routine, run, request) {
     await addLines(routine.state, "actions.jsonl", [{ run, ...request }]);
@@ -106,6 +109,11 @@ export const SEAMS: Seams = {
         reason: request.reason,
       },
     ]);
+    await tellRobert(routine, {
+      why: "change",
+      text: `${routine.name} run ${run} asks to change ${request.file}: ${request.reason}`,
+      run,
+    });
   },
   // Today no listener runs, and none ends.
   async ensureListener() {
