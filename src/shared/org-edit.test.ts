@@ -4,10 +4,14 @@ import { join } from "node:path";
 import { type Heading, type Org, parseOrg } from "./org.ts";
 import {
   addHeading,
+  changeLevel,
   clearDone,
   cutSubtree,
+  moveSubtree,
+  newHeading,
   noteText,
   OrgEditError,
+  type OutlineEdit,
   putSubtree,
   replaceNoteText,
   setDone,
@@ -697,4 +701,82 @@ test("a tick sets the box's mark to X, and clears an X or another mark", () => {
   expect(ticked(text, at("Three"))).toBe(
     "Plan\n- [ ] One\n- [X] Two\n- [ ] Three",
   );
+});
+
+/** The text and the cursor after an outline edit, with "|" at the cursor. */
+function outlined(
+  marked: string,
+  edit: (org: Org, at: number) => OutlineEdit | null,
+): string | null {
+  const at = marked.indexOf("|");
+  const org = parseOrg(marked.replace("|", ""));
+  const done = edit(org, at);
+  if (!done) return null;
+  const text =
+    org.text.slice(0, done.from) + done.text + org.text.slice(done.to);
+  return `${text.slice(0, done.cursor)}|${text.slice(done.cursor)}`;
+}
+
+test("M-← and M-→ change the level of the heading on the cursor's line, and leave its children", () => {
+  const demote = (org: Org, at: number) => changeLevel(org, at, 1);
+  const promote = (org: Org, at: number) => changeLevel(org, at, -1);
+  expect(outlined("* A\n** B|\ntext\n*** C\n", demote)).toBe(
+    "* A\n*** B|\ntext\n*** C\n",
+  );
+  expect(outlined("* A\n** |B\n", promote)).toBe("* A\n* |B\n");
+  expect(outlined("|** B\n", promote)).toBe("|* B\n");
+  // The tags stay at their column, and the TODO word stays.
+  expect(outlined("* TODO Pl|an :work:\n", demote)).toBe(
+    `${tagged("** TODO Plan", ":work:")}\n`.replace("Plan", "Pl|an"),
+  );
+  expect(outlined("* A\ntext|\n", demote)).toBeNull();
+  expect(() => outlined("* |A\n", promote)).toThrow(OrgEditError);
+  // In a card's edit, the note's children stay under it.
+  expect(() =>
+    outlined("Title\n** |B\n", (org, at) => changeLevel(org, at, -1, 2)),
+  ).toThrow("the heading cannot go above level 2");
+});
+
+test("M-↑ and M-↓ move the subtree past its sibling, with its empty lines", () => {
+  const up = (org: Org, at: number) => moveSubtree(org, at, -1);
+  const down = (org: Org, at: number) => moveSubtree(org, at, 1);
+  const text = "#+TITLE: T\n* A\na\n** A1\n\n* B|\nb\n* C\n";
+  expect(outlined(text, up)).toBe(
+    "#+TITLE: T\n* B|\nb\n* A\na\n** A1\n\n* C\n",
+  );
+  expect(outlined(text, down)).toBe(
+    "#+TITLE: T\n* A\na\n** A1\n\n* C\n* B|\nb\n",
+  );
+  // The last subtree of a text without a line break at its end gets one.
+  expect(outlined("* |A\n* B", down)).toBe("* B\n* |A\n");
+  expect(outlined("* A\ntext|\n* B\n", down)).toBeNull();
+  // Not past the parent, and not past a sibling at another level.
+  expect(() => outlined("* A\n** |B\n* C\n", down)).toThrow(
+    "the heading has no sibling below at its level",
+  );
+  expect(() => outlined("* A\n*** B\n** |C\n", up)).toThrow(OrgEditError);
+  expect(() => outlined("* |A\n", up)).toThrow(
+    "the heading has no sibling above at its level",
+  );
+});
+
+test("M-RET starts a heading at the level of the part that holds the cursor", () => {
+  const add = (org: Org, at: number) => newHeading(org, at);
+  // At a heading line's start: above it.
+  expect(outlined("* A\n|** B\n", add)).toBe("* A\n** |\n** B\n");
+  // In the title: the rest of the title goes into the new heading, and the tags stay.
+  expect(outlined("** One |two :x:\n", add)).toBe(
+    `${tagged("** One", ":x:")}\n** two|\n`,
+  );
+  // Elsewhere on the line: right under it.
+  expect(outlined("** A|\nbody\n", add)).toBe("** A\n** |\nbody\n");
+  expect(outlined("* TO|DO A\n", add)).toBe("* TODO A\n* |\n");
+  // On a line of text: the line becomes a heading, or splits.
+  expect(outlined("** A\n|body\n", add)).toBe("** A\n** |body\n");
+  expect(outlined("** A\none |two\n", add)).toBe("** A\none\n** |two\n");
+  // Before the first heading, and in a card's note text.
+  expect(outlined("text|", add)).toBe("text\n* |");
+  expect(
+    outlined("Title\nsome text|", (org, at) => newHeading(org, at, 2)),
+  ).toBe("Title\nsome text\n** |");
 });

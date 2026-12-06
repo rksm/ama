@@ -440,3 +440,131 @@ export function ticked(text: string, at: number): string {
   const mark = text[at + 1] === " " ? "X" : " ";
   return `${text.slice(0, at + 1)}${mark}${text.slice(at + 2)}`;
 }
+
+// The outline keys in an edit (D30, D46), as org-mode has them: M-← and M-→
+// change a heading's level, M-↑ and M-↓ move its subtree past its sibling,
+// and M-RET starts a new heading. Each takes the text that the edit holds
+// and the cursor's place, and answers one splice, so that the editor
+// redraws only its lines and one undo takes it back. A card's edit holds a
+// note's title and text, whose headings are its children: there `top`, the
+// least level, is one under the note's.
+
+/** The text in [from, to) becomes `text`, and the cursor goes to `cursor` of the new text. */
+export interface OutlineEdit {
+  from: number;
+  to: number;
+  text: string;
+  cursor: number;
+}
+
+/** The heading whose line holds `at`, or undefined. */
+function headingOnLine(org: Org, at: number): Heading | undefined {
+  const start = org.text.lastIndexOf("\n", at - 1) + 1;
+  return org.headings.find((h) => h.start === start);
+}
+
+/**
+ * M-← and M-→ (org-do-promote and org-do-demote): the heading on the
+ * cursor's line one level up or down, with its tags at their column again.
+ * Its children stay where they are. Null off a heading's line.
+ */
+export function changeLevel(
+  org: Org,
+  at: number,
+  delta: 1 | -1,
+  top = 1,
+): OutlineEdit | null {
+  const heading = headingOnLine(org, at);
+  if (!heading) return null;
+  const { start, level, todo, title, tags } = heading;
+  if (level + delta < top)
+    throw new OrgEditError(`the heading cannot go above level ${top}`);
+  const line = headingLine(org.todo, level + delta, todo, title, tags);
+  // The cursor stays on its character of the title.
+  const moved = at - start > level ? at + delta : at;
+  return {
+    from: start,
+    to: lineEnd(org.text, start),
+    text: line,
+    cursor: Math.min(moved, start + line.length),
+  };
+}
+
+/**
+ * M-↑ and M-↓ (org-move-subtree-up and -down): the subtree of the heading
+ * on the cursor's line swaps places with its sibling above or below, each
+ * with the empty lines at its end. Null off a heading's line.
+ */
+export function moveSubtree(
+  org: Org,
+  at: number,
+  direction: 1 | -1,
+): OutlineEdit | null {
+  const heading = headingOnLine(org, at);
+  if (!heading) return null;
+  const isSibling = (h: Heading) =>
+    h.parent === heading.parent && h.index !== heading.index;
+  const other =
+    direction < 0
+      ? org.headings.findLast((h) => isSibling(h) && h.index < heading.index)
+      : org.headings.find((h) => isSibling(h) && h.index > heading.index);
+  if (other?.level !== heading.level)
+    throw new OrgEditError(
+      `the heading has no sibling ${direction < 0 ? "above" : "below"} at its level`,
+    );
+  const [upper, lower] = direction < 0 ? [other, heading] : [heading, other];
+  const text = org.text;
+  // The lower subtree goes first, so it needs the line break that the end
+  // of the text may lack.
+  const first = wholeLines(text.slice(lower.start, lower.end));
+  const second = text.slice(upper.start, upper.end);
+  const offset = at - heading.start;
+  return {
+    from: upper.start,
+    to: lower.end,
+    text: first + second,
+    cursor: upper.start + offset + (direction < 0 ? 0 : first.length),
+  };
+}
+
+/**
+ * M-RET (org-insert-heading): a new heading at the level of the heading
+ * whose part holds the cursor, or at `top` before the first one. At the
+ * start of a heading's line it goes above. In a heading's title, the title
+ * after the cursor moves into it, and elsewhere on that line it goes right
+ * under the line. On a line of text it turns the line into a heading at
+ * its start, and splits the line elsewhere.
+ */
+export function newHeading(org: Org, at: number, top = 1): OutlineEdit {
+  const text = org.text;
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const end = lineEnd(text, at);
+  const holder = org.headings.findLast((h) => h.start <= at);
+  const stars = "*".repeat(Math.max(holder?.level ?? top, top));
+  const insert = (from: number, to: number, line: string, back = 0) => ({
+    from,
+    to,
+    text: line,
+    cursor: from + line.length - back,
+  });
+  if (holder?.start === start) {
+    const { level, todo, title, titleAt, tags } = holder;
+    if (at === start) return insert(start, start, `${stars} \n`, 1);
+    if (at >= titleAt && at <= titleAt + title.length) {
+      const kept = headingLine(
+        org.todo,
+        level,
+        todo,
+        title.slice(0, at - titleAt),
+        tags,
+      );
+      const moved = `${stars} ${title.slice(at - titleAt).trim()}`;
+      return insert(start, end, `${kept}\n${moved}`);
+    }
+    return insert(end, end, `\n${stars} `);
+  }
+  if (at === start) return insert(start, start, `${stars} `);
+  const before = text.slice(start, at).match(/[ \t]*$/)?.[0].length ?? 0;
+  const after = text.slice(at, end).match(/^[ \t]*/)?.[0].length ?? 0;
+  return insert(at - before, at + after, `\n${stars} `);
+}
