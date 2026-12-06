@@ -29,6 +29,7 @@ import {
 import { send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
+import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
 import {
   NOTES,
@@ -717,6 +718,12 @@ export async function forgetOldRuns(
   return forgotten;
 }
 
+/**
+ * The skill `routine` without its front matter. A run gets it in its first
+ * prompt, and no other agent lists it (`ama skill routine` prints it).
+ */
+const SKILL_TEXT = skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+
 /** The first prompt of a run (ROUTINES.org, "A run"). */
 export function firstPrompt(
   ctx: Pick<RoutineContext, "name" | "folder">,
@@ -726,21 +733,19 @@ export function firstPrompt(
   const time = (t: number) => new Date(t).toISOString();
   return `You are run ${run.n} of the routine ${ctx.name}, a standing task that ama starts without a prompt from Robert. Your folder is the routine's folder, ${ctx.folder}.
 
-Read ROUTINE.md, whose text below the settings holds your instructions, and memory.md, before you act. The skill \`routine\` lists your commands.
+${SKILL_TEXT}
 
-The events that woke you, as JSON:
+# The events that woke you, as JSON
 
 ${JSON.stringify(events, null, 1)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-You may change ROUTINE.md, memory.md, and the files in notes/. ama undoes a change to any other file of the folder after the run.
-
 End the run with its verdict and one line: ama routine done quiet|done|needs-you|failed "LINE"`;
 }
 
 const REMINDER =
-  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as the skill `routine` says.';
+  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as `ama skill routine` says.';
 
 function resumeNote(name: string, n: number): string {
   return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed "LINE".`;

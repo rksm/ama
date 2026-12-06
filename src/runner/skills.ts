@@ -3,8 +3,7 @@
 // another one, `show` how it shows a page or a picture in its conversation,
 // `close` how it closes itself, `quota` how it checks model pool limits and
 // paces work, `notes` how it reads and writes Robert's notes, and `logs` how
-// it inspects runtime status and reads component logs, and `routine` how a
-// run of a routine ends with its verdict (ROUTINES.org). The logic writes them
+// it inspects runtime status and reads component logs. The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -14,7 +13,10 @@
 // `reboot-recovery` also stays out of the plugin, reached by `ama skill
 // reboot-recovery` from Clippy and meta agents, and so does `keeper`, which
 // the first prompt of a routine's keeper has it read with `ama skill keeper`
-// (ROUTINES.org, "The keeper and the rehearsal"). `clippy` holds Clippy's
+// (ROUTINES.org, "The keeper and the rehearsal"). `routine`, how a run of a
+// routine tells Robert and ends with its verdict, stays out too: a run's
+// first prompt holds its text (src/runner/routines/runs.ts), so that no
+// other agent lists it. `clippy` holds Clippy's
 // instructions, which the server writes into Clippy's folder
 // (src/server/clippy.ts).
 //
@@ -88,15 +90,14 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, close, quota, notes, logs, and routine. Only a meta agent
-  // needs live, and the repo's AGENTS.md has it read `ama skill live`.
+  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta
+  // agent needs live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
   "skills/close/SKILL.md": close,
   "skills/quota/SKILL.md": quota,
   "skills/notes/SKILL.md": notes,
   "skills/logs/SKILL.md": logs,
-  "skills/routine/SKILL.md": routine,
 };
 
 /** The plugin with the app's skills in the agent's folder. */
