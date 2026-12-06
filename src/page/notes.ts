@@ -570,7 +570,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     function rowHtml(row: Row): string {
       const arrow = (key: string) =>
-        `<span class="arrow">${open.has(key) ? "▾" : "▸"}</span>`;
+        `<span class="arrow">${found || open.has(key) ? "▾" : "▸"}</span>`;
       const start = `<div class="row ${row.kind}" data-key="${esc(row.key)}" style="--depth: ${row.depth}">`;
       switch (row.kind) {
         case "folder":
