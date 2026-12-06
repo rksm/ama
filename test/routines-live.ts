@@ -19,7 +19,8 @@
 //
 // A run needs no permission to write its memory.md or to give its verdict.
 // The check answers each question that a run asks anyway as Robert would,
-// with "Allow", and fails at the end while there were any.
+// with "Allow", and fails at the end while there were any, except in the
+// run that gives no verdict.
 //
 // It prints the measured tokens, dollars, and times. Like the live checks
 // of the harnesses (test/live-harnesses.ts), each harness runs through a
@@ -417,10 +418,11 @@ test("a run that ends its turns without a verdict gets one reminder, then fails"
     verdict: "failed",
     line: "it ended its turn without a verdict, also after a reminder",
   });
+  // Its questions do not count: a model whose every ama call fails may look
+  // around with commands outside the rules, which ask by design.
   console.log(
     `idle run: $${failed.dollars?.toFixed(6)}, asked: ${asked.length}`,
   );
-  expect(asked).toEqual([]);
 }, 900_000);
 
 test("a limit from the quota snapshot holds the routine: no run and no triage call (P28)", async () => {
