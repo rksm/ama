@@ -65,7 +65,7 @@ export interface PoolShare {
  * price there, whose dollars are unknown.
  */
 export function dollarsOf(
-  lines: readonly UsageLine[],
+  lines: readonly ModelUse[],
   snapshot: QuotaSnapshot | null,
 ): { dollars: number; unpriced: string[] } {
   let dollars = 0;

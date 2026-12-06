@@ -9,6 +9,8 @@ import { existsSync } from "node:fs";
 import { cp, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CallTokens } from "../../ai/summary.ts";
+import type { QuotaSnapshot } from "../../view/quota.ts";
 import type {
   EventLine,
   RoutineEvent,
@@ -25,6 +27,14 @@ import {
   readSeen,
   withLock,
 } from "./store.ts";
+import { TRIAGE_MODEL } from "./triage.ts";
+import {
+  dollarsOf,
+  type ModelUse,
+  machineSnapshot,
+  USAGE,
+  type UsageLine,
+} from "./usage.ts";
 
 /** The file of a routine's test events: event lines, each with `wake`. */
 export const TEST_EVENTS = "test-events.jsonl";
@@ -228,11 +238,12 @@ export async function rehearse(
   const triageCalls = settings.gate.triage
     ? recorded.filter((e) => e.fate.kind !== "dropped").length
     : 0;
-  const cost = estimateCost(settings, {
-    days,
-    triageCalls,
-    runs: runsOf(wakeTimes, settings.gate.batch),
-  });
+  const cost = estimateCost(
+    settings,
+    { days, triageCalls, runs: runsOf(wakeTimes, settings.gate.batch) },
+    await readLines<UsageLine>(ctx.state, USAGE),
+    await machineSnapshot(ctx.session, ctx.env),
+  );
   return {
     name: ctx.name,
     check: check && { events: check.lines.length, failure: check.failure },
@@ -332,30 +343,108 @@ function runsOf(times: number[], batch: number): number {
   return runs;
 }
 
-/** The rehearsal's cost: per run, per triage call, and per week when ama has recorded events. */
+/** The tokens of one run or one triage call, by model, and their dollars. */
+export interface Estimate {
+  use: ModelUse[];
+  /** Null without a quota snapshot, or without a price for a model. */
+  dollars: number | null;
+  /** own: the average of the routine's own recorded ones; measured: ama's measurement of one. */
+  from: "own" | "measured";
+}
+
+/** The rehearsal's cost: per run, per triage call, and per week when ama has recorded events and prices. */
 export interface Cost {
-  perRun: number;
-  perTriage: number;
-  /** Null while ama has no recorded events, as for a new routine. */
+  perRun: Estimate;
+  perTriage: Estimate;
+  /** Null while ama has no recorded events, as for a new routine, or no price. */
   perWeek: number | null;
   runsPerWeek: number | null;
   triagePerWeek: number | null;
 }
 
 /**
- * A plain estimate of a routine's cost, from fixed prices: a run as a short
- * Claude Code session, and a triage call as one small call of a cheap
- * model. The routine's runs-per-day caps its runs.
- * lessismore: fixed prices. Revisit when the cost of runs and triage calls
- * (worker routines-triage, usage.ts) can price the routine's own model and
- * its recorded runs.
+ * A triage call of gpt-6-luna and a run of Haiku on the lean profile, as
+ * the live check measured them (ROUTINES.org, step 5, "First real runs"):
+ * the run read its files, wrote a line, and gave its verdict.
+ */
+const MEASURED_TRIAGE = {
+  input: 12_700,
+  cacheRead: 0,
+  cacheWrite: 0,
+  output: 15,
+};
+const MEASURED_RUN = {
+  input: 10,
+  cacheRead: 78_500,
+  cacheWrite: 10_100,
+  output: 1_000,
+};
+
+/**
+ * A routine's cost, from its usage lines and the quota snapshot's prices
+ * (usage.ts): a triage call and a run at the average of the routine's own,
+ * or else at ama's measurement on the triage's model and the run's model.
+ * A model alias, such as haiku, takes the price of the snapshot's newest
+ * model of its name, as Claude Code's alias does. The routine's
+ * runs-per-day caps its runs.
  */
 export function estimateCost(
   settings: RoutineSettings,
   seen: { days: number; triageCalls: number; runs: number },
+  lines: readonly UsageLine[],
+  snapshot: QuotaSnapshot | null,
 ): Cost {
-  const perRun = RUN_DOLLARS;
-  const perTriage = TRIAGE_DOLLARS;
+  const estimate = (
+    own: readonly UsageLine[],
+    count: number,
+    model: string,
+    measured: CallTokens,
+  ): Estimate => {
+    if (count === 0) {
+      const prices = Object.keys(snapshot?.prices ?? {});
+      const named = prices
+        .filter((key) => key.includes(`claude-${model}-`))
+        .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+        .at(-1);
+      const use = [{ model: named ?? model, ...measured }];
+      return { use, dollars: priced(use), from: "measured" };
+    }
+    const byModel = new Map<string, ModelUse>();
+    for (const line of own) {
+      const sum = byModel.get(line.model) ?? {
+        model: line.model,
+        input: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+      };
+      sum.input += line.input / count;
+      sum.cacheRead += line.cacheRead / count;
+      sum.cacheWrite += line.cacheWrite / count;
+      sum.output += line.output / count;
+      byModel.set(line.model, sum);
+    }
+    const use = [...byModel.values()];
+    return { use, dollars: priced(use), from: "own" };
+  };
+  const priced = (use: ModelUse[]) => {
+    const { dollars, unpriced } = dollarsOf(use, snapshot);
+    return snapshot && unpriced.length === 0 ? dollars : null;
+  };
+  const triages = lines.filter((line) => line.run === null);
+  const runs = lines.filter((line) => line.run !== null);
+  const perTriage = estimate(
+    triages,
+    triages.length,
+    TRIAGE_MODEL,
+    MEASURED_TRIAGE,
+  );
+  const perRun = estimate(
+    runs,
+    new Set(runs.map((line) => line.run)).size,
+    settings.run.model ?? "the profile's own model",
+    MEASURED_RUN,
+  );
   if (seen.days === 0)
     return {
       perRun,
@@ -371,17 +460,20 @@ export function estimateCost(
     cap === null ? Infinity : cap * 7,
   );
   const triagePerWeek = week(seen.triageCalls);
+  // A week without runs or triage calls needs no price for them.
+  const times = (n: number, each: Estimate) =>
+    n === 0 ? 0 : each.dollars === null ? null : n * each.dollars;
+  const forRuns = times(runsPerWeek, perRun);
+  const forTriage = times(triagePerWeek, perTriage);
   return {
     perRun,
     perTriage,
-    perWeek: runsPerWeek * perRun + triagePerWeek * perTriage,
+    perWeek:
+      forRuns === null || forTriage === null ? null : forRuns + forTriage,
     runsPerWeek,
     triagePerWeek,
   };
 }
-
-const RUN_DOLLARS = 0.25;
-const TRIAGE_DOLLARS = 0.002;
 
 /** The rehearsal as text, for the keeper's conversation. */
 export function rehearsalText(r: Rehearsal): string {
@@ -431,14 +523,34 @@ export function rehearsalText(r: Rehearsal): string {
       lines.push(`  not judged: ${t.title} (${t.id}): ${t.why}`);
   }
   const c = r.cost;
-  const money = (d: number) => `$${d.toFixed(2)}`;
-  const noRate = r.recorded.unjudged
-    ? `the triage did not judge ${r.recorded.unjudged} of the recorded events, so no rate`
-    : "no recorded events yet, so no rate";
+  const money = (d: number) => `$${d.toFixed(d < 0.1 ? 4 : 2)}`;
+  const rates = `${c.runsPerWeek?.toFixed(1)} runs and ${c.triagePerWeek?.toFixed(0)} triage calls`;
   lines.push(
-    c.perWeek === null
-      ? `Cost: ${noRate}. About ${money(c.perRun)} a run and $${c.perTriage} a triage call.`
-      : `Cost: about ${money(c.perWeek)} a week: ${c.runsPerWeek?.toFixed(1)} runs at ${money(c.perRun)} and ${c.triagePerWeek?.toFixed(0)} triage calls at $${c.perTriage}.`,
+    c.perWeek !== null
+      ? `Cost: about ${money(c.perWeek)} a week: ${rates}.`
+      : c.runsPerWeek !== null
+        ? `Cost: ${rates} a week, at a price that ama does not know.`
+        : r.recorded.unjudged
+          ? `Cost: the triage did not judge ${r.recorded.unjudged} of the recorded events, so no rate.`
+          : "Cost: no recorded events yet, so no rate.",
   );
+  const each = (what: string, e: Estimate) => {
+    const tokens = e.use
+      .map(
+        (u) =>
+          `${u.model}: ${Math.round(u.input)} input, ${Math.round(u.cacheRead)} cache read, ${Math.round(u.cacheWrite)} cache write, ${Math.round(u.output)} output tokens`,
+      )
+      .join("; ");
+    const price =
+      e.dollars === null
+        ? "price unknown: no quota snapshot, or no price for the model"
+        : `about ${money(e.dollars)}`;
+    const from =
+      e.from === "own"
+        ? "the average of the routine's own"
+        : "ama's measurement, as the routine has none of its own yet";
+    return `  ${what}: ${price} (${from}; ${tokens}).`;
+  };
+  lines.push(each("A run", c.perRun), each("A triage call", c.perTriage));
   return lines.join("\n");
 }

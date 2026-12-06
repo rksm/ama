@@ -15,9 +15,16 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { QuotaSnapshot } from "../../view/quota.ts";
+import type { RoutineSettings } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
-import { rehearse, TEST_EVENTS } from "./rehearse.ts";
+import {
+  estimateCost,
+  rehearsalText,
+  rehearse,
+  TEST_EVENTS,
+} from "./rehearse.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import { readSeen } from "./store.ts";
 import { type Machine, routineContext, tickRoutine } from "./tick.ts";
@@ -42,11 +49,22 @@ beforeEach(async () => {
   const env = {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
   m = { session: env.AMA_SESSION, repo: env.AMA_ROUTINES_DIR, env };
   asked = [];
+  // A snapshot without prices: the tick's limits let the triage ask, and
+  // the cost's prices are unknown.
+  await mkdir(join(dir, "run"));
+  await writeFile(
+    join(dir, "run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -151,7 +169,7 @@ test("a new routine rehearses with ./state/ and its seen-list, and counts a fail
   expect(r.funnel.seen).toBe(1);
   expect(r.wakes.map((w) => w.id)).toEqual(["new"]);
   expect(r.tests.map((t) => [t.id, t.woke])).toEqual([["t1", null]]);
-  expect(r.cost.perWeek).toBeNull();
+  expect(r.cost.runsPerWeek).toBeNull();
 
   await writeFile(
     join(folder, TEST_EVENTS),
@@ -193,12 +211,12 @@ test("the triage's cap leaves the weekly rate only when it cut recorded events",
   let r = await rehearse(ctx, seams);
   expect(r.funnel.unasked).toBe(13);
   expect(r.recorded.unjudged).toBe(0);
-  expect(r.cost.perWeek).not.toBeNull();
+  expect(r.cost.runsPerWeek).not.toBeNull();
 
   await writeFile(join(ctx.state, "events.jsonl"), `${recorded(60)}\n`);
   r = await rehearse(ctx, seams);
   expect(r.recorded.unjudged).toBe(10);
-  expect(r.cost.perWeek).toBeNull();
+  expect(r.cost.runsPerWeek).toBeNull();
 });
 
 test("a failed triage call of a recorded event leaves no weekly rate", async () => {
@@ -223,7 +241,111 @@ test("a failed triage call of a recorded event leaves no weekly rate", async () 
   const r = await rehearse(ctx, down);
   expect(r.funnel.failed).toBe(1);
   expect(r.recorded.unjudged).toBe(1);
-  expect(r.cost.perWeek).toBeNull();
+  expect(r.cost.runsPerWeek).toBeNull();
+});
+
+const PRICE = { input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 5 };
+const SNAPSHOT: QuotaSnapshot = {
+  quota: null,
+  error: null,
+  prices: {
+    "anthropic/claude-haiku-4.5": { ...PRICE, input: 9 },
+    "anthropic/claude-haiku-5.5": PRICE,
+    "openai/gpt-6-luna": PRICE,
+  },
+};
+const HAIKU = {
+  run: { model: "haiku", effort: null, maxMinutes: 5, profile: "routine" },
+  budget: { runsPerDay: null },
+} as unknown as RoutineSettings;
+const line = (run: number | null, model: string, input: number) => ({
+  at: 1,
+  run,
+  model,
+  input,
+  cacheRead: 0,
+  cacheWrite: 0,
+  output: 0,
+});
+
+test("the cost: the routine's own runs and triage calls on average, else ama's measurement, and no dollars without a price", () => {
+  const seen = { days: 7, triageCalls: 14, runs: 7 };
+  // Two runs, one of them with two models, and two triage calls.
+  const own = estimateCost(
+    HAIKU,
+    seen,
+    [
+      line(1, "claude-haiku-5-5", 1_000_000),
+      line(1, "gpt-6-luna", 2_000_000),
+      line(2, "claude-haiku-5-5", 3_000_000),
+      line(null, "gpt-6-luna", 10_000),
+      line(null, "gpt-6-luna", 30_000),
+    ],
+    SNAPSHOT,
+  );
+  expect(own.perRun).toEqual({
+    use: [
+      {
+        model: "claude-haiku-5-5",
+        input: 2_000_000,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+      },
+      {
+        model: "gpt-6-luna",
+        input: 1_000_000,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 0,
+      },
+    ],
+    dollars: 3,
+    from: "own",
+  });
+  expect(own.perTriage).toMatchObject({ dollars: 0.02, from: "own" });
+  expect(own.perWeek).toBeCloseTo(7 * 3 + 14 * 0.02);
+
+  // None of its own: the measurement, on the newest Haiku's price.
+  const measured = estimateCost(HAIKU, seen, [], SNAPSHOT);
+  expect(measured.perRun.from).toBe("measured");
+  expect(measured.perRun.use.map((u) => u.model)).toEqual([
+    "anthropic/claude-haiku-5.5",
+  ]);
+  expect(measured.perRun.dollars).toBeCloseTo(
+    (10 + 78_500 * 0.1 + 10_100 * 1.25 + 1_000 * 5) / 1e6,
+  );
+  expect(measured.perTriage.use[0]?.model).toBe("gpt-6-luna");
+
+  // Without a snapshot the tokens stay, and no dollars.
+  const unknown = estimateCost(HAIKU, seen, [], null);
+  expect(unknown.perRun).toMatchObject({ dollars: null, from: "measured" });
+  expect(unknown.perRun.use[0]?.cacheRead).toBe(78_500);
+  expect(unknown.perWeek).toBeNull();
+  expect(unknown.runsPerWeek).toBe(7);
+  const text = rehearsalText({
+    name: "bike-watch",
+    check: null,
+    recorded: { events: 3, days: 7, unjudged: 0 },
+    funnel: {
+      events: 0,
+      seen: 0,
+      dropped: {},
+      triaged: {},
+      unasked: 0,
+      failed: 0,
+      wakes: 0,
+    },
+    wakes: [],
+    tests: [],
+    cost: unknown,
+  });
+  expect(text).toContain(
+    "Cost: 7.0 runs and 14 triage calls a week, at a price that ama does not know.",
+  );
+  expect(text).toContain(
+    "A run: price unknown: no quota snapshot, or no price for the model (ama's measurement, as the routine has none of its own yet; haiku: 10 input, 78500 cache read, 10100 cache write, 1000 output tokens).",
+  );
 });
 
 test("a link in the routine's folder's place is refused, and its target stays as it was", async () => {
