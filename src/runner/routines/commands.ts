@@ -140,7 +140,8 @@ export const USAGE = `Usage:
       Sends Robert's correction LINE of the run RUN: by default to the run,
       which opens again and resumes with it; to the keeper, which resumes
       with a summary of the issue and a link to the run; or to a new agent
-      on the profile P (by default claude), with the same.
+      on the profile P (by default claude), with the same. A LINE of "-"
+      reads the line from stdin, as the dashboard sends it.
   ama routine undo NAME COMMIT [--format json]
       Takes the commit's changes of the routine's folder and of its entry
       in SANDBOX.yaml back, as a commit of its own. It refuses while a run
@@ -533,7 +534,9 @@ const COMMANDS: Record<string, Command> = {
     const n = Number(runText);
     if (!Number.isSafeInteger(n) || n < 1)
       throw new UsageError("give the run's number");
-    const line = words.join(" ").trim();
+    const line = (
+      words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
+    ).trim();
     if (!line) throw new UsageError("give Robert's line");
     const json = jsonFormat(values);
     const to = values.to ?? "run";
