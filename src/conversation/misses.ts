@@ -10,10 +10,13 @@ import type { Entry, Item } from "./entries.ts";
 /** What the fold carries from one line to the next. */
 export type Calls = {
   /**
-   * The last model call, with the life that the conversation last named,
-   * and its ID where several lines repeat one call's counts (Claude).
+   * The model calls so far, oldest first, each with the life that the
+   * conversation last named, the offset of its line, and its ID where
+   * several lines repeat one call's counts (Spent.id). A rewind drops the
+   * calls after its target, so the next call compares with the one that
+   * the conversation went back to.
    */
-  last: (Call & { id?: string }) | null;
+  kept: (Call & { at: number; id?: string })[];
   /** The model of the calls that follow, where a line of its own names it (Codex). */
   model: string | null;
   /**
@@ -27,7 +30,7 @@ export type Calls = {
 };
 
 export const noCalls = (): Calls => ({
-  last: null,
+  kept: [],
   model: null,
   output: null,
   branch: false,
@@ -42,7 +45,10 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
   const out: Entry[] = [];
   for (const item of items) {
     if (item.kind === "model") calls.model = item.model;
-    else if (item.kind === "prompt" && item.branchStart) calls.branch = true;
+    else if (item.kind === "rewind") {
+      calls.kept = calls.kept.filter((call) => call.at <= item.after);
+      calls.output = null;
+    } else if (item.kind === "prompt" && item.branchStart) calls.branch = true;
     else if (
       item.kind === "reply" ||
       item.kind === "thinking" ||
@@ -55,15 +61,17 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
       const { spent } = item;
       const time = item.time === null ? Number.NaN : Date.parse(item.time);
       if (Number.isNaN(time)) continue;
-      if (spent.id !== undefined && spent.id === calls.last?.id) continue;
+      const last = calls.kept.at(-1);
+      if (spent.id !== undefined && spent.id === last?.id) continue;
       const call = {
         time,
         prompt: spent.input + spent.cacheRead + spent.cacheWrite,
         read: spent.cacheRead,
-        life: spent.life ?? calls.last?.life ?? null,
+        life: spent.life ?? last?.life ?? null,
+        at,
         ...(spent.id !== undefined && { id: spent.id }),
       };
-      const found = calls.last && miss(calls.last, call, calls.branch);
+      const found = last && miss(last, call, calls.branch);
       if (found)
         out.push({
           kind: "divider",
@@ -78,7 +86,7 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
           at: output,
           n: -1,
         });
-      calls.last = call;
+      calls.kept.push(call);
       calls.branch = false;
     }
   }

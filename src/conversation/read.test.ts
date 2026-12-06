@@ -2266,8 +2266,13 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
       e.kind !== "rewind" &&
       !compRanges.some((r) => e.at > r.after && e.at < r.at),
   );
-  // The second call's miss is the reader's, not the parser's (misses.ts).
+  // The second call's miss is the reader's, not the parser's (misses.ts). It
+  // compares with the call that the rewind went back to, not a dropped one,
+  // as the stats do.
   expect(activeComp.some((e) => e.kind === "divider" && !e.miss)).toBe(false);
+  expect(
+    activeComp.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+  ).toMatchObject([{ lost: 1_863, cause: "unexplained" }]);
   expect(
     activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
   ).toEqual(["0", "2"]);
