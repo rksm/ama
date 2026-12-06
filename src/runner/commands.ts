@@ -88,11 +88,7 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
-import {
-  type ProfileConfig,
-  ROUTINE_PROFILE,
-  ROUTINE_PROFILE_CONFIG,
-} from "./profiles.ts";
+import { withRoutineProfile } from "./profiles.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -1677,10 +1673,7 @@ async function readProfile(
   permissionMode: string | null;
 }> {
   if (typeof value === "string" && value !== "-") {
-    const profiles: Record<string, ProfileConfig> = {
-      [ROUTINE_PROFILE]: ROUTINE_PROFILE_CONFIG,
-      ...machineConfig(environment).profiles,
-    };
+    const profiles = withRoutineProfile(machineConfig(environment).profiles);
     const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
       throw new UsageError(

@@ -49,10 +49,13 @@ export const DEFAULT_PROFILES: Record<string, ProfileConfig> = {
  * only what its routine allows.
  */
 export const ROUTINE_PROFILE = "routine";
-export const ROUTINE_PROFILE_CONFIG: ProfileConfig = harness(
-  "claude",
-  "default",
-);
+
+/** The profiles with the lean one under them, which config.yaml's go over. */
+export function withRoutineProfile(
+  profiles: Record<string, ProfileConfig>,
+): Record<string, ProfileConfig> {
+  return { [ROUTINE_PROFILE]: harness("claude", "default"), ...profiles };
+}
 
 /**
  * The lean profile's own config folder on this machine, in ama's state
