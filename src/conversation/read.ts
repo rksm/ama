@@ -749,8 +749,9 @@ const SEED_BYTES = PAGE_BYTES;
  * last named, and the model that a line of its own last named (Codex). It
  * folds the complete lines before `before` through the branch reader, so a
  * rewind goes back to its call, in windows that grow back until the last
- * call is known with its life (Claude names one only when a call writes)
- * and its model (Codex names one at each turn's start).
+ * call is known: with a call before it in the window, with its life
+ * (Claude names one only when a call writes), and with its model (Codex
+ * names one at each turn's start).
  */
 // lessismore: the seed reads back at most SEED_BYTES. Past them, the first
 // call after `before` has no call to compare with, or lacks the life or the
@@ -762,6 +763,7 @@ async function seedCalls(
   signal?: AbortSignal,
 ): Promise<Calls> {
   let lines: { at: number; text: string; bytes: number }[] = [];
+  let calls = noCalls();
   let end = before;
   let length = WINDOW_BYTES;
   for (;;) {
@@ -776,11 +778,11 @@ echo "$base $floor $start"
       ssh,
       signal,
     );
-    if (output === null) return noCalls();
+    if (output === null) return calls;
     const [head = "", ...rows] = output.split("\n");
     const [base = 0, floor = 0, start = 0] = head.split(" ").map(Number);
     file.base = base;
-    if (start >= end) break;
+    if (start >= end) return calls;
     const window = rows.slice(0, -1).map((row) => {
       const colon = row.indexOf(":");
       return {
@@ -797,37 +799,26 @@ echo "$base $floor $start"
       })),
       ...lines,
     ];
-    const calls = noCalls();
-    for (const line of lines) {
-      const { items } = parseLine(
-        file.parse,
+    // Through the branch reader, so that a rewind goes back to its call.
+    calls = noCalls();
+    const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
+    for (const line of lines)
+      missDividers(
+        calls,
         line.at,
-        line.text,
-        line.bytes,
-        undefined,
+        (await reader(line.at, line.text, line.bytes)).items,
       );
-      missDividers(calls, line.at, items);
-    }
+    // Two calls, so that the last one is no repeat of a call before the
+    // window, and no call that a rewind to before the window dropped.
     const last = calls.kept.at(-1);
     const known =
-      last !== undefined &&
-      (file.format !== "claude" || last.life !== null) &&
+      calls.kept.length >= 2 &&
+      (file.format !== "claude" || last?.life !== null) &&
       (file.format !== "codex" || calls.model !== null);
-    if (known || start === floor) break;
+    if (known || start === floor) return calls;
     end = lines[0]?.at ?? end;
     length *= 2;
   }
-  // The lines again, through the branch reader, which looks up what it needs
-  // on the agent's machine once: a rewind goes back to its call.
-  const calls = noCalls();
-  const reader = await branchReader(file, lines[0]?.at ?? before, ssh, signal);
-  for (const line of lines)
-    missDividers(
-      calls,
-      line.at,
-      (await reader(line.at, line.text, line.bytes)).items,
-    );
-  return calls;
 }
 
 /**
