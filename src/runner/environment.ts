@@ -25,7 +25,7 @@ export async function harnessSetup(options: {
   unitEnv: Env;
   harness: Harness;
   profile: Profile;
-  /** AMA_AGENT, AMA_SESSION, and AMA_WORKSPACE. */
+  /** AMA_AGENT, AMA_SESSION, and AMA_WORKSPACE, and for a routine's run AMA_ROUTINE_OUTBOX. */
   agentEnv: Record<string, string>;
   log: (line: string) => void;
 }): Promise<HarnessSetup> {

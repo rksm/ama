@@ -241,6 +241,7 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
       ANTHROPIC_AUTH_TOKEN: "t",
       LC_TIME: "C",
       AMA_SESSION: "s",
+      AMA_ROUTINE_OUTBOX: "/state/routines/r/runs/1/outbox",
       __HM_SESS_VARS_SOURCED: "1",
     },
   });
@@ -263,12 +264,18 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
     sandbox: { ...guard.sandbox, failIfUnavailable: true },
   });
   // Commands see no key of the environment, but a shell's own variables,
-  // ama's session, and the mark that keeps the shell from setting another.
+  // ama's session, the run's outbox, and the mark that keeps the shell from
+  // setting another session.
   const hidden = credentials.envVars.map((v: { name: string }) => v.name);
   expect(hidden).toEqual(
     expect.arrayContaining(["GEMINI_API_KEY", "ANTHROPIC_AUTH_TOKEN"]),
   );
-  for (const name of ["LC_TIME", "AMA_SESSION", "__HM_SESS_VARS_SOURCED"]) {
+  for (const name of [
+    "LC_TIME",
+    "AMA_SESSION",
+    "AMA_ROUTINE_OUTBOX",
+    "__HM_SESS_VARS_SOURCED",
+  ]) {
     expect(hidden).not.toContain(name);
   }
   await adapter.stop();
