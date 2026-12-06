@@ -204,20 +204,38 @@ test("the digest: once a day at its time, with what each routine did, what waits
     at(10),
   );
 
+  const failing: Post = {
+    ...post(),
+    send: async () => {
+      throw new Error("Telegram answered 502: Bad Gateway");
+    },
+  };
+  await tellRobert(
+    ctx,
+    { why: "works", text: "works again", run: null },
+    failing,
+    at(11),
+  );
+
   await sendDigest(m, post(), at(17));
   expect(sent).toEqual([]);
-  await sendDigest(m, post(), at(18));
+  // A digest that fails goes once a day, and the next one covers its time.
+  await sendDigest(m, failing, at(18));
+  await sendDigest(m, post(), at(20));
+  expect(sent).toEqual([]);
+  await sendDigest(m, post(), at(18 + 24));
   expect(sent).toEqual([
     [
       `Routines on ${hostname()}, since 2026-12-05 18:00`,
+      "Cost: $0.25, and 1 run without a cost yet",
       "bike-watch: 2 runs (1 done, 1 quiet)",
       "- done: Cube at 450 € on Kleinanzeigen",
       "- found one",
-      "Cost: $0.25, and 1 run without a cost yet",
+      "- works again (could not go out then)",
       `${DASHBOARD}/routines/log`,
     ].join("\n"),
   ]);
-  await sendDigest(m, post(), at(20));
+  await sendDigest(m, post(), at(20 + 24));
   expect(sent).toHaveLength(1);
 });
 
@@ -244,13 +262,18 @@ test("the tick tells an urgent event at once, before the triage, and once also w
   };
   await tickRoutine(m, "bike-watch", seams);
   expect(order).toEqual(["tell bike-watch: Proxy down", "triage"]);
+  // A question that the tick takes again from the outbox after a crash tells once.
+  const question = { why: "needs-you" as const, text: "mine?", run: 1 };
+  await tellRobert(ctx, question, post({ dashboard: null }));
+  await tellRobert(ctx, question, post({ dashboard: null }));
+  expect(sent).toEqual(["bike-watch: Proxy down", "mine?"]);
   // As after a crash before the seen-list took the event.
   await rm(join(ctx.state, "seen"));
   await rm(join(ctx.state, "routine.json"));
   expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
   await tickRoutine(m, "bike-watch", seams);
   expect(order.filter((o) => o.startsWith("tell"))).toHaveLength(2);
-  expect(sent).toEqual(["bike-watch: Proxy down"]);
+  expect(sent).toEqual(["bike-watch: Proxy down", "mine?"]);
 });
 
 test("ama routine tell leaves the message in the run's outbox, and refuses a bad key", async () => {

@@ -17,8 +17,13 @@
 // the message goes, and for a send a line with the result after it. A send
 // without a result, which only a crash leaves, is unknown, and ama never
 // sends it again (F15). The routine's log book gets the message's entry
-// once its fate is known. The journal is the one home of the limit's count,
-// the keys, and the digests' times.
+// once its fate is known: the journal is the truth, and a crash between
+// the two can lose a log-book entry. The journal is the one home of the
+// limit's count, the keys, and the digests' times. A send that failed goes
+// into the next digest, and is not sent again: a timeout may have reached
+// Telegram.
+// lessismore: reads the whole journal for each message, and at each tick
+// after the digest's time. Revisit when the journal passes a few MB.
 //
 // The digest goes once per day and machine, at the earliest `tell: digest
 // HH:MM` of the routines that are on, else at 18:00, when there is
@@ -78,6 +83,8 @@ export interface Message {
 
 /** The kinds that always come through, past the limit and past `tell: digest` (P15, D32). */
 const AT_ONCE: readonly TellReason[] = ["needs-you", "change", "urgent"];
+/** The kinds that a run's outbox causes, which the tick takes again after a crash. */
+const REPLAYED: readonly TellReason[] = ["needs-you", "failed", "change"];
 /** The digest's time when no routine names one. */
 const DEFAULT_DIGEST = "18:00";
 /** Telegram takes 4,096 characters a message. */
@@ -146,14 +153,26 @@ export async function tellRobert(
     const lines = await readLines<JournalLine>(dir, JOURNAL);
     await settleUnknown(ctx.session, ctx.env, lines, now);
     const decisions = lines.filter(isDecision);
+    const failed = failedSends(lines);
+    // A question, a failed run, or a change that the tick takes again after
+    // a crash tells once, by what caused it.
+    const key =
+      message.key ??
+      (message.run !== null && REPLAYED.includes(message.why)
+        ? `${message.why} r${message.run} ${message.text}`
+        : null);
     if (
-      message.key !== undefined &&
-      decisions.some((d) => d.routine === ctx.name && d.key === message.key)
+      key !== null &&
+      decisions.some((d) => d.routine === ctx.name && d.key === key)
     )
       return;
     const atOnce = AT_ONCE.includes(message.why);
     const sentToday = decisions.filter(
-      (d) => d.to === "chat" && countsToLimit(d) && dayOf(d.at) === dayOf(now),
+      (d) =>
+        d.to === "chat" &&
+        !failed.has(d.id) &&
+        countsToLimit(d) &&
+        dayOf(d.at) === dayOf(now),
     ).length;
     const to =
       (message.why === "tell" && settings?.tell.at === "digest") ||
@@ -169,7 +188,7 @@ export async function tellRobert(
       why: message.why,
       text: message.text,
       run: message.run,
-      key: message.key ?? null,
+      key,
       to,
     };
     await addLines(dir, JOURNAL, [decision]);
@@ -233,10 +252,29 @@ export async function sendDigest(
     const lines = await readLines<JournalLine>(dir, JOURNAL);
     await settleUnknown(m.session, m.env, lines, now);
     const decisions = lines.filter(isDecision);
-    const last = decisions.findLast((d) => d.why === "digest");
-    if (last && dayOf(last.at) === dayOf(now)) return;
-    const from = last?.at ?? now - DAY;
-    const held = decisions.filter((d) => d.to === "digest" && d.at >= from);
+    const failed = failedSends(lines);
+    const digests = decisions.filter((d) => d.why === "digest");
+    // Once a day, also after a digest that failed or that a crash cut (F15).
+    const newest = digests.at(-1);
+    if (newest && dayOf(newest.at) === dayOf(now)) return;
+    // From the last digest that went out or had nothing to tell, so that a
+    // failed one loses nothing.
+    const last = digests.findLast((d) => d.to === "none" || !failed.has(d.id));
+    const from = last?.at ?? (digests[0]?.at ?? now) - DAY;
+    const held = decisions.flatMap((d) =>
+      d.at < from || d.routine === null
+        ? []
+        : d.to === "digest"
+          ? [{ routine: d.routine, text: d.text }]
+          : failed.has(d.id)
+            ? [
+                {
+                  routine: d.routine,
+                  text: `${d.text} (could not go out then)`,
+                },
+              ]
+            : [],
+    );
     const text = await digestText(routines, held, from);
     const decision: Decision = {
       id: crypto.randomUUID(),
@@ -273,12 +311,10 @@ export async function sendDigest(
  */
 async function digestText(
   routines: { name: string; state: string }[],
-  held: Decision[],
+  held: { routine: string; text: string }[],
   from: number,
 ): Promise<string | null> {
-  const lines = [
-    `Routines on ${hostname()}, since ${dayOf(from)} ${clockOf(from)}`,
-  ];
+  const lines: string[] = [];
   const waits: string[] = [];
   let dollars = 0;
   let unpriced = 0;
@@ -290,10 +326,12 @@ async function digestText(
     const open = recent.filter(
       (r) => r.n === record?.openRun && r.verdict === "needs-you",
     );
+    // lessismore: a script change waits only in the digest after its
+    // request, answered or not. Revisit when step 6 keeps the changes' state.
     const log = (await readLines<LogEntry>(state, LOG, 500)).filter(
       (e) => e.at >= from && (e.kind === "asks" || e.kind === "unknown"),
     );
-    const told = held.filter((d) => d.routine === name);
+    const told = held.filter((h) => h.routine === name);
     for (const r of open)
       waits.push(`- ${name} run ${r.n} asks: ${r.line ?? ""}`.trim());
     for (const e of log) {
@@ -312,19 +350,31 @@ async function digestText(
     any = true;
     lines.push(`${name}: ${runCounts(runs)}`);
     for (const r of runs.filter((r) => r.verdict === "done").slice(-5))
-      lines.push(`- done: ${r.line ?? ""}`);
-    for (const d of told) lines.push(`- ${d.text}`);
+      lines.push(`- done: ${short(r.line ?? "")}`);
+    for (const h of told) lines.push(`- ${short(h.text)}`);
     for (const r of runs) {
       if (r.dollars === null) unpriced++;
       else dollars += r.dollars;
     }
   }
   if (!any) return null;
-  if (waits.length > 0) lines.push("Waits for you:", ...waits);
-  lines.push(
+  // What waits and the cost come first, so that a cut at Telegram's limit
+  // takes only the routines' details.
+  return [
+    `Routines on ${hostname()}, since ${dayOf(from)} ${clockOf(from)}`,
+    ...(waits.length > 0 ? ["Waits for you:", ...waits.map(short)] : []),
     `Cost: $${dollars.toFixed(2)}${unpriced > 0 ? `, and ${unpriced} run${unpriced === 1 ? "" : "s"} without a cost yet` : ""}`,
-  );
-  return lines.join("\n");
+    ...lines,
+  ].join("\n");
+}
+
+/** A digest's line, shortened to 300 characters. */
+const short = (text: string) => cut(text, 300);
+
+/** The text cut to `most` characters, at a whole character. */
+function cut(text: string, most: number): string {
+  const chars = Array.from(text);
+  return chars.length > most ? `${chars.slice(0, most).join("")}…` : text;
 }
 
 /** "no run", or "3 runs (2 quiet, 1 done)". */
@@ -387,6 +437,13 @@ function logTold(
 }
 
 const isDecision = (l: JournalLine): l is Decision => "to" in l;
+/** The IDs of the sends that Telegram or the network failed. */
+const failedSends = (lines: JournalLine[]) =>
+  new Set(
+    lines.flatMap((l) =>
+      "result" in l && l.result === "failed" ? [l.id] : [],
+    ),
+  );
 const countsToLimit = (d: Decision) =>
   d.why !== "digest" && !AT_ONCE.includes(d.why);
 
@@ -415,8 +472,7 @@ export function routineLink(
 }
 
 function withLink(text: string, link: string | null): string {
-  const body =
-    text.length > MOST_CHARACTERS ? `${text.slice(0, MOST_CHARACTERS)}…` : text;
+  const body = cut(text, MOST_CHARACTERS);
   return link ? `${body}\n${link}` : body;
 }
 
@@ -449,7 +505,7 @@ async function sendTelegram(
         text,
         link_preview_options: { is_disabled: true },
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(10_000),
     });
   } catch (err) {
     // The address holds the token, which no error may carry into a log.

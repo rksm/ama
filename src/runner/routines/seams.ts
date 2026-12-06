@@ -109,6 +109,7 @@ export const SEAMS: Seams = {
         reason: request.reason,
       },
     ]);
+    // Step 6's approver tells only on its no, or without an approver (P25).
     await tellRobert(routine, {
       why: "change",
       text: `${routine.name} run ${run} asks to change ${request.file}: ${request.reason}`,

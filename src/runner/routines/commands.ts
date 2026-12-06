@@ -322,7 +322,9 @@ const COMMANDS: Record<string, Command> = {
       throw new UsageError(errorMessage(err));
     }
     await writeRequest(ownOutbox(env), request);
-    console.log("ama tells Robert within a minute, once for this key.");
+    console.log(
+      "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
+    );
     return 0;
   },
 };
