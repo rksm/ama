@@ -62,6 +62,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-cards.ts=, in ~just keys~.
 - Seen :: [2026-12-06 Sun], once, on the branch ~org-notes~ at 8fb742af, as the first key check file right after a full ~just test~, at a load of about 6: the draft's text field did not get the focus within 3 s after =N= (line 1015). The file passed alone right after, 35 of 35.
+- Seen :: [2026-12-06 Sun], in three of five runs of the file on the branch ~org-structure~, at a load of 12 to 15 while three other workers ran checks: the same wait after =N=, once in this check and once in "N without selected text starts a draft on the selected block, without a quote". The fifth run passed, 37 of 37.
 
 * Failing every run, not flaky
 
