@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "when Claude refuses the rewind, the agent goes on where it was"
+
+- File :: =src/runner/claude.test.ts=, in ~just test~.
+- Seen :: [2026-12-06 Sun], once during a Codex Nix build on storm, at load 9.4. The fake Claude process returned ~EPIPE~ while the test expected the refusal from its stderr. The case passed when run alone.
+
 ** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
 
 - File :: =test/keys-buffers.ts=, in ~just keys~.
