@@ -119,6 +119,7 @@ Robert decided each row on 2026-12-05: D1 to D22 in the talk and on the mockup o
 | D52 | Copilot shows its suggestions in the notes' editors, the edit of a document and the edit of a card, as in the prompt box. A setting ~notes.copilot~ turns it off there, and its default is on. It matters only while ~completion.copilot~ is on. Robert: "Enable it, config setting for disabling it in notes." With ~completion.copilot-model: github~, text of the notes then goes to GitHub. The setting's name is the agent's pick. A card's edit reads the setting through ~savedNotesCompletion~ in =src/page/start.ts=. |
 | D53 | The browser's spell checker stays on in an edit, as in the prompt box. Robert: "Yes, keep it on." |
 | D54 | On a heading, the picker of =l= works on org tags as they are written, so a tag with an uppercase letter, such as ~:URGENT:~, comes off and goes on. The labels of agents and workspaces stay lowercase. Robert: "Fix it now". |
+| D55 | Links count in the notes folder, so Robert can put a file or a folder from elsewhere into it, such as a file of =~/org=. Robert, 2026-12-06: "Please allow symlinks in the notes folder." Before, the walk passed every link by. |
 
 * Design
 
@@ -165,7 +166,7 @@ Does it sleep through the gaps?
 The rules of a file:
 
 - ama writes a heading's line, a ~CLOSED~ date, and a property's line as Emacs writes them, so that an edit in Emacs afterwards changes nothing else (F29). The example above has that form: the tags end at column 77, and a key fills 10 columns.
-- A notes file is a plain file under the folder whose name ends in =.org=, outside every folder and file whose name starts with a dot. A link is no notes file, since the watch sees no change behind one.
+- A notes file is a file under the folder whose name ends in =.org=, outside every folder and file whose name starts with a dot. A link counts as what it points to, by the name that it has in the folder (D55): a link to a file is a notes file when its own name ends in =.org=, and a link to a folder is a subfolder. A link to nothing is nothing.
 - A notes file is UTF-8 text. The read of another file fails, and the tree lists the file as a problem.
 - The quote of a new note is an org quote block with the marked text as plain text. A note on a whole block or on a conversation has no quote.
 - A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D50). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~. Clearing it sets the file's first open word, and no word in a file without an open one.
@@ -313,6 +314,7 @@ How step 1 built the rules (=src/notes/files.ts=):
 - The watch makes the folder when it is missing, and watches the folder that has the name now.
 - A new file is a hard link to its temporary file, which fails when the name exists. So a new file never replaces one.
 - A write of ama reaches the cache with the watch's next report, about 100 ms later. A route that wrote answers with the text that it wrote.
+- A link counts as what it points to (D55). The walk follows it. A write replaces the link's target, with the temporary file beside that target, so the link stays a link. The folder's own watch sees nothing behind a link, so each walk also starts a watch of every folder behind a link that lies outside the notes folder: a linked folder with its subfolders, and the folder of a linked file's target. A target that is not there has the folder watched where it would be, so a file that is deleted and made again comes back. A folder that is one of the folders above it again, through a link, is passed by, so the walk ends.
 
 Known limits:
 
@@ -320,6 +322,10 @@ Known limits:
 - Between ama's compare and its rename lies a gap of microseconds, also between the server and ~ama notes~ on one machine.
 - ama cannot see a buffer that Emacs has not saved. Robert's Emacs saves after 10 s without a key (F5).
 - Two machines that write one file before Syncthing carried the first write make a conflict copy (F14). The tree shows it as a problem, and Robert merges it by hand.
+- A file with two names in the folder, as through a link to a file of the folder or through two links to one file, shows as two files with the same notes and IDs.
+- A linked folder takes one watch of the system per subfolder, also for a =.git= in it. A watch that cannot start is logged once: the folder's files still show, and a change there shows with the next walk.
+- Syncthing carries a link as a link, so on another machine its target must lie at the same path. A relative link keeps working where the home folder has another name, as on macOS.
+- The links are checked on Linux only. The folder's tests did not run on macOS after D55.
 
 ** The server
 
