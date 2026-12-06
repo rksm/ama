@@ -25,6 +25,7 @@ import {
   js,
   load,
   press,
+  prevented,
   selected,
   startChrome,
   startTestDashboard,
@@ -963,6 +964,7 @@ test("the ⋯ menu lists the heading's commands, and runs them", async () => {
   ).toEqual([
     "Donex",
     "Tags…l",
+    "Move…C-c C-w",
     "Delete…k",
     "Go to its blockM-.",
     "Copy its linkw l",
@@ -1020,6 +1022,183 @@ test("a change that fails shows its message, and the document shows the file as 
     `document.querySelector("#notice").textContent.includes("2 headings have the ID ${id}")`,
   );
   expect(await disk("journal.org")).not.toContain("* DONE Plain heading");
+});
+
+/** The labels of the palette's entries. */
+const paletteLabels = () =>
+  js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+  );
+const selectedRow = () =>
+  js<string>(
+    `document.querySelector("#rows .row.selected")?.dataset.key ?? ""`,
+  );
+
+test("C-c C-w lists the files and their headings, and moves the heading under one, or to a file's end", async () => {
+  await openJournal("id:kiln-timer-x1y2z");
+  await waitFor(async () => (await selectedRow()) === KILN, "the kiln timer");
+  await press("C-c C-w");
+  await until(`document.getElementById("palette").open`);
+  const labels = await paletteLabels();
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      "inbox.org",
+      "Ideas / A kiln timer",
+      "projects/tidepool.org",
+      "Cache eviction",
+      "journal.org",
+      "Plain heading",
+    ]),
+  );
+  // The heading and its subtree are no place for it.
+  expect(labels).not.toContain("Kiln timer");
+  expect(labels).not.toContain("Kiln timer / The relay");
+  // Under a heading without an ID: the first Cache eviction.
+  await type("tidepool cache");
+  await press("RET");
+  await waitFor(async () => {
+    const tide = await disk("projects/tidepool.org");
+    const at = tide.indexOf("** DONE Kiln timer");
+    return (
+      at > tide.indexOf("Evict on the write path.") &&
+      at < tide.indexOf("The second heading of that title.") &&
+      tide.includes("*** The relay\nIt clicks.") &&
+      !(await disk("journal.org")).includes("Kiln timer")
+    );
+  }, "the heading under Cache eviction");
+  expect(await echoText()).toBe(
+    "Moved Kiln timer to projects/tidepool.org / Cache eviction",
+  );
+  // To a file's end, as a top heading, from the tree.
+  await load(new URL("/notes#heading=id:kiln-timer-x1y2z", base).href);
+  await waitFor(
+    async () =>
+      (await selectedRow()) === "h:projects/tidepool.org::id:kiln-timer-x1y2z",
+    "the moved heading in the tree",
+  );
+  await press("C-c C-w");
+  await until(`document.getElementById("palette").open`);
+  await type("inbox.org");
+  await press("RET");
+  await waitFor(async () => {
+    const inbox = await disk("inbox.org");
+    return (
+      /\n\* DONE Kiln timer.*\n[\s\S]*\n\*\* The relay\nIt clicks\.\n$/.test(
+        inbox,
+      ) && !(await disk("projects/tidepool.org")).includes("Kiln timer")
+    );
+  }, "the heading at the end of inbox.org");
+});
+
+/** The value of a chip of the tree's filters. */
+const chip = (name: string) => text(`[data-chip="${name}"] [data-value]`);
+const foundLine = () =>
+  js<string>(
+    `(() => { const f = document.querySelector("#found"); return f.hidden ? "" : f.textContent; })()`,
+  );
+
+test("/ narrows the tree to the headings whose title or text matches, from three characters on, in all files", async () => {
+  await load(new URL("/notes", base).href);
+  await until(`document.querySelectorAll("#rows .row").length > 3`);
+  const all = await rows();
+  await press("/");
+  await until(`document.activeElement?.id === "q"`);
+  await type("ki");
+  await waitFor(
+    async () => (await foundLine()) === "Type 3 characters or more to search",
+    "the hint",
+  );
+  expect(await rows()).toEqual(all);
+  await type("ln");
+  await waitFor(
+    async () => (await foundLine()) === "3 headings in 2 files",
+    "the matches",
+  );
+  // The titles, and the text of the deleted Links, which names the timer.
+  expect(await rows()).toEqual([
+    "f:inbox.org",
+    "h:inbox.org::*A kiln timer",
+    "h:inbox.org::id:kiln-timer-x1y2z",
+    "f:trash.org",
+    "h:trash.org::*Links",
+  ]);
+  expect(await js<string>("location.search")).toBe("?search=kiln");
+  // RET gives the tree the keys, whose rows open their place.
+  await press("RET");
+  await until(`document.activeElement?.id !== "q"`);
+  await press("M-< n n");
+  await untilShows("h:inbox.org::id:kiln-timer-x1y2z", "DONEKiln timer");
+});
+
+test("t d and t l filter the tree by state and by tag, with their chips, and the window keeps the filters", async () => {
+  expect(await chip("state")).toBe("all");
+  expect(await chip("tag")).toBe("any");
+  await press("t d");
+  await until(`document.getElementById("palette").open`);
+  await type("done");
+  await press("RET");
+  await waitFor(async () => (await chip("state")) === "done", "the state chip");
+  await waitFor(
+    async () =>
+      String(await rows()) ===
+      String(["f:inbox.org", "h:inbox.org::id:kiln-timer-x1y2z"]),
+    "the done heading",
+  );
+  await press("t l");
+  await until(`document.getElementById("palette").open`);
+  expect(await paletteLabels()).toEqual(
+    expect.arrayContaining(["Any tag", "idea", "kiln"]),
+  );
+  await type("idea");
+  await press("RET");
+  await waitFor(async () => (await chip("tag")) === "idea", "the tag chip");
+  await until(
+    `document.querySelector("#rows .empty")?.textContent === "No heading matches the filters."`,
+  );
+  // The chip's menu: all states again, so the idea that inherits its tag shows.
+  await js(`document.querySelector('[data-chip="state"] > button').click()`);
+  await until(`!!document.querySelector(".menu:popover-open")`);
+  await js(
+    `[...document.querySelectorAll(".menu:popover-open button")].find((b) => b.textContent.startsWith("All")).click()`,
+  );
+  await waitFor(
+    async () =>
+      String(await rows()) ===
+      String(["f:inbox.org", "h:inbox.org::*A kiln timer"]),
+    "the idea",
+  );
+  // A reload keeps the filters, which the address holds.
+  const params = () =>
+    js<string[][]>("[...new URLSearchParams(location.search)]");
+  expect(await params()).toEqual([
+    ["search", "kiln"],
+    ["tag", "idea"],
+  ]);
+  await load(await js<string>("location.href"));
+  await waitFor(
+    async () =>
+      String(await rows()) ===
+      String(["f:inbox.org", "h:inbox.org::*A kiln timer"]),
+    "the filters after the reload",
+  );
+  expect(await chip("tag")).toBe("idea");
+  expect(await js<string>(`document.querySelector("#q").value`)).toBe("kiln");
+});
+
+test("a search that finds more than the route's cap says so over the tree", async () => {
+  const many = join(FOLDER, "many.org");
+  await Bun.write(
+    many,
+    Array.from({ length: 520 }, (_, i) => `* Step ${i}\n`).join(""),
+  );
+  await load(new URL("/notes?search=step", base).href);
+  await waitFor(
+    async () =>
+      (await foundLine()) ===
+      "The first 500 of 520 headings that match: narrow the search",
+    "the cap's line",
+  );
+  rmSync(many, { force: true });
 });
 
 // ---------------------------------------------------------------------------
@@ -1193,6 +1372,58 @@ test("C-c C-c writes the edit, the mode line marks the changed text, and the doc
   await untilCursor(at);
   expect(Math.abs((await docTop()) - y)).toBeLessThan(4);
   expect(await selected()).toEqual(["h:edit.org::*The relay"]);
+});
+
+test("the outline keys change a heading's level, move its subtree, and start a heading, and one undo takes each back", async () => {
+  await placeCursor("The relay", 2);
+  await press("e");
+  await untilEditing(true);
+  const start = await fieldValue();
+  await press("M-<right>");
+  expect(await fieldValue()).toContain("\n*** The relay\n");
+  expect((await fieldValue()).slice(await fieldCursor())).toStartWith(
+    "e relay",
+  );
+  await press("M-<left>");
+  expect(await fieldValue()).toBe(start);
+  // M-↑ on Glaze tests swaps it with the Kiln log, and one undo takes it back.
+  await js(
+    `(() => { const f = ${FIELD}; const at = f.value.indexOf("* Glaze tests") + 2; f.setSelectionRange(at, at); })()`,
+  );
+  await press("M-<up>");
+  const swapped = await fieldValue();
+  expect(swapped.indexOf("* Glaze tests")).toBeLessThan(
+    swapped.indexOf("* TODO Kiln log"),
+  );
+  expect(swapped.slice(await fieldCursor())).toStartWith("Glaze tests");
+  await press("C-z");
+  expect(await fieldValue()).toBe(start);
+  const putAt = (part: string, offset: number) =>
+    js(
+      `(() => { const f = ${FIELD}; const at = f.value.indexOf(${JSON.stringify(part)}) + ${offset}; f.setSelectionRange(at, at); })()`,
+    );
+  await putAt("* Last heading", 2);
+  await press("M-<down>");
+  expect(await echoText()).toBe(
+    "the heading has no sibling below at its level",
+  );
+  // Off a heading's line, M-← says so, and the page keeps the key from the browser.
+  await putAt("It clicks twice", 3);
+  expect(await prevented("M-<left>")).toBe(true);
+  expect(await echoText()).toBe("The cursor is on no heading's line");
+  // M-RET at the end of a line of text splits there, at its heading's level.
+  await putAt("The end of the file.", 20);
+  await press("M-RET");
+  await type("Added");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () =>
+      (await disk("edit.org")).endsWith("The end of the file.\n* Added\n"),
+    "the new heading on disk",
+  );
+  // Outside an edit, the page leaves M-← to the browser, as Back.
+  expect(await prevented("M-<left>")).toBe(false);
 });
 
 test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {

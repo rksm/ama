@@ -37,7 +37,7 @@ import { boxPlace, offsetsIn, rangeIn, stackCards } from "./card-places.ts";
 import { followLink } from "./frame.ts";
 import { esc } from "./html.ts";
 import { openLink } from "./keyboard.ts";
-import { hasPrefixArg, type PrefixArg } from "./keys.ts";
+import { hasPrefixArg, OUTLINE, type PrefixArg } from "./keys.ts";
 import { type Draft, draftText, orgQuote } from "./new-note.ts";
 import { addressOf } from "./notes-places.ts";
 import {
@@ -47,6 +47,7 @@ import {
   renderNote,
   sourceOf,
 } from "./org.ts";
+import { type OutlineCommand, runOutline } from "./org-editor.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint, type Place, type Point } from "./point.ts";
 import { store } from "./store.ts";
@@ -92,7 +93,9 @@ type Command =
   | "accept-edit"
   | "reject-edit"
   | "drop-edit"
-  | "note-file";
+  | "note-file"
+  | "move-note"
+  | OutlineCommand;
 
 export interface Cards {
   /** Shows the notes beside the blocks: after each render of the blocks, and after each read of the notes. */
@@ -507,6 +510,11 @@ export function createCards(options: {
     if (placed) keep.add(DRAFT);
     placeBox(notes, keep);
     for (const key of shown.keys()) if (!keep.has(key)) shown.delete(key);
+    // A moved note's card has a new key, and keeps the keys.
+    if (current !== null && !keep.has(current) && moved && keep.has(moved)) {
+      current = moved;
+      moved = null;
+    }
     if (current !== null && !keep.has(current)) leave(false);
     const segment = view.querySelector<HTMLElement>("#notes");
     const count = String(notes.length);
@@ -611,10 +619,16 @@ export function createCards(options: {
   /** A kept edit that waits for its card. */
   let pending: SavedCardEdit | null = null;
 
+  /** The key of the card that a move gave the note with the keys, until its card shows. */
+  let moved: string | null = null;
+
   const commands = createNoteCommands({
     notes: () => options.notes() ?? [],
     quote: options.quote,
     failed: options.failed,
+    moved: (note, file) => {
+      if (current === keyOf(note)) moved = keyOf({ ...note, file });
+    },
     echo,
     signal,
   });
@@ -717,6 +731,25 @@ export function createCards(options: {
     if (note) options.added(note);
     render();
     if (!note || !into(keyOf(note))) options.back();
+  }
+
+  /**
+   * M-←, M-→, M-↑, M-↓, and M-RET in a card's edit (D46), on the headings
+   * of the note's text, which stay under the note. The first line is the
+   * note's title.
+   */
+  function outline(command: OutlineCommand): void {
+    const editor = edits.text();
+    const key = edits.key();
+    if (!editor || key === null) return;
+    const box = editor.box;
+    if (!box.value.slice(0, box.selectionStart).includes("\n")) {
+      echo("The first line is the note's title: the keys work below it");
+      return;
+    }
+    const level = key === DRAFT ? 1 : (shown.get(key)?.note.level ?? 1);
+    const why = runOutline(box, command, todo(), level + 1);
+    if (why) echo(why);
   }
 
   /** C-c C-w in the draft, and its file's button: picks the file of the new note (D27). */
@@ -1246,6 +1279,10 @@ export function createCards(options: {
     "reject-edit": () => void edits.reject(true),
     "drop-edit": () => void edits.reject(false),
     "note-file": pickDraftFile,
+    "move-note": onCard(commands.run["move-note"]),
+    ...(Object.fromEntries(
+      OUTLINE.map(({ name }) => [name, () => outline(name)]),
+    ) as Record<OutlineCommand, () => unknown>),
   };
 
   return {

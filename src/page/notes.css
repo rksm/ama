@@ -55,6 +55,12 @@
     border-right: 1px solid var(--hdr-sep);
     user-select: none;
   }
+  /* What the tree's filters found, or why they wait, over its rows. */
+  .tree .found {
+    margin: 0 2ch 6px;
+    color: var(--dim);
+    font-size: 0.9em;
+  }
   /* The document's part: the rendered document, and over it the edit of
      its source (notes-edit.ts). The document stays as it was underneath,
      with its scroll, its folds, and its cursor. */

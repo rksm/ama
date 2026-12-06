@@ -721,6 +721,12 @@ keys:
     drop-edit: [C-c C-k]
     open-in-emacs: ["C-c '"]
     reject-edit: [ESC, C-g]
+    move-note: [C-c C-w]
+    promote-heading: [M-←]
+    demote-heading: [M-→]
+    move-subtree-up: [M-↑]
+    move-subtree-down: [M-↓]
+    insert-heading: [M-RET]
   # The overview at /.
   overview:
     next-row: [n, C-n, ↓]
@@ -900,6 +906,9 @@ keys:
     fold-heading: [TAB]
     cycle-folds: [S-TAB]
     follow-link: [RET]
+    search: [/]
+    filter-state: [t d]
+    filter-tag: [t l]
   # The internal status and logs page at /status.
   status:
     next-row: [n, C-n, ↓]

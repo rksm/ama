@@ -47,6 +47,7 @@ import {
 } from "../shared/org.ts";
 import { agentName, blockLink } from "../view/agent-links.ts";
 import {
+  MATCH_CAP,
   noOrgFilter,
   noteOf,
   type OrgChangeAnswer,
@@ -234,29 +235,52 @@ export class OrgNotes {
     );
   }
 
-  /** The tree: every file that reads, or with a filter those with a heading that matches, and the problems. */
+  /**
+   * The tree: every file that reads, or with a filter those with a heading
+   * that matches, up to MATCH_CAP headings in the paths' order (O16), and
+   * the problems. With `headings`, every file with all its headings, for
+   * the palette of a move (D30).
+   */
   tree(params: URLSearchParams): OrgTreeJson | string {
     const { filters, errors } = readOrgFilters(params);
     if (errors.length) return errors.join("; ");
-    const filtered = !noOrgFilter(filters);
-    const matches = orgMatcher(filters);
+    const every = params.has("headings");
+    const filtered = every || !noOrgFilter(filters);
+    const matches = every ? () => true : orgMatcher(filters);
     const files: OrgFileJson[] = [];
-    for (const [path, { org }] of this.files) {
+    const tags = new Set<string>();
+    let matched = 0;
+    const paths = [...this.files.keys()].sort();
+    for (const path of paths) {
+      const { org, version } = this.files.get(path) as Parsed;
+      for (const h of org.headings)
+        for (const tag of [...h.tags, ...h.inheritedTags]) tags.add(tag);
       const file: OrgFileJson = {
         path,
         title: org.title,
         notes: org.headings.length,
         ties: org.headings.filter((h) => h.tie).length,
       };
-      if (filtered) {
-        const found = org.headings
-          .filter((h) => matches(h, org.text))
-          .map(orgHeading);
-        if (found.length) files.push({ ...file, matches: found });
-      } else files.push(file);
+      if (!filtered) {
+        files.push(file);
+        continue;
+      }
+      const found = org.headings.filter((h) => matches(h, org.text));
+      const room = every ? found.length : MATCH_CAP - matched;
+      matched += found.length;
+      if (every || (found.length && room > 0))
+        files.push({
+          ...file,
+          version,
+          matches: found.slice(0, room).map(orgHeading),
+        });
     }
-    files.sort((a, b) => (a.path < b.path ? -1 : 1));
-    return { files, problems: this.problems() };
+    return {
+      files,
+      problems: this.problems(),
+      tags: [...tags].sort(),
+      ...(filtered && !every && { matched }),
+    };
   }
 
   /** The text of the file `path`, or why there is none. */

@@ -356,6 +356,32 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "insert-note-links": { mx: "note-insert-links", section: "Notes" },
   "note-block": { mx: "note-add-on-block", section: "Notes" },
   "note-file": { mx: "note-pick-file", section: "Notes", tag: "editor" },
+  "move-note": { mx: "note-move", section: "Notes", tag: "note" },
+  "promote-heading": {
+    mx: "note-promote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "demote-heading": {
+    mx: "note-demote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-up": {
+    mx: "note-move-subtree-up",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-down": {
+    mx: "note-move-subtree-down",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-heading": {
+    mx: "note-insert-heading",
+    section: "Notes",
+    tag: "editor",
+  },
   "into-note": { mx: "note-focus-margin", section: "Notes" },
   "toggle-margin": { mx: "note-toggle-margin", section: "Notes" },
   "leave-notes": { mx: "note-leave-margin", section: "Notes", tag: "note" },
@@ -382,6 +408,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "note-source": { mx: "note-goto-source", section: "Notes", tag: "note" },
   "copy-note-link": { mx: "note-copy-link", section: "Notes", tag: "note" },
   "copy-note-quote": { mx: "note-copy-quote", section: "Notes", tag: "note" },
+  "filter-state": { mx: "note-filter-tree-state", section: "Notes" },
+  "filter-tag": { mx: "note-filter-tree-tag", section: "Notes" },
 
   // Pins
   "all-pins": { mx: "pin-list-all", section: "Pins" },
@@ -729,6 +757,8 @@ const PAGE_OVERRIDES: Partial<
     "delete-note": { mx: "note-delete", section: "Notes" },
     "note-source": { mx: "note-goto-source", section: "Notes" },
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
+    "move-note": { mx: "note-move", section: "Notes" },
+    search: { mx: "note-search-tree", section: "Notes" },
   },
 };
 

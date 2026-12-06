@@ -814,6 +814,87 @@ test("k deletes the note into trash.org after the question, and its card goes", 
   await until(`!${cardOf("Delete me")}`);
 });
 
+/** The file that the card with the title names. */
+const cardFile = (title: string) =>
+  js<string>(
+    `${cardOf(title)}?.querySelector(".card-file")?.textContent ?? ""`,
+  );
+
+test("C-c C-w moves the note from its card to another file and back, and its card stays beside its block with the keys", async () => {
+  await intoCard("Edit me too");
+  await press("C-c C-w");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual(
+    expect.arrayContaining(["projects/relay.org", "The relay as a whole"]),
+  );
+  await type("relay.org");
+  await press("RET");
+  await waitFor(
+    async () =>
+      !(await edits()).includes("Edit me too") &&
+      (await noteFile("projects/relay.org")).includes("* TODO Edit me too"),
+    "the note in relay.org",
+  );
+  await waitFor(
+    async () => (await cardFile("Edit me too")) === "projects/relay.org",
+    "the card of the moved note",
+  );
+  expect(await current()).toBe("Edit me too");
+  expect(
+    await js<boolean>(`${entryOf(DONE)}.contains(${cardOf("Edit me too")})`),
+  ).toBe(true);
+  // Back to the end of edits.org, from the card's ⋯ menu.
+  await js(`${cardOf("Edit me too")}.querySelector(".card-actions").click()`);
+  await until(`document.querySelector(".menu")?.checkVisibility() ?? false`);
+  await js(
+    `[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Move")).click()`,
+  );
+  await until(`document.getElementById("palette").open`);
+  await type("edits.org");
+  await press("RET");
+  await untilDisk((t) => t.includes("* TODO Edit me too"), "the note back");
+  await waitFor(
+    async () => (await cardFile("Edit me too")) === "edits.org",
+    "the card back in edits.org",
+  );
+});
+
+test("the outline keys work on the headings of a card's edit, below its title, and keep them under the note", async () => {
+  await intoCard("Edit me too");
+  await press("e");
+  await untilEditing(true);
+  await press("M-RET");
+  expect(await echoText()).toBe(
+    "The first line is the note's title: the keys work below it",
+  );
+  await press("M->");
+  await press("M-RET");
+  await type("Sub one");
+  await press("M-RET");
+  await type("Sub two");
+  expect(await field()).toEndWith("\n** Sub one\n** Sub two");
+  await press("M-<up>");
+  expect(await field()).toEndWith("\n** Sub two\n** Sub one\n");
+  await press("M-<left>");
+  expect(await echoText()).toBe("the heading cannot go above level 2");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilDisk(
+    (t) => t.includes("\n** Sub two\n** Sub one\n"),
+    "the children on disk",
+  );
+  // The checks after this one edit the note's last line.
+  await Bun.write(
+    EDITS,
+    (await edits()).replace("\n** Sub two\n** Sub one\n", "\n"),
+  );
+  await until(`!${cardOf("Edit me too")}.textContent.includes("Sub one")`);
+});
+
 // ---------------------------------------------------------------------------
 // A new note: its draft beside the block, its file, and its accept
 

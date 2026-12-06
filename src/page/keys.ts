@@ -1712,6 +1712,47 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
+ * The outline keys in the edit of a note's org source (ORG-NOTES.org, D46),
+ * as org-mode has them (org-editor.ts, runOutline). The notes page's edit and
+ * a card's edit bind them. Outside an edit, M-← and M-→ stay the browser's
+ * Back and Forward.
+ */
+export const OUTLINE = [
+  {
+    name: "promote-heading",
+    label: "Move the heading on the cursor's line up a level",
+    keys: ["M-←"],
+  },
+  {
+    name: "demote-heading",
+    label: "Move the heading on the cursor's line down a level",
+    keys: ["M-→"],
+  },
+  {
+    name: "move-subtree-up",
+    label: "Move the heading's subtree above its sibling",
+    keys: ["M-↑"],
+  },
+  {
+    name: "move-subtree-down",
+    label: "Move the heading's subtree below its sibling",
+    keys: ["M-↓"],
+  },
+  {
+    name: "insert-heading",
+    label: "Start a new heading at the level of the cursor's heading",
+    keys: ["M-RET"],
+  },
+] as const;
+
+/** C-c C-w, as org's refile: a note moves to another file or under another heading (D30). */
+const MOVE_NOTE = {
+  name: "move-note",
+  label: "Move the note to another file, or under another heading",
+  keys: ["C-c C-w"],
+} as const;
+
+/**
  * The commands of the notes beside a conversation's blocks that act on the
  * selected block (cards.ts). The conversation page binds them in the
  * list and in the panel, so that the C-c n keys work from the prompt box too.
@@ -1900,6 +1941,7 @@ export const CONVERSATION = [
         label: "Copy the note's link, as [its title](ama:note:ID)",
         keys: ["w l"],
       },
+      MOVE_NOTE,
       {
         name: "copy-note-quote",
         label: "Copy a linked quote of the note or of its selected text",
@@ -1939,6 +1981,7 @@ export const CONVERSATION = [
         label: "Pick the file of a new note",
         keys: ["C-c C-w"],
       },
+      ...OUTLINE,
     ],
   },
   {
@@ -2859,6 +2902,7 @@ export const NOTES = [
         label: "Reject the edit without a question",
         keys: ["C-c C-k"],
       },
+      ...OUTLINE,
     ],
   },
   {
@@ -2968,6 +3012,28 @@ export const NOTES = [
     ],
   },
   {
+    title: "The tree's filters, over all files",
+    context: "list",
+    commands: [
+      {
+        name: "search",
+        label:
+          "Narrow the tree to the headings whose title or text holds the search text",
+        keys: ["/"],
+      },
+      {
+        name: "filter-state",
+        label: "Filter the tree by state: open, done, or all",
+        keys: ["t d"],
+      },
+      {
+        name: "filter-tag",
+        label: "Filter the tree by tag",
+        keys: ["t l"],
+      },
+    ],
+  },
+  {
     title:
       "On a heading: the one at the document's cursor, or the tree's selected row",
     context: "list",
@@ -2987,6 +3053,7 @@ export const NOTES = [
         label: "Move the heading into trash.org, after a question",
         keys: ["k", "C-c C-d"],
       },
+      MOVE_NOTE,
       {
         name: "note-source",
         label: "Go to the block that the heading's tie names",

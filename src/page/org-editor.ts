@@ -11,7 +11,20 @@
 // shared parser's blocks, and the colors of links and marks from its inline,
 // so the source shows what the rendered document shows.
 
-import { blocks, inline, parseOrg, type TodoWords } from "../shared/org.ts";
+import {
+  blocks,
+  inline,
+  type Org,
+  parseOrg,
+  type TodoWords,
+} from "../shared/org.ts";
+import {
+  changeLevel,
+  moveSubtree,
+  newHeading,
+  OrgEditError,
+  type OutlineEdit,
+} from "../shared/org-edit.ts";
 import { MARK_LINE } from "../view/org.ts";
 import { esc } from "./html.ts";
 import type { Region } from "./keyboard.ts";
@@ -428,4 +441,48 @@ export function createOrgCopy(options: {
   };
   copies.set(preview, copy);
   return copy;
+}
+
+/** The outline keys of an edit (D46), by their commands' names (keys.ts, OUTLINE). */
+const OUTLINE_EDITS = {
+  "promote-heading": (org, at, top) => changeLevel(org, at, -1, top),
+  "demote-heading": (org, at, top) => changeLevel(org, at, 1, top),
+  "move-subtree-up": (org, at) => moveSubtree(org, at, -1),
+  "move-subtree-down": (org, at) => moveSubtree(org, at, 1),
+  "insert-heading": (org, at, top) => newHeading(org, at, top),
+} satisfies Record<
+  string,
+  (org: Org, at: number, top: number) => OutlineEdit | null
+>;
+
+export type OutlineCommand = keyof typeof OUTLINE_EDITS;
+
+/**
+ * Runs an outline key on an edit's text field, at its cursor, with `top`
+ * as the least level of a heading. The splice goes in by insertText, which
+ * keeps the undo history and sends the input event that the copy redraws
+ * on. Returns why it changed nothing, or null.
+ */
+export function runOutline(
+  box: HTMLTextAreaElement,
+  command: OutlineCommand,
+  todo: TodoWords,
+  top = 1,
+): string | null {
+  let edit: OutlineEdit | null;
+  try {
+    edit = OUTLINE_EDITS[command](
+      parseOrg(box.value, todo),
+      box.selectionStart,
+      top,
+    );
+  } catch (err) {
+    if (err instanceof OrgEditError) return err.message;
+    throw err;
+  }
+  if (!edit) return "The cursor is on no heading's line";
+  box.setSelectionRange(edit.from, edit.to);
+  document.execCommand("insertText", false, edit.text);
+  box.setSelectionRange(edit.cursor, edit.cursor);
+  return null;
 }
