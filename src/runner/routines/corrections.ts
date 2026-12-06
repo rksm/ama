@@ -114,6 +114,8 @@ async function reopen(
     verdict: null,
     line: null,
     endedAt: null,
+    // countRun counts the turns of the correction at the next close.
+    dollars: null,
     workSince: now,
     resumes: 0,
     reminded: null,
