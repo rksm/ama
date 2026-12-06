@@ -3,8 +3,9 @@
 //
 // The server reads each machine's routines through a RoutinesBackend, keeps
 // the last answer, and sends it to the pages as the change "routines",
-// which the store keeps. It reads again each minute, at each GET, and
-// after each action. The backend is the one seam to the machine: the real
+// which the store keeps. It reads again each minute while a frame page is
+// open, at each page's connect, at each GET, and after each action. The
+// backend is the one seam to the machine: the real
 // one waits for the machine's side (ROUTINES.org, step 2), and the tests
 // and checks pass fixtureRoutinesBackend (fixtures/routines.ts).
 
@@ -94,7 +95,7 @@ export class Routines {
   private started = 0;
   private applied = 0;
 
-  /** `watched` says whether a page is open, which the minute's read needs. */
+  /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
     private readonly store: Store,
     private readonly targets: readonly Target[],
