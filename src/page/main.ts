@@ -118,6 +118,7 @@ import {
   inActiveWindow,
   openAllNotes,
   openAllPins,
+  openRoutinesPage,
   remember,
   setAddress,
   type ViewHandle,
@@ -167,6 +168,7 @@ import {
   pickOption,
 } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
+import { counts as routineCounts, runOf } from "./routines-text.ts";
 import {
   changeFolder,
   moveAgent,
@@ -986,7 +988,11 @@ export function openOverview(
       { key, label, rows, date }: RowGroup,
       open: boolean,
     ): string {
-      const workspace = view.group === "workspace" ? rows[0] : undefined;
+      // The routines' waiting runs head a group of their own (buildView).
+      const workspace =
+        view.group === "workspace" && !rows[0]?.waitingRun
+          ? rows[0]
+          : undefined;
       const counts = Object.entries(countStatuses(rows))
         .filter(([, n]) => n)
         .map(
@@ -1232,6 +1238,34 @@ export function openOverview(
      * and folds Refresh all, its options, and the machines into one segment,
      * "summaries", whose menu holds both menus (overview.css).
      */
+    /**
+     * Whether an agent is a routine's run that waits for Robert or that the
+     * overview hides (ROUTINES.org, D4): a run waits on its question.
+     */
+    function runMark(
+      target: TargetInfo,
+      agent: AgentView,
+    ): "waits" | "hides" | null {
+      const found = runOf(store.routines, target.label, agent.record.id);
+      if (!found) return null;
+      return statusOf(agent) === "blocked" || found.run.verdict === "needs-you"
+        ? "waits"
+        : "hides";
+    }
+
+    /** The mode line's segment of the routines: what waits for Robert and what is new. It opens the Routines page. */
+    function routinesSegment(): string {
+      if (!store.routines.routines.length) return "";
+      const c = routineCounts(store.routines);
+      const parts = [
+        c.waits
+          ? `<span class="asks">${c.waits} ${c.waits === 1 ? "waits" : "wait"}</span>`
+          : "",
+        c.new ? `${UNREAD_DOT}${c.new} new` : "",
+      ].filter(Boolean);
+      return `<button type="button" class="segment routines-segment" data-ctl="routines" title="Open the routines: their Ledger and log book">routines${parts.length ? ` ${parts.join(" · ")}` : ""}</button>`;
+    }
+
     function modeLineHtml(): string {
       const { counts, unread, newest, running, queued } = shownState;
       // Not summarized and Silenced show only while an agent has them; the
@@ -1270,7 +1304,7 @@ export function openOverview(
               return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
             })()
           : "";
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1552,7 +1586,7 @@ export function openOverview(
       // A late timer or answer finds the buffer gone.
       if (signal.aborted) return;
       const state = storeState();
-      const table = buildView(state, view, Date.now(), kept);
+      const table = buildView(state, view, Date.now(), kept, runMark);
       // The table is rebuilt, so put the keyboard focus back on the same row button.
       const focused = byId("rows").contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset
@@ -2090,6 +2124,7 @@ export function openOverview(
     /** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
+      routines: openRoutinesPage,
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
         added.delete("machine");

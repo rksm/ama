@@ -1,0 +1,149 @@
+// What Robert does to a routine from the Routines pages (ROUTINES.org, "The
+// pages"): pause or resume it, run it now, switch its trial, answer a
+// script change, and talk to its keeper. Each action goes to the server's
+// route (src/server/routines.ts), which answers the routines anew; the
+// store hears them through the stream too.
+
+import type { RoutinesJson } from "../server/routines.ts";
+import { errorMessage } from "../shared/errors.ts";
+import type { RoutineView } from "../view/routines.ts";
+import { conversationAddress, findMachine } from "../view/view.ts";
+import { getJson, postJson } from "./agent-panel.ts";
+import { go } from "./frame.ts";
+import { echo } from "./keyboard.ts";
+import { openPalette } from "./palette.ts";
+import { store } from "./store.ts";
+
+const HOUR = 3_600_000;
+
+/** Posts an action of a routine, and says how it went. */
+export async function routineAction(
+  view: RoutineView,
+  action: "pause" | "resume" | "run" | "trial" | "answer" | "read",
+  body: object,
+  done: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/${action}`;
+  try {
+    // The stream brings the routines that the server answers.
+    await postJson<RoutinesJson>(url, body, signal);
+    if (done) echo(done, false, signal);
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+  }
+}
+
+/** Reads the routines again, as g does. */
+export async function reloadRoutines(signal: AbortSignal): Promise<void> {
+  try {
+    await getJson<RoutinesJson>("/api/routines", signal);
+    echo("Read the routines again", false, signal);
+  } catch (err) {
+    echo(`Could not read the routines: ${errorMessage(err)}`, false, signal);
+  }
+}
+
+/** Whether the routine is on, which an action needs; else it says so. */
+function isOn(view: RoutineView, signal: AbortSignal): boolean {
+  if (!view.record) echo(`${view.name} is off`, false, signal);
+  return view.record !== null;
+}
+
+/** Pauses a routine that runs, for a span that Robert picks, or resumes a paused one, with or without a catch-up (P9). */
+export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  if (view.record?.paused) {
+    const resume = (catchUp: boolean) => () =>
+      void routineAction(
+        view,
+        "resume",
+        { catchUp },
+        `Resumed ${view.name}`,
+        signal,
+      );
+    openPalette(
+      [
+        {
+          label: "Resume, and catch up",
+          detail: "A run takes the events that came while it was paused",
+          run: resume(true),
+        },
+        {
+          label: "Resume without a catch-up",
+          detail: "The events that came meanwhile go no further",
+          run: resume(false),
+        },
+      ],
+      `Resume ${view.name}`,
+      { signal },
+    );
+    return;
+  }
+  const pause = (until: number | null, what: string) => () =>
+    void routineAction(
+      view,
+      "pause",
+      { until },
+      `Paused ${view.name} ${what}`,
+      signal,
+    );
+  const tomorrow = new Date();
+  tomorrow.setHours(24 + 8, 0, 0, 0);
+  openPalette(
+    [
+      { label: "For an hour", run: pause(Date.now() + HOUR, "for an hour") },
+      {
+        label: "Until tomorrow 08:00",
+        run: pause(tomorrow.getTime(), "until tomorrow"),
+      },
+      { label: "For good", run: pause(null, "for good") },
+    ],
+    `Pause ${view.name}: its script still checks, and no run starts`,
+    { signal },
+  );
+}
+
+/** Switches the trial of a routine (D26). */
+export function toggleTrial(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const on = !view.record?.trial;
+  void routineAction(
+    view,
+    "trial",
+    { on },
+    `${view.name}: trial ${on ? "on" : "off"}`,
+    signal,
+  );
+}
+
+export function runNow(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
+}
+
+/** Shows the keeper's conversation while it is open. A closed keeper resumes with step 8. */
+export function talkToKeeper(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+): void {
+  const keeper = view.record?.keeper;
+  const infos = [...store.targets.values()].map((t) => t.info);
+  const target = store.targets.get(findMachine(infos, view.machine)?.id ?? "");
+  if (!keeper) echo(`${view.name} has no keeper`, false, signal);
+  else if (target?.agents.has(keeper))
+    go(root, conversationAddress(target.info.label, keeper));
+  else
+    echo(
+      `The keeper ${keeper} is closed. Talking to it resumes it, which comes with a later step.`,
+      false,
+      signal,
+    );
+}
+
+/** The routine of a key <machine>/<name> in the store, or undefined. */
+export const routineOf = (key: string | null | undefined) =>
+  key
+    ? store.routines.routines.find((r) => `${r.machine}/${r.name}` === key)
+    : undefined;

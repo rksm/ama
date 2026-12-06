@@ -2085,3 +2085,52 @@
     opacity: 0.25;
   }
 }
+
+/* A routine's run (routines-run.ts): what woke it, above its conversation,
+   and its verdict, at its end. */
+@scope (.conversation) {
+  .run-block {
+    margin: 0 var(--end, 0) 12px var(--gutter, 0);
+    padding: 8px 1.5ch;
+    font: 14px / 21px var(--prose);
+    background: var(--hdr);
+    border: 1px solid var(--hdr-sep);
+    border-left: 3px solid var(--progress);
+    border-radius: 3px;
+  }
+  #run-verdict {
+    margin-top: 12px;
+  }
+  .run-block header {
+    font: 13px / 20px var(--mono);
+  }
+  .run-block header b {
+    font-family: var(--prose);
+    font-size: 14px;
+  }
+  .run-block ul {
+    margin: 4px 0 0;
+    padding-left: 2.5ch;
+  }
+  .run-block p {
+    margin: 4px 0 0;
+  }
+  .run-block .label {
+    font: 12px var(--mono);
+    color: var(--progress);
+  }
+  .run-block .dim {
+    color: var(--dim);
+  }
+  .run-block .urgent,
+  .run-block .v-failed,
+  .run-block .v-unknown {
+    color: var(--blocked);
+  }
+  .run-block .v-needs-you {
+    color: var(--needs);
+  }
+  .run-block .v-done {
+    color: var(--done);
+  }
+}

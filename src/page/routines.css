@@ -1,0 +1,349 @@
+/* The Routines pages: the Ledger (routines.ts), an opened routine
+   (routines-open.ts), and the log book (routines-log.ts). style.css holds
+   the colors, the themes, and the chrome. The import puts it first, and
+   @scope keeps the rules inside the pages' roots. */
+@import "./style.css";
+
+@scope (.routines) {
+  .top {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .mode-line h1 {
+    margin: 0;
+  }
+  main {
+    padding: 0 0 48px;
+  }
+  .sub {
+    margin: 12px 2ch 6px;
+    font: 14px / 21px var(--prose);
+    color: var(--dim);
+  }
+  .notice {
+    margin: 8px 2ch;
+  }
+  .notice.warn {
+    color: var(--needs);
+  }
+  .empty,
+  .more {
+    margin: 10px 2ch;
+    color: var(--dim);
+  }
+  .bad {
+    color: var(--blocked);
+  }
+  .asks {
+    color: var(--needs);
+    font-weight: 600;
+  }
+  .dim {
+    color: var(--dim);
+  }
+
+  /* A routine's state (P14), and the trial's mark beside it (D26). */
+  .state,
+  .trial {
+    display: inline-block;
+    padding: 0 0.6ch;
+    border-radius: 3px;
+    font: 600 12px / 18px var(--mono);
+    vertical-align: 1px;
+  }
+  .state {
+    color: var(--bg);
+    background: var(--dim);
+  }
+  .state.st-on {
+    background: var(--done);
+  }
+  .state.st-asks,
+  .state.st-late,
+  .state.st-waiting {
+    background: var(--needs);
+  }
+  .state.st-broken {
+    background: var(--blocked);
+  }
+  .state.st-paused,
+  .state.st-off {
+    color: var(--dim);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+  .trial {
+    margin-left: 0.5ch;
+    color: var(--progress);
+    box-shadow: inset 0 0 0 1px var(--progress);
+  }
+  #states .st-broken {
+    color: var(--blocked);
+    font-weight: 600;
+  }
+  #states :is(.st-asks, .st-late, .st-waiting) {
+    color: var(--needs);
+    font-weight: 600;
+  }
+
+  /* The Ledger: a routine per row, in three lines, as narrow as a window
+     beside the log book. */
+  .routine {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 2ch;
+    padding: 8px 2ch;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  .routine:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .routine .name {
+    font: 15px / 22px var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .routine .name b {
+    font-weight: 600;
+  }
+  .routine small {
+    color: var(--dim);
+    font: 13px var(--mono);
+  }
+  .routine :is(.next, .cost) {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .routine :is(.line2, .line3, .cost) {
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .routine .line3 {
+    grid-column: 1 / -1;
+    min-height: 6px;
+  }
+  .routine .line3:empty {
+    display: none;
+  }
+  /* The week's funnel as a bar: new events, those that passed, the runs. */
+  .fbar {
+    display: block;
+    position: relative;
+    height: 6px;
+    margin-top: 4px;
+    border-radius: 3px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .fbar i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: color-mix(in oklab, var(--working) 30%, transparent);
+  }
+  .fbar i + i {
+    background: color-mix(in oklab, var(--working) 65%, transparent);
+  }
+  .fbar i + i + i {
+    background: var(--working);
+  }
+
+  /* An opened routine. */
+  .segments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 2ch 4px;
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6ch;
+    padding: 1px 1ch;
+    font: 13px / 20px var(--mono);
+    color: var(--text);
+    background: var(--hdr);
+    border: 1px solid var(--hdr-sep);
+    border-radius: 3px;
+  }
+  button.seg {
+    cursor: pointer;
+  }
+  button.seg:hover {
+    background: var(--sel);
+  }
+  .seg.go {
+    color: var(--done);
+    border-color: color-mix(in oklab, var(--done) 50%, transparent);
+  }
+  .seg.warn {
+    color: var(--blocked);
+  }
+  .seg kbd {
+    border: 0;
+    padding: 0;
+  }
+  .trial-line {
+    margin: 10px 2ch;
+    font: 14px / 22px var(--prose);
+    color: var(--dim);
+  }
+  .switch {
+    margin-right: 1ch;
+    padding: 1px 1ch;
+    font: 600 13px / 20px var(--mono);
+    color: var(--dim);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 11px;
+    cursor: pointer;
+  }
+  .switch.on {
+    color: var(--bg);
+    background: var(--progress);
+    border-color: var(--progress);
+  }
+  .switch.on kbd {
+    color: inherit;
+    border-color: currentColor;
+  }
+  .section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 1.5ch;
+    margin: 16px 0 0;
+    padding: 5px 2ch;
+    font: 600 15px / 22px var(--prose);
+    background: var(--hdr);
+    border-block: 1px solid var(--hdr-sep);
+  }
+  .section .what {
+    font: 400 13px / 20px var(--mono);
+    color: var(--dim-raised);
+  }
+  .stage,
+  .check,
+  .fact {
+    display: grid;
+    gap: 0 2ch;
+    align-items: baseline;
+    padding: 5px 2ch;
+    border-bottom: 1px solid var(--rule);
+  }
+  .stage {
+    grid-template-columns: 14ch 7ch minmax(0, 1fr);
+  }
+  .stage .n {
+    font-weight: 600;
+    text-align: right;
+  }
+  .stage .note,
+  .fact .note {
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .check {
+    grid-template-columns: 11ch minmax(0, 1fr);
+    font-size: 13px;
+  }
+  .check .t {
+    color: var(--dim);
+  }
+  .check .what {
+    display: inline-block;
+    width: 8ch;
+    color: var(--dim);
+  }
+  .check.skipped {
+    color: var(--dim);
+  }
+  .fact {
+    grid-template-columns: 11ch minmax(0, 1fr);
+  }
+  .fact .name {
+    font-family: var(--prose);
+  }
+  :is(.fact, .entry) code {
+    font-size: 12px;
+  }
+  .memory,
+  .diff {
+    margin: 6px 0 2px;
+    padding: 6px 1ch;
+    font: 12px / 17px var(--mono);
+    color: var(--text);
+    background: var(--code);
+    border-radius: 3px;
+    white-space: pre-wrap;
+  }
+
+  /* The log book: the entries by day, newest first. */
+  .day {
+    margin: 0;
+    padding: 4px 2ch;
+    font: 600 14px / 22px var(--prose);
+    background: var(--hdr);
+    border-block: 1px solid var(--hdr-sep);
+  }
+  .entry {
+    display: grid;
+    grid-template-columns: 9ch 2ch minmax(8ch, max-content) minmax(0, 1fr) auto;
+    gap: 0 1ch;
+    align-items: baseline;
+    padding: 7px 2ch;
+    border-bottom: 1px solid var(--rule);
+    font: 14px / 21px var(--prose);
+  }
+  .entry .t,
+  .entry .who,
+  .entry .cost {
+    font: 13px / 21px var(--mono);
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .entry .who {
+    color: var(--text);
+  }
+  .entry .mark {
+    text-align: center;
+  }
+  .entry.waits {
+    background: color-mix(in oklab, var(--needs) 8%, transparent);
+  }
+  .entry.quiet {
+    padding-block: 4px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  .entry.quiet .who {
+    color: var(--dim);
+  }
+  .entry .segs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 5px;
+  }
+}
+
+/* The log book beside the Ledger is narrow: the time and the routine stack. */
+@scope (.routines-log) {
+  @container (max-width: 560px) {
+    .entry {
+      grid-template-columns: 7ch 2ch minmax(0, 1fr) auto;
+    }
+    .entry .who {
+      grid-column: 3;
+    }
+    .entry .txt {
+      grid-column: 1 / -1;
+    }
+    .entry .cost {
+      grid-row: 1;
+      grid-column: 4;
+    }
+  }
+}

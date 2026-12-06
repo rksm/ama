@@ -1,0 +1,275 @@
+// The routines' Ledger, the frame's buffer at /routines (ROUTINES.org, "The
+// pages", D4): one row per routine with its state, the trial's mark, its
+// name, its machine, its trigger, the week's funnel as "events → gate →
+// runs", the week's cost, and the next check. It shows in the left one of
+// two windows, and the log book (routines-log.ts) in the right one follows
+// the routine that the Ledger's cursor is on (frame.ts, openRoutinesPage
+// and followIn). RET opens the routine (routines-open.ts) in the Ledger's
+// window.
+//
+// It is a page module as frame.ts says. The buffer holds nothing of its
+// own: the routines are the store's (store.routines), which the server
+// sends after each read. Each view has its selection and its keys.
+
+import type { Change } from "../server/state.ts";
+import type { RoutineState, RoutineView } from "../view/routines.ts";
+import {
+  type BufferHandle,
+  followIn,
+  go,
+  openAllNotes,
+  openAllPins,
+  type ViewHandle,
+  type ViewStart,
+} from "./frame.ts";
+import { bindReferences, esc } from "./html.ts";
+import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
+import { ROUTINES } from "./keys.ts";
+import {
+  pauseOrResume,
+  reloadRoutines,
+  routineOf,
+  runNow,
+  talkToKeeper,
+  toggleTrial,
+} from "./routines-actions.ts";
+import {
+  dollars,
+  funnel,
+  logAddress,
+  next,
+  openRun,
+  routineAddress,
+  routineKey,
+  sum,
+  trigger,
+  weekCost,
+} from "./routines-text.ts";
+import { savedKeys } from "./start.ts";
+import { store } from "./store.ts";
+
+const MARKUP = `
+<header class="top">
+  <nav class="mode-line" aria-label="Routines">
+    <span class="zone">
+      <a href="/" class="segment back" title="All agents (q)">◀ <span class="roomy">All agents</span></a>
+      <h1 class="segment title">Routines</h1>
+    </span>
+    <span class="spacer"></span>
+    <span class="zone quiet">
+      <span class="segment" id="states"></span>
+    </span>
+  </nav>
+  <search class="chip-line">
+    <span class="tools">
+      <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
+      <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
+    </span>
+  </search>
+</header>
+<main>
+  <p id="notice" class="notice" role="status"></p>
+  <div id="rows" role="list"></div>
+  <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. <kbd data-key="open-routine"></kbd> opens it. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
+</main>`;
+
+/** A state's word, and the class of its color in routines.css. */
+export const STATE_WORD: Record<RoutineState, string> = {
+  on: "on",
+  asks: "asks",
+  waiting: "waiting",
+  paused: "paused",
+  late: "late",
+  broken: "broken",
+  off: "off",
+};
+
+/** A routine's state as a badge, with the trial's mark beside it (D26, P14). */
+export function stateBadge(view: RoutineView): string {
+  const trial = view.record?.trial
+    ? `<span class="trial" title="On trial: quiet runs show in the log book, and every outside action asks">trial</span>`
+    : "";
+  return `<span class="state st-${view.state}">${STATE_WORD[view.state]}</span>${trial}`;
+}
+
+/** Why a routine does not run as it should, in a few words, or "". */
+function note(view: RoutineView): string {
+  const r = view.record;
+  if (view.error) return `<span class="bad">${esc(view.error)}</span>`;
+  if (!r) return "off: its keeper still builds it";
+  if (r.broken)
+    return `<span class="bad">broken: ${esc(r.broken.reason)}</span>`;
+  if (view.state === "asks") {
+    const run = openRun(view);
+    return `<span class="asks">${run ? `run ${run.n} asks` : "a script change asks"}</span>`;
+  }
+  if (view.state === "waiting")
+    return `${r.waiting.length} events wait: the limit of ${view.settings?.budget.runsPerDay} runs a day is reached`;
+  if (view.state === "late") return "late: no check since its time";
+  return "";
+}
+
+/** Opens the Ledger's buffer (frame.ts, Open). */
+export function openRoutines(
+  _address: URL,
+  _signal: AbortSignal,
+): BufferHandle {
+  const views = new Set<{ render(): void; changed(change?: Change): void }>();
+
+  function view(
+    root: HTMLElement,
+    signal: AbortSignal,
+    start: ViewStart,
+  ): ViewHandle {
+    root.classList.add("routines");
+    root.innerHTML = MARKUP;
+    bindReferences(root);
+    const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
+    const rows = find("rows");
+
+    function render(): void {
+      const now = Date.now();
+      const routines = store.routines.routines;
+      const by = (s: RoutineState) =>
+        routines.filter((r) => r.state === s).length;
+      const parts = (
+        ["on", "asks", "waiting", "paused", "late", "broken", "off"] as const
+      )
+        .filter((s) => by(s))
+        .map((s) => `<span class="st-${s}">${by(s)} ${STATE_WORD[s]}</span>`);
+      find("states").innerHTML = parts.join(" · ");
+      const notice = find("notice");
+      notice.textContent = store.routines.errors
+        .map((e) => `${e.machine}: ${e.error}`)
+        .join(". ");
+      notice.hidden = !notice.textContent;
+      rows.innerHTML = routines.length
+        ? routines.map((r) => row(r, now)).join("")
+        : `<p class="empty">${store.routines.at ? "No machine has routines yet." : "Reading the routines…"}</p>`;
+      updateSelection();
+    }
+
+    function row(view: RoutineView, now: number): string {
+      const f = funnel(view, now);
+      const fresh = f.events - f.seen;
+      const passed = f.passed;
+      const runs = f.runs.length;
+      const width = (n: number) =>
+        fresh ? Math.max(n ? 2 : 0, (n / fresh) * 100) : 0;
+      const counts = view.record
+        ? `${fresh} → ${passed} → ${runs} ${runs === 1 ? "run" : "runs"}`
+        : "";
+      const why = note(view);
+      const bar =
+        view.record && fresh
+          ? `<span class="fbar" title="${fresh} new events, ${passed} passed the gate, ${runs} runs; ${sum(f.dropped) + sum(f.triaged)} dropped"><i style="width:${width(fresh)}%"></i><i style="width:${width(passed)}%"></i><i style="width:${width(runs)}%"></i></span>`
+          : "";
+      return `<div class="routine" role="listitem" data-key="${esc(routineKey(view))}">
+        <span class="name">${stateBadge(view)} <b>${esc(view.name)}</b> <small>${esc(view.machine)}</small></span>
+        <span class="next" title="The next check">${esc(next(view, now))}</span>
+        <span class="line2">${esc(trigger(view))}${counts ? ` · ${counts}` : ""}</span>
+        <span class="cost" title="The runs of the last 7 days">${view.record ? dollars(weekCost(view, now)) : ""}</span>
+        <span class="line3">${why || bar}</span>
+      </div>`;
+    }
+
+    const selected = () => routineOf(selectedItem()?.key);
+    const withRoutine = (run: (view: RoutineView) => void) => () => {
+      const view = selected();
+      if (view) run(view);
+      else echo("No routine selected", false, signal);
+    };
+
+    const screen = () =>
+      root.clientHeight -
+      (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
+    const RUN: Run<typeof ROUTINES> = {
+      "next-row": (arg) => moveSelection("next-row", arg),
+      "previous-row": (arg) => moveSelection("previous-row", arg),
+      "first-row": () => moveSelection("first-row"),
+      "last-row": () => moveSelection("last-row"),
+      "page-down": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop += n * screen();
+      },
+      "page-up": (arg) => {
+        const n = checkedCount(arg);
+        if (n) root.scrollTop -= n * screen();
+      },
+      recenter: () => recenter(),
+      "open-routine": withRoutine((view) => go(root, routineAddress(view))),
+      "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
+      "run-routine": withRoutine((view) => runNow(view, signal)),
+      "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
+      "talk-to-keeper": withRoutine((view) => talkToKeeper(root, view, signal)),
+      reload: () => void reloadRoutines(signal),
+      quit: () => go(root, "/"),
+      pins: openAllPins,
+      "list-notes": openAllNotes,
+    };
+
+    const {
+      bindKeys,
+      moveSelection,
+      recenter,
+      select,
+      selectedItem,
+      showCommandKeys,
+      updateSelection,
+    } = registerKeys(
+      root,
+      {
+        table: ROUTINES,
+        place: start.place,
+        run: RUN,
+        items: "#rows .routine[data-key]",
+        // The log book beside follows the cursor (D4).
+        onSelect: (key) => followIn(logAddress(key ?? null)),
+      },
+      signal,
+    );
+    bindKeys(savedKeys("routines"), savedKeys("palette"));
+    showCommandKeys();
+
+    rows.addEventListener(
+      "click",
+      (e) => {
+        const row = (e.target as Element).closest<HTMLElement>(".routine");
+        if (row?.dataset.key) select(row.dataset.key);
+      },
+      { signal },
+    );
+    rows.addEventListener(
+      "dblclick",
+      (e) => {
+        const row = (e.target as Element).closest<HTMLElement>(".routine");
+        const view = routineOf(row?.dataset.key);
+        if (view) go(root, routineAddress(view));
+      },
+      { signal },
+    );
+
+    const hooks = {
+      render,
+      changed(change?: Change) {
+        if (change?.type === "routines") render();
+        if (change?.type === "config")
+          bindKeys(change.config.keys.routines, change.config.keys.palette);
+      },
+    };
+    views.add(hooks);
+    signal.addEventListener("abort", () => views.delete(hooks));
+    render();
+    return { snapshot: () => undefined, restored: Promise.resolve() };
+  }
+
+  return {
+    title: () => "Routines",
+    view,
+    live: () => store.routines,
+    snapshot: () => undefined,
+    changed: (change) => {
+      for (const view of views) view.changed(change);
+    },
+  };
+}

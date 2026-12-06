@@ -14,6 +14,8 @@ import {
   NOTES,
   OVERVIEW,
   QUOTA,
+  ROUTINES,
+  ROUTINES_LOG,
   SEARCH,
   STATS,
   STATUS,
@@ -35,6 +37,7 @@ export type CommandSection =
   | "Closed"
   | "Stats"
   | "Quota"
+  | "Routines"
   | "Search"
   | "Status & Logs"
   | "Copy"
@@ -70,6 +73,7 @@ export const SECTION_ORDER: readonly CommandSection[] = [
   "Closed",
   "Stats",
   "Quota",
+  "Routines",
   "Search",
   "Status & Logs",
   "Navigation",
@@ -95,6 +99,8 @@ export type PageTableName =
   | "closed"
   | "stats"
   | "quota"
+  | "routines"
+  | "routines-log"
   | "search"
   | "notes"
   | "status"
@@ -117,6 +123,8 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   closed: "Closed",
   stats: "Stats",
   quota: "Quota",
+  routines: "Routines",
+  "routines-log": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -203,6 +211,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "recently-closed": { mx: "closed-open", section: "Pages" },
   stats: { mx: "stats-open", section: "Pages" },
   quota: { mx: "quota-open", section: "Pages" },
+  routines: { mx: "routines-open", section: "Pages" },
   status: { mx: "status-open", section: "Pages" },
   "search-sessions": { mx: "search-open", section: "Pages" },
 
@@ -588,6 +597,16 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "windows-later": { mx: "quota-pan-later", section: "Quota" },
   "windows-now": { mx: "quota-pan-now", section: "Quota" },
 
+  // Routines
+  "open-routine": { mx: "routine-open", section: "Routines" },
+  "pause-routine": { mx: "routine-pause-or-resume", section: "Routines" },
+  "run-routine": { mx: "routine-run-now", section: "Routines" },
+  "toggle-trial": { mx: "routine-toggle-trial", section: "Routines" },
+  "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
+  "open-run": { mx: "routine-open-run", section: "Routines" },
+  "answer-entry": { mx: "routine-answer", section: "Routines" },
+  "wrong-result": { mx: "routine-correct-result", section: "Routines" },
+
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
   "toggle-word": { mx: "search-toggle-word", section: "Search" },
@@ -760,6 +779,9 @@ const PAGE_OVERRIDES: Partial<
   log: {
     close: { mx: "branch-close", section: "Branching" },
   },
+  routines: {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },
@@ -782,6 +804,8 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [CLOSED, "closed"],
   [STATS, "stats"],
   [QUOTA, "quota"],
+  [ROUTINES, "routines"],
+  [ROUTINES_LOG, "routines-log"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],
