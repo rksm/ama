@@ -10,6 +10,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -99,8 +100,12 @@ async function ok(args: string[], extra: Record<string, string> = {}) {
   return r.stdout;
 }
 
-/** A routine that runs on the fake harness, with a watch script that prints one event, turned on. */
-async function routine(name: string): Promise<void> {
+/**
+ * A routine that runs on the fake harness, with a watch script that prints
+ * one event, turned on. Only Claude Code keeps a sandbox (P19), so it runs
+ * outside it unless `sandboxed`.
+ */
+async function routine(name: string, sandboxed = false): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(
     join(folder, "ROUTINE.md"),
@@ -112,6 +117,10 @@ async function routine(name: string): Promise<void> {
   );
   await chmod(join(folder, "watch"), 0o755);
   await ok(["routine", "resume", name]);
+  if (!sandboxed) {
+    await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
+    await ok(["routine", "commit", name, "--sandbox"]);
+  }
 }
 
 const state = (name: string) => routineStateDir(session, name, env);
@@ -231,6 +240,17 @@ test("a run over its minutes fails, and its agent closes", async () => {
     verdict: "failed",
     line: "it ran longer than its 10 minutes",
   });
+}, 60_000);
+
+test("a sandboxed routine whose profile names another harness than Claude Code fails its run (P19)", async () => {
+  const name = "walled";
+  await routine(name, true);
+  await ok(["routine", "tick"]);
+  expect(await run(name)).toMatchObject({
+    verdict: "failed",
+    line: "its agent did not start: a sandboxed routine runs on Claude Code, but its profile names fake",
+  });
+  expect((await record(name)).openRun).toBeNull();
 }, 60_000);
 
 /** Kills the agent's holder, as a crash of the runner would. */

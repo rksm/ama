@@ -57,7 +57,6 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
-import type { SandboxEntry } from "../view/routines.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -224,12 +223,6 @@ export interface StartParams {
   guard?: Guard;
   /** For a routine's run, its routine and its number. */
   routine?: RoutineLink;
-  /**
-   * For a routine's run, the routine's entry of SANDBOX.yaml (D10, P19).
-   * lessismore: no adapter reads it yet; the sandbox's step 6 sets the
-   * harness's sandbox from it. Revisit with that step.
-   */
-  sandbox?: SandboxEntry;
 }
 
 /**

@@ -102,7 +102,6 @@ import {
   isGuard,
   isObject,
   isProfile,
-  isTextList,
   type Profile,
   type QueuedMerge,
   readRecord,
@@ -1483,7 +1482,7 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
  * profile, as --profile - takes it, and the whole conversation to continue
  * or to fork, as a record names it, so that its chain goes with it.
  */
-const OBJECTS = ["profile", "continue", "fork", "guard", "routine", "sandbox"];
+const OBJECTS = ["profile", "continue", "fork", "guard", "routine"];
 
 /**
  * The command's options: its flags, or with --json the object on stdin,
@@ -1511,8 +1510,8 @@ async function jsonOptions(
   }
   if (!isObject(data)) throw new UsageError("the options are no object");
   for (const [key, value] of Object.entries(data)) {
-    // routine and sandbox are options of the JSON only, which the tick of
-    // a routine gives (src/runner/routines/runs.ts).
+    // routine is an option of the JSON only, which the tick of a routine
+    // gives (src/runner/routines/runs.ts).
     if (options[key]?.type !== "string" && !OBJECTS.includes(key)) {
       throw new UsageError(`no option ${key}`);
     }
@@ -1616,12 +1615,12 @@ async function startParams(
   };
 }
 
-/** A routine's run and its sandbox entry, as the start's JSON gives them. */
+/** A routine's run, as the start's JSON gives it; its walls come as the guard. */
 function routineOf(
   objects: Record<string, unknown>,
-): Pick<StartParams, "routine" | "sandbox"> {
-  const { routine, sandbox } = objects;
-  if (routine === undefined && sandbox === undefined) return {};
+): Pick<StartParams, "routine"> {
+  const { routine } = objects;
+  if (routine === undefined) return {};
   if (
     !isObject(routine) ||
     typeof routine.name !== "string" ||
@@ -1631,22 +1630,7 @@ function routineOf(
   ) {
     throw new UsageError("routine needs a name and a run number");
   }
-  if (
-    !isObject(sandbox) ||
-    typeof sandbox.sandbox !== "boolean" ||
-    !isTextList(sandbox.write) ||
-    !isTextList(sandbox.domains)
-  ) {
-    throw new UsageError("sandbox needs sandbox, write, and domains");
-  }
-  return {
-    routine: { name: routine.name, run: routine.run as number },
-    sandbox: {
-      sandbox: sandbox.sandbox,
-      write: sandbox.write,
-      domains: sandbox.domains,
-    },
-  };
+  return { routine: { name: routine.name, run: routine.run as number } };
 }
 
 /**
@@ -1743,7 +1727,7 @@ async function branchFrom(
  * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones,
  * and over the routine runs' lean profile, which needs no line there.
  */
-async function readProfile(
+export async function readProfile(
   value: unknown,
   environment: Env,
 ): Promise<{

@@ -10,7 +10,8 @@
 // only to an idle agent that has had no turn.
 
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -26,13 +27,19 @@ import {
   type Verdict,
   weekOf,
 } from "../../view/routines.ts";
-import { send } from "../commands.ts";
+import { readProfile, send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
 import { parseRoutine, ROUTINE_FILE } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
+import {
+  HARNESS_FILES,
+  harnessRefusal,
+  runStart,
+  secretCache,
+} from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
@@ -393,13 +400,33 @@ export async function setVerdict(
   }
 }
 
-/** Starts the run's agent, which starts nothing when it exists (F1). */
+/**
+ * Starts the run's agent, which starts nothing when it exists (F1), with its
+ * guard: the sandbox and its limits (ROUTINES.org, "The sandbox"). Throws
+ * when its harness cannot keep its sandbox (P19).
+ */
 async function startAgent(
   ctx: RoutineContext,
   run: RoutineRun,
   settings: RoutineSettings,
   sandbox: SandboxEntry,
 ): Promise<void> {
+  const { harness } = await readProfile(settings.run.profile, ctx.env);
+  const refusal = harnessRefusal(sandbox, harness);
+  if (refusal) throw new Error(refusal);
+  const { guard, permissionMode } = runStart(
+    {
+      folder: ctx.folder,
+      entries: await readdir(ctx.folder),
+      outbox: outboxDir(ctx.state, run.n),
+      agentDir: agentDir(sessionPaths(ctx.session, ctx.env), run.agent),
+      home: homedir(),
+      secretCache: secretCache(ctx.env),
+    },
+    sandbox,
+    settings.budget,
+    harness,
+  );
   const repo = join(ctx.folder, "..");
   await amaCommand(ctx, [
     "workspace",
@@ -419,8 +446,9 @@ async function startAgent(
     workspace: WORKSPACE,
     ...(settings.run.model && { model: settings.run.model }),
     ...(settings.run.effort && { effort: settings.run.effort }),
+    ...(permissionMode && { "permission-mode": permissionMode }),
     routine: { name: ctx.name, run: run.n },
-    sandbox,
+    ...(guard && { guard }),
   };
   await amaCommand(ctx, ["agent", "start", "--json"], JSON.stringify(options));
 }
@@ -449,9 +477,14 @@ async function finishRun(
   }
 }
 
-/** The files of its folder that a run may change (D10, P18), as git names them from the repo. */
+/**
+ * The files of its folder that a run may change (D10, P18), as git names
+ * them from the repo: none that a harness loads, also deep in notes/, since
+ * an agent that runs in the folder without the sandbox would load it.
+ */
 function writable(routine: string, path: string): boolean {
   const own = relative(routine, path);
+  if (own.split("/").some((part) => HARNESS_FILES.includes(part))) return false;
   return (
     own === "ROUTINE.md" || own === "memory.md" || own.startsWith("notes/")
   );

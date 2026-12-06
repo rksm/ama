@@ -10,20 +10,17 @@ import {
   RUN_WRITABLE,
   type SandboxEntry,
 } from "../../view/routines.ts";
+import type { Env } from "../paths.ts";
 import type { Guard, Harness } from "../record.ts";
 
 /**
- * The names in a routine's folder that stay closed to a run also while they
- * do not exist: the scripts that the tick runs (D14), the scripts' own
- * notes, git, and what direnv or a harness would load from the folder, since
- * an agent that Robert starts there runs without the sandbox. Only the top
- * level: such a name deeper down, as in notes/, is the run's end's to undo.
+ * The names that direnv or a harness loads from a folder or a subfolder. An
+ * agent that Robert or the keeper starts in a routine's folder loads them
+ * without the sandbox, so a run writes none of them: the sandbox closes them
+ * at the folder's top level, and the run's end undoes them deeper down, as
+ * in notes/ (P18).
  */
-const CLOSED = [
-  "watch",
-  "listen",
-  "state",
-  ".git",
+export const HARNESS_FILES = [
   ".envrc",
   ".claude",
   ".mcp.json",
@@ -39,6 +36,13 @@ const CLOSED = [
 ];
 
 /**
+ * The names in a routine's folder that stay closed to a run also while they
+ * do not exist: the scripts that the tick runs (D14), the scripts' own
+ * notes, git, and the harnesses' files.
+ */
+const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
+
+/**
  * What commands do not read outside the home folder: the machine's config,
  * whose secrets git-crypt leaves decrypted on disk.
  */
@@ -46,8 +50,8 @@ const PRIVATE = ["/etc/nixos"];
 
 /**
  * Why a routine's run cannot start on its profile's harness, or null: a
- * sandboxed routine runs only on Claude Code (D13, P19). The tick then marks
- * the routine broken with this reason.
+ * sandboxed routine runs only on Claude Code (D13, P19). The tick then fails
+ * the run with this reason.
  */
 export function harnessRefusal(
   entry: SandboxEntry,
@@ -70,8 +74,16 @@ export interface RunPlace {
   agentDir: string;
   /** Robert's home folder, for the entry's paths that start with ~. */
   home: string;
-  /** Where Robert caches secrets on this machine: $XDG_RUNTIME_DIR on Linux, $TMPDIR on macOS. */
+  /** Where Robert caches secrets on this machine (secretCache). */
   secretCache: string;
+}
+
+/** Where Robert caches secrets on this machine: $XDG_RUNTIME_DIR on Linux, $TMPDIR on macOS. */
+export function secretCache(env: Env): string {
+  const folder =
+    process.platform === "darwin" ? env.TMPDIR : env.XDG_RUNTIME_DIR;
+  if (!folder) throw new Error("the machine names no folder for its secrets");
+  return folder;
 }
 
 /**
@@ -174,6 +186,9 @@ export function runStart(
         // Claude Code writes its memory outside the folder, where neither
         // git nor the walls reach.
         autoMemoryEnabled: false,
+        // On macOS git stops at the global config that the walls hide; on
+        // Linux it finds none there either (step 0's Result).
+        env: { GIT_CONFIG_GLOBAL: "/dev/null" },
       },
       // ROUTINE.md names no limit of turns (P12).
       maxTurns: null,
