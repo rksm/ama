@@ -79,8 +79,8 @@ function setup(waitMs = 5_000, searchSessions?: SearchSessions) {
   const store = new Store([local, remote]);
   store.applySnapshot("local", {
     workspaces: [
-      { id: "w1", label: "alpha", number: 1 },
-      { id: "w2", label: "beta", number: 2 },
+      { id: "w1", label: "alpha", number: 1, folder: "/work" },
+      { id: "w2", label: "beta", number: 2, folder: "/work" },
     ],
     agents: [
       agent("w1:p1", { status: "working" }),

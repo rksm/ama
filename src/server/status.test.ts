@@ -172,7 +172,7 @@ function setup(opts: SetupOptions = {}) {
   );
   store.setStatus("local", "online", null);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: [
       makeAgent("alpha-1", { status: "working" }),
       // Hidden sub-agent should still appear in /api/status runners!
@@ -1424,7 +1424,7 @@ test("offline machines never produce runner crash or unit-error issues, even aft
 
   // Add an open runner on agent-1 (online) and a crashed runner on airy (offline).
   ctx.store.applySnapshot("agent-1", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: [makeAgent("remote-r1")],
   });
   ctx.closed.add({

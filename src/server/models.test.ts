@@ -30,7 +30,7 @@ function setup(agents: Partial<RecordView>[]) {
     }),
   );
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: records,
   });
   const models: ModelChoice[] = [

@@ -93,7 +93,14 @@ test("startScratchAgent starts on a named remote machine and removeScratchFolder
           folder: string;
         };
         store.applySnapshot(name, {
-          workspaces: [{ id: parsed.workspace, label: "*scratch*", number: 1 }],
+          workspaces: [
+            {
+              id: parsed.workspace,
+              label: "*scratch*",
+              number: 1,
+              folder: "/work",
+            },
+          ],
           agents: [
             agentOf(
               record({
