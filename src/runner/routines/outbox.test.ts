@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { once } from "node:events";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
@@ -7,6 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -75,7 +78,7 @@ test("the requests come back oldest first, and a file that breaks the rules goes
   expect(await readdir(box)).toEqual(["notes.txt"]);
 });
 
-test("a link, a FIFO, or a folder in place of a request is refused, without a wait or its text", async () => {
+test("a link, a FIFO, a socket, or a folder in place of a request is refused, without a wait or its text", async () => {
   const box = outboxDir(dir, 4);
   await mkdir(box, { recursive: true });
   const secret = join(dir, "secret.json");
@@ -89,15 +92,36 @@ test("a link, a FIFO, or a folder in place of a request is refused, without a wa
   await mkdir(join(box, "000000000000003-abcdef03.json", "x"), {
     recursive: true,
   });
-  const { requests, problems } = await readOutbox(box);
-  expect(requests).toEqual([]);
-  expect(problems).toEqual([
-    "000000000000001-abcdef01.json: no file that ama can open",
-    "000000000000002-abcdef02.json: no file of 64 kB or less",
-    "000000000000003-abcdef03.json: no file of 64 kB or less",
-  ]);
+  const socket = createServer().listen(
+    join(box, "000000000000004-abcdef04.json"),
+  );
+  await once(socket, "listening");
+  try {
+    const { requests, problems } = await readOutbox(box);
+    expect(requests).toEqual([]);
+    expect(problems).toEqual([
+      "000000000000001-abcdef01.json: no plain file",
+      "000000000000002-abcdef02.json: no plain file",
+      "000000000000003-abcdef03.json: no plain file",
+      "000000000000004-abcdef04.json: no plain file",
+    ]);
+  } finally {
+    socket.close();
+  }
   expect(await readdir(box)).toEqual([]);
   expect(await Bun.file(secret).exists()).toBe(true);
+
+  // An outbox without rights holds no run: its requests are lost.
+  await writeRequest(box, { kind: "tell", at: 1, key: "k", text: "hidden" });
+  await chmod(box, 0);
+  try {
+    expect(await readOutbox(box)).toEqual({
+      requests: [],
+      problems: ["ama cannot read the outbox"],
+    });
+  } finally {
+    await chmod(box, 0o700);
+  }
 
   // A link in the outbox's place goes, and what it points to stays.
   const elsewhere = join(dir, "elsewhere");
