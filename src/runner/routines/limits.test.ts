@@ -46,6 +46,15 @@ test("the first limit that a routine reached is the reason it waits", () => {
       10,
     ),
   ).toBe("ROUTINE.md names no budget.runs-per-day");
+  // All four limits of P12.
+  expect(
+    runLimit(
+      { ...settings, budget: { ...settings.budget, dollarsPerRun: null } },
+      use,
+      known,
+      10,
+    ),
+  ).toBe("ROUTINE.md names no budget.dollars-per-run");
   expect(runLimit(settings, { ...use, runs: 3 }, known, 10)).toBe(
     "3 of 3 runs today",
   );

@@ -492,12 +492,14 @@ export function routineState(
   return "on";
 }
 
-/** What ROUTINE.md lacks of the limits that every routine names (D27), or an empty list. */
+/** What ROUTINE.md lacks of the four limits that every routine names (D27, P12), or an empty list. */
 export function missingLimits(settings: RoutineSettings): string[] {
   const missing: string[] = [];
   if (settings.budget.runsPerDay === null) missing.push("budget.runs-per-day");
   if (settings.budget.dollarsPerWeek === null)
     missing.push("budget.dollars-per-week");
+  if (settings.budget.dollarsPerRun === null)
+    missing.push("budget.dollars-per-run");
   if (settings.run.maxMinutes === null) missing.push("run.max-minutes");
   return missing;
 }

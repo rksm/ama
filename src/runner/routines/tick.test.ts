@@ -73,7 +73,7 @@ async function routine(settings: string, watch: string): Promise<string> {
 }
 
 const LIMITS =
-  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5";
+  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\nrun:\n  max-minutes: 5";
 const state = () => routineContext(m, "bike-watch").state;
 const record = async () => {
   const r = await readRoutineRecord(state());

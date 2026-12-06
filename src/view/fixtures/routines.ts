@@ -28,7 +28,7 @@ function settings(over: Partial<RoutineSettings>): RoutineSettings {
     run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
     may: { write: [], run: [], askFirst: [] },
     tell: { at: "now" },
-    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: null },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: 0.5 },
     keep: {},
     ...over,
   };
@@ -452,7 +452,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     now,
     settings({
       every: 60 * MIN,
-      budget: { runsPerDay: 2, dollarsPerWeek: 1, dollarsPerRun: null },
+      budget: { runsPerDay: 2, dollarsPerWeek: 1, dollarsPerRun: 0.25 },
     }),
     record("rss-digest", now, {
       runs: 40,

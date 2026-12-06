@@ -104,7 +104,7 @@ async function routine(name: string): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n---\nFile the thing.\n",
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
   await writeFile(
     join(folder, "watch"),
