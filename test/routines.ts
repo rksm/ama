@@ -289,7 +289,10 @@ test("allow for this routine commits its rule into may.run and answers the quest
   expect(await ok(["routine", "may", name])).toBe(
     `git log *  (allowed ${day})\n`,
   );
-  await ok(["routine", "disallow", name, "git log *"]);
+  // The dashboard sends the rule on stdin, as "-".
+  expect(
+    (await ama(["routine", "disallow", name, "-"], {}, "git log *\n")).code,
+  ).toBe(0);
   expect(JSON.parse(await ok(["routine", "may", name, "--json"]))).toEqual({
     routine: name,
     may: [],
