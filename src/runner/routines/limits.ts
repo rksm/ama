@@ -1,8 +1,9 @@
 // The limits on a routine's runs (ROUTINES.org, "Cost"): the routine's own
 // from ROUTINE.md (D27, P12), and the share of each pool's week that the
 // machine's config gives all its routines together (D20, D35). The tick
-// asks before it starts a run; a routine that a limit stops shows as
-// waiting, with the limit as its reason. Only the pools that a routine
+// asks before the triage: while a limit holds a routine, it asks no model
+// and starts no run (P28), and the routine shows as waiting, with the
+// limit as its reason. Only the pools that a routine
 // uses count for it (P29). An urgent event's message does not
 // wait for the limits (D32): the tick sends it before.
 //

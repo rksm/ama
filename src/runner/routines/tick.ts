@@ -9,7 +9,8 @@
 // 4. takes the events of the check and of the inbox, drops each whose ID the
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
-// 5. asks the triage about up to 20 of them, one at a time
+// 5. checks the limits, and while none holds the routine, asks the triage
+//    about up to 20 of the events, one at a time
 // 6. holds the passed events until the batch's time is over
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
@@ -326,17 +327,19 @@ async function tickOn(
     });
   }
 
-  // 5. The triage, which a paused routine does not ask (P9).
+  // 5. The triage, which a paused routine does not ask (P9), nor one that a
+  // limit holds (P28, limits.ts).
   const paused =
     record.paused !== null && (record.paused.until ?? Infinity) > now;
   if (record.paused && !paused) record.paused = null;
+  record = await checkLimits(ctx, record, settings, now);
+  const triage = settings.gate.triage;
   let pending = addNew(record.pending, sorted.fresh);
   const decided: RoutineEvent[] = [...sorted.dropped];
   const triaged: Record<string, number> = {};
   const failed: RoutineEvent[] = [];
   const passed: RoutineEvent[] = [];
-  if (!paused) {
-    const triage = settings.gate.triage;
+  if (!paused && !(triage && record.limit !== null)) {
     // Only the triage's calls have a pace; without one, all pass at once.
     const most = triage ? TRIAGE_PER_TICK : pending.length;
     const asked = pending.slice(0, most);
@@ -392,8 +395,7 @@ async function tickOn(
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
 
-  // 6 and 7. The batch, and the run within the limits (limits.ts).
-  record = await checkLimits(ctx, record, settings, now);
+  // 6 and 7. The batch, and the run within the limits of step 5.
   if (
     record.openRun === null &&
     record.waiting.length > 0 &&

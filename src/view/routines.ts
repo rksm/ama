@@ -481,8 +481,9 @@ export function routineState(
   if (record.broken || !settings) return "broken";
   // A run or a script change waits for Robert (P14).
   if (openVerdict === "needs-you" || changesAsking > 0) return "asks";
+  // Its events wait for a run, or for the triage, which a limit holds too (P28).
   if (
-    record.waiting.length > 0 &&
+    record.waiting.length + record.pending.length > 0 &&
     record.openRun === null &&
     record.limit !== null
   )
