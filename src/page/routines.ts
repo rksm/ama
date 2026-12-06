@@ -69,6 +69,7 @@ const MARKUP = `
   </nav>
   <search class="chip-line">
     <span class="tools">
+      <button type="button" class="tool" data-command="routine-start" title="Make a routine, and build it with its keeper">Start routine</button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -77,7 +78,8 @@ const MARKUP = `
 <main>
   <p id="notice" class="notice" role="status"></p>
   <div id="rows" role="list"></div>
-  <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. <kbd data-key="open-routine"></kbd> opens it. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
+  <!-- Each sentence reads without its key: config.yaml's key-hints false hides every kbd of a window (style.css). -->
+  <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. Open a routine for its settings, its checks, and its runs <kbd data-key="open-routine"></kbd>. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
 </main>`;
 
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
@@ -147,7 +149,7 @@ export function openRoutines(
       notice.hidden = !notice.textContent;
       rows.innerHTML = routines.length
         ? routines.map((r) => row(r, now)).join("")
-        : `<p class="empty">${store.routines.at ? "No machine has routines yet." : "Reading the routines…"}</p>`;
+        : `<p class="empty">${store.routines.at ? "No machine has routines yet. “Start routine” makes one, and its keeper builds it with you." : "Reading the routines…"}</p>`;
       updateSelection();
     }
 
