@@ -215,6 +215,16 @@ test("an approved change commits the diff's text, not the folder's file, and an 
     "#!/bin/sh\necho new\n",
   );
   expect(await watch()).toBe("#!/bin/sh\nmine\n");
+  // A file in the place of a new file's folder stays as it is.
+  await writeFile(join(m.repo, "bike-watch", "lib"), "the keeper's\n");
+  await takeChange(ctx(), 1, request(8, "lib/new.sh"));
+  await decideChanges(ctx(), 1, () => yes, tell);
+  expect(await git(m.repo, ["show", "HEAD:bike-watch/lib/new.sh"], m.env)).toBe(
+    "#!/bin/sh\necho new\n",
+  );
+  expect(await Bun.file(join(m.repo, "bike-watch", "lib")).text()).toBe(
+    "the keeper's\n",
+  );
 });
 
 test("an approved deletion leaves the file neither in the commit nor in the folder", async () => {

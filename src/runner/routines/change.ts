@@ -288,7 +288,10 @@ export async function decideChanges(
   if (waiting.length === 0) return;
   // The approver's answers of earlier passes count too, so a run that
   // goes on after a correction gets no new five.
-  const left = MOST_CHANGES - ofRun.filter((c) => c.approver).length;
+  const left = Math.max(
+    0,
+    MOST_CHANGES - ofRun.filter((c) => c.approver).length,
+  );
   const unanswered = waiting.filter((c) => !c.approver).slice(0, left);
   const decided = waiting.filter((c) => c.approver || unanswered.includes(c));
   const rest = waiting.length - decided.length;
@@ -392,15 +395,33 @@ export async function applyChange(
       git(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env)
         .then((out) => out.trim())
         .catch(() => null);
+    // What stands at a path: null for nothing, else its lstat.
+    const at = (full: string) =>
+      lstat(full).catch((err) => {
+        if (err.code === "ENOENT") return null;
+        throw err;
+      });
     // The folder's file follows the commit only while it holds the last
-    // commit's text: an edit, such as the keeper's, stays.
-    const info = await lstat(join(repo, path)).catch(() => null);
+    // commit's text, under real folders: an edit, such as the keeper's,
+    // stays, and so does a file or a link in a folder's place.
+    let dir = folder;
+    let underFolders = true;
+    for (const part of change.file.split("/").slice(0, -1)) {
+      dir = join(dir, part);
+      const info = await at(dir).catch(() => undefined);
+      if (info === null) break;
+      if (!info?.isDirectory()) {
+        underFolders = false;
+        break;
+      }
+    }
+    const info = underFolders ? await at(join(repo, path)) : undefined;
     const working = !info
       ? null
       : info.isFile()
         ? (await git(repo, ["hash-object", "--", path], env)).trim()
         : "no file";
-    const unchanged = working === (await blob("HEAD"));
+    const unchanged = underFolders && working === (await blob("HEAD"));
     const made = await commitApart(
       repo,
       path,
@@ -427,15 +448,14 @@ export async function applyChange(
       },
     );
     // Git writes and removes through no link. After a deletion, the path
-    // is no longer in the index, and clean removes it.
-    if (made && unchanged)
-      await git(
-        repo,
-        (await blob("HEAD"))
-          ? ["checkout", "HEAD", "--", path]
-          : ["clean", "--force", "--quiet", "-x", "--", path],
-        env,
-      );
+    // is no longer in the index, and clean removes it, only while it is
+    // still a file: clean would take a folder with its contents.
+    if (made && unchanged) {
+      if (await blob("HEAD"))
+        await git(repo, ["checkout", "HEAD", "--", path], env);
+      else if ((await at(join(repo, path)))?.isFile())
+        await git(repo, ["clean", "--force", "--quiet", "-x", "--", path], env);
+    }
     return made;
   });
   if (!commit) throw new Error("the change does not apply: it changes nothing");
