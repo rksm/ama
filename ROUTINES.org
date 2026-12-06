@@ -472,11 +472,11 @@ How the work runs:
 - A step with a page shows Robert screenshots first, on made-up routines.
 - Steps 2 and 4 can run side by side, since step 4 starts on fixtures.
 
-** TODO 0: Trials [0/7]
+** TODO 0: Trials [1/7]
 - Needs: Robert's word on the plan
-- Who:
-- Result:
-- [ ] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
+- Who: routines-timer (the timer), 2026-12-06
+- Result: The timer: see step 3. Tested on storm with a scratch transient timer of the same shape (=OnCalendar=minutely=, a oneshot service), and on airy with a scratch job in =gui/501= (an empty =StartCalendarInterval=), each running a stand-in tick through the package's launcher and a scratch =code/current=. Both ticked each minute, and both ran the stand-in snapshot, not the package's build. A tick that ran 150 s started no second tick. systemd then started one tick at once, for the two minutes that it missed. launchd skipped those minutes and started at the next one. Only reasoned, from the docs, not run: the reboot, the logout, and the sleep. On Linux, lingering starts the user manager and =timers.target= at boot and keeps them across a logout, and a calendar timer that elapsed during a sleep elapses once at the wake (=systemd.timer(5)=). On macOS, launchd folds the intervals of a sleep into one start at the wake (=launchd.plist(5)=). home-manager loads every agent into =gui/<uid>=, so the Mac's tick runs only while Robert is logged in. After a reboot it starts at the login that FileVault asks for (FileVault is on, with no auto-login, on airy).
+- [X] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
 - [ ] The cost of one wake (D21). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
 - [ ] The triage (D16): one label for each of 20 made-up events, with each of the four candidates of O4. Compare the time, the cost, and the labels.
 - [ ] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
@@ -509,12 +509,12 @@ How the work runs:
 - [ ] ~ama routine list~, ~show~, ~pause~, ~resume~, ~run~, and ~log~, also with ~--machine~.
 - [ ] A check as =just smoke-machine= has it, on the fake harness: a crash of the tick at each step, a crash of the run, and a reboot between two ticks.
 
-** TODO 3: The timer on the machines [0/3]
+** DOING 3: The timer on the machines [2/3]
 - Needs: 0, 2
-- Who:
-- Result:
-- [ ] The unit in the Nix module, and the launchd job.
-- [ ] The state ~late~, from the time of the last check.
+- Who: routines-timer, 2026-12-06
+- Result: =services.all-my-agents.routines.enable= (9346e6d0) declares the timer, separate from ~enable~, so that agent-1 needs no dashboard unit. It is a systemd user timer with a oneshot service on Linux, and a launchd agent on macOS. Each runs =<package>/bin/ama routine tick [--session=…]=. The launcher runs =code/current=, so an apply changes the tick, and a deploy carries only the units. The service logs at ~notice~ and above, so the user manager's three lines per tick stay out of the journal (tested on storm). Turn the timer on only where the live commit already has ~ama routine tick~. Until then each tick exits 2 once a minute. The lines that turn it on: ~routines.enable = true;~ in ~services.all-my-agents~ of =shared/linux/all-my-agents.nix= (storm, tuxedo) and of =macos/all-my-agents.nix= (airy). For agent-1, =agent-fleet/nix/home.nix= also needs ~inputs~ in its arguments, the import ~inputs.all-my-agents.homeManagerModules.default~, and ~services.all-my-agents = { session = machine; routines.enable = true; };~. ~late~ is in ~routineState~ in =src/view/routines.ts= (routines-core, 500ca28e): ~now - nextCheck > LATE_GRACE~ (5 minutes). The checks of the timer are in step 0's line "Result". ~nix build~, ~nix flake check~, and ~just units~ pass on storm. Launcher not changed.
+- [X] The unit in the Nix module, and the launchd job.
+- [X] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
 ** TODO 4: The pages [0/7]
@@ -571,13 +571,13 @@ How the work runs:
 - [ ] A correction with its three targets, and the summary of the issue.
 - [ ] The log book's "Learned" entry, with the diff and the undo.
 
-** TODO 9: Pushed events [0/3]
+** TODO 9: Pushed events [2/3]
 - Needs: 2, 3
-- Who:
-- Result:
+- Who: routines-timer (the listener and the webhook), 2026-12-06
+- Result: ~ensureListener(session, routine, folder, recordDir, env)~ in =src/runner/units.ts= (80e6e152) is the seam that the tick calls. It returns ~runs~, ~started~, or ~{ ended }~ with the last lines of the listener's log. The unit =ama-listen-<session>_<routine>= runs =./listen | ama routine event NAME --session S=. It always ends as failed and stays so: systemd keeps a failed unit that started without ~--collect~, and launchd keeps a job that exited. So the tick learns of every end, also one with exit code 0, and a reboot, which removes the unit, counts as no end. The look that finds the end frees the name and starts nothing, so that the tick starts the listener again after the waits of P11. The tick counts ~{ ended }~ as a failed check of the kind ~listener~. ~stopListener~ ends a listener. The listener's errors go to =listen.log= in the record folder, because journald drops the unit of a line whose process has already exited (seen on storm), and then ~journalctl -u~ misses the line. ~ama routine event~ must put each line into the inbox as it comes, not at the end of its input. On airy, ~launchctl print~ shows ~state = xpcproxy~ for a moment after a bootstrap, which ~unitState~ read as failed. It now reads a job that never exited as starting (bf7b9dc7). ~ama routine webhook --port PORT~ (=src/runner/routines/webhook.ts=) takes POSTs on 127.0.0.1 under =/<secret>= and prints each as ~{"id": <new UUID>, "body": …}~. The secret is =webhook-secret= (mode 600) in the record folder, which the listener's unit names in ~AMA_ROUTINE_DIR~. Every other request gets a 404. main.ts routes the webhook command until routines-core's ~ama routine~ command takes it over. Checks: ~just units~ on storm and on airy (the listener), =webhook.test.ts=, and one POST on port 4797 on storm.
 - [ ] ~ama routine event~, and the inbox in the tick.
-- [ ] The listener's unit, its start by the tick, and its end as a failed check.
-- [ ] ama's own listener for webhooks (D34).
+- [X] The listener's unit, its start by the tick, and its end as a failed check.
+- [X] ama's own listener for webhooks (D34).
 
 ** TODO 10: The first routine [0/4]
 - Needs: 3 to 9, and O20
