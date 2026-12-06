@@ -450,19 +450,22 @@ async function startDashboardWithLogs(
     () => store.getConfig().quota,
     targets,
     (json, error) => {
-      store.setQuota(json, error);
       const rates = quotaHistory.rates();
       const ownPrices = store.getConfig().stats.prices;
       const snapshotPrices = prices.forSnapshot();
+      const priced = {
+        ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
+        ...(Object.keys(snapshotPrices).length > 0 && {
+          prices: snapshotPrices,
+        }),
+      };
+      store.setQuota(json, error, priced);
       quotaPusher.update(
         {
           quota: json,
           error,
           ...(Object.keys(rates).length > 0 && { rates }),
-          ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
-          ...(Object.keys(snapshotPrices).length > 0 && {
-            prices: snapshotPrices,
-          }),
+          ...priced,
         },
         onlineTargets(),
       );

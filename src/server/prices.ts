@@ -6,6 +6,7 @@
 // models per token, without a key. prices.json in --state-dir keeps the
 // fetched list.
 
+import { priceOf } from "../view/quota.ts";
 import type { Price } from "./config.ts";
 import { loadJson } from "./saved.ts";
 
@@ -34,39 +35,6 @@ export function loadPrices(file: string): Promise<PriceList | null> {
       throw new Error("not a price list");
     return list;
   });
-}
-
-/**
- * A model's name as the prices compare it: without its provider, in lower
- * case, and with "-" for ".". A transcript says "claude-opus-5-5" where the
- * list says "anthropic/claude-opus-5.5".
- */
-const nameOf = (model: string) =>
-  model
-    .slice(model.lastIndexOf("/") + 1)
-    .toLowerCase()
-    .replaceAll(".", "-");
-
-/**
- * The entry of `prices` for the model: the one of its own name, or of the
- * longest name that its name starts with, such as "gemini-4-neon" for
- * "gemini-4-neon-xhigh". Null without one.
- */
-export function priceOf(
-  model: string,
-  prices: Record<string, Price>,
-): Priced | null {
-  const name = nameOf(model);
-  let best: string | null = null;
-  for (const key of Object.keys(prices)) {
-    if (
-      name.startsWith(nameOf(key)) &&
-      nameOf(key).length > (best === null ? -1 : nameOf(best).length)
-    )
-      best = key;
-  }
-  const price = best === null ? undefined : prices[best];
-  return best !== null && price ? { ...price, from: best } : null;
 }
 
 /**
