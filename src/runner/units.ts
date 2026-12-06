@@ -205,7 +205,8 @@ export async function unitRuns(
  * activating, deactivating, inactive, or failed. "inactive" also for a unit
  * that is gone, and on a machine without systemctl, which runs no units. A
  * launchd job is "active" while it runs, "activating" while launchd is about
- * to start it for the first time, and "failed" when it stays loaded without
+ * to start it for the first time ("spawn scheduled", or "xpcproxy" for a
+ * moment after the bootstrap), and "failed" when it stays loaded without
  * a process, as after a holder that crashed, or a program that launchd could
  * not start and tries again (E11).
  */
@@ -226,7 +227,7 @@ async function stateOf(unit: string, env: Env): Promise<string> {
     if (state === undefined) return "inactive";
     if (state === "running") return "active";
     const ran = !/^\tlast exit code = \(never exited\)$/m.test(stdout);
-    return state === "spawn scheduled" && !ran ? "activating" : "failed";
+    return ran ? "failed" : "activating";
   }
   return (await systemctl(["is-active", unit], env)).trim() || "inactive";
 }
