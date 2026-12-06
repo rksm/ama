@@ -58,6 +58,13 @@ conversation:
   # t T shows or hides it on the page.
   show-thinking: true
 
+# The overview. Each overview takes these settings at its next load.
+overview:
+  # Whether the overview starts with the prompt cache's pill on idle agents:
+  # true or false. t C shows or hides it in that window, and the window
+  # keeps that across a reload.
+  show-cache: true
+
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
 summaries:
