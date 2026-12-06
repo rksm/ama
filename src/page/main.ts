@@ -1227,7 +1227,8 @@ export function openOverview(
      * Whether an agent is a routine's run that waits for Robert or that the
      * overview hides (ROUTINES.org, D4). A run waits on its question, or
      * after its verdict needs-you until it works again. A run is an agent
-     * whose record names its routine.
+     * whose record names its routine. A run that the routines lack, as
+     * before their first read, shows as any agent does.
      */
     function runMark(
       target: TargetInfo,
@@ -1235,11 +1236,12 @@ export function openOverview(
     ): "waits" | "hides" | null {
       const link = agent.record.runner.routine;
       if (!link) return null;
-      const found = runOf(store.routines, target.label, link);
       // The harness's state, which no status set by hand overrides.
       const { status } = agent.record;
-      return status === "blocked" ||
-        (status !== "working" && found?.run.verdict === "needs-you")
+      if (status === "blocked") return "waits";
+      const found = runOf(store.routines, target.label, link);
+      if (!found) return null;
+      return status !== "working" && found.run.verdict === "needs-you"
         ? "waits"
         : "hides";
     }

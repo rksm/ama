@@ -44,6 +44,28 @@ test("GET names each routine's machine by its label, and an action reads them ag
   expect(sent.at(-1)).toEqual(after);
 });
 
+test("an action reads only its machine again, so a machine that hangs does not hold up its answer", async () => {
+  const fixture = fixtureRoutinesBackend();
+  let hang = false;
+  const backend = {
+    ...fixture,
+    list: (target: Target) =>
+      hang && target.id === "agent-1"
+        ? new Promise<RoutineView[]>(() => {})
+        : fixture.list(target),
+  };
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  hang = true;
+  const params = { machine: "storm", name: "mail-filer", action: "run" };
+  const res = await routines.act(post("storm/mail-filer/run", {}), params);
+  const json = (await res.json()) as RoutinesJson;
+  expect(json.routines.length).toBe(8);
+  expect(
+    json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),
+  ).toMatchObject({ kind: "you", action: "run" });
+});
+
 test("an older read that ends last does not replace a newer one", async () => {
   const reads: ((names: string[]) => void)[] = [];
   const backend = {

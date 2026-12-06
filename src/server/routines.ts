@@ -4,9 +4,9 @@
 // The server reads each machine's routines through a RoutinesBackend, keeps
 // the last answer, and sends it to the pages as the change "routines",
 // which the store keeps. It reads again each minute while a frame page is
-// open, at each page's connect, at each GET, and after each action: a
-// routine changes at its machine's tick, once a minute, and at Robert's
-// actions. The backend is the one seam to the machine: machineRoutines runs
+// open, at each page's connect, and at each GET, and the action's machine
+// after each action: a routine changes at its machine's tick, once a
+// minute, and at Robert's actions. The backend is the one seam to the machine: machineRoutines runs
 // `ama routine` there, and the tests and checks pass fixtureRoutinesBackend
 // (fixtures/routines.ts).
 
@@ -159,8 +159,9 @@ export function machineRoutines(
 }
 
 /** A time in ms from a request's body: JSON reads 1e999 as Infinity. */
+// The machine reads a time as whole ms only when it has digits alone.
 const isTime = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v);
+  Number.isSafeInteger(v) && (v as number) >= 0;
 
 /** How often the server reads the routines again while a page is open. */
 const READ_MS = 60_000;
@@ -216,9 +217,13 @@ export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
 export class Routines {
   private json: RoutinesJson = { routines: [], errors: [], at: 0 };
   private readonly timer: ReturnType<typeof setInterval>;
-  /** The number of the last read that started, and of the last one applied, so an older read never replaces a newer one. */
+  /** The number of the last read that started. */
   private started = 0;
-  private applied = 0;
+  /**
+   * Each machine's last applied read: its number, so an older read of the
+   * machine never replaces a newer one, and the time of its last answer.
+   */
+  private readonly reads = new Map<string, { n: number; at: number | null }>();
 
   /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
@@ -243,36 +248,54 @@ export class Routines {
   }
 
   /**
-   * Reads every machine's routines, and tells the pages. A machine that does
-   * not answer keeps the routines of its last read, as the overview keeps an
-   * offline machine's agents, and its error says so.
+   * Reads every machine's routines, or only `only`'s after an action there,
+   * so an offline machine does not hold up the action's answer, and tells
+   * the pages. A machine that does not answer keeps the routines of its last
+   * read, as the overview keeps an offline machine's agents, and its error
+   * says since when.
    */
-  async load(): Promise<RoutinesJson> {
+  async load(only?: Target): Promise<RoutinesJson> {
     const n = ++this.started;
     const read = await Promise.all(
-      this.targets.map(async (target) => {
+      (only ? [only] : this.targets).map(async (target) => {
+        const { label } = target;
         try {
           const views = await this.backend.list(target);
-          return { views: views.map((v) => ({ ...v, machine: target.label })) };
+          return {
+            label,
+            views: views.map((v) => ({ ...v, machine: label })),
+            error: "",
+          };
         } catch (err) {
-          const views = this.json.routines.filter(
-            (r) => r.machine === target.label,
-          );
-          const since = views.length
-            ? (this.json.errors.find((e) => e.machine === target.label)
-                ?.since ?? this.json.at)
-            : null;
-          const error = errorMessage(err);
-          return { views, error: { machine: target.label, error, since } };
+          return { label, views: null, error: errorMessage(err) };
         }
       }),
     );
-    if (n < this.applied) return this.json;
-    this.applied = n;
+    const now = Date.now();
+    const fresh = new Map<string, (typeof read)[number]>();
+    for (const r of read) {
+      if ((this.reads.get(r.label)?.n ?? 0) > n) continue;
+      const at = r.views ? now : (this.reads.get(r.label)?.at ?? null);
+      this.reads.set(r.label, { n, at });
+      fresh.set(r.label, r);
+    }
+    if (!fresh.size) return this.json;
+    const kept = (label: string) =>
+      this.json.routines.filter((v) => v.machine === label);
     this.json = {
-      routines: read.flatMap((r) => r.views ?? []),
-      errors: read.flatMap((r) => (r.error ? [r.error] : [])),
-      at: Date.now(),
+      routines: this.targets.flatMap(
+        ({ label }) => fresh.get(label)?.views ?? kept(label),
+      ),
+      errors: this.targets.flatMap(({ label }) => {
+        const r = fresh.get(label);
+        if (!r) return this.json.errors.filter((e) => e.machine === label);
+        if (r.views) return [];
+        const since = kept(label).length
+          ? (this.reads.get(label)?.at ?? null)
+          : null;
+        return [{ machine: label, error: r.error, since }];
+      }),
+      at: now,
     };
     // Each read goes to the pages, also an unchanged one: their times, such
     // as the week's funnel and "Today", move with it.
@@ -325,7 +348,7 @@ export class Routines {
     }
     // A start answers its keeper too, whose conversation the page shows.
     return Response.json({
-      ...(await this.load()),
+      ...(await this.load(target)),
       ...(answer as { keeper: string } | undefined),
     });
   }

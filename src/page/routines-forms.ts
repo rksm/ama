@@ -31,6 +31,14 @@ function dialog(id: string, html: string): HTMLDialogElement {
     if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "g") {
       e.preventDefault();
       node.close();
+      // The dialog gives the focus back, and after a close inside a keydown
+      // Chrome on Linux types nothing into that field until it gets the
+      // focus anew (docs/lessons.md), as closePalette does.
+      const back = document.activeElement;
+      if (back instanceof HTMLElement && back !== document.body) {
+        back.blur();
+        back.focus();
+      }
     }
   });
   document.body.append(node);
@@ -43,7 +51,7 @@ const startDialog = dialog(
   <p class="muted">ama makes the routine's folder in the machine's repo, and starts its keeper there, who builds it with you. It stays off until you turn it on.</p>
   <label>Machine <select name="machine"></select></label>
   <label>Name <input type="text" name="name" maxlength="24" placeholder="such as mail-filer" spellcheck="false" autocomplete="off" /></label>
-  <p class="muted" data-hint>1 to 24 lowercase letters, digits, and "-", not "-" first.</p>
+  <p class="muted" data-hint></p>
   <label class="check"><input type="checkbox" name="sandbox" checked /> Runs start in the sandbox</label>
   <p class="muted">Outside it, a run has all your rights and may use any harness. You can change this later in SANDBOX.yaml.</p>
   <div class="panel-row">
@@ -51,6 +59,10 @@ const startDialog = dialog(
     <button type="submit" value="cancel">Cancel</button>
   </div>`,
 );
+
+/** The start form's hint: the name's rule, or what is wrong with the name. */
+const hint = startDialog.querySelector("[data-hint]") as HTMLElement;
+const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
 
 const correctDialog = dialog(
   "routine-correct-dialog",
@@ -94,6 +106,7 @@ export function askStartRoutine(show: (address: string) => void): void {
     .join("");
   const name = field<HTMLInputElement>(startDialog, "name");
   name.value = "";
+  hint.textContent = NAME_RULE;
   field<HTMLInputElement>(startDialog, "sandbox").checked = true;
   starting = show;
   startDialog.showModal();
@@ -113,7 +126,7 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   if (bad) {
     // The dialog stays open with the rule.
     e.preventDefault();
-    (startDialog.querySelector("[data-hint]") as HTMLElement).textContent = bad;
+    hint.textContent = bad;
     return;
   }
   const sandbox = field<HTMLInputElement>(startDialog, "sandbox").checked;
