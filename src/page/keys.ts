@@ -440,7 +440,7 @@ export const WINDOWS = {
     },
     {
       name: "new-note",
-      label: "Create note in chosen section",
+      label: "Capture a new note at the end of a file that you pick",
       keys: ["C-c n s"],
     },
     {
@@ -800,6 +800,17 @@ export const INSERT_DATE = {
 } as const;
 
 /**
+ * Inserts a note's link, picked in the palette of all notes, at the cursor
+ * of any text editor: an id: link in org source, and a note link in
+ * Markdown (note-commands.ts).
+ */
+const INSERT_NOTE_LINKS = {
+  name: "insert-note-links",
+  label: "Insert a note's link at the cursor",
+  keys: ["C-c n i"],
+} as const;
+
+/**
  * Moves the lines of the cursor or the selection in the prompt box in and
  * out, as Markdown lists want (indent.ts). In the panel's other fields TAB
  * and S-TAB move the focus. The panel of the overview and of the
@@ -1099,11 +1110,7 @@ export const WRITING = {
     INSERT_SNIPPET,
     NEW_SNIPPET,
     INSERT_DATE,
-    {
-      name: "insert-note-links",
-      label: "Insert note links at cursor",
-      keys: ["C-c n i"],
-    },
+    INSERT_NOTE_LINKS,
     ...INDENT,
   ],
 } as const;
@@ -3152,6 +3159,7 @@ export const NOTES = [
       ...COPILOT,
       INSERT_SNIPPET,
       INSERT_DATE,
+      INSERT_NOTE_LINKS,
       ...INDENT,
     ],
   },

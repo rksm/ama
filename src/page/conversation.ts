@@ -7270,6 +7270,10 @@ export function openConversation(
     render(transcript === undefined ? undefined : "page");
     const restored = restoreView();
     if (linked) void restored.then(() => goToBlock(linked));
-    return { snapshot, restored };
+    return {
+      snapshot,
+      restored,
+      noteFile: () => tiedNotes?.current()?.defaultFile ?? null,
+    };
   }
 }

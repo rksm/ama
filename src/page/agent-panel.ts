@@ -57,7 +57,6 @@ import {
   type SentFile,
   withoutPlaceholder,
 } from "../view/attachments.ts";
-import { noteTitle } from "../view/notes.ts";
 import {
   expand,
   keyBefore,
@@ -65,7 +64,7 @@ import {
   snippetNameProblem,
 } from "../view/snippets.ts";
 import { age, findMachine } from "../view/view.ts";
-import { blockLink, logOfLink, markdownLink, noteLink } from "./agent-links.ts";
+import { blockLink, logOfLink, markdownLink } from "./agent-links.ts";
 import { pointLine } from "./avy-ui.ts";
 import {
   type AgentEntry,
@@ -102,6 +101,7 @@ import {
   keyName,
   type PrefixArg,
 } from "./keys.ts";
+import { insertNoteLink } from "./note-commands.ts";
 import { createOrgCopy, type OrgCopy } from "./org-editor.ts";
 import {
   openActions,
@@ -1191,53 +1191,19 @@ export function createTextEditor(options: {
     );
   }
 
-  /**
-   * C-c n i: lists the notes in the palette, the active ones first, each
-   * newest change first. The link of the picked note, or of the marked ones
-   * parted by commas, goes in at the cursor, as [its title](ama:note:ID).
-   */
+  /** C-c n i: the link of a note that Robert picks goes in at the cursor (note-commands.ts). */
   function insertNoteLinks(): void {
     const refusal = options.refusal();
     if (refusal) {
       echo(refusal, true);
       return;
     }
-    const notes = [...store.notes.values()].sort(
-      (a, b) =>
-        Number(a.done) - Number(b.done) || b.updated.localeCompare(a.updated),
-    );
-    if (!notes.length) {
-      echo("No notes yet");
-      return;
-    }
     const owner = options.owner();
-    const now = Date.now();
-    openActions(
-      notes.map((note) => ({
-        label: noteTitle(note.body),
-        detail: note.section ?? note.sources[0]?.agent ?? undefined,
-        labels: note.labels.map((name) => ({ name, ai: false })),
-        aside: age(Date.parse(note.updated), now),
-        tag: note.done ? "done" : undefined,
-        id: note.id,
-      })),
-      "Insert links to notes",
-      [
-        {
-          label: "Insert",
-          run(chosen) {
-            if (options.owner() !== owner || options.refusal()) return;
-            const links = chosen.map((e) =>
-              markdownLink(e.label, noteLink(e.id)),
-            );
-            // insertText keeps the undo history and sends the input event
-            // that OverType redraws on.
-            box.focus();
-            document.execCommand("insertText", false, links.join(", "));
-          },
-        },
-      ],
-      { signal: ended.signal },
+    insertNoteLink(
+      box,
+      options.org !== undefined,
+      () => options.owner() === owner && !options.refusal(),
+      ended.signal,
     );
   }
 

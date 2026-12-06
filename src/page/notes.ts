@@ -73,6 +73,7 @@ import {
 } from "./keyboard.ts";
 import { COPILOT, hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
 import { showMenu } from "./menu.ts";
+import { captureEdit } from "./note-commands.ts";
 import { createDocument } from "./notes-document.ts";
 import { createEdit, type SavedEdit } from "./notes-edit.ts";
 import {
@@ -333,7 +334,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         ? memory.open.filter((k) => typeof k === "string")
         : [],
     );
-    let pane: Pane = memory?.pane === "document" ? "document" : "tree";
+    /** A capture (C-c n s) opens the edit of the place's file with a new heading at its end. */
+    const capture = askedFile !== null && asked.has("capture");
+    let pane: Pane =
+      capture || memory?.pane === "document" ? "document" : "tree";
     /** The open edit that the window remembers: an edit of the place's file. */
     let keptEdit =
       memory?.edit && memory.edit.path === place?.file ? memory.edit : null;
@@ -599,7 +603,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         restore();
         restore = undefined;
         // The reload's snapshot of an edit is newer than the window's memory.
-        const kept = saved?.edit ?? keptEdit;
+        const file = capture && place && files.get(place.file);
+        const kept =
+          saved?.edit ??
+          keptEdit ??
+          (file ? captureEdit(file.path, file.text) : null);
+        // A reload or Back does not capture again.
+        if (capture && place) setAddress(root, addressOf(place));
         if (kept && kept.path === place?.file) {
           edit.restore(kept);
           keptEdit = edit.kept();
@@ -1063,6 +1073,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ) as Record<(typeof COPILOT)[number]["name"], () => unknown>),
       "insert-snippet": () => void edit.text()?.insertSnippet(),
       "insert-date": () => edit.text()?.insertDate(),
+      "insert-note-links": () => edit.text()?.insertNoteLinks(),
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),
       overview: () => go(root, "/"),
