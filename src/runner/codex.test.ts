@@ -770,6 +770,14 @@ test("/compact compacts, and its turn is no turn of the agent", async () => {
   await until((e) => e.type === "activity" && e.activity === "idle", 2);
   expect(sent().at(-1).method).toBe("thread/compact/start");
   expect(events.slice(before).map((e) => e.type)).not.toContain("turn-end");
+  // One event per billed call: a turn's start repeats the usage before it,
+  // and the compaction's last update bills nothing.
+  await until((e) => e.type === "context", 5);
+  expect(events.filter((e) => e.type === "cache")).toEqual([
+    { type: "cache", call: { prompt: 13695, read: 0, life: null } },
+    { type: "cache", call: { prompt: 13795, read: 0, life: null } },
+    { type: "cache", call: { prompt: 13896, read: 13568, life: null } },
+  ]);
   await adapter.stop();
 });
 
