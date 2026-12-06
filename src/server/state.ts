@@ -16,7 +16,7 @@ import { PROTO, type RequestView } from "../runner/record.ts";
 import type { HealthIssue } from "../shared/status.ts";
 import type { OrgChangeJson } from "../view/org.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
-import type { QuotaJson, QuotaSession } from "../view/quota.ts";
+import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
@@ -296,8 +296,12 @@ export type Change =
   | { type: "config"; config: Config; error: string | null }
   /** The problems of the snippet files that the server skipped (snippets.ts). The stream sends it after the config. */
   | { type: "snippets"; problems: string[] }
-  /** The model accounts' quota after each fetch (quota.ts), and why the last fetch failed. The stream sends it after the snippets. */
-  | { type: "quota"; quota: QuotaJson | null; error: string | null }
+  /** The model accounts' quota after each fetch (quota.ts), why the last fetch failed, and the models' prices, as the runners' quota snapshot has them. The stream sends it after the snippets. */
+  | ({
+      type: "quota";
+      quota: QuotaJson | null;
+      error: string | null;
+    } & QuotaPrices)
   /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the quota. */
   | ({ type: "org" } & OrgChangeJson)
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
@@ -877,8 +881,12 @@ export class Store {
     return this.quota;
   }
 
-  setQuota(quota: QuotaJson | null, error: string | null): void {
-    this.quota = { type: "quota", quota, error };
+  setQuota(
+    quota: QuotaJson | null,
+    error: string | null,
+    prices: QuotaPrices = {},
+  ): void {
+    this.quota = { type: "quota", quota, error, ...prices };
     this.emit(this.quota);
   }
 

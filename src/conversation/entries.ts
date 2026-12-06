@@ -9,6 +9,7 @@
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
+import type { Miss } from "./cache.ts";
 import type { MergeMarker } from "./marker.ts";
 
 /**
@@ -124,6 +125,7 @@ export type Item = { time: string | null } & (
    * (marker.ts). A merge's opening divider, "Merged from <name>", carries the
    * merge, and its text is the body of a merge as a prompt. The end of a
    * merge of turns as history is a divider with `mergeEnd`, the merge's ID.
+   * No parser makes a cache miss's divider: the reader does (misses.ts).
    */
   | {
       kind: "divider";
@@ -131,6 +133,8 @@ export type Item = { time: string | null } & (
       text: string;
       merge?: Merge;
       mergeEnd?: string;
+      /** A model call that read less from the cache than it could (misses.ts). */
+      miss?: CacheMiss;
       /**
        * For a merge as a prompt, the prompt's ID and whether the agent took
        * it in during a turn, as a prompt's (a fork's cut names the ID).
@@ -188,6 +192,13 @@ export type Spent = {
   cost?: number;
   life?: number;
 };
+
+/**
+ * A cache miss as its divider carries it: the core rule's miss (cache.ts),
+ * the call's model when known, and whether the call wrote to the cache, so
+ * the page can price the lost tokens (lostCost).
+ */
+export type CacheMiss = Miss & { model: string | null; wrote: boolean };
 
 /**
  * A merge as its opening divider carries it (marker.ts). `as` says how the

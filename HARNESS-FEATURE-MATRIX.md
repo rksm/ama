@@ -69,6 +69,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Permission modes                           | yes     | yes         | n/a     | n/a         | `setPermissionMode()`; `CODEX_MODES`; Pi refuses one; agy runs with `--dangerously-skip-permissions` |
 | How full the context is                    | yes     | partial     | yes     | yes         | `getContextUsage()`; `thread/tokenUsage/updated`; `readStats` in `pi.ts`; `usage_update` |
 | Session cost in the record                 | no      | no          | yes     | no          | `readStats` (`get_session_stats` + `entry_appended` `usage`) in `src/runner/pi.ts` |
+| Last model call in the record (`cache`)    | yes     | yes         | yes     | no          | the `assistant` messages' `usage`; `thread/tokenUsage/updated` of the running turn; `message_end`; agy's `usage_update` names no cache tokens |
 | Rewind to a prompt                         | yes     | yes         | yes     | yes         | `resumeSessionAt`; `thread/revert`; the extension `EXTENSION` in `pi.ts`; `cutAntigravityDb` + restart in `antigravity.ts` |
 | Restore files on a rewind                  | yes     | n/a         | n/a     | no          | `rewindFiles()` in `claude.ts`; the others refuse it                     |
 | Side question                              | yes     | yes         | yes     | yes         | `side` of each adapter: Claude's `askSideQuestion` (`/btw`); an ephemeral, read-only `thread/fork`; the extension's `/ama-side` in `pi.ts`, which a Pi from before it lacks; `askSide` in `antigravity.ts`, an agy of its own on a copy, in a mount namespace on Linux to keep the cache |
@@ -151,6 +152,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Stats: a turn's tokens, with the cache's share | yes | yes | yes | partial | the `spent` of each parser's `usage` item |
 | Stats: a turn's cache misses, with their cause | yes | yes | partial | partial | the rule `miss` in `src/conversation/cache.ts`, over each `usage` item's `spent`, in `foldTurns`; only Claude names the cache's life (`spent.life`, from `usage.cache_creation` by `claudeLife` in `src/conversation/claude.ts`), so for the others a pause counts past 5 minutes |
 | Stats: a turn's model and effort            | yes    | yes   | partial | partial     | `spent`, and for Codex the `model` item of its turn context           |
+| Conversation: a divider at each cache miss  | yes    | yes   | yes     | yes         | `missDividers` in `src/conversation/misses.ts`, over each parser's `usage` items; only Claude's name the cache's life |
 | Stats: API errors                           | yes    | no    | partial | no          | the dividers "API error" and "Error"                                  |
 | Stats: the harness's own cost               | n/a    | n/a   | yes     | n/a         | `spent.cost` and `spend` items (`compaction`, `branch_summary`, `usage`, `toolResult.usage`, aborted/errored calls) in `src/conversation/pi.ts` |
 | Stats: a read takes only the new lines      | yes    | yes   | no      | no          | `readsOn`, `readTurnItems` in `src/conversation/stats.ts`             |

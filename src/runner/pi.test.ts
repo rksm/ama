@@ -146,6 +146,11 @@ test("a new session: image, steer, skill, interrupt, and a stop in a turn", asyn
 
   await pi.adapter.prompt({ text: "What color?", images: [image] });
   expect((await pi.next("activity")).activity).toBe("working");
+  // Each model call's usage, with the cached tokens counted apart.
+  expect(await pi.next("cache")).toEqual({
+    type: "cache",
+    call: { prompt: 6010, read: 0, life: null },
+  });
   await pi.next("turn-end");
   const prompt = sent(pi.logs).find((l) => l.type === "prompt");
   expect(prompt).toMatchObject({

@@ -442,14 +442,24 @@ test("each turn works from its init to its result, with the main thread's tool c
   const turns = events.filter((e) => e.type !== "mcp-issues");
   expect(turns.slice(2).map((e) => e.type)).toEqual([
     "activity",
+    "cache",
     "turn-end",
     "activity",
+    "cache",
     "call-start",
     "call-end",
+    "cache",
     "turn-end",
   ]);
-  expect(turns[4]).toEqual({ type: "activity", activity: "working" });
-  expect(turns[5]).toEqual({
+  // One per model call of the main thread, though Claude sends a message
+  // per content block. The recorded calls asked for the 5-minute cache.
+  expect(turns.filter((e) => e.type === "cache")).toEqual([
+    { type: "cache", call: { prompt: 19169, read: 0, life: 300 } },
+    { type: "cache", call: { prompt: 19230, read: 15866, life: 300 } },
+    { type: "cache", call: { prompt: 19448, read: 19228, life: 300 } },
+  ]);
+  expect(turns[5]).toEqual({ type: "activity", activity: "working" });
+  expect(turns[7]).toEqual({
     type: "call-start",
     call: {
       tool: "Bash",

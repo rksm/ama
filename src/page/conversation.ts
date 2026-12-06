@@ -30,6 +30,7 @@
 
 import type { Link } from "../ai/summary.ts";
 import {
+  type CacheMiss,
   type Entry,
   type Image,
   imageFromUrl,
@@ -76,6 +77,7 @@ import {
   poolName,
   quotaTime,
   shownWindow,
+  snapshotPrice,
   windowLabel,
   windowShort,
 } from "../view/quota.ts";
@@ -153,6 +155,7 @@ import {
   turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
+import { missText } from "./cache-miss.ts";
 import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
 import { minimizeClippy } from "./clippy.ts";
@@ -3193,6 +3196,12 @@ export function openConversation(
           );
         case "divider": {
           if (entry.merge) return mergeNode(entry, entry.merge);
+          if (entry.miss) {
+            const node = el("div", "divider cache-miss");
+            // As in the mockup, without a clock: the call's reply shows it.
+            node.append(head(missLabel(entry.miss), null));
+            return node;
+          }
           const node = el("div", "divider");
           const top = head(entry.label, entry.time);
           // A harness switch's divider starts each later stint, and its text
@@ -3235,6 +3244,25 @@ export function openConversation(
           );
           return node;
         }
+      }
+    }
+
+    /**
+     * A cache miss's text, with the dollars once the quota brought the
+     * prices (store.prices).
+     */
+    function missLabel(miss: CacheMiss): string {
+      const price = miss.model ? snapshotPrice(miss.model, store.prices) : null;
+      return missText(miss, price);
+    }
+
+    /** The prices came after the dividers: they name their dollars now. */
+    function renderMissLabels(): void {
+      for (const { block, node } of nodes.values()) {
+        const entry = block.kind === "entry" ? block.entry : null;
+        const who = node.querySelector(".who");
+        if (entry?.kind === "divider" && entry.miss && who)
+          who.textContent = missLabel(entry.miss);
       }
     }
 
@@ -7135,6 +7163,7 @@ export function openConversation(
     const changed = (change?: Change) => {
       if (change?.type === "quota") {
         renderQuota();
+        renderMissLabels();
         fitBar();
         return;
       }

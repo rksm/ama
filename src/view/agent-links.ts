@@ -48,11 +48,14 @@ export function stamp({ time, id, text }: Held): string | null {
 /**
  * The block's part of a link to the block that starts with `entry`, which a
  * page keeps on the block's node, or undefined when no stamp names its line
- * apart: a quote then links the agent alone.
+ * apart, or that the reader made without a place of its own in its line (a
+ * cache miss's divider, `n` -1): a quote then links the agent alone.
  */
 export function blockPart(entry: Linked): string | undefined {
   const mark = stamp(entry);
-  return mark === null ? undefined : `${entry.at}.${entry.n}.${mark}`;
+  return mark === null || entry.n < 0
+    ? undefined
+    : `${entry.at}.${entry.n}.${mark}`;
 }
 
 /** The agent link to a block of agent `name`, with its blockPart, or to the agent alone without one. */

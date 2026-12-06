@@ -67,6 +67,13 @@ export interface AgentRecord {
   handled: HandledRequest[];
   context: { tokens: number; window: number } | null;
   /**
+   * The agent's last model call, for the prompt cache's state (BRIEF.org,
+   * "The record"). A branch starts with its parent's last call, when the
+   * fork kept all of the parent's turns. Absent before the first call, after
+   * a harness switch or /clear, and in a record of an older runner.
+   */
+  cache?: CacheCall;
+  /**
    * The session's accumulated cost in dollars and cumulative tokens, as Pi's
    * `get_session_stats` reports it while cost > 0. Absent for other harnesses,
    * while zero, and in records of older runners.
@@ -116,6 +123,18 @@ export interface AgentRecord {
   merges?: MergeNote[];
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/** A model call, as the record keeps the last one. */
+export interface CacheCall {
+  /** When the call came, in ms. */
+  at: number;
+  /** The tokens that it sent: fresh input + cache read + cache write. */
+  prompt: number;
+  /** The tokens that it read from the cache. */
+  read: number;
+  /** How long the cache lives, in seconds, or null when unknown. */
+  life: number | null;
 }
 
 /** A merge that went into an agent's conversation. */
@@ -579,6 +598,14 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
   ),
   handled: isList(hasFields({ id: isText, at: isTime })),
   context: orNull(hasFields({ tokens: isNumber, window: isNumber })),
+  cache: (v) =>
+    isAbsent(v) ||
+    hasFields({
+      at: isTime,
+      prompt: isCount,
+      read: isCount,
+      life: orNull(isCount),
+    })(v),
   cost: (v) =>
     isAbsent(v) ||
     hasFields({

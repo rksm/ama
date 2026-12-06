@@ -12,13 +12,13 @@ import {
   type Turn,
 } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
-import { priceOf } from "../server/prices.ts";
 import { costOf } from "../server/stats.ts";
 import {
   forecastAccounts,
   modelPool,
   poolName,
   type QuotaSnapshot,
+  snapshotPrice,
   weightOf,
   windowBinds,
   windowLabel,
@@ -256,11 +256,7 @@ export function aggregateSpend(
     seen.add(same);
 
     const model = turn.model ?? "unknown";
-    const price = turn.model
-      ? (snapshot?.ownPrices && priceOf(turn.model, snapshot.ownPrices)) ||
-        (snapshot?.prices && priceOf(turn.model, snapshot.prices)) ||
-        null
-      : null;
+    const price = turn.model ? snapshotPrice(turn.model, snapshot) : null;
     const cost = costOf(turn, price);
     if (cost === null && turn.model) unpriced.add(turn.model);
 
