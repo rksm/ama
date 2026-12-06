@@ -134,20 +134,30 @@ export async function writeRun(dir: string, run: RoutineRun): Promise<void> {
   await writeWhole(join(dir, RUNS, `${run.n}.json`), run);
 }
 
-/** The newest `limit` runs, oldest first. */
-/** The script changes of a routine (changes/<id>.json, which runs.ts writes), oldest first. */
-export async function readChanges(dir: string): Promise<ScriptChange[]> {
+/**
+ * The script changes of a routine (changes/<id>.json, which runs.ts
+ * writes), oldest first: those that wait for Robert, and the newest
+ * `others` of the rest, so a list moves few diffs.
+ */
+export async function readChanges(
+  dir: string,
+  others = 5,
+): Promise<ScriptChange[]> {
   const names = await readdir(join(dir, "changes")).catch(() => []);
-  const changes = await Promise.all(
-    names
-      .filter((n) => n.endsWith(".json"))
-      .map((n) => readJson<ScriptChange>(join(dir, "changes", n))),
-  );
-  return changes
+  const changes = (
+    await Promise.all(
+      names
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => readJson<ScriptChange>(join(dir, "changes", n))),
+    )
+  )
     .filter((c): c is ScriptChange => c !== null)
     .sort((a, b) => a.at - b.at);
+  const newest = changes.filter((c) => c.state !== "asks").slice(-others);
+  return changes.filter((c) => c.state === "asks" || newest.includes(c));
 }
 
+/** The newest `limit` runs, oldest first. */
 export async function readRuns(
   dir: string,
   limit: number,

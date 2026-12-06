@@ -289,7 +289,8 @@ const COMMANDS: Record<string, Command> = {
     return withLock(ctx.state, async () => {
       const record = await readRoutineRecord(ctx.state);
       if (!record) throw new Error(`${name} is off`);
-      record.readUntil = Math.max(record.readUntil, until);
+      // A record from before readUntil has none.
+      record.readUntil = Math.max(record.readUntil ?? 0, until);
       await writeRoutineRecord(ctx.state, record);
       return 0;
     });
