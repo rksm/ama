@@ -1,0 +1,458 @@
+#+TITLE: all-my-agents: routines
+#+DATE: [2026-12-06 Sun]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec and the plan of one change: ama gets routines. A routine is a standing task that an agent does without a prompt from Robert. The file holds the goal, the decisions, the proposals, the design, the facts, the open points, and the steps. =BRIEF.org= stays the spec of the app. Where the two disagree about routines, this file wins, until the last step brings =BRIEF.org= up to date.
+
+To track progress:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commit and what you found into its line "Result", in a few sentences.
+4. Put each new fact into [[*Facts]], with its source and date.
+5. When a step shows that the design cannot work, set the step to ~BLOCKED~ and say why in "Result". Do not work around the design.
+6. A changed decision gets a new row in [[*Decisions]]. Strike the old row with ~+…+~ and keep it.
+7. A proposal becomes a decision only when Robert says so. Until then it stays in [[*Proposals]], and the design that rests on it is a draft.
+
+* Where it stands
+
+Robert asked for a brainstorm on 2026-12-06, with the meta agent ~ama-bold-owl-k7nkp~. The agent read the research of 2026-11-17, asked both research agents a side question, and had three more agents look into ama's code, into the pages of other products, and into how other tools survive crashes and limit cost. It then showed three rounds of mockups (=docs/routines/mockups/=). Robert decided the rows of [[*Decisions]] in three rounds of questions, and asked for this plan.
+
+No code exists. Robert reviews this plan before anyone builds a part of it. The design below rests on the rows of [[*Proposals]], which he has not decided yet.
+
+* Goal
+
+Robert's words, on 2026-12-06:
+
+#+BEGIN_QUOTE
+What I want is agents that get certain tasks and then either react to events or do self-sufficient tasks.
+
+For example:
+- Monitoring my email and automatically filing important documents into my Documents
+- I recently had a bike stolen. An agent that self-sufficiently scans various selling platforms for my bike and sends me a message when it finds matching items.
+- Agents that do automatic observation of infra (e.g. remote machines, kubernetes cluster, etc.) and fix things self-sufficiently when issues arise.
+#+END_QUOTE
+
+He named three questions:
+
+1. In what form does ama run such tasks so that they survive crashes?
+2. How does the cost stay in check? An agent that an event starts too often is a cost trap.
+3. What does a page look like on which he builds and controls them? He called this his biggest question.
+
+The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra-guard~.
+
+* Terms
+
+- Routine :: one standing task: a folder with its settings, its instructions, a script, and a memory file.
+- Event :: one thing that a routine's script found, as one JSON line with an ID.
+- Watch script :: the routine's program that finds events. It uses no model.
+- Check :: one run of the watch script.
+- Gate :: everything between an event and an agent: the seen-list, the script's own rules, the triage, and the batch.
+- Triage :: one call of a cheap model without tools, which answers with one label from a fixed list.
+- Tick :: the short process that a timer starts each minute on a machine. It does everything that is due and ends.
+- Run :: one wake of a routine: a fresh agent of ama that handles the events that passed the gate.
+- Verdict :: how a run ended: ~quiet~, ~done~, ~needs-you~, ~failed~, or ~unknown~.
+- Keeper :: the agent that built a routine with Robert, and that he talks to when the routine should change.
+- Rehearsal :: a pass of the gate over real events that starts no run and shows what would have woken an agent.
+- Trial :: a routine's first two weeks, in which it shows and asks more.
+- Ledger :: the page with one row per routine.
+- Log book :: the page with what the routines did, newest first.
+
+* Decisions
+
+Robert decided each row on 2026-12-06, in three rounds of questions. D1, D2, and D8 come from the first round. D3, D5, and D6 come from the second, and D7 from the third. D4 took the first two rounds.
+
+| ID | Decision |
+|----+----------|
+| D1 | Each wake starts a fresh agent. A routine is not one long-lived agent that wakes again and again. |
+| D2 | Robert builds a routine by talking to a keeper agent, and a rehearsal comes before he turns the routine on. There is no form to fill in. |
+| D3 | The name is "routine". One wake is a "run". |
+| D4 | Routines live on a page of their own: a Ledger, and a log book beside it. The two are two windows side by side, the Ledger left. The log book follows the routine that the Ledger's cursor is on. On a narrow window, one of the two shows at a time. A run shows on the overview only while it waits for Robert. |
+| D5 | A routine reaches Robert outside the dashboard through a Telegram bot. |
+| D6 | A correction of a result goes to the run that erred by default. Robert added: "but I potentially want to start a different model (e.g. a meta agent on it)". |
+| D7 | Robert sends a correction to one of three targets: the run that erred, the keeper, or another agent that he names. The keeper and the other agent get a link to the conversation of the run that erred, and a summary of the issue. This narrowed the mockup, which also offered the run's conversation on another model. |
+| D8 | Robert picked no first real routine. The design and its mockups come first. |
+
+* Proposals
+
+The agent proposed these. Robert saw P5, P9, P10, and P14 in the mockups as assumptions, and did not object. He has decided none of them.
+
+| ID  | Proposal |
+|-----+----------|
+| P1  | A routine is a folder on the machine that runs it, in git: =ROUTINE.md= with the settings on top and the run's instructions below, a watch script, and =memory.md=. |
+| P2  | One timer per machine and session starts the tick each minute. The Nix module declares it, as a systemd user timer on Linux and a launchd job on the Macs. The dashboard server takes no part. |
+| P3  | The watch script prints one JSON line per event. A line with ~drop~ names the script's reason to drop the event. The rules are code in the script, and ama has no rule language. |
+| P4  | ama keeps a seen-list per routine. An event whose ID it saw before goes no further. |
+| P5  | A new routine starts on trial for two weeks. On trial, a quiet run shows in the log book too, and every outside action asks first. |
+| P6  | A routine has one open run at most. Events that pass the gate meanwhile wait for the next run. |
+| P7  | A run ends with a verdict that it gives through a command. The tick resumes a crashed run once, and then counts it as failed. |
+| P8  | An outside action goes through one command that writes its intent first. An action that a crash interrupted is ~unknown~: ama shows it to Robert and never repeats it. |
+| P9  | A paused routine still runs its watch script, which uses no model, and keeps the events. It asks no model and starts no run. At the resume, Robert picks whether it catches up. |
+| P10 | "Allow for this routine" is a new answer to a permission question. It writes the command into the routine's file, so the next run does not ask. |
+| P11 | A failed check waits 2, 4, 8, 16, 32, and then 60 minutes. After 8 in a row the routine is ~broken~: it pauses itself and tells Robert once. |
+| P12 | A routine has limits in its file: runs per day, dollars per week, and minutes and dollars per run. |
+| P13 | The routines together get a share of each quota pool's week. They wait when a pool's forecast shows no quota left before its reset. |
+| P14 | The states of a routine are ~on~, ~on trial~, ~asks~, ~waiting~, ~paused~, ~late~, and ~broken~. |
+| P15 | Messages to Robert have a limit per day. A message over the limit goes into a daily digest. |
+| P16 | The summary of an issue (D7) is text that ama puts together from its own data, without a model. |
+| P17 | A run counts two of three: it reads untrusted text, it reaches private data, it acts outside. A routine with all three asks before every outside action. |
+
+* Design
+
+** The idea
+
+Cheap programs watch, and an agent wakes only for what passes the gate. Each wake is a fresh, ordinary agent of ama that reads and writes the routine's folder.
+
+A fresh run costs nothing between wakes and starts with a small context. A long-lived agent pays for its whole context at each wake, and its context grows (F12, F13).
+
+** The routine's folder
+
+The folder is on the machine that runs the routine. It is a git repo, so each change of the settings, the script, and the memory has a diff and can be undone.
+
+- =ROUTINE.md= :: YAML settings between ~---~ lines, then the instructions for a run.
+- =watch= :: the watch script, in any language.
+- =memory.md= :: what the routine learned, such as "Stadtwerke invoices go to Haus/Nebenkosten". A run reads it and may change it.
+- =state/= :: the script's own notes, such as the time of its last check. Git ignores it.
+
+The settings of ~mail-filer~, as the mockups show them:
+
+#+BEGIN_SRC yaml
+watch: ./watch
+every: 5m
+gate:
+  triage:
+    model: haiku
+    ask: Does this mail carry a document worth keeping?
+    wake-on: [invoice, contract, tax, insurance, official]
+  batch: 15m
+run:
+  model: sonnet
+  effort: low
+  max-minutes: 10
+may:
+  write: [~/Documents/**]
+  ask-first: [delete, send-mail]
+tell: digest 18:00
+budget:
+  runs-per-day: 12
+  dollars-per-week: 5
+#+END_SRC
+
+ama's own record of the routine is not in this folder. It is in the session's state folder on the machine, in =routines/<id>/=, next to =agents/=. It holds the routine's state, the seen-list, the events of the last weeks with what became of each, one line per check, one file per run, the outside actions, and the log book's entries. Several short processes write there: the tick, a run's commands, and Robert's actions. Each takes the routine's lock, and writes a file whole or adds a line.
+
+** The watch script
+
+- It runs in the routine's folder and prints one JSON object per line.
+- ~id~ is required. The same thing has the same ID at every check.
+- ~title~ is what the pages show.
+- ~drop~ is optional and names the reason why the script's rules drop the event. ama counts the event and its reason, and passes it no further.
+- Every other field goes to the triage and to the run as it is.
+- An exit with 0 means that the check worked, also with no line. Another exit, a line that is no JSON, more than 60 s, more than 1 MB, or more than 500 events is a failed check.
+- A routine without a watch script has only a schedule. Each due time is then one event.
+
+This plan leaves out sources that push events, such as a mail server's stream or a webhook (O8). A script that asks often enough covers the three examples.
+
+** The tick
+
+A timer starts ~ama routine tick~ each minute (P2). For each routine of the session, the tick takes the lock and does this, in this order:
+
+1. It looks at every open run and compares it with the run's agent ([[*A run]]).
+2. When a check is due, it runs the watch script. After a time in which the machine was off, one check runs, not one per missed time.
+3. It drops each event whose ID is in the seen-list, and each that carries ~drop~.
+4. It asks the triage about each event that is left, when the routine has one. An event whose label is in ~wake-on~ passes.
+5. It holds the passed events until the batch's time since the first of them is over.
+6. It starts a run with all waiting events, when no run of the routine is open and the limits allow one.
+7. It writes one line about the check: the counts, the reasons, or why the check did not run.
+
+Every step can run again after a crash without harm:
+
+- The seen-list makes a second look at an event harmless.
+- A run's start with a fixed ID starts nothing twice (F1).
+- The tick writes the run's file before it starts the agent.
+
+The tick depends on nothing but the machine: it runs without the dashboard server, which stops when Robert's desktop session ends (F2), and on a machine that has none.
+
+** A run
+
+The tick starts the run as an agent with the ID =<routine>-r<n>=, in the routine's folder, with the routine's model and effort. The agent's record names its routine and its run, as a worker's record names its parent. The overview hides such an agent unless it waits for Robert (D4).
+
+The first prompt names the routine and the run, holds the events as JSON, and says when the check was planned and when it ran. It tells the agent to read =ROUTINE.md= and =memory.md=, and to end with a verdict. Every harness gets a skill ~routine~ with the commands, as it gets ~spawn~ and ~show~ today.
+
+| Verdict | Meaning | What follows |
+|---------+---------+--------------|
+| ~quiet~ | Nothing worth telling. The gate let the event through for nothing. | The agent closes. The day's quiet line counts it. |
+| ~done~ | The run did the job. It says what it did in one line. | The agent closes. The log book shows the line as unread. |
+| ~needs-you~ | The run waits on a question or a permission. | The agent stays open and costs nothing while it waits. Robert gets a message. |
+| ~failed~ | The run could not finish. It says why. | The agent closes. Robert gets a message once. |
+| ~unknown~ | A crash hit during an outside action. | The log book asks Robert to check it and mark it. |
+
+What the tick does with an open run:
+
+- The agent waits on a request: the run is ~needs-you~.
+- The agent's process ended without a verdict, by a crash or a reboot: the tick resumes the agent once, with a note to look at the list of outside actions first. A second end makes the run ~failed~.
+- The agent is idle without a verdict and without a request: the tick reminds it once, and then the run is ~failed~.
+- The run is older than ~max-minutes~: the tick stops the turn, and the run is ~failed~.
+
+A run on Claude Code also gets the Agent SDK's limits on turns and dollars (F5). Both stop only after the response that crossed them (F14).
+
+** Outside actions and what a routine may do
+
+An outside action is anything that changes something outside the routine's folder: a file elsewhere, a command on a machine, a message to somebody.
+
+- ~may~ in =ROUTINE.md= lists what the routine does without a question: the folders it writes into, and the commands it runs. Everything else asks first.
+- A question is a permission request of ama, as today. It survives restarts, any dashboard can answer it, and the waiting agent costs nothing.
+- "Allow for this routine" (P10) adds the command to ~may~ in the file, as one commit. The opened routine lists these lines, each with its date, and Robert can take one out.
+- ~ama routine once KEY -- COMMAND~ runs an outside action once per key. It writes the intent, runs the command, and writes the result. A key that has a result runs nothing again. A key with an intent and no result is ~unknown~ (P8).
+- ~ama routine tell~ sends Robert a message, once per key.
+
+The harness's own permission rules enforce ~may~. Step 0 checks how far they go for Claude Code. Codex's modes are coarser, and Pi and Antigravity ask no permissions, so a routine that acts outside cannot run on them (O5).
+
+A run is a process with Robert's rights, so a permission rule is no isolation (O1). P17 only checks a routine's settings. It stops no process.
+
+** Memory and corrections
+
+=memory.md= is the only thing that one run hands to the next. A run changes it when it learns a rule, and commits the change.
+
+Robert corrects a result in the log book: "wrong", one line of text, and the target (D6, D7).
+
+- The run that erred :: ama resumes that agent with Robert's line. It still has the context, repairs what it did, and writes the rule into =memory.md=.
+- The keeper :: ama resumes the keeper with a summary of the issue and a link to the run's conversation. The keeper can change the script and the settings.
+- Another agent that Robert names :: a new agent with a profile, a model, and an effort that he picks, such as a meta agent when the fault is ama's. It gets the same summary and the same link.
+
+The summary names the routine, the run, the events that woke it, its verdict and its line, and Robert's words (P16).
+
+After the correction, the log book shows what changed in the routine's folder as an entry of its own, "Learned", with the diff and an undo.
+
+** Cost
+
+Every event climbs a ladder, and each rung costs far more than the one below:
+
+1. The watch script uses no model.
+2. The seen-list, the script's rules, and the batch use no model.
+3. The triage makes one small call per event, with a short prompt of its own.
+4. The run starts a fresh agent, with the routine's model, effort, and limits.
+5. Robert reads a message, a question, or a line in the digest.
+
+What keeps each rung small:
+
+- The routine's limits in its file (P12). A routine that reached one is ~waiting~, and says how many events wait.
+- The share of each quota pool (P13). ama already knows each pool's forecast.
+- The limit on messages per day (P15).
+- A failed check's wait, and the pause after 8 (P11).
+- A run that ends ~quiet~ shows that the gate is too loose. After three in a row, the routine proposes a stricter rule to Robert.
+- The rehearsal ([[*The keeper and the rehearsal]]) shows the cost per week before the routine is on.
+
+The pages show the cost of a routine in two ways: as dollars at the stats page's prices, and as a share of the pool's week. A run's use comes from its agent's transcript (F6), and a triage call's from the call's own answer.
+
+** Messages
+
+One Telegram bot and one chat (D5). The machine that runs the routine sends the message, so it also comes while the dashboard server is down. ama sends:
+
+- a question of a run
+- a result that the routine tells at once (~tell: now~)
+- the day's digest, with what each routine did, what still waits, and the day's cost
+- a routine that broke
+
+Each carries a link into ama. Buttons in the chat that answer a question are a later step: they need a process that listens for the tap (O7).
+
+** The pages
+
+=docs/routines/mockups/= holds the three rounds of mockups. Round 3 is the model of the pages. The folder's README lists where the decisions differ from the pages.
+
+- The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check.
+- The log book :: the runs' lines by day, newest first, in the window beside the Ledger. A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
+- A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the funnel by stage with the reasons for each drop, the last checks with the reason for each that did not run, what it may do by itself, its file, its memory, and its keeper.
+- A run :: an ordinary conversation page with two blocks that ama adds: what woke the run on top, and the verdict at its end.
+- The overview :: one heading for the runs that wait for Robert, and a segment in the mode line that counts what waits and what is new and opens the Routines page.
+- The phone :: the log book, with what waits for Robert first.
+
+A routine's state (P14):
+
+| State | When |
+|-------+------|
+| ~on~ | It checks on time. |
+| ~on trial~ | Its first two weeks (P5). |
+| ~asks~ | A run waits for Robert's answer. |
+| ~waiting~ | It has events, but it reached a limit or a pool is low. |
+| ~paused~ | Robert paused it, until a time or for good (P9). |
+| ~late~ | No check for longer than its interval and a grace time: the machine is off, or the timer does not run. |
+| ~broken~ | Its check failed 8 times in a row, or a login expired (P11). |
+
+The pages, the routes, and the machine's side follow =docs/layout.md=: the pure rules in =src/view/=, the tick and the commands in =src/runner/=, the routes in =src/server/=, each with ~checkHost~ and, where it changes something, ~checkAction~.
+
+** The keeper and the rehearsal
+
+The palette's "Start routine" asks for the machine and a name, makes the folder, and starts an agent in it: the keeper (D2). The routine's record names it.
+
+1. The keeper asks what it needs, through the question form.
+2. It writes the watch script, =ROUTINE.md=, and test events for both outcomes: events that must wake a run, and events that must not.
+3. It runs ~ama routine rehearse~. That runs the gate on real events and on the test events, starts no run, and prints the funnel, the events that would have woken a run, and the cost per week.
+4. It shows the rehearsal in the conversation. Robert marks each wake as good or bad, and the keeper changes the script or the triage's examples.
+5. Robert turns the routine on, on trial (P5).
+
+After that the keeper closes. "Talk to it" on the routine's page resumes it.
+
+** What this plan leaves out
+
+- A routine as one long-lived agent (D1). A short, dense watch inside one conversation stays what it is today: Claude's Monitor, as Clippy uses it.
+- Sources that push events, and webhooks (O8).
+- Answer buttons in Telegram (O7).
+- Any isolation beyond the harness's permission rules (O1).
+
+* Facts
+
+| ID  | Fact | Source |
+|-----+------+--------|
+| F1  | ~ama agent start --id ID~ starts nothing when an agent with that ID exists, also one that is still starting. | =src/runner/commands.ts=, the comment "starts no second time", read 2026-12-06 |
+| F2  | The dashboard's unit is ~PartOf~ and ~WantedBy~ ~graphical-session.target~, so the server runs only with the desktop session. The runners need lingering and outlive a logout. | =nix/module.nix=, 2026-12-06 |
+| F3  | A runner is a transient unit from ~systemd-run --collect~, which a reboot removes. A timer that must survive a reboot needs a unit that the Nix module declares. | =src/runner/units.ts=, 2026-12-06 |
+| F4  | ama sends no notification of any kind. A worker searched =src/= for desktop notifications, push, sound, mail, and chat messages. | A worker's report, 2026-12-06 |
+| F5  | The Agent SDK 0.3.334 takes ~maxTurns~ and ~maxBudgetUsd~. ama's Claude adapter sets neither. | =sdk.d.ts= of the package and =src/runner/=, 2026-12-06 |
+| F6  | ~ama quota --agent ID~ reads an agent's turns, tokens, and cost, with those of its workers. | =src/runner/quota.ts= and =spend.ts=, 2026-12-06 |
+| F7  | "Allow and remember" keeps its rule for the session only. A rule with ~destination: localSettings~ goes into =.claude/settings.local.json= at the git root of the agent's folder. | =BRIEF.org=, "Claude Code and the Agent SDK" and "The Claude adapter" |
+| F8  | ~runCodex(prompt, schema, …)~ asks a model once and returns JSON that fits a schema, and ~classifyCleanup~ already uses it to pick one of fixed values. The reply call runs ~claude -p~ and ~pi -p~ without tools. They share no limit on calls at once. | =src/ai/summary.ts= and =src/ai/reply.ts=, read by a worker, 2026-12-06 |
+| F9  | A runner answers a repeated request with the same ID only for 10 minutes, and ~ama agent prompt~ takes no ID from its caller. | =src/runner/runner.ts= and =commands.ts=, read by a worker, 2026-12-06 |
+| F10 | Labels live only in a dashboard's state, and ~ama agent start~ takes none. | =src/server/saved.ts=, read by a worker, 2026-12-06 |
+| F11 | NanoClaw rejects a task that would run more than 4 times in 24 hours without a script gate. Its failed gates wait 2, 4, 8, 16, 32, then 60 minutes, and the task pauses after 8. Its gate has 30 s and 1 MB. | [[https://github.com/nanocoai/nanoclaw/blob/main/docs/scheduled-tasks.md][NanoClaw's docs]], read by a worker, 2026-12-06 |
+| F12 | An OpenClaw user reported about 150,000 tokens per heartbeat every 30 minutes, about $6 a day with no activity. | [[https://github.com/openclaw/openclaw/issues/64293][OpenClaw issue 64293]], read by a worker |
+| F13 | A worker's own arithmetic, not checked: a session with 100,000 tokens that wakes every 30 minutes on Sonnet 5.5 costs about $9.60 a day without a cache, and about $0.87 with the 1-hour cache. | The cost worker's report, 2026-12-06 |
+| F14 | Limits on spend stop late: the Agent SDK, Claude Managed Agents, and Paperclip all check the spend after a response came. | The cost worker's report, from each product's docs |
+| F15 | Hermes runs a tick every 60 s under a lock, and moves a job's next time before it starts the job. Symphony keeps no state of its own and compares with the tracker at each tick. Both mark a send that a crash interrupted as unknown and do not repeat it, as OpenClaw does. | [[https://hermes-agent.nousresearch.com/docs/developer-guide/cron-internals][Hermes' docs]] and [[https://github.com/openai/symphony/blob/main/SPEC.md][Symphony's spec]], read by a worker |
+| F16 | One user of Claude's scheduled tasks reported about 40 sessions that looked alike after two days of one hourly task. Users of Codex ask for a mode in which a run without a result stays silent. | [[https://github.com/anthropics/claude-code/issues/94181][claude-code issue 94181]] and [[https://github.com/openai/codex/issues/28329][codex issue 28329]], read by a worker |
+| F17 | Meta's "rule of two": in one session an agent should have at most two of untrusted input, access to private data, and the power to change state or to communicate. | [[https://ai.meta.com/blog/practical-ai-agent-security/][Meta's post]], read by a worker |
+| F18 | No source says whether Anthropic's and OpenAI's plans allow runs that nobody watches. With a plan's login, the Agent SDK and ~claude -p~ draw from the plan's limits. | The cost worker's report, 2026-12-06 |
+
+* Open points
+
+| ID  | Point |
+|-----+-------|
+| O1  | How ama keeps a run from Robert's other files and logins. A run that reads a web page or a mail reads text that somebody else wrote. The choices are the harness's rules alone, a Linux user or a sandbox per routine, or a machine of its own. This needs a design of its own before a routine reads untrusted text and reaches private data. |
+| O2  | Whether runs that nobody watches fit the plans' terms (F18), and which calls should use an API key or OpenRouter. |
+| O3  | A site that blocks the watch script. None of the tools that the workers read handles it. ~bike-watch~ will meet it. |
+| O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, or Pi through OpenRouter, and how ama limits its calls at once (F8). |
+| O5  | What ~may~ can enforce in each harness. Step 0 checks Claude Code. |
+| O6  | Where a routine's folder lives, and how it gets to a machine such as agent-1. =~/projects/ai= syncs, and the folder is a git repo. |
+| O7  | Telegram: where the bot's token lives on each machine, which address the links name, and what listens for a button's tap. |
+| O8  | Sources that push events. The tick would start a long-lived listener and take its lines as events. |
+| O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
+| O10 | How long ama keeps a closed run. A quiet run's agent could go after two weeks, as "forget" removes a closed agent (F16). |
+| O11 | Whether "another agent that Robert names" (D7) can also be an agent that is open already. |
+| O12 | The first real routine (D8). ~bike-watch~ needs the least: no write access, and no private data. |
+| O13 | The numbers that the proposals name: two weeks of trial, 8 failed checks, the limits' defaults, and the share of a pool. |
+| O14 | Which profile a run uses. A run with Robert's whole setup of skills, plugins, and MCP servers pays for a large start at each wake. Step 0 measures it. |
+
+* Steps
+
+How the work runs:
+
+- Nothing starts before Robert has read this plan and decided the proposals that a step rests on.
+- The work stays on a branch ~routines~ until Robert says that a step goes live.
+- =AGENTS.md='s ground rules hold. Every test runs on the fake harness, with its own state folder, and no test reads Robert's mail, his files, or a real site.
+- A step with a page shows Robert screenshots first, on made-up routines.
+- Steps 2 and 4 can run side by side, since step 4 starts on fixtures.
+
+** TODO 0: Trials [0/5]
+- Needs: Robert's word on the plan
+- Who:
+- Result:
+- [ ] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
+- [ ] The cost of one wake (O14). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
+- [ ] The triage (O4): one label for each of 20 made-up events, with each of the three programs. Compare the time, the cost, and the labels.
+- [ ] ~may~ on Claude Code (O5): a settings file in a scratch folder that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
+- [ ] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
+
+** TODO 1: The routine's files and the gate [0/5]
+- Needs: 0
+- Who:
+- Result:
+- [ ] The reader of =ROUTINE.md=: the settings, with an error that names the line.
+- [ ] The routine's record in the state folder, with the lock and the whole-file writes.
+- [ ] The watch script's contract: the run, its limits, and each kind of failed check.
+- [ ] The seen-list, the counts of drops by reason, and the batch.
+- [ ] Unit tests on made-up scripts and events: a second look at an event, a flood, a failed check, the wait after each failure, and the pause after 8.
+
+** TODO 2: The tick and the runs [0/7]
+- Needs: 1
+- Who:
+- Result:
+- [ ] ~ama routine tick~: what is due, one check after a missed time, and the line per check.
+- [ ] The start of a run with its fixed ID, and the record's field that names the routine and the run.
+- [ ] The first prompt, and the skill ~routine~ for every harness.
+- [ ] ~ama routine done~ with the verdicts, and the close at the turn's end.
+- [ ] What the tick does with an open run: a request, an end without a verdict, an idle agent, and a run over its time.
+- [ ] ~ama routine list~, ~show~, ~pause~, ~resume~, ~run~, and ~log~, also with ~--machine~.
+- [ ] A check as =just smoke-machine= has it, on the fake harness: a crash of the tick at each step, a crash of the run, and a reboot between two ticks.
+
+** TODO 3: The timer on the machines [0/3]
+- Needs: 0, 2
+- Who:
+- Result:
+- [ ] The unit in the Nix module, and the launchd job.
+- [ ] The state ~late~, from the time of the last check.
+- [ ] The deploy on storm, on Robert's word.
+
+** TODO 4: The pages [0/7]
+- Needs: 1 for the data's shape. It starts on fixtures.
+- Who:
+- Result:
+- [ ] The routines in the machine's watch, and the server's routes.
+- [ ] The Ledger.
+- [ ] The log book, beside it, which follows the Ledger's cursor.
+- [ ] A routine, opened.
+- [ ] The two blocks of a run's conversation page.
+- [ ] The overview's heading and the mode line's segment, and the runs that the overview hides.
+- [ ] Screenshots for Robert, wide and narrow, light and dark, and then the key checks.
+
+** TODO 5: Triage, limits, and cost [0/4]
+- Needs: 2, and O4
+- Who:
+- Result:
+- [ ] The triage's call, with the labels as the answer's only form.
+- [ ] The limits of a routine, and the state ~waiting~.
+- [ ] The cost of a run and of a triage call, for the pages.
+- [ ] The share of a pool, and the wait on a low forecast (P13).
+
+** TODO 6: Outside actions [0/4]
+- Needs: 2, and O5
+- Who:
+- Result:
+- [ ] ~may~ in the file, as the harness's rules at a run's start.
+- [ ] "Allow for this routine", and the list on the routine's page.
+- [ ] ~ama routine once~, and the verdict ~unknown~.
+- [ ] The trial's rule that every outside action asks.
+
+** TODO 7: Messages [0/3]
+- Needs: 2, and O7
+- Who:
+- Result:
+- [ ] ~ama routine tell~, and the send from the machine.
+- [ ] The four kinds of message, and the limit per day.
+- [ ] The digest.
+
+** TODO 8: The keeper, the rehearsal, and corrections [0/5]
+- Needs: 4, 5
+- Who:
+- Result:
+- [ ] "Start routine", and the keeper's instructions.
+- [ ] ~ama routine rehearse~.
+- [ ] The rehearsal in the conversation, with the marks of good and bad wakes.
+- [ ] A correction with its three targets, and the summary of the issue.
+- [ ] The log book's "Learned" entry, with the diff and the undo.
+
+** TODO 9: The first routine [0/2]
+- Needs: 3 to 8, O12, and for a routine that reaches private data, O1
+- Who:
+- Result:
+- [ ] Build it with the keeper, and run it on trial.
+- [ ] Write what the trial showed into [[*Facts]], and what it changes into [[*Proposals]].
+
+** TODO 10: Into BRIEF.org [0/3]
+- Needs: 9
+- Who:
+- Result:
+- [ ] The design goes into =BRIEF.org=, with its features and decisions, and into =docs/layout.md=.
+- [ ] What is left goes into =docs/backlog.org=.
+- [ ] This file goes.

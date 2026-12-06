@@ -1,0 +1,19 @@
+#+TITLE: Mockups of the routines pages
+#+DATE: [2026-12-06 Sun]
+
+Robert saw these pages on 2026-12-06, in three rounds, and decided after each. They are the model of the pages that =ROUTINES.org= plans. All routines, events, runs, and numbers in them are made up.
+
+| File | Holds |
+|------+-------|
+| =round1.html= | Six tabs: a Ledger, routines as agents in the overview, a log book, one routine as a pipeline, building a routine by talking, and the cost as a ladder and a share. |
+| =round2.html= | Six tabs: three ways for the Ledger and the log book to share the page, a run's conversation, an approval that becomes a rule, a correction that changes the memory, the states, and the phone. |
+| =round3.html= | Five tabs: the two windows, a routine opened, a correction with its targets, Telegram, and the overview. |
+
+Open a page in a browser from this folder. Each page loads the fonts of =src/page/fonts/=.
+
+Where the decisions differ from the pages:
+
+- Round 1, tab 2 shows each routine as one long-lived agent in the overview. D1 and D4 decided against it.
+- Round 1, tab 3 shows the log book as a page with the routines as chips. D4 puts it beside the Ledger.
+- Round 2, tab 1 shows three layouts. Robert picked B.
+- Round 3, tab 3 offers four targets for a correction. D7 made them three: it dropped the run's conversation on another model.
