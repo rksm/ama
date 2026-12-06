@@ -19,10 +19,13 @@ export function fixtureRoutinesBackend(
 ): RoutinesBackend & {
   views: RoutineView[];
   sent: { action: string; name: string; args: unknown[] }[];
+  /** Set, each read of the machine fails with this text. */
+  fails: string | null;
 } {
   const views = fixtureRoutines(now);
   const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
+  let fails: string | null = null;
 
   /** The routine `name`, on the first machine that asked only; one that is off only with `off`. */
   function find(target: Target, name: string, off = false): RoutineView {
@@ -57,7 +60,14 @@ export function fixtureRoutinesBackend(
   return {
     views,
     sent,
+    get fails() {
+      return fails;
+    },
+    set fails(text) {
+      fails = text;
+    },
     list: async (target) => {
+      if (fails) throw new Error(fails);
       first ??= target.id;
       return target.id === first ? structuredClone(views) : [];
     },

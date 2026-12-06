@@ -127,6 +127,27 @@ test("the palette opens the Ledger beside the log book, which follows the cursor
   await until(`!document.getElementById("routine-start-dialog").open`);
 });
 
+test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
+  await routinesPage();
+  const notice = `document.querySelector("${LEDGER} #notice")`;
+  backend.fails = "ssh: no route to host";
+  await press("g");
+  await until(`${notice}.textContent.includes("no route to host")`);
+  // The machine's routines stay, as of its last read.
+  expect(await keysOf(`${LEDGER} #rows .routine`)).toContain(
+    "local/mail-filer",
+  );
+  await js(`document.querySelector("${LEDGER} #dismiss-errors").click()`);
+  await until(`${notice}.hidden`);
+  // Another error of the machine shows again, and a read that works ends it.
+  backend.fails = "ssh: connection refused";
+  await press("g");
+  await until(`${notice}.textContent.includes("connection refused")`);
+  backend.fails = null;
+  await press("g");
+  await until(`${notice}.hidden`);
+});
+
 test("RET opens a routine, t t switches its trial, and q goes back", async () => {
   await routinesPage();
   await press("n n RET");

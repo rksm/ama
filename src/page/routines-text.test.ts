@@ -10,6 +10,7 @@ import {
   batchNote,
   clock,
   counts,
+  dismissalsHeld,
   localTimes,
   logBook,
   totalLine,
@@ -106,4 +107,26 @@ test("events that wait for the batch say until when", () => {
   );
   // Once the batch is over, the next tick wakes the run.
   expect(batchNote(view, now + 600_000)).toBeNull();
+});
+
+test("a dismissed error stays away while its machine fails with the same text", () => {
+  const error = (machine: string, text: string) => ({
+    machine,
+    error: text,
+    since: null,
+  });
+  const dismissed = { tuxedo: "no route", "agent-2": "timed out" };
+  // tuxedo fails as before, agent-2 fails in another way, and agent-1 is new.
+  expect(
+    dismissalsHeld(
+      [
+        error("tuxedo", "no route"),
+        error("agent-2", "refused"),
+        error("agent-1", "timed out"),
+      ],
+      dismissed,
+    ),
+  ).toEqual({ tuxedo: "no route" });
+  // A machine that answered loses its dismissal, so its next failure shows.
+  expect(dismissalsHeld([], dismissed)).toEqual({});
 });

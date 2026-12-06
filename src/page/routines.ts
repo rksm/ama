@@ -44,6 +44,7 @@ import {
 import {
   batchNote,
   clock,
+  dismissalsHeld,
   funnel,
   next,
   openRun,
@@ -53,6 +54,30 @@ import {
 } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
+
+/**
+ * The localStorage key of the dismissed errors of the machines' reads: each
+ * machine's error text as Robert dismissed it (dismissalsHeld).
+ */
+const DISMISSED = "ama-routines-dismissed-errors";
+
+function readDismissed(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(DISMISSED) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+function writeDismissed(dismissed: Record<string, string>): void {
+  try {
+    if (Object.keys(dismissed).length)
+      localStorage.setItem(DISMISSED, JSON.stringify(dismissed));
+    else localStorage.removeItem(DISMISSED);
+  } catch {
+    // A browser without storage dismisses until the page's next render.
+  }
+}
 
 const MARKUP = `
 <header class="top">
@@ -75,7 +100,7 @@ const MARKUP = `
   </search>
 </header>
 <main>
-  <p id="notice" class="notice" role="status"></p>
+  <p id="notice" class="notice" role="status"><span id="notice-text"></span> <button type="button" class="dismiss" id="dismiss-errors" title="Hide these errors until one changes or its machine answered" aria-label="Dismiss these errors">×</button></p>
   <div id="rows" role="list"></div>
   <!-- Each sentence reads without its key: config.yaml's key-hints false hides every kbd of a window (style.css). -->
   <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. Open a routine for its settings, its checks, and its runs <kbd data-key="open-routine"></kbd>. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
@@ -138,14 +163,21 @@ export function openRoutines(
         (s) => `<span class="st-${s}">${by(s)} ${s}</span>`,
       );
       find("states").innerHTML = parts.join(" · ");
-      const notice = find("notice");
-      notice.textContent = store.routines.errors
-        .map(
-          (e) =>
-            `${e.machine}: ${e.error}${e.since ? `. Its routines are as of ${clock(e.since, now)}` : ""}`,
-        )
-        .join(". ");
-      notice.hidden = !notice.textContent;
+      // Before the first read, no machine has an error yet, and the
+      // dismissals stay as they are.
+      if (store.routines.at) {
+        const held = dismissalsHeld(store.routines.errors, readDismissed());
+        writeDismissed(held);
+        const text = store.routines.errors
+          .filter((e) => held[e.machine] === undefined)
+          .map(
+            (e) =>
+              `${e.machine}: ${e.error}${e.since ? `. Its routines are as of ${clock(e.since, now)}` : ""}`,
+          )
+          .join(". ");
+        find("notice-text").textContent = text;
+        find("notice").hidden = !text;
+      } else find("notice").hidden = true;
       rows.innerHTML = routines.length
         ? routines.map((r) => row(r, now)).join("")
         : `<p class="empty">${store.routines.at ? "No machine has routines yet. “Start routine” makes one, and its keeper builds it with you." : "Reading the routines…"}</p>`;
@@ -245,6 +277,18 @@ export function openRoutines(
       (e) => {
         const row = (e.target as Element).closest<HTMLElement>(".routine");
         if (row?.dataset.key) select(row.dataset.key);
+      },
+      { signal },
+    );
+    find("dismiss-errors").addEventListener(
+      "click",
+      () => {
+        writeDismissed(
+          Object.fromEntries(
+            store.routines.errors.map((e) => [e.machine, e.error]),
+          ),
+        );
+        render();
       },
       { signal },
     );

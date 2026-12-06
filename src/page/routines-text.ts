@@ -232,6 +232,23 @@ export const isNew = (entry: LogEntry, view: RoutineView) =>
   (entry.verdict === "done" || entry.verdict === "failed") &&
   entry.at > (view.record?.readUntil ?? Infinity);
 
+/**
+ * The dismissals that still hold, by machine. Robert dismisses a machine's
+ * error by its text, and the dismissal holds while the machine fails with
+ * that text: another error shows, and so does the next failure after the
+ * machine answered.
+ */
+export function dismissalsHeld(
+  errors: RoutinesJson["errors"],
+  dismissed: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    errors
+      .filter((e) => dismissed[e.machine] === e.error)
+      .map((e) => [e.machine, e.error]),
+  );
+}
+
 /** What waits for Robert and what is new, over all routines, as the overview's segment counts them. */
 export function counts(json: RoutinesJson): { waits: number; new: number } {
   let w = 0;
