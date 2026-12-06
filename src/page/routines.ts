@@ -91,7 +91,7 @@ export function stateBadge(view: RoutineView): string {
 function note(view: RoutineView): string {
   const r = view.record;
   if (view.error) return `<span class="bad">${esc(view.error)}</span>`;
-  if (!r) return "off: its keeper still builds it";
+  if (!r) return "off: P turns it on once its keeper is done";
   if (r.broken)
     return `<span class="bad">broken: ${esc(r.broken.reason)}</span>`;
   if (view.state === "asks") {

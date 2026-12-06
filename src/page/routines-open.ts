@@ -117,8 +117,12 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       }
       find("state").innerHTML = `${stateBadge(view)} · ${esc(view.machine)}`;
       const pause = find("pause");
-      pause.hidden = !view.record;
-      pause.innerHTML = `${view.record?.paused ? "resume" : "pause"} <kbd data-key="pause-routine"></kbd>`;
+      const verb = !view.record
+        ? "turn on"
+        : view.record.paused
+          ? "resume"
+          : "pause";
+      pause.innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
       body.innerHTML = page(view, Date.now());
       showCommandKeys();
       updateSelection();

@@ -63,15 +63,37 @@ export async function reloadRoutines(signal: AbortSignal): Promise<void> {
   }
 }
 
-/** Whether the routine is on, which an action needs; else it says so. */
+/** Whether the routine is on, which an action needs; else it says how to turn it on. */
 function isOn(view: RoutineView, signal: AbortSignal): boolean {
-  if (!view.record) echo(`${view.name} is off`, false, signal);
+  if (!view.record)
+    echo(`${view.name} is off: P turns it on, on trial`, false, signal);
   return view.record !== null;
 }
 
-/** Pauses a routine that runs, for a span that Robert picks, or resumes a paused one, with or without a catch-up (P9). */
+/**
+ * Turns a new routine on, on trial (D26), as the machine's `ama routine
+ * resume` does: the step that Robert takes once its keeper committed it.
+ * The machine refuses a ROUTINE.md without its four limits.
+ */
+function turnOn(view: RoutineView, signal: AbortSignal): void {
+  const held = keeperOpen(view)
+    ? `; no run starts while its keeper ${keeperId(view.name)} is open`
+    : "";
+  void routineAction(
+    view,
+    "resume",
+    { catchUp: true },
+    `Turned ${view.name} on, on trial${held}`,
+    signal,
+  );
+}
+
+/** Turns an off routine on, pauses one that runs, for a span that Robert picks, or resumes a paused one, with or without a catch-up (P9). */
 export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
-  if (!isOn(view, signal)) return;
+  if (!view.record) {
+    turnOn(view, signal);
+    return;
+  }
   if (view.record?.paused) {
     const resume = (catchUp: boolean) => () =>
       void routineAction(

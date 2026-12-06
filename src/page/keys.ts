@@ -2792,7 +2792,11 @@ export const ROUTINES = [
         label: "Open routine, or the run or keeper that the line names",
         keys: ["RET"],
       },
-      { name: "pause-routine", label: "Pause or resume routine", keys: ["P"] },
+      {
+        name: "pause-routine",
+        label: "Turn on, pause, or resume routine",
+        keys: ["P"],
+      },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
       { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },

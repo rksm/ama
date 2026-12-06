@@ -144,6 +144,26 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   await until(`document.querySelector(".window.active > .overview")`);
 });
 
+test("an off routine says how to turn it on, and P turns it on", async () => {
+  await load(new URL("routines/local/photo-sorter", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  expect(await text(`${OPENED} #pause`)).toContain("turn on");
+  await press("r");
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("photo-sorter is off: P turns it on")`,
+  );
+  // The machine's check turns one on for real.
+  await press("P");
+  expect(await sentNext("resume")).toEqual({
+    action: "resume",
+    name: "photo-sorter",
+    args: [true],
+  });
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("Turned photo-sorter on, on trial")`,
+  );
+});
+
 test("the overview heads the run that waits and hides the other, and its segment opens the page", async () => {
   await load(base);
   await until(`document.querySelector(".overview #rows tr.agent")`);

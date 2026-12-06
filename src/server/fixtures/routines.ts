@@ -24,11 +24,11 @@ export function fixtureRoutinesBackend(
   const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
 
-  /** The routine `name`, on the first machine that asked only. */
-  function find(target: Target, name: string): RoutineView {
+  /** The routine `name`, on the first machine that asked only; one that is off only with `off`. */
+  function find(target: Target, name: string, off = false): RoutineView {
     const view =
       target.id === first ? views.find((v) => v.name === name) : undefined;
-    if (!view?.record) throw new Error(`${name} is off`);
+    if (!view || (!view.record && !off)) throw new Error(`${name} is off`);
     return view;
   }
 
@@ -66,8 +66,11 @@ export function fixtureRoutinesBackend(
       if (view.record) view.record.paused = { since: Date.now(), until };
       did(view, "pause", until === null ? "Paused for good." : "Paused.");
     },
+    // On the machine, a resume turns an off routine on; the stand-in only
+    // writes it down.
     resume: async (target, name, catchUp) => {
-      const view = find(target, name);
+      const view = find(target, name, true);
+      sent.push({ action: "resume", name, args: [catchUp] });
       if (view.record) view.record.paused = null;
       did(
         view,
