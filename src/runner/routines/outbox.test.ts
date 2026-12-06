@@ -76,6 +76,16 @@ test("the requests come back oldest first, and a file that breaks the rules goes
   ]);
   for (const r of requests) await r.done();
   expect(await readdir(box)).toEqual(["notes.txt"]);
+  // A request that the tick would not read is not written.
+  await expect(
+    writeRequest(box, {
+      kind: "change",
+      at: 4,
+      file: "watch",
+      text: "x".repeat(64_000),
+      reason: "r",
+    }),
+  ).rejects.toThrow("larger than the 64 kB");
 });
 
 test("a link, a FIFO, a socket, or a folder in place of a request is refused, without a wait or its text", async () => {
@@ -162,43 +172,11 @@ test("each kind parses strictly, and paths stay in the routine's folder", () => 
   expect(
     error({ kind: "result", at: 1, key: "k", exit: 0, output: "ok" }),
   ).toBeNull();
-  expect(
-    error({
-      kind: "change",
-      at: 1,
-      file: "watch",
-      from: "notes/watch",
-      reason: "faster",
-    }),
-  ).toBeNull();
-  expect(
-    error({
-      kind: "change",
-      at: 1,
-      file: "../SANDBOX.yaml",
-      from: "notes/x",
-      reason: "r",
-    }),
-  ).toContain("file");
-  expect(
-    error({
-      kind: "change",
-      at: 1,
-      file: "/etc/passwd",
-      from: "notes/x",
-      reason: "r",
-    }),
-  ).toContain("file");
-  expect(
-    error({
-      kind: "change",
-      at: 1,
-      file: "notes/../../x",
-      from: "notes/x",
-      reason: "r",
-    }),
-  ).toContain("file");
-  expect(
-    error({ kind: "change", at: 1, file: "watch", from: "watch", reason: "r" }),
-  ).toContain("from must be a file in notes/");
+  const change = (file: string, text: unknown = "#!/bin/sh\n") =>
+    error({ kind: "change", at: 1, file, text, reason: "faster" });
+  expect(change("watch")).toBeNull();
+  expect(change("../SANDBOX.yaml")).toContain("file");
+  expect(change("/etc/passwd")).toContain("file");
+  expect(change("notes/../../x")).toContain("file");
+  expect(change("watch", null)).toContain("change needs text");
 });

@@ -188,12 +188,14 @@ export const USAGE = `Usage:
       run ends as unknown, so that Robert checks it.
   ama routine change FILE NEW-FILE --reason TEXT
       For a run only: asks to change the script FILE of its folder, such as
-      watch, to NEW-FILE, a file in notes/. The approver of config.yaml
-      puts it in place, or it waits for Robert (P21, P25).
+      watch, to the text of NEW-FILE, at most about 60 kB. After the run's
+      end, the approver of config.yaml puts it in place, or it waits for
+      Robert (P21, P25).
   ama routine apply NAME ID [--json]
   ama routine reject NAME ID [--json]
       Robert's word on the script change ID of NAME that waits for him, as
-      ama routine show lists it: apply puts it in place and commits it.
+      ama routine show lists it: apply puts it in place and commits it,
+      once no run of NAME is open.
   ama routine mark NAME KEY done|not-done [--json]
       Robert's word on an unknown action of NAME: done, so it never runs
       again, or not-done, so the next run that names KEY runs it.
@@ -730,13 +732,18 @@ async function changeRequest(
 ): Promise<number> {
   const [file, from, ...extra] = positionals;
   if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
+  if (from === undefined)
+    throw new UsageError("give the file and the file of its new version");
+  // Read here, with the run's rights: a sandboxed run reads only what its
+  // walls let it.
+  const text = await Bun.file(from).text();
   let request: ReturnType<typeof parseRequest>;
   try {
     request = parseRequest({
       kind: "change",
       at: Date.now(),
       file,
-      from,
+      text,
       reason: values.reason,
     });
   } catch (err) {
@@ -744,7 +751,7 @@ async function changeRequest(
   }
   await writeRequest(ownOutbox(env), request);
   console.log(
-    "ama takes the request within a minute: the approver puts the change in place, or it waits for Robert. Go on with the run; the change holds from a later check on.",
+    "ama takes the request within a minute. After your run's end, the approver puts the change in place, or it waits for Robert. Go on with the run; the change holds from a later check on.",
   );
   return 0;
 }
@@ -791,8 +798,13 @@ async function decide(
     if (!found) throw new Error(`${name} has no change ${id}`);
     if (found.state !== "asks")
       throw new Error(`the change ${id} is ${found.state}, not asks`);
-    if (how === "apply")
+    if (how === "apply") {
+      // The commit takes the working file, which an open run may write.
+      const open = (await readRoutineRecord(ctx.state))?.openRun;
+      if (open)
+        throw new Error(`run ${open} of ${name} is open: apply after its end`);
       return applyChange(ctx, found, { by: "you", text: `applied ${id}` });
+    }
     const rejected: ScriptChange = { ...found, state: "rejected" };
     await writeChange(ctx.state, rejected);
     await addLog(ctx.state, [

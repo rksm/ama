@@ -31,8 +31,12 @@ export type OutboxRequest =
   /** `ama routine once`: the intent before the command runs, and its result after (P8). */
   | { kind: "intent"; at: number; key: string; command: string[] }
   | { kind: "result"; at: number; key: string; exit: number; output: string }
-  /** `ama routine change` (P21): `from` in notes/ holds the new version of `file`. */
-  | { kind: "change"; at: number; file: string; from: string; reason: string };
+  /**
+   * `ama routine change` (P21): the new version of `file`, which the
+   * command read with the run's rights, so the tick opens no path that a
+   * run names.
+   */
+  | { kind: "change"; at: number; file: string; text: string; reason: string };
 
 /** The largest request file that the tick reads. */
 const MOST_BYTES = 64_000;
@@ -65,6 +69,8 @@ export async function writeRequest(
   outbox: string,
   request: OutboxRequest,
 ): Promise<void> {
+  if (Buffer.byteLength(JSON.stringify(request, null, 1)) > MOST_BYTES)
+    throw new Error("the request is larger than the 64 kB that ama reads");
   await mkdir(outbox, { recursive: true });
   const name = `${String(request.at).padStart(15, "0")}-${crypto.randomUUID().slice(0, 8)}.json`;
   await writeWhole(join(outbox, name), request);
@@ -222,19 +228,17 @@ export function parseRequest(value: unknown): OutboxRequest {
         exit: v.exit as number,
         output: v.output.slice(-LINE),
       };
-    case "change": {
-      fields("file", "from", "reason");
-      const from = ownPath(v.from, "from");
-      if (!from.startsWith("notes/"))
-        throw new Error("from must be a file in notes/");
+    case "change":
+      fields("file", "text", "reason");
+      if (typeof v.text !== "string")
+        throw new Error("change needs text, the file's new version");
       return {
         kind: "change",
         at,
         file: ownPath(v.file, "file"),
-        from,
+        text: v.text,
         reason: text(v.reason, "reason"),
       };
-    }
     default:
       throw new Error(
         "a request's kind is done, tell, intent, result, or change",

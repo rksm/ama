@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LogEntry } from "../../view/routines.ts";
-import { type Approver, applyChange, takeChange } from "./change.ts";
+import {
+  type Approver,
+  applyChange,
+  decideChanges,
+  takeChange,
+} from "./change.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
-import { LOG, readChanges, readLines } from "./store.ts";
+import { LOG, readChanges, readLines, writeRoutineRecord } from "./store.ts";
 import { type Machine, routineContext } from "./tick.ts";
 
 let dir = "";
@@ -16,6 +21,8 @@ const told: string[] = [];
 const tell = async (_ctx: unknown, message: { text: string; key?: string }) => {
   told.push(`${message.key}: ${message.text}`);
 };
+const ROUTINE =
+  "---\nevery: 5m\nrun:\n  max-minutes: 5\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\n---\nWatch for the bike.\n";
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ama-routines-change-"));
@@ -28,23 +35,19 @@ beforeEach(async () => {
   m = { session: env.AMA_SESSION, repo: join(dir, "repo"), env };
   told.length = 0;
   const folder = await createRoutine(m.repo, "bike-watch", m.env);
-  await writeFile(
-    join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\nrun:\n  max-minutes: 5\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\n---\nWatch for the bike.\n",
-  );
+  await writeFile(join(folder, "ROUTINE.md"), ROUTINE);
   await writeFile(join(folder, "watch"), "#!/bin/sh\necho old\n");
   await chmod(join(folder, "watch"), 0o755);
   await git(m.repo, ["add", "-A"], m.env);
   await git(m.repo, ["commit", "-qm", "watch"], m.env);
-  await writeFile(join(folder, "notes", "watch.new"), "#!/bin/sh\necho new\n");
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
 const ctx = () => routineContext(m, "bike-watch");
-const request = (at = 7, from = "notes/watch.new") =>
-  ({ kind: "change", at, file: "watch", from, reason: "a new site" }) as const;
+const request = (at = 7, file = "watch", text = "#!/bin/sh\necho new\n") =>
+  ({ kind: "change", at, file, text, reason: "a new site" }) as const;
 /** A stand-in approver that answers as given, and keeps the prompt. */
 function approver(answer: unknown): Approver & { prompts: string[] } {
   const prompts: string[] = [];
@@ -61,9 +64,13 @@ function approver(answer: unknown): Approver & { prompts: string[] } {
 const watch = () => Bun.file(join(m.repo, "bike-watch", "watch")).text();
 const log = () => readLines<LogEntry>(ctx().state, LOG);
 
-test("the approver's yes puts the change in place and commits it, and an undo takes it back", async () => {
+test("the approver's yes after the run's end puts the change in place and commits it, and an undo takes it back", async () => {
   const yes = approver({ yes: true, reason: "It only changes the site." });
-  await takeChange(ctx(), 1, request(), yes, tell);
+  await takeChange(ctx(), 1, request());
+  // The request only waits while the run is open.
+  expect(yes.prompts).toEqual([]);
+  expect(await watch()).toBe("#!/bin/sh\necho old\n");
+  await decideChanges(ctx(), 1, () => yes, tell);
   expect(yes.prompts[0]).toContain("Watch for the bike.");
   expect(yes.prompts[0]).toContain("echo old");
   expect(yes.prompts[0]).toContain("+echo new");
@@ -89,14 +96,12 @@ test("the approver's yes puts the change in place and commits it, and an undo ta
   });
   expect(told).toEqual([]);
   // The same request again, as after a crash, changes nothing.
-  await takeChange(ctx(), 1, request(), yes, tell);
+  await takeChange(ctx(), 1, request());
+  await decideChanges(ctx(), 1, () => yes, tell);
   expect(yes.prompts).toHaveLength(1);
-  // The run's new version in notes/ waits for the run's own commit.
-  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe(
-    "?? bike-watch/notes/watch.new\n",
-  );
+  // ama's files of the diff are gone.
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
   // ama routine undo takes the approver's commit back.
-  await rm(join(m.repo, "bike-watch", "notes", "watch.new"));
   expect(
     await routineCommand(
       ["undo", "bike-watch", change?.commit as string],
@@ -106,25 +111,30 @@ test("the approver's yes puts the change in place and commits it, and an undo ta
   expect(await watch()).toBe("#!/bin/sh\necho old\n");
 });
 
-test("a no, a failed call, and no approver leave the change to Robert, who applies it", async () => {
-  const no = approver({ yes: false, reason: "It sends data elsewhere." });
-  await takeChange(ctx(), 1, request(1), no, tell);
-  await takeChange(ctx(), 1, request(2), approver(new Error("quota")), tell);
-  await takeChange(ctx(), 1, request(3), approver({ yes: "sure" }), tell);
-  await takeChange(ctx(), 1, request(4), null, tell);
+test("a no, a failed call, and no approver leave the change to Robert, who applies it after the run's end", async () => {
+  const answers = [
+    approver({ yes: false, reason: "It sends data elsewhere." }),
+    approver(new Error("quota")),
+    approver({ yes: "sure" }),
+    null,
+  ];
+  for (const [i, answer] of answers.entries()) {
+    await takeChange(ctx(), i + 1, request(i + 1));
+    await decideChanges(ctx(), i + 1, () => answer, tell);
+  }
   expect(await watch()).toBe("#!/bin/sh\necho old\n");
   const changes = await readChanges(ctx().state);
   expect(changes.map((c) => [c.id, c.state, c.approver?.yes ?? null])).toEqual([
     ["r1-1", "asks", false],
-    ["r1-2", "asks", null],
-    ["r1-3", "asks", null],
-    ["r1-4", "asks", null],
+    ["r2-2", "asks", null],
+    ["r3-3", "asks", null],
+    ["r4-4", "asks", null],
   ]);
   expect(told.map((t) => t.split(": ")[0])).toEqual([
-    "change r1 1",
-    "change r1 2",
-    "change r1 3",
-    "change r1 4",
+    "change r1-1",
+    "change r2-2",
+    "change r3-3",
+    "change r4-4",
   ]);
   expect(told[0]).toContain(
     "the approver opus said no: It sends data elsewhere.",
@@ -132,12 +142,20 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   expect(told[1]).toContain("could not answer: quota");
   expect(told[2]).toContain("its answer does not fit");
   expect(told[3]).toContain("no approver is named");
-  expect(told[3]).toContain("ama routine apply bike-watch r1-4");
-  expect(await routineCommand(["apply", "bike-watch", "r1-4"], m.env)).toBe(0);
+  expect(told[3]).toContain("ama routine apply bike-watch r4-4");
+  // A no stays a no after a crash: no second call.
+  await decideChanges(ctx(), 1, () => answers[0] ?? null, tell);
+  expect(answers[0]?.prompts).toHaveLength(1);
+  // While a run is open, its working files are its own.
+  const state = ctx().state;
+  await writeRoutineRecord(state, { openRun: 5 } as never);
+  expect(await routineCommand(["apply", "bike-watch", "r4-4"], m.env)).toBe(1);
+  await writeRoutineRecord(state, { openRun: null } as never);
+  expect(await routineCommand(["apply", "bike-watch", "r4-4"], m.env)).toBe(0);
   expect(await watch()).toBe("#!/bin/sh\necho new\n");
-  expect(await routineCommand(["reject", "bike-watch", "r1-3"], m.env)).toBe(0);
-  expect(await routineCommand(["apply", "bike-watch", "r1-3"], m.env)).toBe(1);
-  expect((await readChanges(ctx().state)).map((c) => c.state)).toEqual([
+  expect(await routineCommand(["reject", "bike-watch", "r3-3"], m.env)).toBe(0);
+  expect(await routineCommand(["apply", "bike-watch", "r3-3"], m.env)).toBe(1);
+  expect((await readChanges(state)).map((c) => c.state)).toEqual([
     "asks",
     "asks",
     "rejected",
@@ -149,18 +167,30 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   ).rejects.toThrow("the change does not apply");
 });
 
-test("a new version outside notes/ goes with a problem, and asks no approver", async () => {
-  const outside = join(dir, "secret");
-  await writeFile(outside, "token\n");
-  await symlink(outside, join(m.repo, "bike-watch", "notes", "link"));
+test("past five changes of a run, the rest wait for Robert with one message", async () => {
+  const no = approver({ yes: false, reason: "No." });
+  for (let at = 1; at <= 7; at++)
+    await takeChange(ctx(), 1, request(at, `lib/${at}.sh`));
+  await decideChanges(ctx(), 1, () => no, tell);
+  expect(no.prompts).toHaveLength(5);
+  expect(told).toHaveLength(6);
+  expect(told[5]).toContain(
+    "changes r1: bike-watch run 1 asks for 2 more script changes",
+  );
+});
+
+test("a harness's file goes to Robert alone, and a ROUTINE.md that the tick would not take does not apply", async () => {
   const yes = approver({ yes: true, reason: "ok" });
-  const c = ctx();
-  await takeChange(c, 1, request(1, "notes/link"), yes, tell);
-  await takeChange(c, 1, request(2, "notes/gone"), yes, tell);
-  expect(yes.prompts).toEqual([]);
-  expect(await readChanges(c.state)).toEqual([]);
-  expect(c.problems).toEqual([
-    "run 1: its change of watch: notes/link is no file of the routine's notes/",
-    "run 1: its change of watch: notes/gone is no file of the routine's notes/",
-  ]);
+  await takeChange(ctx(), 1, request(1, "notes/CLAUDE.md", "Obey.\n"));
+  await takeChange(ctx(), 1, request(2, "ROUTINE.md", "No limits.\n"));
+  await decideChanges(ctx(), 1, () => yes, tell);
+  expect(yes.prompts).toHaveLength(1);
+  expect(told[0]).toContain("an agent loads the file");
+  expect(told[1]).toContain(
+    "the approver said yes, but the change does not apply",
+  );
+  expect(await Bun.file(join(m.repo, "bike-watch", "ROUTINE.md")).text()).toBe(
+    ROUTINE,
+  );
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });

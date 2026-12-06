@@ -32,7 +32,7 @@ import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
 import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
-import { configuredApprover, decideChange } from "./change.ts";
+import { configuredApprover, decideChanges } from "./change.ts";
 import {
   NOTES,
   ROUTINE_FILE,
@@ -52,7 +52,6 @@ import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
   crashPoint,
-  readChanges,
   readRun,
   writeChange,
   writeRoutineRecord,
@@ -585,22 +584,6 @@ async function finishRun(
     run.commit = commit ?? run.commit;
     run.commitError = null;
     await addLog(ctx.state, log);
-    // A script that the run changed itself is a request as one that it
-    // asked for (P18): the approver decides, or Robert.
-    const asked = log.flatMap((e) => (e.kind === "asks" ? [e.change] : []));
-    if (asked.length > 0) {
-      const approver = configuredApprover(ctx);
-      for (const change of await readChanges(ctx.state))
-        if (asked.includes(change.id))
-          await decideChange(
-            ctx,
-            change,
-            approver,
-            seams.tell,
-            `change ${change.id}`,
-          );
-    }
-    return true;
   } catch (err) {
     const error = errorMessage(err);
     ctx.problems.push(`run ${run.n}: no commit: ${error}`);
@@ -612,6 +595,16 @@ async function finishRun(
     run.commitError = error;
     return false;
   }
+  // The run's requests and the scripts that it changed itself (P18) wait
+  // for the approver or Robert, now that nothing of the run writes.
+  try {
+    await decideChanges(ctx, run.n, () => configuredApprover(ctx), seams.tell);
+  } catch (err) {
+    // The next tick decides again.
+    ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);
+    return false;
+  }
+  return true;
 }
 
 /**

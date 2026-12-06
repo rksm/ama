@@ -9,8 +9,8 @@
 // - action (step 6, once.ts): a run's `ama routine once`, its intent and
 //   its result, from its outbox (P8, P26)
 // - change (step 6, change.ts): a run's `ama routine change` from its
-//   outbox, which the approver of config.yaml or Robert decides (D14, P21,
-//   P25, P26)
+//   outbox, which the approver of config.yaml or Robert decides after the
+//   run's end (D14, P21, P25, P26)
 // - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
 //   the listener's unit
 //
@@ -25,7 +25,7 @@ import type {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ensureListener, stopListener } from "../units.ts";
-import { configuredApprover, takeChange } from "./change.ts";
+import { takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
@@ -122,8 +122,7 @@ export const SEAMS: Seams = {
   tell: (routine, message) => tellRobert(routine, message),
   digest: (machine) => sendDigest(machine),
   action: (routine, run, request) => takeAction(routine.state, run, request),
-  change: (routine, run, request) =>
-    takeChange(routine, run, request, configuredApprover(routine), tellRobert),
+  change: (routine, run, request) => takeChange(routine, run, request),
   ensureListener(routine) {
     return ensureListener(
       routine.session,

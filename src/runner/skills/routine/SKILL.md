@@ -29,7 +29,7 @@ You cannot change `watch`, `listen`, or another file of the folder outside `ROUT
 ama routine change watch notes/watch.new --reason "The site moved to new.example"
 ```
 
-An approver or Robert decides. The change holds from a later check on; go on with the run as the script is now.
+After your run's end, an approver or Robert decides. The change holds from a later check on; go on with the run as the script is now.
 
 ## Act outside once
 
