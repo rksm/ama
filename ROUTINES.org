@@ -131,7 +131,7 @@ Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questi
 
 * Proposals
 
-The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 is new, and he has not decided it.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 and P26 are new, and he has not decided them.
 
 | ID  | Proposal |
 |-----+----------|
@@ -160,6 +160,7 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P23 | The links in Telegram messages name the dashboard's tailnet address, from the config. |
 | P24 | The tick asks the triage about one event at a time, and about 20 events per routine and tick at most. More events wait for the next tick. |
 | P25 | Without a named approver (D37), every request to change a script goes to Robert. |
+| P26 | A run talks to ama only through files. Each run has one outbox folder in ama's state folder, which the sandbox lets it write. ~ama routine done~, ~tell~, ~once~, and ~change~ write a request file there, and the tick acts on it outside the sandbox, within a minute. A run gets no Unix socket, sandboxed or not in its commands' path: the sandbox refuses them on Linux, and to open them would also open the runner's own commands and D-Bus. The meta agent decided this on 2026-12-06 from step 0's sandbox trial, while Robert was away. It replaces the Design's sentence that a command of ama inside the sandbox reaches the runner. A sandboxed run therefore cannot start a worker or show an artifact. |
 
 * Design
 
@@ -298,7 +299,7 @@ infra-guard:
 - ~sandbox: off~ takes the routine out of the sandbox. Its runs then have all of Robert's rights, and may use any harness (D13).
 - Robert edits the file. The keeper proposes a routine's lines, and each of its writes is a permission question with the diff (D11). A run cannot write the file, since it is outside its subfolder.
 
-The sandbox is Claude Code's own (F19). ama passes the routine's entry at the run's start as the Agent SDK's sandbox settings (P19). That sandbox covers commands. For the tools that read and edit files, ama passes deny rules with it. A file in the routine's folder must not be able to loosen them. Step 0 tests this, and tests that a command of ama inside the sandbox still reaches the runner.
+The sandbox is Claude Code's own (F19). ama passes the routine's entry at the run's start as the Agent SDK's sandbox settings (P19). That sandbox covers commands. For the tools that read and edit files, ama passes deny rules with it. A file in the routine's folder must not be able to loosen them. Step 0 tests this. A command inside the sandbox cannot reach the runner, so a run talks to ama through its outbox (P26).
 
 The sandbox does not stop an injected run from leaving text in =ROUTINE.md= or =memory.md= for the next run (D10). The wall bounds what that text gains. Git keeps each change, and the log book shows it with an undo.
 
