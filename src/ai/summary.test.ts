@@ -184,7 +184,7 @@ test("summarizeAgent runs an isolated codex and checks its answer", async () => 
 
   const calls = await Bun.file(log).text();
   expect(calls).toContain(
-    "args: exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=none -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false -c features.shell_tool=false -c features.unified_exec=false --output-schema schema.json -o out.json\n",
+    "args: exec --ignore-user-config --ephemeral --skip-git-repo-check -s read-only -m gpt-6-luna -c model_reasoning_effort=none -c features.plugins=false -c features.skill_mcp_dependency_install=false -c features.tool_call_mcp_elicitation=false -c features.enable_mcp_apps=false -c features.shell_tool=false -c features.unified_exec=false -c features.view_image=false -c features.multi_agent=false -c features.image_generation=false --output-schema schema.json -o out.json\n",
   );
   expect(calls).not.toContain("HERDR_");
   expect(calls).toContain('"enum":["needs_you","in_progress","done"]');
