@@ -84,7 +84,7 @@ import {
   documentBefore,
   draftWindow,
 } from "./copilot.ts";
-import { ICONS, iconButton } from "./html.ts";
+import { ACCEPT_BUTTON, ICONS, iconButton } from "./html.ts";
 import { shiftLines } from "./indent.ts";
 import {
   checkedNonNegative,
@@ -1445,7 +1445,7 @@ export function createAgentPanel(options: {
         <div class="prompt-editor"></div>
         ${options.recommendButton ? `<button type="button" class="icon recommend" title="${RECOMMEND}" aria-label="${RECOMMEND}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.spark}</svg></button>` : ""}
         <div class="prompt-buttons">
-          <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>
+          ${ACCEPT_BUTTON}
           <button type="button" class="icon attach" title="Attach files" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.paperclip}</svg></button>
           <input type="file" class="attach-input" multiple hidden />
           <button type="button" class="icon stop" title="Stop the agent's turn" aria-label="Stop the agent's turn" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.stop}</svg></button>

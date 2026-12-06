@@ -900,16 +900,30 @@ test("the outline keys work on the headings of a card's edit, below its title, a
 
 const DRAFT_FIELD = `document.querySelector(".card.draft .card-edit textarea")`;
 const draftField = () => js<string | null>(`${DRAFT_FIELD}?.value ?? null`);
-/** Waits until the draft has the keys, or is gone. A timeout names what the echo area says. */
+/** Waits until the draft has the keys, or is gone. A timeout names what the echo area said meanwhile, which it shows for 3 s only, and where the keys are. */
 async function untilDraft(on: boolean) {
+  const said = new Set<string>();
   try {
-    await until(
-      on
-        ? `document.activeElement === ${DRAFT_FIELD}`
-        : `!document.querySelector(".card.draft")`,
+    await waitFor(
+      async () => {
+        const echo = await echoText();
+        if (echo) said.add(echo);
+        return js<boolean>(
+          on
+            ? `document.activeElement === ${DRAFT_FIELD}`
+            : `!document.querySelector(".card.draft")`,
+        );
+      },
+      `the draft ${on ? "with the keys" : "to go"}`,
+      3_000,
     );
   } catch (err) {
-    throw new Error(`${err}; the echo area says: ${await echoText()}`);
+    const state = await js<string>(
+      `(() => { const a = document.activeElement; return (document.querySelector(".card.draft") ? "a draft shows" : "no draft shows") + ", the keys are in " + (a ? a.tagName + "." + a.className : "nothing"); })()`,
+    );
+    throw new Error(
+      `${err}; the echo area said: ${[...said].join(" | ")}; ${state}`,
+    );
   }
 }
 /** The file that the draft's card names. */
@@ -1035,6 +1049,62 @@ test("N without selected text starts a draft on the selected block, without a qu
       `\\* Done for today\\n:PROPERTIES:\\n[^]*?:AMA_SOURCE: ama:local:work#${DONE}\\n:AMA_FROM: [^\\n]+\\n:END:\\nThe rest waits\\.\\n`,
     ),
   );
+});
+
+test("a suggestion of Copilot in a draft grows the box by the lines that it adds, with the card's foot below it", async () => {
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const copilot = async (on: boolean) => {
+    await Bun.write(
+      file,
+      on
+        ? `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\n`
+        : saved,
+    );
+    await until(
+      `(JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").completion?.copilot === true) === ${on}`,
+    );
+  };
+  /** The height of the edit's frame, and how far the card's foot stands below it. */
+  const frame = () =>
+    js<[number, number]>(`(() => {
+      const box = document.querySelector(".card.draft .prompt-editor").getBoundingClientRect();
+      return [box.height, document.querySelector(".card.draft .card-foot").getBoundingClientRect().top - box.bottom];
+    })()`);
+  await copilot(true);
+  try {
+    await press("ESC");
+    await selectBlock(DONE);
+    await press("N");
+    await untilDraft(true);
+    await type("A note");
+    await js(
+      `document.execCommand("insertText", false, "\\nSecond line\\nThird line")`,
+    );
+    const before = await frame();
+    // The stand-in's suggestion has two lines: one more than the text.
+    await waitFor(
+      async () =>
+        (await text(".card.draft .copilot")) === " one two\nthree blind",
+      "the suggestion in the draft",
+    );
+    const line = await js<number>(
+      `Number.parseFloat(getComputedStyle(${DRAFT_FIELD}).lineHeight)`,
+    );
+    expect(before[0]).toBeGreaterThanOrEqual(3 * line);
+    const grown = await frame();
+    expect(Math.round(grown[0] - before[0])).toBe(Math.round(line));
+    expect(grown[1]).toBe(before[1]);
+    // C-g drops the suggestion, and the box fits its text again.
+    await press("C-g");
+    await until(`!document.querySelector(".card.draft .copilot")`);
+    expect(await frame()).toEqual(before);
+    expect(await draftField()).toBe("A note\nSecond line\nThird line");
+    await press("C-c C-k");
+    await untilDraft(false);
+  } finally {
+    await copilot(false);
+  }
 });
 
 test("the draft's picker names another file of the notes folder, and C-u N asks for the file first", async () => {
