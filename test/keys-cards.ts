@@ -10,7 +10,13 @@
 // lines and all of it with the keys in it, a done note's title, the light
 // of a card and its text under the pointer, the keys that move, j to the
 // notes page, a window under 1000 px, and a note that another process
-// writes into a file while the page is open. It stops only its own units.
+// writes into a file while the page is open. Then the commands of a note in
+// its card and its ⋯ menu, with the file's text after each, and the card's
+// edit: its accept, an overlap with its marks, the reject with and without
+// the question, a change of the note by another process during the edit,
+// and a reload during the edit. Last, the agent closes, and its closed
+// page shows its cards, with the commands and the edit. It stops only its
+// own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -24,7 +30,10 @@ import {
   startChrome,
   startTestDashboard,
   stopChrome,
+  text,
+  type,
   until,
+  untilClipboard,
 } from "./browser.ts";
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
@@ -104,6 +113,9 @@ ${tie(DONE, "200-210")}
 The reply was longer once.
 `;
 
+/** Where the file-opener of the check's config writes its arguments. */
+const EMACS = join(session.dir, "emacs");
+
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
 
@@ -133,6 +145,11 @@ beforeAll(async () => {
   await Bun.write(join(transcripts, `${workSession}.jsonl`), WORK.join(""));
   mkdirSync(join(FOLDER, "projects"), { recursive: true });
   await Bun.write(join(FOLDER, "projects", "relay.org"), RELAY_FILE);
+  // The file-opener is a command that writes its arguments down, in place of Emacs.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `file-opener: "printf '%s\\n' >>${EMACS}"\n`,
+  );
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
   await waitFor(async () => {
@@ -464,4 +481,324 @@ test("j in a card goes to the notes page at the note, and its file's name links 
   await until(
     `document.querySelector("#rows .row.selected")?.textContent.includes("Check the harness") ?? false`,
   );
+});
+
+// ---------------------------------------------------------------------------
+// The commands of a note in its card, and the card's edit
+
+const EDITS = join(FOLDER, "edits.org");
+const edits = () => Bun.file(EDITS).text();
+const untilDisk = (check: (text: string) => boolean, what: string) =>
+  waitFor(async () => check(await edits()), what);
+
+const EDITS_FILE = `#+TITLE: Edits
+
+* TODO Edit me                                                      :tests:
+:PROPERTIES:
+:ID:       edit-me
+:AMA_SOURCE: ama:local:work#${DONE}
+:AMA_FROM: reply · work
+:END:
+First line.
+- [ ] A task
+Last line.
+* Delete me
+:PROPERTIES:
+:ID:       delete-me
+:AMA_SOURCE: ama:local:work#${DONE}
+:END:
+Goes to the trash.
+`;
+
+const echoText = () =>
+  js<string>(`document.querySelector("#echo").textContent`);
+const FIELD = `document.querySelector(".card-edit textarea")`;
+const field = () => js<string | null>(`${FIELD}?.value ?? null`);
+const untilEditing = (on: boolean) =>
+  until(
+    on
+      ? `document.activeElement === ${FIELD}`
+      : `!document.querySelector(".card-edit")`,
+  );
+const dialogOpen = () =>
+  js<boolean>(`!!document.querySelector("dialog.confirm[open]")`);
+
+/** Steps into the card with the title, beside the block DONE, with the keys: the cursor stands at the start of its text. */
+async function intoCard(title: string) {
+  await selectBlock(DONE);
+  await press("s-f");
+  for (let i = 0; i < 8 && (await current()) !== title; i++) await press("n");
+  expect(await current()).toBe(title);
+}
+
+test("a card's ⋯ menu lists the note's commands with their keys", async () => {
+  await Bun.write(EDITS, EDITS_FILE);
+  await load(new URL("/agents/local/work", base).href);
+  await until(`!!${cardOf("Edit me")} && !!${cardOf("Delete me")}`);
+  await js(`${cardOf("Edit me")}.querySelector(".card-actions").click()`);
+  await until(`document.querySelector(".menu")?.checkVisibility() ?? false`);
+  const items = await js<string[]>(
+    `[...document.querySelectorAll(".menu button")].map((b) => b.textContent.replace(/\\s+/g, " ").trim())`,
+  );
+  for (const label of [
+    "Edit",
+    "Done",
+    "Tags…",
+    "Copy its link",
+    "Copy a quote",
+    "Quote into the prompt",
+    "Open in Emacs",
+    "Delete…",
+  ])
+    expect(items.some((item) => item.startsWith(label))).toBe(true);
+  await press("ESC");
+  await until(`!(document.querySelector(".menu")?.checkVisibility() ?? false)`);
+});
+
+test("x marks the note done, and open again", async () => {
+  await intoCard("Edit me");
+  await press("x");
+  await untilDisk(
+    (t) => t.includes("* DONE Edit me") && t.includes("CLOSED: ["),
+    "the note done",
+  );
+  await until(`${cardOf("Edit me")}.classList.contains("is-done")`);
+  await press("x");
+  await untilDisk(
+    (t) => t.includes("* TODO Edit me") && !t.includes("CLOSED"),
+    "the note open again",
+  );
+});
+
+test("l edits the note's tags in the picker", async () => {
+  await press("l");
+  await until(`!!document.querySelector("#palette[open]")`);
+  await type("relay");
+  await press("RET");
+  await untilDisk((t) => t.includes(":tests:relay:\n"), "the new tag");
+  await press("ESC");
+  await until(`!document.querySelector("#palette[open]")`);
+});
+
+test("w l copies the note's link, w < a quote of it as org, and w > puts the quote into the prompt box", async () => {
+  await intoCard("Edit me");
+  await press("w l");
+  await untilClipboard("[Edit me](ama:note:edit-me)");
+  await press("w <");
+  await until(
+    `navigator.clipboard.readText().then((t) => t.startsWith("From [Edit me](ama:note:edit-me):") && t.includes("- [ ] A task\\nLast line."))`,
+  );
+  await press("w >");
+  await until(
+    `[...document.querySelectorAll("#dock textarea")].some((f) => f.value.includes("From [Edit me](ama:note:edit-me):"))`,
+  );
+});
+
+test("C-c C-c ticks the task at the cursor's line, and a click on its box clears it", async () => {
+  await intoCard("Edit me");
+  await press("C-n C-n");
+  await press("C-c C-c");
+  await untilDisk((t) => t.includes("- [X] A task"), "the task ticked");
+  await until(
+    `${cardOf("Edit me")}.querySelector(".org-box").dataset.box === "X"`,
+  );
+  await js(`${cardOf("Edit me")}.querySelector(".org-box").click()`);
+  await untilDisk((t) => t.includes("- [ ] A task"), "the task cleared");
+});
+
+test("C-u C-c ' opens the note's file in Emacs at the note's line", async () => {
+  await intoCard("Edit me");
+  await press("C-u C-c '");
+  await waitFor(
+    async () =>
+      (await Bun.file(EMACS)
+        .text()
+        .catch(() => "")) === `+3\n${EDITS}\n`,
+    "the file at the note's line",
+  );
+});
+
+test("e opens the edit at the card's cursor, and C-c C-c writes only the title and the text", async () => {
+  await intoCard("Edit me");
+  await press("C-n C-a C-f C-f");
+  await press("e");
+  await untilEditing(true);
+  expect(await field()).toBe("Edit me\nFirst line.\n- [ ] A task\nLast line.");
+  expect(await js<number>(`${FIELD}.selectionStart`)).toBe(10);
+  await press("C-e");
+  await type(" More.");
+  await press("C-c C-c");
+  await untilEditing(false);
+  // The card shows the new text at once.
+  await until(`${cardOf("Edit me")}.textContent.includes("First line. More.")`);
+  const text = await edits();
+  // The heading keeps its TODO word, its tags, and its drawer.
+  expect(text).toMatch(
+    /\* TODO Edit me +:tests:relay:\n:PROPERTIES:\n:ID: +edit-me\n/,
+  );
+  expect(text).toContain(
+    ":END:\nFirst line. More.\n- [ ] A task\nLast line.\n* Delete me",
+  );
+});
+
+test("an overlap keeps the edit open with both versions marked, and C-c C-c refuses while a mark is left", async () => {
+  await intoCard("Edit me");
+  await press("e");
+  await untilEditing(true);
+  await press("M-> C-a C-k");
+  await type("Last line, mine.");
+  await Bun.write(
+    EDITS,
+    (await edits()).replace("Last line.", "Last line, theirs."),
+  );
+  // The card keeps its edit while its note changes.
+  await waitFor(
+    async () =>
+      (await js<string>(
+        `${cardOf("Edit me")}.querySelector(".card-file").href`,
+      )) !== "" &&
+      (await fetch(new URL("api/org/notes?agent=local:work", base))
+        .then((r) => r.json())
+        .then((j: { notes: { text: string }[] }) =>
+          j.notes.some((n) => n.text.includes("theirs")),
+        )),
+    "the note changed on disk",
+  );
+  expect(await field()).toContain("Last line, mine.");
+  await press("C-c C-c");
+  await until(`${FIELD}?.value.includes("<<<<<<< yours") ?? false`);
+  expect(await field()).toContain("Last line, theirs.");
+  expect(await echoText()).toContain(
+    "Both versions stand between marks from line 4",
+  );
+  await press("C-c C-c");
+  await until(
+    `document.querySelector("#echo").textContent.startsWith("Line 4 holds a conflict mark")`,
+  );
+  expect(await field()).not.toBeNull();
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await edits()).toContain("Last line, theirs.");
+});
+
+test("ESC asks before it drops a changed edit, and C-c C-k drops it without a question", async () => {
+  await intoCard("Edit me");
+  await press("e");
+  await untilEditing(true);
+  // An unchanged edit goes without a question.
+  await press("ESC");
+  await untilEditing(false);
+  expect(await dialogOpen()).toBe(false);
+  await intoCard("Edit me");
+  await press("e");
+  await untilEditing(true);
+  await type("Q");
+  await press("ESC");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("n");
+  await untilEditing(true);
+  await press("ESC");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("y");
+  await untilEditing(false);
+  await intoCard("Edit me");
+  await press("e");
+  await untilEditing(true);
+  await type("Q");
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await dialogOpen()).toBe(false);
+  expect(await edits()).not.toContain("Q");
+});
+
+test("a change of the note by another process during the edit stays, and the accept merges both", async () => {
+  await intoCard("Edit me");
+  await press("e");
+  await untilEditing(true);
+  await press("M-< C-e");
+  await type(" too");
+  await Bun.write(
+    EDITS,
+    (await edits()).replace("Last line, theirs.", "Last line, changed."),
+  );
+  await waitFor(
+    async () =>
+      await fetch(new URL("api/org/notes?agent=local:work", base))
+        .then((r) => r.json())
+        .then((j: { notes: { text: string }[] }) =>
+          j.notes.some((n) => n.text.includes("changed")),
+        ),
+    "the note changed on disk",
+  );
+  // The stream's event reaches the page, which keeps the edit as it is.
+  await Bun.sleep(400);
+  expect(await field()).toBe(
+    "Edit me too\nFirst line. More.\n- [ ] A task\nLast line, theirs.",
+  );
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilDisk(
+    (t) =>
+      t.includes("* TODO Edit me too ") && t.includes("Last line, changed."),
+    "both changes",
+  );
+});
+
+test("a reload during an edit comes back into the edit", async () => {
+  await intoCard("Edit me too");
+  await press("e");
+  await untilEditing(true);
+  await press("M-> C-e");
+  await type(" Kept.");
+  const kept = await field();
+  // The window keeps the edit at a pause in the typing.
+  await Bun.sleep(400);
+  await js("window.old = true; location.reload()");
+  await until(`!window.old`);
+  await untilEditing(true);
+  expect(await field()).toBe(kept);
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
+test("k deletes the note into trash.org after the question, and its card goes", async () => {
+  await intoCard("Delete me");
+  await press("k");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] .close-work")).toBe("Delete me");
+  await press("y");
+  await untilDisk((t) => !t.includes("Delete me"), "the note gone");
+  expect(await Bun.file(join(FOLDER, "trash.org")).text()).toContain(
+    "Delete me",
+  );
+  await until(`!${cardOf("Delete me")}`);
+});
+
+test("a closed agent's page shows its cards, and their commands and edit work there", async () => {
+  await session.ama(["agent", "close", "work"]);
+  await waitFor(async () => {
+    const res = await fetch(new URL("api/agents/local/work/address", base));
+    const body = (await res.json()) as { address?: string };
+    return body.address === "/closed/local/work";
+  }, "the closed agent's address");
+  await load(new URL("/closed/local/work", base).href);
+  // The closed agent's conversation loads from its transcript.
+  await waitFor(
+    () =>
+      js<boolean>(
+        `!!${cardOf("Edit me too")} && !!${cardOf("Check the harness")}`,
+      ),
+    "the closed page's cards",
+  );
+  await intoCard("Edit me too");
+  await press("x");
+  await untilDisk((t) => t.includes("* DONE Edit me too"), "the note done");
+  await intoCard("Edit me too");
+  await press("e");
+  await untilEditing(true);
+  await press("M-> C-e");
+  await type(" Closed.");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilDisk((t) => t.includes("Last line, changed. Closed."), "the edit");
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { OrgHead, OrgNoteJson } from "../view/org.ts";
-import { touches } from "./tied-notes.ts";
+import { followTiedNotes, touches } from "./tied-notes.ts";
 
 const AGENT = "storm:fox-k7m2x";
 const head = (file: string, source: string): OrgHead => ({
@@ -43,4 +43,27 @@ describe("touches", () => {
     );
     expect(touches(change("ama:storm:owl-a1b2c"), held, AGENT)).toBe(false);
   });
+});
+
+test("an accept's text shows until the next read", async () => {
+  const fetched = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    Response.json({ notes: held, defaultFile: "inbox.org" })) as never;
+  try {
+    let reads = 0;
+    const notes = followTiedNotes(AGENT, new AbortController().signal, () => {
+      reads++;
+    });
+    while (!notes.current()) await Bun.sleep(1);
+    notes.wrote("inbox.org", 0, "A new title\nAnd its text");
+    expect(notes.current()?.notes[0]).toMatchObject({
+      title: "A new title",
+      text: "A new title\nAnd its text",
+    });
+    notes.heard(undefined);
+    while (reads < 3) await Bun.sleep(1);
+    expect(notes.current()?.notes[0]?.title).toBe("A note");
+  } finally {
+    globalThis.fetch = fetched;
+  }
 });

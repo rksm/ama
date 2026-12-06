@@ -1,0 +1,243 @@
+// A card's edit beside a conversation (ORG-NOTES.org, "A card's edit", D41,
+// D42, D45): the note's title on the first line and its text below, as org
+// source, in the org editor of createTextEditor, in the place of the card's
+// rendered text. The accept and the reject are the notes page's
+// (org-accept.ts): the server merges the edit by lines with the file as it
+// is now, and changes only the title and the text (D33).
+//
+// One card has the edit at a time. cards.ts keeps that card from being
+// built again while the notes change around it, and builds it at the end,
+// with the cursor on the character where the edit's cursor stood (D19).
+// The box grows with its text, up to most of the reading area, and the
+// cards below it move down.
+
+import type { TodoWords } from "../shared/org.ts";
+import { createTextEditor, type TextEditor } from "./agent-panel.ts";
+import { measureField } from "./avy-ui.ts";
+import { echo } from "./keyboard.ts";
+import { type Accepting, acceptEdit, mayDrop } from "./org-accept.ts";
+import type { Taken } from "./org-change.ts";
+import { savedNotesCompletion } from "./start.ts";
+
+/** What a reload and the window's memory keep of an open edit: its card, its two texts, and its cursor. */
+export interface SavedCardEdit {
+  key: string;
+  start: string;
+  text: string;
+  selection: [number, number];
+}
+
+/** The pause in the typing after which the window keeps the edit, in ms. */
+const PAUSE_MS = 300;
+/** The text's padding in the box. */
+const PADDING = "6px 8px";
+
+/** The window's top of the character at `pos` in the editor, or null where it does not show. */
+export function topOf(editor: TextEditor, pos: number): number | null {
+  const { rangeOf } = measureField(editor.box);
+  const range =
+    pos < editor.box.value.length
+      ? rangeOf([pos, pos + 1])
+      : pos > 0
+        ? rangeOf([pos - 1, pos])
+        : null;
+  return range?.getClientRects()[0]?.top ?? null;
+}
+
+export interface CardEdit {
+  /** The key of the card with the edit, or null. */
+  key(): string | null;
+  /**
+   * Opens the edit in the card `card`, whose note's text was `start` when
+   * the edit began, with `text` and the selection in it. With `y`, the
+   * cursor's line goes to that top in the window (D19).
+   */
+  open(
+    key: string,
+    card: HTMLElement,
+    saved: Omit<SavedCardEdit, "key">,
+    y?: number | null,
+  ): void;
+  /** C-c C-c: sends the edit, and ends it once the file has it. */
+  accept(): Promise<void>;
+  /** ESC and C-g with `ask`, C-c C-k without: ends the edit without a write. */
+  reject(ask: boolean): Promise<void>;
+  /** Gives the editor the keys. */
+  focus(): void;
+  /** The editor, for the writing aids, while it has the focus. */
+  text(): TextEditor | null;
+  snapshot(): SavedCardEdit | null;
+}
+
+export function createCardEdit(options: {
+  /** Sends the accept: the action "edit" of POST /api/org/note on the card's note. */
+  send: (key: string, start: string, edited: string) => Promise<Taken | string>;
+  /**
+   * The edit ended: the card shows its note again, with `wrote` as its text
+   * when the accept wrote it, and the cursor at `pos` of that text, whose
+   * line stood at `y` in the window.
+   */
+  ended: (
+    key: string,
+    end: { pos: number; y: number | null; wrote: string | null },
+  ) => void;
+  /** A pause after a change, and the end: the window keeps the edit, or with null nothing. */
+  keep: (saved: SavedCardEdit | null) => void;
+  /** The tallest that the box gets, in pixels. */
+  tallest: () => number;
+  /** Scrolls the window's text by `dy` pixels. */
+  scrollBy: (dy: number) => void;
+  /** The TODO words of a file without a #+TODO line. */
+  todo: () => TodoWords;
+  signal: AbortSignal;
+}): CardEdit {
+  const { signal } = options;
+  const say = (text: string, stay = false) => echo(text, stay, signal);
+
+  let edit:
+    | (Accepting & {
+        key: string;
+        host: HTMLElement;
+        pause: ReturnType<typeof setTimeout> | undefined;
+      })
+    | null = null;
+
+  /** The box's height: its text's, within the box's limits. */
+  function height(host: HTMLElement): number {
+    const box = edit?.host === host ? edit.editor.box : null;
+    if (!box) return 120;
+    const parent = box.closest<HTMLElement>(".prompt-editor");
+    if (parent) parent.style.height = "0px";
+    return Math.max(60, Math.min(box.scrollHeight + 2, options.tallest()));
+  }
+
+  function end(wrote: string | null, message: string): void {
+    if (!edit) return;
+    const { key, editor, host } = edit;
+    const box = editor.box;
+    const pos =
+      box.selectionDirection === "backward"
+        ? box.selectionStart
+        : box.selectionEnd;
+    const y = topOf(editor, pos);
+    clearTimeout(edit.pause);
+    edit = null;
+    editor.reset();
+    editor.destroy();
+    host.remove();
+    options.keep(null);
+    options.ended(key, { pos, y, wrote });
+    if (message) say(message);
+  }
+  signal.addEventListener("abort", () => {
+    if (!edit) return;
+    clearTimeout(edit.pause);
+    edit.editor.reset();
+    edit.editor.destroy();
+  });
+
+  function focus(): void {
+    const box = edit?.editor.box;
+    if (!box) return;
+    // A modal dialog that gave the focus back from a key's handler leaves
+    // the field without typed text (AGENTS.md, "Lessons"): a blur mends it.
+    box.blur();
+    box.focus({ preventScroll: true });
+  }
+
+  function snapshot(): SavedCardEdit | null {
+    if (!edit) return null;
+    const { box } = edit.editor;
+    return {
+      key: edit.key,
+      start: edit.start,
+      text: box.value,
+      selection: [box.selectionStart, box.selectionEnd],
+    };
+  }
+
+  return {
+    key: () => edit?.key ?? null,
+    open(key, card, saved, y) {
+      if (edit) return;
+      const host = document.createElement("div");
+      host.className = "card-edit text-editor";
+      // The prompt box's frame, as the notes page's edit has it.
+      host.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div><button type="button" hidden></button>`;
+      card.querySelector(".card-foot")?.before(host);
+      card.classList.add("editing");
+      const editor = createTextEditor({
+        parent: host.querySelector(".prompt-editor") as HTMLElement,
+        label: "The note's title and text, as org source",
+        placeholder: "",
+        padding: PADDING,
+        onChange: () => {
+          if (!edit || edit.editor !== editor) return;
+          editor.fit();
+          clearTimeout(edit.pause);
+          edit.pause = setTimeout(() => options.keep(snapshot()), PAUSE_MS);
+        },
+        // No agent: the completion offers the words of the text and the
+        // snippets, and Copilot gets the text around the cursor.
+        agent: () => null,
+        entries: () => [],
+        completion: savedNotesCompletion,
+        maxHeight: () => height(host),
+        acceptButton: host.querySelector("button") as HTMLButtonElement,
+        refusal: () => edit?.busy ?? null,
+        owner: () => (edit?.editor === editor ? key : ""),
+        org: options.todo(),
+      });
+      host.prepend(editor.completion.node);
+      edit = {
+        key,
+        host,
+        editor,
+        start: saved.start,
+        busy: null,
+        pause: undefined,
+      };
+      editor.editor.setValue(saved.text);
+      editor.fit();
+      focus();
+      editor.box.setSelectionRange(...saved.selection);
+      const at = y == null ? null : topOf(editor, saved.selection[1]);
+      if (y != null && at !== null) options.scrollBy(at - y);
+      say("C-c C-c accepts the edit, ESC or C-c C-k rejects it");
+    },
+    async accept() {
+      if (!edit) return;
+      const current = edit;
+      const { editor, key } = current;
+      const result = await acceptEdit(current, {
+        send: (start, edited) => options.send(key, start, edited),
+        open: () => edit === current,
+        put: (pos) => editor.box.setSelectionRange(pos, pos),
+        say,
+        what: "the note",
+      });
+      if (edit !== current) return;
+      if (result === "done") return end(editor.box.value, "Wrote the note");
+      if (result === "same") return end(null, "Nothing changed");
+      if (result === "overlap") {
+        editor.fit();
+        options.keep(snapshot());
+      }
+      focus();
+    },
+    async reject(ask) {
+      if (!edit) return;
+      const current = edit;
+      const changed = current.editor.box.value !== current.start;
+      const title = current.start.split("\n")[0] ?? "";
+      const drop = await mayDrop(current, ask, title, say, signal);
+      if (edit !== current) return;
+      if (!drop) return focus();
+      end(null, changed ? "Dropped the edit" : "");
+    },
+    focus,
+    text: () =>
+      edit && document.activeElement === edit.editor.box ? edit.editor : null,
+    snapshot,
+  };
+}

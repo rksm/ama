@@ -13,6 +13,7 @@ import {
   setDone,
   setProperty,
   setTags,
+  ticked,
   tieProperties,
   timestamp,
 } from "./org-edit.ts";
@@ -682,4 +683,18 @@ test("a date as org writes it, and a tie's properties", () => {
     properties: tieProperties(tie),
   });
   expect(first(parseOrg(text)).tie).toEqual(tie);
+});
+
+test("a tick sets the box's mark to X, and clears an X or another mark", () => {
+  const text = "Plan\n- [ ] One\n- [X] Two\n- [-] Three";
+  const at = (item: string) => text.indexOf(`[`, text.indexOf(item) - 4);
+  expect(ticked(text, text.indexOf("["))).toBe(
+    "Plan\n- [X] One\n- [X] Two\n- [-] Three",
+  );
+  expect(ticked(text, at("Two"))).toBe(
+    "Plan\n- [ ] One\n- [ ] Two\n- [-] Three",
+  );
+  expect(ticked(text, at("Three"))).toBe(
+    "Plan\n- [ ] One\n- [X] Two\n- [ ] Three",
+  );
 });

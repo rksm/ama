@@ -2,7 +2,8 @@
 // the notes page and the cards beside a conversation send the same
 // requests, and ask the same questions before them. Each page keeps the
 // texts of an answer itself, since the stream brings them only about 100 ms
-// later.
+// later. A task's tick is an edit of its one character (ticked in
+// src/shared/org-edit.ts).
 
 import { errorMessage } from "../shared/errors.ts";
 import { tagError, tagOf } from "../shared/org.ts";
@@ -115,10 +116,4 @@ export async function openInEmacs(
   } catch (err) {
     say(`Opening ${path} failed: ${errorMessage(err)}`);
   }
-}
-
-/** C-c C-c on a task: `text` with the check box whose "[" stands at `at` ticked, or cleared. */
-export function ticked(text: string, at: number): string {
-  const mark = text[at + 1] === " " ? "X" : " ";
-  return `${text.slice(0, at + 1)}${mark}${text.slice(at + 2)}`;
 }

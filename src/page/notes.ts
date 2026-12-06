@@ -47,6 +47,7 @@ import {
   type Org,
   parseOrg,
 } from "../shared/org.ts";
+import { ticked } from "../shared/org-edit.ts";
 import type { Name, OrgFileTextJson, OrgTreeJson } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
@@ -94,7 +95,6 @@ import {
   pickTags,
   sendChange,
   type Taken,
-  ticked,
 } from "./org-change.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";

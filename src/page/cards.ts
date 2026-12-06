@@ -13,20 +13,32 @@
 // s-f or C-c n o, or a click into a card, gives the keys to the cards, and
 // s-b or ESC gives them back to the blocks. There a point of their own
 // (point.ts) moves through a card's text, and the card with the keys shows
-// all of its text.
+// all of its text. The commands of a note act on the card with the keys
+// (card-commands.ts), and e opens the card's edit (card-edit.ts).
 
+import { DEFAULT_TODO } from "../shared/org.ts";
 import { agentName } from "../view/agent-links.ts";
 import type { OrgNoteJson } from "../view/org.ts";
 import type { TextSelection } from "./buffers.ts";
+import { createNoteCommands } from "./card-commands.ts";
+import { createCardEdit, type SavedCardEdit } from "./card-edit.ts";
 import { rangeIn, stackCards } from "./card-places.ts";
 import { followLink } from "./frame.ts";
 import { esc } from "./html.ts";
 import { openLink } from "./keyboard.ts";
+import { hasPrefixArg, type PrefixArg } from "./keys.ts";
 import { NOTE_ICON, placeChildren } from "./note.ts";
 import { addressOf } from "./notes-places.ts";
-import { linkKind, renderNote } from "./org.ts";
+import {
+  caretOf,
+  linkKind,
+  type Rendered,
+  renderNote,
+  sourceOf,
+} from "./org.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint, type Place, type Point } from "./point.ts";
+import { store } from "./store.ts";
 
 /** Where the switch of C-c n b lives: one for every window and tab. */
 const SHOWS = "ama-notes-margin";
@@ -51,7 +63,19 @@ type Command =
   | "leave-notes"
   | "into-note"
   | "toggle-margin"
-  | "list-notes";
+  | "list-notes"
+  | "toggle-task"
+  | "toggle-note-done"
+  | "note-labels"
+  | "delete-note"
+  | "copy-note-link"
+  | "copy-note-quote"
+  | "note-quote-into-prompt"
+  | "edit-note"
+  | "open-in-emacs"
+  | "accept-edit"
+  | "reject-edit"
+  | "drop-edit";
 
 export interface Cards {
   /** Shows the notes beside the blocks: after each render of the blocks, and after each read of the notes. */
@@ -62,7 +86,7 @@ export interface Cards {
   active(): boolean;
   /** The cursor in the cards' text. */
   point: Point;
-  run: Record<Command, () => unknown>;
+  run: Record<Command, (arg?: PrefixArg) => unknown>;
   /** s-f and C-c n o: into the card whose marked text holds the cursor, or else the first card beside the selected block. Returns whether it has one. */
   enter(): boolean;
   /** s-b: back to the card's block, or with `back` false, as for a jump elsewhere, nowhere. Returns whether the keys were in a card. */
@@ -71,7 +95,15 @@ export interface Cards {
   selected(key: string | undefined): void;
   /** Back into the card whose text `saved` names, with the cursor there, as a window's place keeps it. */
   restoreTo(saved: TextSelection): void;
+  /** The open edit of a card, for a reload and the window's memory, or null. */
+  snapshot(): SavedCardEdit | null;
+  /** Opens a kept edit again once its card shows. */
+  restoreEdit(saved: SavedCardEdit): void;
+  /** The card's editor, for the writing aids, while it has the focus. */
+  editText(): ReturnType<CardEdit["text"]>;
 }
+
+type CardEdit = ReturnType<typeof createCardEdit>;
 
 /** A card's key: the note's file and its ID, or its place there for a heading without one. */
 const keyOf = (note: OrgNoteJson) =>
@@ -122,6 +154,16 @@ export function createCards(options: {
   /** Shows another address in the view's window. */
   open: (address: string) => void;
   copy: (text: string) => void;
+  /** w > in a card: puts the note's quote into the prompt box. */
+  quote: (text: string) => void;
+  /** A change of a note failed: the page's notice says why, and the notes read again. */
+  failed: (text: string) => void;
+  /** An accept wrote `text` as the note's title and text, which the cards show until the next read. */
+  wrote: (note: OrgNoteJson, text: string) => void;
+  /** The window keeps an open edit, or with null none, across Back and a switch of the buffer. */
+  keep: (saved: SavedCardEdit | null) => void;
+  /** The key of a command, as the help names it, for the ⋯ menu. */
+  keyOf: (command: string) => string | undefined;
   echo: (text: string) => void;
   signal: AbortSignal;
 }): Cards {
@@ -134,7 +176,13 @@ export function createCards(options: {
   /** Each card's element and note, by key. */
   const shown = new Map<
     string,
-    { el: HTMLElement; note: OrgNoteJson; more: boolean; same: string }
+    {
+      el: HTMLElement;
+      note: OrgNoteJson;
+      rendered: Rendered;
+      more: boolean;
+      same: string;
+    }
   >();
   /** The range that each note marks in its block's text, by the note's key. */
   const marked = new Map<string, Range>();
@@ -157,7 +205,7 @@ export function createCards(options: {
       return el?.isConnected ? el : null;
     },
     has: active,
-    skip: ".card-foot",
+    skip: ".card-foot, .card-edit",
     select: (key) => {
       current = key;
       showSelected();
@@ -225,6 +273,11 @@ export function createCards(options: {
     const same = JSON.stringify(note);
     const known = shown.get(key);
     if (known?.same === same) return known.el;
+    // The card with the edit stays as it is until the edit ends.
+    if (known && edits.key() === key) {
+      known.note = note;
+      return known.el;
+    }
     const rendered = renderNote(note.text);
     const title = rendered.root.querySelector(".org-note-title");
     if (note.todo)
@@ -244,16 +297,21 @@ export function createCards(options: {
     const more = rendered.more
       ? `<span class="card-more">${rendered.more} more ${rendered.more === 1 ? "line" : "lines"}</span>`
       : "";
-    el.innerHTML = `<div class="card-foot">${more}<a class="card-file" href="${esc(pageOf(note))}" title="The note on the notes page (j)">${esc(note.file)}</a></div>`;
+    el.innerHTML = `<div class="card-foot">${more}<a class="card-file" href="${esc(pageOf(note))}" title="The note on the notes page (j)">${esc(note.file)}</a><button type="button" class="card-actions" title="The note's commands" aria-label="The note's commands">⋯</button></div>`;
     el.prepend(rendered.root);
-    shown.set(key, { el, note, more: rendered.more > 0, same });
+    shown.set(key, { el, note, rendered, more: rendered.more > 0, same });
     return el;
   }
 
   function render(): void {
     const list = entries();
     if (signal.aborted || !list) return;
-    const notes = options.notes() ?? [];
+    const notes = [...(options.notes() ?? [])];
+    // The note of an open edit stays, also once its heading went.
+    const editing = edits.key();
+    const kept = editing === null ? undefined : shown.get(editing)?.note;
+    if (kept && !notes.some((note) => keyOf(note) === editing))
+      notes.push(kept);
     const general: OrgNoteJson[] = [];
     const byBlock = new Map<string, OrgNoteJson[]>();
     for (const note of notes) {
@@ -330,7 +388,85 @@ export function createCards(options: {
     showSelected();
     measure();
     // A card that moved into a new node of its block took the point along.
-    if (current !== null) point.restore();
+    if (current !== null && editing === null) point.restore();
+    if (pending && options.notes() !== null) {
+      const saved = pending;
+      pending = null;
+      if (!into(saved.key)) echo("The note of the kept edit shows no more");
+      else {
+        const { key: _, ...texts } = saved;
+        edits.open(saved.key, elOf(saved.key) as HTMLElement, texts);
+      }
+    }
+  }
+
+  /** A kept edit that waits for its card. */
+  let pending: SavedCardEdit | null = null;
+
+  const commands = createNoteCommands({
+    notes: () => options.notes() ?? [],
+    quote: options.quote,
+    failed: options.failed,
+    echo,
+    signal,
+  });
+
+  const edits = createCardEdit({
+    send: async (key, start, edited) => {
+      const note = shown.get(key)?.note;
+      if (!note) return "the note is no longer there";
+      return commands.send(note, { action: "edit", start, edited });
+    },
+    ended: (key, { pos, y, wrote }) => {
+      const known = shown.get(key);
+      if (!known) return;
+      // The card is built again, with the written text at once.
+      known.same = "";
+      if (wrote !== null) options.wrote(known.note, wrote);
+      render();
+      const card = shown.get(key);
+      const at = card && caretOf(card.rendered, pos);
+      if (!card || !at || !into(key)) return;
+      point.put([at.node, at.offset]);
+      const now = at.node.parentElement?.getBoundingClientRect().top;
+      if (y !== null && now !== undefined) view.scrollTop += now - y;
+    },
+    keep: options.keep,
+    tallest: () => {
+      const { top, bottom } = options.area();
+      return Math.max(120, (bottom - top) * 0.7);
+    },
+    scrollBy: (dy) => {
+      view.scrollTop += dy;
+    },
+    todo: () => store.config?.notes.todoWords ?? DEFAULT_TODO,
+    signal,
+  });
+
+  /** e and C-c ': opens the edit of the card with the keys, with the cursor on the character where the card's cursor stands (D19). */
+  function startEdit(): unknown {
+    if (current === null) return;
+    const key = current;
+    const card = shown.get(key);
+    if (!card) return;
+    if (edits.key() === key) return edits.focus();
+    if (edits.key() !== null)
+      return echo(
+        "Another note is in its edit: C-c C-c accepts it, C-c C-k drops it",
+      );
+    const { focusNode, focusOffset } = document.getSelection() ?? {};
+    const inCard = !!focusNode && card.rendered.root.contains(focusNode);
+    const pos = inCard
+      ? sourceOf(card.rendered, focusNode, focusOffset ?? 0)
+      : 0;
+    const range = inCard ? document.getSelection()?.getRangeAt(0) : null;
+    const y = range?.getClientRects()[0]?.top ?? null;
+    edits.open(
+      key,
+      card.el,
+      { start: card.note.text, text: card.note.text, selection: [pos, pos] },
+      y,
+    );
   }
 
   /** Where the cards go, a block with notes that mark nothing says so under its time. */
@@ -520,14 +656,20 @@ export function createCards(options: {
     else echo(by > 0 ? "No note below" : "No note above");
   }
 
-  /** The note of the card with the keys. */
-  const chosen = () =>
-    current === null ? undefined : shown.get(current)?.note;
-  const onNote = (act: (note: OrgNoteJson) => unknown) => () => {
-    const note = chosen();
-    if (!note) return echo("Step into a note first: s-f or C-c n o");
-    act(note);
-  };
+  /** The card with the keys. */
+  const chosen = () => (current === null ? undefined : shown.get(current));
+  const onCard =
+    (act: (card: NonNullable<ReturnType<typeof chosen>>) => unknown) => () => {
+      const card = chosen();
+      if (!card) return echo("Step into a note first: s-f or C-c n o");
+      if (edits.key() === current)
+        return echo(
+          "The note is in its edit: C-c C-c accepts it, C-c C-k drops it",
+        );
+      act(card);
+    };
+  const onNote = (act: (note: OrgNoteJson) => unknown) =>
+    onCard((card) => act(card.note));
 
   function setShows(on: boolean): void {
     if (!on) leave();
@@ -640,7 +782,19 @@ export function createCards(options: {
       }
       const file = target.closest<HTMLAnchorElement>(".card a.card-file");
       const link = target.closest<HTMLElement>(".card a.org-link");
-      if (file) {
+      const actions = target.closest<HTMLElement>(".card .card-actions");
+      const box = target.closest<HTMLElement>(".card .org-box");
+      const card = shown.get(
+        target.closest<HTMLElement>(".card")?.dataset.key ?? "",
+      );
+      if (actions && card)
+        commands.menu(actions, card, options.keyOf, () => {
+          current = card.el.dataset.key ?? null;
+          startEdit();
+        });
+      else if (box && card)
+        void commands.tick(card.note, Number(box.dataset.at));
+      else if (file) {
         e.preventDefault();
         options.open(file.getAttribute("href") ?? "");
       } else if (link?.dataset.target) {
@@ -695,6 +849,31 @@ export function createCards(options: {
       );
     },
     "list-notes": listNotes,
+    "toggle-task": onCard((card) => {
+      const box = point
+        .node()
+        ?.parentElement?.closest(".org-li")
+        ?.querySelector<HTMLElement>(":scope > .org-box");
+      if (!box) return echo("The cursor's line has no task");
+      void commands.tick(card.note, Number(box.dataset.at));
+    }),
+    "toggle-note-done": onCard(commands.run["toggle-note-done"]),
+    "note-labels": onCard(commands.run["note-labels"]),
+    "delete-note": onCard(commands.run["delete-note"]),
+    "copy-note-link": onCard(commands.run["copy-note-link"]),
+    "copy-note-quote": onCard(commands.run["copy-note-quote"]),
+    "note-quote-into-prompt": onCard(commands.run["note-quote-into-prompt"]),
+    "edit-note": () => {
+      if (!chosen()) return echo("Step into a note first: s-f or C-c n o");
+      startEdit();
+    },
+    "open-in-emacs": (arg) => {
+      if (!hasPrefixArg(arg)) return run["edit-note"]();
+      onCard(commands.run["open-in-emacs"])();
+    },
+    "accept-edit": () => void edits.accept(),
+    "reject-edit": () => void edits.reject(true),
+    "drop-edit": () => void edits.reject(false),
   };
 
   return {
@@ -713,5 +892,11 @@ export function createCards(options: {
     restoreTo: (saved) => {
       if (into(saved.focus.key)) point.restoreTo(saved);
     },
+    snapshot: edits.snapshot,
+    restoreEdit: (saved) => {
+      pending = saved;
+      render();
+    },
+    editText: edits.text,
   };
 }

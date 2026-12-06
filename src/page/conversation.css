@@ -388,6 +388,31 @@
   .card-file:hover {
     color: var(--note);
   }
+  /* The ⋯ of a card: its note's commands as a menu (card-commands.ts). */
+  .card-actions {
+    padding: 0 4px;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .card-actions:hover {
+    background: var(--hdr);
+    color: var(--fg);
+  }
+  /* A card's edit (card-edit.ts) takes the place of its rendered text. */
+  .card.editing > .org-card,
+  .card.editing .card-more {
+    display: none;
+  }
+  .card-edit {
+    margin: 0 0 4px;
+  }
+  .card-edit .prompt-box {
+    margin: 0;
+  }
   /* The card with the keys shows all of its text (D32). */
   .card.selected .card-more {
     display: none;

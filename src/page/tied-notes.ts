@@ -40,6 +40,12 @@ export interface TiedNotes {
   error(): string | null;
   /** A change of the frame's stream, or undefined when the stream came back: reads again when it can touch the notes. */
   heard(change: Change | undefined): void;
+  /**
+   * An accept wrote `text` as the title and the text of the note in `file`
+   * at `start`: the notes hold it until the next read, which the stream's
+   * event about the write starts about 100 ms later.
+   */
+  wrote(file: string, start: number, text: string): void;
 }
 
 /**
@@ -91,6 +97,16 @@ export function followTiedNotes(
   return {
     current: () => current,
     error: () => error,
+    wrote(file, start, text) {
+      if (!current) return;
+      const notes = current.notes.map((note) =>
+        note.file === file && note.start === start
+          ? { ...note, text, title: text.split("\n")[0] ?? "" }
+          : note,
+      );
+      current = { ...current, notes };
+      changed();
+    },
     heard(change) {
       if (
         !change ||

@@ -152,6 +152,7 @@ import {
   turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
+import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
 import { minimizeClippy } from "./clippy.ts";
 import {
@@ -160,6 +161,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
+import { confirmDialogKey } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import { copyLines } from "./copilot.ts";
 import {
@@ -182,6 +184,7 @@ import {
   go,
   inActiveWindow,
   killBufferOf,
+  remember,
   remount,
   replaceIn,
   setAddress,
@@ -1468,9 +1471,18 @@ export function openConversation(
   const tiedNotes =
     subagentId === null
       ? followTiedNotes(`${machine}:${pane}`, signal, () => {
+          showNotesError();
           for (const view of views) view.notes();
         })
       : null;
+  /** A failed read of the notes says why in the notice, until a read answers. */
+  let notesError: string | null = null;
+  function showNotesError(): void {
+    const error = tiedNotes?.error() ?? null;
+    if (error && error !== notesError) lastingNotice(error);
+    else if (notesError && !error && noticeText === notesError) notice("");
+    notesError = error;
+  }
 
   let moveChecked = false;
   /**
@@ -5512,7 +5524,7 @@ export function openConversation(
 
     /** The editor that the writing keys act on: the block editor's or a note's while it has the focus, else the prompt box. */
     function writingText() {
-      return focusedEditor()?.text ?? agentPanel;
+      return focusedEditor()?.text ?? cards.editText() ?? agentPanel;
     }
 
     /** Saves the edit: the server copies the conversation with the new text and resumes the copy. */
@@ -5752,6 +5764,20 @@ export function openConversation(
       back: (at) => (at ? point.put(at) : point.restore()),
       open: (address) => go(root, address),
       copy: (text) => void copyLong(text, "text"),
+      quote: (text) => {
+        if (readOnly || gone)
+          echo("This page has no prompt box. w < copies the quote");
+        else agentPanel.quote(text);
+      },
+      failed: (text) => {
+        lastingNotice(text);
+        tiedNotes?.heard(undefined);
+      },
+      wrote: (note, text) => tiedNotes?.wrote(note.file, note.start, text),
+      // The window keeps an open edit across Back and a switch of the
+      // buffer, as the notes page keeps its edit.
+      keep: (card) => remember(root, card && { card }),
+      keyOf: (command) => commandKey(command),
       echo,
       signal,
     });
@@ -5791,6 +5817,8 @@ export function openConversation(
       /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
       top: { key: string; y: number } | null;
       editor: { key: string; text: string } | null;
+      /** A card's open edit (cards.ts). */
+      card: SavedCardEdit | null;
     }
 
     /** The view's part of the reload snapshot. The view after the reload gets it as `start.saved`. */
@@ -5811,6 +5839,7 @@ export function openConversation(
           key: blockEditor.key,
           text: blockEditor.text.box.value,
         },
+        card: cards.snapshot(),
       };
     }
 
@@ -6881,7 +6910,7 @@ export function openConversation(
         COPILOT.map(({ name }) => [
           name,
           () => {
-            const text = focusedEditor()?.text;
+            const text = focusedEditor()?.text ?? cards.editText();
             return (text?.copilotCommands ?? agentPanel.copilot)[name]();
           },
         ]),
@@ -6945,7 +6974,7 @@ export function openConversation(
         get point() {
           return cards.active() ? cards.point : point;
         },
-        notes: { has: () => cards.active() },
+        notes: { editor: ".card-edit", has: () => cards.active() },
         // A search goes through the blocks and on into the prompt box, and
         // in a note through the notes.
         texts: () => {
@@ -6974,7 +7003,8 @@ export function openConversation(
               envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
-              switchDialogKey(name)
+              switchDialogKey(name) ||
+              confirmDialogKey(name)
             );
           const answer =
             name === "y"
@@ -7005,7 +7035,13 @@ export function openConversation(
     async function restoreView(): Promise<void> {
       await restoredState.promise;
       const last = start.saved as ViewSaved | undefined;
-      if (!last || signal.aborted) return;
+      if (signal.aborted) return;
+      // A card's edit from a reload, or from the window's memory after Back
+      // or a switch of the buffer, opens once its card shows.
+      const memory = start.memory as { card?: SavedCardEdit } | null;
+      const card = last ? last.card : memory?.card;
+      if (card) cards.restoreEdit(card);
+      if (!last) return;
       // Another session holds other blocks under the same keys.
       if (last.session !== session) return restoreDialog(root);
       const started = epoch;

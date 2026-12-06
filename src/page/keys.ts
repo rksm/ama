@@ -1966,6 +1966,76 @@ export const CONVERSATION = [
         label: "Open note on notes page",
         keys: ["j"],
       },
+      {
+        name: "edit-note",
+        label: "Edit the note's title and text",
+        keys: ["e"],
+      },
+      {
+        name: "open-in-emacs",
+        label:
+          "Edit the note's title and text. With C-u: open its file in Emacs, at the note's line",
+        keys: ["C-c '"],
+      },
+      {
+        name: "toggle-task",
+        label: "Tick the box of the task at the cursor's line, or clear it",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "toggle-note-done",
+        label: "Mark the note done, or open again",
+        keys: ["x", "C-c C-t"],
+      },
+      {
+        name: "note-labels",
+        label: "Edit the note's tags",
+        keys: ["l", "C-c C-q"],
+      },
+      {
+        name: "delete-note",
+        label: "Move the note into trash.org, after a question",
+        keys: ["k", "C-c C-d"],
+      },
+      {
+        name: "copy-note-link",
+        label: "Copy the note's link, as [its title](ama:note:ID)",
+        keys: ["w l"],
+      },
+      {
+        name: "copy-note-quote",
+        label: "Copy a linked quote of the note or of its selected text",
+        keys: ["w <"],
+      },
+      {
+        name: "note-quote-into-prompt",
+        label:
+          "Put a linked quote of the note or of its selected text into the prompt box",
+        keys: ["w >"],
+      },
+    ],
+  },
+  {
+    title: "In the edit of a note beside its block",
+    context: "note-editor",
+    commands: [
+      {
+        name: "accept-edit",
+        label:
+          "Accept the edit: write the note, merged by lines with its file's changes since the edit began",
+        keys: ["C-c C-c", "C-c '"],
+      },
+      {
+        name: "reject-edit",
+        label:
+          "Reject the edit, after a question when the text changed. With selected text: drop the selection",
+        keys: ["ESC", "C-g"],
+      },
+      {
+        name: "drop-edit",
+        label: "Reject the edit without a question",
+        keys: ["C-c C-k"],
+      },
     ],
   },
   {
