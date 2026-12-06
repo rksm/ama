@@ -172,6 +172,11 @@ export function runStart(
   const folders = [...new Set(may.map(({ dir }) => dir))];
   // On trial no folder of may opens: in acceptEdits each edit there would go without a question.
   const working = trial ? [] : folders;
+  // Claude Code keeps its memory outside the folder, beyond git, the walls,
+  // and the trial, and the machine's keepers share it (the keeper skill's
+  // lessons). A run reads events from outside, so, sandboxed or not, it
+  // neither loads that memory nor writes it.
+  const memory = { autoMemoryEnabled: false };
   if (!entry.sandbox) {
     // Only Claude Code takes the rules and the dollars (F5).
     const guard =
@@ -180,6 +185,7 @@ export function runStart(
             sandbox: null,
             settings: {
               permissions: { allow: allowed, additionalDirectories: working },
+              ...memory,
             },
             maxTurns: null,
             maxBudgetUsd,
@@ -258,9 +264,7 @@ export function runStart(
           disableBypassPermissionsMode: "disable",
         },
         disableAutoMode: "disable",
-        // Claude Code writes its memory outside the folder, where neither
-        // git nor the walls reach.
-        autoMemoryEnabled: false,
+        ...memory,
         // On macOS git stops at the global config that the walls hide; on
         // Linux it finds none there either (step 0's Result).
         env: { GIT_CONFIG_GLOBAL: "/dev/null" },
