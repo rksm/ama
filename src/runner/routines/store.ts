@@ -259,12 +259,13 @@ export async function writeChange(
 }
 
 /**
- * The routine's script changes, oldest first: those that wait for Robert,
- * and the newest `others` of the rest, so a list moves few diffs.
+ * The routine's script changes, oldest first: all of them, or with `others`
+ * those that wait for Robert and the newest `others` of the rest, as a
+ * list for the pages moves few diffs.
  */
 export async function readChanges(
   dir: string,
-  others = 5,
+  others = Number.POSITIVE_INFINITY,
 ): Promise<ScriptChange[]> {
   const names = await readdir(join(dir, CHANGES)).catch(() => []);
   const changes = (
