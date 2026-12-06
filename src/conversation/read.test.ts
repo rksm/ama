@@ -2796,6 +2796,73 @@ test("a follower's seed finds a repeated Codex count's first line beyond its fir
   }
 });
 
+test("a rewind across a tool's result to the call that made it: no miss in the stats, on the page, or in the follow", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  // In the order of Claude's keys: the message before the line's own ID.
+  const user = (uuid: string, parentUuid: string | null, content: unknown) =>
+    json({
+      parentUuid,
+      type: "user",
+      message: { role: "user", content },
+      uuid,
+      timestamp: time(0),
+    });
+  const call = (
+    uuid: string,
+    parentUuid: string,
+    prompt: number,
+    minute: number,
+  ) =>
+    json({
+      parentUuid,
+      type: "assistant",
+      uuid,
+      timestamp: time(minute),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }],
+        usage: { input_tokens: prompt, output_tokens: 10 },
+      },
+    });
+  const { path, end } = await transcript("claude-rewind-result.jsonl", [
+    user("u0", null, "go"),
+    call("a0", "u0", 40_000, 0),
+    // The tool's result, which succeeded: the stats read leaves it out.
+    user("r0", "a0", [
+      { type: "tool_result", tool_use_id: "t", content: "ok" },
+    ]),
+  ]);
+  const agent: Agent = {
+    conversation: { agent: "claude", kind: "path", value: path },
+  };
+  // The rewind back to the call, and a call that reads nothing.
+  const after = `${user("u1", "a0", "instead")}\n${call("a1", "u1", 55_000, 1)}\n`;
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(path, after);
+    await until(() => arrived.some((e) => e.kind === "call"));
+    expect(arrived.filter((e) => e.kind === "divider")).toEqual([]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+  expect(
+    (await newestPage(agent, machine))?.entries.filter(
+      (e) => e.kind === "divider",
+    ),
+  ).toEqual([]);
+  const read = await readTurnItems(agent, 0, machine);
+  const fold = emptyFold();
+  foldTurns(fold, read?.lines ?? []);
+  expect(fold.turns.flatMap((t) => t.misses)).toEqual([]);
+});
+
 /** The cache misses of all the agent's pages, newest page first. */
 async function allMisses(agent: Agent) {
   const misses: CacheMiss[] = [];

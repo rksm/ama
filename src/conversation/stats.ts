@@ -196,9 +196,9 @@ function spend(fold: TurnFold, turn: Turn, spent: Spent): void {
  * prompts: a tool's result stays only when it failed, and the records of API
  * requests and of the queue, which repeat the conversation and fill most of
  * a long transcript, go. After a line "-", a second `grep` gives each line's
- * parent ID and the first "uuid" key after it, the line's own, so that the
- * branch reader knows the conversation's other lines too, which it needs to
- * find a rewind (read.ts). A regex over the lines to cut them down to their
+ * parent ID, whether it holds a tool's result, and the first "uuid" key
+ * after it, the line's own, so that the branch reader knows the
+ * conversation's other lines too, which it needs to find a rewind (read.ts). A regex over the lines to cut them down to their
  * IDs was five times slower than both `grep`s.
  */
 const STATS_LINES: Record<string, string> = {
@@ -209,7 +209,7 @@ const STATS_LINES: Record<string, string> = {
 | LC_ALL=C cut -b 1-${LINE_BYTES + 32}
 echo -
 bytes "$from" "$((size - from))" \
-| LC_ALL=C grep -a -b -o -e '^{"parentUuid":[^,]*' -e ',"uuid":"[^"]*"' || true`,
+| LC_ALL=C grep -a -b -o -e '^{"parentUuid":[^,]*' -e '"type":"tool_result"' -e ',"uuid":"[^"]*"' || true`,
 };
 
 /** A harness whose later lines parse without the earlier ones, so a read can go on where the last one ended. */
@@ -259,7 +259,7 @@ ${
   const [reached = 0, end = 0, start = 0] = head.split(" ").map(Number);
   const split = rows.indexOf("-");
   const texts = new Map<number, string>();
-  let parent: { at: number; text: string } | undefined;
+  let parent: { at: number; text: string; result: boolean } | undefined;
   for (const [i, row] of rows.entries()) {
     const colon = row.indexOf(":");
     if (colon < 0) continue;
@@ -267,10 +267,17 @@ ${
     const text = row.slice(colon + 1);
     if (split < 0 || i < split) texts.set(at, text);
     // A Claude line's parent ID, then its own: a line that the first part
-    // left out becomes the two.
-    else if (text.startsWith('{"parentUuid":')) parent = { at, text };
+    // left out becomes the two. A tool's result stays a result, which the
+    // branch reader counts as an entry of the conversation.
+    else if (text.startsWith('{"parentUuid":'))
+      parent = { at, text, result: false };
+    else if (parent && text === '"type":"tool_result"') parent.result = true;
     else if (parent) {
-      if (!texts.has(parent.at)) texts.set(parent.at, `${parent.text}${text}}`);
+      const result = parent.result
+        ? ',"type":"user","message":{"content":[{"type":"tool_result"}]}'
+        : "";
+      if (!texts.has(parent.at))
+        texts.set(parent.at, `${parent.text}${text}${result}}`);
       parent = undefined;
     }
   }
