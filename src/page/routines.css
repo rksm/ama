@@ -5,6 +5,10 @@
 @import "./style.css";
 
 @scope (.routines) {
+  /* An off routine has no pause: style.css's flex would show it. */
+  .segment[hidden] {
+    display: none;
+  }
   .top {
     position: sticky;
     top: 0;

@@ -344,7 +344,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     function files(view: RoutineView): string {
       const memory = view.memory
         ? `<pre class="memory">${esc(view.memory)}</pre>`
-        : `<span class="dim">none yet</span>`;
+        : ` <span class="dim">none yet</span>`;
       return `<h2 class="section">Files</h2>
         <div class="fact"><span class="name">file</span><span class="note"><code>${esc(view.folder)}/ROUTINE.md</code></span></div>
         <div class="fact"><span class="name">memory</span><span class="note"><code>memory.md</code>${memory}</span></div>`;
