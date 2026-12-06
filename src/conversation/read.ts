@@ -764,26 +764,30 @@ async function seedCalls(
   let lines: { at: number; text: string; bytes: number }[] = [];
   let end = before;
   let length = WINDOW_BYTES;
-  const floor = Math.max(file.base, before - SEED_BYTES);
   for (;;) {
-    const start = Math.max(floor, end - length);
-    if (start >= end) break;
+    // The script knows where the agent's own part starts ($base), which a
+    // follower learns only from its stream, after the seed.
     const output = await runScript(
-      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      `${sourceScript(file)}
+floor=$((${before - SEED_BYTES} > base ? ${before - SEED_BYTES} : base))
+start=$((${end - length} > floor ? ${end - length} : floor))
+echo "$base $floor $start"
+[ "$start" -ge ${end} ] || bytes "$start" "$((${end} - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
     );
     if (output === null) return noCalls();
-    const window = output
-      .split("\n")
-      .slice(0, -1)
-      .map((row) => {
-        const colon = row.indexOf(":");
-        return {
-          at: start + Number(row.slice(0, colon)),
-          text: row.slice(colon + 1),
-        };
-      });
+    const [head = "", ...rows] = output.split("\n");
+    const [base = 0, floor = 0, start = 0] = head.split(" ").map(Number);
+    file.base = base;
+    if (start >= end) break;
+    const window = rows.slice(0, -1).map((row) => {
+      const colon = row.indexOf(":");
+      return {
+        at: start + Number(row.slice(0, colon)),
+        text: row.slice(colon + 1),
+      };
+    });
     // The window cuts its first line, unless it starts at the conversation's start.
     if (start > file.base) window.shift();
     lines = [

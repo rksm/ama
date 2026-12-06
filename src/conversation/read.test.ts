@@ -2627,6 +2627,61 @@ test("Claude's stats read knows the lines it leaves out by their IDs, so a rewin
   expect(await Bun.file(calls).text()).toBe("call\n");
 });
 
+test("a follower seeds only from the agent's own part of the transcript", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  const user = (uuid: string, parentUuid: string | null) =>
+    json({
+      parentUuid,
+      type: "user",
+      uuid,
+      timestamp: time(0),
+      message: { role: "user", content: uuid },
+    });
+  const call = (
+    uuid: string,
+    parentUuid: string,
+    prompt: number,
+    minute: number,
+  ) =>
+    json({
+      parentUuid,
+      type: "assistant",
+      uuid,
+      timestamp: time(minute),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: uuid }],
+        usage: { input_tokens: prompt, output_tokens: 10 },
+      },
+    });
+  // The history that the agent got as a copy holds a call of 40k tokens.
+  const { path, offsets, end } = await transcript("claude-own.jsonl", [
+    user("u0", null),
+    call("a0", "u0", 40_000, 0),
+    user("u1", "a0"),
+  ]);
+  const agent: Agent = {
+    conversation: { agent: "claude", kind: "path", value: path },
+    own: { start: offsets[2] ?? 0 },
+  };
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(path, `${call("a1", "u1", 50_000, 1)}\n`);
+    await until(() => arrived.some((e) => e.kind === "reply"));
+    // The agent's first own call has no call before it.
+    expect(arrived.filter((e) => e.kind === "divider")).toEqual([]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
 /** The cache misses of all the agent's pages, newest page first. */
 async function allMisses(agent: Agent) {
   const misses: CacheMiss[] = [];
