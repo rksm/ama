@@ -529,11 +529,11 @@ How the work runs:
 - [ ] The overview's heading and the mode line's segment, and the runs that the overview hides.
 - [ ] Screenshots for Robert, wide and narrow, light and dark, and then the key checks (O9).
 
-** TODO 5: Triage, limits, and cost [0/4]
+** TODO 5: Triage, limits, and cost [1/4]
 - Needs: 2, and O4
-- Who:
-- Result:
-- [ ] The triage's call, with the labels as the answer's only form, and its pace (P24).
+- Who: routines-triage (the triage's call and the lean profile), 2026-12-06
+- Result: The triage's call (49c45a1c): ~triageEvent~ in =src/runner/routines/triage.ts= sends one event, the routine's question, and its labels to ~runCodex~ with ~gpt-6-luna~ at effort low, the pick of step 0. Its schema allows only wake-on's labels and ~none~, the label of an event that fits none of them; an answer that is no label, or a failed call, throws, which the tick counts as a failed triage. The tick's seam ~Seams.triage~ (routines-core) calls it once per event and keeps the pace of P24. A live pass over step 0's 20 mails gave 20 right labels with the trial's question, and 18 with ~mail-filer~'s shorter "Does this mail carry a document worth keeping?", which counted a notice of a document and a reply that quotes one as the document: the question's words matter as much as the program, which the rehearsal shows. Since wake-on names only the labels that wake a run, a dropped event's label is always ~none~ (the fixtures' ~newsletter~ cannot happen). The lean profile (0dbb35d3, D21): every machine has the profile ~routine~ without a line in its config, Claude Code in the mode that asks, with the config folder =<state folder>/routine-claude=, which ama makes, unless the profile names one. It stays out of the pages' lists of profiles. A live start logged in through the proxy, kept ama's skills, and had none of Robert's skills, plugins, MCP servers, or his =CLAUDE.md=. ama's quota seed reads only the harnesses' default folders (=src/conversation/usage.ts=), so it does not count the runs' calls yet: a point for the cost item below.
+- [X] The triage's call, with the labels as the answer's only form, and its pace (P24).
 - [ ] The limits of a routine (D27), and the state ~waiting~.
 - [ ] The cost of a run and of a triage call, for the pages.
 - [ ] The machine's share of a pool (D20, D35), and the wait on a low forecast (P13).
