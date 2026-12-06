@@ -1234,7 +1234,8 @@ export function openOverview(
     ): "waits" | "hides" | null {
       const found = runOf(store.routines, target.label, agent.record.id);
       if (!found) return null;
-      const status = statusOf(agent);
+      // The harness's state, which no status set by hand overrides.
+      const { status } = agent.record;
       return status === "blocked" ||
         (status !== "working" && found.run.verdict === "needs-you")
         ? "waits"

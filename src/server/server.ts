@@ -539,7 +539,8 @@ async function startDashboardWithLogs(
     store,
     targets,
     options.routines ?? machineRoutines,
-    () => pages.list().open.length > 0,
+    // A frame page, not the desktop app's own stream.
+    () => pages.list().open.some((page) => page.page !== "app"),
   );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());

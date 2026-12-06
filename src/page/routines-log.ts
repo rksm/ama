@@ -107,6 +107,8 @@ export function openRoutinesLog(
     const sent = new Set<string>();
     const narrow = matchMedia(ONE_WINDOW);
     narrow.addEventListener("change", () => render(), { signal });
+    // A tab that shows again marks what it shows read (markRead).
+    document.addEventListener("visibilitychange", () => render(), { signal });
 
     const scoped = () =>
       store.routines.routines.filter(
@@ -330,10 +332,11 @@ export function openRoutinesLog(
 
     /**
      * Tells the server that Robert read the shown routines' new entries,
-     * while the view shows: beside the Ledger, or on a narrow screen, where
-     * only the active window shows, in that window.
+     * while the view shows: in a tab that shows, beside the Ledger, or on a
+     * narrow screen, where only the active window shows, in that window.
      */
     function markRead(shown: RoutineView[]): void {
+      if (document.visibilityState !== "visible") return;
       if (narrow.matches && !inActiveWindow(root)) return;
       for (const view of shown) {
         const newest = Math.max(

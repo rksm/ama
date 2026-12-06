@@ -40,11 +40,8 @@ test("GET names each routine's machine by its label, and an action reads them ag
   const mail = after.routines.find((r) => r.name === "mail-filer");
   expect(mail?.record?.trial).not.toBeNull();
   expect(mail?.log.at(-1)).toMatchObject({ kind: "you", action: "trial-on" });
-  // The pages heard the change; a read that finds no change sends nothing.
+  // The pages heard the change.
   expect(sent.at(-1)).toEqual(after);
-  const count = sent.length;
-  await routines.load();
-  expect(sent.length).toBe(count);
 });
 
 test("an older read that ends last does not replace a newer one", async () => {

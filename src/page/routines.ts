@@ -252,6 +252,12 @@ export function openRoutines(
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
     render();
+    // A cursor that the view restored moves the log book too, as onSelect
+    // does, once the frame mounted this view (routines-open.ts does so too).
+    queueMicrotask(() => {
+      const key = selectedItem()?.key;
+      if (key && !signal.aborted) followIn(logAddress(key));
+    });
     return { snapshot: () => undefined, restored: Promise.resolve() };
   }
 

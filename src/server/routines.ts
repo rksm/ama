@@ -93,8 +93,6 @@ export class Routines {
   /** The number of the last read that started, and of the last one applied, so an older read never replaces a newer one. */
   private started = 0;
   private applied = 0;
-  /** The routines and errors of the last change sent, as JSON, so an unchanged read sends none. */
-  private sent = "";
 
   /** `watched` says whether a page is open, which the minute's read needs. */
   constructor(
@@ -118,7 +116,7 @@ export class Routines {
     return { type: "routines", routines: this.json };
   }
 
-  /** Reads every machine's routines, and tells the pages when they changed. */
+  /** Reads every machine's routines, and tells the pages. */
   async load(): Promise<RoutinesJson> {
     const n = ++this.started;
     const read = await Promise.all(
@@ -133,15 +131,14 @@ export class Routines {
     );
     if (n < this.applied) return this.json;
     this.applied = n;
-    const first = !this.json.at;
     this.json = {
       routines: read.flatMap((r) => r.views ?? []),
       errors: read.flatMap((r) => (r.error ? [r.error] : [])),
       at: Date.now(),
     };
-    const sent = JSON.stringify([this.json.routines, this.json.errors]);
-    if (first || sent !== this.sent) this.store.routinesChanged(this.json);
-    this.sent = sent;
+    // Each read goes to the pages, also an unchanged one: their times, such
+    // as the week's funnel and "Today", move with it.
+    this.store.routinesChanged(this.json);
     return this.json;
   }
 
