@@ -2,16 +2,17 @@
 // headless Chrome: a test dashboard reads a scratch repo of routines with
 // `ama routine list --json` (machineRoutines in src/server/routines.ts), and
 // the page's pause, run, trial switch, correction, undo, "Start routine",
-// and talk to the keeper run `ama routine` there.
+// talk to the keeper, "allow for this routine", the mark of an unknown
+// action, and apply of a script change run `ama routine` there.
 //
 // The repo ($AMA_ROUTINES_DIR) holds one made-up routine, errand, whose
-// watch script finds nothing, and whose runs are fake agents. It is on, on
-// trial, and one tick has checked it. This process points HOME,
+// watch script finds nothing, and whose runs are fake agents outside the
+// sandbox. It is on, on trial, and one tick has checked it. This process points HOME,
 // AMA_CONFIG, and AMA_ROUTINES_DIR at the session's folder, so the
 // dashboard's machine commands read nothing of Robert's.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { chmod, writeFile } from "node:fs/promises";
+import { appendFile, chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { createRoutine } from "../src/runner/routines/files.ts";
@@ -88,6 +89,9 @@ beforeAll(async () => {
   await writeFile(join(folder, "watch"), "#!/bin/sh\n");
   await chmod(join(folder, "watch"), 0o755);
   await routine("resume", "errand");
+  // Only Claude Code keeps a sandbox (P19), so errand runs outside it.
+  await appendFile(join(repo, "SANDBOX.yaml"), "errand:\n  sandbox: off\n");
+  await routine("commit", "errand", "--sandbox");
   await routine("tick");
   dashboard = await startTestDashboard(session);
   base = dashboard.url.href;
@@ -248,3 +252,77 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
     JSON.parse(await session.ama(["agent", "get", "chores-keeper"])).closed,
   ).toBeNull();
 }, 180_000);
+
+/** Whether errand's view, read anew, passes `check`. */
+const errand = (check: string) =>
+  `fetch("/api/routines").then((r) => r.json()).then((j) => j.routines.find((v) => v.name === "errand")).then((v) => ${check})`;
+
+test("allow for this routine, a mark of an unknown action, and apply of a script change run on the machine", async () => {
+  // Run 2 asks for a permission, which "allow for this routine" answers
+  // and writes into may.run.
+  await routine("run", "errand");
+  await waitFor(
+    async () => (await routineView())?.record?.openRun === 2,
+    "run 2 opens",
+  );
+  await session.ama(["agent", "prompt", "errand-r2", "ask permission"]);
+  await load(new URL("agents/local/errand-r2", base).href);
+  const allow = ".conversation #run-verdict [data-allow]";
+  await slowly(`!!document.querySelector("${allow}")`);
+  await js(`document.querySelector("${allow}").click()`);
+  await slowly(errand(`v.settings.may.run.includes("make test")`));
+  await waitFor(
+    async () =>
+      JSON.parse(await session.ama(["agent", "get", "errand-r2"])).requests
+        .length === 0,
+    "the question's answer",
+  );
+
+  // The run asks for a script change, and its outside action loses its
+  // result: the once command dies after the intent.
+  const watch = join(session.dir, "new-watch");
+  await finish(
+    2,
+    [
+      `run printf '#!/bin/sh\\necho new\\n' > ${watch}`,
+      `run ${AMA} routine change watch ${watch} --reason 'Say new'`,
+      `run ${AMA} routine once mail-1 -- sh -c 'kill -9 $PPID'`,
+    ].join("\n"),
+  );
+  const view = await routineView();
+  expect(view?.unknown).toEqual(["mail-1"]);
+  expect(view?.changes.map((c) => c.state)).toEqual(["asks"]);
+
+  // The log book asks whether mail-1 happened.
+  await load(new URL("routines/log#routine=local/errand", base).href);
+  const unknown = `${LOG} #rows .entry.k-unknown`;
+  await until(`document.querySelector('${unknown} [data-answer="1"]')`);
+  await js(`document.querySelector('${unknown} [data-answer="1"]').click()`);
+  await slowly(errand(`v.unknown.length === 0`));
+  await until(`!document.querySelector("${unknown} .segs")`);
+
+  // apply waits for the end of an open run, and says so.
+  await routine("run", "errand");
+  await waitFor(
+    async () => (await routineView())?.record?.openRun === 3,
+    "run 3 opens",
+  );
+  await load(new URL("routines/local/errand", base).href);
+  const change = `${OPENED} [data-change] [data-act="apply"]`;
+  await until(`document.querySelector('${change}')`);
+  await js(`document.querySelector('${change}').click()`);
+  await slowly(
+    `document.querySelector("#echo")?.textContent.includes("run 3 of errand is open")`,
+  );
+  await finish(3);
+  await until(`document.querySelector('${change}')`);
+  await js(`document.querySelector('${change}').click()`);
+  await slowly(`!document.querySelector("${OPENED} [data-change]")`);
+  expect((await routineView())?.changes.map((c) => c.state)).toEqual([
+    "applied",
+  ]);
+  const repo = process.env.AMA_ROUTINES_DIR ?? "";
+  expect(await Bun.$`git -C ${repo} show HEAD:errand/watch`.text()).toBe(
+    "#!/bin/sh\necho new\n",
+  );
+}, 240_000);

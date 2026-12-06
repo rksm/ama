@@ -57,7 +57,6 @@ async function run(routine: string, n: number): Promise<void> {
       workspace: "routines",
       profile: fakeProfile(),
       routine: { name: routine, run: n },
-      sandbox: { sandbox: false, write: [], domains: [] },
     }),
   );
 }
@@ -152,7 +151,7 @@ test("the overview heads the run that waits and hides the other, and its segment
   expect(agents.some((k) => k?.includes("bike-watch-r7"))).toBe(true);
   expect(agents.some((k) => k?.includes("mail-filer-r31"))).toBe(false);
   expect(await text(".overview #rows tr.group .title")).toBe(WAITING_RUNS);
-  expect(await text('[data-ctl="routines"]')).toContain("2 wait");
+  expect(await text('[data-ctl="routines"]')).toContain("3 wait");
   await js(`document.querySelector('[data-ctl="routines"]').click()`);
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 });
