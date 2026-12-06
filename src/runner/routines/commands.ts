@@ -30,7 +30,7 @@ import {
   routineDir,
 } from "./files.ts";
 import { git } from "./git.ts";
-import { ownOutbox, writeRequest } from "./outbox.ts";
+import { ownOutbox, parseRequest, writeRequest } from "./outbox.ts";
 import {
   addEvents,
   addLines,
@@ -79,6 +79,10 @@ export const USAGE = `Usage:
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
+  ama routine tell KEY TEXT...
+      For a run only: tells Robert TEXT, once per KEY and routine: at once,
+      or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
+      1 to 100 letters, digits, and . _ : -. The tick sends it within a minute.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -301,6 +305,24 @@ const COMMANDS: Record<string, Command> = {
         ? "ama takes the verdict within a minute and tells Robert. End your turn now, and wait for his answer."
         : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
     );
+    return 0;
+  },
+
+  async tell(_m, _values, positionals, env) {
+    const [key, ...words] = positionals;
+    let request: ReturnType<typeof parseRequest>;
+    try {
+      request = parseRequest({
+        kind: "tell",
+        at: Date.now(),
+        key,
+        text: words.join(" "),
+      });
+    } catch (err) {
+      throw new UsageError(errorMessage(err));
+    }
+    await writeRequest(ownOutbox(env), request);
+    console.log("ama tells Robert within a minute, once for this key.");
     return 0;
   },
 };
