@@ -976,6 +976,24 @@ test("a routine's listener puts its lines into the inbox, and the next look afte
     expect(await look()).toBe("started");
     await stopListener(session, routine, env);
     expect(await look()).toBe("started");
+
+    // A new commit of the routine moves its copy (P27): the listener starts
+    // again from the new folder, which is no end.
+    const moved = join(root, "copy-2");
+    await mkdir(moved);
+    await writeFile(
+      join(moved, "listen"),
+      '#!/bin/sh\necho \'{"id":"e2"}\'\nexec sleep 600\n',
+      { mode: 0o755 },
+    );
+    const lookMoved = () =>
+      ensureListener(session, routine, moved, record, env);
+    expect(await lookMoved()).toBe("started");
+    for (let i = 0; i < 250 && !(await inbox()).includes('"e2"'); i++) {
+      await Bun.sleep(20);
+    }
+    expect(await inbox()).toContain('"id":"e2"');
+    expect(await lookMoved()).toBe("runs");
   } finally {
     await stopListener(session, routine, env);
   }

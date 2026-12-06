@@ -12,7 +12,7 @@
 
 import { spawn as spawnDetached } from "node:child_process";
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -489,9 +489,11 @@ export type Listener = "runs" | "started" | { ended: string };
  * job that exited. So the tick learns of an end, also of one with exit code
  * 0. A reboot removes the unit, which is no end of the listener. An end
  * frees the name and starts nothing, so that the tick starts the listener
- * again after the waits of a failed check (P11). `record` is ama's record
- * folder of the routine: the listener gets it as AMA_ROUTINE_DIR, and its
- * log and a launchd job's definition go there.
+ * again after the waits of a failed check (P11). A listener that runs from
+ * another folder than `folder` starts again from it, which is no end either:
+ * listen.folder in the record names the folder of the last start. `record`
+ * is ama's record folder of the routine: the listener gets it as
+ * AMA_ROUTINE_DIR, and its log and a launchd job's definition go there.
  */
 export async function ensureListener(
   session: string,
@@ -502,9 +504,17 @@ export async function ensureListener(
 ): Promise<Listener> {
   const unit = listenerName(session, routine);
   const state = await stateOf(unit, env);
+  const ranFrom = join(record, LISTEN_FOLDER);
   // A unit that ends is failed at the next look.
-  if (LIVE_STATES.includes(state) || state === "deactivating") return "runs";
-  if (state === "failed") {
+  if (LIVE_STATES.includes(state) || state === "deactivating") {
+    // The folder is a copy of the routine's last commit (P27), which moves
+    // with each commit, and a listener that runs an older copy starts again
+    // from the new one.
+    if ((await readFile(ranFrom, "utf8").catch(() => "")) === folder) {
+      return "runs";
+    }
+    await killNamed(unit, env);
+  } else if (state === "failed") {
     const log = Bun.file(join(record, LISTEN_LOG));
     // A negative start gives "" for a small file on macOS (seen on airy).
     const tail = await log
@@ -517,6 +527,7 @@ export async function ensureListener(
     await killNamed(unit, env);
     return { ended: tail.trimEnd().split("\n").slice(-5).join("\n") };
   }
+  await writeFile(ranFrom, folder);
   // The tick's PATH, which the launcher gives the tools of ama's package,
   // such as the flock of the event command. A unit's own PATH lacks them on
   // macOS (seen on airy).
@@ -598,6 +609,9 @@ export function stopListener(
 
 /** The file in a routine's record folder that takes the errors of its listener's last start. */
 const LISTEN_LOG = "listen.log";
+
+/** The file in a routine's record folder that names the folder of its listener's last start. */
+const LISTEN_FOLDER = "listen.folder";
 
 /** Sends SIGTERM to the runner alone, which then closes the agent. */
 export async function terminateRunner(
