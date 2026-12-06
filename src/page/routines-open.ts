@@ -47,6 +47,7 @@ import {
   dollars,
   funnel,
   logAddress,
+  next,
   span,
   sum,
 } from "./routines-text.ts";
@@ -256,7 +257,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       }
       fold();
       const record = view.record;
-      return `<h2 class="section">Last checks <span class="what">${record?.lastCheck ? `last ${esc(clock(record.lastCheck, now))}` : "none yet"}${record ? ` · next ${esc(clock(record.nextCheck, now))}` : ""}</span></h2>${lines.join("") || `<p class="empty">No check yet.</p>`}`;
+      return `<h2 class="section">Last checks <span class="what">${record?.lastCheck ? `last ${esc(clock(record.lastCheck, now))}` : "none yet"}${record ? ` · next ${esc(next(view, now))}` : ""}</span></h2>${lines.join("") || `<p class="empty">No check yet.</p>`}`;
     }
 
     function checkLine(c: CheckLine, now: number): string {

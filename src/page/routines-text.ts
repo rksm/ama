@@ -145,8 +145,10 @@ export function next(view: RoutineView, now: number): string {
     return r.paused.until === null
       ? "paused"
       : `paused to ${clock(r.paused.until, now)}`;
+  // A routine without `every` has no next check (nextCheck null).
+  if (r.nextCheck === null || !view.settings || view.settings.every === null)
+    return "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
-  if (!view.settings || view.settings.every === null) return "on events";
   return clock(Math.max(r.nextCheck, now), now);
 }
 
