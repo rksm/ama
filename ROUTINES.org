@@ -430,6 +430,8 @@ The pages, the routes, and the machine's side follow =docs/layout.md=: the pure 
 
 The palette's "Start routine" asks for the machine and a name, and whether the routine is sandboxed (D9). It makes the subfolder in the machine's repo, and starts an agent in it: the keeper (D2). The routine's record names it.
 
+The keeper starts with the profile, the model, and the effort of ~routines.keeper~ in the machine's =config.yaml=, such as ~{model: opus, effort: medium}~ (2026-12-07). Each of the three is optional. A flag of ~ama routine create~, ~keeper~, or ~correct --to keeper~ wins over it, and without either the keeper gets the profile ~claude~ with the profile's own model and effort. Robert's first keeper took 36 minutes, 20 of them model time, on his everyday Opus at effort xhigh. A correction's new agent (~--to new~) starts as its flags say, without ~routines.keeper~.
+
 1. The keeper asks what it needs, through the question form.
 2. It writes the scripts, =ROUTINE.md=, and test events for both outcomes: events that must wake a run, and events that must not.
 3. It proposes the routine's lines for =SANDBOX.yaml=. Robert answers the question with the diff (D11).
