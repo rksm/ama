@@ -16,7 +16,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 3. Write test events for both outcomes, in `test-events.jsonl`.
 4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
-6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
+6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees.
 7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
@@ -103,7 +103,7 @@ Propose them from the rehearsal's numbers, and say how you got each:
 - `dollars-per-week`: about one and a half times the rehearsal's cost per week.
 - `max-minutes` and `dollars-per-run`: from what one run has to do.
 
-When the rehearsal says that the price is unknown, do not make up a dollar value. Show Robert the tokens per run and per week (the runs a week times a run's tokens, plus the triage calls a week times a call's tokens), and ask him for `dollars-per-week` and `dollars-per-run`. Say whether the tokens are the routine's own average or ama's measurement, as the rehearsal does. A new routine has no weekly rate yet: then show him the tokens per run and per call, and the wakes he expects a week.
+When the rehearsal says that the price is unknown, do not make up a dollar value. Show Robert the tokens per run and per week (the runs a week times a run's tokens, plus the triage calls a week times a call's tokens), and ask him for `dollars-per-week` and `dollars-per-run` before your first commit, which needs them. Say whether the tokens are the routine's own average or ama's measurement, as the rehearsal does. A new routine has no weekly rate yet: then show him the tokens per run and per call, and the wakes he expects a week.
 
 ## SANDBOX.yaml
 
@@ -121,7 +121,7 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 ## Commit
 
-`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits. Commit each step that works after that, with a message that says what changed and why.
+`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits that Robert agreed to. Commit each step that works after that, with a message that says what changed and why.
 
 ## A correction
 

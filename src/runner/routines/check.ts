@@ -41,7 +41,21 @@ export async function runCheck(
       stderr: "pipe",
     });
   } catch (err) {
-    return fail("start", (err as Error).message);
+    // A missing program of the #! line, such as /bin/bash on NixOS, fails
+    // as ENOENT of the script itself, which exists.
+    const first = (
+      await Bun.file(file)
+        .text()
+        .catch(() => "")
+    ).split("\n")[0];
+    const missing =
+      (err as { code?: string }).code === "ENOENT" && first?.startsWith("#!");
+    return fail(
+      "start",
+      missing
+        ? `the program of its first line ${first} is missing`
+        : (err as Error).message,
+    );
   }
   // Only stderr's end is kept, and read for as long as the script runs: a
   // program that the script left behind may hold stderr open for good.
