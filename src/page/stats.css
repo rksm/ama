@@ -581,7 +581,7 @@
   .routine-line {
     display: grid;
     grid-template-columns:
-      minmax(16ch, 1fr) 9ch minmax(12ch, 20ch) 8ch 13ch 9ch 11ch 9ch
+      minmax(16ch, 1fr) 9ch minmax(12ch, 20ch) 13ch 7ch 9ch 11ch 9ch
       14ch;
     gap: 0 2ch;
     align-items: center;
@@ -644,7 +644,7 @@
       grid-template-columns: minmax(10ch, 1fr) repeat(2, 7ch) 8ch 9ch;
     }
     .routine-line {
-      grid-template-columns: minmax(12ch, 1fr) minmax(10ch, 16ch) 11ch 8ch 13ch;
+      grid-template-columns: minmax(12ch, 1fr) minmax(10ch, 16ch) 7ch 8ch 13ch;
     }
   }
   /* A phone shows each model's tokens and cost, without its prices. */

@@ -163,7 +163,7 @@ const MARKUP = `
   </section>
   <section>
     <h2 class="section">Routines in this span <span class="what" id="routines-note"></span></h2>
-    <div class="routine-line cols" aria-hidden="true"><span>Routine</span><span class="state">State</span><span>Runs</span><span class="n checks">Failed checks</span><span class="n events">Events → runs</span><span class="n">Cost</span><span class="n total">Since start</span><span class="n per">Per run</span><span class="n last">Last run</span></div>
+    <div class="routine-line cols" aria-hidden="true"><span>Routine</span><span class="state">State</span><span>Runs</span><span class="n checks">Failed checks</span><span class="n events">Events</span><span class="n">Cost</span><span class="n total">Since start</span><span class="n per">Per run</span><span class="n last">Last run</span></div>
     <div id="routine-lines"></div>
   </section>
 </main>`;
@@ -1742,7 +1742,7 @@ export function openStats(
             .map((e) => `${e.n} ${RUN_END_NAMES[e.end] ?? e.end}`)
             .join(", ");
           const bar = `<span class="parts" title="${esc(ends)}">${r.ends.map((e) => `<i style="--c:${RUN_END_COLORS[e.end]};flex:${e.n}"></i>`).join("")}</span>`;
-          return `<div class="routine-line" data-key="routine:${esc(r.key)}" data-page="${esc(page)}"><span class="who" title="${esc(`${r.name} on ${r.machine}`)}"><i class="key" style="--c:${routineColor(r.key)}"></i><a href="${esc(page)}">${esc(r.name)}</a><span class="machine">${esc(r.machine)}</span></span><span class="state">${esc(r.state)}</span><span class="runs"><span class="n">${fmt.num(r.runs)}</span>${bar}</span><span class="n checks">${fmt.num(r.failedChecks)}</span><span class="n events">${fmt.num(r.found)} → ${fmt.num(r.runs)}</span><span class="n">${esc(fmt.usd(r.cost))}</span><span class="n total">${esc(fmt.usd(r.total))}</span><span class="n per">${esc(fmt.usd(r.perRun))}</span><span class="n last">${r.lastRun === null ? "–" : esc(fmt.time(r.lastRun))}</span></div>`;
+          return `<div class="routine-line" data-key="routine:${esc(r.key)}" data-page="${esc(page)}"><span class="who" title="${esc(`${r.name} on ${r.machine}`)}"><i class="key" style="--c:${routineColor(r.key)}"></i><a href="${esc(page)}">${esc(r.name)}</a><span class="machine">${esc(r.machine)}</span></span><span class="state">${esc(r.state)}</span><span class="runs"><span class="n">${fmt.num(r.runs)}</span>${bar}</span><span class="n checks">${fmt.num(r.failedChecks)}</span><span class="n events">${fmt.num(r.found)}</span><span class="n">${esc(fmt.usd(r.cost))}</span><span class="n total">${esc(fmt.usd(r.total))}</span><span class="n per">${esc(fmt.usd(r.perRun))}</span><span class="n last">${r.lastRun === null ? "–" : esc(fmt.time(r.lastRun))}</span></div>`;
         })
         .join("");
     }

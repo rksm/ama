@@ -106,7 +106,10 @@ test("the filter's machine applies to every row, and its model only to the calls
 
 test("the facts: quiet runs, the funnel, the runs that waited for Robert, corrections, and messages", () => {
   expect(ROUTINE_FACTS.routineQuiet.of(week, now)[0]).toBe("33%");
-  expect(ROUTINE_FACTS.routineFunnel.of(week, now)[0]).toBe("5 → 2 → 4");
+  expect(ROUTINE_FACTS.routineFunnel.of(week, now)).toEqual([
+    "5",
+    "events found → 2 passed the gate → 4 runs",
+  ]);
   const [asked, note] = ROUTINE_FACTS.routineWaited.of(week, now);
   expect(asked).toBe("2");
   expect(note).toBe(

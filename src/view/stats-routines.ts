@@ -448,8 +448,8 @@ export const ROUTINE_FACTS = {
       const found = sum(rows.checks, (c) => c.found);
       const passed = sum(rows.checks, (c) => c.passed);
       return [
-        `${fmt.num(found)} → ${fmt.num(passed)} → ${fmt.num(rows.runs.length)}`,
-        "events found → passed the gate → runs",
+        fmt.num(found),
+        `events found → ${fmt.num(passed)} passed the gate → ${fmt.num(rows.runs.length)} runs`,
       ];
     },
   },
