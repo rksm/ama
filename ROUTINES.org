@@ -549,15 +549,15 @@ How the work runs:
 - [ ] ~ama routine change~, the approver's call with the model from the config, and the question to Robert on its no (D14, D37, P21, P25).
 - [ ] The trial's switch, and its rule that every outside action asks (D26, P5).
 
-** TODO 7: Messages [0/5]
+** DOING 7: Messages [4/5]
 - Needs: 2
-- Who:
-- Result:
+- Who: worker ~routines-messages~, 2026-12-06
+- Result: Commits 022a8b32 and 3cc5b2d3 on the branch ~routines-messages~. =src/runner/routines/messages.ts= is the tick's ~tell~ and a new seam ~digest~. The machine sends with Telegram's ~sendMessage~. A machine needs three keys in the section ~routines~ of its =config.yaml=: ~telegram.token-file~ (a file that holds only the bot's token), ~telegram.chat~ (the chat's ID), and ~dashboard~ (the tailnet address for the links). Without the token file or the chat, a message goes into the log book as ~not-sent~. A journal per machine (=.messages/journal.jsonl= in the session's routines folder) writes where a message goes before the send, and the result after it. A send without a result is ~unknown~ and never goes again (F15). The config knew no tailnet address: only the server's flag ~--tailnet-host~ (the module's ~tailnet.host~) and ~app.url~, which is null on Linux. So ~routines.dashboard~ is a new key. A link names the machine by its host name: that is the dashboard's label for its own machine (=src/main.ts=), and the label that Robert's =config.yaml= gives his other machines. A question links to its run's conversation, the digest to =/routines/log=, and every other message to =/routines/<machine>/<name>= (~routineAddress~ on the branch ~routines-pages~). The tick now tells an urgent event before the triage, with the event's ID as the key, so a tick after a crash does not tell it twice. Not covered: answer buttons in the chat, and a retry of a failed send. A failed send shows as ~failed~ in the log book, with Telegram's answer.
 - [ ] The bot's token and the chat in the Nix module and in =/etc/nixos=, on Robert's word (D18).
-- [ ] ~ama routine tell~, and the send from the machine.
-- [ ] The kinds of message, and the limit per day.
-- [ ] An urgent event's message, without a model (D32).
-- [ ] The digest.
+- [X] ~ama routine tell~, and the send from the machine.
+- [X] The kinds of message, and the limit per day.
+- [X] An urgent event's message, without a model (D32).
+- [X] The digest.
 
 ** TODO 8: The keeper, the rehearsal, and corrections [0/7]
 - Needs: 4, 5, 6
