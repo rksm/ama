@@ -9,11 +9,11 @@
 // from its own machine, so the server runs curl there, over SSH for another
 // machine, with the key on stdin and never on a command line.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { NoAnswer, runScript, shellQuote } from "../conversation/read.ts";
-import { type Env, quotaFile } from "../runner/paths.ts";
+import type { Env } from "../runner/paths.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   extractErrorDetail,
@@ -41,6 +41,7 @@ import {
   QuotaPolicyManager,
 } from "./quota-policy.ts";
 import type { ProxySessions } from "./quota-sessions.ts";
+import { writeRuntimeFile } from "./runtime-file.ts";
 
 /** How often the server looks whether a page is open and the answer old. */
 const TICK_MS = 60_000;
@@ -1082,58 +1083,13 @@ export type PushQuota = (
   snapshot: QuotaSnapshot,
 ) => Promise<void>;
 
-/**
- * Atomically writes the latest quota snapshot to the target's runtime folder
- * so local and remote agents can read it without calling the dashboard HTTP API.
- */
-export async function pushQuotaSnapshot(
+/** Writes the latest quota snapshot into the target's runtime folder, so local and remote agents read it without calling the dashboard HTTP API. */
+export function pushQuotaSnapshot(
   target: Target,
   snapshot: QuotaSnapshot,
   env: Env = process.env,
 ): Promise<void> {
-  const line = JSON.stringify(snapshot);
-  if (target.ssh === null) {
-    const file = quotaFile(env);
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${process.pid}.${crypto.randomUUID()}`;
-    await writeFile(tmp, `${line}\n`, { mode: 0o600 });
-    await rename(tmp, file);
-    return;
-  }
-  // JSON.stringify produces one line with no unescaped newlines, so it cannot
-  // terminate the quoted here-document early.
-  const script = [
-    "set -e",
-    'if [ -n "$AMA_RUNTIME_DIR" ]; then',
-    '  dir="$AMA_RUNTIME_DIR"',
-    'elif [ "$(uname -s)" = "Darwin" ]; then',
-    '  dir="/tmp/ama-$(id -u)"',
-    'elif [ -n "$XDG_RUNTIME_DIR" ]; then',
-    '  dir="$XDG_RUNTIME_DIR/ama"',
-    "else",
-    "  exit 1",
-    "fi",
-    'mkdir -p -m 700 "$dir"',
-    '[ -d "$dir" ] && [ -O "$dir" ]',
-    'tmp="$dir/quota.json.$$"',
-    `trap 'rm -f "$tmp"' EXIT`,
-    "umask 077",
-    `cat >"$tmp" <<'AMA_QUOTA'`,
-    line,
-    "AMA_QUOTA",
-    'mv -f "$tmp" "$dir/quota.json"',
-    "trap - EXIT",
-  ].join("\n");
-  const out = await runScript(
-    `${script}\n`,
-    target.ssh,
-    undefined,
-    `pushing quota to ${target.label}`,
-    10_000,
-  );
-  if (out === null) {
-    throw new Error(`could not write quota.json on ${target.label}`);
-  }
+  return writeRuntimeFile(target, "quota.json", JSON.stringify(snapshot), env);
 }
 
 /**
