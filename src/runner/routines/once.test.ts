@@ -26,6 +26,7 @@ beforeEach(async () => {
     AMA_AGENT: "mailer-r1",
   };
   state = routineStateDir(env.AMA_SESSION as string, "mailer", env);
+  env.AMA_ROUTINE_OUTBOX = outboxDir(state, 1);
   await mkdir(outboxDir(state, 1), { recursive: true });
 });
 afterEach(async () => {
@@ -78,9 +79,12 @@ test("once runs a key's command once, also across the tick and later runs", asyn
   // A later run reads the routine's actions from its own outbox.
   await mkdir(outboxDir(state, 2), { recursive: true });
   await writeActionsView(state, 2);
-  expect(await once("mail-1", send, { ...env, AMA_AGENT: "mailer-r2" })).toBe(
-    4,
-  );
+  const later = {
+    ...env,
+    AMA_AGENT: "mailer-r2",
+    AMA_ROUTINE_OUTBOX: outboxDir(state, 2),
+  };
+  expect(await once("mail-1", send, later)).toBe(4);
   expect(await Bun.file(count).text()).toBe("sent\n");
   expect(await unknownOfRun(state, 1)).toEqual([]);
   // A key that names a property of every object is a key as any other.
@@ -99,7 +103,11 @@ test("a key with an intent and no result runs nothing, and its run is unknown un
   });
   await mkdir(outboxDir(state, 2), { recursive: true });
   await writeActionsView(state, 2);
-  const run2 = { ...env, AMA_AGENT: "mailer-r2" };
+  const run2 = {
+    ...env,
+    AMA_AGENT: "mailer-r2",
+    AMA_ROUTINE_OUTBOX: outboxDir(state, 2),
+  };
   expect(await once("mail-2", send, run2)).toBe(3);
   await tick(2);
   expect(await Bun.file(count).exists()).toBe(false);

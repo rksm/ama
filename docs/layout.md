@@ -87,7 +87,7 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 - `triage.ts`: one call of a cheap model (Codex, `runCodex`) per event, which answers with one label.
 - `usage.ts`: the tokens and dollars of the triage calls and the runs, from `usage.jsonl`.
 - `runs.ts`: a run's start, the tick's look at an open run, its first prompt, the commit after a run with the undo of a closed file, and `keep`.
-- `outbox.ts`: the run's outbox, its strict parse, and how a run finds it (`AMA_AGENT` is `<routine>-r<n>`).
+- `outbox.ts`: the run's outbox, its strict parse, and how a run finds it (`AMA_ROUTINE_OUTBOX`, which `runner.ts` sets from the record's routine).
 - `sandbox.ts`: a run's start on Claude Code: the guard from `SANDBOX.yaml`, `may`, and the limits, and the permission mode.
 - `once.ts`: `ama routine once`, an outside action that runs once per key.
 - `change.ts`: a run's request to change a script, and the approver's call.
