@@ -21,7 +21,7 @@ test("the triage asks about one event and returns the model's label", async () =
   expect(asked).toHaveLength(1);
   const [{ prompt, schema }] = asked as [{ prompt: string; schema: object }];
   expect(prompt).toContain(triage.ask);
-  expect(prompt).toContain('"attachments": [');
+  expect(prompt).toContain("Rechnung.pdf");
   expect(schema).toMatchObject({
     properties: { label: { enum: ["invoice", "tax", NO_LABEL] } },
   });

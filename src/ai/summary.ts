@@ -50,12 +50,17 @@ Fields:
 
 // Features that a summary never needs. Off, they cannot load plugins,
 // install MCP dependencies, ask for MCP input, or start MCP apps. Codex
-// 0.166 has all four; it ignores a feature name it does not know.
+// 0.166 has all four; it ignores a feature name it does not know. Without
+// shell_tool and unified_exec, Codex 0.174 runs no command, so a call
+// cannot read files, which matters for text from outside, such as a
+// routine's events.
 const FEATURES_OFF = [
   "plugins",
   "skill_mcp_dependency_install",
   "tool_call_mcp_elicitation",
   "enable_mcp_apps",
+  "shell_tool",
+  "unified_exec",
 ].flatMap((name) => ["-c", `features.${name}=false`]);
 
 export const STATUSES = ["needs_you", "in_progress", "done"] as const;
