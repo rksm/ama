@@ -199,7 +199,10 @@ export async function createRoutine(
   return dir;
 }
 
-/** The names of the repo's routines: the subfolders of its last commit with a ROUTINE.md (P27). */
+/**
+ * The subfolders of the repo's last commit with a ROUTINE.md (P27), also
+ * those whose name is no routine's name.
+ */
 export async function listRoutines(repo: string, env: Env): Promise<string[]> {
   let files: string;
   try {
@@ -211,12 +214,10 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
   } catch {
     return [];
   }
-  // lessismore: a subfolder whose name is no routine's name is left out
-  // without a word. Revisit when Robert makes routines' folders by hand.
   return files
     .split("\0")
     .map((f) => /^([^/]+)\/ROUTINE\.md$/.exec(f)?.[1])
-    .filter((n): n is string => n !== undefined && routineNameError(n) === null)
+    .filter((n): n is string => n !== undefined)
     .sort();
 }
 

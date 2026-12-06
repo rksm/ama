@@ -191,7 +191,9 @@ export async function routineCommand(
 const COMMANDS: Record<string, Command> = {
   async list(m, values) {
     const now = Date.now();
-    for (const name of await routineNames(m)) {
+    const { names, refused } = await routineNames(m);
+    for (const error of refused) console.error(`ama routine list: ${error}`);
+    for (const name of names) {
       const view = await routineView(m, name, now);
       if (values.json) {
         console.log(JSON.stringify(view));

@@ -1,7 +1,7 @@
 // The tick's gate on a made-up routine, and ama's commit after a run. No
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -32,7 +32,7 @@ import {
   readSeen,
   writeRoutineRecord,
 } from "./store.ts";
-import { type Machine, routineContext, tickRoutine } from "./tick.ts";
+import { type Machine, routineContext, tick, tickRoutine } from "./tick.ts";
 
 let dir = "";
 let m: Machine;
@@ -540,4 +540,33 @@ test("ama routine event puts each line into the inbox as it comes", async () => 
   child.stdin.end();
   expect(await child.exited).toBe(1);
   expect(await readLines(state(), INBOX)).toEqual([{ id: "a" }, { id: "b" }]);
+});
+
+test("a folder with a bad name stops no other routine, and a routine that lost its ROUTINE.md lists as broken", async () => {
+  await routine(`every: 5m\n${LIMITS}`, "true");
+  await mkdir(join(m.repo, "Mail_Filer"));
+  await writeFile(join(m.repo, "Mail_Filer", "ROUTINE.md"), "---\n---\n");
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "by hand"], m.env);
+  expect(await tick(m, seams)).toEqual([]);
+  expect(await readLines(state(), CHECKS)).toHaveLength(1);
+
+  await git(m.repo, ["rm", "-q", "bike-watch/ROUTINE.md"], m.env);
+  await git(m.repo, ["commit", "-qm", "lost"], m.env);
+  const out: string[] = [];
+  const err: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((s) => out.push(s));
+  const error = spyOn(console, "error").mockImplementation((s) => err.push(s));
+  try {
+    expect(await routineCommand(["list", "--json"], m.env)).toBe(0);
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+  }
+  expect(out.map((l) => JSON.parse(l))).toMatchObject([
+    { name: "bike-watch", state: "broken", error: "ROUTINE.md is missing" },
+  ]);
+  expect(err).toEqual([
+    `ama routine list: bad routine name "Mail_Filer": use 1 to 24 lowercase letters, digits, and "-", not "-" first`,
+  ]);
 });
