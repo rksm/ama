@@ -1,12 +1,17 @@
 // The two blocks that ama adds to a run's conversation page (ROUTINES.org,
-// "The pages"): what woke the run, on top, and its verdict, at the end. A
+// "The pages"): what woke the run, on top, and its verdict, at the end, with
+// "allow for this routine" while the run asks for a permission (P10). A
 // run is an agent whose record names its routine and run (the record's
 // routine); the store's routines hold the run (routines-text.ts, runOf).
 // conversation.ts shows the blocks, and leaves them empty for any other
 // agent.
 
+import type { PendingQuestion } from "../conversation/question.ts";
+import type { RequestView } from "../runner/record.ts";
 import type { RoutineRun, RoutineView, Verdict } from "../view/routines.ts";
+import { askText } from "../view/view.ts";
 import { esc } from "./html.ts";
+import { routineAction } from "./routines-actions.ts";
 import {
   clock,
   dollars,
@@ -26,17 +31,51 @@ const VERDICT: Record<Verdict, string> = {
   unknown: "Unknown: a crash hit during an outside action",
 };
 
-/** The blocks of the run that an agent on `machine` is by its record's link, or empty texts for another agent. */
+/**
+ * The blocks of the run that an agent on `machine` is by its record's link,
+ * or empty texts for another agent. `question` is what the agent asks now:
+ * while it asks for a permission, the verdict block offers "allow for this
+ * routine" (P10), whose button names the request.
+ */
 export function runBlocks(
   machine: string,
   link: { name: string; run: number } | undefined,
+  question: PendingQuestion | RequestView | null,
 ): { woke: string; verdict: string } {
   const found = runOf(store.routines, machine, link);
   if (!found) return { woke: "", verdict: "" };
+  const permission =
+    question && "kind" in question && question.kind === "permission"
+      ? question
+      : null;
   return {
     woke: woke(found.view, found.run),
-    verdict: verdict(found.view, found.run),
+    verdict:
+      verdict(found.view, found.run) +
+      (permission
+        ? `<p class="allow">It asks: ${esc(askText(permission))} <button type="button" class="seg go" data-allow="${esc(permission.callId)}" title="Yes, and write the command into may in ROUTINE.md, so later runs do it without asking">allow for this routine</button></p>`
+        : ""),
   };
+}
+
+/** A click in the verdict block: its "allow for this routine" sends the allow (P10). */
+export function allowForRoutine(
+  e: MouseEvent,
+  machine: string,
+  link: { name: string; run: number } | undefined,
+  signal: AbortSignal,
+): void {
+  const request = (e.target as Element).closest<HTMLElement>("[data-allow]")
+    ?.dataset.allow;
+  const found = runOf(store.routines, machine, link);
+  if (!request || !found) return;
+  void routineAction(
+    found.view,
+    "allow",
+    { run: found.run.n, request },
+    `Allowed it for ${found.view.name}: later runs do it without asking`,
+    signal,
+  );
 }
 
 function woke(view: RoutineView, run: RoutineRun): string {

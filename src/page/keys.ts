@@ -479,6 +479,11 @@ export const WINDOWS = {
       keys: [],
     },
     {
+      name: "routine-start",
+      label: "Start routine with its keeper",
+      keys: [],
+    },
+    {
       name: "status",
       label: "Open status and logs page",
       keys: [],
@@ -2853,6 +2858,7 @@ export const ROUTINES_LOG = [
         keys: ["a"],
       },
       { name: "wrong-result", label: "Correct wrong result", keys: ["w"] },
+      { name: "undo-change", label: "Undo change of routine", keys: ["u"] },
     ],
   },
   {

@@ -3,13 +3,16 @@
 // Ledger's window, and the log book beside it follows it. It shows the
 // routine's settings as segments, the trial's switch, the funnel of the
 // last 7 days by stage with the reasons of each drop, the last checks with
-// the reason of each that did not run, its sandbox entry, what it may do by
-// itself, its file, its memory, and its keeper.
+// the reason of each that did not run, the script changes that wait for
+// Robert with the approver's verdict (P21), its sandbox entry, each line of
+// what it may do by itself, which Robert can take out (P10), its file, its
+// memory, and its keeper.
 //
 // It is a page module as frame.ts says. The buffer holds the routine's key;
 // the routine is the store's. Each view has its selection, over the lines
 // that RET opens something from, and its keys, the Ledger's (ROUTINES).
 
+import type { MayKind } from "../server/routines.ts";
 import type { Change } from "../server/state.ts";
 import {
   type CheckLine,
@@ -21,6 +24,7 @@ import {
   conversationAddress,
   findMachine,
 } from "../view/view.ts";
+import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   followIn,
@@ -33,10 +37,12 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
+import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
   pauseOrResume,
   reloadRoutines,
+  routineAction,
   routineOf,
   runNow,
   talkToKeeper,
@@ -126,6 +132,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         settings(view),
         trial(view, now),
         funnelSection(view, now),
+        changes(view),
         checks(view, now),
         sandbox(view),
         files(view),
@@ -273,14 +280,62 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       const box = s.sandbox
         ? `in the sandbox: its commands write only its own files${s.write.length ? ` and ${s.write.map((w) => `<code>${esc(w)}</code>`).join(", ")}` : ""}, and reach ${s.domains.length ? s.domains.map((d) => `<code>${esc(d)}</code>`).join(", ") : "no domain"}`
         : `<span class="bad">outside the sandbox</span>: its runs have all of Robert's rights, on any harness`;
-      const items = [
-        ...(may?.write ?? []).map((w) => `write <code>${esc(w)}</code>`),
-        ...(may?.run ?? []).map((r) => `run <code>${esc(r)}</code>`),
+      // Each line of may, which "allow for this routine" adds to (P10), with
+      // RET or its button to take it out.
+      const line = (kind: MayKind, text: string) =>
+        `<div class="fact line" data-key="may ${kind} ${esc(text)}" data-may="${kind}" data-text="${esc(text)}"><span class="name">${kind}</span><span class="note"><code>${esc(text)}</code> <button type="button" class="seg" data-act="take-out" title="Take the line out of may in ROUTINE.md">take out</button></span></div>`;
+      const lines = [
+        ...(may?.write ?? []).map((w) => line("write", w)),
+        ...(may?.run ?? []).map((r) => line("run", r)),
       ];
       return `<h2 class="section">May do by itself</h2>
         <div class="fact"><span class="name">sandbox</span><span class="note">${box} <span class="dim">(SANDBOX.yaml)</span></span></div>
-        <div class="fact"><span class="name">by itself</span><span class="note">${items.length ? items.join(" · ") : "nothing beyond its folder"} <span class="dim">(ROUTINE.md, may)</span></span></div>
-        <div class="fact"><span class="name">asks first</span><span class="note">${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else${view.record?.trial ? "; on trial, every outside action asks" : ""}</span></div>`;
+        ${lines.join("") || `<div class="fact"><span class="name">by itself</span><span class="note">nothing beyond its folder <span class="dim">(ROUTINE.md, may)</span></span></div>`}
+        <div class="fact"><span class="name">asks first</span><span class="note">${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else${view.record?.trial ? "; on trial, every outside action asks" : ""}. "Allow for this routine" on a run's question adds a line here.</span></div>`;
+    }
+
+    /** The script changes that wait for Robert, with the approver's verdict and the diff (D14, P21). */
+    function changes(view: RoutineView): string {
+      const asks = view.changes.filter((c) => c.state === "asks");
+      if (!asks.length) return "";
+      return `<h2 class="section">Script changes <span class="what">wait for you</span></h2>${asks
+        .map((c) => {
+          const approver = c.approver
+            ? `The approver (${esc(c.approver.model)}) said ${c.approver.yes ? "yes" : "<b>no</b>"}: ${esc(c.approver.reason)}`
+            : "No approver answered.";
+          return `<div class="fact line" data-key="change ${esc(c.id)}" data-change="${esc(c.id)}"><span class="name">${esc(c.file)}</span><span class="note">${c.run === null ? "" : `run ${c.run}: `}${esc(c.reason)} ${approver}<pre class="diff">${esc(c.diff)}</pre><span class="segs"><button type="button" class="seg go" data-act="apply">apply</button> <button type="button" class="seg" data-act="reject">reject</button></span></span></div>`;
+        })
+        .join("")}`;
+    }
+
+    function answerChange(view: RoutineView, change: string, apply: boolean) {
+      void routineAction(
+        view,
+        "answer",
+        { change, apply },
+        `${apply ? "Applied" : "Rejected"} the change of ${view.name}`,
+        signal,
+      );
+    }
+
+    async function takeOut(view: RoutineView, kind: MayKind, text: string) {
+      const yes = await askConfirm(
+        {
+          question: `Take the line out of ${view.name}'s may?`,
+          title: `${kind} ${text}`,
+          detail: "The next run asks first again for what this line allowed.",
+          yes: "Take out",
+        },
+        signal,
+      );
+      if (yes)
+        await routineAction(
+          view,
+          "disallow",
+          { kind, line: text },
+          `Took ${kind} ${text} out of ${view.name}'s may`,
+          signal,
+        );
     }
 
     function files(view: RoutineView): string {
@@ -357,7 +412,19 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         );
         if (line === "keeper") talkToKeeper(root, view, signal);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
-        else echo("This line opens nothing", false, signal);
+        else if (el?.dataset.may)
+          void takeOut(view, el.dataset.may as MayKind, el.dataset.text ?? "");
+        else if (el?.dataset.change) {
+          const change = el.dataset.change;
+          openPalette(
+            [
+              { label: "apply", run: () => answerChange(view, change, true) },
+              { label: "reject", run: () => answerChange(view, change, false) },
+            ],
+            "The script change",
+            { signal },
+          );
+        } else echo("This line opens nothing", false, signal);
       }),
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
@@ -383,10 +450,29 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         place: start.place,
         run: RUN,
         items: ".line[data-key]",
+        dialogKey: confirmDialogKey,
       },
       signal,
     );
     bindKeys(savedKeys("routines"), savedKeys("palette"));
+
+    body.addEventListener(
+      "click",
+      (e) => {
+        const button = (e.target as Element).closest<HTMLElement>(
+          "button[data-act]",
+        );
+        const el = button?.closest<HTMLElement>(".line");
+        const view = routineOf(key);
+        if (!button || !el || !view) return;
+        const { act } = button.dataset;
+        if (act === "take-out")
+          void takeOut(view, el.dataset.may as MayKind, el.dataset.text ?? "");
+        else if (el.dataset.change && (act === "apply" || act === "reject"))
+          answerChange(view, el.dataset.change, act === "apply");
+      },
+      { signal },
+    );
 
     const hooks = {
       changed(change?: Change) {

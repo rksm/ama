@@ -6,10 +6,13 @@
 // what waits for Robert first: the phone's view of the routines.
 //
 // A run's question shows its answers in place, and a script change that
-// waits shows apply and reject. A day's quiet work is one grey line. A
-// result has "open run", and "wrong", whose form with its three targets
-// (D7) is a later step. The entries that were new when the view showed them
-// keep their dot, while the view tells the server that Robert read them.
+// waits shows the approver's verdict, its diff, and apply and reject. A
+// day's quiet work is one grey line. A result has "open run", and "wrong",
+// the correction's form with its three targets (routines-forms.ts, D7). A
+// change of the routine's folder, such as "Learned" after a correction,
+// shows its diff and an undo. The entries that were new when the view
+// showed them keep their dot, while the view tells the server that Robert
+// read them.
 //
 // It is a page module as frame.ts says. The buffer holds nothing of its
 // own: the routines are the store's.
@@ -22,6 +25,7 @@ import {
   findMachine,
 } from "../view/view.ts";
 import { act } from "./agent-panel.ts";
+import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   go,
@@ -37,6 +41,7 @@ import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES_LOG } from "./keys.ts";
 import { openPalette } from "./palette.ts";
 import { reloadRoutines, routineAction } from "./routines-actions.ts";
+import { askCorrection, routineFormKey } from "./routines-forms.ts";
 import {
   clock,
   counts,
@@ -252,9 +257,13 @@ export function openRoutinesLog(
         );
         if (entry.verdict === "done")
           segs.push(
-            `<button type="button" class="seg warn" data-act="wrong-result" title="Correct this result: the form with its three targets comes in a later step">wrong <kbd data-key="wrong-result"></kbd></button>`,
+            `<button type="button" class="seg warn" data-act="wrong-result" title="Correct this result: your line, to the run, the keeper, or a new agent">wrong <kbd data-key="wrong-result"></kbd></button>`,
           );
       }
+      if (entry.kind === "change")
+        segs.push(
+          `<button type="button" class="seg" data-act="undo-change" title="Undo the commit ${esc(entry.commit)}">undo <kbd data-key="undo-change"></kbd></button>`,
+        );
       if (waiting && entry.kind === "run" && segs.length === 1)
         segs.unshift(`<span class="dim">answer in the run</span>`);
       return segs;
@@ -303,8 +312,18 @@ export function openRoutinesLog(
           return `<b class="bad">Broke:</b> ${esc(entry.reason)}. It checks once an hour and says when it works again.`;
         case "works":
           return `Works again, after ${entry.failures} failed checks.`;
-        case "change":
-          return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${entry.files.map((f) => `<code>${esc(f)}</code>`).join(", ")}${entry.text ? `: ${esc(entry.text)}` : ""} <span class="dim">commit ${esc(entry.commit)}</span>`;
+        case "change": {
+          const files = entry.files.map((f) => `<code>${esc(f)}</code>`);
+          // A Learned entry's text is its title.
+          const text =
+            entry.text && entry.by !== "correction"
+              ? `: ${esc(entry.text)}`
+              : "";
+          const diff = entry.diff
+            ? `<pre class="diff">${esc(entry.diff)}</pre>`
+            : "";
+          return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} <span class="dim">commit ${esc(entry.commit)}</span>${diff}`;
+        }
         case "undone":
           return `Undid run ${entry.run}'s change of <code>${esc(entry.file)}</code>, and made it a request.`;
         case "asks": {
@@ -393,12 +412,39 @@ export function openRoutinesLog(
       );
     }
 
-    const wrong = () =>
-      echo(
-        "The correction of a result, with its three targets, comes in a later step",
-        false,
+    function wrong(line = selectedLine()): void {
+      if (line?.entry.kind !== "run" || line.entry.verdict !== "done") {
+        echo("No result selected", false, signal);
+        return;
+      }
+      askCorrection(line.view, line.entry.run, signal);
+    }
+
+    async function undo(line = selectedLine()): Promise<void> {
+      if (line?.entry.kind !== "change") {
+        echo("No change selected", false, signal);
+        return;
+      }
+      const { view, entry } = line;
+      const yes = await askConfirm(
+        {
+          question: `Undo the change of ${view.name}?`,
+          title: `${entry.files.join(", ")}, commit ${entry.commit}`,
+          detail:
+            "ama commits the change's reverse in the routine's folder, and the log book shows it.",
+          yes: "Undo",
+        },
         signal,
       );
+      if (yes)
+        await routineAction(
+          view,
+          "undo",
+          { commit: entry.commit },
+          `Undid ${entry.commit} of ${view.name}`,
+          signal,
+        );
+    }
 
     const screen = () =>
       root.clientHeight -
@@ -419,7 +465,8 @@ export function openRoutinesLog(
       recenter: () => recenter(),
       "open-run": () => openRun(),
       "answer-entry": () => answer(),
-      "wrong-result": wrong,
+      "wrong-result": () => wrong(),
+      "undo-change": () => void undo(),
       reload: () => void reloadRoutines(signal),
       overview: () => go(root, "/"),
       pins: openAllPins,
@@ -441,6 +488,7 @@ export function openRoutinesLog(
         place: start.place,
         run: RUN,
         items: "#rows .entry[data-key]",
+        dialogKey: (name) => routineFormKey(name) || confirmDialogKey(name),
       },
       signal,
     );
@@ -459,7 +507,8 @@ export function openRoutinesLog(
         if (button.dataset.answer !== undefined)
           answers(line)[Number(button.dataset.answer)]?.send();
         else if (button.dataset.act === "open-run") openRun(line);
-        else if (button.dataset.act === "wrong-result") wrong();
+        else if (button.dataset.act === "wrong-result") wrong(line);
+        else if (button.dataset.act === "undo-change") void undo(line);
       },
       { signal },
     );

@@ -151,6 +151,7 @@ import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import { openRoutines } from "./routines.ts";
+import { askStartRoutine } from "./routines-forms.ts";
 import { openRoutinesLog } from "./routines-log.ts";
 import { openRoutine } from "./routines-open.ts";
 import { openSearch } from "./search.ts";
@@ -1328,6 +1329,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
   routines: () => openRoutinesPage(),
+  "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,

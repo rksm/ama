@@ -7,6 +7,11 @@
 // agents stand for runs that the fixtures name, each with its record's
 // routine as a tick starts it: bike-watch run 7 asks a
 // question (the fake harness's Red or Blue), and mail-filer-r31 ended.
+//
+// The forms whose machine commands other workers build (start, correct,
+// undo, answer, disallow) post to the stand-in, whose `sent` shows what
+// the page sent. The last check starts bike-watch run 6, which asks for a
+// permission.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
@@ -32,6 +37,7 @@ setDefaultTimeout(CHECK_MS);
 
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
 let base = "";
+const backend = fixtureRoutinesBackend();
 
 const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
 const LOG = ".routines-log";
@@ -66,7 +72,7 @@ beforeAll(async () => {
   await run("mail-filer", 31);
   await session.reportAgent("bike-watch-r7", "fake", "blocked");
   dashboard = await startTestDashboard(session, 0, [], {
-    routines: fixtureRoutinesBackend(),
+    routines: backend,
   });
   base = dashboard.url.href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
@@ -171,4 +177,126 @@ test("a in the log book answers a run's question in place, and RET opens the run
   await press("RET");
   await until(`document.querySelector(".conversation #run-woke:not(:empty)")`);
   expect(await text(".conversation #run-woke")).toContain("What woke run");
+});
+
+/** The next call that the stand-in gets for an action of another worker's command, once the page's post arrives. */
+async function sentNext(action: string) {
+  for (let i = 0; i < 100 && backend.sent.at(-1)?.action !== action; i++)
+    await Bun.sleep(50);
+  return backend.sent.at(-1);
+}
+
+test("the palette's routine-start asks for the machine, a name, and the sandbox, and posts the start", async () => {
+  await routinesPage();
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await until(`document.getElementById("routine-start-dialog").open`);
+  // A name that createRoutine refuses keeps the form open with the rule.
+  await type("Tax");
+  await press("RET");
+  await until(
+    `document.querySelector("#routine-start-dialog [data-hint]").textContent.includes("lowercase")`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("routine-start-dialog").open`),
+  ).toBe(true);
+  await press("Backspace Backspace Backspace");
+  await type("tax-papers");
+  await press("RET");
+  await until(`!document.getElementById("routine-start-dialog").open`);
+  await until(`location.pathname.includes("tax-papers-keeper")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "tax-papers",
+    args: [true],
+  });
+});
+
+test("w on a result opens its correction, which goes to the run by default, and u undoes a Learned change", async () => {
+  await routinesPage();
+  await press("C-x o");
+  await until(`document.querySelector(".window.active > ${LOG}")`);
+  await js(
+    `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
+  );
+  await press("w");
+  await until(`document.getElementById("routine-correct-dialog").open`);
+  expect(
+    await js<string>(
+      `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,
+    ),
+  ).toBe("run");
+  await type("Wrong folder");
+  await js(
+    `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
+  );
+  await until(`!document.getElementById("routine-correct-dialog").open`);
+  expect(await sentNext("correct")).toMatchObject({
+    action: "correct",
+    args: [{ line: "Wrong folder", to: { kind: "run" } }],
+  });
+
+  const learned = `${LOG} #rows .entry.k-change`;
+  expect(await text(learned)).toContain("Learned");
+  expect(await text(`${learned} .diff`)).toContain("Auto/Versicherung");
+  await js(`document.querySelector("${learned}").click()`);
+  await press("u");
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
+  await until(`!document.querySelector("dialog:has(#confirm-question)").open`);
+  expect(await sentNext("undo")).toEqual({
+    action: "undo",
+    name: "mail-filer",
+    args: ["4c1d7b2"],
+  });
+});
+
+test("an opened routine applies a script change and takes a line out of may", async () => {
+  await routinesPage();
+  await press("n n RET");
+  await until(`document.querySelector("${OPENED} [data-change]")`);
+  expect(await text(`${OPENED} [data-change]`)).toContain(
+    "sends the listings' text",
+  );
+  await js(`document.querySelector("${OPENED} [data-change]").click()`);
+  await press("RET");
+  await until(`document.getElementById("palette").open`);
+  await type("apply");
+  await press("RET");
+  await until(`!document.querySelector("${OPENED} [data-change]")`);
+
+  await press("q");
+  await until(`document.querySelector(".window.active > ${LEDGER}")`);
+  await press("p RET");
+  await until(`document.querySelector("${OPENED} [data-may]")`);
+  expect(await text(`${OPENED} #title`)).toBe("mail-filer");
+  await js(`document.querySelector("${OPENED} [data-may]").click()`);
+  await press("RET");
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
+  await until(`!document.querySelector("${OPENED} [data-may]")`);
+  expect(await sentNext("disallow")).toEqual({
+    action: "disallow",
+    name: "mail-filer",
+    args: ["write", "~/Documents/**"],
+  });
+});
+
+test("a run that asks for a permission offers allow for this routine in its verdict block", async () => {
+  await run("bike-watch", 6);
+  await session.ama(["agent", "prompt", "bike-watch-r6", "ask permission"]);
+  await load(new URL("/agents/local/bike-watch-r6", base).href);
+  const allow = ".conversation #run-verdict [data-allow]";
+  await until(`document.querySelector("${allow}")`);
+  const request = await js<string>(
+    `document.querySelector("${allow}").dataset.allow`,
+  );
+  await js(`document.querySelector("${allow}").click()`);
+  expect(await sentNext("allow")).toEqual({
+    action: "allow",
+    name: "bike-watch",
+    args: [6, request],
+  });
 });

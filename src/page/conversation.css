@@ -2134,3 +2134,16 @@
     color: var(--done);
   }
 }
+/* "Allow for this routine" in the verdict block (routines-run.ts, P10). */
+@scope (.conversation) {
+  .run-block .allow button {
+    margin-left: 0.5ch;
+    font: 13px / 20px var(--mono);
+    color: var(--done);
+    background: var(--bg);
+    border: 1px solid color-mix(in oklab, var(--done) 50%, transparent);
+    border-radius: 3px;
+    padding: 0 1ch;
+    cursor: pointer;
+  }
+}

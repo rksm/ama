@@ -347,3 +347,27 @@
     }
   }
 }
+
+/* The forms of the Routines pages (routines-forms.ts): "Start routine" and a
+   result's correction. They live in the page's body, outside the roots. */
+.routine-form :is(input[type="text"], select, textarea) {
+  display: block;
+  width: 100%;
+  margin: 4px 0 8px;
+  font: inherit;
+}
+.routine-form textarea {
+  resize: vertical;
+}
+.routine-form label.check {
+  display: block;
+}
+.routine-form [data-hint] {
+  margin-top: -4px;
+}
+.routine-form .agent-fields {
+  margin: 4px 0 0 3ch;
+}
+.routine-form fieldset:has(input[value="agent"]:not(:checked)) .agent-fields {
+  display: none;
+}

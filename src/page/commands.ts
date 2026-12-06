@@ -606,6 +606,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "open-run": { mx: "routine-open-run", section: "Routines" },
   "answer-entry": { mx: "routine-answer", section: "Routines" },
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },
+  "undo-change": { mx: "routine-undo-change", section: "Routines" },
+  "routine-start": { mx: "routine-start", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },

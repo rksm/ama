@@ -251,7 +251,7 @@ import {
   resumeClosed,
   resumeCommand,
 } from "./resume.ts";
-import { runBlocks } from "./routines-run.ts";
+import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
   moveAgent,
@@ -2321,6 +2321,14 @@ export function openConversation(
       toggleMenu("quota", showQuotaMenu),
     );
     byId("folder").addEventListener("click", copyFolder);
+    byId("run-verdict").addEventListener("click", (e) =>
+      allowForRoutine(
+        e,
+        shownAgent().machine,
+        agentMessage?.agent?.record.runner.routine,
+        signal,
+      ),
+    );
 
     /** Opens a segment's menu, or closes it when it is open. */
     function toggleMenu(id: string, open: () => void): void {
@@ -7243,6 +7251,7 @@ export function openConversation(
       const blocks = runBlocks(
         shownAgent().machine,
         agentMessage?.agent?.record.runner.routine,
+        agentMessage?.agent?.question ?? null,
       );
       for (const [id, html] of [
         ["run-woke", blocks.woke],
