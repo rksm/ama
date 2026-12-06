@@ -243,6 +243,8 @@ export interface RoutineRecord {
   keeperTold: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
+  /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
+  readUntil: number;
   /**
    * The limit that kept the last tick from starting a run, such as "2 of 2
    * runs today", or null. A routine with waiting events and a limit is
@@ -385,6 +387,8 @@ export type LogEntry = {
       commit: string;
       /** "Learned" after a correction; the approver's or the run's reason. */
       text: string | null;
+      /** The commit's diff, which the log book shows with its undo, when the machine sends it. */
+      diff?: string;
     }
   /** ama undid a run's change of a closed file, and made it a request (P18). */
   | { kind: "undone"; run: number; file: string; change: string }
@@ -461,6 +465,10 @@ export interface RoutineView {
   runs: RoutineRun[];
   /** The newest entries of the log book, newest last. */
   log: LogEntry[];
+  /** The text of memory.md, or null when the routine has none. */
+  memory: string | null;
+  /** The script changes that wait for Robert, and the newest others, newest last. */
+  changes: ScriptChange[];
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +542,20 @@ export function routineNameError(name: string): string | null {
     ? null
     : `bad routine name ${JSON.stringify(name)}: use 1 to 24 lowercase letters, digits, and "-", not "-" first`;
 }
+
+/** A routine's name across the machines: <machine>/<name>. */
+export const routineKey = (r: { machine: string; name: string }) =>
+  `${r.machine}/${r.name}`;
+
+/** The opened routine's page on the dashboard, which the runner's messages link to too (P23). */
+export const routineAddress = (r: { machine: string; name: string }) =>
+  `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
+
+/** The log book's page: of one routine, or of all with null. */
+export const logAddress = (key: string | null) =>
+  key === null
+    ? "/routines/log"
+    : `/routines/log#routine=${encodeURIComponent(key)}`;
 
 /** The ID of a routine's run's agent. */
 export function runAgentId(routine: string, n: number): string {

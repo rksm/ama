@@ -344,6 +344,26 @@ test("a reboot between two ticks resumes the run's agent", async () => {
   expect((await idle("rebooted-r1")).closed).toBeNull();
 }, 120_000);
 
+test("trial switches, read marks the log book, and show prints the memory and the script changes", async () => {
+  await routine("pages");
+  await ok(["routine", "trial", "pages", "off"]);
+  expect((await record("pages")).trial).toBeNull();
+  await ok(["routine", "trial", "pages", "on"]);
+  expect((await record("pages")).trial).not.toBeNull();
+  await ok(["routine", "read", "pages", "--until", "2000000000000"]);
+  expect((await record("pages")).readUntil).toBe(2_000_000_000_000);
+  const view = JSON.parse(await ok(["routine", "show", "pages"]));
+  expect(view.memory).toBe("");
+  expect(view.changes).toEqual([]);
+  // Robert's own entries, among those that the turn-on writes too.
+  const yours = view.log.filter((e: { kind: string }) => e.kind === "you");
+  expect(yours.map((e: { action: string }) => e.action)).toEqual([
+    "on",
+    "trial-off",
+    "trial-on",
+  ]);
+});
+
 /** The prompts that the fake agent got, from its runner's log. */
 const prompts = async (id: string) =>
   Bun.file(join(agentDir(paths, id), "runner.log"))
@@ -468,18 +488,16 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   expect(await Bun.file(join(folder, "memory.md")).text()).toBe("");
 
   // To the keeper and to a new agent: the summary with the run's link.
-  await ok([
-    "routine",
-    "correct",
-    name,
-    "1",
-    "--to",
-    "keeper",
-    "wrong",
-    "again",
-  ]);
+  // The dashboard sends the line on stdin, as "-".
+  const toKeeper = await ama(
+    ["routine", "correct", name, "1", "--to", "keeper", "-"],
+    {},
+    "wrong again\n",
+  );
+  expect(toKeeper.code).toBe(0);
   await idle("fixer-keeper");
   expect(await prompts("fixer-keeper")).toContain("[run 1](ama:fixer-r1)");
+  expect(await prompts("fixer-keeper")).toContain("wrong again");
   const fresh = JSON.parse(
     await ok([
       "routine",
