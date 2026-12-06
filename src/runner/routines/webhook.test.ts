@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveWebhook, webhookSecret } from "./webhook.ts";
@@ -19,7 +19,10 @@ test("the secret is written once, readable only by its owner", async () => {
   const secret = await webhookSecret(file);
   expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
   expect(await webhookSecret(file)).toBe(secret);
+  expect(await readdir(dir)).toEqual(["webhook-secret"]);
   expect((await stat(file)).mode & 0o777).toBe(0o600);
+  await writeFile(file, "");
+  expect(webhookSecret(file)).rejects.toThrow("holds no secret");
 });
 
 test("a POST to the secret path prints one event line, and every other request gets a 404", async () => {

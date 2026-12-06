@@ -109,16 +109,17 @@ in
   };
 
   config = lib.mkMerge [
-    (lib.mkIf cfg.enable {
+    (lib.mkIf (cfg.enable || cfg.routines.enable) {
       # The same executable runs the CLI and the machine commands: `ama agents`,
-      # `ama agent start`.
+      # `ama agent start`, and the routines' `ama routine webhook`.
       home.packages = [ cfg.package ];
 
       # Each agent's runner is a systemd user unit, and without lingering
-      # systemd stops them all at the user's last logout. Home-manager cannot
-      # turn lingering on, so the module warns when NixOS leaves it off. On
-      # macOS a runner is a launchd job of the user's Background domain, which
-      # needs nothing here (BRIEF.org, "launchd and the Macs").
+      # systemd stops them all at the user's last logout, and starts the
+      # routines' timer only at a login. Home-manager cannot turn lingering
+      # on, so the module warns when NixOS leaves it off. On macOS a runner is
+      # a launchd job of the user's Background domain, which needs nothing
+      # here (BRIEF.org, "launchd and the Macs").
       warnings =
         let
           user = config.home.username;
@@ -129,8 +130,10 @@ in
             && args ? osConfig
             && (args.osConfig.users.users.${user}.linger or null) != true
           )
-          "services.all-my-agents: lingering is off for ${user}, so every agent closes at the last logout. Set users.users.${user}.linger = true.";
+          "services.all-my-agents: lingering is off for ${user}, so every agent closes at the last logout, and the routines' tick runs only while ${user} is logged in. Set users.users.${user}.linger = true.";
+    })
 
+    (lib.mkIf cfg.enable {
       # The service starts and stops with the desktop session, because xdg-open
       # needs the session's WAYLAND_DISPLAY, DISPLAY, and XDG_CURRENT_DESKTOP.
       # A service keeps the environment that it started with, and with
@@ -205,6 +208,9 @@ in
         Service = {
           Type = "oneshot";
           ExecStart = lib.escapeShellArgs tick;
+          # A oneshot service waits for ever by default, and a tick that hangs
+          # would hold back every later one.
+          TimeoutStartSec = "15min";
           # The user manager logs a start and an end of each tick at the level
           # info, 4320 lines a day. Only failures and the tick's own output
           # reach the journal.

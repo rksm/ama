@@ -7,7 +7,8 @@
 // in the routine's folder, where a run could read it.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { link, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage } from "../../shared/errors.ts";
@@ -59,9 +60,17 @@ export async function webhookCommand(
     return 2;
   }
   const file = join(dir, SECRET_FILE);
-  serveWebhook(port, await webhookSecret(file), (line) =>
-    process.stdout.write(`${line}\n`),
-  );
+  // A blocking write, so that a request gets its 202 only once its line is
+  // out, and a reader that lags holds the sender back. A reader that is gone
+  // ends the listener: no request gets a 202 for a lost line.
+  serveWebhook(port, await webhookSecret(file), (line) => {
+    try {
+      writeSync(1, `${line}\n`);
+    } catch (error) {
+      console.error(`ama routine webhook: ${errorMessage(error)}`);
+      process.exit(1);
+    }
+  });
   console.error(
     `ama routine webhook: takes POSTs on 127.0.0.1:${port}, under the path in ${file}`,
   );
@@ -69,17 +78,24 @@ export async function webhookCommand(
   return new Promise(() => {});
 }
 
-/** The secret in the file, which this writes first when it is missing. */
+/**
+ * The secret in the file, which this writes first when it is missing. The
+ * secret goes in under its name whole, by a link from a file of its own, so
+ * that a kill never leaves an empty secret, which would open the path "/".
+ */
 export async function webhookSecret(file: string): Promise<string> {
+  const own = `${file}.${process.pid}`;
+  await writeFile(own, randomBytes(32).toString("base64url"), { mode: 0o600 });
   try {
-    await writeFile(file, randomBytes(32).toString("base64url"), {
-      mode: 0o600,
-      flag: "wx",
-    });
+    await link(own, file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  } finally {
+    await rm(own);
   }
-  return (await readFile(file, "utf8")).trim();
+  const secret = (await readFile(file, "utf8")).trim();
+  if (secret.length < 32) throw new Error(`${file} holds no secret`);
+  return secret;
 }
 
 /**
@@ -110,8 +126,10 @@ export function serveWebhook(
       } catch {
         // Text stays text.
       }
-      // lessismore: the headers stay out of the event. Revisit when a sender
-      // names what matters only in a header, as GitHub's X-GitHub-Event does.
+      // lessismore: the headers stay out of the event, so a sender's retry
+      // gets a new ID and passes the seen-list. Revisit when a sender names
+      // what matters only in a header, as GitHub's X-GitHub-Event and
+      // X-GitHub-Delivery do.
       print(JSON.stringify({ id: crypto.randomUUID(), body }));
       return new Response(null, { status: 202 });
     },

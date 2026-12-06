@@ -227,7 +227,8 @@ async function stateOf(unit: string, env: Env): Promise<string> {
     if (state === undefined) return "inactive";
     if (state === "running") return "active";
     const ran = !/^\tlast exit code = \(never exited\)$/m.test(stdout);
-    return ran ? "failed" : "activating";
+    const starts = state === "spawn scheduled" || state === "xpcproxy";
+    return starts && !ran ? "activating" : "failed";
   }
   return (await systemctl(["is-active", unit], env)).trim() || "inactive";
 }
@@ -416,7 +417,8 @@ async function killNamed(unit: string, env: Env): Promise<void> {
     await systemctl(["kill", "--signal=KILL", unit], env);
   }
   const deadline = Date.now() + GONE_WAIT_MS;
-  for (let state = ""; state !== "inactive"; state = await stateOf(unit, env)) {
+  let state = await stateOf(unit, env);
+  while (state !== "inactive") {
     // A unit without --collect, as a listener's, stays failed after the kill.
     if (state === "failed" && !LAUNCHD) {
       await systemctl(["reset-failed", unit], env);
@@ -425,6 +427,7 @@ async function killNamed(unit: string, env: Env): Promise<void> {
       throw new Error(`the unit ${unit} does not go away`);
     }
     await Bun.sleep(20);
+    state = await stateOf(unit, env);
   }
 }
 
@@ -478,7 +481,8 @@ export type Listener = "runs" | "started" | { ended: string };
  * Makes sure that the routine's listener runs (ROUTINES.org, "Pushed
  * events", P22). The unit runs the folder's `listen`, and each line that it
  * prints goes to `ama routine event <routine>`, which puts it into the inbox.
- * The unit ends with a failure whenever `listen` ends, and stays so: systemd
+ * The unit ends with a failure whenever `listen` or the event command ends,
+ * and stays so: systemd
  * keeps a failed unit that started without --collect, and launchd keeps a
  * job that exited. So the tick learns of an end, also of one with exit code
  * 0. A reboot removes the unit, which is no end of the listener. An end
@@ -499,11 +503,15 @@ export async function ensureListener(
   // A unit that ends is failed at the next look.
   if (LIVE_STATES.includes(state) || state === "deactivating") return "runs";
   if (state === "failed") {
-    const log = await readFile(join(record, LISTEN_LOG), "utf8").catch(
-      () => "",
-    );
+    const tail = await Bun.file(join(record, LISTEN_LOG))
+      .slice(-4096)
+      .text()
+      .catch(() => "");
+    // lessismore: a crash of the tick between this free and its note of the
+    // failed check skips the check's wait once. Revisit when the tick's
+    // look and start of a listener become two calls.
     await killNamed(unit, env);
-    return { ended: log.trimEnd().split("\n").slice(-5).join("\n") };
+    return { ended: tail.trimEnd().split("\n").slice(-5).join("\n") };
   }
   const vars = {
     ...unitVars(env),
@@ -512,14 +520,16 @@ export async function ensureListener(
   };
   // The errors of each start go to a log of their own, in place of the
   // journal, which loses the unit of a line whose process ended at once.
-  // The event command runs this code, so a listener moves to a live commit
-  // only at its next start.
+  // When either side of the pipe ends, the SIGKILL of the process group
+  // ends the other side and fails the unit, since a listener whose event
+  // command died would lose each line. The event command runs this code,
+  // so a listener moves to a live commit only at its next start.
   // lessismore: the log grows while the listener runs. Revisit when a
   // listener writes much to stderr.
   const command = [
     "/bin/sh",
     "-c",
-    `exec 2>"$AMA_ROUTINE_DIR/${LISTEN_LOG}"; { ./listen; echo "the listener ended with exit code $?" >&2; } | "$@"; exit 1`,
+    `exec 2>"$AMA_ROUTINE_DIR/${LISTEN_LOG}"; { ./listen; echo "the listener ended with exit code $?" >&2; } | { "$@"; echo "ama routine event ended with exit code $?" >&2; kill -KILL 0; }; exit 1`,
     "ama-listen",
     ...SELF,
     "routine",
