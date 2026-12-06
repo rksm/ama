@@ -133,7 +133,7 @@ Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questi
 
 * Proposals
 
-The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P27 are new, and he has not decided them.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P29 are new, from the build on 2026-12-06, and he has not decided them. The build treats them as accepted until he does.
 
 | ID  | Proposal |
 |-----+----------|
@@ -164,6 +164,8 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P25 | Without a named approver (D37), every request to change a script goes to Robert. |
 | P26 | A run talks to ama only through files. Each run has one outbox folder in ama's state folder, which the sandbox lets it write. ~ama routine done~, ~tell~, ~once~, and ~change~ write a request file there, and the tick acts on it outside the sandbox, within a minute. A sandboxed run gets no Unix socket: the sandbox refuses them on Linux, and to open them would also open the runner's own commands and D-Bus. A run outside the sandbox uses the same outbox, so there is one path. The meta agent decided this on 2026-12-06 from step 0's sandbox trial, while Robert was away. It replaces the Design's sentence that a command of ama inside the sandbox reaches the runner. A sandboxed run therefore cannot start a worker or show an artifact. |
 | P27 | The tick sees a routine only as of the repo's last commit. It copies the routine's subfolder as of that commit into ama's state folder, which no sandboxed run can write, and runs =watch= and =listen= there. The copy leaves out the files that a run may write, and its name comes from a hash of the rest. A run's commit then never moves the copy, and a listener starts again only when a script or a helper file changed. The tick reads =ROUTINE.md= as data from the last commit. The scripts' own notes, =state/=, move into ama's state folder and are linked into the copy. The reason: Claude Code's sandbox cannot keep a run from creating a new file in its working folder, and a planted file such as =json.py= would run outside the sandbox when the watch script next starts there. A check of the folder before each check could be raced by a run. The keeper's and Robert's changes take effect at their commit, for which ~ama routine commit~ exists. The meta agent decided this on 2026-12-06 from the sandbox worker's review, while Robert was away. It changes P1 (no =state/= in the subfolder) and D33's "ama commits each of its changes" into a commit that the keeper asks for. |
+| P28 | While a limit holds a routine (the state ~waiting~), the tick asks no model, as during a pause (P9). It still checks and keeps the events, and the triage waits until the limit lets go. An urgent event still tells Robert at once (D32). Without this rule the triage would go on calling a model, up to 20 times per tick (P24), after the share is used up. |
+| P29 | Only the pools that a routine uses count for its share (D35): the pool of its run's model and the pool of its triage's model. A pool that serves neither leaves the routine alone. A machine that never got a quota snapshot from a dashboard starts no run, since it then knows no price and no pool. |
 
 * Design
 
@@ -475,13 +477,14 @@ On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. 
 
 * Open points
 
-Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers are D9 to D37. O4 waits for step 0 (D16), and O9 for the screenshots of step 4. O20 is new.
+Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers are D9 to D37. O4 waits for step 0 (D16), and O9 for the screenshots of step 4. O20 and O21 are new.
 
 | ID  | Point |
 |-----+-------|
 | O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). |
 | O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
 | O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. What the meta agent found on 2026-12-06 is F23: the cluster's login needs no deploy, but no login of the kubeconfig works today, so Robert must name the cluster and renew its login. |
+| O21 | The wait on a low forecast (P13) is not built. A machine knows only its own calls' tokens. Prices, pools, and the accounts' use come from the quota snapshot that a dashboard writes, and a dashboard fetches quota only while Robert looks, so the snapshot's forecast can be hours old. Two ways: the dashboard fetches quota on its timer while a routine is on, or the machine asks the proxy itself with the management key. Robert also says what an old snapshot means: wait, or go on. Until then only the share of D35 holds the routines back. |
 
 * Steps
 
