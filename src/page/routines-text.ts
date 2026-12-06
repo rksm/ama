@@ -56,6 +56,22 @@ export function localTimes(text: string, now: number): string {
   );
 }
 
+/**
+ * What a routine that is on waits for while its batch holds the events that
+ * passed its gate (gate.ts, batchOver), such as "2 events wait for the batch
+ * until 22:31", or null.
+ */
+export function batchNote(view: RoutineView, now: number): string | null {
+  const r = view.record;
+  const first = r?.waiting[0];
+  const batch = view.settings?.gate.batch ?? 0;
+  if (view.state !== "on" || !r || r.openRun !== null || !first) return null;
+  const until = first.at + batch;
+  if (until <= now) return null;
+  const n = r.waiting.length;
+  return `${n === 1 ? "1 event waits" : `${n} events wait`} for the batch until ${clock(until, now)}`;
+}
+
 /** A day's heading in the log book, such as "Today, Sun 6 Dec". */
 export function dayTitle(day: string, now: number): string {
   const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
