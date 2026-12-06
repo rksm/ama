@@ -34,12 +34,14 @@ import {
   parents,
   turnOwner,
 } from "../view/outline.ts";
+import { quotaTime } from "../view/quota.ts";
 import {
   ALL_STATUSES,
   age,
   agentAge,
   aiOnly,
   buildView,
+  cacheState,
   canMarkUnread,
   closedAddress,
   conversationAddress,
@@ -305,12 +307,15 @@ interface View extends Filters {
   collapsed: string[];
   /** One line per agent row, for small screens and long lists. */
   compact: boolean;
+  /** The prompt cache's pill on the rows of idle agents (cachePill), t C. */
+  showCache: boolean;
 }
 
 const DEFAULTS: View = {
   ...DEFAULT_FILTERS,
   collapsed: [],
   compact: false,
+  showCache: false,
 };
 
 /**
@@ -324,6 +329,7 @@ interface Memory {
   query?: unknown;
   collapsed?: unknown;
   compact?: unknown;
+  showCache?: unknown;
 }
 
 /**
@@ -470,13 +476,14 @@ export function openOverview(
     if (savedFiltersPerTab()) {
       const kept = (memory ?? legacyMemory()) as Memory;
       if (!query && typeof kept.query === "string") query = kept.query;
-      const { collapsed, compact } = kept;
+      const { collapsed, compact, showCache } = kept;
       if (
         Array.isArray(collapsed) &&
         collapsed.every((key) => typeof key === "string")
       )
         view.collapsed = collapsed;
       if (typeof compact === "boolean") view.compact = compact;
+      if (typeof showCache === "boolean") view.showCache = showCache;
     }
     const urlParams = new URLSearchParams(query);
     if (urlParams.size) {
@@ -516,6 +523,7 @@ export function openOverview(
         query,
         collapsed: [...view.collapsed],
         compact: view.compact,
+        showCache: view.showCache,
       } satisfies Memory);
     }
 
@@ -860,7 +868,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -913,9 +921,29 @@ export function openOverview(
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
+    }
+
+    /**
+     * With t C, how long an idle agent's prompt cache still holds, so that a
+     * quick answer goes out while it is cheap: "cache 41m", amber under 10
+     * minutes, and red "cold · 211k" once it expired (BRIEF.org, "Page").
+     * Nothing while the agent works or for an unknown life.
+     */
+    function cachePill(row: Row, now: number): string {
+      const { cache, closed } = row.agent.record.runner;
+      if (!view.showCache || !cache || closed) return "";
+      const state = cacheState(
+        cache,
+        row.agent.record.status === "working",
+        now,
+      );
+      if (state.kind === "share") return "";
+      if (state.kind === "cold")
+        return `<span class="cache-pill cold" title="Prompt cache cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
+      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache warm until ${esc(quotaTime(state.until, now))}">cache ${Math.ceil((state.until - now) / 60_000)}m</span>`;
     }
 
     /**
@@ -3894,6 +3922,7 @@ export function openOverview(
       "unread-only": () => setView({ unreadOnly: !view.unreadOnly }),
       "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
+      "show-cache": () => setView({ showCache: !view.showCache }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
         pickOption(groupItems().slice(0, GROUPS.length), "Group by", signal),
@@ -4142,6 +4171,12 @@ export function openOverview(
           );
         },
         paletteEntries,
+        checked: (command) =>
+          command === "show-cache"
+            ? view.showCache
+            : command === "compact"
+              ? view.compact
+              : undefined,
         helpNote:
           "In the Close dialog, y confirms and n cancels. In the Start dialog, each profile's key starts it outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
       },

@@ -138,18 +138,25 @@
     background: color-mix(in oklab, var(--blocked) 12%, var(--bg));
     border-left-color: var(--blocked);
   }
+  /* The prompt cache's segment (renderCache): cold in red, since the next prompt writes the whole conversation again. */
+  .mode-line .cache-cold {
+    color: var(--blocked);
+    font-weight: 600;
+  }
   .mode-line .connection {
     color: var(--needs);
   }
   /* The steps of a mode line that would take two lines, each a class that fitBar sets (FIT_STEPS in conversation.ts). Each part's title holds its full text. */
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
+  .mode-line.fit-context .cache-label,
   .mode-line.fit-quota .quota-label,
   .mode-line.fit-quota .cost-label,
   .mode-line.fit-mcp .mcp-detail,
   /* Without issues, the MCP button only opens the dialog, which M-x also reaches. */
   .mode-line.fit-mcp #mcp:not(.failed, .needs-auth),
   .mode-line.fit-gauge .gauge,
+  .mode-line.fit-gauge .cache-cost,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,
   .mode-line.fit-workspace .workspace,
