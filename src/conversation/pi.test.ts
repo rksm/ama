@@ -307,7 +307,7 @@ test("a command that the user ran says whether Pi kept it from the model", () =>
   expect(command(true)).toMatchObject({ byUser: "hidden" });
 });
 
-test("non-assistant Pi usage entries emit hidden spend items without a model", () => {
+test("non-assistant Pi usage entries emit hidden spend items without a model, while aborted/errored assistant messages keep theirs", () => {
   const usage = {
     input: 100,
     output: 20,
@@ -327,7 +327,7 @@ test("non-assistant Pi usage entries emit hidden spend items without a model", (
     },
     time: time(30),
   };
-  const cases = [
+  const nonAssistant = [
     {
       type: "usage",
       kind: "cache_warm",
@@ -342,34 +342,35 @@ test("non-assistant Pi usage entries emit hidden spend items without a model", (
       timestamp: time(30),
       message: { role: "toolResult", toolCallId: "t1", content: "ok", usage },
     },
-    {
-      type: "message",
-      timestamp: time(30),
-      message: {
-        role: "assistant",
-        stopReason: "aborted",
-        content: [],
-        model: "other/model",
-        usage,
-      },
-    },
-    {
-      type: "message",
-      timestamp: time(30),
-      message: {
-        role: "assistant",
-        stopReason: "error",
-        errorMessage: "boom",
-        content: [],
-        usage,
-      },
-    },
   ];
-  for (const line of cases) {
+  for (const line of nonAssistant) {
     const items = piItems(line, undefined);
-    const spend = items.find((i) => i.kind === "spend");
-    expect(spend).toEqual(expected);
+    expect(items.find((i) => i.kind === "spend")).toEqual(expected);
     expect(isShown(expected)).toBe(false);
+    expect(items.some((i) => i.kind === "usage")).toBe(false);
+  }
+  const assistantWithModel: Item = {
+    kind: "spend",
+    spent: { ...expected.spent, model: "claude-sonnet-4-5" },
+    time: time(30),
+  };
+  for (const stopReason of ["aborted", "error"]) {
+    const items = piItems(
+      {
+        type: "message",
+        timestamp: time(30),
+        message: {
+          role: "assistant",
+          stopReason,
+          errorMessage: "boom",
+          content: [],
+          model: "claude-sonnet-4-5",
+          usage,
+        },
+      },
+      undefined,
+    );
+    expect(items.find((i) => i.kind === "spend")).toEqual(assistantWithModel);
     expect(items.some((i) => i.kind === "usage")).toBe(false);
   }
 });

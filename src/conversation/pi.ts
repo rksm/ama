@@ -202,7 +202,7 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
       }
       if (m.stopReason === "aborted") {
         items.push({ kind: "divider", label: "Interrupted", text: "", time });
-        const spent = piSpent(m.usage);
+        const spent = piSpent(m.usage, m.model);
         if (spent) items.push({ kind: "spend", spent, time });
       } else if (m.stopReason === "error") {
         items.push({
@@ -211,7 +211,7 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
           text: m.errorMessage ?? "",
           time,
         });
-        const spent = piSpent(m.usage);
+        const spent = piSpent(m.usage, m.model);
         if (spent) items.push({ kind: "spend", spent, time });
       } else if (m.usage?.totalTokens && m.provider && m.model) {
         // Pi's own count leaves out interrupted and failed calls too.
@@ -322,9 +322,10 @@ function context(
 /**
  * Non-context spend from a Pi usage object (compaction, branch summary,
  * `usage` entry, `toolResult.usage`, or aborted/errored assistant message).
- * Carries no `model`, so nested/extension models never overwrite `turn.model`.
+ * Only assistant messages pass `model`, so nested/extension models never
+ * overwrite `turn.model`.
  */
-function piSpent(usage: Message["usage"]): Spent | null {
+function piSpent(usage: Message["usage"], model?: string): Spent | null {
   if (!usage) return null;
   const input = usage.input ?? 0;
   const cacheRead = usage.cacheRead ?? 0;
@@ -335,6 +336,7 @@ function piSpent(usage: Message["usage"]): Spent | null {
     return null;
   }
   return {
+    ...(model && { model }),
     input,
     cacheRead,
     cacheWrite,
