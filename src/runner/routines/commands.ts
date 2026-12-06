@@ -43,7 +43,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
-import { commitStaged, git, withRepo } from "./git.ts";
+import { commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
   ACTIONS,
@@ -688,7 +688,15 @@ const COMMANDS: Record<string, Command> = {
       throw new UsageError("give the commit to undo");
     if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
     const json = jsonFormat(values);
-    const done = await undo(routineContext(m, name), commit);
+    const ctx = routineContext(m, name);
+    const done = await undo(ctx, commit);
+    // A script change that the commit put in place is taken back.
+    const full = (await git(m.repo, ["rev-parse", commit], m.env)).trim();
+    await withLock(ctx.state, async () => {
+      for (const change of await readChanges(ctx.state))
+        if (change.state === "applied" && full.startsWith(change.commit ?? "-"))
+          await writeChange(ctx.state, { ...change, state: "undone" });
+    });
     console.log(
       json
         ? JSON.stringify({ name, undone: commit, ...done })
@@ -892,33 +900,37 @@ async function changeMay(
   // file: ama writes through none.
   if (!(await lstat(join(m.repo, name))).isDirectory())
     throw new Error(`${name}'s folder is a link or a file`);
-  const write = (body: string) =>
-    writeFile(path, body, {
-      flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
-    });
   const { commit, may } = await withRepo(m.repo, async () => {
     const head = await atHead(m.repo, file, m.env);
     if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = edit(mayCommands(head));
-    const committed = withMayCommands(head, may);
+    // An open run may write its ROUTINE.md: the commit takes none of it.
+    const commit = await commitText(
+      m.repo,
+      file,
+      withMayCommands(head, may),
+      text,
+      m.env,
+    );
+    // The working file gets the line too, or the run's end would commit it
+    // without. A file that does not parse stays as it is; the run's end then
+    // puts back the committed one (P18).
+    // lessismore: a run's edit between this read and write is lost.
+    // Revisit when a run's edit of ROUTINE.md goes missing.
     const working = await readFile(path, {
       encoding: "utf8",
       flag: constants.O_RDONLY | constants.O_NOFOLLOW,
     });
-    // A folder's file that does not parse stays as it is; the run's end
-    // then puts back the committed one (P18).
-    let kept = working;
+    let kept: string;
     try {
       kept = withMayCommands(working, edit(mayCommands(working)));
-    } catch {}
-    await write(committed);
-    try {
-      await git(m.repo, ["add", "--", file], m.env);
-      const { commit } = await commitStaged(m.repo, [file], text, m.env);
+    } catch {
       return { commit, may };
-    } finally {
-      await write(kept);
     }
+    await writeFile(path, kept, {
+      flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
+    });
+    return { commit, may };
   });
   if (commit)
     await addLog(routineContext(m, name).state, [

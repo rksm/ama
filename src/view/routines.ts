@@ -327,7 +327,7 @@ export interface OutsideAction {
 /** A request to change a script (D14, P21). */
 export interface ScriptChange {
   id: string;
-  /** The run that asked, or null for an undo of a change after a run (P18). */
+  /** The run that asked, or that changed the file itself (P18). */
   run: number | null;
   /** The file in the routine's folder, such as "watch". */
   file: string;
@@ -336,7 +336,7 @@ export interface ScriptChange {
   at: number;
   /** The approver's answer, or null when none answered (P25). */
   approver: { model: string; yes: boolean; reason: string } | null;
-  /** asks: waits for Robert; applied: in place; rejected: by Robert; undone: taken back later. */
+  /** asks: waits for the approver or Robert; applied: in place; rejected: by Robert; undone: taken back by ama routine undo of its commit. */
   state: "asks" | "applied" | "rejected" | "undone";
   /** The commit that put it in place, or null. */
   commit: string | null;

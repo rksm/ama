@@ -109,6 +109,7 @@ test("the approver's yes after the run's end puts the change in place and commit
     ),
   ).toBe(0);
   expect(await watch()).toBe("#!/bin/sh\necho old\n");
+  expect((await readChanges(ctx().state))[0]?.state).toBe("undone");
 });
 
 test("a no, a failed call, and no approver leave the change to Robert, who applies it after the run's end", async () => {

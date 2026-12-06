@@ -278,6 +278,8 @@ test("allow for this routine commits its rule into may.run and answers the quest
   const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
   expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
   expect(head).not.toContain("A run's note.");
+  // The repo's index holds the commit, and the run's note waits unstaged.
+  expect(await git(repo, ["diff", "--cached", "--name-only"], env)).toBe("");
   expect(await Bun.file(file).text()).toContain("A run's note.");
   expect(await Bun.file(file).text()).toContain('- "git log *"');
   expect((await idle(id)).requests).toEqual([]);

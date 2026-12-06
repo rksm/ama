@@ -83,6 +83,8 @@ test("once runs a key's command once, also across the tick and later runs", asyn
   );
   expect(await Bun.file(count).text()).toBe("sent\n");
   expect(await unknownOfRun(state, 1)).toEqual([]);
+  // A key that names a property of every object is a key as any other.
+  expect(await once("constructor", ["true"], env)).toBe(0);
 });
 
 test("a key with an intent and no result runs nothing, and its run is unknown until Robert marks it", async () => {

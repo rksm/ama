@@ -45,7 +45,8 @@ export type ActionLine =
 export function foldActions(
   lines: ActionLine[],
 ): Record<string, OutsideAction> {
-  const actions: Record<string, OutsideAction> = {};
+  // No prototype, so a key such as "constructor" finds no action.
+  const actions: Record<string, OutsideAction> = Object.create(null);
   for (const line of lines) {
     const known = actions[line.key];
     if (line.kind === "intent") {
@@ -159,6 +160,9 @@ export async function once(
   }
   // The intent goes first also for an unknown key: it ends this run as
   // unknown, and the command does not run.
+  // lessismore: two calls with the same new key at once both run the
+  // command, since nothing claims the key. Revisit when a run starts
+  // actions side by side.
   await writeRequest(outbox, { kind: "intent", at: Date.now(), key, command });
   if (action) {
     console.error(
@@ -201,7 +205,10 @@ async function knownInOutbox(
         waiting.push({ ...request, run });
     } catch {}
   }
-  const known = { ...view };
+  const known: Record<string, OutsideAction> = Object.assign(
+    Object.create(null),
+    view,
+  );
   for (const [key, action] of Object.entries(foldActions(waiting))) {
     const before = known[key];
     if (!before) known[key] = action;
