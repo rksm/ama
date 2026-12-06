@@ -209,8 +209,8 @@ export interface RoutineRecord {
   trial: { since: number } | null;
   /** Robert's pause (P9): until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
-  /** When the next check is due. */
-  nextCheck: number;
+  /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
+  nextCheck: number | null;
   /** When the last check ran, or null before the first. */
   lastCheck: number | null;
   /** Failed checks in a row (P11). */
@@ -430,7 +430,7 @@ export function routineState(
     record.use.runs >= settings.budget.runsPerDay
   )
     return "waiting";
-  if (settings.every !== null && now - record.nextCheck > LATE_GRACE)
+  if (record.nextCheck !== null && now - record.nextCheck > LATE_GRACE)
     return "late";
   return "on";
 }

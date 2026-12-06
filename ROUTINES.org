@@ -484,16 +484,16 @@ How the work runs:
 - [ ] ~may~ on Claude Code: a rule that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
 - [ ] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
 
-** TODO 1: The routine's files and the gate [0/6]
+** DONE 1: The routine's files and the gate [6/6]
 - Needs: 0
-- Who:
-- Result:
-- [ ] The machine's repo and a routine's subfolder (D12).
-- [ ] The readers of =ROUTINE.md= and =SANDBOX.yaml=: the settings, with an error that names the line.
-- [ ] The routine's record in the state folder, with the lock and the whole-file writes.
-- [ ] The watch script's contract: the run, its limits, and each kind of failed check.
-- [ ] The seen-list, the counts of drops by reason, and the batch.
-- [ ] Unit tests on made-up scripts and events: a second look at an event, a flood, a failed check, the wait after each failure, and the state ~broken~ with its hourly check (D25).
+- Who: worker ~routines-core~ of ~ama-bold-owl-k7nkp~, 2026-12-06
+- Result: The shapes are in =src/view/routines.ts=, with made-up routines in every state in =src/view/fixtures/routines.ts=. The machine's side is in =src/runner/routines/=: =files.ts= (the repo at =$AMA_ROUTINES_DIR= or =~/projects/ai/routines/<session>=, a new routine's subfolder, and the readers, whose errors name the file's line; Bun's YAML parser names no line, so a syntax error's line is the first one up to which the text fails), =store.ts= (=routines/<name>/= in the session's state folder, under a flock lock, with whole-file writes and added lines), =check.ts= (the watch script's contract), and =gate.ts= (the seen-list, the drops by reason, the batch, one check after a missed time, and the waits). P11 and D25 overlap: the third failure makes the routine ~broken~ and still waits 8 minutes, and from the fourth on it waits an hour. A routine that Robert has not turned on has no record and the state ~off~, which P14 lacks. Unit tests: =src/runner/routines/*.test.ts=.
+- [X] The machine's repo and a routine's subfolder (D12).
+- [X] The readers of =ROUTINE.md= and =SANDBOX.yaml=: the settings, with an error that names the line.
+- [X] The routine's record in the state folder, with the lock and the whole-file writes.
+- [X] The watch script's contract: the run, its limits, and each kind of failed check.
+- [X] The seen-list, the counts of drops by reason, and the batch.
+- [X] Unit tests on made-up scripts and events: a second look at an event, a flood, a failed check, the wait after each failure, and the state ~broken~ with its hourly check (D25).
 
 ** TODO 2: The tick and the runs [0/9]
 - Needs: 1

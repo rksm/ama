@@ -1,0 +1,428 @@
+// The machine's repo of routines and a routine's folder (D12, P1): where the
+// repo is, its start, a new routine's subfolder, and the readers of
+// ROUTINE.md and SANDBOX.yaml, whose errors name the line.
+
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  DEFAULT_SANDBOX,
+  type RoutineSettings,
+  type SandboxEntry,
+  VERDICTS,
+  type Verdict,
+} from "../../view/routines.ts";
+import { checkName, type Env } from "../paths.ts";
+import { git } from "./git.ts";
+
+/**
+ * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
+ * ~/projects/ai/routines/<session>, since a machine's session carries the
+ * machine's name (D12).
+ */
+export function repoDir(session: string, env: Env): string {
+  return (
+    env.AMA_ROUTINES_DIR ||
+    join(env.HOME || homedir(), "projects", "ai", "routines", session)
+  );
+}
+
+/** A routine's folder in the repo. */
+export function routineDir(repo: string, name: string): string {
+  checkName("routine name", name);
+  return join(repo, name);
+}
+
+/** The file names that a routine's folder holds (P1). */
+export const ROUTINE_FILE = "ROUTINE.md";
+export const WATCH = "watch";
+export const LISTEN = "listen";
+export const MEMORY = "memory.md";
+export const SANDBOX_FILE = "SANDBOX.yaml";
+
+/**
+ * Makes the repo when it does not exist: a git repo whose .gitignore keeps
+ * out each routine's state/ (the scripts' own notes).
+ */
+export async function ensureRepo(repo: string, env: Env): Promise<void> {
+  if (existsSync(join(repo, ".git"))) return;
+  await mkdir(repo, { recursive: true });
+  await git(repo, ["init", "--quiet"], env);
+  await writeFile(join(repo, ".gitignore"), "*/state/\n");
+  await git(repo, ["add", ".gitignore"], env);
+  await git(repo, ["commit", "--quiet", "-m", "Start the routines"], env);
+}
+
+/**
+ * Makes a routine's subfolder with an empty memory, notes/, and a
+ * ROUTINE.md that names no limits yet (D27), and commits it.
+ */
+export async function createRoutine(
+  repo: string,
+  name: string,
+  env: Env,
+): Promise<string> {
+  const dir = routineDir(repo, name);
+  if (existsSync(dir)) throw new Error(`the routine ${name} exists`);
+  await ensureRepo(repo, env);
+  await mkdir(join(dir, "notes"), { recursive: true });
+  await writeFile(join(dir, "notes", ".keep"), "");
+  await writeFile(join(dir, MEMORY), "");
+  await writeFile(
+    join(dir, ROUTINE_FILE),
+    "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n",
+  );
+  await git(repo, ["add", name], env);
+  await git(repo, ["commit", "--quiet", "-m", `New routine ${name}`], env);
+  return dir;
+}
+
+/** The names of the repo's routines: its subfolders with a ROUTINE.md. */
+export async function listRoutines(repo: string): Promise<string[]> {
+  let entries: string[];
+  try {
+    entries = await readdir(repo);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter(
+      (e) => !e.startsWith(".") && existsSync(join(repo, e, ROUTINE_FILE)),
+    )
+    .sort();
+}
+
+/** A routine's settings and instructions, or why its file does not parse. */
+export type ReadRoutine =
+  | { settings: RoutineSettings; instructions: string; error: null }
+  | { settings: null; instructions: string; error: string };
+
+export async function readRoutine(dir: string): Promise<ReadRoutine> {
+  let text: string;
+  try {
+    text = await readFile(join(dir, ROUTINE_FILE), "utf8");
+  } catch (err) {
+    return { settings: null, instructions: "", error: String(err) };
+  }
+  try {
+    return { ...parseRoutine(text), error: null };
+  } catch (err) {
+    return {
+      settings: null,
+      instructions: "",
+      error: `${ROUTINE_FILE}, ${(err as Error).message}`,
+    };
+  }
+}
+
+/** A problem in a file, at a line counted from 1. */
+class LineError extends Error {
+  constructor(line: number, message: string) {
+    super(`line ${line}: ${message}`);
+  }
+}
+
+/**
+ * Parses ROUTINE.md: YAML settings between "---" lines, then the
+ * instructions. Throws a LineError for the first problem.
+ */
+export function parseRoutine(text: string): {
+  settings: RoutineSettings;
+  instructions: string;
+} {
+  const lines = text.split("\n");
+  if (lines[0]?.trim() !== "---") {
+    throw new LineError(
+      1,
+      'the file starts with the settings, after a "---" line',
+    );
+  }
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (end < 0) {
+    throw new LineError(lines.length, 'the settings end with a "---" line');
+  }
+  // The YAML's line 1 is the file's line 2.
+  const yaml = lines.slice(1, end);
+  const data = parseYaml(yaml, 1);
+  const at = (...path: string[]) => keyLine(yaml, path) + 1;
+  const settings = readSettings(data, at);
+  return {
+    settings,
+    instructions: lines
+      .slice(end + 1)
+      .join("\n")
+      .trim(),
+  };
+}
+
+/**
+ * Parses SANDBOX.yaml: one entry per routine (D10). A routine without an
+ * entry gets the default (P20). Throws a LineError for the first problem.
+ */
+export function parseSandbox(text: string): Record<string, SandboxEntry> {
+  const yaml = text.split("\n");
+  const data = parseYaml(yaml, 0);
+  const at = (...path: string[]) => keyLine(yaml, path);
+  if (data === null) return {};
+  const entries: Record<string, SandboxEntry> = {};
+  for (const [name, value] of Object.entries(map(data, at))) {
+    const entry = map(value ?? {}, () => at(name));
+    const sandbox = { ...DEFAULT_SANDBOX };
+    for (const [key, v] of Object.entries(entry)) {
+      if (key === "sandbox") {
+        if (v === "off" || v === false) sandbox.sandbox = false;
+        else if (v === "on" || v === true) sandbox.sandbox = true;
+        else throw new LineError(at(name, key), "sandbox is on or off");
+      } else if (key === "write" || key === "domains") {
+        sandbox[key] = texts(v, at(name, key), key);
+      } else {
+        throw new LineError(
+          at(name, key),
+          `no setting ${key}: use sandbox, write, or domains`,
+        );
+      }
+    }
+    entries[name] = sandbox;
+  }
+  return entries;
+}
+
+/** The routine's entry of the repo's SANDBOX.yaml, or why the file does not parse. */
+export async function readSandbox(
+  repo: string,
+  name: string,
+): Promise<{ sandbox: SandboxEntry; error: string | null }> {
+  let text = "";
+  try {
+    text = await readFile(join(repo, SANDBOX_FILE), "utf8");
+  } catch {
+    return { sandbox: DEFAULT_SANDBOX, error: null };
+  }
+  try {
+    return {
+      sandbox: parseSandbox(text)[name] ?? DEFAULT_SANDBOX,
+      error: null,
+    };
+  } catch (err) {
+    // A file that does not parse opens nothing: the default holds.
+    return {
+      sandbox: DEFAULT_SANDBOX,
+      error: `${SANDBOX_FILE}, ${(err as Error).message}`,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+type At = (...path: string[]) => number;
+
+function readSettings(data: unknown, at: At): RoutineSettings {
+  const top = map(data ?? {}, () => 1);
+  const settings: RoutineSettings = {
+    every: null,
+    gate: { triage: null, batch: 0 },
+    run: { profile: "routine", model: null, effort: null, maxMinutes: null },
+    may: { write: [], run: [], askFirst: [] },
+    tell: { at: "now" },
+    budget: { runsPerDay: null, dollarsPerWeek: null, dollarsPerRun: null },
+    keep: {},
+  };
+  for (const [key, value] of Object.entries(top)) {
+    const line = at(key);
+    if (key === "every") {
+      settings.every = duration(value, line, "every");
+      if (settings.every < 60_000)
+        throw new LineError(line, "every is a minute or longer");
+    } else if (key === "gate") {
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);
+        else if (k === "triage") settings.gate.triage = triage(v, at);
+        else
+          throw new LineError(
+            at(key, k),
+            `no setting gate.${k}: use triage or batch`,
+          );
+      }
+    } else if (key === "run") {
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        const l = at(key, k);
+        if (k === "profile") settings.run.profile = word(v, l, k);
+        else if (k === "model") settings.run.model = word(v, l, k);
+        else if (k === "effort") settings.run.effort = word(v, l, k);
+        else if (k === "max-minutes")
+          settings.run.maxMinutes = positive(v, l, k);
+        else
+          throw new LineError(
+            l,
+            `no setting run.${k}: use profile, model, effort, or max-minutes`,
+          );
+      }
+    } else if (key === "may") {
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        const l = at(key, k);
+        if (k === "write") settings.may.write = texts(v, l, k);
+        else if (k === "run") settings.may.run = texts(v, l, k);
+        else if (k === "ask-first") settings.may.askFirst = texts(v, l, k);
+        else
+          throw new LineError(
+            l,
+            `no setting may.${k}: use write, run, or ask-first`,
+          );
+      }
+    } else if (key === "tell") {
+      const m =
+        typeof value === "string" ? /^digest (\d\d:\d\d)$/.exec(value) : null;
+      if (value === "now") settings.tell = { at: "now" };
+      else if (m?.[1]) settings.tell = { at: "digest", time: m[1] };
+      else throw new LineError(line, 'tell is "now" or "digest HH:MM"');
+    } else if (key === "budget") {
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        const l = at(key, k);
+        if (k === "runs-per-day")
+          settings.budget.runsPerDay = positive(v, l, k);
+        else if (k === "dollars-per-week")
+          settings.budget.dollarsPerWeek = positive(v, l, k);
+        else if (k === "dollars-per-run")
+          settings.budget.dollarsPerRun = positive(v, l, k);
+        else
+          throw new LineError(
+            l,
+            `no setting budget.${k}: use runs-per-day, dollars-per-week, or dollars-per-run`,
+          );
+      }
+    } else if (key === "keep") {
+      for (const [k, v] of Object.entries(map(value, () => line))) {
+        if (!VERDICTS.includes(k as Verdict))
+          throw new LineError(
+            at(key, k),
+            `keep names a verdict: ${VERDICTS.join(", ")}`,
+          );
+        settings.keep[k as Verdict] = duration(v, at(key, k), k);
+      }
+    } else {
+      throw new LineError(
+        line,
+        `no setting ${key}: use every, gate, run, may, tell, budget, or keep`,
+      );
+    }
+  }
+  return settings;
+
+  function triage(v: unknown, at: At): { ask: string; wakeOn: string[] } {
+    const t = map(v, () => at("gate", "triage"));
+    const line = at("gate", "triage");
+    for (const k of Object.keys(t)) {
+      if (k !== "ask" && k !== "wake-on")
+        throw new LineError(
+          at("gate", "triage", k),
+          `no setting gate.triage.${k}: use ask or wake-on`,
+        );
+    }
+    if (typeof t.ask !== "string" || !t.ask.trim())
+      throw new LineError(line, "the triage needs ask: its question");
+    const wakeOn = texts(
+      t["wake-on"],
+      at("gate", "triage", "wake-on"),
+      "wake-on",
+    );
+    if (wakeOn.length === 0)
+      throw new LineError(
+        line,
+        "the triage needs wake-on: the labels that wake a run",
+      );
+    return { ask: t.ask.trim(), wakeOn };
+  }
+}
+
+/**
+ * Parses the YAML of `lines`, whose first line is the file's line
+ * `offset + 1`. Bun's parser names no line, so a syntax error's line is the
+ * first one up to which the text fails to parse.
+ */
+function parseYaml(lines: string[], offset: number): unknown {
+  try {
+    return Bun.YAML.parse(lines.join("\n"));
+  } catch (err) {
+    let line = lines.length;
+    for (let n = 1; n <= lines.length; n++) {
+      try {
+        Bun.YAML.parse(lines.slice(0, n).join("\n"));
+      } catch {
+        line = n;
+        break;
+      }
+    }
+    const message = (err as Error).message.replace(/^YAML Parse error: /, "");
+    throw new LineError(line + offset, message);
+  }
+}
+
+/**
+ * The line, counted from 1, of the key at `path` in block YAML, or else of
+ * its nearest parent that the text has, or 1.
+ */
+function keyLine(lines: string[], path: string[]): number {
+  const stack: { indent: number; key: string }[] = [];
+  let best = 1;
+  let depth = 0;
+  for (const [i, line] of lines.entries()) {
+    const m = /^(\s*)([A-Za-z0-9_.-]+)\s*:/.exec(line);
+    if (!m?.[2]) continue;
+    const indent = m[1]?.length ?? 0;
+    while (stack.length > 0 && (stack.at(-1)?.indent ?? 0) >= indent)
+      stack.pop();
+    stack.push({ indent, key: m[2] });
+    const matched = stack.every((s, j) => s.key === path[j]);
+    if (matched && stack.length > depth) {
+      depth = stack.length;
+      best = i + 1;
+      if (depth === path.length) return best;
+    }
+  }
+  return best;
+}
+
+function map(value: unknown, at: () => number): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new LineError(at(), "this needs keys, such as every: 5m");
+  }
+  return value as Record<string, unknown>;
+}
+
+const UNITS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** A duration such as 30s, 5m, 2h, or 14d, in ms. */
+function duration(value: unknown, line: number, key: string): number {
+  const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
+  if (!m?.[1] || !m[2]) {
+    throw new LineError(
+      line,
+      `${key} must be a duration such as 5m, 2h, or 14d, not ${JSON.stringify(value)}`,
+    );
+  }
+  return Number(m[1]) * (UNITS[m[2]] ?? 0);
+}
+
+function positive(value: unknown, line: number, key: string): number {
+  if (typeof value !== "number" || !(value > 0))
+    throw new LineError(line, `${key} must be a number above 0`);
+  return value;
+}
+
+function word(value: unknown, line: number, key: string): string {
+  if (typeof value !== "string" || !value.trim())
+    throw new LineError(line, `${key} must be a name`);
+  return value.trim();
+}
+
+function texts(value: unknown, line: number, key: string): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
+    throw new LineError(line, `${key} must be a list, such as [a, b]`);
+  return value;
+}
