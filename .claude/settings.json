@@ -2,8 +2,7 @@
   "skillOverrides": {
     "babysit": "user-invocable-only",
     "cf-cli": "user-invocable-only",
-    "fastmail__review-email": "user-invocable-only",
-    "grok-bot": "user-invocable-only",
+    "claude-approvals": "user-invocable-only",
     "hyper-robbot": "user-invocable-only",
     "hyper:pr-fix-carefully": "user-invocable-only",
     "hyper:pr-fix-for": "user-invocable-only",
@@ -14,8 +13,8 @@
     "pr-description": "user-invocable-only",
     "pr-implementation": "user-invocable-only",
     "pr-review-and-fix": "user-invocable-only",
-    "qonto": "user-invocable-only",
     "ramp-cli": "user-invocable-only",
+    "rust-best-practices": "user-invocable-only",
     "slackcli": "user-invocable-only",
     "what-did-i-do": "user-invocable-only",
     "what-is-up": "user-invocable-only"
