@@ -9,11 +9,12 @@ import { join } from "node:path";
 import {
   DEFAULT_SANDBOX,
   type RoutineSettings,
+  routineNameError,
   type SandboxEntry,
   VERDICTS,
   type Verdict,
 } from "../../view/routines.ts";
-import { checkName, type Env } from "../paths.ts";
+import type { Env } from "../paths.ts";
 import { git } from "./git.ts";
 
 /**
@@ -30,7 +31,8 @@ export function repoDir(session: string, env: Env): string {
 
 /** A routine's folder in the repo. */
 export function routineDir(repo: string, name: string): string {
-  checkName("routine name", name);
+  const error = routineNameError(name);
+  if (error) throw new Error(error);
   return join(repo, name);
 }
 

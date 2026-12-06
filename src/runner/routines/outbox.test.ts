@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  outboxDir,
+  ownOutbox,
+  parseRequest,
+  readOutbox,
+  runOfAgent,
+  writeRequest,
+} from "./outbox.ts";
+
+let dir = "";
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-outbox-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a run finds its outbox from AMA_AGENT and the session", () => {
+  expect(runOfAgent("bike-watch-r7")).toEqual({ name: "bike-watch", run: 7 });
+  expect(runOfAgent("quiet-otter-k7m2x")).toBeNull();
+  expect(
+    ownOutbox({
+      AMA_AGENT: "bike-watch-r7",
+      AMA_SESSION: "s1",
+      AMA_STATE_DIR: dir,
+    }),
+  ).toBe(
+    join(
+      dir,
+      "sessions",
+      "s1",
+      "routines",
+      "bike-watch",
+      "runs",
+      "7",
+      "outbox",
+    ),
+  );
+  expect(() =>
+    ownOutbox({ AMA_AGENT: "worker-1", AMA_STATE_DIR: dir }),
+  ).toThrow("only a routine's run");
+});
+
+test("the requests come back oldest first, and a file that breaks the rules goes", async () => {
+  const box = outboxDir(dir, 3);
+  await writeRequest(box, { kind: "tell", at: 2, key: "k", text: "second" });
+  await writeRequest(box, {
+    kind: "done",
+    at: 1,
+    verdict: "done",
+    line: "first",
+  });
+  await writeFile(
+    join(box, "000000000000003-abcdef01.json"),
+    '{"kind":"done","at":3,"verdict":"done","line":"x","sudo":true}',
+  );
+  await writeFile(join(box, "notes.txt"), "not a request");
+  const { requests, problems } = await readOutbox(box);
+  expect(requests.map((r) => r.request.kind)).toEqual(["done", "tell"]);
+  expect(problems).toEqual([
+    "000000000000003-abcdef01.json: a done request has no field sudo",
+  ]);
+  for (const r of requests) await r.done();
+  expect(await readdir(box)).toEqual(["notes.txt"]);
+});
+
+test("each kind parses strictly, and paths stay in the routine's folder", () => {
+  const error = (value: unknown) => {
+    try {
+      parseRequest(value);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(
+    error({ kind: "done", at: 1, verdict: "unknown", line: null }),
+  ).toContain("verdict");
+  expect(
+    error({ kind: "done", at: 1, verdict: "quiet", line: null }),
+  ).toBeNull();
+  expect(error({ kind: "shell", at: 1 })).toContain("kind");
+  expect(error({ kind: "tell", at: 1, key: "a b", text: "x" })).toContain(
+    "key",
+  );
+  expect(error({ kind: "intent", at: 1, key: "k", command: [] })).toContain(
+    "command",
+  );
+  expect(
+    error({ kind: "result", at: 1, key: "k", exit: 0, output: "ok" }),
+  ).toBeNull();
+  expect(
+    error({
+      kind: "change",
+      at: 1,
+      file: "watch",
+      from: "notes/watch",
+      reason: "faster",
+    }),
+  ).toBeNull();
+  expect(
+    error({
+      kind: "change",
+      at: 1,
+      file: "../SANDBOX.yaml",
+      from: "notes/x",
+      reason: "r",
+    }),
+  ).toContain("file");
+  expect(
+    error({
+      kind: "change",
+      at: 1,
+      file: "/etc/passwd",
+      from: "notes/x",
+      reason: "r",
+    }),
+  ).toContain("file");
+  expect(
+    error({
+      kind: "change",
+      at: 1,
+      file: "notes/../../x",
+      from: "notes/x",
+      reason: "r",
+    }),
+  ).toContain("file");
+});

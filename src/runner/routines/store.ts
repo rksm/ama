@@ -15,12 +15,13 @@
 
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  CheckLine,
-  LogEntry,
-  RoutineEvent,
-  RoutineRecord,
-  RoutineRun,
+import {
+  type CheckLine,
+  type LogEntry,
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineRun,
+  routineNameError,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -40,7 +41,8 @@ export function routineStateDir(
   env: Env,
 ): string {
   checkName("session name", session);
-  checkName("routine name", name);
+  const error = routineNameError(name);
+  if (error) throw new Error(error);
   return join(sessionsDir(env), session, "routines", name);
 }
 

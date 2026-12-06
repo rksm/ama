@@ -1,0 +1,306 @@
+// The tick (ROUTINES.org, "The tick"): the short process that a timer starts
+// each minute. For each routine that Robert turned on, it takes the
+// routine's lock and, in this order:
+//
+// 1. looks at the open run and its agent (runs.ts)
+// 2. starts the routine's listener when it has one (seams.ts)
+// 3. runs the watch script when a check is due: one check after a missed
+//    time, not one per missed time
+// 4. takes the events of the check and of the inbox, drops each whose ID the
+//    seen-list has and each that the script dropped, and tells Robert the
+//    title of each urgent one that is left
+// 5. asks the triage about up to 20 of them, one at a time
+// 6. holds the passed events until the batch's time is over
+// 7. starts a run with them, when no run is open and the limits allow one
+// 8. writes one line about the check
+//
+// The gate's results go into the files before the run starts, so a crash
+// at any point leaves the seen-list to make a second look harmless, and the
+// run's fixed ID to keep its start from running twice.
+
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { errorMessage } from "../../shared/errors.ts";
+import {
+  type CheckLine,
+  dayOf,
+  type EventLine,
+  type LogEntry,
+  missingLimits,
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineSettings,
+} from "../../view/routines.ts";
+import type { Env } from "../paths.ts";
+import { runCheck } from "./check.ts";
+import {
+  LISTEN,
+  listRoutines,
+  readRoutine,
+  readSandbox,
+  routineDir,
+  WATCH,
+} from "./files.ts";
+import {
+  addNew,
+  afterCheck,
+  batchOver,
+  missedChecks,
+  scheduleEvent,
+  sortEvents,
+  type Tell,
+} from "./gate.ts";
+import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
+import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
+import {
+  addCheck,
+  addEvents,
+  addLog,
+  addSeen,
+  INBOX,
+  readLines,
+  readRoutineRecord,
+  readRuns,
+  readSeen,
+  routineStateDir,
+  withLock,
+  writeRoutineRecord,
+} from "./store.ts";
+
+/** The most events that the triage gets per routine and tick (P24). */
+export const TRIAGE_PER_TICK = 20;
+
+/** A machine's session and its repo of routines. */
+export interface Machine {
+  session: string;
+  repo: string;
+  env: Env;
+}
+
+export function routineContext(m: Machine, name: string): RoutineContext {
+  return {
+    name,
+    session: m.session,
+    folder: routineDir(m.repo, name),
+    state: routineStateDir(m.session, name, m.env),
+    env: m.env,
+  };
+}
+
+/** Ticks every routine of the repo that is on. Returns the problems, one line per routine. */
+export async function tick(
+  m: Machine,
+  seams: Seams = SEAMS,
+): Promise<string[]> {
+  const problems: string[] = [];
+  for (const name of await listRoutines(m.repo)) {
+    try {
+      await tickRoutine(m, name, seams);
+    } catch (err) {
+      problems.push(`${name}: ${errorMessage(err)}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Ticks one routine. With `run`, the event of Robert's "run now": it starts
+ * a run at once, past a pause, the batch, and the limits, unless a run is
+ * open, after which it waits as any passed event.
+ */
+export async function tickRoutine(
+  m: Machine,
+  name: string,
+  seams: Seams = SEAMS,
+  run: EventLine | null = null,
+): Promise<void> {
+  const ctx = routineContext(m, name);
+  await withLock(ctx.state, async () => {
+    let record = await readRoutineRecord(ctx.state);
+    if (!record) return;
+    const now = Date.now();
+    const { settings } = await readRoutine(ctx.folder);
+    const { sandbox } = await readSandbox(m.repo, name);
+
+    // 1. The open run.
+    record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
+    if (!settings) {
+      // A file that does not parse stops the checks: the routine shows as broken with the file's error.
+      await writeRoutineRecord(ctx.state, record);
+      return;
+    }
+
+    // 2. The listener.
+    const hasWatch = existsSync(join(ctx.folder, WATCH));
+    const hasListen = existsSync(join(ctx.folder, LISTEN));
+    if (hasListen) await seams.ensureListener(ctx);
+
+    // 3. The check.
+    const checks = settings.every !== null && (hasWatch || !hasListen);
+    if (!checks) record.nextCheck = null;
+    else if (record.nextCheck === null) record.nextCheck = now;
+    const log: LogEntry[] = [];
+    const tells: Tell[] = [];
+    const items: { line: EventLine; source: "watch" | "inbox" | "schedule" }[] =
+      [];
+    let check: CheckLine | null = null;
+    if (
+      checks &&
+      settings.every !== null &&
+      record.nextCheck !== null &&
+      now >= record.nextCheck
+    ) {
+      const planned = record.nextCheck;
+      const missed = missedChecks(planned, settings.every, now);
+      if (missed) await addCheck(ctx.state, skippedLine(planned, now, missed));
+      let failure: string | null = null;
+      let ms = 0;
+      if (hasWatch) {
+        const result = await runCheck(
+          join(ctx.folder, WATCH),
+          ctx.folder,
+          ctx.env,
+        );
+        ms = result.ms;
+        if (result.ok)
+          items.push(
+            ...result.lines.map((line) => ({ line, source: "watch" as const })),
+          );
+        else failure = `${result.failure.kind}: ${result.failure.detail}`;
+        check = checkLine(planned, now, ms);
+        if (!result.ok) {
+          check.outcome = "failed";
+          check.failure = result.failure;
+        }
+      } else {
+        items.push({ line: scheduleEvent(planned), source: "schedule" });
+        check = checkLine(planned, now, 0);
+      }
+      const after = afterCheck(record, settings.every, planned, failure, now);
+      record = after.record;
+      log.push(...after.log);
+      tells.push(...after.tell);
+    }
+
+    // 4. The events of the check and of the inbox.
+    const inbox = await readLines<EventLine>(ctx.state, INBOX);
+    items.push(...inbox.map((line) => ({ line, source: "inbox" as const })));
+    if (inbox.length > 0 && !check) check = checkLine(now, now, 0);
+    const sorted = sortEvents(items, await readSeen(ctx.state), now);
+    for (const event of sorted.fresh.filter((e) => e.urgent)) {
+      tells.push({ why: "urgent", text: `${name}: ${event.title}` });
+    }
+
+    // 5. The triage, which a paused routine does not ask (P9).
+    const paused =
+      record.paused !== null && (record.paused.until ?? Infinity) > now;
+    if (record.paused && !paused) record.paused = null;
+    let pending = addNew(record.pending, sorted.fresh);
+    const decided: RoutineEvent[] = [...sorted.dropped];
+    const triaged: Record<string, number> = {};
+    const passed: RoutineEvent[] = [];
+    if (!paused) {
+      const asked = pending.slice(0, TRIAGE_PER_TICK);
+      pending = pending.slice(TRIAGE_PER_TICK);
+      const triage = settings.gate.triage;
+      for (const event of asked) {
+        const label = triage ? await seams.triage(ctx, triage, event) : null;
+        if (label === null || triage?.wakeOn.includes(label)) {
+          passed.push({ ...event, fate: { kind: "waits", label } });
+        } else {
+          triaged[label] = (triaged[label] ?? 0) + 1;
+          decided.push({ ...event, fate: { kind: "triaged", label } });
+        }
+      }
+    }
+    if (run) {
+      const [manual] = sortEvents(
+        [{ line: run, source: "inbox" }],
+        new Set(),
+        now,
+      ).fresh;
+      if (manual)
+        passed.push({ ...manual, fate: { kind: "waits", label: null } });
+    }
+    record = { ...record, pending, waiting: addNew(record.waiting, passed) };
+    decided.push(...passed);
+
+    // The gate's results, before a run starts.
+    await writeRoutineRecord(ctx.state, record);
+    await addEvents(ctx.state, decided);
+    await addSeen(ctx.state, sorted.newIds);
+    if (inbox.length > 0) await rm(join(ctx.state, INBOX), { force: true });
+
+    // 6 and 7. The batch, and the run.
+    if (
+      record.openRun === null &&
+      record.waiting.length > 0 &&
+      (run !== null ||
+        (!paused &&
+          batchOver(record, settings, now) &&
+          limitsAllow(record, settings, now)))
+    ) {
+      record = await startRun(ctx, record, settings, sandbox, seams, now);
+      if (check) check.woke = record.openRun;
+    }
+    await writeRoutineRecord(ctx.state, record);
+
+    // 8. The line of the check.
+    if (check) {
+      check.events = items.length;
+      check.seen = sorted.seen;
+      check.dropped = sorted.drops;
+      check.triaged = triaged;
+      check.passed = passed.length;
+      check.urgent = sorted.fresh.filter((e) => e.urgent).length;
+      await addCheck(ctx.state, check);
+    }
+    await addLog(ctx.state, log);
+    for (const tell of tells) await seams.tell(ctx, { ...tell, run: null });
+
+    // lessismore: reads every run's file at each tick of a routine with
+    // keep. Revisit when a routine has thousands of runs.
+    if (Object.keys(settings.keep).length > 0) {
+      await forgetOldRuns(
+        ctx,
+        settings,
+        await readRuns(ctx.state, Infinity),
+        now,
+      );
+    }
+  });
+}
+
+/** Whether the routine's limits allow a run now (D27, P12). Step 5 adds the dollars and the pools. */
+function limitsAllow(
+  record: RoutineRecord,
+  settings: RoutineSettings,
+  now: number,
+): boolean {
+  if (missingLimits(settings).length > 0) return false;
+  const runs = record.use.day === dayOf(now) ? record.use.runs : 0;
+  return (
+    settings.budget.runsPerDay === null || runs < settings.budget.runsPerDay
+  );
+}
+
+function checkLine(planned: number, now: number, ms: number): CheckLine {
+  return {
+    at: now,
+    planned,
+    ms,
+    outcome: "ok",
+    events: 0,
+    seen: 0,
+    dropped: {},
+    triaged: {},
+    passed: 0,
+    urgent: 0,
+    woke: null,
+  };
+}
+
+function skippedLine(planned: number, now: number, why: string): CheckLine {
+  return { ...checkLine(planned, now, 0), outcome: "skipped", skipped: why };
+}
