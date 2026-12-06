@@ -577,6 +577,27 @@ test("a token count: the last call's tokens in the model's window, and none befo
     },
   ]);
   expect(codexItems(count(null), undefined)).toEqual([]);
+  // After a compaction, the context's new size with nothing billed, and the
+  // thread's total of the call before: no call of its own.
+  const context = {
+    total_token_usage: { total_tokens: 90_000 },
+    last_token_usage: {
+      input_tokens: 0,
+      cached_input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 30_726,
+    },
+    model_context_window: 258_400,
+  };
+  expect(codexItems(count(context), undefined)).toEqual([
+    {
+      kind: "usage",
+      tokens: 30_726,
+      window: 258_400,
+      model: null,
+      time: "2026-11-01T10:00:16.000Z",
+    },
+  ]);
 });
 
 test("a call keeps its tool's arguments as the rollout holds them", () => {

@@ -329,8 +329,20 @@ function eventItems(
         cacheWrite: last?.cache_write_input_tokens ?? 0,
         output: last?.output_tokens ?? 0,
       };
+      // After a compaction, Codex writes the context's new size with no
+      // tokens billed and the thread's total unchanged: no model call.
+      const billed = (last?.input_tokens ?? 0) + spent.output > 0;
       return tokens > 0
-        ? [{ kind: "usage", tokens, window, model: null, spent, time }]
+        ? [
+            {
+              kind: "usage",
+              tokens,
+              window,
+              model: null,
+              ...(billed && { spent }),
+              time,
+            },
+          ]
         : [];
     }
     case "thread_rolled_back": {
