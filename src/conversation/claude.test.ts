@@ -224,13 +224,34 @@ test("injected text is context, labeled by its leading tag", () => {
       time: "2026-11-01T09:05:00.000Z",
     },
   ]);
+});
+
+test("a local command's output is a mark named by the command", () => {
   expect(items("local-command")).toEqual([
     {
-      kind: "context",
-      label: "local-command-stdout",
-      text: "<local-command-stdout>Set model to Opus</local-command-stdout>",
+      kind: "divider",
+      label: "/model opus",
+      text: "Set model to Opus",
       time: "2026-11-01T09:05:00.000Z",
+      markdown: true,
     },
+  ]);
+  // Run in a terminal, Claude Code 2.1.337 writes /context with colors.
+  const colored = "\x1b[1mContext usage\x1b[22m";
+  expect(
+    shown(
+      claudeItems(
+        {
+          type: "system",
+          subtype: "local_command",
+          content: `<local-command-stdout>${colored}</local-command-stdout>`,
+          commandRun: { command: "context", args: "all" },
+        },
+        undefined,
+      ),
+    ),
+  ).toEqual([
+    { kind: "divider", label: "/context all", text: colored, time: null },
   ]);
 });
 
