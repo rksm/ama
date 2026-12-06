@@ -227,6 +227,65 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+test("a routine's guard reaches Claude: its sandbox and rules over the folder's settings, and its limits", async () => {
+  const guard = {
+    sandbox: { enabled: true, network: { allowedDomains: ["a.com"] } },
+    permissions: { deny: ["Edit(//x/watch)"] },
+    maxTurns: 3,
+    maxBudgetUsd: 0.5,
+  };
+  const { adapter } = await start(await lines([[1, 7]]), null, "acceptEdits", {
+    guard,
+  });
+  const all = await args();
+  // Only the config folder's settings, so that no hook of the folder runs.
+  expect(all).toEqual(
+    expect.arrayContaining([
+      "--setting-sources=user",
+      "--max-turns=3",
+      "--max-budget-usd=0.5",
+    ]),
+  );
+  const settings = JSON.parse(all[all.indexOf("--settings") + 1] as string);
+  expect(settings).toEqual({
+    permissions: guard.permissions,
+    // The SDK adds failIfUnavailable to an enabled sandbox.
+    sandbox: { ...guard.sandbox, failIfUnavailable: true },
+  });
+  await adapter.stop();
+});
+
+test("a turn that a limit of the guard ended leaves a note", async () => {
+  const all = (await readFile(join(FIXTURES, "turns.jsonl"), "utf8")).split(
+    "\n",
+  );
+  const result = {
+    ...JSON.parse(all[6] as string),
+    subtype: "error_max_budget_usd",
+    is_error: true,
+    errors: ["Reached maximum budget ($0.5)"],
+  };
+  const guard = {
+    sandbox: null,
+    permissions: null,
+    maxTurns: null,
+    maxBudgetUsd: 0.5,
+  };
+  const { adapter, events } = await start(
+    await lines([[1, 6]], result),
+    null,
+    "bypassPermissions",
+    { guard },
+  );
+  await adapter.prompt(text("What color is this image? Answer in one word."));
+  await until(() => count(events, "turn-end") === 1);
+  expect(events).toContainEqual({
+    type: "note",
+    text: "Claude stopped at its budget of $0.5, and takes no more turns until it starts again",
+  });
+  await adapter.stop();
+});
+
 test("a start in bypassPermissions keeps canUseTool, without the SDK's warning that it never runs", async () => {
   // Claude asks AskUserQuestion through canUseTool in that mode, and
   // permissions and ExitPlanMode after a switch of mode (E2).

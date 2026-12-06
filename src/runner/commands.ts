@@ -93,9 +93,11 @@ import {
   type AgentRecord,
   type BranchLink,
   type Conversation,
+  type Guard,
   HARNESSES,
   type Harness,
   isConversation,
+  isGuard,
   isObject,
   isProfile,
   type Profile,
@@ -135,7 +137,7 @@ import { closedAgents, watch } from "./watch.ts";
 export const USAGE = `Usage:
   ama agent start --profile NAME|- --folder DIR [--id ID] [--name NAME]
                   [--workspace ID] [--parent ID] [--standalone] [--model M]
-                  [--effort E] [--permission-mode MODE]
+                  [--effort E] [--permission-mode MODE] [--guard JSON]
                   [--continue CONVERSATION | --fork CONVERSATION |
                    --branch-of ID [--at OFFSET]]
       Starts an agent as the unit ama-agent-SESSION_ID: a systemd user unit,
@@ -158,6 +160,9 @@ export const USAGE = `Usage:
       which an agent's runner sets. With --standalone, the new agent takes
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
+      --guard, for a routine's run on Claude Code only, holds its sandbox,
+      its permission rules, maxTurns, and maxBudgetUsd, which the agent gets
+      at each start (ROUTINES.org, "The sandbox").
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
       --branch-of starts a branch of the agent ID, open or closed: a fork of
       its conversation whose record names ID as its parent. It runs with
@@ -419,6 +424,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       fork: { type: "string" },
       "branch-of": { type: "string" },
       at: { type: "string" },
+      guard: { type: "string" },
       standalone: { type: "boolean" },
       json: { type: "boolean" },
     } as const;
@@ -1470,7 +1476,7 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
  * profile, as --profile - takes it, and the whole conversation to continue
  * or to fork, as a record names it, so that its chain goes with it.
  */
-const OBJECTS = ["profile", "continue", "fork"];
+const OBJECTS = ["profile", "continue", "fork", "guard"];
 
 /**
  * The command's options: its flags, or with --json the object on stdin,
@@ -1560,6 +1566,7 @@ async function startParams(
   // without a conversation keeps its caller's.
   const own =
     twin && values.model === undefined && (from === undefined || branched);
+  const guard = guardOf(objects.guard ?? values.guard, harness);
   const cwd = resolve(folderOf);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
@@ -1589,7 +1596,33 @@ async function startParams(
             ...(branched?.cut && { cut: branched.cut }),
           },
     ...(branched && { branch: branched.branch }),
+    ...(guard && { guard }),
   };
+}
+
+/**
+ * A routine's walls and limits, as JSON text or as the object of --json. Only
+ * Claude Code knows them (ROUTINES.org, D13).
+ */
+function guardOf(given: unknown, harness: Harness): Guard | null {
+  if (given === undefined) return null;
+  let data = given;
+  if (typeof given === "string") {
+    try {
+      data = JSON.parse(given);
+    } catch {
+      throw new UsageError("--guard is no JSON");
+    }
+  }
+  if (!isGuard(data)) {
+    throw new UsageError(
+      "--guard needs sandbox, permissions, maxTurns, and maxBudgetUsd",
+    );
+  }
+  if (harness !== "claude") {
+    throw new UsageError(`a guard needs Claude Code, not ${harness}`);
+  }
+  return data;
 }
 
 /**

@@ -423,6 +423,58 @@ test("--json takes the options of a start and a create from stdin, with any text
   }
 });
 
+test("a start takes a routine's guard only for Claude Code", async () => {
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "w",
+    "--folder",
+    folder,
+  ]);
+  const guard = {
+    sandbox: { enabled: true },
+    permissions: null,
+    maxTurns: null,
+    maxBudgetUsd: 0.5,
+  };
+  const options = { id: "g1", folder, workspace: "w1", guard };
+  await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, profile: "claude" }),
+  );
+  const params: StartParams = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "g1"), START),
+      "utf8",
+    ),
+  );
+  expect(params.guard).toEqual(guard);
+  const fake = await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, id: "g2", profile: JSON.parse(fakeProfile) }),
+  );
+  expect(fake.code).toBe(2);
+  expect(fake.stderr).toContain("a guard needs Claude Code");
+  const broken = await ama([
+    "agent",
+    "start",
+    "--id",
+    "g4",
+    "--profile",
+    "claude",
+    "--folder",
+    folder,
+    "--workspace",
+    "w1",
+    "--guard",
+    '{"maxTurns": -1}',
+  ]);
+  expect(broken.code).toBe(2);
+});
+
 test("the short forms reach the runner", async () => {
   const id = "a1";
   await startAgent(id);

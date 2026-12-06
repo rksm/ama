@@ -63,7 +63,7 @@ import {
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
 import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
-import type { Conversation, RequestQuestion } from "./record.ts";
+import type { Conversation, Guard, RequestQuestion } from "./record.ts";
 import { INSTRUCTIONS, pluginDir } from "./skills.ts";
 
 /** The permission modes of a Claude agent, which are the SDK's. */
@@ -115,7 +115,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
   // imports this module, but only a Claude agent's runner needs the SDK.
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const { log, attach } = options;
+  const { log, attach, guard } = options;
   const history =
     options.from && "history" in options.from ? options.from.history : null;
   const from =
@@ -499,8 +499,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           spawnClaudeCodeProcess: spawnClaude,
           cwd: options.cwd,
           env,
-          // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
-          settingSources: ["user", "project", "local"],
+          // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers
+          // (E1). A sandboxed routine's run reads only its config folder's,
+          // since a hook of its folder would run outside the sandbox.
+          settingSources: guard?.sandbox
+            ? ["user"]
+            : ["user", "project", "local"],
+          ...guardOptions(guard),
           // The app's own skills, as ama:spawn (skills.ts).
           plugins: [{ type: "local", path: pluginDir(options.dir) }],
           // Claude Code's own prompt, and what every agent of ama gets.
@@ -686,6 +691,21 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // went nowhere.
           owed = 0;
           calls.clear();
+          // The SDK's limits of a routine's run (F5) end a turn as any end,
+          // so only this note tells why. The budget counts from Claude's
+          // start, so each later turn ends at once without a model call.
+          if (message.subtype === "error_max_turns") {
+            onEvent({
+              type: "note",
+              text: `Claude stopped the turn at its limit of ${guard?.maxTurns} turns`,
+            });
+          }
+          if (message.subtype === "error_max_budget_usd") {
+            onEvent({
+              type: "note",
+              text: `Claude stopped at its budget of $${guard?.maxBudgetUsd}, and takes no more turns until it starts again`,
+            });
+          }
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
             // queued prompt before it.
@@ -1254,6 +1274,21 @@ interface SideQuery {
  * flag of the streamed reply: a Claude that started without it works on,
  * and streams no reply until its next start.
  */
+/**
+ * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
+ * sandbox, the permission rules in the flag layer of Claude Code's settings,
+ * which a settings file cannot loosen, and the SDK's limits (F5).
+ */
+function guardOptions(guard: Guard | undefined): Partial<Options> {
+  if (!guard) return {};
+  return {
+    ...(guard.sandbox && { sandbox: guard.sandbox }),
+    ...(guard.permissions && { settings: { permissions: guard.permissions } }),
+    ...(guard.maxTurns !== null && { maxTurns: guard.maxTurns }),
+    ...(guard.maxBudgetUsd !== null && { maxBudgetUsd: guard.maxBudgetUsd }),
+  };
+}
+
 const OWN_FLAGS = [
   "--continue",
   "--effort",

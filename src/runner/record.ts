@@ -9,6 +9,7 @@
 
 import { open, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import type { SandboxSettings, Settings } from "@anthropic-ai/claude-agent-sdk";
 import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
@@ -121,8 +122,29 @@ export interface AgentRecord {
    * Absent before the first merge, and in a record of an older runner.
    */
   merges?: MergeNote[];
+  /**
+   * The walls and limits of a routine's run, which the Claude adapter sets
+   * at each start of the harness. Absent for any other agent.
+   */
+  guard?: Guard;
   /** Null while the agent is open. */
   closed: Closed | null;
+}
+
+/**
+ * What a routine's run on Claude Code gets at each start (ROUTINES.org, "The
+ * sandbox" and "A run"). With `sandbox`, the run reads Claude Code's settings
+ * only from its config folder, so that no file in its folder can add a hook,
+ * an MCP server, or a rule.
+ */
+export interface Guard {
+  /** The Agent SDK's `sandbox` option, or null outside the sandbox. */
+  sandbox: SandboxSettings | null;
+  /** The `permissions` of Claude Code's settings, in the flag layer, or null. */
+  permissions: Settings["permissions"] | null;
+  /** The Agent SDK's limits of a query (F5), or null for none. */
+  maxTurns: number | null;
+  maxBudgetUsd: number | null;
 }
 
 /** A model call, as the record keeps the last one. */
@@ -552,6 +574,14 @@ export const isBranchLink = hasFields({
   told: (v) => v === undefined || typeof v === "boolean",
 }) as (v: unknown) => v is BranchLink;
 
+// The settings inside are Claude Code's, which Claude Code checks itself.
+export const isGuard = hasFields({
+  sandbox: orNull(isObject),
+  permissions: orNull(isObject),
+  maxTurns: orNull(isCount),
+  maxBudgetUsd: orNull((v) => isNumber(v) && (v as number) > 0),
+}) as (v: unknown) => v is Guard;
+
 const isWorkspace = (v: unknown): v is Workspace =>
   isWorkspaceRef(v) && isNumber((v as Workspace).order);
 
@@ -647,6 +677,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
         turns: orNull(isCount),
       }),
     )(v),
+  guard: (v) => v === undefined || isGuard(v),
   closed: orNull(
     hasFields({
       at: isTime,
