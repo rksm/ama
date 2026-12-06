@@ -19,7 +19,7 @@ import {
   windowLabel,
   windowSpan,
 } from "../../view/quota.ts";
-import type { RoutineRun } from "../../view/routines.ts";
+import type { CallKind, RoutineCost, RoutineRun } from "../../view/routines.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import { readQuotaSnapshot } from "../quota.ts";
 import { readRecord, writeWhole } from "../record.ts";
@@ -43,12 +43,21 @@ export interface ModelUse extends CallTokens {
   model: string;
 }
 
-/** A line of usage.jsonl: a triage call, or a run's calls of one model. */
+/** A line of usage.jsonl: a triage or approver call, or a run's calls of one model. */
 export interface UsageLine extends ModelUse {
   at: number;
-  /** The run, or null for a triage call. */
+  /** The run, or null for a triage or approver call. */
   run: number | null;
+  /**
+   * True for the approver's call (change.ts). Lines from before this field
+   * count as triage calls.
+   */
+  approver?: boolean;
 }
+
+/** The kind of call of a usage line. */
+export const callOf = (line: UsageLine): CallKind =>
+  line.run !== null ? "run" : line.approver ? "approver" : "triage";
 
 /** The share of a pool's week that the machine's routines took. */
 export interface PoolShare {
@@ -76,6 +85,36 @@ export function dollarsOf(
     else unpriced.add(line.model);
   }
   return { dollars, unpriced: [...unpriced] };
+}
+
+/**
+ * A routine's cost since its first call and in the last 7 days, from all
+ * its usage lines. Nothing trims usage.jsonl (the routine's keep forgets
+ * only a run's agent), so a sum over the lines is the total since the start.
+ */
+export function routineCost(
+  lines: readonly UsageLine[],
+  snapshot: QuotaSnapshot | null,
+  now: number,
+): RoutineCost {
+  const dollars: Record<CallKind, number> = { run: 0, triage: 0, approver: 0 };
+  for (const line of lines)
+    dollars[callOf(line)] += dollarsOf([line], snapshot).dollars;
+  const week = dollarsOf(
+    lines.filter((line) => line.at > now - WEEK),
+    snapshot,
+  );
+  return {
+    since: lines.reduce<number | null>(
+      (first, line) => (first === null || line.at < first ? line.at : first),
+      null,
+    ),
+    dollars,
+    triageCalls: lines.filter((line) => callOf(line) === "triage").length,
+    unpriced: dollarsOf(lines, snapshot).unpriced,
+    week: week.dollars,
+    weekUnpriced: week.unpriced,
+  };
 }
 
 /**

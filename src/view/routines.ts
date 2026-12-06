@@ -313,6 +313,31 @@ export interface RoutineRun {
   correction?: string;
 }
 
+/** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
+export type CallKind = "run" | "triage" | "approver";
+
+/**
+ * What a routine's model calls cost (usage.jsonl), at the prices of the
+ * machine's quota snapshot: since its first call, and in the last 7 days.
+ */
+export interface RoutineCost {
+  /** When its first call was, or null before any. */
+  since: number | null;
+  /** The dollars of all its calls since then, by kind of call. */
+  dollars: Record<CallKind, number>;
+  /** Its triage calls since then. Its runs are its record's `runs`. */
+  triageCalls: number;
+  /**
+   * The models without a price, whose calls add no dollars: all of them
+   * while the machine has no snapshot.
+   */
+  unpriced: string[];
+  /** The dollars of all its calls of the last 7 days. */
+  week: number;
+  /** The models of the last 7 days without a price. */
+  weekUnpriced: string[];
+}
+
 /** An outside action of a run, through `ama routine once` (P8). */
 export interface OutsideAction {
   key: string;
@@ -471,6 +496,8 @@ export interface RoutineView {
   changes: ScriptChange[];
   /** The outside actions that may have run and wait for Robert's mark (P8), oldest first. */
   unknown: OutsideAction[];
+  /** What its calls cost. */
+  cost: RoutineCost;
 }
 
 // ---------------------------------------------------------------------------

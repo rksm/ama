@@ -12,6 +12,8 @@ import {
   counts,
   localTimes,
   logBook,
+  totalLine,
+  weekCost,
 } from "./routines-text.ts";
 
 const now = Date.now();
@@ -57,6 +59,32 @@ test("a pause's end shows in local time, as the log book's other times", () => {
     localTimes(`Paused until ${new Date(until).toISOString()}.`, now),
   ).toBe(`Paused until ${clock(until, now)}.`);
   expect(localTimes("Paused for good.", now)).toBe("Paused for good.");
+});
+
+test("the cost since the start, and of the week, say which models have no price", () => {
+  const view = structuredClone(fixtureRoutines(now)[0]) as RoutineView;
+  const since = new Date(2026, 11, 6).getTime();
+  view.cost = {
+    since,
+    dollars: { run: 3.89, triage: 0.31, approver: 0 },
+    triageCalls: 120,
+    unpriced: [],
+    week: 1.5,
+    weekUnpriced: [],
+  };
+  (view.record as RoutineRecord).runs = 31;
+  expect(totalLine(view)).toBe(
+    "$4.20 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage",
+  );
+  expect(weekCost(view).text).toBe("$1.50");
+  view.cost.unpriced = ["gpt-x"];
+  view.cost.weekUnpriced = ["gpt-x"];
+  expect(totalLine(view)).toContain(
+    "; without the calls of gpt-x, which has no price, so their dollars are unknown",
+  );
+  expect(weekCost(view).text).toBe("$1.50?");
+  view.cost.since = null;
+  expect(totalLine(view)).toBeNull();
 });
 
 test("events that wait for the batch say until when", () => {

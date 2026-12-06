@@ -240,8 +240,10 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   const [, remote] = targets as [Target, Target];
   const listed = await backend.list(remote);
   expect(listed.map((r) => r.name)).toEqual(["a", "b"]);
-  // A machine whose ama predates unknown has none waiting.
+  // A machine whose ama predates unknown has none waiting, and one whose
+  // ama predates cost has no cost yet, which the pages show as none.
   expect(listed[0]?.unknown).toEqual([]);
+  expect(listed[0]?.cost.since).toBeNull();
   await backend.pause(remote, "a", 5);
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);

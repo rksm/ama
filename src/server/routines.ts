@@ -108,6 +108,23 @@ export interface Correction {
 const AGENT_MS = 300_000;
 
 /**
+ * The fields that a machine whose ama predates them leaves out, until its
+ * live sync brings them: no outside action waits there, and its cost is
+ * not known yet.
+ */
+const OLDER: Pick<RoutineView, "unknown" | "cost"> = {
+  unknown: [],
+  cost: {
+    since: null,
+    dollars: { run: 0, triage: 0, approver: 0 },
+    triageCalls: 0,
+    unpriced: [],
+    week: 0,
+    weekUnpriced: [],
+  },
+};
+
+/**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
  * RoutineView per line. Over SSH, the machine's shell parses each word
@@ -143,12 +160,10 @@ export function machineRoutines(
   return {
     async list(target) {
       const out = await routine(target, ["list", "--json"]);
-      // A machine whose ama predates the field prints no unknown: none
-      // waits there, until its live sync brings the field.
       return out
         .split("\n")
         .filter((line) => line.trim())
-        .map((line) => ({ unknown: [], ...JSON.parse(line) }) as RoutineView);
+        .map((line) => ({ ...OLDER, ...JSON.parse(line) }) as RoutineView);
     },
     pause: (target, name, until) =>
       action(target, [

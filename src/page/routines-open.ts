@@ -61,6 +61,8 @@ import {
   next,
   span,
   sum,
+  totalLine,
+  weekCost,
 } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -194,7 +196,8 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       ];
       const missing = missingLimits(s);
       const wait = waitNote(view) ?? batchNote(view, Date.now());
-      return `<div class="segments">${segs.join("")}</div>${wait ? `<p class="notice">${esc(wait)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      const total = totalLine(view);
+      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${wait ? `<p class="notice">${esc(wait)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 
     function trial(view: RoutineView, now: number): string {
@@ -220,6 +223,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       const dropped = sum(f.dropped);
       const triaged = sum(f.triaged);
       const cost = f.runs.reduce((a, r) => a + (r.dollars ?? 0), 0);
+      const week = weekCost(view);
       const told = view.log.filter(
         (e) => e.kind === "told" && e.at > now - 7 * DAY,
       ).length;
@@ -230,7 +234,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
           .join(", ");
       const stage = (name: string, n: number, note: string) =>
         `<div class="stage line" data-key="stage ${name}"><span class="name">${name}</span><span class="n">${n}</span><span class="note">${note}</span></div>`;
-      return `<h2 class="section">Last 7 days <span class="what">${dollars(cost)} in ${f.runs.length} runs</span></h2>
+      return `<h2 class="section">Last 7 days <span class="what" title="${esc(week.title)}">${esc(week.text)}, ${f.runs.length} ${f.runs.length === 1 ? "run" : "runs"}</span></h2>
         ${stage("checks", f.checks, `${f.failed ? `${f.failed} failed · ` : ""}${f.skipped ? `${f.skipped} skipped · ` : ""}script, no model`)}
         ${stage("new", fresh, `${f.seen} seen before, of ${f.events} events`)}
         ${stage("passed rules", fresh - dropped, dropped ? `dropped: ${reasons(f.dropped)}` : "the script dropped none")}
