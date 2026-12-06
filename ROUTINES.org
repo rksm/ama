@@ -533,17 +533,21 @@ How the work runs:
 - [ ] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
-** DOING 4: The pages [0/7]
+** DOING 4: The pages [6/7]
 - Needs: 1 for the data's shape. It starts on fixtures.
 - Who: routines-pages (worker of ~ama-bold-owl-k7nkp~), 2026-12-06
-- Result:
-- [ ] The routines in the machine's watch, and the server's routes.
-- [ ] The Ledger.
-- [ ] The log book, beside it, which follows the Ledger's cursor.
-- [ ] A routine, opened, with the trial's switch and the sandbox entry.
-- [ ] The two blocks of a run's conversation page.
-- [ ] The overview's heading and the mode line's segment, and the runs that the overview hides.
-- [ ] Screenshots for Robert, wide and narrow, light and dark, and then the key checks (O9).
+- Result: the pages work on the fixtures, on branch ~routines-pages~ (6982ad48, key checks 495611b8). The server reads each machine's routines through one seam, ~RoutinesBackend~ in =src/server/routines.ts=: its default ~machineRoutines~ lists none until ~ama routine show --json~ exists (step 2), and tests pass ~fixtureRoutinesBackend~. Screenshots: =/tmp/ama-routines/screens/=. Facts found:
+  - No agent record names its routine yet, so the pages find a run by joining ~RoutineRun.agent~ with the agents of the machine that ~RoutineView.machine~ names (step 2's record field replaces the join).
+  - The fixtures' bike-watch funnel reads 2 → 0 → 2: its checks give run 7 no ~passed~ or ~woke~ count, so the gate counts none of the runs that it woke.
+  - ~routineState~ derives ~asks~ from an open run that needs Robert, not from a script change in state ~asks~; the log book and the overview's segment count both.
+  - Shape fields added: ~RoutineRecord.readUntil~ (what is new), ~RoutineView.memory~, and ~RoutineView.changes~ (script changes that ask).
+- [ ] The routines in the machine's watch, and the server's routes. The routes, the stream, and the actions are done; the machine's side waits for step 2's ~ama routine show --json~.
+- [X] The Ledger.
+- [X] The log book, beside it, which follows the Ledger's cursor.
+- [X] A routine, opened, with the trial's switch and the sandbox entry.
+- [X] The two blocks of a run's conversation page.
+- [X] The overview's heading and the mode line's segment, and the runs that the overview hides.
+- [X] Screenshots for Robert, wide and narrow, light and dark, and then the key checks (O9).
 
 ** TODO 5: Triage, limits, and cost [0/4]
 - Needs: 2, and O4
