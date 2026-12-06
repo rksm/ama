@@ -283,10 +283,13 @@ export class Stats {
         // A read from the start replaces a scan, such as one of an older
         // version, only once it reached the end.
         if (!had && this.scans.has(key) && read.reached < read.end) continue;
+        // A scan read anew keeps the subagents that the old one counted.
+        const subagents = this.scans.get(key)?.subagents;
         const scan = had ?? {
           reached: from,
           fold: emptyFold(),
           version: SCAN_VERSION,
+          ...(subagents && { subagents }),
         };
         foldTurns(scan.fold, read.lines);
         scan.reached = read.reached;

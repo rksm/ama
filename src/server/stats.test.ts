@@ -711,13 +711,17 @@ test("an earlier stint's subagent that grew after the stint's last read is read 
 });
 
 /**
- * An open Claude agent with a subagent "task", whose listing the test sets:
- * its size and write time, or none when its transcript is gone. The task's
- * transcript holds a turn per 100 bytes.
+ * An open agent of a harness, Claude by default, with a subagent "task",
+ * whose listing the test sets: its size and write time, or none when its
+ * transcript is gone. The task's transcript holds a turn per 100 bytes.
  */
-function withTask() {
+function withTask(harness = "claude") {
   const target = { id: "local", label: "storm", ssh: null };
-  const agent = record("a", claude("one"), "/p/ama");
+  const agent = record(
+    "a",
+    { agent: harness, kind: "id", value: "one" },
+    "/p/ama",
+  );
   const store = {
     state: () => ({
       targets: [{ id: "local", status: "online", agents: [{ record: agent }] }],
@@ -763,13 +767,19 @@ function withTask() {
 }
 
 test("a subagent that a listing no longer finds keeps its counted turns", async () => {
-  const t = withTask();
-  await t.stats.refresh();
-  expect(t.counted()).toEqual([Date.parse(time(50))]);
-  // Its transcript is gone.
-  t.task = null;
-  await t.stats.refresh();
-  expect(t.counted()).toEqual([Date.parse(time(50))]);
+  // Pi's parent transcript is read again from its start on each refresh.
+  for (const harness of ["claude", "pi"]) {
+    const t = withTask(harness);
+    await t.stats.refresh();
+    expect(t.counted()).toEqual([Date.parse(time(50))]);
+    // Its transcript is gone.
+    t.task = null;
+    await t.stats.refresh();
+    expect({ harness, counted: t.counted() }).toEqual({
+      harness,
+      counted: [Date.parse(time(50))],
+    });
+  }
 });
 
 test("a subagent that grew within the same second of its write time is read again", async () => {
