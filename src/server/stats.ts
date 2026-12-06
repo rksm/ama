@@ -312,7 +312,11 @@ export class Stats {
     if (!scan) return false;
     let complete = true;
     const subagents = await this.subagents({ conversation }, target.ssh);
-    scan.subagents = subagents.map((s) => s.id);
+    // A subagent that the listing no longer finds, as when its transcript
+    // is gone, keeps its saved scan and its counted turns.
+    scan.subagents = [
+      ...new Set([...(scan.subagents ?? []), ...subagents.map((s) => s.id)]),
+    ];
     for (const { id, lastWrite } of subagents) {
       const subKey = `${key}|${id}`;
       const had = this.scans.get(subKey);
