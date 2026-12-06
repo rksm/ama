@@ -9,7 +9,7 @@ const place = {
   outbox: "/home/r/.local/state/ama/routines/mail-filer/runs/3/outbox",
   agentDir: "/home/r/.local/state/ama/sessions/s/agents/mail-filer-r3",
   home: "/home/r",
-  runtime: "/run/user/1000",
+  secretCache: "/run/user/1000",
 };
 const noBudget = { dollarsPerRun: null };
 
@@ -38,11 +38,6 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
       allowAllUnixSockets: false,
     },
   });
-  // Commands do not see the proxy's token, which Claude Code itself keeps.
-  expect(guard?.sandbox?.credentials?.envVars).toContainEqual({
-    name: "ANTHROPIC_AUTH_TOKEN",
-    mode: "deny",
-  });
   expect(guard?.settings).toMatchObject({
     permissions: {
       allow: [],
@@ -58,8 +53,20 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
 test("the folder's names at the start and the names a harness loads are closed", () => {
   const { guard } = runStart(place, DEFAULT_SANDBOX, noBudget, "claude");
   const closed = guard?.sandbox?.filesystem?.denyWrite ?? [];
-  // What exists, and what the tick or Claude Code would run or load.
-  for (const name of ["watch", "lib", "listen", ".claude", ".codex", ".pi"]) {
+  // What exists, what the tick runs, git, and what each harness loads.
+  for (const name of [
+    "watch",
+    "lib",
+    "listen",
+    ".git",
+    ".claude",
+    "CLAUDE.local.md",
+    ".codex",
+    "AGENTS.override.md",
+    ".pi",
+    ".agents",
+    "GEMINI.md",
+  ]) {
     expect(closed).toContain(`${folder}/${name}`);
   }
   for (const name of ["ROUTINE.md", "memory.md", "notes"]) {

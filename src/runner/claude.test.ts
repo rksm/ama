@@ -236,6 +236,7 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
   };
   const { adapter } = await start(await lines([[1, 7]]), null, "acceptEdits", {
     guard,
+    env: { GEMINI_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", LC_TIME: "C" },
   });
   const all = await args();
   // No settings file and no MCP server, so no hook, rule, or server of the
@@ -249,11 +250,18 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
     ]),
   );
   const settings = JSON.parse(all[all.indexOf("--settings") + 1] as string);
-  expect(settings).toEqual({
+  const { credentials, ...sandbox } = settings.sandbox;
+  expect({ ...settings, sandbox }).toEqual({
     ...guard.settings,
     // The SDK adds failIfUnavailable to an enabled sandbox.
     sandbox: { ...guard.sandbox, failIfUnavailable: true },
   });
+  // Commands see no key of the environment, but a shell's own variables.
+  const hidden = credentials.envVars.map((v: { name: string }) => v.name);
+  expect(hidden).toEqual(
+    expect.arrayContaining(["GEMINI_API_KEY", "ANTHROPIC_AUTH_TOKEN"]),
+  );
+  expect(hidden).not.toContain("LC_TIME");
   await adapter.stop();
 });
 

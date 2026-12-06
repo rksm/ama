@@ -30,8 +30,11 @@ const CLOSED = [
   "CLAUDE.local.md",
   "AGENTS.md",
   "AGENTS.override.md",
+  "GEMINI.md",
   ".codex",
   ".pi",
+  ".agents",
+  ".agent",
 ];
 
 /**
@@ -39,13 +42,6 @@ const CLOSED = [
  * whose secrets git-crypt leaves decrypted on disk.
  */
 const PRIVATE = ["/etc/nixos"];
-
-/** The variables of the harness's environment that its commands do not see. */
-const SECRETS = [
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANTHROPIC_API_KEY",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-];
 
 /**
  * Why a routine's run cannot start on its profile's harness, or null: a
@@ -73,8 +69,8 @@ export interface RunPlace {
   agentDir: string;
   /** Robert's home folder, for the entry's paths that start with ~. */
   home: string;
-  /** The machine's runtime folder of Robert's ($XDG_RUNTIME_DIR), with cached secrets and sockets, or null where there is none. */
-  runtime: string | null;
+  /** Where Robert caches secrets on this machine: $XDG_RUNTIME_DIR on Linux, $TMPDIR on macOS. */
+  secretCache: string;
 }
 
 /**
@@ -86,7 +82,8 @@ export interface RunPlace {
  * question, and asks before each command that `may` does not allow. Its
  * commands read nothing in the home folder but its own folder, its outbox,
  * its agent's folder, and the entry's folders, nor the machine's config and
- * runtime folder. They write those folders but the agent's, and reach only
+ * Robert's secret cache, and the Claude adapter hides the environment's keys
+ * from them. They write those folders but the agent's, and reach only
  * the entry's domains, and so does WebFetch. Its file tools stay in its
  * folder and the entry's folders. In its folder, everything that exists at
  * the start is closed but ROUTINE.md, memory.md, and notes/, and so are the
@@ -141,11 +138,7 @@ export function runStart(
         // command still reads /tmp and the rest of the system. Revisit when
         // Robert decides whether commands read only what they need (P20).
         filesystem: {
-          denyRead: [
-            `${home}/`,
-            ...PRIVATE,
-            ...(place.runtime ? [place.runtime] : []),
-          ],
+          denyRead: [`${home}/`, ...PRIVATE, place.secretCache],
           allowRead: [folder, outbox, agentDir, ...write],
           allowWrite: [outbox, ...write],
           denyWrite: closed,
@@ -157,9 +150,6 @@ export function runStart(
           allowedDomains: entry.domains,
           strictAllowlist: true,
           allowAllUnixSockets: false,
-        },
-        credentials: {
-          envVars: SECRETS.map((name) => ({ name, mode: "deny" as const })),
         },
       },
       settings: {

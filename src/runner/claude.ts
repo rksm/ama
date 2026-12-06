@@ -502,7 +502,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers
           // (E1). guardOptions takes them away from a sandboxed run.
           settingSources: ["user", "project", "local"],
-          ...guardOptions(guard),
+          ...guardOptions(guard, env),
           // The app's own skills, as ama:spawn (skills.ts).
           plugins: [{ type: "local", path: pluginDir(options.dir) }],
           // Claude Code's own prompt, and what every agent of ama gets.
@@ -1266,18 +1266,47 @@ interface SideQuery {
 }
 
 /**
+ * The variables that a sandboxed command sees: what a shell, its locale,
+ * its certificates, and `ama agent get` need, and the marks such as
+ * __HM_SESS_VARS_SOURCED without which the shell runs Robert's profile
+ * again and sets its own AMA_SESSION (step 0's Result).
+ */
+const SHOWN =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TERMINFO_DIRS|LANG|LC_\w+|LOCALE_ARCHIVE\w*|TZ|TZDIR|TMPDIR|XDG_RUNTIME_DIR|NIX_PROFILES|NIX_SSL_CERT_FILE|SSL_CERT_FILE|AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|AMA_STATE_DIR|__\w+)$/;
+
+/**
+ * Claude's login, which a wrapper as Robert's `claude` sets only after ama
+ * starts it, so that ama's environment does not hold it (step 0's Result).
+ */
+const LOGIN = [
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+/**
  * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
  * sandbox, the settings in the flag layer, which no settings file can
  * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
  * and no MCP server: the profile's config folder can allow every command
  * and WebFetch, which the sandbox's domains do not cover, and a hook or an
- * MCP server of either runs outside the sandbox (step 0's Result).
+ * MCP server of either runs outside the sandbox (step 0's Result). Its
+ * commands see only the variables of SHOWN, and not Claude's login or the
+ * keys that the runner's unit, a profile, or direnv give Claude. A profile's command and
+ * args are Robert's config, and the guard trusts them.
  */
-function guardOptions(guard: Guard | undefined): Partial<Options> {
+function guardOptions(
+  guard: Guard | undefined,
+  env: Record<string, string>,
+): Partial<Options> {
   if (!guard) return {};
+  const names = new Set([...LOGIN, ...Object.keys(env)]);
+  const hidden = [...names]
+    .filter((name) => !SHOWN.test(name))
+    .map((name) => ({ name, mode: "deny" as const }));
   return {
     ...(guard.sandbox && {
-      sandbox: guard.sandbox,
+      sandbox: { ...guard.sandbox, credentials: { envVars: hidden } },
       settingSources: [],
       strictMcpConfig: true,
     }),
