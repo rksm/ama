@@ -368,6 +368,25 @@ test("← and → close and open the selected stat's chart", async () => {
   expect(await details()).toEqual(["alive"]);
 });
 
+test("the hit rate names what was possible, and the misses' row opens into its causes", async () => {
+  expect(await text('#rows .stat[data-key="cache"] .value .second')).toMatch(
+    /^of .+% possible$/,
+  );
+  expect(await text('#rows .stat[data-key="lost"] .value .second')).toMatch(
+    /^\d+ miss(es)?$/,
+  );
+  await js(`document.querySelector('#rows .stat[data-key="lost"]').click()`);
+  await until(
+    `document.querySelector('#rows .detail[data-detail="lost"] svg.chart') !== null`,
+  );
+  expect(await text('#rows .detail[data-detail="lost"] .splits h3')).toBe(
+    "By cause",
+  );
+  expect(await text('#rows .detail[data-detail="lost"] .legend')).toContain(
+    "branch start",
+  );
+});
+
 test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {
   const click = (value: string, ctrlKey: boolean) =>
     js(
