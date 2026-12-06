@@ -422,7 +422,7 @@ async function tickOn(
       (!paused &&
         batchOver(record, settings, now) &&
         record.limit === null &&
-        !(await keeperHolds(ctx, seams))))
+        !(await keeperHolds(ctx, record, seams))))
   ) {
     // The events stay waiting: the record above holds them.
     const refused = testHarnessRefusal(ctx.session, ctx.env, settings);

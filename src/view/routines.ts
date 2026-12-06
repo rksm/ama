@@ -236,6 +236,11 @@ export interface RoutineRecord {
   runs: number;
   /** The agent ID of the routine's keeper, or null. */
   keeper: string | null;
+  /**
+   * The ID of the first waiting event when the tick last told Robert that
+   * the open keeper holds the events, or null: one message per wait.
+   */
+  keeperTold: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /**

@@ -55,6 +55,7 @@ function record(
     runs: 0,
     keeper: `${name}-keeper`,
     use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    keeperTold: null,
     limit: null,
     ...over,
   };

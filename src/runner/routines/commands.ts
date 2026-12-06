@@ -264,6 +264,8 @@ const COMMANDS: Record<string, Command> = {
     const text = words.join(" ").trim() || null;
     // A keeper that edits while a run is open would hand its changes to
     // that run (commitRun); the lock keeps a run from starting meanwhile.
+    // It also holds the tick, which takes routines one at a time, while the
+    // keeper's program starts, up to two minutes.
     const keeper = await withLock(ctx.state, async () => {
       const open = (await readRoutineRecord(ctx.state))?.openRun ?? null;
       if (open !== null)
@@ -643,6 +645,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       keeper: (await shownRecord(m.session, keeperId(name), m.env))
         ? keeperId(name)
         : null,
+      keeperTold: null,
       use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
       limit: null,
     };

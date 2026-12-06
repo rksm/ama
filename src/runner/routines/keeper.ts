@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { keeperId, type LogEntry } from "../../view/routines.ts";
+import { keeperId, type RoutineRecord } from "../../view/routines.ts";
 import { shownRecord } from "../units.ts";
 import {
   atHead,
@@ -21,7 +21,6 @@ import {
 import { commitStaged, git, withRepo } from "./git.ts";
 import { amaCommand, ensureWorkspace, WORKSPACE } from "./runs.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
-import { LOG, readLines } from "./store.ts";
 
 /** How an agent of a routine's starts: as `ama agent start` takes it. */
 export interface AgentChoice {
@@ -48,6 +47,11 @@ export async function createWithKeeper(
     if (existsSync(ctx.folder))
       throw new Error(
         `the routine ${ctx.name} exists: start or resume its keeper with ama routine keeper ${ctx.name}`,
+      );
+    // An old keeper would resume with what it knew of the old routine.
+    if (await shownRecord(ctx.session, keeperId(ctx.name), ctx.env))
+      throw new Error(
+        `the agent ${keeperId(ctx.name)} of an old routine ${ctx.name} exists: forget it first with ama agent forget ${keeperId(ctx.name)}`,
       );
     // A removed routine's record would turn the new one on at once.
     if (existsSync(ctx.state))
@@ -123,19 +127,24 @@ export async function talkToKeeper(
 /**
  * Whether the routine's keeper is open, during which no run starts by
  * itself (tick.ts). It tells Robert once per wait why the events wait: a
- * keeper that nobody closed would hold the routine back for good.
+ * keeper that nobody closed would hold the routine back for good. A wait
+ * ends when a run takes the events, so the first waiting event names it;
+ * the caller writes the record.
  */
 export async function keeperHolds(
   ctx: RoutineContext,
+  record: RoutineRecord,
   seams: Seams,
 ): Promise<boolean> {
   const id = keeperId(ctx.name);
   const agent = await shownRecord(ctx.session, id, ctx.env);
   if (agent === null || agent.closed !== null) return false;
-  const text = `${ctx.name}'s events wait while its keeper ${id} is open: no run starts until the keeper closes.`;
-  const [last] = await readLines<LogEntry>(ctx.state, LOG, 1);
-  if (!(last?.kind === "told" && last.text === text))
+  const wait = record.waiting[0]?.id ?? null;
+  if (record.keeperTold !== wait) {
+    const text = `${ctx.name}'s events wait while its keeper ${id} is open: no run starts until the keeper closes.`;
     await seams.tell(ctx, { why: "tell", text, run: null });
+    record.keeperTold = wait;
+  }
   return true;
 }
 

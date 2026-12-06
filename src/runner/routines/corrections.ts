@@ -46,6 +46,7 @@ export async function correct(
   line: string,
   target: CorrectionTarget,
 ): Promise<string> {
+  // The lock holds the tick, as in ama routine keeper, while an agent starts.
   return withLock(ctx.state, async () => {
     const record = await readRoutineRecord(ctx.state);
     const run = await readRun(ctx.state, n);
@@ -223,6 +224,8 @@ export async function undo(
       if (paths.includes(SANDBOX_FILE)) {
         // Only Robert answers for the sandbox (D11): an agent, such as the
         // keeper, would widen its own routine's entry without the question.
+        // lessismore: an agent that clears AMA_AGENT passes. Revisit when
+        // the keeper's guard (D11) can deny ama routine undo.
         if (ctx.env.AMA_AGENT)
           throw new Error(
             `${commit} changed ${SANDBOX_FILE}, whose undo only Robert makes`,
@@ -277,7 +280,10 @@ export async function undo(
         });
         // lessismore: a crash between the apply and the commit leaves the
         // undo in the folder, uncommitted, which the next undo refuses and the
-        // next run's commit takes as the run's. Revisit when that shows up.
+        // next run's commit takes as the run's. A commit whose only failure
+        // is the read of HEAD after it leaves the old files in the folder,
+        // uncommitted; a failed restore hides the commit's error and loses
+        // the patch. Revisit when one of these shows up.
         try {
           await git(repo, ["add", "-A", "--", ...paths], ctx.env);
           // As ama routine commit: the tick must take the ROUTINE.md.
