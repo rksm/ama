@@ -1,7 +1,7 @@
 // What the frame does first: it refuses to run in a frame of another page,
 // and it shows the theme that the overview's menu saved. The pages also
 // share config.yaml's max-width, the conversation page its conversation
-// section, the overview and the conversation page their prompt height, its
+// section, the overview its overview section, the overview and the conversation page their prompt height, its
 // completion settings, and its emacs-selection, and every page its keys,
 // its key-hints, its windmove-prompts, its open-files, and its open-links.
 // The frame (frame.ts) saves them in the saved view each time the server
@@ -143,6 +143,13 @@ export function savedShowThinking(): boolean {
   return savedConversation().showThinking !== false;
 }
 
+/** config.yaml's overview.show-cache, as the frame saw it last: whether an overview starts with the prompt cache's pill on idle agents. On by default. */
+export function savedShowCache(): boolean {
+  // An older page may have saved no overview section.
+  const saved = savedView().overview as { showCache?: unknown } | null;
+  return saved?.showCache !== false;
+}
+
 /** config.yaml's conversation section in the saved view. An older page may have saved none. */
 function savedConversation(): {
   maxWidth?: unknown;
@@ -276,6 +283,7 @@ function savedView(): {
   theme?: unknown;
   maxWidth?: unknown;
   conversation?: unknown;
+  overview?: unknown;
   keys?: unknown;
   openFiles?: unknown;
   openLinks?: unknown;

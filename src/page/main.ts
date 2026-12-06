@@ -185,6 +185,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedShowCache,
   saveView,
   showSavedMaxWidth,
 } from "./start.ts";
@@ -315,15 +316,16 @@ const DEFAULTS: View = {
   ...DEFAULT_FILTERS,
   collapsed: [],
   compact: false,
-  showCache: false,
+  showCache: true,
 };
 
 /**
  * What a window remembers of its overview (frame.ts, remember): its query,
- * with the search, its collapsed groups, and its Compact switch. With
- * filters-per-tab, "/", as from a conversation page's "All agents", shows
- * the window's own view, not the one that another window saved last. The
- * layout in sessionStorage keeps it, so the view checks each field.
+ * with the search, its collapsed groups, and its Compact and Show cache
+ * switches. With filters-per-tab, "/", as from a conversation page's "All
+ * agents", shows the window's own view, not the one that another window
+ * saved last. The layout in sessionStorage keeps it, so the view checks
+ * each field.
  */
 interface Memory {
   query?: unknown;
@@ -472,6 +474,9 @@ export function openOverview(
     } catch {
       // Storage is unavailable: use the defaults.
     }
+    // config.yaml's overview.show-cache, not localStorage, sets Show cache
+    // for every client, so a window keeps only its own t C.
+    view.showCache = savedShowCache();
     let query = address.search.slice(1);
     if (savedFiltersPerTab()) {
       const kept = (memory ?? legacyMemory()) as Memory;
@@ -507,8 +512,9 @@ export function openOverview(
      * the filters into its window's address and memory.
      */
     function save(): void {
-      // A new window starts without a search. The window's own query keeps it.
-      const { search: _, ...fields } = view;
+      // A new window starts without a search, and with config.yaml's Show
+      // cache. The window's own query and memory keep them.
+      const { search: _, showCache: __, ...fields } = view;
       const query = filtersQuery(view);
       const changed = Object.entries(fields).filter(
         ([key, value]) => JSON.stringify(value) !== savedFields.get(key),
