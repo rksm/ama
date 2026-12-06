@@ -24,14 +24,13 @@
 // overlap, since a script that sets it takes 340 ms at 2 MB.
 
 import { type Org, parseOrg, type TodoWords } from "../shared/org.ts";
-import { type AcceptRequest, NAMED_MARK } from "../view/org.ts";
+import type { AcceptRequest } from "../view/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { measureField } from "./avy-ui.ts";
-import { askConfirm } from "./confirm-dialog.ts";
-import { cancel, echo } from "./keyboard.ts";
-import type { Taken } from "./notes.ts";
+import { echo } from "./keyboard.ts";
 import type { Anchor } from "./notes-document.ts";
-import { lineOf } from "./notes-places.ts";
+import { acceptEdit, mayDrop } from "./org-accept.ts";
+import type { Taken } from "./org-change.ts";
 import { savedNotesCompletion } from "./start.ts";
 
 /** Where the document goes at the end of an edit: its cursor, and the line that keeps its height, as places in `text`. */
@@ -306,17 +305,6 @@ export function createEdit(options: {
     box.focus({ preventScroll: true });
   }
 
-  /** Puts the cursor on the first conflict mark of the text, at the window's top, and returns its line, or null. */
-  function toMark(): number | null {
-    if (!edit) return null;
-    const { editor } = edit;
-    const text = editor.box.value;
-    const at = NAMED_MARK.exec(text)?.index;
-    if (at === undefined) return null;
-    toTop(editor, at);
-    return lineOf(text, at);
-  }
-
   return {
     path: () => edit?.path ?? null,
     org: () => edit?.org ?? null,
@@ -356,65 +344,32 @@ export function createEdit(options: {
       if (!edit) return;
       const current = edit;
       const { editor, path } = current;
-      if (current.busy) return say(current.busy);
-      const mark = toMark();
-      if (mark !== null)
-        return say(
-          `Line ${mark} holds a conflict mark: keep the version that stays, and take out the marks`,
-          true,
-        );
-      const text = editor.box.value;
-      if (text === current.start) return end(here(editor), "Nothing changed");
-      current.busy = "The accept is on its way";
-      editor.box.readOnly = true;
-      say(`Writing ${path}…`, true);
-      const answer = await options.change({
-        path,
-        start: current.start,
-        edited: text,
+      const result = await acceptEdit(current, {
+        send: (start, edited) => options.change({ path, start, edited }),
+        open: () => edit === current,
+        put: (pos) => toTop(editor, pos),
+        say,
+        what: path,
       });
       if (edit !== current) return;
-      current.busy = null;
-      editor.box.readOnly = false;
-      say("");
-      // The page's notice says why the accept failed. The edit keeps its text.
-      if (typeof answer === "string") return focus();
-      if (answer.kind === "done") return end(here(editor), `Wrote ${path}`);
-      // An overlap: the merged text with its marks, from the server's base.
-      current.start = answer.base;
-      editor.editor.setValue(answer.text);
-      current.stale = true;
-      current.changed = true;
-      showState();
-      // The pause gives the tree and the window's memory the new start.
-      schedule();
+      if (result === "done") return end(here(editor), `Wrote ${path}`);
+      if (result === "same") return end(here(editor), "Nothing changed");
+      if (result === "overlap") {
+        current.stale = true;
+        current.changed = true;
+        showState();
+        // The pause gives the tree and the window's memory the new start.
+        schedule();
+      }
       focus();
-      say(
-        `The file changed the same lines as the edit. Both versions stand between marks from line ${toMark()}: keep one, take out the marks, and accept again`,
-        true,
-      );
     },
     async reject(ask) {
       if (!edit) return;
       const current = edit;
-      const { box } = current.editor;
-      if (current.busy) return say(current.busy);
-      if (ask && box.selectionStart !== box.selectionEnd) return cancel();
-      const changed = box.value !== current.start;
-      if (ask && changed) {
-        const yes = await askConfirm(
-          {
-            question: "Drop the edit?",
-            title: current.path,
-            detail:
-              "Its changes go, and the file stays as it is on disk. C-c C-c accepts them.",
-            yes: "Drop",
-          },
-          signal,
-        );
-        if (edit !== current) return;
-        if (!yes) return focus();
-      }
+      const changed = current.editor.box.value !== current.start;
+      const drop = await mayDrop(current, ask, current.path, say, signal);
+      if (edit !== current) return;
+      if (!drop) return focus();
       end(current.before, changed ? "Dropped the edit" : "");
     },
     snapshot,

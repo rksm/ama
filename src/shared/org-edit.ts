@@ -431,3 +431,12 @@ function contentEnd(text: string, start: number, end: number): number {
   const lineBreak = text.indexOf("\n", start + length);
   return lineBreak < 0 || lineBreak >= end ? end : lineBreak + 1;
 }
+
+/**
+ * A task's tick: `text` with the check box whose "[" stands at `at` ticked,
+ * or cleared. A count such as [1/2] on the parent stays as it is (O23).
+ */
+export function ticked(text: string, at: number): string {
+  const mark = text[at + 1] === " " ? "X" : " ";
+  return `${text.slice(0, at + 1)}${mark}${text.slice(at + 2)}`;
+}

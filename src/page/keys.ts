@@ -1815,7 +1815,7 @@ const BLOCK_MOVES = [
 
 /**
  * The commands of the notes beside a conversation's blocks that act on the
- * selected block (margin-notes.ts). The conversation page binds them in the
+ * selected block (cards.ts). The conversation page binds them in the
  * list and in the panel, so that the C-c n keys work from the prompt box too.
  */
 const MARGIN_NOTES = [
@@ -1934,11 +1934,28 @@ export const BRANCH_MOVES = {
 
 /** The conversation page's bindings. See BRIEF.org, "Keyboard". */
 export const CONVERSATION = [
-  NOTE,
   {
     title: "In a note beside its block",
     context: "note",
     commands: [
+      { name: "open-note", label: "Follow link at cursor", keys: ["RET"] },
+      { name: "next-note", label: "Select next note", keys: ["n"] },
+      { name: "previous-note", label: "Select previous note", keys: ["p"] },
+      {
+        name: "next-link",
+        label: "Jump to next link in notes",
+        keys: ["TAB"],
+      },
+      {
+        name: "previous-link",
+        label: "Jump to previous link in notes",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "note-source",
+        label: "Jump to note's block",
+        keys: ["M-."],
+      },
       {
         name: "leave-notes",
         label: "Return from margin note to block",
@@ -1950,13 +1967,82 @@ export const CONVERSATION = [
         keys: ["j"],
       },
       {
+        name: "edit-note",
+        label: "Edit the note's title and text",
+        keys: ["e"],
+      },
+      {
+        name: "open-in-emacs",
+        label:
+          "Edit the note's title and text. With C-u: open its file in Emacs, at the note's line",
+        keys: ["C-c '"],
+      },
+      {
+        name: "toggle-task",
+        label: "Tick the box of the task at the cursor's line, or clear it",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "toggle-note-done",
+        label: "Mark the note done, or open again",
+        keys: ["x", "C-c C-t"],
+      },
+      {
+        name: "note-labels",
+        label: "Edit the note's tags",
+        keys: ["l", "C-c C-q"],
+      },
+      {
+        name: "delete-note",
+        label: "Move the note into trash.org, after a question",
+        keys: ["k", "C-c C-d"],
+      },
+      {
+        name: "copy-note-link",
+        label: "Copy the note's link, as [its title](ama:note:ID)",
+        keys: ["w l"],
+      },
+      {
+        name: "copy-note-quote",
+        label: "Copy a linked quote of the note or of its selected text",
+        keys: ["w <"],
+      },
+      {
         name: "note-quote-into-prompt",
-        label: "Insert linked quote of note into prompt",
+        label:
+          "Put a linked quote of the note or of its selected text into the prompt box",
         keys: ["w >"],
       },
     ],
   },
-  NOTE_EDITOR,
+  {
+    title: "In the edit of a note beside its block",
+    context: "note-editor",
+    commands: [
+      {
+        name: "accept-edit",
+        label:
+          "Accept the edit: write the note, merged by lines with its file's changes since the edit began",
+        keys: ["C-c C-c", "C-c '"],
+      },
+      {
+        name: "reject-edit",
+        label:
+          "Reject the edit, after a question when the text changed. With selected text: drop the selection",
+        keys: ["ESC", "C-g"],
+      },
+      {
+        name: "drop-edit",
+        label: "Reject the edit without a question",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "note-file",
+        label: "Pick the file of a new note",
+        keys: ["C-c C-w"],
+      },
+    ],
+  },
   {
     title: "Notes beside the blocks",
     context: "list",

@@ -196,28 +196,6 @@ describe("commands.ts", () => {
     expect(commandSlug("   ")).toBe("item");
   });
 
-  test("copy-quote wins on a conversation block and note-copy-quote wins inside a note", () => {
-    const onBlock = buildMxEntries({
-      table: CONVERSATION,
-      page: "conversation",
-      contexts: ["list", "everywhere"],
-      run: (name) => name,
-    }).map((e) => e.label);
-    expect(onBlock.indexOf("copy-quote")).toBeLessThan(
-      onBlock.indexOf("note-copy-quote"),
-    );
-
-    const inNote = buildMxEntries({
-      table: CONVERSATION,
-      page: "conversation",
-      contexts: ["note", "list", "everywhere"],
-      run: (name) => name,
-    }).map((e) => e.label);
-    expect(inNote.indexOf("note-copy-quote")).toBeLessThan(
-      inNote.indexOf("copy-quote"),
-    );
-  });
-
   test("SECTION_ORDER has no duplicates", () => {
     expect(new Set(SECTION_ORDER).size).toBe(SECTION_ORDER.length);
   });

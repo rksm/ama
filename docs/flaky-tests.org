@@ -17,6 +17,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-03 Thu], once, in a full run of ~just test~ at a load of about 2: the fake dashboard's list of requests held stray ~GET /~ requests besides ~POST /api/refresh~ and ~GET /api/agents~. It passed alone, and in the next full run.
 - Guess :: another test's client reached the fake dashboard's port, which the system had given out again. The check compares every request that the fake dashboard saw.
 
+** "ama logs fetches ama:log: links and shorthands, handles --raw, --json, and errors"
+
+- File :: =src/cli.test.ts=, in ~just test~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just test~ on the branch ~org-cards~, at a load of about 4 with browser checks of other agents on storm. The change at hand touched only the conversation page's notes. The file passed alone right after, 34 of 34.
+
 ** "while an agent works, its status menu offers Stop, and C-c C-k stops it in the panel"
 
 - File :: =test/keys.ts=, in ~just keys~.

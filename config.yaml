@@ -716,7 +716,6 @@ keys:
     downcase-region: [C-x C-l]
     undo: [C-z, s-z]
     open-note: [RET]
-    edit-note: [e]
     next-note: [n]
     previous-note: [p]
     next-link: [TAB]
@@ -727,10 +726,13 @@ keys:
     delete-note: [k, C-c C-d]
     note-source: [M-.]
     copy-note-link: [w l]
-    copy-note-quote: [w <]
-    note-in-editor: ["C-c '"]
-    leave-note: [ESC, C-g]
     filter-label: [t l]
+    accept-edit: [C-c C-c, "C-c '"]
+    copy-note-quote: [w <]
+    drop-edit: [C-c C-k]
+    edit-note: [e]
+    open-in-emacs: ["C-c '"]
+    reject-edit: [ESC, C-g]
   # The overview at /.
   overview:
     next-row: [n, C-n, ↓]
@@ -786,6 +788,7 @@ keys:
     show-on-notes-page: [j]
     note-quote-into-prompt: [w >]
     note-block: [N, C-c n n]
+    note-file: [C-c C-w]
     into-note: [C-c n o]
     toggle-margin: [C-c n b]
     next-block: [n]
@@ -893,9 +896,6 @@ keys:
     reset-search: [s-k]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
-    accept-edit: [C-c C-c, C-c ']
-    reject-edit: [ESC, C-g]
-    drop-edit: [C-c C-k]
     next-row: [n]
     previous-row: [p]
     first-row: [M-<]
@@ -910,9 +910,10 @@ keys:
     fold-heading: [TAB]
     cycle-folds: [S-TAB]
     follow-link: [RET]
-    open-in-emacs: [C-c ']
   # The old notes page at /old-notes, until the org notes replace it.
   old-notes:
+    note-in-editor: ["C-c '"]
+    leave-note: [ESC, C-g]
     next-row: [n]
     previous-row: [p]
     next-group: [M-n]
