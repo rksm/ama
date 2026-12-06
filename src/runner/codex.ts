@@ -853,6 +853,8 @@ export async function startCodex(
   /** Goes on in the thread that Codex opened. */
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
   function take(opened: any): void {
+    // Another thread, as after /clear, bills from its own start.
+    if (opened.thread.id !== threadId) billed = 0;
     threadId = opened.thread.id;
     own = {
       model: opened.model,
