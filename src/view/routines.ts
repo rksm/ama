@@ -543,6 +543,20 @@ export function routineNameError(name: string): string | null {
     : `bad routine name ${JSON.stringify(name)}: use 1 to 24 lowercase letters, digits, and "-", not "-" first`;
 }
 
+/** A routine's name across the machines: <machine>/<name>. */
+export const routineKey = (r: { machine: string; name: string }) =>
+  `${r.machine}/${r.name}`;
+
+/** The opened routine's page on the dashboard, which the runner's messages link to too (P23). */
+export const routineAddress = (r: { machine: string; name: string }) =>
+  `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
+
+/** The log book's page: of one routine, or of all with null. */
+export const logAddress = (key: string | null) =>
+  key === null
+    ? "/routines/log"
+    : `/routines/log#routine=${encodeURIComponent(key)}`;
+
 /** The ID of a routine's run's agent. */
 export function runAgentId(routine: string, n: number): string {
   return `${routine}-r${n}`;
