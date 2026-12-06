@@ -275,6 +275,11 @@ export interface RoutineRun {
   workSince: number;
   /** When it got its verdict, or null while open. */
   endedAt: number | null;
+  /**
+   * Why ama's commit after the run's end fails, while it fails: the run
+   * stays open until the commit works, and Robert hears of it once.
+   */
+  commitError: string | null;
   verdict: Verdict | null;
   /** The run's one line: what it did, why it failed, or what it asks. */
   line: string | null;

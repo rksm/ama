@@ -94,6 +94,7 @@ function run(
     startedAt,
     workSince: startedAt,
     endedAt: startedAt + 3 * MIN,
+    commitError: null,
     verdict: "done",
     line: null,
     dollars: 0.1,
