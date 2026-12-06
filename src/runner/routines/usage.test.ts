@@ -71,9 +71,14 @@ const lines: UsageLine[] = [
   { ...tokens, at: now - DAY, run: null, model: "gpt-6-luna", input: 5000 },
 ];
 
-test("the dollars of the lines at the snapshot's prices, 0 for a model without one", () => {
-  expect(dollarsOf(lines.slice(0, 2), snapshot)).toBeCloseTo(0.0075);
-  expect(dollarsOf(lines, null)).toBe(0);
+test("the dollars of the lines at the snapshot's prices, and the models without one", () => {
+  const { dollars, unpriced } = dollarsOf(lines.slice(0, 2), snapshot);
+  expect(dollars).toBeCloseTo(0.0075);
+  expect(unpriced).toEqual(["claude-fable-5-2"]);
+  expect(dollarsOf(lines.slice(0, 1), null)).toEqual({
+    dollars: 0,
+    unpriced: ["claude-opus-5-5"],
+  });
 });
 
 test("the share of each pool's week: the week's weight times the rate, over the accounts", () => {
@@ -109,11 +114,20 @@ test("the routines keep a copy of the machine's snapshot for after a reboot", as
   const file = join(env.AMA_RUNTIME_DIR as string, "quota.json");
   await writeFile(file, JSON.stringify(snapshot));
   expect((await machineSnapshot(session, env))?.rates).toEqual(snapshot.rates);
+  // A newer snapshot without prices keeps the saved ones.
+  const { prices: _, ...bare } = snapshot;
+  await writeFile(
+    file,
+    JSON.stringify({ ...bare, quota: { ...bare.quota, fetchedAt: now + 1 } }),
+  );
+  expect((await machineSnapshot(session, env))?.prices).toEqual(
+    snapshot.prices,
+  );
   await rm(file);
-  expect((await machineSnapshot(session, env))?.quota?.fetchedAt).toBe(now);
+  expect((await machineSnapshot(session, env))?.quota?.fetchedAt).toBe(now + 1);
 });
 
-test("a closed run counts once, and a run without an agent used nothing", async () => {
+test("a closed run's tokens count once per model, and its dollars once every model has a price", async () => {
   const state = routineStateDir(session, "bike-watch", env);
   const ctx = { name: "bike-watch", session, folder: dir, state, env };
   const run = {
@@ -122,9 +136,26 @@ test("a closed run counts once, and a run without an agent used nothing", async 
     endedAt: now,
     dollars: null,
   } as RoutineRun;
-  await countRun(ctx, { ...run, endedAt: null }, snapshot);
+  const opus = { ...tokens, model: "claude-opus-5-5", input: 1000 };
+  const fable = { ...tokens, model: "claude-fable-5-2", input: 2000 };
+  const read = async () => [opus, fable];
+  const counted = async () =>
+    (await readLines<UsageLine>(state, USAGE)).map((l) => l.model);
+
+  await countRun(ctx, { ...run, endedAt: null }, snapshot, read);
+  expect(await counted()).toEqual([]);
+  // Fable has no price: the run's dollars stay unknown, and it counts again.
+  await countRun(ctx, run, snapshot, read);
+  await countRun(ctx, run, snapshot, read);
+  expect(await counted()).toEqual(["claude-opus-5-5", "claude-fable-5-2"]);
   expect(await readRun(state, 1)).toBeNull();
-  await countRun(ctx, run, snapshot);
-  expect((await readRun(state, 1))?.dollars).toBe(0);
-  expect(await readLines(state, USAGE)).toEqual([]);
+  // Without a snapshot the tokens count too, and a model whose line a
+  // crash lost gets it back.
+  await rm(join(state, USAGE));
+  await countRun(ctx, { ...run, n: 2 }, null, async () => [opus]);
+  await countRun(ctx, { ...run, n: 2 }, null, read);
+  expect(await counted()).toEqual(["claude-opus-5-5", "claude-fable-5-2"]);
+  // With every price, the dollars mark the run as counted.
+  await countRun(ctx, run, snapshot, async () => [opus]);
+  expect((await readRun(state, 1))?.dollars).toBeCloseTo(0.005);
 });

@@ -1,6 +1,17 @@
-import { expect, test } from "bun:test";
-import type { RoutineSettings, RoutineUse } from "../../view/routines.ts";
-import { runLimit } from "./limits.ts";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  dayOf,
+  type RoutineRecord,
+  type RoutineRun,
+  type RoutineSettings,
+  type RoutineUse,
+  weekOf,
+} from "../../view/routines.ts";
+import { checkLimits, runLimit } from "./limits.ts";
+import { readRun, routineStateDir, writeRun } from "./store.ts";
 
 const settings: RoutineSettings = {
   every: 5 * 60_000,
@@ -17,10 +28,13 @@ const use: RoutineUse = {
   week: "2026-11-30",
   dollars: 0.5,
 };
-const claude = { name: "Claude, 7 days", share: 0.04 };
+const known = {
+  unpriced: [],
+  shares: [{ name: "Claude, 7 days", share: 0.04 }],
+};
 
 test("a run starts within every limit", () => {
-  expect(runLimit(settings, use, [claude], 10)).toBeNull();
+  expect(runLimit(settings, use, known, 10)).toBeNull();
 });
 
 test("the first limit that a routine reached is the reason it waits", () => {
@@ -28,31 +42,79 @@ test("the first limit that a routine reached is the reason it waits", () => {
     runLimit(
       { ...settings, budget: { ...settings.budget, runsPerDay: null } },
       use,
-      [claude],
+      known,
       10,
     ),
   ).toBe("ROUTINE.md names no budget.runs-per-day");
-  expect(runLimit(settings, { ...use, runs: 3 }, [claude], 10)).toBe(
+  expect(runLimit(settings, { ...use, runs: 3 }, known, 10)).toBe(
     "3 of 3 runs today",
   );
   expect(runLimit(settings, use, null, 10)).toBe(
     "no quota snapshot yet: no dashboard sent this machine its prices and rates",
   );
-  expect(runLimit(settings, { ...use, dollars: 2.001 }, [claude], 10)).toBe(
+  expect(
+    runLimit(settings, use, { ...known, unpriced: ["gpt-6-luna"] }, 10),
+  ).toBe("no price for gpt-6-luna, so the week's dollars are unknown");
+  expect(runLimit(settings, { ...use, dollars: 2.001 }, known, 10)).toBe(
     "$2.00 of $2.00 this week",
   );
+  const codex = { name: "Codex, 7 days", share: 0.1 };
   expect(
-    runLimit(
-      settings,
-      use,
-      [claude, { name: "Codex, 7 days", share: 0.1 }],
-      10,
-    ),
+    runLimit(settings, use, { ...known, shares: [...known.shares, codex] }, 10),
   ).toBe(
     "the machine's routines took 10.0% of Codex, 7 days, their share is 10%",
   );
-  // A share of 0 lets no run start.
-  expect(runLimit(settings, use, [{ ...claude, share: 0 }], 0)).toContain(
-    "their share is 0%",
+  // A share of 0 lets no run start, also without a pool's rate.
+  expect(runLimit(settings, use, { ...known, shares: [] }, 0)).toBe(
+    "the machine's share for routines is 0%",
+  );
+});
+
+let dir = "";
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-limits-"));
+});
+
+test("checkLimits counts a run only once it is no longer open, and a bad config is the reason", async () => {
+  const session = `ama-test-${process.pid}-1`;
+  const env = {
+    AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
+    AMA_CONFIG: join(dir, "config.yaml"),
+  };
+  await mkdir(env.AMA_RUNTIME_DIR, { recursive: true });
+  await writeFile(
+    join(env.AMA_RUNTIME_DIR, "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+  const state = routineStateDir(session, "bike-watch", env);
+  const ctx = { name: "bike-watch", session, folder: dir, state, env };
+  const now = Date.now();
+  // A verdict is in, but the agent's turn has not ended: the run is open.
+  await writeRun(state, {
+    n: 1,
+    agent: "bike-watch-r1",
+    endedAt: now,
+    dollars: null,
+  } as RoutineRun);
+  const record = {
+    runs: 1,
+    openRun: 1,
+    use: { day: dayOf(now), runs: 1, week: weekOf(now), dollars: 0 },
+  } as RoutineRecord;
+  expect((await checkLimits(ctx, record, settings, now)).limit).toBeNull();
+  expect((await readRun(state, 1))?.dollars).toBeNull();
+  await checkLimits(ctx, { ...record, openRun: null }, settings, now);
+  expect((await readRun(state, 1))?.dollars).toBe(0);
+
+  await writeFile(env.AMA_CONFIG, "routines:\n  share: 15%\n");
+  expect((await checkLimits(ctx, record, settings, now)).limit).toStartWith(
+    "config.yaml: routines.share must be a percent",
   );
 });

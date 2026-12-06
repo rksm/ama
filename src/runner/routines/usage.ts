@@ -59,24 +59,34 @@ export interface PoolShare {
 }
 
 /**
- * The lines' dollars at the snapshot's prices. A model without a price
- * counts 0, as on the stats page.
+ * The lines' dollars at the snapshot's prices, and the models that have no
+ * price there, whose dollars are unknown.
  */
 export function dollarsOf(
   lines: readonly UsageLine[],
   snapshot: QuotaSnapshot | null,
-): number {
+): { dollars: number; unpriced: string[] } {
   let dollars = 0;
-  for (const line of lines)
-    dollars += costOf(line, snapshotPrice(line.model, snapshot)) ?? 0;
-  return dollars;
+  const unpriced = new Set<string>();
+  for (const line of lines) {
+    const price = snapshotPrice(line.model, snapshot);
+    if (price) dollars += costOf(line, price) ?? 0;
+    else unpriced.add(line.model);
+  }
+  return { dollars, unpriced: [...unpriced] };
 }
 
 /**
  * The share of each pool's 7-day window that the lines of the last 7 days
  * took: their tokens, weighed as the quota's seed weighs them, times the
  * window's rate (accounts per unit weight), over the pool's accounts. A
- * window without a rate has no share.
+ * window without a rate has no share. The last 7 days, and not the
+ * accounts' own weeks as in spend.ts, since an old snapshot's resets have
+ * passed.
+ *
+ * lessismore: a line knows its model and not its harness, so Antigravity's
+ * Claude and GPT models count in Claude's and Codex's pools. Revisit when a
+ * routine runs on Antigravity.
  */
 export function poolShares(
   lines: readonly UsageLine[],
@@ -127,14 +137,22 @@ export async function machineSnapshot(
   }
   const fresh = await readQuotaSnapshot(env).catch(() => null);
   if (!fresh?.quota) return saved;
+  // A snapshot leaves out empty prices and rates: the saved ones stay.
+  const newest = { ...saved, ...fresh };
   if (fresh.quota.fetchedAt !== saved?.quota?.fetchedAt) {
     await mkdir(dir, { recursive: true });
-    await writeWhole(copy, fresh);
+    await writeWhole(copy, newest);
   }
-  return fresh;
+  return newest;
 }
 
-/** The usage lines of the last 7 days of every routine of the machine's session. */
+/**
+ * The usage lines of the last 7 days of every routine of the session,
+ * which on Robert's machines is the machine's one session.
+ *
+ * lessismore: reads each routine's usage.jsonl whole at each tick, and no
+ * line ever goes. Revisit when a file holds more than some 10,000 lines.
+ */
 export async function machineUsage(
   session: string,
   env: Env,
@@ -152,37 +170,56 @@ export async function machineUsage(
 }
 
 /**
- * Counts a closed run once: its agent's and its workers' tokens per model
- * (F6) go into usage.jsonl, and their dollars into the run's file. The
- * run's dollars mark it as counted. A run whose agent never started used
- * nothing.
+ * A run's agent's and its workers' tokens per model (F6), or none for an
+ * agent that never started.
+ */
+export async function readRunUse(
+  ctx: RoutineContext,
+  agent: string,
+): Promise<ModelUse[]> {
+  const paths = sessionPaths(ctx.session, ctx.env);
+  if (!(await readRecord(agentDir(paths, agent)))) return [];
+  const spend = await readTaskSpend(agent, ctx.session, ctx.env, null);
+  return spend.byModel
+    .filter((m) => m.model !== "unknown")
+    .map(({ model, input, cacheRead, cacheWrite, output }) => ({
+      model,
+      input,
+      cacheRead,
+      cacheWrite,
+      output,
+    }));
+}
+
+/**
+ * Counts a run once it closed: each model's tokens go into usage.jsonl
+ * once, and their dollars into the run's file as soon as the snapshot
+ * prices every model. Until then the run's dollars stay null, and each
+ * tick looks again: a crash between the two writes, or a model whose
+ * line a crash cut, gets its line then.
  */
 export async function countRun(
   ctx: RoutineContext,
   run: RoutineRun,
-  snapshot: QuotaSnapshot,
+  snapshot: QuotaSnapshot | null,
+  read = readRunUse,
 ): Promise<void> {
-  if (run.endedAt === null || run.dollars !== null) return;
-  const lines: UsageLine[] = [];
-  const paths = sessionPaths(ctx.session, ctx.env);
-  if (await readRecord(agentDir(paths, run.agent))) {
-    const spend = await readTaskSpend(run.agent, ctx.session, ctx.env, null);
-    for (const { model, input, cacheRead, cacheWrite, output } of spend.byModel)
-      if (model !== "unknown")
-        lines.push({
-          at: run.endedAt,
-          run: run.n,
-          model,
-          input,
-          cacheRead,
-          cacheWrite,
-          output,
-        });
-  }
-  // The lines go first, once: after a crash before the run's file, the
-  // next tick finds them.
-  const all = await readLines<UsageLine>(ctx.state, USAGE);
-  if (!all.some((line) => line.run === run.n))
-    await addLines(ctx.state, USAGE, lines);
-  await writeRun(ctx.state, { ...run, dollars: dollarsOf(lines, snapshot) });
+  const { endedAt } = run;
+  if (endedAt === null || run.dollars !== null) return;
+  const lines = (await read(ctx, run.agent)).map(
+    (use): UsageLine => ({ ...use, at: endedAt, run: run.n }),
+  );
+  const counted = new Set(
+    (await readLines<UsageLine>(ctx.state, USAGE))
+      .filter((line) => line.run === run.n)
+      .map((line) => line.model),
+  );
+  await addLines(
+    ctx.state,
+    USAGE,
+    lines.filter((line) => !counted.has(line.model)),
+  );
+  const { dollars, unpriced } = dollarsOf(lines, snapshot);
+  if (snapshot && unpriced.length === 0)
+    await writeRun(ctx.state, { ...run, dollars });
 }
