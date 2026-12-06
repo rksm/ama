@@ -403,12 +403,12 @@ const NOTICE_MS = 6_000;
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
  * counts and the cache's warm time, the words "context" and "cache", the
- * quota's and session cost's words, the MCP
- * issues' words (or the MCP button without issues), and the gauges and the
- * cold cache's tokens and cost go; the
- * folder shows its last part; the workspace goes; the model drops its effort,
- * and then shows its name short; the labels go; the status drops the agent's
- * state, as on a phone; and the agent's name ends in an ellipsis.
+ * quota's and session cost's words, the MCP issues' words (or the MCP button
+ * without issues), and the gauges and the cold cache's tokens and cost go;
+ * the folder shows its last part; the workspace goes; the model drops its
+ * effort, and then shows its name short; the labels go; the status drops the
+ * agent's state, as on a phone; the cache's segment goes; and the agent's
+ * name ends in an ellipsis.
  */
 const FIT_STEPS = [
   "tokens",
@@ -422,6 +422,7 @@ const FIT_STEPS = [
   "model",
   "labels",
   "status",
+  "cache",
   "name",
 ] as const;
 

@@ -164,7 +164,8 @@
   .mode-line.fit-model .model-name,
   .mode-line:not(.fit-model) .model-short,
   .mode-line.fit-labels .labels,
-  .mode-line.fit-status .agent-state {
+  .mode-line.fit-status .agent-state,
+  .mode-line.fit-cache #cache {
     display: none;
   }
   /* The last step: the name's zone takes the room that the facts leave, and the name ends in an ellipsis, down to a few letters. */
