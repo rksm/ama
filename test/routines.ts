@@ -10,6 +10,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -99,8 +100,12 @@ async function ok(args: string[], extra: Record<string, string> = {}) {
   return r.stdout;
 }
 
-/** A routine that runs on the fake harness, with a watch script that prints one event, turned on. */
-async function routine(name: string): Promise<void> {
+/**
+ * A routine that runs on the fake harness, with a watch script that prints
+ * one event, turned on. Only Claude Code keeps a sandbox (P19), so it runs
+ * outside it unless `sandboxed`.
+ */
+async function routine(name: string, sandboxed = false): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(
     join(folder, "ROUTINE.md"),
@@ -112,6 +117,10 @@ async function routine(name: string): Promise<void> {
   );
   await chmod(join(folder, "watch"), 0o755);
   await ok(["routine", "resume", name]);
+  if (!sandboxed) {
+    await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
+    await ok(["routine", "commit", name, "--sandbox"]);
+  }
 }
 
 const state = (name: string) => routineStateDir(session, name, env);
@@ -233,6 +242,64 @@ test("a run over its minutes fails, and its agent closes", async () => {
   });
 }, 60_000);
 
+test("a sandboxed routine whose profile names another harness than Claude Code fails its run (P19)", async () => {
+  const name = "walled";
+  await routine(name, true);
+  await ok(["routine", "tick"]);
+  expect(await run(name)).toMatchObject({
+    verdict: "failed",
+    line: "its agent did not start: a sandboxed routine runs on Claude Code, but its profile names fake",
+  });
+  expect((await record(name)).openRun).toBeNull();
+}, 60_000);
+
+test("allow for this routine commits its rule into may.run and answers the question, and disallow takes it out (P10)", async () => {
+  const name = "allower";
+  const id = `${name}-r1`;
+  await routine(name);
+  await ok(["routine", "tick"]);
+  await idle(id);
+  await ok(["agent", "prompt", id, "ask permission"]);
+  expect((await idle(id)).requests).toHaveLength(1);
+  // The run's own change of ROUTINE.md stays in the folder, for its own commit.
+  const file = join(repo, name, "ROUTINE.md");
+  await appendFile(file, "A run's note.\n");
+  const day = new Date().toISOString().slice(0, 10);
+  const allowed = JSON.parse(
+    await ok(["routine", "allow", id, "git log *", "--json"]),
+  );
+  expect(allowed).toMatchObject({
+    routine: name,
+    rule: "git log *",
+    may: [{ rule: "git log *", date: day }],
+    answer: { ok: true },
+  });
+  expect(allowed.holds).toContain("once its trial ends");
+  const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
+  expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
+  expect(head).not.toContain("A run's note.");
+  // The repo's index holds the commit, and the run's note waits unstaged.
+  expect(await git(repo, ["diff", "--cached", "--name-only"], env)).toBe("");
+  expect(await Bun.file(file).text()).toContain("A run's note.");
+  expect(await Bun.file(file).text()).toContain('- "git log *"');
+  expect((await idle(id)).requests).toEqual([]);
+  expect(await ok(["routine", "log", name])).toContain(
+    "you changed ROUTINE.md in",
+  );
+  expect(await ok(["routine", "may", name])).toBe(
+    `git log *  (allowed ${day})\n`,
+  );
+  await ok(["routine", "disallow", name, "git log *"]);
+  expect(JSON.parse(await ok(["routine", "may", name, "--json"]))).toEqual({
+    routine: name,
+    may: [],
+  });
+  // No question waits now.
+  expect((await ama(["routine", "allow", id, "date"])).stderr).toContain(
+    "asks for no permission",
+  );
+}, 60_000);
+
 /** Kills the agent's holder, as a crash of the runner would. */
 async function crash(id: string): Promise<void> {
   const pid = (await agent(id)).run?.holder?.pid;
@@ -288,7 +355,9 @@ test("trial switches, read marks the log book, and show prints the memory and th
   const view = JSON.parse(await ok(["routine", "show", "pages"]));
   expect(view.memory).toBe("");
   expect(view.changes).toEqual([]);
-  expect(view.log.map((e: { action?: string }) => e.action)).toEqual([
+  // Robert's own entries, among those that the turn-on writes too.
+  const yours = view.log.filter((e: { kind: string }) => e.kind === "you");
+  expect(yours.map((e: { action: string }) => e.action)).toEqual([
     "on",
     "trial-off",
     "trial-on",
@@ -339,8 +408,9 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     sandbox: false,
     keeper: "fixer-keeper",
   });
-  expect(await git(repo, ["show", "HEAD~1:SANDBOX.yaml"], env)).toBe(
-    "fixer:\n  sandbox: off\n",
+  // The other routines of this check are outside the sandbox too.
+  expect(await git(repo, ["show", "HEAD~1:SANDBOX.yaml"], env)).toEndWith(
+    "\nfixer:\n  sandbox: off\n",
   );
   const keeper = await idle("fixer-keeper");
   expect(keeper).toMatchObject({ cwd: join(repo, name), turns: 1 });

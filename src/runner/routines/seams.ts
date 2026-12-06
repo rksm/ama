@@ -6,10 +6,11 @@
 // - tell (step 7, messages.ts): a message to Robert, by Telegram; also a
 //   run's `ama routine tell` from its outbox (P26)
 // - digest (step 7, messages.ts): the day's digest, once per tick of the machine
-// - action (step 6, worker routines-sandbox): a run's `ama routine once`,
-//   its intent and its result, from its outbox (P8, P26)
-// - change (step 6, worker routines-sandbox): a run's `ama routine change`
-//   from its outbox (D14, P21, P26)
+// - action (step 6, once.ts): a run's `ama routine once`, its intent and
+//   its result, from its outbox (P8, P26)
+// - change (step 6, change.ts): a run's `ama routine change` from its
+//   outbox, which the approver of config.yaml or Robert decides after the
+//   run's end (D14, P21, P25, P26)
 // - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
 //   the listener's unit
 //
@@ -24,9 +25,11 @@ import type {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ensureListener, stopListener } from "../units.ts";
+import { takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
+import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
-import { addLines, addLog } from "./store.ts";
+import { addLines } from "./store.ts";
 import { triageEvent } from "./triage.ts";
 import { USAGE, type UsageLine } from "./usage.ts";
 
@@ -118,30 +121,8 @@ export const SEAMS: Seams = {
   },
   tell: (routine, message) => tellRobert(routine, message),
   digest: (machine) => sendDigest(machine),
-  // Today the intent and the result only go into actions.jsonl.
-  async action(routine, run, request) {
-    await addLines(routine.state, "actions.jsonl", [{ run, ...request }]);
-  },
-  // Today the request waits for Robert in the log book (P25).
-  async change(routine, run, request) {
-    await addLog(routine.state, [
-      {
-        at: Date.now(),
-        routine: routine.name,
-        kind: "asks",
-        change: `r${run}-${request.at}`,
-        file: request.file,
-        reason: request.reason,
-      },
-    ]);
-    // Step 6's approver tells only on its no, or without an approver (P25).
-    await tellRobert(routine, {
-      why: "change",
-      text: `${routine.name} run ${run} asks to change ${request.file}: ${request.reason}`,
-      run,
-      key: `change r${run} ${request.at}`,
-    });
-  },
+  action: (routine, run, request) => takeAction(routine.state, run, request),
+  change: (routine, run, request) => takeChange(routine, run, request),
   ensureListener(routine) {
     return ensureListener(
       routine.session,

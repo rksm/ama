@@ -85,7 +85,12 @@ export interface Message {
 }
 
 /** The kinds that always come through, past the limit and past `tell: digest` (P15, D32). */
-const AT_ONCE: readonly TellReason[] = ["needs-you", "change", "urgent"];
+const AT_ONCE: readonly TellReason[] = [
+  "needs-you",
+  "change",
+  "urgent",
+  "unknown",
+];
 /** The digest's time when no routine names one. */
 const DEFAULT_DIGEST = "18:00";
 /** Telegram takes 4,096 characters a message, which it counts in UTF-16 units. */

@@ -16,6 +16,7 @@ import type {
   Activity,
   CacheCall,
   Conversation,
+  Guard,
   Harness,
   RequestKind,
   RequestQuestion,
@@ -68,6 +69,8 @@ export interface AdapterOptions {
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
+  /** A routine's walls and limits, which only the Claude adapter knows. */
+  guard?: Guard;
   /** Gets every event, in order. */
   onEvent: (event: AdapterEvent) => void;
   /** A line for the runner's log, such as the harness's stderr. */

@@ -1956,6 +1956,28 @@ test("a harness switch refuses what it cannot switch", async () => {
   await call(agent, { type: "interrupt" });
 });
 
+test("a sandboxed routine's run does not switch away from Claude Code", async () => {
+  const conversation = claudeConversation("fake-a", crypto.randomUUID());
+  await claudeTranscript(root, "fake-a", conversation.value);
+  const guard = {
+    sandbox: { enabled: true },
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
+  const { agent, record } = await idleAgent({
+    profile: claudeFake("fake-a"),
+    from: { conversation, fork: false },
+    guard,
+  });
+  expect(record.guard).toEqual(guard);
+  expect(await call(agent, toProfile(record, "fake-b"))).toMatchObject({
+    ok: false,
+    error: "bad_request",
+    message: "a sandboxed routine's run stays on Claude Code",
+  });
+});
+
 test("a meta agent switches onto another meta profile", async () => {
   const conversation = claudeConversation("meta", crypto.randomUUID());
   await claudeTranscript(root, "meta", conversation.value);

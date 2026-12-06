@@ -6,7 +6,7 @@
 //
 // 1. Its watch script prints two events: the gate drops one by the script's
 //    drop rule, and the triage labels the other, which wakes a run. The run
-//    reads its first prompt and the skill `routine`, writes a line into
+//    reads its first prompt, which holds the skill `routine`, writes a line into
 //    memory.md, and ends with `ama routine done`. The next ticks take the
 //    verdict from the outbox, close the run, commit the folder, and write
 //    the log book's line and the usage lines with their dollars.
@@ -112,12 +112,22 @@ beforeAll(async () => {
   // The wrapper names the provider; the folder only keeps the threads.
   await writeFile(join(codexHome, "config.toml"), "");
   // The run's `ama routine done` must reach this worktree's ama, which
-  // knows routines, and not the installed one.
-  await writeFile(
-    join(bin, "ama"),
-    `#!/bin/sh\nexec ${SELF.map((word) => JSON.stringify(word)).join(" ")} "$@"\n`,
+  // knows routines, and not the installed one: a build in the scratch
+  // folder, since a sandboxed run's commands read nothing in the home
+  // folder, where the worktree is.
+  const build = Bun.spawnSync(
+    [
+      process.execPath,
+      "build",
+      new URL("../src/main.ts", import.meta.url).pathname,
+      "--compile",
+      "--outfile",
+      join(bin, "ama"),
+    ],
+    { stdout: "ignore", stderr: "pipe" },
   );
-  await chmod(join(bin, "ama"), 0o755);
+  if (build.exitCode !== 0)
+    throw new Error(`the build of ama failed: ${build.stderr.toString()}`);
   const claude = await command("claude-code", "claude", bin);
   await command("codex", "codex", bin);
   const path = `${bin}:${process.env.PATH ?? ""}`;
@@ -200,17 +210,19 @@ async function ama(args: string[], stdin = ""): Promise<string> {
   return out;
 }
 
-/** A routine outside the sandbox, turned on. */
+/** A routine, turned on: outside the sandbox unless `sandboxed`. */
 async function routine(
   name: string,
   front: string,
   text: string,
   watch: string,
+  sandboxed = false,
 ): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(join(folder, "ROUTINE.md"), `---\n${front}---\n${text}\n`);
   await writeFile(join(folder, "watch"), `#!/bin/sh\n${watch}`);
   await chmod(join(folder, "watch"), 0o755);
+  if (sandboxed) return void (await ama(["routine", "resume", name]));
   await writeFile(
     join(repo, "SANDBOX.yaml"),
     `${await Bun.file(join(repo, "SANDBOX.yaml"))
@@ -353,6 +365,34 @@ test("an event goes through the drop rule and the triage, wakes a run, and ends 
       `event to commit: ${((committed - event.at) / 1000).toFixed(0)} s, run ${((done.endedAt ?? 0) - done.startedAt) / 1000} s, in ${ticks} ticks`,
       `reminded: ${done.reminded !== null}, asked: ${asked.length}`,
     ].join("\n"),
+  );
+  expect(asked).toEqual([]);
+}, 900_000);
+
+test("a sandboxed run writes its memory.md and gives its verdict without a question", async () => {
+  asked.length = 0;
+  await routine(
+    "walled-watch",
+    `every: 5m\n${limits("routine")}`,
+    'For each event, add one line to memory.md with its title. Then end the run with `ama routine done done "noted <title>"`.',
+    `echo '{"id":"w1","title":"Gas bill: 52.10 EUR"}'\n`,
+    true,
+  );
+  await tickUntil(
+    "walled-watch",
+    async () => (await run("walled-watch").catch(() => null))?.commit != null,
+  );
+  const done = await run("walled-watch");
+  const agent = await readRecord(
+    agentDir(sessionPaths(session, env), done.agent),
+  );
+  expect(agent?.guard?.sandbox?.enabled).toBe(true);
+  expect(done.verdict).toBe("done");
+  expect(
+    await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
+  ).toMatch(/^walled-watch run 1: done: .*\n\nwalled-watch\/memory\.md\n$/);
+  console.log(
+    `sandboxed run: $${done.dollars?.toFixed(6)}, reminded: ${done.reminded !== null}, asked: ${asked.length}`,
   );
   expect(asked).toEqual([]);
 }, 900_000);

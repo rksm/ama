@@ -6,10 +6,12 @@ import { join } from "node:path";
 import {
   createRoutine,
   listRoutines,
+  mayCommands,
   parseRoutine,
   parseSandbox,
   readRoutine,
   repoDir,
+  withMayCommands,
 } from "./files.ts";
 import { git } from "./git.ts";
 
@@ -131,6 +133,56 @@ test("SANDBOX.yaml's entries, and an error that names the line", () => {
     "line 2: no setting domain",
   );
   expect(parseSandbox("")).toEqual({});
+});
+
+test("may.run's commands with their days, written back as a block list", () => {
+  // No run yet: it goes below may's other keys' indent.
+  const added = withMayCommands(MAIL_FILER, [
+    { rule: "git log *", date: "2026-12-06" },
+  ]);
+  expect(added).toContain(
+    'may:\n  run:\n    - "git log *"  # allowed 2026-12-06\n  write: [~/Documents/**]\n',
+  );
+  expect(mayCommands(added)).toEqual([
+    { rule: "git log *", date: "2026-12-06" },
+  ]);
+  // A hand-written flow list becomes a block list, and keeps its order.
+  const flow = MAIL_FILER.replace(
+    "  ask-first:",
+    "  run: [date, 'ls -l']\n  ask-first:",
+  );
+  expect(mayCommands(flow)).toEqual([
+    { rule: "date", date: null },
+    { rule: "ls -l", date: null },
+  ]);
+  const more = withMayCommands(flow, [
+    ...mayCommands(flow),
+    { rule: "jq *", date: "2026-12-06" },
+  ]);
+  expect(parseRoutine(more).settings).toEqual({
+    ...parseRoutine(MAIL_FILER).settings,
+    may: {
+      write: ["~/Documents/**"],
+      run: ["date", "ls -l", "jq *"],
+      askFirst: ["delete", "send-mail"],
+    },
+  });
+  // Taking out the last one leaves an empty list.
+  expect(withMayCommands(added, [])).toContain("may:\n  run: []\n");
+  // No may at all: it goes at the settings' end.
+  const bare = "---\nevery: 5m\n---\nDo it.\n";
+  expect(withMayCommands(bare, [{ rule: "date", date: null }])).toBe(
+    '---\nevery: 5m\nmay:\n  run:\n    - "date"\n---\nDo it.\n',
+  );
+  expect(() =>
+    withMayCommands(
+      MAIL_FILER.replace(
+        "may:\n  write: [~/Documents/**]\n  ask-first: [delete, send-mail]",
+        "may: {write: [x]}",
+      ),
+      [{ rule: "date", date: null }],
+    ),
+  ).toThrow("may is written on one line");
 });
 
 test("the repo and a new routine's subfolder, committed", async () => {

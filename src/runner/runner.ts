@@ -57,7 +57,6 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
-import type { SandboxEntry } from "../view/routines.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -97,6 +96,7 @@ import {
   type Closed,
   type Conversation,
   chainOf,
+  type Guard,
   HARNESSES,
   type Harness,
   isConversation,
@@ -219,14 +219,10 @@ export interface StartParams {
   from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
   /** For a branch, where its conversation leaves its parent's. */
   branch?: BranchLink;
+  /** For a routine's run on Claude Code, its walls and limits. */
+  guard?: Guard;
   /** For a routine's run, its routine and its number. */
   routine?: RoutineLink;
-  /**
-   * For a routine's run, the routine's entry of SANDBOX.yaml (D10, P19).
-   * lessismore: no adapter reads it yet; the sandbox's step 6 sets the
-   * harness's sandbox from it. Revisit with that step.
-   */
-  sandbox?: SandboxEntry;
 }
 
 /**
@@ -1151,6 +1147,7 @@ export async function startRunner(
       model: as.model,
       effort: as.effort,
       permissionMode: as.permissionMode,
+      guard: record.guard,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.
         // A harness that ended meanwhile reaches the next logic's hello.
@@ -1883,6 +1880,13 @@ export async function startRunner(
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
+        // Only Claude Code knows the sandbox (ROUTINES.org, D13).
+        if (record.guard?.sandbox && profile.harness !== "claude") {
+          return refuse(
+            "bad_request",
+            "a sandboxed routine's run stays on Claude Code",
+          );
+        }
         if (profile.name === record.profile.name) {
           return refuse(
             "bad_request",
@@ -2409,6 +2413,7 @@ function newRecord(
     effort: params.effort,
     permissionMode: params.permissionMode,
     ...(params.branch && { branch: { ...params.branch, told: false } }),
+    ...(params.guard && { guard: params.guard }),
     ...(params.routine && { routine: params.routine }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,

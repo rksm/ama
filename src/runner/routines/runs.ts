@@ -10,7 +10,8 @@
 // only to an idle agent that has had no turn.
 
 import { existsSync } from "node:fs";
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -26,10 +27,12 @@ import {
   type Verdict,
   weekOf,
 } from "../../view/routines.ts";
-import { send } from "../commands.ts";
+import { readProfile, send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
+import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
+import { configuredApprover, decideChanges } from "./change.ts";
 import {
   NOTES,
   ROUTINE_FILE,
@@ -37,7 +40,14 @@ import {
   stagedRoutineError,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
+import { unknownOfRun, writeActionsView } from "./once.ts";
 import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
+import {
+  harnessRefusal,
+  loadedOrHiding,
+  runStart,
+  secretCache,
+} from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
@@ -104,8 +114,10 @@ export async function startRun(
     forgotten: null,
   };
   await writeRun(ctx.state, run);
-  // The one folder outside its own that the run writes (P26).
+  // The one folder outside its own that the run writes (P26), with the
+  // routine's outside actions for its `once` (P8).
   await mkdir(outboxDir(ctx.state, n), { recursive: true });
+  await writeActionsView(ctx.state, n);
   const day = dayOf(now);
   const week = weekOf(now);
   const opened: RoutineRecord = {
@@ -154,6 +166,7 @@ export async function lookAtRun(
       agent,
       settings,
       sandbox,
+      record.trial !== null,
       seams,
       now,
       held,
@@ -258,6 +271,7 @@ async function lookAt(
   agent: AgentRecord | null,
   settings: RoutineSettings | null,
   sandbox: SandboxEntry,
+  trial: boolean,
   seams: Seams,
   now: number,
   held: boolean,
@@ -293,7 +307,7 @@ async function lookAt(
       return finish();
     }
     try {
-      await startAgent(ctx, run, settings, sandbox);
+      await startAgent(ctx, run, settings, sandbox, trial);
     } catch (err) {
       await fail(`its agent did not start: ${errorMessage(err)}`);
       return finish();
@@ -313,7 +327,17 @@ async function lookAt(
       );
       return finish();
     }
-    return lookAt(ctx, run, started, settings, sandbox, seams, now, held);
+    return lookAt(
+      ctx,
+      run,
+      started,
+      settings,
+      sandbox,
+      trial,
+      seams,
+      now,
+      held,
+    );
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
@@ -432,8 +456,12 @@ export async function setVerdict(
       dollars: run.dollars,
     },
   ]);
-  if (verdict === "needs-you" || verdict === "failed") {
-    const text = `${ctx.name} run ${run.n} ${verdict === "failed" ? "failed" : "asks"}: ${line ?? ""}`;
+  if (
+    verdict === "needs-you" ||
+    verdict === "failed" ||
+    verdict === "unknown"
+  ) {
+    const text = `${ctx.name} run ${run.n} ${verdict === "needs-you" ? "asks" : verdict}: ${line ?? ""}`;
     await seams.tell(ctx, {
       why: verdict,
       text: text.trim(),
@@ -443,13 +471,35 @@ export async function setVerdict(
   }
 }
 
-/** Starts the run's agent, which starts nothing when it exists (F1). */
+/**
+ * Starts the run's agent, which starts nothing when it exists (F1), with its
+ * guard: the sandbox and its limits (ROUTINES.org, "The sandbox"). Throws
+ * when its harness cannot keep its sandbox (P19).
+ */
 async function startAgent(
   ctx: RoutineContext,
   run: RoutineRun,
   settings: RoutineSettings,
   sandbox: SandboxEntry,
+  trial: boolean,
 ): Promise<void> {
+  const { harness } = await readProfile(settings.run.profile, ctx.env);
+  const refusal = harnessRefusal(sandbox, harness);
+  if (refusal) throw new Error(refusal);
+  const { guard, permissionMode } = runStart(
+    {
+      folder: ctx.folder,
+      entries: await readdir(ctx.folder),
+      outbox: outboxDir(ctx.state, run.n),
+      agentDir: agentDir(sessionPaths(ctx.session, ctx.env), run.agent),
+      home: homedir(),
+      secretCache: secretCache(ctx.env),
+    },
+    sandbox,
+    settings,
+    trial,
+    harness,
+  );
   await ensureWorkspace(ctx);
   const options = {
     id: run.agent,
@@ -459,8 +509,9 @@ async function startAgent(
     workspace: WORKSPACE,
     ...(settings.run.model && { model: settings.run.model }),
     ...(settings.run.effort && { effort: settings.run.effort }),
+    ...(permissionMode && { "permission-mode": permissionMode }),
     routine: { name: ctx.name, run: run.n },
-    sandbox,
+    ...(guard && { guard }),
   };
   await amaCommand(ctx, ["agent", "start", "--json"], JSON.stringify(options));
 }
@@ -491,14 +542,62 @@ async function finishRun(
   now: number,
 ): Promise<boolean> {
   try {
+    // An action that the run met may have run, and nobody knows (P8).
+    const unknown = await unknownOfRun(ctx.state, run.n);
+    if (unknown.length > 0 && run.verdict !== "unknown") {
+      await addLog(
+        ctx.state,
+        unknown.map(({ key, command }) => ({
+          at: now,
+          routine: ctx.name,
+          kind: "unknown" as const,
+          run: run.n,
+          key,
+          command,
+        })),
+      );
+      const keys = unknown.map((a) => a.key).join(", ");
+      await setVerdict(
+        ctx,
+        run,
+        "unknown",
+        `${keys} may have run, and has no result: check it, and mark it with ama routine mark ${ctx.name} KEY done or not-done`,
+        seams,
+        now,
+        `unknown r${run.n}`,
+      );
+    }
     const repo = join(ctx.folder, "..");
+    // A run outside the sandbox can swap its folder, a child of the repo,
+    // for a link, which the commit's chmod and undo would follow out of the
+    // repo: the run then fails, and ama touches nothing.
+    const info = await lstat(ctx.folder).catch(() => null);
+    if (!info?.isDirectory()) {
+      const why = `its folder is ${info ? "a link or a file" : "gone"}, so ama commits nothing of it`;
+      if (run.line !== why)
+        await setVerdict(ctx, run, "failed", why, seams, now);
+      // Its requests wait for Robert, with no approver; a failed message
+      // keeps the run open, as below.
+      try {
+        await decideChanges(
+          ctx,
+          run.n,
+          () => null,
+          seams.tell,
+          "the routine's folder is a link or gone",
+        );
+      } catch (err) {
+        ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);
+        return false;
+      }
+      return true;
+    }
     const { commit, log } = await withRepo(repo, () =>
       commitRun(ctx, run, now),
     );
     run.commit = commit ?? run.commit;
     run.commitError = null;
     await addLog(ctx.state, log);
-    return true;
   } catch (err) {
     const error = errorMessage(err);
     ctx.problems.push(`run ${run.n}: no commit: ${error}`);
@@ -510,13 +609,26 @@ async function finishRun(
     run.commitError = error;
     return false;
   }
+  // The run's requests and the scripts that it changed itself (P18) wait
+  // for the approver or Robert, now that nothing of the run writes.
+  try {
+    await decideChanges(ctx, run.n, () => configuredApprover(ctx), seams.tell);
+  } catch (err) {
+    // The next tick decides again.
+    ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);
+    return false;
+  }
+  return true;
 }
 
-/** Whether a run may change the file (D10, P18), as git names it from the repo. */
+/**
+ * Whether a run may change the file (D10, P18), as git names it from the
+ * repo: none that a harness loads, also deep in notes/, since an agent that
+ * runs in the folder without the sandbox would load it.
+ */
 function writable(routine: string, path: string): boolean {
   const own = relative(routine, path);
-  // A .gitignore would hide the files of later runs from the undo.
-  if (basename(own) === ".gitignore") return false;
+  if (loadedOrHiding(own)) return false;
   // A folder's entry, such as notes, covers the paths under it.
   return RUN_WRITABLE_ENTRIES.some(
     (entry) =>
@@ -655,6 +767,10 @@ export async function commitRun(
       );
       // Git's checkout replaces a link, a file, or a folder in a tracked
       // path's way, and writes through no link.
+      // lessismore: a nested repo that the routine tracks (a gitlink) keeps
+      // the commit that a run moved it to, and each run's end asks again;
+      // ama does not delete the nested repo, which may hold Robert's work.
+      // Revisit when a routine tracks a submodule.
       if (tracked.trim())
         await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
       else await removeInside(repo, path);
@@ -713,6 +829,12 @@ export async function forgetOldRuns(
   return forgotten;
 }
 
+/**
+ * The skill `routine` without its front matter. A run gets it in its first
+ * prompt, and no other agent lists it (`ama skill routine` prints it).
+ */
+const SKILL_TEXT = skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+
 /** The first prompt of a run (ROUTINES.org, "A run"). */
 export function firstPrompt(
   ctx: Pick<RoutineContext, "name" | "folder">,
@@ -722,21 +844,19 @@ export function firstPrompt(
   const time = (t: number) => new Date(t).toISOString();
   return `You are run ${run.n} of the routine ${ctx.name}, a standing task that ama starts without a prompt from Robert. Your folder is the routine's folder, ${ctx.folder}.
 
-Read ROUTINE.md, whose text below the settings holds your instructions, and memory.md, before you act. The skill \`routine\` lists your commands.
+${SKILL_TEXT}
 
-The events that woke you, as JSON:
+# The events that woke you, as JSON
 
 ${JSON.stringify(events, null, 1)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-You may change ROUTINE.md, memory.md, and the files in notes/. ama undoes a change to any other file of the folder after the run.
-
 End the run with its verdict and one line: ama routine done quiet|done|needs-you|failed "LINE"`;
 }
 
 const REMINDER =
-  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as the skill `routine` says.';
+  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as `ama skill routine` says.';
 
 function resumeNote(name: string, n: number): string {
   return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed "LINE".`;
