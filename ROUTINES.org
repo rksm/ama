@@ -700,3 +700,11 @@ How the work runs:
 - [ ] The design goes into =BRIEF.org=, with its features and decisions, and into =docs/layout.md=.
 - [ ] What is left goes into =docs/backlog.org=.
 - [ ] This file goes.
+
+** DOING 12: What each routine cost and did [1/2]
+- Needs: 5, 4
+- Who: routines-stats (worker of the meta agent), 2026-12-07, on Robert's word: "collect the total since the start of the routine. Also add routines to /stats."
+- Result:
+  - The total since the start: a usage line of the approver's call now carries ~approver: true~ (=change.ts=), so that =usage.jsonl= tells a run's, the triage's, and the approver's calls apart; older approver lines count as triage. ~routineCost~ (=usage.ts=) sums all of a routine's lines at the machine's snapshot's prices, into the view's new ~cost~: when the first call was, the dollars by kind of call, the triage calls, the dollars of the last 7 days, and the models without a price, of all time and of the week. Nothing trims =usage.jsonl= (~keep~ forgets only a run's agent), so a sum over its lines is the total. The opened routine says under its settings, for example, "$4.20 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage", and names the models without a price, whose dollars are unknown. The Ledger's cost and the heading "Last 7 days" now count every call of the last 7 days, as the weekly limit does, with a "?" and a title when a model has no price.
+- [X] The total since the start, on the opened routine, and the Ledger's week of all calls.
+- [ ] Routines on the stats page.
