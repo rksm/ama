@@ -23,7 +23,7 @@ import type {
   TellReason,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
-import { ensureListener } from "../units.ts";
+import { ensureListener, stopListener } from "../units.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines, addLog } from "./store.ts";
@@ -151,5 +151,12 @@ export const SEAMS: Seams = {
       routine.env,
     );
   },
-  async stopListener() {},
+  stopListener(routine) {
+    return stopListener(
+      routine.session,
+      routine.name,
+      routine.state,
+      routine.env,
+    );
+  },
 };

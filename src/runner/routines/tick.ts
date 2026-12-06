@@ -59,6 +59,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
+import { keeperHolds } from "./keeper.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
@@ -425,12 +426,17 @@ async function tickOn(
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
 
-  // 6 and 7. The batch, and the run within the limits of step 5.
+  // 6 and 7. The batch, and the run within the limits of step 5. No run
+  // starts by itself while the keeper is open: it edits the folder, and ama
+  // counts each change in the folder at a run's end as the run's (commitRun).
   if (
     record.openRun === null &&
     record.waiting.length > 0 &&
     (run !== null ||
-      (!paused && batchOver(record, settings, now) && record.limit === null))
+      (!paused &&
+        batchOver(record, settings, now) &&
+        record.limit === null &&
+        !(await keeperHolds(ctx, record, seams))))
   ) {
     // The events stay waiting: the record above holds them.
     const refused = testHarnessRefusal(ctx.session, ctx.env, settings);

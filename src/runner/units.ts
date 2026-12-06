@@ -12,7 +12,7 @@
 
 import { spawn as spawnDetached } from "node:child_process";
 import { existsSync, readFileSync, rmdirSync } from "node:fs";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -528,12 +528,15 @@ export async function ensureListener(
   // such as the flock of the event command. A unit's own PATH lacks them on
   // macOS (seen on airy). A tick that a shell started, such as `ama routine
   // run`, passes on that shell's PATH until the listener's next start.
-  const vars = {
+  // `folder` is the copy of the scripts (P27), and AMA_ROUTINE_FOLDER names
+  // the routine's working folder, as for a watch script.
+  const vars: Record<string, string> = {
     ...unitVars(env),
     AMA_SESSION: session,
     AMA_ROUTINE_DIR: record,
     PATH: env.PATH ?? "",
   };
+  if (env.AMA_ROUTINE_FOLDER) vars.AMA_ROUTINE_FOLDER = env.AMA_ROUTINE_FOLDER;
   // The errors of each start go to a log of their own, in place of the
   // journal, which loses the unit of a line whose process ended at once.
   // `listen` runs in a process group of its own (set -m), whose leader's PID
@@ -600,14 +603,20 @@ export async function ensureListener(
   return "started";
 }
 
-/** Ends the routine's listener, such as for a routine that Robert turned off. */
-export function stopListener(
+/**
+ * Ends the routine's listener, such as for a routine that Robert turned off.
+ * The tick calls it at each look at a routine without `listen`, so it costs
+ * only a file's look when no listener started since the last end: a start
+ * writes listen.folder first, and an end removes it last.
+ */
+export async function stopListener(
   session: string,
   routine: string,
   record: string,
   env: Env,
 ): Promise<void> {
-  return endListener(listenerName(session, routine), record, env);
+  if (!existsSync(join(record, LISTEN_FOLDER))) return;
+  await endListener(listenerName(session, routine), record, env);
 }
 
 /** How long endListener waits for the event command to write what it holds. */
@@ -618,11 +627,9 @@ const DRAIN_MS = 5_000;
  * the webhook answered 202 for: a SIGTERM ends the group of `listen` first,
  * the event command then reads to the end of its input and writes what it
  * holds, and its end ends the unit. A unit that is still there after
- * DRAIN_MS goes by SIGKILL.
- * lessismore: the event command takes the routine's lock for each line, so
- * while the caller holds the lock, as the tick does, the drain waits out
- * DRAIN_MS and the kill loses the lines. Revisit when the event command
- * writes without the lock.
+ * DRAIN_MS goes by SIGKILL. The event command writes under the inbox's own
+ * lock, so the drain works also while the caller holds the routine's lock,
+ * as the tick does.
  */
 async function endListener(
   unit: string,
@@ -644,6 +651,7 @@ async function endListener(
     while (Date.now() < deadline && (await runs())) await Bun.sleep(20);
   }
   await killNamed(unit, env);
+  await rm(join(record, LISTEN_FOLDER), { force: true });
 }
 
 /** The file in a routine's record folder that takes the errors of its listener's last start. */
