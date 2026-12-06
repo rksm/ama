@@ -140,8 +140,10 @@ export interface RoutineEvent {
   title: string;
   urgent: boolean;
   source: EventSource;
-  /** When the tick or `ama routine event` took it. */
+  /** When the tick took it. */
   at: number;
+  /** When the check that found it was due; `at` for a pushed event. */
+  planned: number;
   /** The line as the script or the inbox gave it. */
   line: EventLine;
   fate: EventFate;
@@ -221,6 +223,11 @@ export interface RoutineRecord {
   waiting: RoutineEvent[];
   /** Events that wait for the triage (P24), oldest first. */
   pending: RoutineEvent[];
+  /**
+   * The IDs of this tick's new events, which go into the seen-list file at
+   * the next tick: so the events and the seen-list change in one write.
+   */
+  unseen: string[];
   /** The number of the open run, or null (P6). */
   openRun: number | null;
   /** The number of the newest run, 0 before the first. */
@@ -252,6 +259,12 @@ export interface RoutineRun {
   planned: number;
   checked: number;
   startedAt: number;
+  /**
+   * When the run's present stretch of work began: its start, its resume,
+   * or Robert's answer. max-minutes counts from here, and not while the
+   * run waits on Robert.
+   */
+  workSince: number;
   /** When it got its verdict, or null while open. */
   endedAt: number | null;
   verdict: Verdict | null;
@@ -381,8 +394,14 @@ export interface RoutineView {
   /** The routine's folder. */
   folder: string;
   state: RoutineState;
-  /** The settings, or null when ROUTINE.md does not parse. */
+  /** The settings as of the repo's last commit, or null when ROUTINE.md does not parse (P27). */
   settings: RoutineSettings | null;
+  /**
+   * The files, named from the repo, in which the routine's folder or
+   * SANDBOX.yaml differs from the last commit: changes that take effect
+   * only once Robert or the keeper commits them (P27).
+   */
+  changed: string[];
   /** Why ROUTINE.md or SANDBOX.yaml does not parse, with the line, or null. */
   error: string | null;
   sandbox: SandboxEntry;

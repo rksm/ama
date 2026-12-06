@@ -43,7 +43,24 @@ export async function runCheck(
   } catch (err) {
     return fail("start", (err as Error).message);
   }
-  const stderr = new Response(child.stderr).text();
+  // Only stderr's end is kept, and read for as long as the script runs: a
+  // program that the script left behind may hold stderr open for good.
+  let errTail = "";
+  const errReader = child.stderr.getReader();
+  const decoder = new TextDecoder();
+  const errDone = (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await errReader.read();
+        if (done) break;
+        errTail = (errTail + decoder.decode(value, { stream: true })).slice(
+          -4000,
+        );
+      }
+    } catch {
+      // The cancel below ends the read.
+    }
+  })();
   // lessismore: a timeout or an overflow kills the script, but not the
   // programs that it started. Revisit when a script leaves such programs.
   const reader = child.stdout.getReader();
@@ -74,12 +91,14 @@ export async function runCheck(
   }
   const code = over ? null : await child.exited;
   clearTimeout(timer);
+  await Promise.race([errDone, Bun.sleep(1000)]);
+  void errReader.cancel();
   if (over === "timeout")
     return fail("timeout", `it ran longer than ${limits.ms / 1000} s`);
   if (over === "too-big")
     return fail("too-big", `it printed more than ${limits.bytes} bytes`);
   if (code !== 0) {
-    const tail = (await stderr).trim().split("\n").slice(-3).join("\n");
+    const tail = errTail.trim().split("\n").slice(-3).join("\n");
     const why = code === null ? "a signal ended it" : `exit ${code}`;
     return fail("exit", tail ? `${why}: ${tail.slice(-500)}` : why);
   }

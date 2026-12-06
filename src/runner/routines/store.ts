@@ -3,20 +3,34 @@
 //
 // - routine.json: the record (RoutineRecord), written whole
 // - seen: the seen-list (P4), one event ID per line
-// - inbox.jsonl: pushed events that wait for the next tick (P22)
+// - inbox.jsonl: pushed events that wait for the next tick (P22), and
+//   inbox.taken.jsonl: those that a tick took and has not yet put through
+//   the gate
 // - events.jsonl: each new event with what the gate made of it
 // - checks.jsonl: one line per check
-// - runs/<n>.json: one file per run, written whole
+// - runs/<n>.json: one file per run, written whole, and runs/<n>/outbox/
 // - log.jsonl: the log book's entries
+// - copy/<key>/: the copy of the scripts of the last commit (P27), and
+//   state/: the scripts' own notes, which the copy links as ./state
 //
 // Several short processes write here: the tick, a run's commands, and
 // Robert's. Each takes the routine's lock first (withLock), and writes a
-// file whole or adds a line.
+// file whole or adds a line. The inbox has a short lock of its own, so a
+// pushed event never waits for a whole tick.
 
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  appendFile,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rm,
+} from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CheckLine,
+  type EventLine,
   type LogEntry,
   type RoutineEvent,
   type RoutineRecord,
@@ -29,6 +43,8 @@ import { writeWhole } from "../record.ts";
 export const RECORD = "routine.json";
 export const SEEN = "seen";
 export const INBOX = "inbox.jsonl";
+const TAKEN = "inbox.taken.jsonl";
+const INBOX_LOCK = "inbox.lock";
 export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
@@ -60,10 +76,11 @@ export function routinesStateDir(session: string, env: Env): string {
 export async function withLock<T>(
   dir: string,
   work: () => Promise<T>,
+  lock = "lock",
 ): Promise<T> {
   await mkdir(dir, { recursive: true });
   const holder = Bun.spawn(
-    ["flock", join(dir, "lock"), "sh", "-c", "echo locked; exec cat"],
+    ["flock", join(dir, lock), "sh", "-c", "echo locked; exec cat"],
     { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
   );
   try {
@@ -72,6 +89,21 @@ export async function withLock<T>(
     return await work();
   } finally {
     holder.stdin.end();
+  }
+}
+
+/** The names of the session's routines that have a record. */
+export async function listRecords(
+  session: string,
+  env: Env,
+): Promise<string[]> {
+  try {
+    const names = await readdir(routinesStateDir(session, env));
+    return names.filter((n) =>
+      existsSync(join(routinesStateDir(session, env), n, RECORD)),
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -130,10 +162,32 @@ export async function addLines(
 ): Promise<void> {
   if (values.length === 0) return;
   await mkdir(dir, { recursive: true });
-  await appendFile(
+  await appendText(
     join(dir, file),
     values.map((v) => `${JSON.stringify(v)}\n`).join(""),
   );
+}
+
+/**
+ * Adds lines to a file. A line that a crash cut short gets its end first,
+ * so that the next line does not join it.
+ */
+async function appendText(file: string, text: string): Promise<void> {
+  let cut = false;
+  try {
+    const handle = await open(file, "r");
+    try {
+      const { size } = await handle.stat();
+      const last = Buffer.alloc(1);
+      if (size > 0) await handle.read(last, 0, 1, size - 1);
+      cut = size > 0 && last[0] !== 0x0a;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // No file yet.
+  }
+  await appendFile(file, cut ? `\n${text}` : text);
 }
 
 /**
@@ -163,6 +217,35 @@ export async function readLines<T>(
   return values.slice(-limit);
 }
 
+/** Puts pushed events into the inbox, under the inbox's own lock. */
+export function addInbox(dir: string, lines: EventLine[]): Promise<void> {
+  return withLock(dir, () => addLines(dir, INBOX, lines), INBOX_LOCK);
+}
+
+/**
+ * Takes the inbox's events: they move to inbox.taken.jsonl under the
+ * inbox's lock, and stay there until the tick, which holds the routine's
+ * lock, has put them through the gate and calls dropTaken. Returns them
+ * with any that a cut tick left there.
+ */
+export async function takeInbox(dir: string): Promise<EventLine[]> {
+  await withLock(
+    dir,
+    async () => {
+      const text = await readFile(join(dir, INBOX), "utf8").catch(() => "");
+      if (!text) return;
+      await appendText(join(dir, TAKEN), text);
+      await rm(join(dir, INBOX), { force: true });
+    },
+    INBOX_LOCK,
+  );
+  return readLines<EventLine>(dir, TAKEN);
+}
+
+export async function dropTaken(dir: string): Promise<void> {
+  await rm(join(dir, TAKEN), { force: true });
+}
+
 export const addLog = (dir: string, entries: LogEntry[]) =>
   addLines(dir, LOG, entries);
 export const addCheck = (dir: string, check: CheckLine) =>
@@ -187,7 +270,7 @@ export async function addSeen(dir: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await mkdir(dir, { recursive: true });
   // An ID is one line: the watch script's IDs hold no line breaks (gate.ts).
-  await appendFile(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
+  await appendText(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
 }
 
 async function readJson<T>(file: string): Promise<T | null> {

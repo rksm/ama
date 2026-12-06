@@ -9,7 +9,8 @@
 //   its intent and its result, from its outbox (P8, P26)
 // - change (step 6, worker routines-sandbox): a run's `ama routine change`
 //   from its outbox (D14, P21, P26)
-// - ensureListener (steps 3 and 9, worker routines-timer): the listener's unit
+// - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
+//   the listener's unit
 //
 // The tick hands each outbox request over after a strict parse (outbox.ts),
 // and removes its file once the seam returns: a seam that throws gets the
@@ -73,11 +74,19 @@ export interface Seams {
    * Starts the routine's listener (its program `listen`) when it does not
    * run, as ensureListener(session, routine, folder, record, env) of the
    * worker routines-timer does: whether it ran on, started now, or ended,
-   * with its last lines. An end counts as a failed check.
+   * with its last lines. An end counts as a failed check. Here the
+   * routine's folder is the copy of its scripts (scriptCopy, P27), and its
+   * env has AMA_ROUTINE_FOLDER, the working folder.
    */
   ensureListener(
     routine: RoutineContext,
   ): Promise<"runs" | "started" | { ended: string }>;
+  /**
+   * Ends the routine's listener, if one runs: the tick calls it at each look
+   * at a routine without `listen` in its last commit, such as one that
+   * Robert removed or renamed.
+   */
+  stopListener(routine: RoutineContext): Promise<void>;
 }
 
 export const SEAMS: Seams = {
@@ -117,4 +126,5 @@ export const SEAMS: Seams = {
       routine.env,
     );
   },
+  async stopListener() {},
 };
