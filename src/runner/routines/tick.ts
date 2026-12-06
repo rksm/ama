@@ -165,6 +165,9 @@ export async function tickRoutine(
  * those that started. A problem that lasts prints no line, so a tick with
  * nothing new prints nothing.
  */
+// lessismore: a problem of a step that a tick skipped, such as the triage
+// of a paused routine, prints as ended, and again as started later.
+// Revisit when these lines go anywhere but stderr.
 async function reportProblems(ctx: RoutineContext): Promise<string[]> {
   const file = join(ctx.state, "problems");
   const before: string[] = await Bun.file(file)
@@ -257,8 +260,9 @@ async function tickOn(
       tells.push(...after.tell);
     }
   }
-  // Only now does no listener run from an older copy.
-  if (copy) await dropOldCopies(ctx.state, copy);
+  // Only now does no listener run from an older copy: the listener moved
+  // to this copy, or ended, or the routine has none.
+  if (copy && (!hasListen || waited)) await dropOldCopies(ctx.state, copy);
 
   // 3. The check.
   const checks = settings.every !== null && (hasWatch || !hasListen);

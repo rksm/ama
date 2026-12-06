@@ -11,7 +11,7 @@
 
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   dayOf,
@@ -37,7 +37,7 @@ import {
   stagedRoutineError,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
-import { outboxDir, readOutbox } from "./outbox.ts";
+import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
@@ -144,19 +144,26 @@ export async function lookAtRun(
   // The agent first, then the outbox: a verdict that the run wrote before
   // its turn's end is then always seen with that end.
   const agent = await shownRecord(ctx.session, run.agent, ctx.env);
-  // A problem with the outbox stops no look at the run, so its limits hold.
-  const taken = await takeOutbox(ctx, run, seams, now).catch((err) => {
-    ctx.problems.push(`run ${run.n}: its outbox: ${errorMessage(err)}`);
-    return [];
-  });
+  const { removes, held } = await takeOutbox(ctx, run, seams, now);
   try {
-    const done = await lookAt(ctx, run, agent, settings, sandbox, seams, now);
+    // A problem with the outbox stops no look at the run, so its limits
+    // hold, but it keeps the run open: the tick reads only an open run's outbox.
+    const done = await lookAt(
+      ctx,
+      run,
+      agent,
+      settings,
+      sandbox,
+      seams,
+      now,
+      held,
+    );
     return done ? { ...record, openRun: null } : record;
   } finally {
     // Also after a problem: the run's file keeps what the outbox gave.
     await writeRun(ctx.state, run);
     // Only now, with the run's file written, do the requests go.
-    for (const remove of taken)
+    for (const remove of removes)
       await remove().catch((err) =>
         ctx.problems.push(`run ${run.n}: its outbox: ${errorMessage(err)}`),
       );
@@ -166,47 +173,71 @@ export async function lookAtRun(
 /**
  * Acts on the requests in the run's outbox (P26): a verdict goes into the
  * run, and its close at the turn's end; the rest go to their seams. Returns
- * the removes of the requests' files, which the caller runs once it wrote
- * the run.
+ * the removes of the files of the requests that worked, which the caller
+ * runs once it wrote the run, and whether a request failed, which stays
+ * for the next tick.
  */
 async function takeOutbox(
   ctx: RoutineContext,
   run: RoutineRun,
   seams: Seams,
   now: number,
-): Promise<(() => Promise<void>)[]> {
-  const { requests, problems } = await readOutbox(outboxDir(ctx.state, run.n));
-  for (const problem of problems) {
-    ctx.problems.push(`run ${run.n}: a request that ama refused: ${problem}`);
+): Promise<{ removes: (() => Promise<void>)[]; held: boolean }> {
+  const problem = (text: string) => ctx.problems.push(`run ${run.n}: ${text}`);
+  let read: Awaited<ReturnType<typeof readOutbox>>;
+  try {
+    read = await readOutbox(outboxDir(ctx.state, run.n));
+  } catch (err) {
+    problem(`its outbox: ${errorMessage(err)}`);
+    return { removes: [], held: true };
+  }
+  for (const refused of read.problems) {
+    problem(`a request that ama refused: ${refused}`);
   }
   const removes: (() => Promise<void>)[] = [];
-  for (const { request, done } of requests) {
-    if (request.kind === "done") {
-      // A run that ended keeps its verdict.
-      if (run.verdict === null || run.verdict === "needs-you") {
-        await setVerdict(ctx, run, request.verdict, request.line, seams, now);
-        if (request.verdict !== "needs-you") {
-          await send(sessionPaths(ctx.session, ctx.env), run.agent, {
-            type: "close",
-            atTurnEnd: true,
-          }).catch(() => null);
-        }
-      }
-    } else if (request.kind === "tell") {
-      await seams.tell(ctx, {
-        why: "tell",
-        text: request.text,
-        run: run.n,
-        key: request.key,
-      });
-    } else if (request.kind === "change") {
-      await seams.change(ctx, run.n, request);
-    } else {
-      await seams.action(ctx, run.n, request);
+  let held = false;
+  for (const { request, done } of read.requests) {
+    try {
+      await takeRequest(ctx, run, request, seams, now);
+      removes.push(done);
+    } catch (err) {
+      problem(`its ${request.kind} request: ${errorMessage(err)}`);
+      held = true;
     }
-    removes.push(done);
   }
-  return removes;
+  return { removes, held };
+}
+
+async function takeRequest(
+  ctx: RoutineContext,
+  run: RoutineRun,
+  request: OutboxRequest,
+  seams: Seams,
+  now: number,
+): Promise<void> {
+  if (request.kind === "done") {
+    // A run that ended keeps its verdict.
+    if (run.verdict === null || run.verdict === "needs-you") {
+      await setVerdict(ctx, run, request.verdict, request.line, seams, now);
+      if (request.verdict !== "needs-you") {
+        await send(sessionPaths(ctx.session, ctx.env), run.agent, {
+          type: "close",
+          atTurnEnd: true,
+        }).catch(() => null);
+      }
+    }
+  } else if (request.kind === "tell") {
+    await seams.tell(ctx, {
+      why: "tell",
+      text: request.text,
+      run: run.n,
+      key: request.key,
+    });
+  } else if (request.kind === "change") {
+    await seams.change(ctx, run.n, request);
+  } else {
+    await seams.action(ctx, run.n, request);
+  }
 }
 
 /**
@@ -221,6 +252,7 @@ async function lookAt(
   sandbox: SandboxEntry,
   seams: Seams,
   now: number,
+  held: boolean,
 ): Promise<boolean> {
   const ended = run.verdict !== null && run.verdict !== "needs-you";
   const fail = async (line: string) => {
@@ -240,7 +272,9 @@ async function lookAt(
         await closeAgent(ctx, run.agent);
       return false;
     }
-    // The run stays open until its commit works, so a failed commit runs again at the next tick.
+    // The run stays open until its requests and its commit work, which
+    // the next tick tries again.
+    if (held) return false;
     return finishRun(ctx, run, seams, now);
   }
   if (!agent) {
@@ -271,7 +305,7 @@ async function lookAt(
       );
       return finishRun(ctx, run, seams, now);
     }
-    return lookAt(ctx, run, started, settings, sandbox, seams, now);
+    return lookAt(ctx, run, started, settings, sandbox, seams, now, held);
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
@@ -448,7 +482,8 @@ async function finishRun(
   } catch (err) {
     const error = errorMessage(err);
     ctx.problems.push(`run ${run.n}: no commit: ${error}`);
-    if (run.commitError === null) {
+    // Also a run's file from before the field, which lacks it.
+    if (run.commitError == null) {
       const text = `${ctx.name} run ${run.n} stays open: ama cannot commit its changes: ${error}`;
       await seams.tell(ctx, { why: "failed", text, run: run.n });
     }
@@ -460,6 +495,8 @@ async function finishRun(
 /** Whether a run may change the file (D10, P18), as git names it from the repo. */
 function writable(routine: string, path: string): boolean {
   const own = relative(routine, path);
+  // A .gitignore would hide the files of later runs from the undo.
+  if (basename(own) === ".gitignore") return false;
   // A folder's entry, such as notes, covers the paths under it.
   return RUN_WRITABLE_ENTRIES.some(
     (entry) =>
@@ -491,11 +528,19 @@ export async function commitRun(
   const routineFile = join(name, ROUTINE_FILE);
   const log: LogEntry[] = [];
   let kept: string[] = [];
-  // A .gitignore that the run wrote hides files until its undo, so a
-  // second look takes what it hid. The repo's own .gitignore holds:
+  // A .gitignore that the run wrote, also one that names itself, goes in
+  // first: its undo then shows what it hid to a second look. The repo's
+  // own .gitignore holds:
   // lessismore: a file that a run plants under a name that Robert's
   // .gitignore names stays, and runs nowhere (P27). Revisit when a
   // routine's folder ignores a harness's folder, such as .claude/.
+  const ignoreFiles = (
+    await git(repo, ["ls-files", "--others", "-z", "--", name], ctx.env)
+  )
+    .split("\0")
+    .filter((p) => basename(p) === ".gitignore");
+  if (ignoreFiles.length > 0)
+    await git(repo, ["add", "-f", "--", ...ignoreFiles], ctx.env);
   for (let look = 0; look < 3; look++) {
     await git(repo, ["add", "-A", "--", name], ctx.env);
     const changed = (
@@ -519,19 +564,10 @@ export async function commitRun(
     if (closed.length === 0) break;
     await undo(closed);
   }
-  if (kept.length === 0) {
-    // A tick that crashed after the commit finds it in the history.
-    const commit = run.commit
-      ? null
-      : (
-          await git(
-            repo,
-            ["log", "-1", "--format=%h", "-F", `--grep=${name} run ${run.n}: `],
-            ctx.env,
-          )
-        ).trim() || null;
-    return { commit, log };
-  }
+  // lessismore: a tick that crashes between the commit and the run's file
+  // loses run.commit and the change entry; the commit stays in git.
+  // Revisit when the log book's undo (P25) needs every run's commit.
+  if (kept.length === 0) return { commit: null, log };
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
   const { commit } = await commitStaged(repo, kept, message, ctx.env);
   if (!commit) return { commit: null, log };
@@ -548,6 +584,8 @@ export async function commitRun(
   return { commit, log };
 
   async function undo(closed: string[]): Promise<void> {
+    // Each diff first: the reset of a folder's path, such as a ROUTINE.md
+    // that a run made a folder, unstages the paths under it.
     for (const path of closed) {
       const diff = await git(repo, ["diff", "--cached", "--", path], ctx.env);
       const file = relative(name, path);
@@ -564,15 +602,6 @@ export async function commitRun(
       };
       // The change's file first, so a crash before the undo loses no change.
       await writeChange(ctx.state, change);
-      await git(repo, ["reset", "--quiet", "--", path], ctx.env);
-      const tracked = await git(
-        repo,
-        ["ls-tree", "--name-only", "HEAD", "--", path],
-        ctx.env,
-      );
-      if (tracked.trim())
-        await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
-      else await rm(join(repo, path), { force: true, recursive: true });
       log.push(
         {
           at: now,
@@ -591,6 +620,21 @@ export async function commitRun(
           reason: change.reason,
         },
       );
+    }
+    // The deepest paths first, so that no file has taken a folder's place yet.
+    const deepest = [...closed].sort(
+      (a, b) => b.split("/").length - a.split("/").length,
+    );
+    for (const path of deepest) {
+      await git(repo, ["reset", "--quiet", "--", path], ctx.env);
+      await rm(join(repo, path), { force: true, recursive: true });
+      const tracked = await git(
+        repo,
+        ["ls-tree", "--name-only", "HEAD", "--", path],
+        ctx.env,
+      );
+      if (tracked.trim())
+        await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
     }
   }
 }

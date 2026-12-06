@@ -59,22 +59,16 @@ export async function git(
 }
 
 /**
- * Commits the changes in `paths`, and only those, as `git add -A` stages
- * them: a file that the repo's .gitignore names stays out. Returns the
- * short commit and the changed files as git names them from the repo, or
- * a null commit when nothing changed. Call it under withRepo.
+ * Commits the changes of `paths` that the caller staged and checked, and
+ * only those. Returns the short commit and the changed files as git names
+ * them from the repo, or a null commit when nothing changed. Call it under
+ * withRepo.
+ *
+ * lessismore: `git commit -- paths` takes the working files as they are
+ * at the commit, so a change between the caller's check and the commit
+ * gets through. Revisit when a process changes a routine's folder while
+ * ama commits it.
  */
-export async function commitPaths(
-  repo: string,
-  paths: string[],
-  message: string,
-  env: Env,
-): Promise<{ commit: string | null; files: string[] }> {
-  await git(repo, ["add", "-A", "--", ...paths], env);
-  return commitStaged(repo, paths, message, env);
-}
-
-/** Commits what the index holds for `paths`, as commitPaths does after its add. */
 export async function commitStaged(
   repo: string,
   paths: string[],

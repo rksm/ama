@@ -2,8 +2,10 @@
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readdir,
   rm,
@@ -241,6 +243,24 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
   expect(
     await git(m.repo, ["show", "--name-only", "--format=", "HEAD"], m.env),
   ).toBe("bike-watch/notes/seen.txt\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+  // A .gitignore that hides itself and a planted hook, and a folder in
+  // place of ROUTINE.md: all go back, and the run still ends.
+  await writeFile(join(folder, ".gitignore"), "*\n");
+  await mkdir(join(folder, ".claude"));
+  await writeFile(join(folder, ".claude", "settings.json"), "{}");
+  await rm(join(folder, "ROUTINE.md"));
+  await mkdir(join(folder, "ROUTINE.md"));
+  await writeFile(join(folder, "ROUTINE.md", "x"), "x");
+  const fourth = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 4 },
+    Date.now(),
+  );
+  expect(fourth.commit).toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(existsSync(join(folder, ".gitignore"))).toBe(false);
+  expect(existsSync(join(folder, ".claude", "settings.json"))).toBe(false);
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });
 

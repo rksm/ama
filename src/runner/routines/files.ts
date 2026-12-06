@@ -253,9 +253,21 @@ export async function stagedRoutineError(
   env: Env,
 ): Promise<string | null> {
   const path = `${name}/${ROUTINE_FILE}`;
-  const entry = await git(repo, ["ls-files", "-s", "-z", "--", path], env);
-  if (!/^100(644|755) /.test(entry)) return `${ROUTINE_FILE} is no file`;
-  const read = routineOf(await git(repo, ["show", `:${path}`], env));
+  // Each entry is "<mode> <hash> <stage>\t<path>"; a folder of that name
+  // shows the paths under it.
+  const entries = (await git(repo, ["ls-files", "-s", "-z", "--", path], env))
+    .split("\0")
+    .filter(Boolean);
+  const [entry] = entries;
+  if (
+    entries.length !== 1 ||
+    !entry?.endsWith(`\t${path}`) ||
+    !/^100(644|755) /.test(entry)
+  )
+    return `${ROUTINE_FILE} is no file`;
+  const read = routineOf(
+    await git(repo, ["show", `:${path}`], env).catch(() => null),
+  );
   if (!read.settings) return read.error;
   const missing = missingLimits(read.settings);
   return missing.length > 0
