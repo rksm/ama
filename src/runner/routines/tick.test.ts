@@ -465,11 +465,12 @@ test("a run that met an action without a result ends as unknown, and the routine
   });
   expect(told).toEqual([`unknown: bike-watch run 1 unknown: ${line}`]);
   const view = () => routineView(m, "bike-watch", Date.now());
-  expect((await view()).state).toBe("asks");
+  expect(await view()).toMatchObject({ state: "asks", unknown: ["mail-7"] });
   expect(
     await routineCommand(["mark", "bike-watch", "mail-7", "done"], m.env),
   ).toBe(0);
   expect((await view()).state).not.toBe("asks");
+  expect((await view()).unknown).toEqual([]);
 });
 
 test("a script that a run changed itself waits for Robert as a request, who can apply it (P18, P25)", async () => {

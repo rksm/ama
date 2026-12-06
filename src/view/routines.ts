@@ -469,6 +469,8 @@ export interface RoutineView {
   memory: string | null;
   /** The script changes that wait for Robert, and the newest others, newest last. */
   changes: ScriptChange[];
+  /** The keys of the outside actions that may have run and wait for Robert's mark (P8). */
+  unknown: string[];
 }
 
 // ---------------------------------------------------------------------------
