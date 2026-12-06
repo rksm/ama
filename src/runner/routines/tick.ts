@@ -58,7 +58,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { keeperOpen } from "./keeper.ts";
+import { keeperHolds } from "./keeper.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -347,7 +347,7 @@ export async function tickRoutine(
         (!paused &&
           batchOver(record, settings, now) &&
           limitsAllow(record, settings, now) &&
-          !(await keeperOpen(ctx))))
+          !(await keeperHolds(ctx, seams))))
     ) {
       record = await startRun(ctx, record, settings, sandbox, seams, now);
       if (check) check.woke = record.openRun;

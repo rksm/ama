@@ -221,13 +221,27 @@ export async function undo(
       // An undo here takes back only this routine's sandbox: a commit with
       // --sandbox takes the whole file, also other routines' entries.
       if (paths.includes(SANDBOX_FILE)) {
+        // Only Robert answers for the sandbox (D11): an agent, such as the
+        // keeper, would widen its own routine's entry without the question.
+        if (ctx.env.AMA_AGENT)
+          throw new Error(
+            `${commit} changed ${SANDBOX_FILE}, whose undo only Robert makes`,
+          );
         const others = async (rev: string) => {
           const text = await git(
             repo,
             ["show", `${rev}:${SANDBOX_FILE}`],
             ctx.env,
           ).catch(() => "");
-          const { [name]: _own, ...rest } = parseSandbox(text);
+          let entries: ReturnType<typeof parseSandbox>;
+          try {
+            entries = parseSandbox(text);
+          } catch (err) {
+            throw new Error(
+              `${SANDBOX_FILE} does not parse at ${rev}, so ama cannot tell whose entries the commit changed: undo it by hand (${errorMessage(err)})`,
+            );
+          }
+          const { [name]: _own, ...rest } = entries;
           return JSON.stringify(rest);
         };
         if ((await others(`${commit}^`)) !== (await others(commit)))
@@ -257,31 +271,30 @@ export async function undo(
       const file = join(repo, ".git", `ama-undo-${process.pid}.patch`);
       await writeFile(file, patch);
       try {
-        await git(repo, ["apply", "-R", file], ctx.env);
-      } catch (err) {
-        throw new Error(
-          `a later change of the same lines stands in the way: ${errorMessage(err)}`,
-        );
+        await git(repo, ["apply", "-R", file], ctx.env).catch((err) => {
+          throw new Error(
+            `a later change of the same lines stands in the way: ${errorMessage(err)}`,
+          );
+        });
+        // lessismore: a crash between the apply and the commit leaves the
+        // undo in the folder, uncommitted, which the next undo refuses and the
+        // next run's commit takes as the run's. Revisit when that shows up.
+        try {
+          return await commitPaths(
+            repo,
+            paths,
+            `Undo ${commit} in ${name}`,
+            ctx.env,
+          );
+        } catch (err) {
+          // A failed commit takes the undo back out of the folder: the
+          // patch again, forward, touches only its own files.
+          await git(repo, ["reset", "--quiet", "--", ...paths], ctx.env);
+          await git(repo, ["apply", file], ctx.env);
+          throw err;
+        }
       } finally {
         await rm(file, { force: true });
-      }
-      // lessismore: a crash between the apply and the commit leaves the undo
-      // in the folder, uncommitted, which the next undo refuses and the next
-      // run's commit takes as the run's. Revisit when that shows up.
-      try {
-        return await commitPaths(
-          repo,
-          paths,
-          `Undo ${commit} in ${name}`,
-          ctx.env,
-        );
-      } catch (err) {
-        // A failed commit leaves the folder as it was.
-        await git(repo, ["reset", "--quiet", "--", ...paths], ctx.env);
-        await git(repo, ["checkout", "--", ...paths], ctx.env);
-        // The files that the undo made: the folder had no other untracked file.
-        await git(repo, ["clean", "-f", "-d", "-x", "--", ...paths], ctx.env);
-        throw err;
       }
     });
     if (!done.commit) throw new Error(`the undo of ${commit} changed nothing`);

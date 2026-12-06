@@ -71,8 +71,9 @@ export const USAGE = `Usage:
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
       with LINE. A missing keeper starts, and without LINE gets its first
-      prompt, as from create. While the keeper is open, the routine starts
-      no run by itself.
+      prompt, as from create. It refuses while a run is open. While the
+      keeper is open, the routine starts no run by itself, and tells
+      Robert so.
   ama routine list [--json]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, the next check, the open run, and the waiting events.
@@ -245,7 +246,16 @@ const COMMANDS: Record<string, Command> = {
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
     const text = words.join(" ").trim() || null;
-    const keeper = await talkToKeeper(ctx, text, agentChoice(values));
+    // A keeper that edits while a run is open would hand its changes to
+    // that run (commitRun); the lock keeps a run from starting meanwhile.
+    const keeper = await withLock(ctx.state, async () => {
+      const open = (await readRoutineRecord(ctx.state))?.openRun ?? null;
+      if (open !== null)
+        throw new Error(
+          `run ${open} of ${name} is open: talk to the keeper after its end`,
+        );
+      return talkToKeeper(ctx, text, agentChoice(values));
+    });
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,
     );

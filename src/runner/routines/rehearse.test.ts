@@ -198,3 +198,28 @@ test("the triage's cap leaves the weekly rate only when it cut recorded events",
   expect(r.recorded.unjudged).toBe(10);
   expect(r.cost.perWeek).toBeNull();
 });
+
+test("a failed triage call of a recorded event leaves no weekly rate", async () => {
+  const folder = await createRoutine(m.repo, "down", m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+  );
+  expect(await routineCommand(["resume", "down"], m.env)).toBe(0);
+  const ctx = routineContext(m, "down");
+  const line = { id: "old", kind: "bike" };
+  await writeFile(
+    join(ctx.state, "events.jsonl"),
+    `${JSON.stringify({ id: "old", title: "old", urgent: false, source: "watch", at: Date.now(), planned: Date.now(), line, fate: { kind: "waits", label: "bike" } })}\n`,
+  );
+  const down: Seams = {
+    ...seams,
+    async triage() {
+      throw new Error("the model is down");
+    },
+  };
+  const r = await rehearse(ctx, down);
+  expect(r.funnel.failed).toBe(1);
+  expect(r.recorded.unjudged).toBe(1);
+  expect(r.cost.perWeek).toBeNull();
+});

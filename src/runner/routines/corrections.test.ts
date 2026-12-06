@@ -19,6 +19,8 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ama-routines-corrections-"));
   const env = {
     ...process.env,
+    // Robert's own commands: an agent may not undo a sandbox change.
+    AMA_AGENT: undefined,
     AMA_STATE_DIR: join(dir, "state"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
@@ -62,6 +64,13 @@ test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", asy
     await git(m.repo, ["rev-parse", "--short", "HEAD"], m.env)
   ).trim();
 
+  // An agent, such as the keeper, may not take back a sandbox change.
+  expect(
+    await routineCommand(["undo", "guard", commit], {
+      ...m.env,
+      AMA_AGENT: "guard-keeper",
+    }),
+  ).toBe(1);
   expect(await routineCommand(["undo", "guard", commit], m.env)).toBe(0);
   expect(await Bun.file(join(folder, "memory.md")).text()).toBe("");
   expect(await Bun.file(join(m.repo, SANDBOX_FILE)).exists()).toBe(false);

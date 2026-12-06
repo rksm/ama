@@ -19,7 +19,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
 7. Commit, and tell Robert that the routine is ready. He turns it on. Do not turn it on yourself.
 
-Then close yourself (skill `close`) once Robert says so. "Talk to it" on the routine's page resumes you.
+While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 
 ## Ask Robert
 
