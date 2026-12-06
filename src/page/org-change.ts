@@ -8,11 +8,12 @@
 import { errorMessage } from "../shared/errors.ts";
 import { tagError, tagOf } from "../shared/org.ts";
 import { markdownLink, noteLink } from "../view/agent-links.ts";
-import type { OrgChangeAnswer } from "../view/org.ts";
-import { AnswerError, postJson } from "./agent-panel.ts";
+import type { OrgChangeAnswer, OrgTreeJson, Place } from "../view/org.ts";
+import { AnswerError, getJson, postJson } from "./agent-panel.ts";
 import { askConfirm } from "./confirm-dialog.ts";
 import { copyToClipboard } from "./keyboard.ts";
 import { pickLabels } from "./labels.ts";
+import { openPalette, type PaletteEntry } from "./palette.ts";
 
 /** The answers of a change that a page takes: a done change, and an overlap, which an edit shows. */
 export type Taken = Extract<OrgChangeAnswer, { kind: "done" | "overlap" }>;
@@ -63,6 +64,71 @@ export function pickTags(options: {
     notice: options.notice,
     signal: options.signal,
   });
+}
+
+/**
+ * C-c C-w, as org's refile (D30): the palette lists the notes folder's
+ * files, each with its headings as their outline path (GET
+ * /api/org/tree?headings). RET on a file runs `move` with the file's end,
+ * where the note goes as a top heading, and on a heading with a place
+ * under it. The note and its subtree are no place for it.
+ */
+export async function pickMovePlace(
+  note: { file: string; start: number; id: string | null; title: string },
+  move: (to: Place, where: string) => void,
+  say: (text: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  let tree: OrgTreeJson;
+  try {
+    tree = await getJson<OrgTreeJson>("/api/org/tree?headings", signal);
+  } catch (err) {
+    if (!signal.aborted)
+      say(`Reading the notes folder failed: ${errorMessage(err)}`);
+    return;
+  }
+  const entries: PaletteEntry[] = [];
+  for (const { path, title, matches = [], version = "" } of tree.files) {
+    entries.push({
+      label: path,
+      detail: title ?? "",
+      aside: "at its end",
+      section: path,
+      run: () => move({ file: path, under: null }, path),
+    });
+    /** The headings above the current one, deepest last. */
+    const above: { level: number; title: string }[] = [];
+    /** While above 0, the headings deeper than it are the note's own. */
+    let own = 0;
+    for (const h of matches) {
+      if (own && h.level > own) continue;
+      own = 0;
+      if (
+        path === note.file &&
+        (note.id ? h.id === note.id : h.start === note.start)
+      ) {
+        own = h.level;
+        continue;
+      }
+      while ((above.at(-1)?.level ?? 0) >= h.level) above.pop();
+      above.push({ level: h.level, title: h.title });
+      const outline = above.map((a) => a.title).join(" / ");
+      entries.push({
+        label: outline,
+        section: path,
+        match: `${path} ${outline}`,
+        run: () =>
+          move(
+            {
+              file: path,
+              under: h.id ? { id: h.id } : { at: h.start, version },
+            },
+            `${path} / ${outline}`,
+          ),
+      });
+    }
+  }
+  openPalette(entries, `Move ${note.title} to`, { signal });
 }
 
 /** k: asks before a heading, with the `below` headings under it, moves from `file` into trash.org (D31). */

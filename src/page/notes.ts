@@ -71,7 +71,13 @@ import {
   type Run,
   registerKeys,
 } from "./keyboard.ts";
-import { COPILOT, hasPrefixArg, NOTES, type PrefixArg } from "./keys.ts";
+import {
+  COPILOT,
+  hasPrefixArg,
+  NOTES,
+  OUTLINE,
+  type PrefixArg,
+} from "./keys.ts";
 import { showMenu } from "./menu.ts";
 import { createDocument } from "./notes-document.ts";
 import { createEdit, type SavedEdit } from "./notes-edit.ts";
@@ -92,10 +98,12 @@ import {
   askDelete,
   copyHeadingLink,
   openInEmacs,
+  pickMovePlace,
   pickTags,
   sendChange,
   type Taken,
 } from "./org-change.ts";
+import { type OutlineCommand, runOutline } from "./org-editor.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -943,6 +951,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           toggleDone,
         ),
         item("Tags…", "note-labels", editTags),
+        item("Move…", "move-note", moveHeading),
         item("Delete…", "delete-note", deleteHeading),
         {
           ...item("Go to its block", "note-source", toSource),
@@ -955,6 +964,30 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           run: () => void toEmacs({ kind: "universal", value: 4 }),
         },
       ]);
+    }
+
+    /** M-←, M-→, M-↑, M-↓, and M-RET in the edit (D46). */
+    function outline(command: OutlineCommand): void {
+      const box = edit.text()?.box;
+      const why = box && runOutline(box, command, todo());
+      if (why) say(why);
+    }
+
+    /** C-c C-w: moves the heading to another file, or under another heading (D30). */
+    function moveHeading(): void {
+      const found = chosenHeading();
+      if (!found) return;
+      const { key, file, heading } = found;
+      void pickMovePlace(
+        { ...heading, file: file.path },
+        async (to, where) => {
+          const answer = await changeHeading(key, { action: "move", to });
+          if (typeof answer !== "string")
+            say(`Moved ${heading.title} to ${where}`);
+        },
+        say,
+        viewSignal,
+      );
     }
 
     /** C-c C-c or a click on a task's box: ticks it or clears it, as an accept of the one character (D33). */
@@ -1065,6 +1098,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "insert-date": () => edit.text()?.insertDate(),
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),
+      ...(Object.fromEntries(
+        OUTLINE.map(({ name }) => [name, () => outline(name)]),
+      ) as Record<OutlineCommand, () => unknown>),
+      "move-note": moveHeading,
       overview: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,

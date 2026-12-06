@@ -360,6 +360,32 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "insert-note-links": { mx: "note-insert-links", section: "Notes" },
   "note-block": { mx: "note-add-on-block", section: "Notes" },
   "note-file": { mx: "note-pick-file", section: "Notes", tag: "editor" },
+  "move-note": { mx: "note-move", section: "Notes", tag: "note" },
+  "promote-heading": {
+    mx: "note-promote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "demote-heading": {
+    mx: "note-demote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-up": {
+    mx: "note-move-subtree-up",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-down": {
+    mx: "note-move-subtree-down",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-heading": {
+    mx: "note-insert-heading",
+    section: "Notes",
+    tag: "editor",
+  },
   "into-note": { mx: "note-focus-margin", section: "Notes" },
   "toggle-margin": { mx: "note-toggle-margin", section: "Notes" },
   "leave-notes": { mx: "note-leave-margin", section: "Notes", tag: "note" },
@@ -740,6 +766,7 @@ const PAGE_OVERRIDES: Partial<
     "delete-note": { mx: "note-delete", section: "Notes" },
     "note-source": { mx: "note-goto-source", section: "Notes" },
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
+    "move-note": { mx: "note-move", section: "Notes" },
   },
   "old-notes": {
     // On /old-notes, edit runs openNoteFile (same as note-in-editor), and next/previous-note move by row.
