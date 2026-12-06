@@ -14,9 +14,13 @@
 // its card and its ⋯ menu, with the file's text after each, and the card's
 // edit: its accept, an overlap with its marks, the reject with and without
 // the question, a change of the note by another process during the edit,
-// and a reload during the edit. Last, the agent closes, and its closed
-// page shows its cards, with the commands and the edit. It stops only its
-// own units.
+// and a reload during the edit. Then a new note: its draft with the quote
+// selected, the note on a block, the file's picker and C-u N, the dropped
+// draft, and a reload during a draft. Then the narrow window: the box of a
+// note by click and by touch, with a command and an edit in it, the line of
+// the notes on the whole conversation, s-f, n, and p, and the capture box
+// at 800 and 390 px. Last, the agent closes, and its closed page shows its
+// cards, with the commands and the edit. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -202,21 +206,27 @@ const textTop = (address: string, text: string) =>
     return range.getClientRects()[0].top;
   })()`);
 
-/** Selects the conversation's block at `address`, with the keys in the blocks. */
+/**
+ * Selects the conversation's block at `address`, with the keys in the
+ * blocks: from the last block up. M-> on the last block would go on into
+ * the prompt box, so it comes only from another block.
+ */
 async function selectBlock(address: string) {
-  const key = await js<string>(`${entryOf(address)}.dataset.key`);
   // The page opens with the keys in the prompt box.
   await js("document.activeElement?.blur()");
-  await press("M->");
-  for (
-    let i = 0;
-    i < 12 &&
-    (await js<string>(
-      `document.querySelector("#entries > .selected")?.dataset.key`,
-    )) !== key;
-    i++
-  )
-    await press("p");
+  const away = () =>
+    js<number>(`(() => {
+      const all = [...document.querySelectorAll("#entries > .entry")];
+      const at = all.indexOf(document.querySelector("#entries > .selected"));
+      return at < 0 ? -1 : at - all.indexOf(${entryOf(address)});
+    })()`);
+  const last = await js<boolean>(
+    `!!document.querySelector("#entries > .entry:last-child.selected")`,
+  );
+  if (last && (await away()) === 0) return;
+  if (!last) await press("M->");
+  for (let i = 0; i < 12 && (await away()) > 0; i++) await press("p");
+  expect(await away()).toBe(0);
 }
 
 /** The cards' titles in the page's order. The TODO words and the tags are marks that CSS draws, without text. */
@@ -802,6 +812,398 @@ test("k deletes the note into trash.org after the question, and its card goes", 
     "Delete me",
   );
   await until(`!${cardOf("Delete me")}`);
+});
+
+// ---------------------------------------------------------------------------
+// A new note: its draft beside the block, its file, and its accept
+
+const DRAFT_FIELD = `document.querySelector(".card.draft .card-edit textarea")`;
+const draftField = () => js<string | null>(`${DRAFT_FIELD}?.value ?? null`);
+/** Waits until the draft has the keys, or is gone. A timeout names what the echo area says. */
+async function untilDraft(on: boolean) {
+  try {
+    await until(
+      on
+        ? `document.activeElement === ${DRAFT_FIELD}`
+        : `!document.querySelector(".card.draft")`,
+    );
+  } catch (err) {
+    throw new Error(`${err}; the echo area says: ${await echoText()}`);
+  }
+}
+/** The file that the draft's card names. */
+const draftFile = () =>
+  js<string>(
+    `document.querySelector(".card.draft .card-pick").textContent.replace(/ ▾$/, "")`,
+  );
+const noteFile = (path: string) => Bun.file(join(FOLDER, path)).text();
+/** The default file of a new note on the agent (D7). */
+const defaultFile = () =>
+  fetch(new URL("api/org/notes?agent=local:work", base))
+    .then((r) => r.json())
+    .then((j: { defaultFile: string }) => j.defaultFile);
+const QUOTED = (text: string) => `#+begin_quote\n${text}\n#+end_quote`;
+
+/** Selects the block at `address`, and in it the text `text`. */
+async function selectText(address: string, text: string) {
+  await selectBlock(address);
+  await js(`(() => {
+    const walker = document.createTreeWalker(${entryOf(address)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(${JSON.stringify(text)});
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + ${text.length});
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return;
+    }
+  })()`);
+}
+
+/** The file of the first new note, which the checks of the narrow window change. */
+let harnessFile = "";
+
+test("N on selected text starts a draft beside its block with the quote selected, and a typed character replaces the quote", async () => {
+  await load(new URL("/agents/local/work", base).href);
+  await until(`!!${cardOf("Edit me too")}`);
+  const file = await defaultFile();
+  harnessFile = file;
+  await selectText(TESTS, "the fake harness");
+  await press("N");
+  await untilDraft(true);
+  const start = `\n${QUOTED("the fake harness")}\n`;
+  expect(await draftField()).toBe(start);
+  expect(
+    await js<number[]>(
+      `[${DRAFT_FIELD}.selectionStart, ${DRAFT_FIELD}.selectionEnd]`,
+    ),
+  ).toEqual([0, start.length]);
+  // The card names the default file, stands beside the block, and its text stays marked.
+  expect(await draftFile()).toBe(file);
+  expect(
+    await js<boolean>(
+      `${entryOf(TESTS)}.contains(document.querySelector(".card.draft"))`,
+    ),
+  ).toBe(true);
+  expect(await highlighted("ama-noted")).toContain("the fake harness");
+  await type("H");
+  expect(await draftField()).toBe("H");
+  await type("arness speed");
+  await press("C-c C-c");
+  await untilDraft(false);
+  // The new card stands where the draft stood, with the keys, at once.
+  expect(await current()).toBe("Harness speed");
+  expect(
+    await js<boolean>(`${entryOf(TESTS)}.contains(${cardOf("Harness speed")})`),
+  ).toBe(true);
+  const text = await noteFile(file);
+  expect(text).toMatch(
+    new RegExp(
+      `\\* Harness speed\\n:PROPERTIES:\\n:ID: +\\S+\\n:CREATED: +\\[[^\\]]+\\]\\n:AMA_SOURCE: ama:local:work#${TESTS}\\n:AMA_RANGE: 17-33\\n:AMA_FROM: .+ · work\\n:END:\\n`,
+    ),
+  );
+  expect(text).not.toContain("begin_quote");
+});
+
+test("a move of the cursor keeps the quote under Robert's own title, and a quote alone gives its first words", async () => {
+  const file = await defaultFile();
+  await selectText(TESTS, "one by one");
+  await press("N");
+  await untilDraft(true);
+  await press("M->");
+  await type("Why in order?");
+  await press("C-c C-c");
+  await untilDraft(false);
+  expect(await current()).toBe("Why in order?");
+  expect(await noteFile(file)).toMatch(
+    new RegExp(
+      `\\* Why in order\\?\\n:PROPERTIES:\\n[^]*?:AMA_RANGE: 35-45\\n[^]*?:END:\\n${QUOTED("one by one").replaceAll("+", "\\+")}\\n`,
+    ),
+  );
+  await press("ESC");
+  await selectText(RELAY, "waits for the token");
+  await press("N");
+  await untilDraft(true);
+  // Without emacs-selection, C-c copies the selected quote, as it copies any
+  // selected text: a move of the cursor first.
+  await press("M->");
+  await press("C-c C-c");
+  await untilDraft(false);
+  expect(await current()).toBe("waits for the token");
+  expect(await noteFile(file)).toContain(
+    `:END:\n${QUOTED("waits for the token")}\n`,
+  );
+});
+
+test("N without selected text starts a draft on the selected block, without a quote", async () => {
+  await press("ESC");
+  await selectBlock(DONE);
+  await press("N");
+  await untilDraft(true);
+  expect(await draftField()).toBe("");
+  await type("Done for today");
+  await js(`document.execCommand("insertText", false, "\\nThe rest waits.")`);
+  await press("C-c C-c");
+  await untilDraft(false);
+  expect(await current()).toBe("Done for today");
+  const text = await noteFile(await defaultFile());
+  expect(text).toMatch(
+    new RegExp(
+      `\\* Done for today\\n:PROPERTIES:\\n[^]*?:AMA_SOURCE: ama:local:work#${DONE}\\n:AMA_FROM: [^\\n]+\\n:END:\\nThe rest waits\\.\\n`,
+    ),
+  );
+});
+
+test("the draft's picker names another file of the notes folder, and C-u N asks for the file first", async () => {
+  await press("ESC");
+  await selectBlock(DONE);
+  await press("N");
+  await untilDraft(true);
+  await js(`document.querySelector(".card.draft .card-pick").click()`);
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual(expect.arrayContaining(["edits.org", "projects/relay.org"]));
+  await type("relay");
+  await press("RET");
+  await untilDraft(true);
+  expect(await draftFile()).toBe("projects/relay.org");
+  // C-c C-w in the draft opens the same picker.
+  await press("C-c C-w");
+  await until(`document.getElementById("palette").open`);
+  await type("edits");
+  await press("RET");
+  await untilDraft(true);
+  expect(await draftFile()).toBe("edits.org");
+  await type("Into edits");
+  await press("C-c C-c");
+  await untilDraft(false);
+  await untilDisk((t) => t.includes("* Into edits\n"), "the note in edits.org");
+  await press("ESC");
+  await selectBlock(DONE);
+  await press("C-u N");
+  await until(`document.getElementById("palette").open`);
+  expect(await js<boolean>(`!document.querySelector(".card.draft")`)).toBe(
+    true,
+  );
+  await type("relay");
+  await press("RET");
+  await untilDraft(true);
+  expect(await draftFile()).toBe("projects/relay.org");
+  await press("C-c C-k");
+  await untilDraft(false);
+});
+
+test("ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written", async () => {
+  await press("ESC");
+  const before = await noteFile("projects/relay.org");
+  await selectText(TESTS, "the fake harness");
+  await press("N");
+  await untilDraft(true);
+  // The first ESC drops the selection of the quote, as in every edit.
+  await press("ESC");
+  expect(await draftField()).toBe(`\n${QUOTED("the fake harness")}\n`);
+  await press("ESC");
+  await untilDraft(false);
+  expect(await dialogOpen()).toBe(false);
+  await selectBlock(DONE);
+  await press("N");
+  await untilDraft(true);
+  await type("Not this one");
+  await press("ESC");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  await press("n");
+  await untilDraft(true);
+  await press("C-c C-k");
+  await untilDraft(false);
+  expect(await dialogOpen()).toBe(false);
+  expect(await noteFile("projects/relay.org")).toBe(before);
+  expect(await edits()).not.toContain("Not this one");
+});
+
+test("a reload during a draft comes back into the draft, with its file", async () => {
+  await press("ESC");
+  await selectBlock(DONE);
+  await press("C-u N");
+  await until(`document.getElementById("palette").open`);
+  await type("relay");
+  await press("RET");
+  await untilDraft(true);
+  await type("Kept across");
+  // The window keeps the draft at a pause in the typing.
+  await Bun.sleep(400);
+  await js("window.old = true; location.reload()");
+  await until(`!window.old`);
+  await untilDraft(true);
+  expect(await draftField()).toBe("Kept across");
+  expect(await draftFile()).toBe("projects/relay.org");
+  await type(" a reload");
+  await press("C-c C-c");
+  await untilDraft(false);
+  expect(await noteFile("projects/relay.org")).toContain(
+    "* Kept across a reload\n",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The narrow window: the box of a note over its text, and the capture box
+
+/** The titles of the cards in the open box. */
+const boxed = () =>
+  js<string[]>(
+    `[...document.querySelectorAll(".card-box > .card .org-note-title")].map((t) => t.textContent)`,
+  );
+/** The middle of the first line of `text` in the block at `address`, in the window. */
+const textPoint = (address: string, text: string) =>
+  js<[number, number]>(`(() => {
+    const walker = document.createTreeWalker(${entryOf(address)}.querySelector(".markdown"), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.data.indexOf(${JSON.stringify(text)});
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at + 1);
+      range.setEnd(node, at + 2);
+      const r = range.getClientRects()[0];
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }
+  })()`);
+async function click([x, y]: [number, number]) {
+  for (const type of ["mousePressed", "mouseReleased"])
+    await cdp("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+}
+async function tap([x, y]: [number, number]) {
+  await cdp("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y }],
+  });
+  await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+const middleOf = (selector: string) =>
+  js<[number, number]>(`(() => {
+    const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+
+test("in a narrow window a click on marked text shows its notes in a box, where the commands and the edit work, and ESC closes it", async () => {
+  await press("ESC");
+  await setWidth(800);
+  await until(`document.querySelectorAll(".card").length === 0`);
+  await click(await textPoint(TESTS, "the fake harness"));
+  await until(`!!document.querySelector(".card-box")`);
+  expect(await boxed()).toEqual(["Check the harness", "Harness speed"]);
+  // The box stands under the marked text, inside the window.
+  const [, y] = await textPoint(TESTS, "the fake harness");
+  expect(await top(`document.querySelector(".card-box")`)).toBeGreaterThan(y);
+  expect(
+    await js<number>(
+      `document.querySelector(".card-box").getBoundingClientRect().right`,
+    ),
+  ).toBeLessThanOrEqual(800);
+  expect(await current()).toBe("Check the harness");
+  await press("n");
+  expect(await current()).toBe("Harness speed");
+  await press("x");
+  await until(`!!${cardOf("Harness speed")}?.classList.contains("is-done")`);
+  expect(await noteFile(harnessFile)).toContain("* DONE Harness speed\n");
+  await press("x");
+  await until(`!${cardOf("Harness speed")}?.classList.contains("is-done")`);
+  await press("e");
+  await untilEditing(true);
+  await press("M-> C-e");
+  await type(" In a box.");
+  await press("C-c C-c");
+  await untilEditing(false);
+  expect(await noteFile(harnessFile)).toContain(
+    "* TODO Harness speed In a box.\n",
+  );
+  await press("ESC");
+  await until(`!document.querySelector(".card-box")`);
+});
+
+test("in a narrow window a tap on noted or on the row's line shows the notes there, and s-f, n, and p step through the boxes", async () => {
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    // The notes on the whole conversation show as a line above the first block.
+    expect(
+      await js<string>(
+        `document.querySelector("#conversation-notes > .card-line").textContent`,
+      ),
+    ).toBe("1 note on the whole conversation");
+    await tap(await middleOf("#conversation-notes > .card-line"));
+    await until(`!!document.querySelector("#conversation-notes > .card-box")`);
+    expect(await boxed()).toEqual(["The relay as a whole"]);
+    // On a touch screen, the ⋯ of a card always shows.
+    expect(
+      await js<string>(
+        `getComputedStyle(document.querySelector(".card-box .card-actions")).opacity`,
+      ),
+    ).toBe("1");
+    await tap(await middleOf(`[data-block="${RELAY}"] > .head > .noted`));
+    await until(`!!${entryOf(RELAY)}.querySelector(":scope > .card-box")`);
+    expect(await boxed()).toEqual(["The token"]);
+    expect(
+      await js<number>(`document.querySelectorAll(".card-box").length`),
+    ).toBe(1);
+  } finally {
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  await press("ESC");
+  await until(`!document.querySelector(".card-box")`);
+  // s-f opens the box of the note at the cursor's text, and n and p step on.
+  await selectText(TESTS, "one by one");
+  await js("getSelection().collapseToStart()");
+  await press("s-f");
+  await until(`!!document.querySelector(".card-box")`);
+  expect(await current()).toBe("One at a time");
+  expect(await boxed()).toEqual(["One at a time", "Why in order?"]);
+  await press("p");
+  expect(await current()).toBe("Harness speed In a box.");
+  expect(await boxed()).toEqual([
+    "Check the harness",
+    "Harness speed In a box.",
+  ]);
+  await press("ESC");
+  await until(`!document.querySelector(".card-box")`);
+});
+
+test("in a narrow window a new note opens in the capture box at the bottom, with its file, and its text above it", async () => {
+  for (const width of [800, 390]) {
+    await setWidth(width);
+    await selectText(TESTS, "the fake harness");
+    await press("N");
+    await untilDraft(true);
+    expect(
+      await js<boolean>(
+        `!!document.querySelector(".card-capture > .card.draft")`,
+      ),
+    ).toBe(true);
+    expect(await draftFile()).toBe(await defaultFile());
+    const capture = await top(`document.querySelector(".card-capture")`);
+    const [, y] = await textPoint(TESTS, "the fake harness");
+    expect(y).toBeLessThan(capture);
+    expect(y).toBeGreaterThan(0);
+    expect(
+      await js<number>(
+        `document.querySelector(".card-capture").getBoundingClientRect().right`,
+      ),
+    ).toBeLessThanOrEqual(width);
+    // The first ESC drops the quote's selection, and the second the unchanged draft.
+    await press("ESC ESC");
+    await untilDraft(false);
+    await press("ESC");
+  }
+  await setWidth(1400);
+  await until(`!!${cardOf("Check the harness")}`);
 });
 
 test("a closed agent's page shows its cards, and their commands and edit work there", async () => {

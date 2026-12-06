@@ -6,7 +6,14 @@
 // tree's filters, and the match of a heading against them. It uses no Bun or
 // DOM APIs.
 
-import { type Heading, type Tie, tagError, tagOf } from "../shared/org.ts";
+import {
+  type Heading,
+  type Org,
+  type Tie,
+  tagError,
+  tagOf,
+} from "../shared/org.ts";
+import { noteText } from "../shared/org-edit.ts";
 import { agentName } from "./agent-links.ts";
 import { labelError } from "./view.ts";
 
@@ -256,6 +263,25 @@ export function orgHeading(heading: Heading): OrgHeading {
   const { start, level, todo, done, title, tags, inheritedTags, id, tie } =
     heading;
   return { start, level, todo, done, title, tags, inheritedTags, id, tie };
+}
+
+/**
+ * The note of a file in the form of GET /api/org/notes: the server's cache
+ * builds it so, and a page from the text that a change answered.
+ */
+export function noteOf(
+  path: string,
+  org: Org,
+  heading: Heading,
+  version: string,
+): OrgNoteJson {
+  return {
+    ...orgHeading(heading),
+    tie: heading.tie as Tie,
+    file: path,
+    text: noteText(org, heading),
+    version,
+  };
 }
 
 /** Whether the tie names the conversation of `agent`, "<machine>:<agent ID>", or a block of it. */

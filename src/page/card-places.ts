@@ -41,3 +41,39 @@ export function rangeIn(
   }
   return null;
 }
+
+/**
+ * The range of a block's text between two points, each a text node of the
+ * lengths `lengths` and an offset in it: the inverse of rangeIn, which a new
+ * note's tie records (D25). Null where the range is empty.
+ */
+export function offsetsIn(
+  lengths: readonly number[],
+  start: readonly [number, number],
+  end: readonly [number, number],
+): [number, number] | null {
+  const at = ([node, offset]: readonly [number, number]) =>
+    lengths.slice(0, node).reduce((sum, length) => sum + length, 0) + offset;
+  const [from, to] = [at(start), at(end)];
+  return from < to ? [from, to] : null;
+}
+
+/**
+ * Where the box of a narrow window stands in its host, as the host's CSS
+ * offsets: right under the lowest of the rectangles `under`, such as the
+ * lines of the marked text, and at the left of the first, but inside the
+ * host by `inset` on both sides as far as its width `width` allows.
+ */
+export function boxPlace(
+  under: readonly { left: number; bottom: number }[],
+  host: { left: number; top: number; width: number },
+  width: number,
+  inset = 12,
+): { top: number; left: number } {
+  const bottom = Math.max(...under.map((rect) => rect.bottom));
+  const left = (under[0]?.left ?? host.left) - host.left;
+  return {
+    top: bottom - host.top + 4,
+    left: Math.max(inset, Math.min(left, host.width - width - inset)),
+  };
+}

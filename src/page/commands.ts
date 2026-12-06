@@ -359,6 +359,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "list-notes": { mx: "note-list-all", section: "Notes" },
   "insert-note-links": { mx: "note-insert-links", section: "Notes" },
   "note-block": { mx: "note-add-on-block", section: "Notes" },
+  "note-file": { mx: "note-pick-file", section: "Notes", tag: "editor" },
   "into-note": { mx: "note-focus-margin", section: "Notes" },
   "toggle-margin": { mx: "note-toggle-margin", section: "Notes" },
   "leave-notes": { mx: "note-leave-margin", section: "Notes", tag: "note" },

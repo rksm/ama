@@ -2036,6 +2036,11 @@ export const CONVERSATION = [
         label: "Reject the edit without a question",
         keys: ["C-c C-k"],
       },
+      {
+        name: "note-file",
+        label: "Pick the file of a new note",
+        keys: ["C-c C-w"],
+      },
     ],
   },
   {

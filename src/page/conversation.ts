@@ -5280,6 +5280,36 @@ export function openConversation(
       return parts && quoteText(parts);
     }
 
+    /**
+     * N and C-c n n: a new note's draft (cards.ts) on the selected block, or
+     * on the block of the selected text, which the draft quotes and the
+     * note marks (D25). With C-u, the file's picker comes first (D7).
+     */
+    async function newNote(ask: boolean): Promise<void> {
+      if (subagentId !== null)
+        return echo("Notes go on an agent's own conversation");
+      const selection = document.getSelection();
+      const picked =
+        selection?.rangeCount && !selection.isCollapsed
+          ? selection.getRangeAt(0).cloneRange()
+          : null;
+      const quote = await quoteParts(false);
+      if (!quote || signal.aborted) return;
+      if (quote.block.parentElement !== byId("entries"))
+        return echo("Notes go on this conversation's blocks");
+      // A folded block shows no text to mark.
+      if (quote.block instanceof HTMLDetailsElement)
+        return echo("Notes go on prompts, replies, and pages");
+      document.getSelection()?.removeAllRanges();
+      cards.newNote({
+        link: quote.link,
+        what: quote.what,
+        text: quote.text,
+        picked: quote.text ? picked : null,
+        ask,
+      });
+    }
+
     async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
       if (text !== null) await copyLong(text, "quote");
@@ -5774,6 +5804,8 @@ export function openConversation(
         tiedNotes?.heard(undefined);
       },
       wrote: (note, text) => tiedNotes?.wrote(note.file, note.start, text),
+      defaultFile: () => tiedNotes?.current()?.defaultFile ?? null,
+      added: (note) => tiedNotes?.added(note),
       // The window keeps an open edit across Back and a switch of the
       // buffer, as the notes page keeps its edit.
       keep: (card) => remember(root, card && { card }),
@@ -5790,7 +5822,7 @@ export function openConversation(
       block: () => (cards.active() ? null : selectedBlock()),
       has: () => !cards.active(),
       // The block editor has its own text field.
-      skip: ".margin, .text-editor",
+      skip: ".margin, .card-box, .text-editor",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
@@ -6570,11 +6602,7 @@ export function openConversation(
         echo,
         signal,
       }),
-      // The new note beside a conversation comes with the next part of step 4.
-      "note-block": () =>
-        echo(
-          "A new note beside the blocks is not there yet. C-c n a opens the notes page",
-        ),
+      "note-block": (arg) => void newNote(hasPrefixArg(arg)),
       "next-block": (arg) => hold(() => moveSelection("next-row", arg)),
       "previous-block": (arg) => hold(() => moveSelection("previous-row", arg)),
       "backward-block": (arg) => blockMove("backward", arg),

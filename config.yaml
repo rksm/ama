@@ -788,6 +788,7 @@ keys:
     show-on-notes-page: [j]
     note-quote-into-prompt: [w >]
     note-block: [N, C-c n n]
+    note-file: [C-c C-w]
     into-note: [C-c n o]
     toggle-margin: [C-c n b]
     next-block: [n]

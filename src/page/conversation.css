@@ -388,8 +388,13 @@
   .card-file:hover {
     color: var(--note);
   }
-  /* The ⋯ of a card: its note's commands as a menu (card-commands.ts). */
+  /*
+   * The ⋯ of a card: its note's commands as a menu (card-commands.ts). As a
+   * heading's on the notes page, it shows under the pointer, and also while
+   * the keys are in the card, and always on a touch screen.
+   */
   .card-actions {
+    opacity: 0;
     padding: 0 4px;
     border: 0;
     border-radius: 3px;
@@ -402,6 +407,15 @@
     background: var(--hdr);
     color: var(--fg);
   }
+  .card:is(:hover, .selected) .card-actions,
+  .card-actions:focus-visible {
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    .card-actions {
+      opacity: 1;
+    }
+  }
   /* A card's edit (card-edit.ts) takes the place of its rendered text. */
   .card.editing > .org-card,
   .card.editing .card-more {
@@ -412,6 +426,89 @@
   }
   .card-edit .prompt-box {
     margin: 0;
+  }
+  /* The first line of a card's edit is the note's title (D41). Iosevka keeps a letter's width in bold (style.css). */
+  .card:not(.draft)
+    .card-edit
+    .org-copy
+    > .org-group:first-child
+    > div:first-child {
+    font-weight: 600;
+  }
+  /* A new note's draft (card-draft.ts): the file that it goes into, with its picker, above its edit. */
+  .card.draft {
+    scroll-margin-bottom: calc(var(--dock-height, 0px) + 8px);
+  }
+  .card-head {
+    margin: 0 0 4px;
+    font: 12px / 20px var(--mono);
+    color: var(--dim);
+  }
+  .card-pick {
+    padding: 0 4px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: none;
+    font: inherit;
+    color: var(--note);
+    cursor: pointer;
+  }
+  .card-pick:hover {
+    background: var(--hdr);
+  }
+  /*
+   * In a narrow window (cards.ts): the box of a place's notes over the text,
+   * the capture box of a new note at the window's bottom, above the panel,
+   * and the line of the notes on the whole conversation.
+   */
+  #entries > .entry:has(> .card-box),
+  #conversation-notes:has(> .card-box) {
+    position: relative;
+  }
+  .card-box {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: min(430px, calc(100% - 24px));
+    max-height: 60cqh;
+    overflow: auto;
+    padding: 6px;
+    background: var(--menu);
+    border: 1px solid var(--edge);
+    border-top: 2px solid var(--note);
+    border-radius: 6px;
+    box-shadow: 0 8px 30px rgb(0 0 0 / 0.25);
+  }
+  .card-box > .card {
+    border-width: 0 0 0 3px;
+  }
+  .card-capture {
+    position: sticky;
+    bottom: var(--dock-height, 0px);
+    z-index: 3;
+    margin: 12px 12px 0;
+    background: var(--menu);
+    border: 1px solid var(--edge);
+    border-top: 2px solid var(--note);
+    border-radius: 6px 6px 0 0;
+    box-shadow: 0 -6px 24px rgb(0 0 0 / 0.18);
+  }
+  .card-capture > .card {
+    border: 0;
+  }
+  .card-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: none;
+    font: 13px / 20px var(--mono);
+    color: var(--note);
+    cursor: pointer;
   }
   /* The card with the keys shows all of its text (D32). */
   .card.selected .card-more {

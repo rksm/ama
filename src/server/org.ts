@@ -45,10 +45,10 @@ import {
   type TodoWords,
   tagOf,
 } from "../shared/org.ts";
-import { noteText } from "../shared/org-edit.ts";
 import { agentName, blockLink } from "../view/agent-links.ts";
 import {
   noOrgFilter,
+  noteOf,
   type OrgChangeAnswer,
   type OrgChangeJson,
   type OrgFileJson,
@@ -295,11 +295,7 @@ export class OrgNotes {
     for (const [path, { org, version, tied }] of this.files)
       for (const heading of tied)
         if (tiedTo(heading.tie as Tie, agent))
-          notes.push({
-            ...headOf(path, heading),
-            text: noteText(org, heading),
-            version,
-          });
+          notes.push(noteOf(path, org, heading, version));
     return notes;
   }
 

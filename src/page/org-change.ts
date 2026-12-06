@@ -23,7 +23,7 @@ export type Taken = Extract<OrgChangeAnswer, { kind: "done" | "overlap" }>;
  * is "" once `signal` aborted.
  */
 export async function sendChange(
-  what: "note" | "file",
+  what: "note" | "notes" | "file",
   body: object,
   signal: AbortSignal,
 ): Promise<OrgChangeAnswer | string> {

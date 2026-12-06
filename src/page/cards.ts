@@ -10,23 +10,35 @@
 // or while C-c n b hides the cards, the cards go, and a block with notes
 // that mark nothing says so under its time.
 //
+// In the narrow window, a tap on marked text, on "noted", or on the line of
+// the notes on the whole conversation shows the notes of that place in a
+// box over the text, as cards.
+//
 // s-f or C-c n o, or a click into a card, gives the keys to the cards, and
 // s-b or ESC gives them back to the blocks. There a point of their own
 // (point.ts) moves through a card's text, and the card with the keys shows
 // all of its text. The commands of a note act on the card with the keys
-// (card-commands.ts), and e opens the card's edit (card-edit.ts).
+// (card-commands.ts), and e opens the card's edit (card-edit.ts). N starts
+// a new note's draft (card-draft.ts): a card beside its block, or in the
+// narrow window a capture box at the window's bottom.
 
 import { DEFAULT_TODO } from "../shared/org.ts";
 import { agentName } from "../view/agent-links.ts";
 import type { OrgNoteJson } from "../view/org.ts";
 import type { TextSelection } from "./buffers.ts";
 import { createNoteCommands } from "./card-commands.ts";
-import { createCardEdit, type SavedCardEdit } from "./card-edit.ts";
-import { rangeIn, stackCards } from "./card-places.ts";
+import { draftCard, pickFile, sendDraft, showFile } from "./card-draft.ts";
+import {
+  createCardEdit,
+  type SavedCardEdit,
+  type SendEdit,
+} from "./card-edit.ts";
+import { boxPlace, offsetsIn, rangeIn, stackCards } from "./card-places.ts";
 import { followLink } from "./frame.ts";
 import { esc } from "./html.ts";
 import { openLink } from "./keyboard.ts";
 import { hasPrefixArg, type PrefixArg } from "./keys.ts";
+import { type Draft, draftText, orgQuote } from "./new-note.ts";
 import { NOTE_ICON, placeChildren } from "./note.ts";
 import { addressOf } from "./notes-places.ts";
 import {
@@ -50,6 +62,8 @@ const GAP = 6;
 /** The highlights of the text that the notes mark, and of the text of a lit card (style.css). */
 const MARKED = "ama-noted";
 const LIT = "ama-noted-lit";
+/** The key of a new note's draft, as a card's edit names it. */
+const DRAFT = "draft";
 
 /** The card commands of the conversation page (keys.ts, CONVERSATION). */
 type Command =
@@ -75,7 +89,8 @@ type Command =
   | "open-in-emacs"
   | "accept-edit"
   | "reject-edit"
-  | "drop-edit";
+  | "drop-edit"
+  | "note-file";
 
 export interface Cards {
   /** Shows the notes beside the blocks: after each render of the blocks, and after each read of the notes. */
@@ -101,6 +116,19 @@ export interface Cards {
   restoreEdit(saved: SavedCardEdit): void;
   /** The card's editor, for the writing aids, while it has the focus. */
   editText(): ReturnType<CardEdit["text"]>;
+  /**
+   * N: a new note's draft on the block that the agent link `link` names,
+   * what the block is, and the selected text `text` in `picked`, which the
+   * draft quotes and the note marks. With `ask`, the picker of the file
+   * comes first (C-u N).
+   */
+  newNote(from: {
+    link: string;
+    what: string;
+    text: string;
+    picked: Range | null;
+    ask: boolean;
+  }): void;
 }
 
 type CardEdit = ReturnType<typeof createCardEdit>;
@@ -109,9 +137,9 @@ type CardEdit = ReturnType<typeof createCardEdit>;
 const keyOf = (note: OrgNoteJson) =>
   `card:${note.file}#${note.id ?? `@${note.start}`}`;
 
-/** The block address that the note's tie names, or null for a tie to the whole conversation. */
-const blockOf = (note: OrgNoteJson) =>
-  (agentName(note.tie.source) ?? "").split("#")[1] || null;
+/** The block address that a tie's source names, or null for a tie to the whole conversation. */
+const blockOf = (source: string) =>
+  (agentName(source) ?? "").split("#")[1] || null;
 
 /** The notes page at the note (D24). */
 const pageOf = (note: OrgNoteJson) =>
@@ -158,6 +186,10 @@ export function createCards(options: {
   quote: (text: string) => void;
   /** A change of a note failed: the page's notice says why, and the notes read again. */
   failed: (text: string) => void;
+  /** The file that a new note goes into by default (D7), or null before the first read. */
+  defaultFile: () => string | null;
+  /** A new note that a draft wrote, which the cards show until the next read. */
+  added: (note: OrgNoteJson) => void;
   /** An accept wrote `text` as the note's title and text, which the cards show until the next read. */
   wrote: (note: OrgNoteJson, text: string) => void;
   /** The window keeps an open edit, or with null none, across Back and a switch of the buffer. */
@@ -188,11 +220,28 @@ export function createCards(options: {
   const marked = new Map<string, Range>();
   /** The entries that got a height for their margin. */
   const sized = new Set<HTMLElement>();
+  /** A new note's draft and its card, while it is open. */
+  let draft: { draft: Draft; el: HTMLElement } | null = null;
+  /** The note that the draft's accept wrote, whose card takes the keys at the edit's end. */
+  let made: OrgNoteJson | null = null;
+  /** The notes that the last render placed, in the page's order, which n and p follow. */
+  let order: OrgNoteJson[] = [];
+  /** In a narrow window: the notes of the open box, by key, and the block that it stands in, or null for the row. */
+  let boxed: { keys: string[]; block: string | null } | null = null;
+  const box = document.createElement("div");
+  box.className = "card-box";
+  /** In a narrow window: the capture box of a new note's draft, at the window's bottom. */
+  const capture = document.createElement("div");
+  capture.className = "card-capture";
 
   const entries = () => view.querySelector<HTMLElement>("#entries");
   const row = () => view.querySelector<HTMLElement>("#conversation-notes");
   const elOf = (key: string | null) =>
-    key === null ? null : (shown.get(key)?.el ?? null);
+    key === null
+      ? null
+      : key === DRAFT
+        ? (draft?.el ?? null)
+        : (shown.get(key)?.el ?? null);
   const active = () => current !== null && !!elOf(current)?.isConnected;
   /** Whether the window has room for the cards. */
   const roomy = () => view.offsetWidth >= Math.max(WIDE, options.frame());
@@ -232,16 +281,25 @@ export function createCards(options: {
     signal,
   });
 
-  /** The range of `[start, end]` in the text of the block with the address `block`, or null where the text is shorter now. */
-  function rangeOf(block: string, range: [number, number]): Range | null {
-    const text = entries()?.querySelector<HTMLElement>(
-      `:scope > .entry[data-block="${CSS.escape(block)}"] > .markdown`,
-    );
-    if (!text) return null;
+  const entryOf = (block: string) =>
+    entries()?.querySelector<HTMLElement>(
+      `:scope > .entry[data-block="${CSS.escape(block)}"]`,
+    ) ?? null;
+
+  /** The text nodes of the block with the address `block`, in which a range counts. */
+  function textNodes(block: string): Text[] {
+    const text = entryOf(block)?.querySelector(":scope > .markdown");
     const nodes: Text[] = [];
+    if (!text) return nodes;
     const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode())
       nodes.push(node as Text);
+    return nodes;
+  }
+
+  /** The range of `[start, end]` in the text of the block with the address `block`, or null where the text is shorter now. */
+  function rangeOf(block: string, range: [number, number]): Range | null {
+    const nodes = textNodes(block);
     const found = rangeIn(
       nodes.map((node) => node.length),
       range,
@@ -251,6 +309,27 @@ export function createCards(options: {
     result.setStart(nodes[found.start[0]] as Text, found.start[1]);
     result.setEnd(nodes[found.end[0]] as Text, found.end[1]);
     return result;
+  }
+
+  /** Where the selected text `picked` lies in the text of the block with the address `block` (D25), or null. */
+  function offsetsOf(block: string, picked: Range): [number, number] | null {
+    const nodes = textNodes(block);
+    const last = nodes.at(-1);
+    if (!last) return null;
+    // A point between elements counts as the start of the next text node.
+    const point = (container: Node, offset: number): [number, number] => {
+      const at = nodes.indexOf(container as Text);
+      if (at >= 0) return [at, offset];
+      const here = document.createRange();
+      here.setStart(container, offset);
+      const next = nodes.findIndex((node) => here.comparePoint(node, 0) >= 0);
+      return next < 0 ? [nodes.length - 1, last.length] : [next, 0];
+    };
+    return offsetsIn(
+      nodes.map((node) => node.length),
+      point(picked.startContainer, picked.startOffset),
+      point(picked.endContainer, picked.endOffset),
+    );
   }
 
   /** Sets the document's highlight `name` to `ranges`, in place of those this view set before. */
@@ -315,41 +394,54 @@ export function createCards(options: {
     const general: OrgNoteJson[] = [];
     const byBlock = new Map<string, OrgNoteJson[]>();
     for (const note of notes) {
-      const block = blockOf(note);
+      const block = blockOf(note.tie.source);
       if (block) byBlock.set(block, [...(byBlock.get(block) ?? []), note]);
       else general.push(note);
     }
     // The text that the notes mark. A range that no longer fits its block's
-    // text marks nothing, and its card stands at the block's top.
+    // text marks nothing, and its card stands at the block's top. A draft
+    // marks its text too.
     marked.clear();
     if (shows)
       for (const note of notes) {
-        const block = blockOf(note);
+        const block = blockOf(note.tie.source);
         const range = block && note.tie.range && rangeOf(block, note.tie.range);
         if (range) marked.set(keyOf(note), range);
       }
+    const drafted = draft && blockOf(draft.draft.tie.source);
+    const draftRange =
+      drafted &&
+      draft?.draft.tie.range &&
+      rangeOf(drafted, draft.draft.tie.range);
+    if (draftRange) marked.set(DRAFT, draftRange);
     highlight(MARKED, [...marked.values()]);
     showing = shows && roomy();
-    layout(byBlock.size > 0);
+    layout(byBlock.size > 0 || !!drafted);
     const keep = new Set<string>();
     const show = (here: OrgNoteJson[]) =>
       here.map((note) => {
         keep.add(keyOf(note));
         return cardOf(note);
       });
+    order = [...general];
+    let placed = false;
     for (const entry of list.querySelectorAll<HTMLElement>(
       ":scope > .entry[data-block]",
     )) {
       // The cards stand in the order of their text, a note on the whole block first.
-      const here = (byBlock.get(entry.dataset.block ?? "") ?? []).sort(
-        (a, b) => (a.tie.range?.[0] ?? -1) - (b.tie.range?.[0] ?? -1),
+      const startOf = (range: [number, number] | null) => range?.[0] ?? -1;
+      const address = entry.dataset.block ?? "";
+      const here = (byBlock.get(address) ?? []).sort(
+        (a, b) => startOf(a.tie.range) - startOf(b.tie.range),
       );
+      order.push(...here);
       showNoted(
         entry,
         showing ? 0 : here.filter((n) => !marked.has(keyOf(n))).length,
       );
+      const withDraft = showing && draft !== null && drafted === address;
       let margin = entry.querySelector<HTMLElement>(":scope > .margin");
-      if (!showing || !here.length) {
+      if (!showing || !(here.length || withDraft)) {
         // placeCommands drops the margin, unless it holds the block's commands.
         for (const el of margin?.querySelectorAll(".card") ?? []) el.remove();
         continue;
@@ -366,14 +458,47 @@ export function createCards(options: {
       if (text) sizes.observe(text);
       const nav = margin.querySelector<HTMLElement>(":scope > .block-commands");
       const els = show(here);
+      if (withDraft && draft) {
+        // The draft stands among the cards by the start of its text.
+        const from = startOf(draft.draft.tie.range);
+        const at = here.findIndex((note) => startOf(note.tie.range) > from);
+        els.splice(at < 0 ? els.length : at, 0, draft.el);
+        placed = true;
+      }
       placeChildren(margin, nav ? [...els, nav] : els);
     }
     const top = row();
     if (top) {
-      const els = showing ? show(general) : [];
+      let els: HTMLElement[] = [];
+      if (showing) els = show(general);
+      else if (general.length) {
+        // In a narrow window, a line says how many notes the conversation has, and its tap shows them.
+        let line = top.querySelector<HTMLElement>(":scope > .card-line");
+        if (!line) {
+          line = document.createElement("button");
+          line.setAttribute("type", "button");
+          line.className = "card-line";
+        }
+        const count = `${general.length} ${general.length === 1 ? "note" : "notes"} on the whole conversation`;
+        if (line.dataset.count !== count) {
+          line.dataset.count = count;
+          line.innerHTML = `${NOTE_ICON}${count}`;
+        }
+        els = [line];
+      }
       placeChildren(top, els);
       top.hidden = !els.length;
     }
+    // In a narrow window, the draft's card stands in the capture box, as
+    // does a draft whose block does not show.
+    const main = view.querySelector("main");
+    if (draft && !placed && main) {
+      keep.add(DRAFT);
+      placeChildren(capture, [draft.el]);
+      if (capture.parentElement !== main) main.append(capture);
+    } else capture.remove();
+    if (placed) keep.add(DRAFT);
+    placeBox(notes, keep);
     for (const key of shown.keys()) if (!keep.has(key)) shown.delete(key);
     if (current !== null && !keep.has(current)) leave(false);
     const segment = view.querySelector<HTMLElement>("#notes");
@@ -392,12 +517,86 @@ export function createCards(options: {
     if (pending && options.notes() !== null) {
       const saved = pending;
       pending = null;
-      if (!into(saved.key)) echo("The note of the kept edit shows no more");
-      else {
-        const { key: _, ...texts } = saved;
-        edits.open(saved.key, elOf(saved.key) as HTMLElement, texts);
-      }
+      const { key: _, ...texts } = saved;
+      if (saved.draft) openDraft(saved.draft, texts);
+      else if (!into(saved.key))
+        echo("The note of the kept edit shows no more");
+      else
+        edits.open(
+          saved.key,
+          elOf(saved.key) as HTMLElement,
+          texts,
+          editOf(saved.key),
+        );
     }
+  }
+
+  /**
+   * In a narrow window: puts the cards of the open box over their text,
+   * under the marks of its notes, or under "noted" or the row's line. The
+   * box closes once none of its notes is left.
+   */
+  function placeBox(notes: OrgNoteJson[], keep: Set<string>): void {
+    const host = boxed && (boxed.block ? entryOf(boxed.block) : row());
+    const here = boxed
+      ? notes.filter((note) => boxed?.keys.includes(keyOf(note)))
+      : [];
+    if (showing || !boxed || !host || !here.length) {
+      boxed = null;
+      box.remove();
+      return;
+    }
+    for (const note of here) keep.add(keyOf(note));
+    placeChildren(box, here.map(cardOf));
+    if (box.parentElement !== host) host.append(box);
+    const marks = boxed.keys.flatMap((key) => [
+      ...(marked.get(key)?.getClientRects() ?? []),
+    ]);
+    const under = marks.length
+      ? marks
+      : [
+          (
+            host.querySelector(
+              ":scope > .head > .noted, :scope > .card-line",
+            ) ?? host
+          ).getBoundingClientRect(),
+        ];
+    const { top, left } = boxPlace(
+      under,
+      host.getBoundingClientRect(),
+      box.offsetWidth,
+    );
+    box.style.top = `${top}px`;
+    box.style.left = `${left}px`;
+  }
+
+  /**
+   * The notes at the place of the note with the key `key`, in the page's
+   * order: those whose marked text meets its own, or else the notes of its
+   * block that mark nothing, or the notes on the whole conversation.
+   */
+  function placeOf(key: string): { keys: string[]; block: string | null } {
+    const note = order.find((n) => keyOf(n) === key);
+    const block = note ? blockOf(note.tie.source) : null;
+    const range = marked.has(key) ? note?.tie.range : null;
+    const keys = order
+      .filter((other) => {
+        if (blockOf(other.tie.source) !== block) return false;
+        const theirs = marked.has(keyOf(other)) ? other.tie.range : null;
+        if (!range || !theirs) return !range && !theirs;
+        return theirs[0] < range[1] && range[0] < theirs[1];
+      })
+      .map(keyOf);
+    return { keys, block };
+  }
+
+  /** In a narrow window: shows the box of the notes at the place of the note `key`, and gives that note's card the keys. */
+  function openBox(key: string): boolean {
+    // The keys leave the card of the box before, which would close this one.
+    current = null;
+    boxed = placeOf(key);
+    render();
+    return into(key);
   }
 
   /** A kept edit that waits for its card. */
@@ -411,13 +610,20 @@ export function createCards(options: {
     signal,
   });
 
-  const edits = createCardEdit({
-    send: async (key, start, edited) => {
+  /** The accept of the edit of the card `key`: the action "edit" on its note. */
+  const editOf =
+    (key: string): SendEdit =>
+    async (start, edited) => {
       const note = shown.get(key)?.note;
       if (!note) return "the note is no longer there";
       return commands.send(note, { action: "edit", start, edited });
-    },
+    };
+
+  const todo = () => store.config?.notes.todoWords ?? DEFAULT_TODO;
+
+  const edits = createCardEdit({
     ended: (key, { pos, y, wrote }) => {
+      if (key === DRAFT) return endDraft();
       const known = shown.get(key);
       if (!known) return;
       // The card is built again, with the written text at once.
@@ -439,9 +645,124 @@ export function createCards(options: {
     scrollBy: (dy) => {
       view.scrollTop += dy;
     },
-    todo: () => store.config?.notes.todoWords ?? DEFAULT_TODO,
+    todo,
     signal,
   });
+
+  /**
+   * Opens a new note's draft with its texts: its card beside its block, or
+   * in the capture box, with the keys in its edit, and its text in view.
+   */
+  function openDraft(
+    next: Draft,
+    texts: Omit<SavedCardEdit, "key" | "draft">,
+  ): void {
+    draft = { draft: next, el: draftCard(next) };
+    boxed = null;
+    render();
+    current = DRAFT;
+    showSelected();
+    edits.open(
+      DRAFT,
+      draft.el,
+      { ...texts, draft: next },
+      async (_, edited) => {
+        const { answer, note } = await sendDraft(
+          next,
+          edited,
+          todo(),
+          options.failed,
+          signal,
+        );
+        made = note;
+        return answer;
+      },
+    );
+    reveal();
+  }
+
+  /** Brings the draft into view: its card, or in the capture box, the text that it marks above it. */
+  function reveal(): void {
+    const el = draft?.el;
+    if (!el?.isConnected) return;
+    if (el.parentElement !== capture) {
+      el.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const block = draft && blockOf(draft.draft.tie.source);
+    const text = marked.get(DRAFT) ?? (block && entryOf(block));
+    if (!text) return;
+    const { top, bottom } = text.getBoundingClientRect();
+    const above = capture.getBoundingClientRect().top - 16;
+    const from = options.area().top + 8;
+    if (bottom > above) view.scrollTop += Math.max(bottom - above, top - from);
+    else if (top < from) view.scrollTop -= from - top;
+  }
+
+  /** The draft's edit ended: its note's card stands where the draft stood, with the keys, or the keys go back to the block. */
+  function endDraft(): void {
+    const note = made;
+    draft = null;
+    made = null;
+    current = null;
+    if (note) options.added(note);
+    render();
+    if (!note || !into(keyOf(note))) options.back();
+  }
+
+  /** C-c C-w in the draft, and its file's button: picks the file of the new note (D27). */
+  function pickDraftFile(): void {
+    const open = draft;
+    if (!open) {
+      echo("C-c C-w picks the file of a new note");
+      return;
+    }
+    void pickFile(
+      open.draft.file,
+      (file) => {
+        if (draft !== open) return;
+        // The draft's edit holds the same object, so a reload keeps the file.
+        open.draft.file = file;
+        showFile(open.el, file);
+        options.keep(edits.snapshot());
+        edits.focus();
+      },
+      echo,
+      signal,
+    );
+  }
+
+  function newNote(from: Parameters<Cards["newNote"]>[0]): unknown {
+    if (edits.key() !== null) {
+      edits.focus();
+      return echo(
+        "A note is in its edit: C-c C-c accepts it, C-c C-k drops it",
+      );
+    }
+    const file = options.defaultFile();
+    if (file === null) return echo("The conversation's notes are not read yet");
+    const block = blockOf(from.link);
+    const range = block && from.picked ? offsetsOf(block, from.picked) : null;
+    const next: Draft = {
+      tie: { source: from.link, range, what: from.what },
+      file,
+    };
+    const start = draftText(from.text ? orgQuote(from.text) : null);
+    const texts = {
+      start,
+      text: start,
+      selection: [0, start.length] as [number, number],
+    };
+    if (!from.ask) return openDraft(next, texts);
+    void pickFile(
+      file,
+      (picked) => {
+        if (edits.key() === null) openDraft({ ...next, file: picked }, texts);
+      },
+      echo,
+      signal,
+    );
+  }
 
   /** e and C-c ': opens the edit of the card with the keys, with the cursor on the character where the card's cursor stands (D19). */
   function startEdit(): unknown {
@@ -465,6 +786,7 @@ export function createCards(options: {
       key,
       card.el,
       { start: card.note.text, text: card.note.text, selection: [pos, pos] },
+      editOf(key),
       y,
     );
   }
@@ -624,22 +946,38 @@ export function createCards(options: {
   }
 
   function enter(): boolean {
-    if (!showing) return false;
     const block = options.block();
-    const beside = [
-      ...(block?.querySelectorAll<HTMLElement>(":scope > .margin > .card") ??
-        []),
-    ];
     const { focusNode, focusOffset } = document.getSelection() ?? {};
-    const marking = beside.find((el) => {
-      const range = marked.get(el.dataset.key ?? "");
-      return focusNode && range?.isPointInRange(focusNode, focusOffset ?? 0);
-    });
+    const marks = (key: string | undefined) => {
+      const range = marked.get(key ?? "");
+      return (
+        !!focusNode && !!range?.isPointInRange(focusNode, focusOffset ?? 0)
+      );
+    };
+    if (!showing) {
+      // In a narrow window, the box of the notes at the cursor's text.
+      if (!shows) return false;
+      const here = order.filter(
+        (note) => blockOf(note.tie.source) === block?.dataset.block,
+      );
+      const note = here.find((n) => marks(keyOf(n))) ?? here[0];
+      return !!note && openBox(keyOf(note));
+    }
+    const beside = [
+      ...(block?.querySelectorAll<HTMLElement>(
+        ":scope > .margin > .card:not(.draft)",
+      ) ?? []),
+    ];
+    const marking = beside.find((el) => marks(el.dataset.key));
     const key = (marking ?? beside[0])?.dataset.key;
     return !!key && into(key);
   }
 
   function leave(back = true): boolean {
+    if (boxed) {
+      boxed = null;
+      box.remove();
+    }
     if (current === null) return false;
     current = null;
     showSelected();
@@ -647,13 +985,13 @@ export function createCards(options: {
     return true;
   }
 
-  /** n and p: the next card, or the one before, in the page's order. */
+  /** n and p: the next card, or the one before, in the page's order. In a narrow window, its box. */
   function step(by: 1 | -1): void {
-    const all = [...view.querySelectorAll<HTMLElement>(".card")];
-    const at = all.findIndex((el) => el.dataset.key === current);
-    const key = all[at + by]?.dataset.key;
-    if (key) into(key);
-    else echo(by > 0 ? "No note below" : "No note above");
+    const at = order.findIndex((note) => keyOf(note) === current);
+    const next = order[at + by];
+    if (!next) echo(by > 0 ? "No note below" : "No note above");
+    else if (showing) into(keyOf(next));
+    else openBox(keyOf(next));
   }
 
   /** The card with the keys. */
@@ -724,24 +1062,27 @@ export function createCards(options: {
       keys.flatMap((key) => marked.get(key) ?? []),
     );
   }
+  /** Whether the marked text `range` lies under the pointer of `e`. */
+  const under = (range: Range, e: MouseEvent) =>
+    [...range.getClientRects()].some(
+      (r) =>
+        r.left <= e.clientX &&
+        e.clientX <= r.right &&
+        r.top <= e.clientY &&
+        e.clientY <= r.bottom,
+    );
   let lit = "";
   view.addEventListener(
     "pointermove",
     (e) => {
       const target = e.target as Element;
       const card = target.closest?.<HTMLElement>(".card");
-      const under = (range: Range) =>
-        [...range.getClientRects()].some(
-          (r) =>
-            r.left <= e.clientX &&
-            e.clientX <= r.right &&
-            r.top <= e.clientY &&
-            e.clientY <= r.bottom,
-        );
       const keys = card
         ? [card.dataset.key ?? ""]
         : target.closest?.(".entry > .markdown")
-          ? [...marked].flatMap(([key, range]) => (under(range) ? [key] : []))
+          ? [...marked].flatMap(([key, range]) =>
+              under(range, e) ? [key] : [],
+            )
           : [];
       if (keys.join("\n") === lit) return;
       lit = keys.join("\n");
@@ -776,9 +1117,30 @@ export function createCards(options: {
     "click",
     (e) => {
       const target = e.target as Element;
-      if (target.closest(".head > .noted") && !shows) {
+      const noted = target.closest(".head > .noted");
+      if (noted && !shows) {
         setShows(true);
         return void enter();
+      }
+      if (target.closest(".card-pick")) return pickDraftFile();
+      // In a narrow window, a tap on marked text, on "noted", or on the
+      // row's line shows the notes of that place in a box (D24).
+      if (shows && !showing && document.getSelection()?.isCollapsed !== false) {
+        const block =
+          target.closest<HTMLElement>("#entries > .entry")?.dataset.block;
+        const note = target.closest(".card-line")
+          ? order.find((n) => !blockOf(n.tie.source))
+          : noted && block
+            ? order.find(
+                (n) => blockOf(n.tie.source) === block && !marked.has(keyOf(n)),
+              )
+            : block && target.closest(".entry > .markdown")
+              ? order.find((n) => {
+                  const range = marked.get(keyOf(n));
+                  return range && under(range, e);
+                })
+              : undefined;
+        if (note) return void openBox(keyOf(note));
       }
       const file = target.closest<HTMLAnchorElement>(".card a.card-file");
       const link = target.closest<HTMLElement>(".card a.org-link");
@@ -825,7 +1187,8 @@ export function createCards(options: {
     // that the note marks.
     "note-source": onNote((note) => {
       const range = marked.get(keyOf(note));
-      if (!blockOf(note)) return echo("The note is on the whole conversation");
+      if (!blockOf(note.tie.source))
+        return echo("The note is on the whole conversation");
       leave(false);
       options.back(
         range ? [range.startContainer as Text, range.startOffset] : undefined,
@@ -837,8 +1200,7 @@ export function createCards(options: {
     },
     "into-note": () => {
       if (!shows) setShows(true);
-      if (!showing) echo("The window is too narrow for the cards");
-      else if (!enter()) echo("No note beside this block");
+      if (!enter()) echo("No note beside this block");
     },
     "toggle-margin": () => {
       setShows(!shows);
@@ -874,6 +1236,7 @@ export function createCards(options: {
     "accept-edit": () => void edits.accept(),
     "reject-edit": () => void edits.reject(true),
     "drop-edit": () => void edits.reject(false),
+    "note-file": pickDraftFile,
   };
 
   return {
@@ -898,5 +1261,6 @@ export function createCards(options: {
       render();
     },
     editText: edits.text,
+    newNote,
   };
 }

@@ -46,6 +46,8 @@ export interface TiedNotes {
    * event about the write starts about 100 ms later.
    */
   wrote(file: string, start: number, text: string): void;
+  /** A new note that a change wrote: the notes hold it until the next read, as for `wrote`. */
+  added(note: OrgNoteJson): void;
 }
 
 /**
@@ -105,6 +107,11 @@ export function followTiedNotes(
           : note,
       );
       current = { ...current, notes };
+      changed();
+    },
+    added(note) {
+      if (!current) return;
+      current = { ...current, notes: [...current.notes, note] };
       changed();
     },
     heard(change) {

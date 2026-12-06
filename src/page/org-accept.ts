@@ -22,11 +22,14 @@ export interface Accepting {
   start: string;
   /** What the accept waits for, or null. */
   busy: string | null;
+  /** A new note's draft (card-draft.ts): its text at the start writes too, and only an empty text is no change. */
+  fresh?: boolean;
 }
 
 /**
  * C-c C-c: refuses while a conflict mark is left, and else sends the edit.
- * Answers "done" when the file has it, "same" when nothing changed,
+ * Answers "done" when the file has it, "same" when nothing changed, or a
+ * draft is empty,
  * "overlap" when the editor holds the merge with its marks, and "kept" when
  * the edit stays as it was: after a refusal, which the echo area names, or
  * a failed change, which the page's notice names.
@@ -59,7 +62,7 @@ export async function acceptEdit(
     return "kept";
   }
   const text = editor.box.value;
-  if (text === edit.start) return "same";
+  if (edit.fresh ? !text.trim() : text === edit.start) return "same";
   edit.busy = "The accept is on its way";
   editor.box.readOnly = true;
   say(`Writing ${hooks.what}…`, true);

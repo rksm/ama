@@ -5,6 +5,9 @@
 // (org-accept.ts): the server merges the edit by lines with the file as it
 // is now, and changes only the title and the text (D33).
 //
+// A new note's draft is such an edit too, in a card of its own
+// (card-draft.ts), which sends POST /api/org/notes in place of a change.
+//
 // One card has the edit at a time. cards.ts keeps that card from being
 // built again while the notes change around it, and builds it at the end,
 // with the cursor on the character where the edit's cursor stood (D19).
@@ -15,17 +18,25 @@ import type { TodoWords } from "../shared/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { measureField } from "./avy-ui.ts";
 import { echo } from "./keyboard.ts";
+import type { Draft } from "./new-note.ts";
 import { type Accepting, acceptEdit, mayDrop } from "./org-accept.ts";
 import type { Taken } from "./org-change.ts";
 import { savedNotesCompletion } from "./start.ts";
 
-/** What a reload and the window's memory keep of an open edit: its card, its two texts, and its cursor. */
+/** What a reload and the window's memory keep of an open edit: its card, its two texts, its cursor, and a new note's draft. */
 export interface SavedCardEdit {
   key: string;
   start: string;
   text: string;
   selection: [number, number];
+  draft?: Draft;
 }
+
+/** Sends the accept of an edit: its text at the start and as edited. */
+export type SendEdit = (
+  start: string,
+  edited: string,
+) => Promise<Taken | string>;
 
 /** The pause in the typing after which the window keeps the edit, in ms. */
 const PAUSE_MS = 300;
@@ -49,13 +60,15 @@ export interface CardEdit {
   key(): string | null;
   /**
    * Opens the edit in the card `card`, whose note's text was `start` when
-   * the edit began, with `text` and the selection in it. With `y`, the
-   * cursor's line goes to that top in the window (D19).
+   * the edit began, with `text` and the selection in it, and `send` for its
+   * accept. With `y`, the cursor's line goes to that top in the window
+   * (D19).
    */
   open(
     key: string,
     card: HTMLElement,
     saved: Omit<SavedCardEdit, "key">,
+    send: SendEdit,
     y?: number | null,
   ): void;
   /** C-c C-c: sends the edit, and ends it once the file has it. */
@@ -70,8 +83,6 @@ export interface CardEdit {
 }
 
 export function createCardEdit(options: {
-  /** Sends the accept: the action "edit" of POST /api/org/note on the card's note. */
-  send: (key: string, start: string, edited: string) => Promise<Taken | string>;
   /**
    * The edit ended: the card shows its note again, with `wrote` as its text
    * when the accept wrote it, and the cursor at `pos` of that text, whose
@@ -98,6 +109,8 @@ export function createCardEdit(options: {
     | (Accepting & {
         key: string;
         host: HTMLElement;
+        send: SendEdit;
+        draft: Draft | undefined;
         pause: ReturnType<typeof setTimeout> | undefined;
       })
     | null = null;
@@ -153,12 +166,13 @@ export function createCardEdit(options: {
       start: edit.start,
       text: box.value,
       selection: [box.selectionStart, box.selectionEnd],
+      ...(edit.draft && { draft: edit.draft }),
     };
   }
 
   return {
     key: () => edit?.key ?? null,
-    open(key, card, saved, y) {
+    open(key, card, saved, send, y) {
       if (edit) return;
       const host = document.createElement("div");
       host.className = "card-edit text-editor";
@@ -195,6 +209,9 @@ export function createCardEdit(options: {
         editor,
         start: saved.start,
         busy: null,
+        send,
+        draft: saved.draft,
+        fresh: !!saved.draft,
         pause: undefined,
       };
       editor.editor.setValue(saved.text);
@@ -203,22 +220,38 @@ export function createCardEdit(options: {
       editor.box.setSelectionRange(...saved.selection);
       const at = y == null ? null : topOf(editor, saved.selection[1]);
       if (y != null && at !== null) options.scrollBy(at - y);
-      say("C-c C-c accepts the edit, ESC or C-c C-k rejects it");
+      say(
+        saved.draft
+          ? "C-c C-c writes the note, ESC or C-c C-k drops it, C-c C-w picks its file"
+          : "C-c C-c accepts the edit, ESC or C-c C-k rejects it",
+      );
     },
     async accept() {
       if (!edit) return;
       const current = edit;
-      const { editor, key } = current;
+      const { editor } = current;
       const result = await acceptEdit(current, {
-        send: (start, edited) => options.send(key, start, edited),
+        send: current.send,
         open: () => edit === current,
         put: (pos) => editor.box.setSelectionRange(pos, pos),
         say,
         what: "the note",
       });
       if (edit !== current) return;
-      if (result === "done") return end(editor.box.value, "Wrote the note");
-      if (result === "same") return end(null, "Nothing changed");
+      if (result === "done")
+        return end(
+          editor.box.value,
+          current.draft
+            ? `Wrote the note into ${current.draft.file}`
+            : "Wrote the note",
+        );
+      if (result === "same")
+        return end(
+          null,
+          current.draft
+            ? "The note was empty: nothing written"
+            : "Nothing changed",
+        );
       if (result === "overlap") {
         editor.fit();
         options.keep(snapshot());
@@ -229,11 +262,20 @@ export function createCardEdit(options: {
       if (!edit) return;
       const current = edit;
       const changed = current.editor.box.value !== current.start;
-      const title = current.start.split("\n")[0] ?? "";
+      const title = current.draft
+        ? `A new note in ${current.draft.file}`
+        : (current.start.split("\n")[0] ?? "");
       const drop = await mayDrop(current, ask, title, say, signal);
       if (edit !== current) return;
       if (!drop) return focus();
-      end(null, changed ? "Dropped the edit" : "");
+      end(
+        null,
+        current.draft
+          ? "Dropped the new note"
+          : changed
+            ? "Dropped the edit"
+            : "",
+      );
     },
     focus,
     text: () =>
