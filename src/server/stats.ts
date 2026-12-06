@@ -52,8 +52,13 @@ interface Scan {
   version?: number;
   /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
   subagents?: string[];
-  /** For a subagent's transcript: when it last changed, as the read found it. An unchanged one needs no read. */
+  /**
+   * For a subagent's transcript: when it last changed and its size, as the
+   * listing found them before the last whole read. One whose size and time
+   * are unchanged needs no read; the time alone counts in whole seconds.
+   */
   written?: number | null;
+  bytes?: number;
 }
 
 /**
@@ -317,10 +322,15 @@ export class Stats {
     scan.subagents = [
       ...new Set([...(scan.subagents ?? []), ...subagents.map((s) => s.id)]),
     ];
-    for (const { id, lastWrite } of subagents) {
+    for (const { id, lastWrite, bytes } of subagents) {
       const subKey = `${key}|${id}`;
       const had = this.scans.get(subKey);
-      if (had?.version === SCAN_VERSION && had.written === lastWrite) continue;
+      if (
+        had?.version === SCAN_VERSION &&
+        had.written === lastWrite &&
+        had.bytes === bytes
+      )
+        continue;
       const on = readsOn(conversation.agent) ? current(had) : undefined;
       const read = await this.read(
         { conversation, subagent: id },
@@ -338,7 +348,10 @@ export class Stats {
       foldTurns(next.fold, read.lines, true);
       next.reached = read.reached;
       // A read that stopped before the end goes on at the next refresh.
-      if (done) next.written = lastWrite;
+      if (done) {
+        next.written = lastWrite;
+        next.bytes = bytes;
+      }
       this.scans.set(subKey, next);
     }
     return complete;

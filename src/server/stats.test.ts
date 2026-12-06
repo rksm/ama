@@ -771,3 +771,15 @@ test("a subagent that a listing no longer finds keeps its counted turns", async 
   await t.stats.refresh();
   expect(t.counted()).toEqual([Date.parse(time(50))]);
 });
+
+test("a subagent that grew within the same second of its write time is read again", async () => {
+  const t = withTask();
+  await t.stats.refresh();
+  t.task = { bytes: 200, lastWrite: 5 };
+  await t.stats.refresh();
+  expect(t.reads).toEqual(["task@0", "task@100"]);
+  expect(t.counted()).toEqual([Date.parse(time(50)), Date.parse(time(150))]);
+  // Unchanged in size and time, it is not read again.
+  await t.stats.refresh();
+  expect(t.reads).toHaveLength(2);
+});
