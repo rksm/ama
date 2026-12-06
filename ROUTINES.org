@@ -46,7 +46,8 @@ The workers of the first wave, started 2026-12-06 15:40:
 The state on 2026-12-06, 18:40:
 
 - The branch ~routines~ holds the machine's side of steps 0 to 3 and 5 to 9: the files, the gate, the tick, the runs, the timer's units, the listener and the webhook, the triage, the limits and the cost, the sandbox with ~may~ and the approver, the messages, and the keeper with the rehearsal and corrections. Each part went through its worker's review rounds. Each step's block says what its worker built, found, and left.
-- The pages (step 4) and their wiring to the machines are on the branch ~routines-pages~. They wait for Robert's look at the screenshots.
+- The pages (step 4) and their wiring to the machines are on the branch ~routines-pages~ (worktree =all-my-agents.routines-pages=, head eeb9172b, with ~routines~ merged in). They wait for Robert's look at the screenshots. On his word, the join is one merge into ~routines~, the key checks, and an apply.
+- All six workers are closed, and their branches are merged and gone. What is left is the branch ~routines~ with its worktree, which holds the live commit, and ~routines-pages~.
 - ~just routines-live~ runs one routine from a made-up event through the real triage call and a real run to ama's commit, outside and inside the sandbox.
 - Since 2026-12-06, about 18:45, the machine's side is live on storm, agent-1, and airy, and in ~main~ (184c3c6). Before that, every check passed on the joined branch: ~just test~, ~units~, ~smoke-machine~, ~dashboard-units~, ~smoke~, ~routines~, ~nix build~, ~nix flake check~, ~live-harnesses~, and ~routines-live~. ~just keys~ passed but for two flakes that =docs/flaky-tests.org= lists, each of which passed alone. On airy, the listener's check in ~just units~ and the package's build passed. No timer runs on storm or airy yet: that is a deploy on Robert's word (step 3).
 - The timer runs on agent-1 (step 10), and the real routine check passed there.
