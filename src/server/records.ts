@@ -27,6 +27,7 @@ import {
   type BranchLink,
   type ConversationRef,
   type MergeNote,
+  type RoutineLink,
   restartReason,
   type Workspace,
 } from "../runner/record.ts";
@@ -143,6 +144,8 @@ export interface RunnerFields {
   branch?: BranchLink;
   /** The newest merge from each source that went into the agent's conversation (the record's merges). */
   merges?: MergeNote[];
+  /** The routine and run of an agent that a routine started (the record's routine). */
+  routine?: RoutineLink;
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -398,6 +401,7 @@ export function agentOf(record: AgentRecord): RecordView {
       ...(record.mcpIssues?.length && { mcpIssues: record.mcpIssues }),
       ...(record.branch && { branch: record.branch }),
       ...(record.merges?.length && { merges: record.merges }),
+      ...(record.routine && { routine: record.routine }),
     },
   };
 }

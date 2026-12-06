@@ -268,16 +268,16 @@ export function quietText(q: QuietDay): string {
   return parts.join(", ");
 }
 
-/** The routine and run of an agent, from the runs that the routines name (RoutineRun.agent). */
+/** The routine and run of an agent on `machine`, from its record's link (the record's routine). */
 export function runOf(
   json: RoutinesJson,
   machine: string,
-  agent: string,
+  link: { name: string; run: number } | undefined,
 ): { view: RoutineView; run: RoutineRun } | undefined {
-  for (const view of json.routines) {
-    if (view.machine !== machine) continue;
-    const run = view.runs.find((r) => r.agent === agent);
-    if (run) return { view, run };
-  }
-  return undefined;
+  if (!link) return undefined;
+  const view = json.routines.find(
+    (r) => r.machine === machine && r.name === link.name,
+  );
+  const run = view?.runs.find((r) => r.n === link.run);
+  return view && run ? { view, run } : undefined;
 }

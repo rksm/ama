@@ -7240,7 +7240,10 @@ export function openConversation(
 
     /** The blocks of a routine's run: what woke it, on top, and its verdict, at the end. */
     function renderRun(): void {
-      const blocks = runBlocks(shownAgent().machine, pane);
+      const blocks = runBlocks(
+        shownAgent().machine,
+        agentMessage?.agent?.record.runner.routine,
+      );
       for (const [id, html] of [
         ["run-woke", blocks.woke],
         ["run-verdict", blocks.verdict],

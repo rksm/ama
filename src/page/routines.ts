@@ -38,6 +38,7 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import {
+  clock,
   dollars,
   funnel,
   logAddress,
@@ -131,7 +132,10 @@ export function openRoutines(
       find("states").innerHTML = parts.join(" · ");
       const notice = find("notice");
       notice.textContent = store.routines.errors
-        .map((e) => `${e.machine}: ${e.error}`)
+        .map(
+          (e) =>
+            `${e.machine}: ${e.error}${e.since ? `. Its routines are as of ${clock(e.since, now)}` : ""}`,
+        )
         .join(". ");
       notice.hidden = !notice.textContent;
       rows.innerHTML = routines.length

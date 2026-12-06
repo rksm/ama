@@ -1,8 +1,9 @@
 // The two blocks that ama adds to a run's conversation page (ROUTINES.org,
 // "The pages"): what woke the run, on top, and its verdict, at the end. A
-// run is an agent that a routine's run names (RoutineRun.agent); the store's
-// routines say which (routines-text.ts, runOf). conversation.ts shows the
-// blocks, and leaves them empty for any other agent.
+// run is an agent whose record names its routine and run (the record's
+// routine); the store's routines hold the run (routines-text.ts, runOf).
+// conversation.ts shows the blocks, and leaves them empty for any other
+// agent.
 
 import type { RoutineRun, RoutineView, Verdict } from "../view/routines.ts";
 import { esc } from "./html.ts";
@@ -25,12 +26,12 @@ const VERDICT: Record<Verdict, string> = {
   unknown: "Unknown: a crash hit during an outside action",
 };
 
-/** The blocks of the run that the agent `agent` on `machine` is, or empty texts for another agent. */
+/** The blocks of the run that an agent on `machine` is by its record's link, or empty texts for another agent. */
 export function runBlocks(
   machine: string,
-  agent: string,
+  link: { name: string; run: number } | undefined,
 ): { woke: string; verdict: string } {
-  const found = runOf(store.routines, machine, agent);
+  const found = runOf(store.routines, machine, link);
   if (!found) return { woke: "", verdict: "" };
   return {
     woke: woke(found.view, found.run),

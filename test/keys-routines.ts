@@ -4,7 +4,8 @@
 //
 // The test dashboard serves the fixture routines (fixtureRoutinesBackend in
 // src/server/fixtures/routines.ts) on its one machine, "local". Two fake
-// agents stand for runs that the fixtures name: bike-watch-r7 asks a
+// agents stand for runs that the fixtures name, each with its record's
+// routine as a tick starts it: bike-watch run 7 asks a
 // question (the fake harness's Red or Blue), and mail-filer-r31 ended.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -23,7 +24,7 @@ import {
   type,
   until,
 } from "./browser.ts";
-import { CHECK_MS, fakeSession } from "./fake-session.ts";
+import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
 
 const session = fakeSession("keys");
 
@@ -40,13 +41,29 @@ const active = () =>
     `[...document.querySelector(".window.active > .buffer").classList].join(" ")`,
   );
 
+/** Starts a fake agent whose record names its routine and run, as a routine's tick starts one. */
+async function run(routine: string, n: number): Promise<void> {
+  await session.ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({
+      id: `${routine}-r${n}`,
+      name: `${routine} run ${n}`,
+      folder: session.dir,
+      workspace: "routines",
+      profile: fakeProfile(),
+      routine: { name: routine, run: n },
+      sandbox: { sandbox: false, write: [], domains: [] },
+    }),
+  );
+}
+
 beforeAll(async () => {
   await session.start();
   await session.workspace("work", "work");
   await session.workspace("routines", "routines");
   await session.agent("helper", "work", { name: "Fix the login page" });
-  await session.agent("bike-watch-r7", "routines");
-  await session.agent("mail-filer-r31", "routines");
+  await run("bike-watch", 7);
+  await run("mail-filer", 31);
   await session.reportAgent("bike-watch-r7", "fake", "blocked");
   dashboard = await startTestDashboard(session, 0, [], {
     routines: fixtureRoutinesBackend(),

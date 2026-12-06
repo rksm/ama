@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import type { RoutineView } from "../view/routines.ts";
 import { fixtureRoutinesBackend } from "./fixtures/routines.ts";
-import type { Target } from "./machine.ts";
-import { Routines, type RoutinesJson } from "./routines.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { machineRoutines, Routines, type RoutinesJson } from "./routines.ts";
 import type { Store } from "./state.ts";
 
 const targets: Target[] = [
@@ -89,4 +89,42 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   // The off routine has no record, so the machine refuses it.
   expect(await status("storm/photo-sorter/run", {})).toBe(502);
   expect(await status("storm/mail-filer/run", {})).toBe(200);
+});
+
+test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
+  const calls: string[][] = [];
+  let down = false;
+  const client = {
+    run: async (args: string[]) => {
+      calls.push(args);
+      if (down) throw new Error("agent-1 does not answer");
+      return args[1] === "list"
+        ? `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`
+        : "";
+    },
+  } as unknown as MachineClient;
+  const backend = machineRoutines(new Map([["agent-1", client]]));
+  const [, remote] = targets as [Target, Target];
+  expect((await backend.list(remote)).map((r) => r.name)).toEqual(["a", "b"]);
+  await backend.pause(remote, "a", 5);
+  await backend.pause(remote, "a", null);
+  await backend.resume(remote, "a", false);
+  await backend.trial(remote, "a", true);
+  await backend.read(remote, "a", 7);
+  expect(calls.slice(1)).toEqual([
+    ["routine", "pause", "a", "--until", "5"],
+    ["routine", "pause", "a"],
+    ["routine", "resume", "a", "--skip"],
+    ["routine", "trial", "a", "on"],
+    ["routine", "read", "a", "--until", "7"],
+  ]);
+
+  routines = new Routines(store, [remote], backend);
+  const first = await routines.load();
+  down = true;
+  const json = await routines.load();
+  expect(json.routines.map((r) => r.name)).toEqual(["a", "b"]);
+  expect(json.errors).toEqual([
+    { machine: "agent-1", error: "agent-1 does not answer", since: first.at },
+  ]);
 });

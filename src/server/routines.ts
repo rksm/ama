@@ -4,24 +4,28 @@
 // The server reads each machine's routines through a RoutinesBackend, keeps
 // the last answer, and sends it to the pages as the change "routines",
 // which the store keeps. It reads again each minute while a frame page is
-// open, at each page's connect, at each GET, and after each action. The
-// backend is the one seam to the machine: the real
-// one waits for the machine's side (ROUTINES.org, step 2), and the tests
-// and checks pass fixtureRoutinesBackend (fixtures/routines.ts).
+// open, at each page's connect, at each GET, and after each action: a
+// routine changes at its machine's tick, once a minute, and at Robert's
+// actions. The backend is the one seam to the machine: machineRoutines runs
+// `ama routine` there, and the tests and checks pass fixtureRoutinesBackend
+// (fixtures/routines.ts).
 
 import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** What GET /api/routines answers, and the change "routines" carries. */
 export interface RoutinesJson {
   /** The routines of every machine that answered, each with its machine's label. */
   routines: RoutineView[];
-  /** The machines whose routines the server could not read, with why. */
-  errors: { machine: string; error: string }[];
+  /**
+   * The machines whose routines the server could not read, with why, and
+   * when it read the routines that it still shows of each, or null for none.
+   */
+  errors: { machine: string; error: string; since: number | null }[];
   /** When the server read them, or 0 before the first read. */
   at: number;
 }
@@ -51,25 +55,52 @@ export interface RoutinesBackend {
   read(target: Target, name: string, until: number): Promise<void>;
 }
 
-const notYet = (command: string) => async () => {
-  throw new Error(`the machine has no \`ama routine ${command}\` yet`);
-};
-
 /**
- * The machines' routines as the server reads them today: none.
- * lessismore: the machine prints no routines and has no commands yet. Revisit
- * when `ama routine show --json` and its commands exist (step 2), and read
- * them in the machine's watch then.
+ * The machines' routines through their `ama routine` commands, which each
+ * machine's client runs (machine.ts, run): `list --json` prints a
+ * RoutineView per line. A routine's name goes to the machine as a word of a
+ * command, which act allows only for a name that the machine printed.
  */
-export const machineRoutines: RoutinesBackend = {
-  list: async () => [],
-  pause: notYet("pause"),
-  resume: notYet("resume"),
-  run: notYet("run"),
-  trial: notYet("trial"),
-  answer: notYet("answer"),
-  read: notYet("read"),
-};
+export function machineRoutines(
+  machines: ReadonlyMap<string, MachineClient>,
+): RoutinesBackend {
+  const routine = (target: Target, args: string[]) => {
+    const machine = machines.get(target.id);
+    if (!machine)
+      throw new Error(`the machine ${target.label} is not followed`);
+    return machine.run(["routine", ...args]);
+  };
+  const action = async (target: Target, args: string[]) => {
+    await routine(target, args);
+  };
+  return {
+    async list(target) {
+      const out = await routine(target, ["list", "--json"]);
+      return out
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as RoutineView);
+    },
+    pause: (target, name, until) =>
+      action(target, [
+        "pause",
+        name,
+        ...(until === null ? [] : ["--until", String(until)]),
+      ]),
+    resume: (target, name, catchUp) =>
+      action(target, ["resume", name, ...(catchUp ? [] : ["--skip"])]),
+    run: (target, name) => action(target, ["run", name]),
+    trial: (target, name, on) =>
+      action(target, ["trial", name, on ? "on" : "off"]),
+    // lessismore: the sandbox worker builds the machine's answer to a script
+    // change. Revisit when its command exists.
+    answer: async () => {
+      throw new Error("the machine has no command for a script change yet");
+    },
+    read: (target, name, until) =>
+      action(target, ["read", name, "--until", String(until)]),
+  };
+}
 
 /** A time in ms from a request's body: JSON reads 1e999 as Infinity. */
 const isTime = (v: unknown): v is number =>
@@ -117,7 +148,11 @@ export class Routines {
     return { type: "routines", routines: this.json };
   }
 
-  /** Reads every machine's routines, and tells the pages. */
+  /**
+   * Reads every machine's routines, and tells the pages. A machine that does
+   * not answer keeps the routines of its last read, as the overview keeps an
+   * offline machine's agents, and its error says so.
+   */
   async load(): Promise<RoutinesJson> {
     const n = ++this.started;
     const read = await Promise.all(
@@ -126,7 +161,15 @@ export class Routines {
           const views = await this.backend.list(target);
           return { views: views.map((v) => ({ ...v, machine: target.label })) };
         } catch (err) {
-          return { error: { machine: target.label, error: errorMessage(err) } };
+          const views = this.json.routines.filter(
+            (r) => r.machine === target.label,
+          );
+          const since = views.length
+            ? (this.json.errors.find((e) => e.machine === target.label)
+                ?.since ?? this.json.at)
+            : null;
+          const error = errorMessage(err);
+          return { views, error: { machine: target.label, error, since } };
         }
       }),
     );

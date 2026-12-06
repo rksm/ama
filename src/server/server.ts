@@ -538,7 +538,7 @@ async function startDashboardWithLogs(
   const routines = new Routines(
     store,
     targets,
-    options.routines ?? machineRoutines,
+    options.routines ?? machineRoutines(machines),
     // A frame page, not the desktop app's own stream.
     () => pages.list().open.some((page) => page.page !== "app"),
   );
