@@ -488,18 +488,16 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   expect(await Bun.file(join(folder, "memory.md")).text()).toBe("");
 
   // To the keeper and to a new agent: the summary with the run's link.
-  await ok([
-    "routine",
-    "correct",
-    name,
-    "1",
-    "--to",
-    "keeper",
-    "wrong",
-    "again",
-  ]);
+  // The dashboard sends the line on stdin, as "-".
+  const toKeeper = await ama(
+    ["routine", "correct", name, "1", "--to", "keeper", "-"],
+    {},
+    "wrong again\n",
+  );
+  expect(toKeeper.code).toBe(0);
   await idle("fixer-keeper");
   expect(await prompts("fixer-keeper")).toContain("[run 1](ama:fixer-r1)");
+  expect(await prompts("fixer-keeper")).toContain("wrong again");
   const fresh = JSON.parse(
     await ok([
       "routine",
