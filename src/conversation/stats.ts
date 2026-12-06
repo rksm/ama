@@ -191,20 +191,26 @@ function spend(fold: TurnFold, turn: Turn, spent: Spent): void {
 }
 
 /**
- * The lines of a Claude transcript that the turns need, each after its byte
- * offset (`grep -b`): the model's lines and the prompts. A tool's result
- * stays only when it failed. The records of API requests and of the queue
- * repeat the conversation, and fill most of a long transcript. The other
- * lines of the conversation's tree become their parent's ID and their own
- * (the first "uuid" key in a line is the line's own), which the branch
- * reader needs to find a rewind (read.ts).
+ * The lines of a transcript from $from to $size that the turns need, each
+ * after its byte offset (`grep -b`). For Claude, the model's lines and the
+ * prompts: a tool's result stays only when it failed, and the records of API
+ * requests and of the queue, which repeat the conversation and fill most of
+ * a long transcript, go. After a line "-", a second `grep` gives each line's
+ * parent ID and the first "uuid" key after it, the line's own, so that the
+ * branch reader knows the conversation's other lines too, which it needs to
+ * find a rewind (read.ts). A regex over the lines to cut them down to their
+ * IDs was five times slower than both `grep`s.
  */
-const CLAUDE_LINES = `LC_ALL=C grep -a -v -e '^[0-9]*:{"type":"api-request-' -e '^[0-9]*:{"type":"queue-operation"' \
-| LC_ALL=C sed -e '/"is_error":true/b' -e '/"type":"tool_result"/b stub' \
-  -e '/"type":"assistant"/b' -e '/"type":"user"/b' -e ':stub' \
-  -e 's/,"uuid":"\\([^"]*\\)".*/,"uuid":"\\1"}/' \
-  -e 's/^\\([0-9]*:{"parentUuid":[^,]*\\),.*\\(,"uuid":"[^"]*"}\\)$/\\1\\2/' \
-  -e '/^[0-9]*:{"parentUuid":[^,]*,"uuid":"[^"]*"}$/!d'`;
+const STATS_LINES: Record<string, string> = {
+  claude: `bytes "$from" "$((size - from))" \
+| LC_ALL=C grep -a -b -F -e '"type":"assistant"' -e '"type":"user"' \
+| LC_ALL=C grep -a -v -e '^[0-9]*:{"type":"api-request-' -e '^[0-9]*:{"type":"queue-operation"' \
+| LC_ALL=C sed -e '/"is_error":true/b' -e '/"type":"tool_result"/d' \
+| LC_ALL=C cut -b 1-${LINE_BYTES + 32}
+echo -
+bytes "$from" "$((size - from))" \
+| LC_ALL=C grep -a -b -o -e '^{"parentUuid":[^,]*' -e ',"uuid":"[^"]*"' || true`,
+};
 
 /** A harness whose later lines parse without the earlier ones, so a read can go on where the last one ended. */
 export const readsOn = (format: string) =>
@@ -231,7 +237,6 @@ export async function readTurnItems(
 ): Promise<{ lines: TurnLine[]; reached: number; end: number } | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
-  const filter = file.format === "claude" ? ` | ${CLAUDE_LINES}` : "";
   const text = await runScript(
     `${sourceScript(file)}
 from=${from}
@@ -241,7 +246,10 @@ end=$size
 # The read stops after the last whole line.
 [ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$((size - $(bytes "$from" "$((size - from))" | tail -n 1 | wc -c)))
 echo "$size $end $from"
-bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+${
+  STATS_LINES[file.format] ??
+  `bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`
+}`,
     ssh,
     signal,
     "reading the stats",
@@ -249,14 +257,27 @@ bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cu
   if (text === null) return null;
   const [head = "", ...rows] = text.split("\n");
   const [reached = 0, end = 0, start = 0] = head.split(" ").map(Number);
-  const reader = await branchReader(file, start, ssh, signal);
-  const lines: TurnLine[] = [];
-  for (const row of rows) {
+  const split = rows.indexOf("-");
+  const texts = new Map<number, string>();
+  let parent: { at: number; text: string } | undefined;
+  for (const [i, row] of rows.entries()) {
     const colon = row.indexOf(":");
     if (colon < 0) continue;
     const at = start + Number(row.slice(0, colon));
-    const line = row.slice(colon + 1);
-    const { items } = await reader(at, line, Buffer.byteLength(line));
+    const text = row.slice(colon + 1);
+    if (split < 0 || i < split) texts.set(at, text);
+    // A Claude line's parent ID, then its own: a line that the first part
+    // left out becomes the two.
+    else if (text.startsWith('{"parentUuid":')) parent = { at, text };
+    else if (parent) {
+      if (!texts.has(parent.at)) texts.set(parent.at, `${parent.text}${text}}`);
+      parent = undefined;
+    }
+  }
+  const reader = await branchReader(file, start, ssh, signal);
+  const lines: TurnLine[] = [];
+  for (const [at, text] of [...texts].sort(([a], [b]) => a - b)) {
+    const { items } = await reader(at, text, Buffer.byteLength(text));
     lines.push({ at, items });
   }
   return { lines, reached, end };

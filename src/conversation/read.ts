@@ -749,8 +749,9 @@ const SEED_BYTES = PAGE_BYTES;
  * last named, and the model that a line of its own last named (Codex). It
  * folds the complete lines before `before` through the branch reader, so a
  * rewind goes back to its call, in windows that grow back until the last
- * call is known with its life (Claude names one only when a call writes)
- * and its model (Codex names one at each turn's start).
+ * call is known: with a call before it in the window, with its life
+ * (Claude names one only when a call writes), and with its model (Codex
+ * names one at each turn's start).
  */
 // lessismore: the seed reads back at most SEED_BYTES. Past them, the first
 // call after `before` has no call to compare with, or lacks the life or the
@@ -762,28 +763,33 @@ async function seedCalls(
   signal?: AbortSignal,
 ): Promise<Calls> {
   let lines: { at: number; text: string; bytes: number }[] = [];
+  let calls = noCalls();
   let end = before;
   let length = WINDOW_BYTES;
-  const floor = Math.max(file.base, before - SEED_BYTES);
   for (;;) {
-    const start = Math.max(floor, end - length);
-    if (start >= end) break;
+    // The script knows where the agent's own part starts ($base), which a
+    // follower learns only from its stream, after the seed.
     const output = await runScript(
-      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      `${sourceScript(file)}
+floor=$((${before - SEED_BYTES} > base ? ${before - SEED_BYTES} : base))
+start=$((${end - length} > floor ? ${end - length} : floor))
+echo "$base $floor $start"
+[ "$start" -ge ${end} ] || bytes "$start" "$((${end} - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
     );
-    if (output === null) return noCalls();
-    const window = output
-      .split("\n")
-      .slice(0, -1)
-      .map((row) => {
-        const colon = row.indexOf(":");
-        return {
-          at: start + Number(row.slice(0, colon)),
-          text: row.slice(colon + 1),
-        };
-      });
+    if (output === null) return calls;
+    const [head = "", ...rows] = output.split("\n");
+    const [base = 0, floor = 0, start = 0] = head.split(" ").map(Number);
+    file.base = base;
+    if (start >= end) return calls;
+    const window = rows.slice(0, -1).map((row) => {
+      const colon = row.indexOf(":");
+      return {
+        at: start + Number(row.slice(0, colon)),
+        text: row.slice(colon + 1),
+      };
+    });
     // The window cuts its first line, unless it starts at the conversation's start.
     if (start > file.base) window.shift();
     lines = [
@@ -793,37 +799,28 @@ async function seedCalls(
       })),
       ...lines,
     ];
-    const calls = noCalls();
-    for (const line of lines) {
-      const { items } = parseLine(
-        file.parse,
+    // Through the branch reader, so that a rewind goes back to its call.
+    calls = noCalls();
+    const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
+    for (const line of lines)
+      missDividers(
+        calls,
         line.at,
-        line.text,
-        line.bytes,
-        undefined,
+        (await reader(line.at, line.text, line.bytes)).items,
       );
-      missDividers(calls, line.at, items);
-    }
-    const last = calls.kept.at(-1);
+    // A call to compare with, and one more call in the window, so that it
+    // is no repeat of a call before the window, nor a call before a rewind
+    // whose target lies before the window.
+    const { last } = calls;
     const known =
-      last !== undefined &&
+      last !== null &&
+      calls.seen.length >= 2 &&
       (file.format !== "claude" || last.life !== null) &&
       (file.format !== "codex" || calls.model !== null);
-    if (known || start === floor) break;
+    if (known || start === floor) return calls;
     end = lines[0]?.at ?? end;
     length *= 2;
   }
-  // The lines again, through the branch reader, which looks up what it needs
-  // on the agent's machine once: a rewind goes back to its call.
-  const calls = noCalls();
-  const reader = await branchReader(file, lines[0]?.at ?? before, ssh, signal);
-  for (const line of lines)
-    missDividers(
-      calls,
-      line.at,
-      (await reader(line.at, line.text, line.bytes)).items,
-    );
-  return calls;
 }
 
 /**

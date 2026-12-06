@@ -2552,6 +2552,277 @@ test("after a Pi rewind, the stats and the page compare a call with the one the 
   ).toEqual([40_000]);
 });
 
+test("Claude's stats read knows the lines it leaves out by their IDs, so a rewind needs no lookup", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  const user = (uuid: string, parentUuid: string | null, content: unknown) =>
+    json({
+      parentUuid,
+      type: "user",
+      uuid,
+      timestamp: time(0),
+      message: { role: "user", content },
+    });
+  const call = (
+    uuid: string,
+    parentUuid: string,
+    prompt: number,
+    read: number,
+    minute: number,
+  ) =>
+    json({
+      parentUuid,
+      type: "assistant",
+      uuid,
+      timestamp: time(minute),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: uuid }],
+        usage: {
+          input_tokens: prompt - read,
+          cache_read_input_tokens: read,
+          output_tokens: 10,
+        },
+      },
+    });
+  const { path } = await transcript("claude-stats-rewind.jsonl", [
+    user("u0", null, "go"),
+    call("a0", "u0", 40_000, 0, 0),
+    // A tool's result, which the read leaves out, and a hook's summary.
+    user("r0", "a0", [
+      { type: "tool_result", tool_use_id: "t", content: "ok" },
+    ]),
+    json({
+      parentUuid: "r0",
+      type: "system",
+      subtype: "stop_hook_summary",
+      uuid: "s0",
+    }),
+    user("u1", "s0", "more"),
+    call("a1", "u1", 130_000, 40_000, 1),
+    // The rewind back to the tool's result, and a call that reads nothing.
+    user("u2", "r0", "again"),
+    call("a2", "u2", 55_000, 0, 2),
+  ]);
+  const calls = join(home, "stats-rewind-calls");
+  const wrapper = join(home, "count-stats-rewind");
+  await writeFile(
+    wrapper,
+    `#!/bin/sh\necho call >> ${shellQuote(calls)}\nexec "$@"\n`,
+    { mode: 0o700 },
+  );
+  const read = await readTurnItems(
+    { conversation: { agent: "claude", kind: "path", value: path } },
+    0,
+    [...machine, wrapper],
+  );
+  const fold = emptyFold();
+  foldTurns(fold, read?.lines ?? []);
+  expect(fold.turns.flatMap((t) => t.misses)).toMatchObject([
+    { cause: "unexplained", lost: 40_000 },
+  ]);
+  // One script for the read, and no lookup of a parent.
+  expect(await Bun.file(calls).text()).toBe("call\n");
+});
+
+test("a follower seeds only from the agent's own part of the transcript", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  const user = (uuid: string, parentUuid: string | null) =>
+    json({
+      parentUuid,
+      type: "user",
+      uuid,
+      timestamp: time(0),
+      message: { role: "user", content: uuid },
+    });
+  const call = (
+    uuid: string,
+    parentUuid: string,
+    prompt: number,
+    minute: number,
+  ) =>
+    json({
+      parentUuid,
+      type: "assistant",
+      uuid,
+      timestamp: time(minute),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: uuid }],
+        usage: { input_tokens: prompt, output_tokens: 10 },
+      },
+    });
+  // The history that the agent got as a copy holds a call of 40k tokens.
+  const { path, offsets, end } = await transcript("claude-own.jsonl", [
+    user("u0", null),
+    call("a0", "u0", 40_000, 0),
+    user("u1", "a0"),
+  ]);
+  const agent: Agent = {
+    conversation: { agent: "claude", kind: "path", value: path },
+    own: { start: offsets[2] ?? 0 },
+  };
+  const arrived: Entry[] = [];
+  const follower = follow(agent, machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(path, `${call("a1", "u1", 50_000, 1)}\n`);
+    await until(() => arrived.some((e) => e.kind === "reply"));
+    // The agent's first own call has no call before it.
+    expect(arrived.filter((e) => e.kind === "divider")).toEqual([]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
+test("a follower finds a rewind's call and a repeated call's first line beyond its seed's first window", async () => {
+  const minute = (m: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, m)).toISOString();
+  // Pi: a rewind back to a call 3.8 MB before the follower's start, past
+  // a dropped call 1.2 MB before it.
+  const piAsk = (id: string, parentId: string, text = id) =>
+    json({
+      type: "message",
+      id,
+      parentId,
+      timestamp: minute(0),
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+  const piAnswer = (
+    id: string,
+    parentId: string,
+    input: number,
+    cacheRead: number,
+    m: number,
+  ) =>
+    json({
+      type: "message",
+      id,
+      parentId,
+      timestamp: minute(m),
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: id }],
+        provider: "anthropic",
+        model: "claude-opus-5-5",
+        stopReason: "stop",
+        usage: {
+          input,
+          cacheRead,
+          cacheWrite: 0,
+          output: 10,
+          totalTokens: input + cacheRead + 10,
+        },
+      },
+    });
+  const pi = await transcript("pi-far-rewind.jsonl", [
+    json({
+      type: "message",
+      id: "p0",
+      parentId: null,
+      timestamp: minute(0),
+      message: { role: "user", content: [{ type: "text", text: "p0" }] },
+    }),
+    piAnswer("a0", "p0", 40_000, 0, 0),
+    ...Array.from({ length: 500 }, (_, i) =>
+      piAsk(`e${i}`, i === 0 ? "a0" : `e${i - 1}`, "x".repeat(5000)),
+    ),
+    piAsk("p1", "e499"),
+    piAnswer("a1", "p1", 90_000, 40_000, 1),
+    ...Array.from({ length: 250 }, (_, i) =>
+      piAsk(`f${i}`, i === 0 ? "a1" : `f${i - 1}`, "x".repeat(5000)),
+    ),
+    piAsk("p2", "a0"),
+  ]);
+  const piGot: Entry[] = [];
+  let follower = follow(
+    { conversation: { agent: "pi", kind: "path", value: pi.path } },
+    machine,
+    pi.end,
+    (entries) => piGot.push(...entries),
+  );
+  try {
+    await appendFile(pi.path, `${piAnswer("a2", "p2", 55_000, 0, 2)}\n`);
+    await until(() => piGot.some((e) => e.kind === "reply"));
+    expect(
+      piGot.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+    ).toMatchObject([{ lost: 40_000 }]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+
+  // Codex: a call's count, 1.2 MB of replies, and the count again, ten
+  // minutes later, in a turn that names the model.
+  const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const dir = join(home, ".codex/sessions/2026/12/05");
+  await mkdir(dir, { recursive: true });
+  const count = (m: number, total: number, input: number) =>
+    json({
+      timestamp: minute(m),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: { total_tokens: total },
+          last_token_usage: { input_tokens: input, total_tokens: input },
+        },
+      },
+    });
+  const turn = (m: number) =>
+    json({
+      timestamp: minute(m),
+      type: "turn_context",
+      payload: { model: "gpt-6.2-sol", effort: "high" },
+    });
+  const reply = (m: number, text: string) =>
+    json({
+      timestamp: minute(m),
+      type: "event_msg",
+      payload: { type: "agent_message", message: text },
+    });
+  const codex = await transcript(
+    join(dir, `rollout-2026-12-05T00-00-00-${id}.jsonl`),
+    [
+      json({ type: "session_meta", payload: { id } }),
+      turn(0),
+      reply(0, "a"),
+      count(0, 50_000, 50_000),
+      ...Array.from({ length: 250 }, () => reply(5, "x".repeat(5000))),
+      turn(10),
+      count(10, 50_000, 50_000),
+    ],
+  );
+  const codexGot: Entry[] = [];
+  follower = follow(
+    { conversation: { agent: "codex", kind: "id", value: id } },
+    machine,
+    codex.end,
+    (entries) => codexGot.push(...entries),
+  );
+  try {
+    await appendFile(
+      codex.path,
+      `${reply(11, "b")}\n${count(11, 110_000, 60_000)}\n`,
+    );
+    await until(() => codexGot.some((e) => e.kind === "divider"));
+    // Eleven minutes after the call, not one after its repeated count.
+    expect(
+      codexGot.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+    ).toMatchObject([{ cause: "pause", gap: 660, lost: 50_000 }]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+});
+
 /** The cache misses of all the agent's pages, newest page first. */
 async function allMisses(agent: Agent) {
   const misses: CacheMiss[] = [];
