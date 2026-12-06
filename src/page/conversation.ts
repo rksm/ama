@@ -200,6 +200,7 @@ import {
   type ViewStart,
 } from "./frame.ts";
 import {
+  ACCEPT_BUTTON,
   bindReferences,
   CLEANUP_TITLE,
   cleanupLabel,
@@ -5533,7 +5534,7 @@ export function openConversation(
       <div class="prompt-box"><div class="prompt-editor"></div></div>
       <div class="editor-bar">
         <span class="muted"></span>
-        <button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>
+        ${ACCEPT_BUTTON}
         ${refusal ? "" : `<button type="button" class="save">Save</button>`}
         <button type="button" class="close">${refusal ? "Close" : "Cancel"}</button>
       </div>`;

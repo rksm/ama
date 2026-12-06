@@ -17,6 +17,7 @@
 import type { TodoWords } from "../shared/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { measureField } from "./avy-ui.ts";
+import { ACCEPT_BUTTON } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import type { Draft } from "./new-note.ts";
 import { type Accepting, acceptEdit, mayDrop } from "./org-accept.ts";
@@ -112,16 +113,28 @@ export function createCardEdit(options: {
         send: SendEdit;
         draft: Draft | undefined;
         pause: ReturnType<typeof setTimeout> | undefined;
+        /** Fits the box when the editor's copy changes without the text, as a suggestion of Copilot does. */
+        drawn: MutationObserver;
       })
     | null = null;
 
-  /** The box's height: its text's, within the box's limits. */
+  /**
+   * The box's height: its text's, with the lines that a suggestion of
+   * Copilot adds to the editor's copy, within the box's limits. A text
+   * field's scrollHeight is at least its own height, so the measure takes
+   * the frame's height away, and puts it back: Copilot asks for this height
+   * too, when it draws a suggestion, and sets none.
+   */
   function height(host: HTMLElement): number {
-    const box = edit?.host === host ? edit.editor.box : null;
-    if (!box) return 120;
-    const parent = box.closest<HTMLElement>(".prompt-editor");
+    const editor = edit?.host === host ? edit.editor : null;
+    if (!editor) return 120;
+    const parent = editor.box.closest<HTMLElement>(".prompt-editor");
+    const before = parent?.style.height ?? "";
     if (parent) parent.style.height = "0px";
-    return Math.max(60, Math.min(box.scrollHeight + 2, options.tallest()));
+    const text =
+      Math.max(editor.box.scrollHeight, editor.editor.preview.scrollHeight) + 2;
+    if (parent) parent.style.height = before;
+    return Math.max(60, Math.min(text, options.tallest()));
   }
 
   function end(wrote: string | null, message: string): void {
@@ -134,6 +147,7 @@ export function createCardEdit(options: {
         : box.selectionEnd;
     const y = topOf(editor, pos);
     clearTimeout(edit.pause);
+    edit.drawn.disconnect();
     edit = null;
     editor.reset();
     editor.destroy();
@@ -145,6 +159,7 @@ export function createCardEdit(options: {
   signal.addEventListener("abort", () => {
     if (!edit) return;
     clearTimeout(edit.pause);
+    edit.drawn.disconnect();
     edit.editor.reset();
     edit.editor.destroy();
   });
@@ -177,7 +192,7 @@ export function createCardEdit(options: {
       const host = document.createElement("div");
       host.className = "card-edit text-editor";
       // The prompt box's frame, as the notes page's edit has it.
-      host.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div><button type="button" hidden></button>`;
+      host.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div>${ACCEPT_BUTTON}`;
       card.querySelector(".card-foot")?.before(host);
       card.classList.add("editing");
       const editor = createTextEditor({
@@ -197,16 +212,22 @@ export function createCardEdit(options: {
         entries: () => [],
         completion: savedNotesCompletion,
         maxHeight: () => height(host),
-        acceptButton: host.querySelector("button") as HTMLButtonElement,
+        acceptButton: host.querySelector("button.accept") as HTMLButtonElement,
         refusal: () => edit?.busy ?? null,
         owner: () => (edit?.editor === editor ? key : ""),
         org: options.todo(),
       });
       host.prepend(editor.completion.node);
+      // A suggestion of Copilot comes and goes without a change of the text.
+      const drawn = new MutationObserver(() => {
+        if (edit?.editor === editor) editor.fit();
+      });
+      drawn.observe(editor.editor.preview, { childList: true, subtree: true });
       edit = {
         key,
         host,
         editor,
+        drawn,
         start: saved.start,
         busy: null,
         send,

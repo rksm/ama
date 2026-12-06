@@ -1437,34 +1437,86 @@ export function openOverview(
 
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-    /** The top edge of each table row, by its data-key. */
-    function rowTops(): Map<string, number> {
-      const tops = new Map<string, number>();
+    interface RowPlace {
+      /** The row's top on screen, including a running slide. */
+      top: number;
+      /** The row's layout top, without a running slide. */
+      offset: number;
+      /** The row's running slides and fades. */
+      animations: Animation[];
+    }
+
+    /** Where each table row is and what animates it now, by its data-key. */
+    function rowPlaces(): Map<string, RowPlace> {
+      const places = new Map<string, RowPlace>();
       for (const tr of byId("rows").querySelectorAll<HTMLElement>(
         "tr[data-key]",
       ))
-        tops.set(tr.dataset.key ?? "", tr.getBoundingClientRect().top);
-      return tops;
+        places.set(tr.dataset.key ?? "", {
+          top: tr.getBoundingClientRect().top,
+          offset: tr.offsetTop,
+          animations: tr.getAnimations(),
+        });
+      return places;
+    }
+
+    /** Whether `animation` fades opacity, rather than sliding a transform. */
+    function fades(animation: Animation): boolean {
+      const effect = animation.effect;
+      return (
+        effect instanceof KeyframeEffect &&
+        effect.getKeyframes().some((frame) => frame.opacity !== undefined)
+      );
+    }
+
+    /** Continues `animation` on `tr`, at the same point of its timing. */
+    function continueAnimation(tr: HTMLElement, animation: Animation): void {
+      const effect = animation.effect;
+      if (!(effect instanceof KeyframeEffect)) return;
+      const copy = tr.animate(effect.getKeyframes(), effect.getTiming());
+      if (animation.startTime !== null) copy.startTime = animation.startTime;
+      else if (animation.currentTime !== null)
+        copy.currentTime = animation.currentTime;
     }
 
     /**
      * Slides each moved row from its old place to its new one, and fades new rows
-     * in. The old places include a running slide, so a quick next update starts
-     * from where the eye is. Gone rows vanish at once.
+     * in. A row whose layout place did not change keeps its running animations,
+     * so a live update during a slide does not restart its easing. A fade goes on
+     * wherever its row moves. Gone rows vanish at once.
      */
-    function animateMoves(before: Map<string, number>): void {
-      const plan = moves(before, rowTops());
+    function animateMoves(before: Map<string, RowPlace>): void {
+      const after = rowPlaces();
+      const plan = moves(
+        new Map([...before].map(([key, place]) => [key, place.top])),
+        new Map([...after].map(([key, place]) => [key, place.top])),
+      );
       for (const tr of byId("rows").querySelectorAll<HTMLElement>(
         "tr[data-key]",
       )) {
-        const move = plan.get(tr.dataset.key ?? "");
+        const key = tr.dataset.key ?? "";
+        const old = before.get(key);
+        const now = after.get(key);
+        if (!now) continue;
+        const stays = old !== undefined && old.offset === now.offset;
+        if (old) {
+          for (const animation of old.animations) {
+            if (stays || fades(animation)) continueAnimation(tr, animation);
+          }
+        }
+        const move = plan.get(key);
         if (move === undefined) continue;
-        tr.animate(
-          move === "new"
-            ? [{ opacity: 0 }, { opacity: 1 }]
-            : [{ transform: `translateY(${move}px)` }, { transform: "none" }],
-          { duration: 250, easing: "ease-out" },
-        );
+        if (move === "new") {
+          tr.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: 250,
+            easing: "ease-out",
+          });
+        } else if (!stays) {
+          tr.animate(
+            [{ transform: `translateY(${move}px)` }, { transform: "none" }],
+            { duration: 250, easing: "ease-out" },
+          );
+        }
       }
     }
 
@@ -1506,15 +1558,19 @@ export function openOverview(
       if (document.activeElement !== search) search.value = view.search;
       byId("footer").textContent =
         `Showing ${table.shown.length} of ${table.rows.length} agents.`;
-      const before =
-        animate && !reducedMotion.matches
-          ? rowTops()
-          : new Map<string, number>();
-      byId("rows").innerHTML = bodyHtml(table.groups, [
-        ...table.rows,
-        ...table.kin,
-      ]);
-      if (before.size) animateMoves(before);
+      const rows = byId("rows");
+      const html = bodyHtml(table.groups, [...table.rows, ...table.kin]);
+      // A render that changes no row leaves the rows and their running
+      // animations alone, so a live update does not restart a slide.
+      if (shownHtml.get(rows) !== html) {
+        const before =
+          animate && !reducedMotion.matches
+            ? rowPlaces()
+            : new Map<string, RowPlace>();
+        shownHtml.set(rows, html);
+        rows.innerHTML = html;
+        if (before.size) animateMoves(before);
+      }
       if (focused?.act && focused.id) {
         const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
         byId("rows").querySelector<HTMLElement>(selector)?.focus();

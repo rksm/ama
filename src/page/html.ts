@@ -108,6 +108,13 @@ export const ICONS = {
   collapse: `<path d="m7 4 5 5 5-5"/><path d="m7 20 5-5 5 5"/>`,
 };
 
+/**
+ * Copilot's accept button (copilot.ts) of a text editor. It shows while a
+ * suggestion does, and only on a touch screen, whose keyboard has no →
+ * (style.css).
+ */
+export const ACCEPT_BUTTON = `<button type="button" class="icon accept" title="Accept the suggestion" aria-label="Accept the suggestion" hidden><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.accept}</svg></button>`;
+
 /** A button that shows only an icon. Its label is both the tooltip and the name for screen readers. */
 export function iconButton(
   icon: keyof typeof ICONS,

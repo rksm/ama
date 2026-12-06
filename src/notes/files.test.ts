@@ -10,9 +10,11 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -39,28 +41,32 @@ import {
 const SLOW = 30_000;
 
 let dir: string;
+/** A folder outside the notes folder, for what a link points to. */
+let outside: string;
 /** Ends the test's watch. */
 let stop = () => {};
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ama-notes-files-"));
+  outside = await mkdtemp(join(tmpdir(), "ama-notes-outside-"));
 });
 afterEach(async () => {
   // The watch first: it makes a folder that went away.
   stop();
   await rm(dir, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
 });
 
-/** Writes a file of the folder in place, as Emacs does, with the folders that it needs. */
-function put(path: string, text: string | Uint8Array): void {
-  mkdirSync(dirname(join(dir, path)), { recursive: true });
-  writeFileSync(join(dir, path), text);
+/** Writes a file of the folder, or of `root`, in place, as Emacs does, with the folders that it needs. */
+function put(path: string, text: string | Uint8Array, root = dir): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
 }
 
 /** Writes a file whose last write is long ago, so it is quiet at once. */
-function putOld(path: string, text: string | Uint8Array): void {
-  put(path, text);
+function putOld(path: string, text: string | Uint8Array, root = dir): void {
+  put(path, text, root);
   const before = Date.now() / 1000 - 3600;
-  utimesSync(join(dir, path), before, before);
+  utimesSync(join(root, path), before, before);
 }
 
 const text = (path: string) => readFileSync(join(dir, path), "utf8");
@@ -111,6 +117,7 @@ describe("the walk", () => {
         "projects/tide.sync-conflict-20261204-080000-HIJKLMN.org",
       ],
       folders: expect.anything(),
+      linked: new Map(),
     });
   });
 
@@ -133,9 +140,11 @@ describe("the walk", () => {
     putOld("notes.md", "# No org\n");
     putOld("org", "");
     putOld("a.org.bak", "");
-    // Links, to a file and to a folder.
-    symlinkSync("a.org", join(dir, "link.org"));
-    symlinkSync("folder.org", join(dir, "linked"));
+    // Links to nothing, in a circle, to a file that is no org file, and
+    // with a name that is none.
+    symlinkSync("nowhere.org", join(dir, "gone.org"));
+    symlinkSync("circle.org", join(dir, "circle.org"));
+    symlinkSync("a.org", join(dir, "link.txt"));
     expect(await walkFolder(dir)).toEqual({
       files: new Map([
         ["a.org", expect.anything()],
@@ -146,7 +155,64 @@ describe("the walk", () => {
         ["", expect.anything()],
         ["folder.org", expect.anything()],
       ]),
+      linked: new Map(),
     });
+  });
+
+  test("follows a link to a file and a link to a folder, under the link's name", async () => {
+    putOld("a.org", "* A\n");
+    putOld("journal.txt", "* Journal\n", outside);
+    putOld("work/plan.org", "* Plan\n", outside);
+    putOld("work/deep/more.org", "* More\n", outside);
+    putOld("work/.hidden/no.org", "* No\n", outside);
+    symlinkSync(join(outside, "journal.txt"), join(dir, "journal.org"));
+    symlinkSync(join(outside, "work"), join(dir, "linked"));
+    const walk = await walkFolder(dir);
+    expect([...walk.files.keys()]).toEqual([
+      "a.org",
+      "journal.org",
+      "linked/deep/more.org",
+      "linked/plan.org",
+    ]);
+    const target = statSync(join(outside, "journal.txt"));
+    expect(walk.files.get("journal.org")).toEqual({
+      size: 10,
+      mtimeMs: target.mtimeMs,
+    });
+    expect([...walk.folders.keys()].sort()).toEqual([
+      "",
+      "linked",
+      "linked/deep",
+    ]);
+    // The folder of the linked file's target, and the linked folder.
+    const real = realpathSync(outside);
+    expect(walk.linked).toEqual(
+      new Map([
+        [real, false],
+        [join(real, "work"), true],
+      ]),
+    );
+  });
+
+  test("ends at a folder that is one of those above it again", async () => {
+    putOld("a.org", "* A\n");
+    putOld("sub/b.org", "* B\n");
+    // Back to the folder itself, and to a folder outside that leads back.
+    symlinkSync(dir, join(dir, "sub/up"));
+    symlinkSync(outside, join(dir, "out"));
+    symlinkSync(dir, join(outside, "back"));
+    putOld("c.org", "* C\n", outside);
+    const walk = await walkFolder(dir);
+    expect([...walk.files.keys()]).toEqual(["a.org", "out/c.org", "sub/b.org"]);
+  });
+
+  test("names the folder where the target of a link to nothing would be", async () => {
+    symlinkSync(join(outside, "later/plan.org"), join(dir, "plan.org"));
+    symlinkSync("nowhere.org", join(dir, "gone.org"));
+    const walk = await walkFolder(dir);
+    expect(walk.files.size).toBe(0);
+    // Not the folder itself, which its own watch sees.
+    expect(walk.linked).toEqual(new Map([[join(outside, "later"), false]]));
   });
 
   test("a folder that does not exist is an empty one", async () => {
@@ -154,6 +220,7 @@ describe("the walk", () => {
       files: new Map(),
       conflicts: [],
       folders: new Map(),
+      linked: new Map(),
     });
   });
 });
@@ -169,15 +236,26 @@ describe("the read", () => {
     );
   });
 
-  test("gives null without the file, and for a folder or a link of its name", async () => {
+  test("gives null without the file, and for a folder or a link to nothing of its name", async () => {
     putOld("a.org", "* A\n");
     mkdirSync(join(dir, "folder.org"));
-    symlinkSync("a.org", join(dir, "link.org"));
+    symlinkSync("nowhere.org", join(dir, "gone.org"));
+    symlinkSync("circle.org", join(dir, "circle.org"));
     expect(await readText(dir, "none.org")).toBeNull();
     expect(await readText(dir, "none/a.org")).toBeNull();
     expect(await readText(dir, "a.org/b.org")).toBeNull();
     expect(await readText(dir, "folder.org")).toBeNull();
-    expect(await readText(dir, "link.org")).toBeNull();
+    expect(await readText(dir, "gone.org")).toBeNull();
+    expect(await readText(dir, "circle.org")).toBeNull();
+  });
+
+  test("reads a link's target, with the stamp that the walk gives", async () => {
+    putOld("journal.txt", "* Journal\n", outside);
+    symlinkSync(join(outside, "journal.txt"), join(dir, "journal.org"));
+    const read = await readText(dir, "journal.org");
+    expect(read?.text).toBe("* Journal\n");
+    const walk = await walkFolder(dir);
+    expect(read?.stamp).toEqual(walk.files.get("journal.org") as Stamp);
   });
 
   test("keeps a text's bytes: line ends and a byte order mark", async () => {
@@ -302,15 +380,50 @@ describe("the write", () => {
     expect(everything()).toEqual(["folder.org"]);
   });
 
-  test("replaces no link", async () => {
-    putOld("a.org", "* A\n");
-    symlinkSync("a.org", join(dir, "link.org"));
-    expect(await writeText(dir, "link.org", "* B\n", "* A\n")).toBe(false);
-    await expect(writeText(dir, "link.org", "* B\n", null)).rejects.toThrow(
-      "link.org exists and is no plain file",
+  test("behind a link, replaces the link's target, and the link stays a link", async () => {
+    putOld("journal.txt", "* Journal\n", outside);
+    chmodSync(join(outside, "journal.txt"), 0o600);
+    symlinkSync(join(outside, "journal.txt"), join(dir, "journal.org"));
+    expect(
+      await writeText(dir, "journal.org", "* Journal\n* B\n", "* Journal\n"),
+    ).toBe(true);
+    expect(readFileSync(join(outside, "journal.txt"), "utf8")).toBe(
+      "* Journal\n* B\n",
     );
-    expect(text("a.org")).toBe("* A\n");
-    expect(everything()).toEqual(["a.org", "link.org"]);
+    expect(statSync(join(outside, "journal.txt")).mode & 0o777).toBe(0o600);
+    expect(lstatSync(join(dir, "journal.org")).isSymbolicLink()).toBe(true);
+    // The temporary file lay beside the target, and is gone.
+    expect(everything()).toEqual(["journal.org"]);
+    expect(readdirSync(outside)).toEqual(["journal.txt"]);
+    // A new file of that name is refused, as beside a plain file.
+    expect(await writeText(dir, "journal.org", "* C\n", null)).toBe(false);
+  });
+
+  test("writes a file of a linked folder into that folder", async () => {
+    putOld("work/plan.org", "* Plan\n", outside);
+    symlinkSync(join(outside, "work"), join(dir, "linked"));
+    expect(
+      await writeText(dir, "linked/plan.org", "* Plan B\n", "* Plan\n"),
+    ).toBe(true);
+    expect(await writeText(dir, "linked/new/n.org", "* New\n", null)).toBe(
+      true,
+    );
+    expect(readFileSync(join(outside, "work/plan.org"), "utf8")).toBe(
+      "* Plan B\n",
+    );
+    expect(readFileSync(join(outside, "work/new/n.org"), "utf8")).toBe(
+      "* New\n",
+    );
+    expect(lstatSync(join(dir, "linked")).isSymbolicLink()).toBe(true);
+  });
+
+  test("replaces no link to nothing", async () => {
+    symlinkSync("nowhere.org", join(dir, "gone.org"));
+    expect(await writeText(dir, "gone.org", "* B\n", "* A\n")).toBe(false);
+    await expect(writeText(dir, "gone.org", "* B\n", null)).rejects.toThrow(
+      "gone.org exists and is no plain file",
+    );
+    expect(everything()).toEqual(["gone.org"]);
   });
 });
 
@@ -621,6 +734,82 @@ describe("the watch", () => {
       put("c.org", "* C\n");
       await watch.untilKnown(["a.org", "b.org", "c.org"]);
       expect(ended.reports).toHaveLength(1);
+    },
+    SLOW,
+  );
+
+  test(
+    "reports a change behind a link to a file, and the link's end",
+    async () => {
+      putOld("a.org", "* A\n");
+      putOld("journal.txt", "* Journal\n", outside);
+      watch = watching();
+      await watch.started;
+      await watch.untilKnown(["a.org"]);
+
+      // The link shows as a file of its own name.
+      symlinkSync(join(outside, "journal.txt"), join(dir, "journal.org"));
+      await watch.untilKnown(["a.org", "journal.org"]);
+
+      // A write in place of the target, as Emacs does.
+      put("journal.txt", "* Journal\nmore\n", outside);
+      await watch.untilKnown(["a.org", "journal.org"]);
+
+      // A rename over the target, as Syncthing and ama do.
+      put("journal.tmp", "* Journal, renamed over\n", outside);
+      renameSync(join(outside, "journal.tmp"), join(outside, "journal.txt"));
+      await watch.untilKnown(["a.org", "journal.org"]);
+
+      // A write of ama through the link.
+      expect(
+        await writeText(
+          dir,
+          "journal.org",
+          "* Through the link\n",
+          "* Journal, renamed over\n",
+        ),
+      ).toBe(true);
+      await watch.untilKnown(["a.org", "journal.org"]);
+      expect(readFileSync(join(outside, "journal.txt"), "utf8")).toBe(
+        "* Through the link\n",
+      );
+
+      // The target goes, and comes back.
+      unlinkSync(join(outside, "journal.txt"));
+      await watch.untilKnown(["a.org"]);
+      put("journal.txt", "* Back\n", outside);
+      await watch.untilKnown(["a.org", "journal.org"]);
+
+      // The link goes.
+      unlinkSync(join(dir, "journal.org"));
+      await watch.untilKnown(["a.org"]);
+    },
+    SLOW,
+  );
+
+  test(
+    "reports a change in a linked folder and in its subfolders",
+    async () => {
+      putOld("work/plan.org", "* Plan\n", outside);
+      symlinkSync(join(outside, "work"), join(dir, "linked"));
+      watch = watching();
+      await watch.started;
+      await watch.untilKnown(["linked/plan.org"]);
+
+      put("work/plan.org", "* Plan\nmore\n", outside);
+      await watch.untilKnown(["linked/plan.org"]);
+
+      put("work/deep/more.org", "* More\n", outside);
+      await watch.untilKnown(["linked/deep/more.org", "linked/plan.org"]);
+
+      put("work/deep/more.org", "* More\nagain\n", outside);
+      await watch.untilKnown(["linked/deep/more.org", "linked/plan.org"]);
+
+      unlinkSync(join(outside, "work/plan.org"));
+      await watch.untilKnown(["linked/deep/more.org"]);
+
+      unlinkSync(join(dir, "linked"));
+      await watch.untilKnown([]);
     },
     SLOW,
   );
