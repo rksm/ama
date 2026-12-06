@@ -384,7 +384,7 @@ export class Stats {
           toRow(
             turn,
             cost,
-            price,
+            (model) => this.prices.of(model, own),
             agent,
             index(harnesses, harness),
             index(models, model),
