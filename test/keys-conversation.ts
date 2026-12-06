@@ -4928,6 +4928,56 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
   await press("ESC");
 });
 
+test("loading a clipped call in full keeps the divider of its cache miss", async () => {
+  // A subagent without a meta file: its page opens, and no list names it.
+  const sidechain = { isSidechain: true, agentId: "miss" };
+  const file = join(SUBAGENTS, "agent-miss.jsonl");
+  const assistant = (minute: number, id: string, content: unknown[]) =>
+    line({
+      ...sidechain,
+      timestamp: new Date(Date.UTC(2026, 11, 5, 19, minute)).toISOString(),
+      type: "assistant",
+      message: {
+        id,
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content,
+        stop_reason: "end_turn",
+        // Each call writes its prompt again: the second, after a pause, misses.
+        usage: {
+          input_tokens: 10,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 50_000 + minute,
+          output_tokens: 5,
+          cache_creation: { ephemeral_5m_input_tokens: 50_000 + minute },
+        },
+      },
+    });
+  const command = `echo ${"x".repeat(5000)}`;
+  await Bun.write(
+    file,
+    user("The task of miss.", sidechain) +
+      assistant(0, "m1", [{ type: "text", text: "First." }]) +
+      assistant(48, "m2", [
+        { type: "tool_use", id: "long", name: "Bash", input: { command } },
+      ]),
+  );
+  try {
+    await load(new URL(`${new URL(page).pathname}/subagents/miss`, base).href);
+    const misses = () =>
+      js<number>(`document.querySelectorAll("#entries .cache-miss").length`);
+    await waitFor(async () => (await misses()) === 1, "the divider");
+    // The call is the last block. w w loads its line in full first.
+    const keys = await blocks();
+    await selectBlock(keys.length - 1);
+    await press("w w");
+    await untilClipboard(`Bash: ${command}`);
+    expect(await misses()).toBe(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Closing. Runs last: y closes the stand-in, which the other checks use.
 

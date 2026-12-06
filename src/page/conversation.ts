@@ -1170,8 +1170,10 @@ export function openConversation(
       if (started !== epoch) return false;
       // Matched by `at` alone: a full load can number the line's items
       // differently, as it lacks the Pi branch divider at the start of a line.
+      // A cache miss's divider (n -1) is the reader's, not the line's, and stays.
       for (const [key, entry] of entries) {
-        if (entry.at === at || entry.at === previous) entries.delete(key);
+        if (entry.n >= 0 && (entry.at === at || entry.at === previous))
+          entries.delete(key);
       }
       for (const entry of line.entries) add(entry);
       update();
