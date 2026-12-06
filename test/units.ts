@@ -24,6 +24,7 @@ import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
+import { INBOX, routineStateDir } from "../src/runner/routines/store.ts";
 import { START, startRunner } from "../src/runner/runner.ts";
 import {
   ensureListener,
@@ -910,35 +911,68 @@ test("resume-after-boot resumes only the last reboot's agents, also with --force
   expect((await recordOf(left.id))?.run?.bootId).toBe(boot(1).AMA_BOOT_ID);
 }, 60_000);
 
-test("a routine's listener runs in a unit of its own, and the next look after its end finds the end once", async () => {
+test("a routine's listener puts its lines into the inbox, and the next look after an end of either side finds the end once", async () => {
   const session = env.AMA_SESSION as string;
-  const routine = name();
-  const dir = join(root, "routine");
-  const record = join(root, "record");
-  await mkdir(dir);
-  await mkdir(record);
-  // It prints no line: `ama routine event` comes with routines-core.
+  env.AMA_ROUTINES_DIR = join(root, "repo");
+  const routine = "pusher";
+  const dir = join(env.AMA_ROUTINES_DIR, routine);
+  const record = routineStateDir(session, routine, env);
+  await mkdir(dir, { recursive: true });
+  await mkdir(record, { recursive: true });
+  // It names its process group, which holds the event command, prints one
+  // event, and waits for the file stop.
   await writeFile(
     join(dir, "listen"),
-    '#!/bin/sh\necho "$AMA_ROUTINE_DIR" > seen\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
+    '#!/bin/sh\nps -o pgid= -p $$ > group\necho "$AMA_ROUTINE_DIR" > seen\necho \'{"id":"e1","title":"first"}\'\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
     { mode: 0o755 },
   );
   const look = () => ensureListener(session, routine, dir, record, env);
+  const ending = async () => {
+    let seen: Listener = "runs";
+    for (let i = 0; i < 250 && seen === "runs"; i++) {
+      await Bun.sleep(20);
+      seen = await look();
+    }
+    return seen;
+  };
+  const inbox = () => readFile(join(record, INBOX), "utf8").catch(() => "");
   try {
     expect(await look()).toBe("started");
-    expect(await look()).toBe("runs");
-    await writeFile(join(dir, "stop"), "");
-    let ended: Listener = "runs";
-    for (let i = 0; i < 250 && ended === "runs"; i++) {
+    for (let i = 0; i < 250 && !(await inbox()).includes('"e1"'); i++) {
       await Bun.sleep(20);
-      ended = await look();
     }
-    expect(ended).toEqual({
+    expect(await inbox()).toContain('"id":"e1"');
+    expect(await look()).toBe("runs");
+    expect((await readFile(join(dir, "seen"), "utf8")).trim()).toBe(record);
+
+    await writeFile(join(dir, "stop"), "");
+    expect(await ending()).toEqual({
       ended: expect.stringContaining("the listener ended with exit code 0"),
     });
-    expect((await readFile(join(dir, "seen"), "utf8")).trim()).toBe(record);
-    // The end freed the name, and the tick starts it again.
+
+    // The end freed the name, and the tick starts it again. An event
+    // command that dies ends the listener too, which would lose each line.
     await rm(join(dir, "stop"));
+    expect(await look()).toBe("started");
+    // The second e1 in the inbox shows that the new event command runs.
+    const twice = async () => (await inbox()).split('"e1"').length === 3;
+    for (let i = 0; i < 250 && !(await twice()); i++) await Bun.sleep(20);
+    const group = (await readFile(join(dir, "group"), "utf8")).trim();
+    // Its command line, unlike the shell's, starts with Bun.
+    const found = Bun.spawnSync([
+      "pgrep",
+      "-g",
+      group,
+      "-f",
+      `^${process.execPath} .*routine event`,
+    ]);
+    const pid = Number(found.stdout.toString().trim().split("\n")[0]);
+    expect(pid).toBeGreaterThan(0);
+    process.kill(pid, "SIGTERM");
+    expect(await ending()).toEqual({
+      ended: expect.stringContaining("ama routine event ended with exit code"),
+    });
+
     expect(await look()).toBe("started");
     await stopListener(session, routine, env);
     expect(await look()).toBe("started");

@@ -296,6 +296,7 @@ function unitVars(env: Env): Record<string, string> {
       "AMA_BUILD",
       "AMA_BUN",
       "AMA_OMNI",
+      "AMA_ROUTINES_DIR",
     ]
       .filter((key) => env[key])
       .map((key) => [key, env[key] as string]),

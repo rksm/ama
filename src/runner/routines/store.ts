@@ -1,0 +1,208 @@
+// ama's record of a routine, in the session's state folder next to agents/
+// (ROUTINES.org, "The repo and a routine's folder"): routines/<name>/ holds
+//
+// - routine.json: the record (RoutineRecord), written whole
+// - seen: the seen-list (P4), one event ID per line
+// - inbox.jsonl: pushed events that wait for the next tick (P22)
+// - events.jsonl: each new event with what the gate made of it
+// - checks.jsonl: one line per check
+// - runs/<n>.json: one file per run, written whole
+// - log.jsonl: the log book's entries
+//
+// Several short processes write here: the tick, a run's commands, and
+// Robert's. Each takes the routine's lock first (withLock), and writes a
+// file whole or adds a line.
+
+import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  type CheckLine,
+  type LogEntry,
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineRun,
+  routineNameError,
+} from "../../view/routines.ts";
+import { checkName, type Env, sessionsDir } from "../paths.ts";
+import { writeWhole } from "../record.ts";
+
+export const RECORD = "routine.json";
+export const SEEN = "seen";
+export const INBOX = "inbox.jsonl";
+export const EVENTS = "events.jsonl";
+export const CHECKS = "checks.jsonl";
+export const LOG = "log.jsonl";
+const RUNS = "runs";
+
+/** The folder of a routine's record in the session. */
+export function routineStateDir(
+  session: string,
+  name: string,
+  env: Env,
+): string {
+  checkName("session name", session);
+  const error = routineNameError(name);
+  if (error) throw new Error(error);
+  return join(sessionsDir(env), session, "routines", name);
+}
+
+/** The folder of all routines' records in the session. */
+export function routinesStateDir(session: string, env: Env): string {
+  checkName("session name", session);
+  return join(sessionsDir(env), session, "routines");
+}
+
+/**
+ * Runs `work` while it holds the routine's lock. A flock child holds the
+ * lock and lives until its stdin closes, so the kernel frees the lock also
+ * when this process dies (as src/live/apply.ts's lock).
+ */
+export async function withLock<T>(
+  dir: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  await mkdir(dir, { recursive: true });
+  const holder = Bun.spawn(
+    ["flock", join(dir, "lock"), "sh", "-c", "echo locked; exec cat"],
+    { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+  );
+  try {
+    const { value } = await holder.stdout.getReader().read();
+    if (!value) throw new Error(`flock could not take the lock of ${dir}`);
+    return await work();
+  } finally {
+    holder.stdin.end();
+  }
+}
+
+export async function readRoutineRecord(
+  dir: string,
+): Promise<RoutineRecord | null> {
+  return readJson<RoutineRecord>(join(dir, RECORD));
+}
+
+export async function writeRoutineRecord(
+  dir: string,
+  record: RoutineRecord,
+): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeWhole(join(dir, RECORD), record);
+}
+
+export async function readRun(
+  dir: string,
+  n: number,
+): Promise<RoutineRun | null> {
+  return readJson<RoutineRun>(join(dir, RUNS, `${n}.json`));
+}
+
+export async function writeRun(dir: string, run: RoutineRun): Promise<void> {
+  await mkdir(join(dir, RUNS), { recursive: true });
+  await writeWhole(join(dir, RUNS, `${run.n}.json`), run);
+}
+
+/** The newest `limit` runs, oldest first. */
+export async function readRuns(
+  dir: string,
+  limit: number,
+): Promise<RoutineRun[]> {
+  let names: string[] = [];
+  try {
+    names = await readdir(join(dir, RUNS));
+  } catch {
+    return [];
+  }
+  const numbers = names
+    .map((n) => /^(\d+)\.json$/.exec(n)?.[1])
+    .filter((n): n is string => n !== undefined)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .slice(-limit);
+  const runs = await Promise.all(numbers.map((n) => readRun(dir, n)));
+  return runs.filter((r): r is RoutineRun => r !== null);
+}
+
+/** Adds one JSON line per value to the file. */
+export async function addLines(
+  dir: string,
+  file: string,
+  values: unknown[],
+): Promise<void> {
+  if (values.length === 0) return;
+  await mkdir(dir, { recursive: true });
+  await appendFile(
+    join(dir, file),
+    values.map((v) => `${JSON.stringify(v)}\n`).join(""),
+  );
+}
+
+/**
+ * The JSON lines of the file, the newest `limit` of them, oldest first. A
+ * line that a crash cut short is skipped.
+ */
+export async function readLines<T>(
+  dir: string,
+  file: string,
+  limit = Infinity,
+): Promise<T[]> {
+  let text = "";
+  try {
+    text = await readFile(join(dir, file), "utf8");
+  } catch {
+    return [];
+  }
+  const values: T[] = [];
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      values.push(JSON.parse(line));
+    } catch {
+      // A line that a crash cut short.
+    }
+  }
+  return values.slice(-limit);
+}
+
+export const addLog = (dir: string, entries: LogEntry[]) =>
+  addLines(dir, LOG, entries);
+export const addCheck = (dir: string, check: CheckLine) =>
+  addLines(dir, CHECKS, [check]);
+export const addEvents = (dir: string, events: RoutineEvent[]) =>
+  addLines(dir, EVENTS, events);
+
+/** The seen-list (P4). */
+export async function readSeen(dir: string): Promise<Set<string>> {
+  let text = "";
+  try {
+    text = await readFile(join(dir, SEEN), "utf8");
+  } catch {
+    return new Set();
+  }
+  return new Set(text.split("\n").filter(Boolean));
+}
+
+// lessismore: the seen-list and events.jsonl grow for good, by one line per
+// new event. Revisit when a routine's files pass a few MB.
+export async function addSeen(dir: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await mkdir(dir, { recursive: true });
+  // An ID is one line: the watch script's IDs hold no line breaks (gate.ts).
+  await appendFile(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
+}
+
+async function readJson<T>(file: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(file, "utf8")) as T;
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return null;
+    throw new Error(`${file}: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Ends the process at the named point of the tick when AMA_TICK_CRASH names
+ * it, so that the crash check (test/routines.ts) cuts the tick at each step.
+ */
+export function crashPoint(env: Env, point: string): void {
+  if (env.AMA_TICK_CRASH === point) process.exit(137);
+}
