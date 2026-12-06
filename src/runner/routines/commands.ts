@@ -1,12 +1,11 @@
 // `ama routine …`: the machine commands of routines (ROUTINES.org). Robert's
-// own actions (pause, resume, run, event) write the record under the
-// routine's lock. A run's own command (done) only writes a request into the
+// own actions (pause, resume, run, commit) write the record under the
+// routine's lock, and a pushed event goes into the inbox under its own. A run's own command (done) only writes a request into the
 // run's outbox, which the tick takes (P26). `tick` is what the timer runs
 // each minute.
 
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -24,25 +23,30 @@ import { machineFlag, onMachine, UsageError } from "../commands.ts";
 import { type Env, sessionName } from "../paths.ts";
 import { parseLines } from "./check.ts";
 import {
+  atHead,
   ensureRepo,
   listRoutines,
+  parseSandbox,
   readRoutine,
+  readRoutineAtHead,
   readSandbox,
   repoDir,
   routineDir,
+  SANDBOX_FILE,
 } from "./files.ts";
-import { git, withRepo } from "./git.ts";
+import { commitPaths, git, withRepo } from "./git.ts";
 import { ownOutbox, writeRequest } from "./outbox.ts";
 import {
   addEvents,
-  addLines,
+  addInbox,
   addLog,
   CHECKS,
-  INBOX,
+  dropTaken,
   LOG,
   readLines,
   readRoutineRecord,
   readRuns,
+  takeInbox,
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
@@ -76,9 +80,18 @@ export const USAGE = `Usage:
       comes, as the watch script prints them: one object per line, each
       with an id. It refuses another line, and exits with 1 then. The next
       tick takes them through the gate.
+  ama routine commit NAME [-m TEXT] [--sandbox]
+      Commits the changes of the routine's folder, and with --sandbox those
+      of SANDBOX.yaml too. The tick sees a routine only as of the repo's
+      last commit (P27), so a change takes effect only once committed. It
+      refuses while a run is open, and a ROUTINE.md or SANDBOX.yaml that
+      does not parse.
   ama routine tick
       Does what is due for each routine that is on, and ends. A timer runs
-      it each minute.
+      it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
+      commit, and runs watch and listen from a copy of that commit's
+      scripts in ama's state folder, where ./state holds the scripts' own
+      notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
   ama routine done quiet|done|needs-you|failed [LINE...]
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
@@ -104,6 +117,8 @@ const OPTIONS = {
   until: { type: "string" },
   skip: { type: "boolean" },
   lines: { type: "string" },
+  message: { type: "string", short: "m" },
+  sandbox: { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -213,8 +228,8 @@ const COMMANDS: Record<string, Command> = {
       r.waiting = [];
       await addEvents(ctx.state, dropped);
       // The inbox's events have not passed the gate, so they leave no event line.
-      const inbox = await readLines(ctx.state, INBOX);
-      await rm(join(ctx.state, INBOX), { force: true });
+      const inbox = await takeInbox(ctx.state);
+      await dropTaken(ctx.state);
       return `Resumed, and dropped the ${dropped.length + inbox.length} events that the pause kept.`;
     });
   },
@@ -266,7 +281,7 @@ const COMMANDS: Record<string, Command> = {
         console.error(`ama routine event: ${lines.detail}`);
         return;
       }
-      await withLock(ctx.state, () => addLines(ctx.state, INBOX, lines));
+      await addInbox(ctx.state, lines);
       taken += lines.length;
     };
     for await (const chunk of Bun.stdin
@@ -283,6 +298,66 @@ const COMMANDS: Record<string, Command> = {
       `${name}: ${taken} events in the inbox${refused ? `, ${refused} lines refused` : ""}`,
     );
     return refused > 0 ? 1 : 0;
+  },
+
+  async commit(m, values, positionals) {
+    const name = oneName(m, positionals);
+    const ctx = routineContext(m, name);
+    return withLock(ctx.state, async () => {
+      // A run's changes are its own until its end, when ama commits or undoes them (P18).
+      const record = await readRoutineRecord(ctx.state);
+      if (record?.openRun)
+        throw new Error(
+          `run ${record.openRun} of ${name} is open: commit after its end`,
+        );
+      const read = await readRoutine(ctx.folder);
+      if (!read.settings)
+        throw new Error(`${name} is not committed: ${read.error}`);
+      const paths = [name];
+      if (values.sandbox) {
+        const sandbox = await Bun.file(join(m.repo, SANDBOX_FILE))
+          .text()
+          .catch(() => null);
+        if (sandbox !== null) {
+          try {
+            parseSandbox(sandbox);
+          } catch (err) {
+            throw new Error(
+              `${SANDBOX_FILE} is not committed: ${errorMessage(err)}`,
+            );
+          }
+        }
+        // A deleted SANDBOX.yaml is a change too, while the last commit has one.
+        if (
+          sandbox !== null ||
+          (await atHead(m.repo, SANDBOX_FILE, m.env)) !== null
+        )
+          paths.push(SANDBOX_FILE);
+      }
+      const text = values.message === undefined ? null : String(values.message);
+      const { commit, files } = await withRepo(m.repo, () =>
+        commitPaths(m.repo, paths, text ?? `Change ${name}`, m.env),
+      );
+      if (!commit) {
+        console.log(`${name}: nothing to commit`);
+        return 0;
+      }
+      const now = Date.now();
+      await addLog(ctx.state, [
+        {
+          at: now,
+          routine: name,
+          kind: "change",
+          by: "you",
+          run: null,
+          files: files.map((f) => relative(name, f)),
+          commit,
+          text,
+        },
+      ]);
+      console.log(`${name}: committed ${files.length} files in ${commit}`);
+      return 0;
+    });
   },
 
   async tick(m) {
@@ -365,21 +440,9 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       `${name} does not turn on: its ROUTINE.md names no ${missing.join(", ")}`,
     );
   await ensureRepo(m.repo, m.env);
-  await withRepo(m.repo, async () => {
-    await git(m.repo, ["add", "-A", "--", name], m.env);
-    const staged = await git(
-      m.repo,
-      ["diff", "--cached", "--name-only", "--", name],
-      m.env,
-    );
-    if (staged.trim()) {
-      await git(
-        m.repo,
-        ["commit", "--quiet", "-m", `Turn ${name} on`, "--", name],
-        m.env,
-      );
-    }
-  });
+  await withRepo(m.repo, () =>
+    commitPaths(m.repo, [name], `Turn ${name} on`, m.env),
+  );
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
@@ -418,14 +481,30 @@ export async function routineView(
   now: number,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
-  const [read, sandbox, record, checks, runs, log] = await Promise.all([
-    readRoutine(ctx.folder),
-    readSandbox(m.repo, name),
-    readRoutineRecord(ctx.state),
-    readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
-    readRuns(ctx.state, 20),
-    readLines<LogEntry>(ctx.state, LOG, 200),
-  ]);
+  const [read, sandbox, changed, record, checks, runs, log] = await Promise.all(
+    [
+      readRoutineAtHead(m.repo, name, m.env),
+      readSandbox(m.repo, name, m.env),
+      git(
+        m.repo,
+        [
+          "status",
+          "--porcelain",
+          "-z",
+          "--no-renames",
+          "--untracked-files=all",
+          "--",
+          name,
+          SANDBOX_FILE,
+        ],
+        m.env,
+      ).catch(() => ""),
+      readRoutineRecord(ctx.state),
+      readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
+      readRuns(ctx.state, 20),
+      readLines<LogEntry>(ctx.state, LOG, 200),
+    ],
+  );
   const open = runs.find((r) => r.n === record?.openRun);
   return {
     name,
@@ -433,6 +512,11 @@ export async function routineView(
     folder: ctx.folder,
     state: routineState(record, read.settings, now, open?.verdict ?? null),
     settings: read.settings,
+    // Each entry is "XY path".
+    changed: changed
+      .split("\0")
+      .filter(Boolean)
+      .map((e) => e.slice(3)),
     error: read.error ?? sandbox.error,
     sandbox: sandbox.sandbox,
     record,

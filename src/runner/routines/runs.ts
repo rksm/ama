@@ -32,7 +32,7 @@ import type { AgentRecord } from "../record.ts";
 import { writeWhole } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
 import { parseRoutine, ROUTINE_FILE } from "./files.ts";
-import { git, withRepo } from "./git.ts";
+import { commitPaths, git, withRepo } from "./git.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
@@ -446,6 +446,11 @@ function writable(routine: string, path: string): boolean {
  * undoes its changes of every other file, each of which becomes a script
  * change that waits for Robert (D14, P25). Returns the commit, or null when
  * the run changed nothing that stays.
+ *
+ * lessismore: every change in the working folder counts as the run's, also
+ * one that Robert or the keeper left uncommitted (`ama routine commit`): a
+ * script change becomes a request with its diff, and a memory.md change
+ * goes into the run's commit. Revisit when the keeper edits while runs are open.
  */
 export async function commitRun(
   ctx: RoutineContext,
@@ -455,7 +460,8 @@ export async function commitRun(
   const repo = join(ctx.folder, "..");
   if (!existsSync(join(repo, ".git"))) return { commit: null, log: [] };
   const name = ctx.name;
-  await git(repo, ["add", "-A", "--", name], ctx.env);
+  // Also a file that a .gitignore of the run's would hide.
+  await git(repo, ["add", "-A", "-f", "--", name], ctx.env);
   const changed = (
     await git(
       repo,
@@ -526,10 +532,8 @@ export async function commitRun(
   const kept = changed.filter(stays);
   if (kept.length === 0) return { commit: null, log };
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
-  await git(repo, ["commit", "--quiet", "-m", message, "--", ...kept], ctx.env);
-  const commit = (
-    await git(repo, ["rev-parse", "--short", "HEAD"], ctx.env)
-  ).trim();
+  const { commit } = await commitPaths(repo, kept, message, ctx.env);
+  if (!commit) return { commit: null, log };
   log.push({
     at: now,
     routine: name,

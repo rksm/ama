@@ -14,12 +14,16 @@
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
 //
+// The tick sees a routine only as of the repo's last commit (P27): it reads
+// ROUTINE.md and SANDBOX.yaml from there, and runs watch and listen from a
+// copy of that commit's scripts (scriptCopy), so a file that a run planted
+// in the working folder runs nowhere.
+//
 // The gate's results go into the files before the run starts, so a crash
 // at any point leaves the seen-list to make a second look harmless, and the
 // run's fixed ID to keep its start from running twice.
 
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -38,9 +42,10 @@ import { runCheck } from "./check.ts";
 import {
   LISTEN,
   listRoutines,
-  readRoutine,
+  readRoutineAtHead,
   readSandbox,
   routineDir,
+  scriptCopy,
   WATCH,
 } from "./files.ts";
 import {
@@ -61,13 +66,13 @@ import {
   addLog,
   addSeen,
   crashPoint,
-  INBOX,
+  dropTaken,
   listRecords,
-  readLines,
   readRoutineRecord,
   readRuns,
   readSeen,
   routineStateDir,
+  takeInbox,
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
@@ -129,8 +134,20 @@ export async function tickRoutine(
     let record = await readRoutineRecord(ctx.state);
     if (!record) return;
     const now = Date.now();
-    const { settings } = await readRoutine(ctx.folder);
-    const { sandbox } = await readSandbox(m.repo, name);
+    // The routine as of the repo's last commit (P27): its settings, and the
+    // copy of its scripts, which run there with the working folder's path.
+    const { settings } = await readRoutineAtHead(m.repo, name, ctx.env);
+    const { sandbox } = await readSandbox(m.repo, name, ctx.env);
+    const copy = await scriptCopy(m.repo, name, ctx.state, ctx.env);
+    const scripts: RoutineContext = {
+      ...ctx,
+      folder: copy ?? ctx.folder,
+      env: { ...ctx.env, AMA_ROUTINE_FOLDER: ctx.folder },
+    };
+    const hasWatch = copy !== null && existsSync(join(copy, WATCH));
+    const hasListen = copy !== null && existsSync(join(copy, LISTEN));
+    // Also for a routine that Robert removed or renamed.
+    if (!hasListen) await seams.stopListener(ctx);
 
     // The seen-list file takes the IDs that the last tick kept in the record.
     await addSeen(ctx.state, record.unseen);
@@ -153,13 +170,11 @@ export async function tickRoutine(
     // listener, and starts again only after the failed check's wait (P11).
     const log: LogEntry[] = [];
     const tells: Tell[] = [];
-    const hasWatch = existsSync(join(ctx.folder, WATCH));
-    const hasListen = existsSync(join(ctx.folder, LISTEN));
     const waited =
       record.failures === 0 ||
       now >= (record.lastCheck ?? 0) + failureWait(record.failures);
     if (hasListen && waited) {
-      const listener = await seams.ensureListener(ctx);
+      const listener = await seams.ensureListener(scripts);
       let failure: string | null = null;
       if (typeof listener === "object") {
         failure = listener.ended.trim().slice(-500) || "it ended";
@@ -206,9 +221,9 @@ export async function tickRoutine(
       let ms = 0;
       if (hasWatch) {
         const result = await runCheck(
-          join(ctx.folder, WATCH),
-          ctx.folder,
-          ctx.env,
+          join(scripts.folder, WATCH),
+          scripts.folder,
+          scripts.env,
         );
         ms = result.ms;
         if (result.ok)
@@ -240,7 +255,7 @@ export async function tickRoutine(
     }
 
     // 4. The events of the check and of the inbox.
-    const inbox = await readLines<EventLine>(ctx.state, INBOX);
+    const inbox = await takeInbox(ctx.state);
     items.push(
       ...inbox.map((line) => ({
         line,
@@ -305,7 +320,7 @@ export async function tickRoutine(
     await writeRoutineRecord(ctx.state, record);
     crashPoint(ctx.env, "record");
     await addEvents(ctx.state, decided);
-    if (inbox.length > 0) await rm(join(ctx.state, INBOX), { force: true });
+    if (inbox.length > 0) await dropTaken(ctx.state);
 
     // 6 and 7. The batch, and the run.
     if (

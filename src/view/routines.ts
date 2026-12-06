@@ -394,8 +394,14 @@ export interface RoutineView {
   /** The routine's folder. */
   folder: string;
   state: RoutineState;
-  /** The settings, or null when ROUTINE.md does not parse. */
+  /** The settings as of the repo's last commit, or null when ROUTINE.md does not parse (P27). */
   settings: RoutineSettings | null;
+  /**
+   * The files, named from the repo, in which the routine's folder or
+   * SANDBOX.yaml differs from the last commit: changes that take effect
+   * only once Robert or the keeper commits them (P27).
+   */
+  changed: string[];
   /** Why ROUTINE.md or SANDBOX.yaml does not parse, with the line, or null. */
   error: string | null;
   sandbox: SandboxEntry;

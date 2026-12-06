@@ -151,6 +151,7 @@ function view(
     folder: `/home/sample/projects/ai/routines/agent-1/${name}`,
     state: routineState(r, s, now, open?.verdict ?? null),
     settings: s,
+    changed: [],
     error: null,
     sandbox: DEFAULT_SANDBOX,
     record: r,

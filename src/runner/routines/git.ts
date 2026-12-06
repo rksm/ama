@@ -54,6 +54,36 @@ export async function git(
 }
 
 /**
+ * Commits the changes in `paths` (also of files that a .gitignore names),
+ * and only those. Returns the short commit and the changed files as git
+ * names them from the repo, or a null commit when nothing changed. Call it
+ * under withRepo.
+ */
+export async function commitPaths(
+  repo: string,
+  paths: string[],
+  message: string,
+  env: Env,
+): Promise<{ commit: string | null; files: string[] }> {
+  await git(repo, ["add", "-A", "-f", "--", ...paths], env);
+  const files = (
+    await git(
+      repo,
+      ["diff", "--cached", "--no-renames", "--name-only", "-z", "--", ...paths],
+      env,
+    )
+  )
+    .split("\0")
+    .filter(Boolean);
+  if (files.length === 0) return { commit: null, files };
+  await git(repo, ["commit", "--quiet", "-m", message, "--", ...paths], env);
+  const commit = (
+    await git(repo, ["rev-parse", "--short", "HEAD"], env)
+  ).trim();
+  return { commit, files };
+}
+
+/**
  * Runs `work` while it holds the repo's lock: the routines of a machine
  * share one git index, so one writer at a time.
  */

@@ -2,7 +2,7 @@
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckLine, RoutineRun } from "../../view/routines.ts";
@@ -196,6 +196,7 @@ test("a listener that ends is a failed check, and starts again only after the wa
   const folder = await routine(`${LIMITS}`, "true");
   await rm(join(folder, "watch"));
   await writeFile(join(folder, "listen"), "#!/bin/sh\n");
+  expect(await routineCommand(["commit", "bike-watch"], m.env)).toBe(0);
   let calls = 0;
   const ending: Seams = {
     ...seams,
@@ -222,6 +223,89 @@ test("a listener that ends is a failed check, and starts again only after the wa
   await tickRoutine(m, "bike-watch", seams);
   expect((await record()).failures).toBe(0);
 });
+
+test("the tick runs only the last commit's scripts, from a copy that a run's commit does not move (P27)", async () => {
+  const folder = await routine(
+    `every: 5m\ngate:\n  batch: 1h\n${LIMITS}`,
+    `echo "{\\"id\\":\\"$(cat ./state/n 2>/dev/null || echo 0)\\",\\"title\\":\\"$AMA_ROUTINE_FOLDER\\"}"; echo 1 > ./state/n`,
+  );
+  let stops = 0;
+  const watching: Seams = {
+    ...seams,
+    async stopListener() {
+      stops++;
+    },
+  };
+  const due = async () =>
+    writeFile(
+      join(state(), "routine.json"),
+      JSON.stringify({ ...(await record()), nextCheck: Date.now() - 1 }),
+    );
+  await tickRoutine(m, "bike-watch", watching);
+  // The script's notes outlive the copy, and it knows the working folder.
+  expect((await record()).waiting.map((e) => [e.id, e.title])).toEqual([
+    ["0", folder],
+  ]);
+  expect(stops).toBe(1);
+  const copies = async () => readdir(join(state(), "copy"));
+  const [first = ""] = await copies();
+
+  // A changed script takes effect only once committed.
+  await writeFile(
+    join(folder, "watch"),
+    '#!/bin/sh\necho \'{"id":"planted"}\'\n',
+  );
+  await due();
+  await tickRoutine(m, "bike-watch", watching);
+  expect((await record()).waiting.map((e) => e.id)).toEqual(["0", "1"]);
+  const view = JSON.parse(
+    await captured(() => routineCommand(["show", "bike-watch"], m.env)),
+  );
+  expect(view.changed).toEqual(["bike-watch/watch"]);
+
+  // A run's commit of memory.md keeps the copy; Robert's commit moves it.
+  await git(m.repo, ["checkout", "--", "bike-watch/watch"], m.env);
+  await writeFile(join(folder, "memory.md"), "learned\n");
+  await commitRun(
+    routineContext(m, "bike-watch"),
+    { n: 1, verdict: "quiet", line: null } as RoutineRun,
+    Date.now(),
+  );
+  await due();
+  await tickRoutine(m, "bike-watch", watching);
+  expect(await copies()).toEqual([first]);
+  await writeFile(join(folder, "watch"), '#!/bin/sh\necho \'{"id":"new"}\'\n');
+  expect(
+    await routineCommand(["commit", "bike-watch", "-m", "new watch"], m.env),
+  ).toBe(0);
+  await due();
+  await tickRoutine(m, "bike-watch", watching);
+  expect((await record()).waiting.map((e) => e.id)).toEqual(["0", "1", "new"]);
+  expect(await copies()).not.toEqual([first]);
+  expect((await copies()).length).toBe(1);
+
+  // No commit while a run is open.
+  await writeFile(
+    join(state(), "routine.json"),
+    JSON.stringify({ ...(await record()), openRun: 2 }),
+  );
+  expect(await routineCommand(["commit", "bike-watch"], m.env)).toBe(1);
+});
+
+/** What `work` prints on stdout. */
+async function captured(work: () => Promise<unknown>): Promise<string> {
+  const log = console.log;
+  let out = "";
+  console.log = (text: string) => {
+    out += `${text}\n`;
+  };
+  try {
+    await work();
+  } finally {
+    console.log = log;
+  }
+  return out;
+}
 
 test("ama routine event puts each line into the inbox as it comes", async () => {
   await routine(`every: 5m\n${LIMITS}`, "true");
