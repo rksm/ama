@@ -902,9 +902,12 @@
   .cache-miss .who {
     font: 12px / 18px var(--mono);
     color: light-dark(#7a4600, #f0b35c);
+    text-align: center;
   }
+  /* A text too long for one line wraps between short rules. */
   .cache-miss > .head::before,
   .cache-miss > .head::after {
+    min-width: 2ch;
     border-top: 1px dashed light-dark(#d98a00, #f0b35c);
   }
   /* A harness switch's divider names both sides, and on a phone only the side that it went to (entryNode). */

@@ -75,9 +75,9 @@ import type { Pin } from "../view/pins.ts";
 import {
   modelQuota,
   poolName,
-  type QuotaPrice,
   quotaTime,
   shownWindow,
+  snapshotPrice,
   windowLabel,
   windowShort,
 } from "../view/quota.ts";
@@ -3198,9 +3198,8 @@ export function openConversation(
           if (entry.merge) return mergeNode(entry, entry.merge);
           if (entry.miss) {
             const node = el("div", "divider cache-miss");
-            node.append(
-              head(missText(entry.miss, missPrice(entry.miss)), entry.time),
-            );
+            // As in the mockup, without a clock: the call's reply shows it.
+            node.append(head(missLabel(entry.miss), null));
             return node;
           }
           const node = el("div", "divider");
@@ -3248,10 +3247,23 @@ export function openConversation(
       }
     }
 
-    // TODO(cache-state's lookup): the price of the miss's model from the
-    // quota snapshot's prices, once the page store keeps them.
-    function missPrice(_miss: CacheMiss): QuotaPrice | null {
-      return null;
+    /**
+     * A cache miss's text, with the dollars once the quota brought the
+     * prices (store.prices).
+     */
+    function missLabel(miss: CacheMiss): string {
+      const price = miss.model ? snapshotPrice(miss.model, store.prices) : null;
+      return missText(miss, price);
+    }
+
+    /** The prices came after the dividers: they name their dollars now. */
+    function renderMissLabels(): void {
+      for (const { block, node } of nodes.values()) {
+        const entry = block.kind === "entry" ? block.entry : null;
+        const who = node.querySelector(".who");
+        if (entry?.kind === "divider" && entry.miss && who)
+          who.textContent = missLabel(entry.miss);
+      }
     }
 
     /**
@@ -7151,6 +7163,7 @@ export function openConversation(
     const changed = (change?: Change) => {
       if (change?.type === "quota") {
         renderQuota();
+        renderMissLabels();
         fitBar();
         return;
       }
