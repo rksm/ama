@@ -18,6 +18,7 @@ import {
   sessionName,
 } from "./runner/paths.ts";
 import { quotaCommand } from "./runner/quota.ts";
+import { webhookCommand } from "./runner/routines/webhook.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
 import { appCommand } from "./server/app.ts";
@@ -32,6 +33,9 @@ import { errorMessage } from "./shared/errors.ts";
 const args = process.argv.slice(2);
 if (args[0] === "run") {
   process.exit(await runCommand(args.slice(1), process.env));
+}
+if (args[0] === "routine" && args[1] === "webhook") {
+  process.exit(await webhookCommand(args.slice(2), process.env));
 }
 if (args[0] === "agent" || args[0] === "workspace") {
   process.exit(await machineCommand(args, process.env));

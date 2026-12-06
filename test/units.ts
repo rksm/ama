@@ -25,7 +25,13 @@ import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { START, startRunner } from "../src/runner/runner.ts";
-import { killUnit, unitState } from "../src/runner/units.ts";
+import {
+  ensureListener,
+  killUnit,
+  type Listener,
+  stopListener,
+  unitState,
+} from "../src/runner/units.ts";
 import { DEFAULT_TODO } from "../src/shared/org.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
@@ -903,3 +909,40 @@ test("resume-after-boot resumes only the last reboot's agents, also with --force
   expect(automatic.stderr).toContain("ran already");
   expect((await recordOf(left.id))?.run?.bootId).toBe(boot(1).AMA_BOOT_ID);
 }, 60_000);
+
+test("a routine's listener runs in a unit of its own, and the next look after its end finds the end once", async () => {
+  const session = env.AMA_SESSION as string;
+  const routine = name();
+  const dir = join(root, "routine");
+  const record = join(root, "record");
+  await mkdir(dir);
+  await mkdir(record);
+  // It prints no line: `ama routine event` comes with routines-core.
+  await writeFile(
+    join(dir, "listen"),
+    '#!/bin/sh\necho "$AMA_ROUTINE_DIR" > seen\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
+    { mode: 0o755 },
+  );
+  const look = () => ensureListener(session, routine, dir, record, env);
+  try {
+    expect(await look()).toBe("started");
+    expect(await look()).toBe("runs");
+    await writeFile(join(dir, "stop"), "");
+    let ended: Listener = "runs";
+    for (let i = 0; i < 250 && ended === "runs"; i++) {
+      await Bun.sleep(20);
+      ended = await look();
+    }
+    expect(ended).toEqual({
+      ended: expect.stringContaining("the listener ended with exit code 0"),
+    });
+    expect((await readFile(join(dir, "seen"), "utf8")).trim()).toBe(record);
+    // The end freed the name, and the tick starts it again.
+    await rm(join(dir, "stop"));
+    expect(await look()).toBe("started");
+    await stopListener(session, routine, env);
+    expect(await look()).toBe("started");
+  } finally {
+    await stopListener(session, routine, env);
+  }
+}, 30_000);

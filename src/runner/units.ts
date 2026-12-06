@@ -209,13 +209,18 @@ export async function unitRuns(
  * a process, as after a holder that crashed, or a program that launchd could
  * not start and tries again (E11).
  */
-export async function unitState(
+export function unitState(
   session: string,
   id: string,
   env: Env,
 ): Promise<string> {
+  return stateOf(unitName(session, id), env);
+}
+
+/** The state of the unit or job of this name, as unitState says it. */
+async function stateOf(unit: string, env: Env): Promise<string> {
   if (LAUNCHD) {
-    const { stdout } = await launchctl(["print", job(session, id)], env);
+    const { stdout } = await launchctl(["print", job(unit)], env);
     // Its own lines come first, at one tab, before those of its parts.
     const state = /^\tstate = (.*)$/m.exec(stdout)?.[1];
     if (state === undefined) return "inactive";
@@ -223,10 +228,7 @@ export async function unitState(
     const ran = !/^\tlast exit code = \(never exited\)$/m.test(stdout);
     return state === "spawn scheduled" && !ran ? "activating" : "failed";
   }
-  return (
-    (await systemctl(["is-active", unitName(session, id)], env)).trim() ||
-    "inactive"
-  );
+  return (await systemctl(["is-active", unit], env)).trim() || "inactive";
 }
 
 /**
@@ -242,18 +244,7 @@ export async function startUnit(
   cwd: string,
   env: Env,
 ): Promise<void> {
-  const vars = Object.fromEntries(
-    [
-      "AMA_STATE_DIR",
-      "AMA_RUNTIME_DIR",
-      "AMA_BOOT_ID",
-      "AMA_BUILD",
-      "AMA_BUN",
-      "AMA_OMNI",
-    ]
-      .filter((key) => env[key])
-      .map((key) => [key, env[key] as string]),
-  );
+  const vars = unitVars(env);
   const command = [
     // The holder, from the package's build that the launcher names, so that
     // it changes only with the package (BRIEF.org, "The runner: holder and
@@ -293,6 +284,38 @@ export async function startUnit(
   throw new Error(`systemd-run failed: ${stderr.trim()}`);
 }
 
+/** The caller's variables that a unit needs and inherits not. */
+function unitVars(env: Env): Record<string, string> {
+  return Object.fromEntries(
+    [
+      "AMA_STATE_DIR",
+      "AMA_RUNTIME_DIR",
+      "AMA_BOOT_ID",
+      "AMA_BUILD",
+      "AMA_BUN",
+      "AMA_OMNI",
+    ]
+      .filter((key) => env[key])
+      .map((key) => [key, env[key] as string]),
+  );
+}
+
+/** The PATH that nix-darwin gives a shell, as nix/module.nix gives the dashboard's launchd agent. */
+function launchdPath(env: Env): string {
+  return [
+    `${env.HOME ?? ""}/.nix-profile/bin`,
+    `/etc/profiles/per-user/${env.USER ?? ""}/bin`,
+    "/run/current-system/sw/bin",
+    "/nix/var/nix/profiles/default/bin",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+  ].join(":");
+}
+
 /**
  * Starts the runner as a launchd job of the user's Background domain, which
  * outlives the session that started it, the dashboard's own job in the GUI
@@ -314,29 +337,12 @@ async function startJob(
     throw new Error("launchctl is not in the PATH");
   }
   const dir = agentDir(sessionPaths(session, env), id);
-  const home = env.HOME ?? "";
-  const user = env.USER ?? "";
   const definition = join(dir, "launchd.plist");
   await writePlist(definition, {
     Label: unitName(session, id),
     ProgramArguments: command,
     WorkingDirectory: cwd,
-    EnvironmentVariables: {
-      ...vars,
-      // As nix/module.nix gives the dashboard's launchd agent.
-      PATH: [
-        `${home}/.nix-profile/bin`,
-        `/etc/profiles/per-user/${user}/bin`,
-        "/run/current-system/sw/bin",
-        "/nix/var/nix/profiles/default/bin",
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-      ].join(":"),
-    },
+    EnvironmentVariables: { ...vars, PATH: launchdPath(env) },
     // Without it, launchd refuses the job in the Background domain.
     LimitLoadToSessionType: "Background",
     RunAtLoad: true,
@@ -352,7 +358,7 @@ async function startJob(
   // job when it ends, so only a crash leaves one. Revisit when two resumes
   // meet a crashed runner.
   if (loaded.code !== 0 && (await unitState(session, id, env)) === "failed") {
-    await launchctl(["bootout", job(session, id)], env);
+    await launchctl(["bootout", job(unitName(session, id))], env);
     loaded = await bootstrap();
   }
   if (loaded.code === 0 || (await unitRuns(session, id, env))) return;
@@ -373,7 +379,7 @@ export async function endOwnUnit(
   env: Env,
 ): Promise<void> {
   if (LAUNCHD && env.XPC_SERVICE_NAME === unitName(session, id)) {
-    await launchctl(["bootout", job(session, id)], env);
+    await launchctl(["bootout", job(unitName(session, id))], env);
   }
 }
 
@@ -384,17 +390,18 @@ export async function endOwnUnit(
  * SIGTERM (E5). On macOS, a process that left the job's process group
  * outlives the kill. Does nothing when no unit is there.
  */
-export async function killUnit(
-  session: string,
-  id: string,
-  env: Env,
-): Promise<void> {
-  if ((await unitState(session, id, env)) === "inactive") return;
+export function killUnit(session: string, id: string, env: Env): Promise<void> {
+  return killNamed(unitName(session, id), env);
+}
+
+/** Ends the unit or job of this name, as killUnit says. */
+async function killNamed(unit: string, env: Env): Promise<void> {
+  if ((await stateOf(unit, env)) === "inactive") return;
   if (LAUNCHD) {
     // The holder leads the job's process group, and launchd would send the
     // rest of it only SIGTERM, which a logic that hangs never takes (E11).
     // So the whole group goes, and the bootout frees the name.
-    const { stdout } = await launchctl(["print", job(session, id)], env);
+    const { stdout } = await launchctl(["print", job(unit)], env);
     const pid = /^\tpid = (\d+)$/m.exec(stdout)?.[1];
     if (pid) {
       try {
@@ -403,14 +410,18 @@ export async function killUnit(
         // It ended meanwhile.
       }
     }
-    await launchctl(["bootout", job(session, id)], env);
+    await launchctl(["bootout", job(unit)], env);
   } else {
-    await systemctl(["kill", "--signal=KILL", unitName(session, id)], env);
+    await systemctl(["kill", "--signal=KILL", unit], env);
   }
   const deadline = Date.now() + GONE_WAIT_MS;
-  while ((await unitState(session, id, env)) !== "inactive") {
+  for (let state = ""; state !== "inactive"; state = await stateOf(unit, env)) {
+    // A unit without --collect, as a listener's, stays failed after the kill.
+    if (state === "failed" && !LAUNCHD) {
+      await systemctl(["reset-failed", unit], env);
+    }
     if (Date.now() > deadline) {
-      throw new Error(`the unit ${unitName(session, id)} does not go away`);
+      throw new Error(`the unit ${unit} does not go away`);
     }
     await Bun.sleep(20);
   }
@@ -455,6 +466,120 @@ async function cgroupFree(
   }
 }
 
+/** The unit of a routine's listener: ama-listen-<session>_<routine>. */
+export const listenerName = (session: string, routine: string) =>
+  `ama-listen-${session}_${routine}${LAUNCHD ? "" : ".service"}`;
+
+/** Whether the routine's listener ran on, started now, or ended, with its last lines. */
+export type Listener = "runs" | "started" | { ended: string };
+
+/**
+ * Makes sure that the routine's listener runs (ROUTINES.org, "Pushed
+ * events", P22). The unit runs the folder's `listen`, and each line that it
+ * prints goes to `ama routine event <routine>`, which puts it into the inbox.
+ * The unit ends with a failure whenever `listen` ends, and stays so: systemd
+ * keeps a failed unit that started without --collect, and launchd keeps a
+ * job that exited. So the tick learns of an end, also of one with exit code
+ * 0. A reboot removes the unit, which is no end of the listener. An end
+ * frees the name and starts nothing, so that the tick starts the listener
+ * again after the waits of a failed check (P11). `record` is ama's record
+ * folder of the routine: the listener gets it as AMA_ROUTINE_DIR, and its
+ * log and a launchd job's definition go there.
+ */
+export async function ensureListener(
+  session: string,
+  routine: string,
+  folder: string,
+  record: string,
+  env: Env,
+): Promise<Listener> {
+  const unit = listenerName(session, routine);
+  const state = await stateOf(unit, env);
+  // A unit that ends is failed at the next look.
+  if (LIVE_STATES.includes(state) || state === "deactivating") return "runs";
+  if (state === "failed") {
+    const log = await readFile(join(record, LISTEN_LOG), "utf8").catch(
+      () => "",
+    );
+    await killNamed(unit, env);
+    return { ended: log.trimEnd().split("\n").slice(-5).join("\n") };
+  }
+  const vars = {
+    ...unitVars(env),
+    AMA_SESSION: session,
+    AMA_ROUTINE_DIR: record,
+  };
+  // The errors of each start go to a log of their own, in place of the
+  // journal, which loses the unit of a line whose process ended at once.
+  // The event command runs this code, so a listener moves to a live commit
+  // only at its next start.
+  // lessismore: the log grows while the listener runs. Revisit when a
+  // listener writes much to stderr.
+  const command = [
+    "/bin/sh",
+    "-c",
+    `exec 2>"$AMA_ROUTINE_DIR/${LISTEN_LOG}"; { ./listen; echo "the listener ended with exit code $?" >&2; } | "$@"; exit 1`,
+    "ama-listen",
+    ...SELF,
+    "routine",
+    "event",
+    routine,
+    "--session",
+    session,
+  ];
+  if (LAUNCHD) {
+    const definition = join(record, "listen.plist");
+    await writePlist(definition, {
+      Label: unit,
+      ProgramArguments: command,
+      WorkingDirectory: folder,
+      EnvironmentVariables: { ...vars, PATH: launchdPath(env) },
+      LimitLoadToSessionType: "Background",
+      RunAtLoad: true,
+    });
+    const loaded = await launchctl(
+      ["bootstrap", `user/${process.getuid?.()}`, definition],
+      env,
+    );
+    if (loaded.code !== 0) {
+      throw new Error(`launchctl bootstrap failed: ${loaded.stderr.trim()}`);
+    }
+    return "started";
+  }
+  const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
+  if (!systemdRun) throw new Error("systemd-run is not in the PATH");
+  const child = Bun.spawn(
+    [
+      systemdRun,
+      "--user",
+      "--quiet",
+      `--unit=${unit}`,
+      `--working-directory=${folder}`,
+      ...Object.entries(vars).map(([key, value]) => `--setenv=${key}=${value}`),
+      ...command,
+    ],
+    { env: env as Record<string, string>, stdout: "ignore", stderr: "pipe" },
+  );
+  const [stderr, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`systemd-run failed: ${stderr.trim()}`);
+  return "started";
+}
+
+/** Ends the routine's listener, such as for a routine that Robert turned off. */
+export function stopListener(
+  session: string,
+  routine: string,
+  env: Env,
+): Promise<void> {
+  return killNamed(listenerName(session, routine), env);
+}
+
+/** The file in a routine's record folder that takes the errors of its listener's last start. */
+const LISTEN_LOG = "listen.log";
+
 /** Sends SIGTERM to the runner alone, which then closes the agent. */
 export async function terminateRunner(
   session: string,
@@ -462,7 +587,7 @@ export async function terminateRunner(
   env: Env,
 ): Promise<void> {
   if (LAUNCHD) {
-    await launchctl(["kill", "SIGTERM", job(session, id)], env);
+    await launchctl(["kill", "SIGTERM", job(unitName(session, id))], env);
     return;
   }
   await systemctl(
@@ -567,9 +692,8 @@ async function systemState(env: Env): Promise<string | null> {
   }
 }
 
-/** The agent's job in launchd: user/<uid>/<label>. */
-const job = (session: string, id: string) =>
-  `user/${process.getuid?.()}/${unitName(session, id)}`;
+/** A job of the user's Background domain in launchd: user/<uid>/<label>. */
+const job = (label: string) => `user/${process.getuid?.()}/${label}`;
 
 /** The dashboard's agent in launchd: gui/<uid>/<label>. */
 const serviceJob = (label: string) => `gui/${process.getuid?.()}/${label}`;
