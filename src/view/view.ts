@@ -988,6 +988,14 @@ export type CacheState =
   | { kind: "warm"; until: number; soon: boolean }
   | { kind: "cold"; tokens: number };
 
+/** The clock time when a cache expires, such as "00:30": it lives an hour at most, so the time names no day, also past midnight. */
+export function cacheClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function cacheState(
   cache: CacheCall,
   working: boolean,

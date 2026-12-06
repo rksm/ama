@@ -86,6 +86,7 @@ import { fmt } from "../view/stats.ts";
 import {
   age,
   buildView,
+  cacheClock,
   cacheState,
   canMarkUnread,
   contextTitle,
@@ -1882,7 +1883,7 @@ export function openConversation(
         segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
       } else if (state.kind === "warm") {
         const left = `${Math.ceil((state.until - now) / 60_000)}m`;
-        const until = quotaTime(state.until, now);
+        const until = cacheClock(state.until);
         // The text shortens with an ellipsis where the line has no room (.clip).
         const text = el("span", "clip");
         text.append(
