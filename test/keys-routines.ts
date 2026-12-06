@@ -328,7 +328,9 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
 
   // The opened routine says what it used of its limits, and what holds it.
   await load(new URL("routines/local/rss-digest", base).href);
-  await until(`document.querySelector("${OPENED} #title")`);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
+  );
   const page = await text(OPENED);
   expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
   expect(page).toContain("4 events wait: 2 of 2 runs today.");

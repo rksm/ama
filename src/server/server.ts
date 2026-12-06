@@ -1176,11 +1176,18 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.respond(req) ??
         errorResponse(404, "Not found"),
-      "/api/routines/:machine/:name/:action": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        options.routines?.act(req, req.params) ??
-        errorResponse(404, "Not found"),
+      "/api/routines/:machine/:name/:action": (req, server) => {
+        const rejected =
+          checkHost(req, server.port, tailnet) ?? checkAction(req);
+        if (rejected) return rejected;
+        // A start, the keeper, or a correction waits for an agent's
+        // program; the machine command's own timeout bounds it.
+        server.timeout(req, 0);
+        return (
+          options.routines?.act(req, req.params) ??
+          errorResponse(404, "Not found")
+        );
+      },
       "/api/quota/policy": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.quota?.respondPolicy(req) ??
