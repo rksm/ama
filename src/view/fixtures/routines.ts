@@ -55,6 +55,7 @@ function record(
     runs: 0,
     keeper: `${name}-keeper`,
     use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    readUntil: now - 3 * HOUR,
     keeperTold: null,
     limit: null,
     ...over,
@@ -162,6 +163,8 @@ function view(
     checks: [],
     runs,
     log: [],
+    memory: null,
+    changes: [],
     ...rest,
   };
 }
@@ -231,6 +234,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
         domains: ["api.fastmail.com"],
       },
       runs: mailRuns,
+      memory:
+        "# What mail-filer learned\n\n- Stadtwerke invoices go to Documents/Haus/Nebenkosten/.\n- Tax letters go to Documents/Steuer/<year>/, by the year that they name.\n- Newsletters from the bank carry no document.\n",
       checks: checks(now, 5 * MIN, 6 * HOUR, 40, (i, c) =>
         i === 50
           ? {
@@ -254,6 +259,18 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           files: ["memory.md"],
           commit: "9e0f2a1",
           text: null,
+        },
+        // After Robert's correction of run 30 (step 8).
+        {
+          at: now - 2 * HOUR + 30 * MIN,
+          routine: "mail-filer",
+          kind: "change",
+          by: "correction",
+          run: 30,
+          files: ["memory.md"],
+          commit: "4c1d7b2",
+          text: "Learned",
+          diff: "--- a/memory.md\n+++ b/memory.md\n@@ -4,0 +5 @@\n+- Letters of the car insurance go to Documents/Auto/Versicherung/, not Documents/Auto/.\n",
         },
       ],
     },
@@ -314,6 +331,26 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     {
       runs: bikeRuns,
+      changes: [
+        {
+          id: "c-3",
+          run: 7,
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+          diff: '--- a/watch\n+++ b/watch\n@@ -4,3 +4,4 @@ SOURCES = [\n   "kleinanzeigen.de",\n   "ebay.de",\n   "rebuy.de",\n+  "willhaben.at",\n ]\n',
+          at: now - 4 * HOUR,
+          approver: {
+            model: "opus",
+            yes: false,
+            reason:
+              "The new source sends the listings' text to a model it does not know.",
+          },
+          state: "asks",
+          commit: null,
+        },
+      ],
+      memory:
+        "# The bike\n\nCube Nuroad Pro, 58 cm, olive, frame number WCU 2871 4410.\nA brown Brooks saddle, a dent in the top tube.\n\n# Listings that are not it\n\n- Kleinanzeigen 2690: Leipzig, 520 €, another frame number.\n",
       // 288 checks over 6 days, one each 30 minutes: the 48th and the 144th
       // ran 5 and 3 days ago, and woke runs 6 and 7.
       checks: checks(now, 30 * MIN, 6 * DAY, 210, (i, c) =>
@@ -347,12 +384,21 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
         },
         ...bikeRuns.map((r) => logRun("bike-watch", r)),
         {
+          at: now - 4 * HOUR,
+          routine: "bike-watch",
+          kind: "asks",
+          change: "c-3",
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+        },
+        {
           at: now - 3 * DAY + MIN,
           routine: "bike-watch",
           kind: "told",
           why: "needs-you",
           text: "bike-watch asks: is this your bike?",
           run: 7,
+          delivery: "sent",
         },
       ],
     },
@@ -413,6 +459,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           why: "urgent",
           text: "cli-proxy-api on agent-1 does not answer",
           run: null,
+          delivery: "failed",
+          error: "Telegram answered 502 Bad Gateway",
         },
         {
           at: now - 5 * HOUR,

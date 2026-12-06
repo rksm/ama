@@ -243,6 +243,8 @@ export interface RoutineRecord {
   keeperTold: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
+  /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
+  readUntil: number;
   /**
    * The limit that kept the last tick from starting a run, such as "2 of 2
    * runs today", or null. A routine with waiting events and a limit is
@@ -385,6 +387,8 @@ export type LogEntry = {
       commit: string;
       /** "Learned" after a correction; the approver's or the run's reason. */
       text: string | null;
+      /** The commit's diff, which the log book shows with its undo, when the machine sends it. */
+      diff?: string;
     }
   /** ama undid a run's change of a closed file, and made it a request (P18). */
   | { kind: "undone"; run: number; file: string; change: string }
@@ -461,6 +465,10 @@ export interface RoutineView {
   runs: RoutineRun[];
   /** The newest entries of the log book, newest last. */
   log: LogEntry[];
+  /** The text of memory.md, or null when the routine has none. */
+  memory: string | null;
+  /** The script changes that wait for Robert, and the newest others, newest last. */
+  changes: ScriptChange[];
 }
 
 // ---------------------------------------------------------------------------
