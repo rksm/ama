@@ -2273,19 +2273,14 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
       e.kind !== "rewind" &&
       !compRanges.some((r) => e.at > r.after && e.at < r.at),
   );
-  // The second call's miss is the reader's, not the parser's (misses.ts). It
-  // compares with the call that the rewind went back to, not a dropped one,
-  // as the stats do.
-  expect(activeComp.some((e) => e.kind === "divider" && !e.miss)).toBe(false);
-  expect(
-    activeComp.flatMap((e) => (e.kind === "divider" && e.miss) || []),
-  ).toMatchObject([{ lost: 1_863, cause: "unexplained" }]);
+  // The call after the rewind compares with nothing (misses.ts), and the
+  // parser makes no divider of its own for it.
+  expect(activeComp.some((e) => e.kind === "divider")).toBe(false);
   expect(
     activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
   ).toEqual(["0", "2"]);
-  // Following from the rewind's line, or from the call after it, finds the
-  // same miss: the seed before `from` holds the call that the rewind went
-  // back to, not the last call in the file.
+  // Following from the rewind's line, or from the call after it, finds no
+  // miss either: the seed before `from` ends with the rewind.
   const compLines = readFileSync(comp.path, "utf8").split("\n");
   const lineStart = (n: number) =>
     compLines.slice(0, n).reduce((at, l) => at + Buffer.byteLength(l) + 1, 0);
@@ -2296,14 +2291,49 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
     );
     try {
       await until(() => got.some((e) => e.kind === "reply"));
-      expect(
-        got.flatMap((e) => (e.kind === "divider" && e.miss) || []),
-      ).toMatchObject([{ lost: 1_863, cause: "unexplained" }]);
+      expect(got.filter((e) => e.kind === "divider")).toEqual([]);
     } finally {
       follower.stop();
       await follower.ended;
     }
   }
+
+  // An edit of step 2, twice, each back to step 1's call: the first call
+  // after each edit compares with nothing, on the page and in the stats.
+  const agyCall = (step: number, input: number, read: number, minute: number) =>
+    `${JSON.stringify({
+      step_index: step,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: `2026-11-26T16:0${minute}:00Z`,
+      model: "gemini-3.8-flash-high",
+      input_tokens: input,
+      cache_read_tokens: read,
+      output_tokens: 10,
+      content: "OK",
+    })}\n`;
+  const edits = await writeAgy(
+    "agy-double-edit",
+    stepLine(0, "first") +
+      agyCall(1, 40_000, 0, 0) +
+      stepLine(2, "second") +
+      agyCall(3, 90_000, 40_000, 1) +
+      stepLine(2, "second, edited") +
+      agyCall(3, 55_000, 0, 2) +
+      stepLine(2, "second, edited again") +
+      agyCall(3, 55_000, 0, 3),
+  );
+  expect(
+    (await newestPage(edits.agent, machine))?.entries.filter(
+      (e) => e.kind === "divider",
+    ),
+  ).toEqual([]);
+  const editsRead = await readTurnItems(edits.agent, 0, machine);
+  const editsFold = emptyFold();
+  foldTurns(editsFold, editsRead?.lines ?? []);
+  expect(editsFold.turns.flatMap((t) => t.misses)).toEqual([]);
+  expect(editsFold.turns).toHaveLength(4);
 
   // 3. Live follow() when the rewound-to step lies before the follow offset,
   // including rewind to step 0 (after = -1).
@@ -2481,7 +2511,7 @@ test("each cache miss shows once: on the newest page, on older pages, and in the
   }
 });
 
-test("after a Pi rewind, the stats and the page compare a call with the one the rewind went back to", async () => {
+test("after a Pi rewind, the next call compares with nothing: in the follow, on the page, and in the stats", async () => {
   const time = (minute: number) =>
     new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
   const line = (id: string, parentId: string | null, message: object) =>
@@ -2520,36 +2550,51 @@ test("after a Pi rewind, the stats and the page compare a call with the one the 
       ),
       timestamp: time(minute),
     });
-  const { path } = await transcript("pi-rewind.jsonl", [
+  // Two recent calls, and the call that the rewind goes back to 1.2 MB
+  // before them.
+  const { path, end } = await transcript("pi-rewind.jsonl", [
     ask("p0", null),
     answer("a0", "p0", 40_000, 0, 0),
-    ask("p1", "a0"),
-    answer("a1", "p1", 90_000, 40_000, 1),
-    // The rewind back to a0's answer, and a call that reads nothing.
-    ask("p2", "a0"),
-    answer("a2", "p2", 55_000, 0, 2),
+    ...Array.from({ length: 250 }, (_, i) =>
+      ask(`f${i}`, i === 0 ? "a0" : `f${i - 1}`).replace(
+        '"text":"f',
+        `"text":"${"x".repeat(5000)} f`,
+      ),
+    ),
+    ask("p1", "f249"),
+    answer("a1", "p1", 50_000, 40_000, 1),
+    ask("p2", "a1"),
+    answer("a2", "p2", 5_000, 90_000, 1),
   ]);
+  // The rewind comes right at the follower's cursor, then a call that
+  // reads nothing.
+  const arrived: Entry[] = [];
+  const follower = follow(pi(path), machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(
+      path,
+      `${ask("p3", "a0")}\n${answer("a3", "p3", 55_000, 0, 2)}\n`,
+    );
+    await until(() =>
+      arrived.some((e) => e.kind === "reply" && e.text === "a3"),
+    );
+    expect(arrived.filter((e) => e.kind === "divider")).toEqual([]);
+  } finally {
+    follower.stop();
+    await follower.ended;
+  }
+  const page = await newestPage(pi(path), machine);
+  expect(page?.entries.filter((e) => e.kind === "divider")).toEqual([]);
   const read = await readTurnItems(pi(path), 0, machine);
   const fold = emptyFold();
   foldTurns(fold, read?.lines ?? []);
-  // Every billed call counts, and the miss compares with a0, not a1.
-  expect(fold.turns.map((t) => t.input + t.cacheRead)).toEqual([
-    40_000, 130_000, 55_000,
-  ]);
-  expect(fold.turns.flatMap((t) => t.misses)).toEqual([
-    {
-      cause: "unexplained",
-      lost: 40_000,
-      wrote: false,
-      model: "claude-opus-5-5",
-    },
-  ]);
-  const page = await newestPage(pi(path), machine);
-  expect(
-    page?.entries.flatMap((e) =>
-      e.kind === "divider" && e.miss ? [e.miss.lost] : [],
-    ),
-  ).toEqual([40_000]);
+  expect(fold.turns.flatMap((t) => t.misses)).toEqual([]);
+  // Every billed call counts, also the abandoned ones.
+  expect(fold.turns.reduce((sum, t) => sum + t.input + t.cacheRead, 0)).toBe(
+    40_000 + 90_000 + 95_000 + 55_000,
+  );
 });
 
 test("Claude's stats read knows the lines it leaves out by their IDs, so a rewind needs no lookup", async () => {
@@ -2620,9 +2665,11 @@ test("Claude's stats read knows the lines it leaves out by their IDs, so a rewin
   );
   const fold = emptyFold();
   foldTurns(fold, read?.lines ?? []);
-  expect(fold.turns.flatMap((t) => t.misses)).toMatchObject([
-    { cause: "unexplained", lost: 40_000 },
-  ]);
+  // The rewind is found, so the call after it compares with nothing.
+  expect(
+    read?.lines.some((l) => l.items.some((i) => i.kind === "rewind")),
+  ).toBe(true);
+  expect(fold.turns.flatMap((t) => t.misses)).toEqual([]);
   // One script for the read, and no lookup of a parent.
   expect(await Bun.file(calls).text()).toBe("call\n");
 });
@@ -2682,83 +2729,9 @@ test("a follower seeds only from the agent's own part of the transcript", async 
   }
 });
 
-test("a follower finds a rewind's call and a repeated call's first line beyond its seed's first window", async () => {
+test("a follower's seed finds a repeated Codex count's first line beyond its first window", async () => {
   const minute = (m: number) =>
     new Date(Date.UTC(2026, 11, 5, 0, m)).toISOString();
-  // Pi: a rewind back to a call 3.8 MB before the follower's start, past
-  // a dropped call 1.2 MB before it.
-  const piAsk = (id: string, parentId: string, text = id) =>
-    json({
-      type: "message",
-      id,
-      parentId,
-      timestamp: minute(0),
-      message: { role: "user", content: [{ type: "text", text }] },
-    });
-  const piAnswer = (
-    id: string,
-    parentId: string,
-    input: number,
-    cacheRead: number,
-    m: number,
-  ) =>
-    json({
-      type: "message",
-      id,
-      parentId,
-      timestamp: minute(m),
-      message: {
-        role: "assistant",
-        content: [{ type: "text", text: id }],
-        provider: "anthropic",
-        model: "claude-opus-5-5",
-        stopReason: "stop",
-        usage: {
-          input,
-          cacheRead,
-          cacheWrite: 0,
-          output: 10,
-          totalTokens: input + cacheRead + 10,
-        },
-      },
-    });
-  const pi = await transcript("pi-far-rewind.jsonl", [
-    json({
-      type: "message",
-      id: "p0",
-      parentId: null,
-      timestamp: minute(0),
-      message: { role: "user", content: [{ type: "text", text: "p0" }] },
-    }),
-    piAnswer("a0", "p0", 40_000, 0, 0),
-    ...Array.from({ length: 500 }, (_, i) =>
-      piAsk(`e${i}`, i === 0 ? "a0" : `e${i - 1}`, "x".repeat(5000)),
-    ),
-    piAsk("p1", "e499"),
-    piAnswer("a1", "p1", 90_000, 40_000, 1),
-    ...Array.from({ length: 250 }, (_, i) =>
-      piAsk(`f${i}`, i === 0 ? "a1" : `f${i - 1}`, "x".repeat(5000)),
-    ),
-    piAsk("p2", "a0"),
-  ]);
-  const piGot: Entry[] = [];
-  let follower = follow(
-    { conversation: { agent: "pi", kind: "path", value: pi.path } },
-    machine,
-    pi.end,
-    (entries) => piGot.push(...entries),
-  );
-  try {
-    await appendFile(pi.path, `${piAnswer("a2", "p2", 55_000, 0, 2)}\n`);
-    await until(() => piGot.some((e) => e.kind === "reply"));
-    expect(
-      piGot.flatMap((e) => (e.kind === "divider" && e.miss) || []),
-    ).toMatchObject([{ lost: 40_000 }]);
-  } finally {
-    follower.stop();
-    await follower.ended;
-  }
-
   // Codex: a call's count, 1.2 MB of replies, and the count again, ten
   // minutes later, in a turn that names the model.
   const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
@@ -2801,7 +2774,7 @@ test("a follower finds a rewind's call and a repeated call's first line beyond i
     ],
   );
   const codexGot: Entry[] = [];
-  follower = follow(
+  const follower = follow(
     { conversation: { agent: "codex", kind: "id", value: id } },
     machine,
     codex.end,

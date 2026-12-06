@@ -1,6 +1,6 @@
 // A conversation's cache misses: a fold over a transcript's parsed lines,
-// oldest first, that hands each model call with the active call before it to
-// the core rule (cache.ts). The page's reader runs it over a page and over
+// oldest first, that hands each model call with the call before it to the
+// core rule (cache.ts). The page's reader runs it over a page and over
 // the lines that it follows (read.ts), and the stats run it over the turns
 // (stats.ts), so both name the same misses. See BRIEF.org, "Agent
 // conversation page".
@@ -8,29 +8,12 @@
 import { type Call, miss } from "./cache.ts";
 import type { Entry, Item } from "./entries.ts";
 
-/** A model call as the fold keeps it: with its line's offset, and its ID (Spent.id). */
-type KeptCall = Call & { at: number; id?: string };
-
 /** What the fold carries from one line to the next. */
 export type Calls = {
-  /**
-   * The model calls so far, active or abandoned, oldest first, each with the
-   * life that the conversation last named at it. A rewind finds its call
-   * here.
-   */
-  // lessismore: only the last KEPT calls stay, so a rewind past them leaves
-  // the next call without one to compare with. The stats save them for each
-  // transcript (stats.json). Revisit when such a rewind hides a miss in use.
-  seen: KeptCall[];
-  /**
-   * The call that the next one compares with: the last call, or after a
-   * rewind, the last call at or before its target, also one that an earlier
-   * rewind abandoned.
-   */
-  // lessismore: a rewind to a line of a branch that holds no call yet goes
-  // back to the last call before that line in the file, which may lie on an
-  // abandoned branch. Revisit when one shows up.
-  last: KeptCall | null;
+  /** The call that the next one compares with, with its ID (Spent.id), or none. */
+  last: (Call & { id?: string }) | null;
+  /** The cache's life that a call of the conversation named last, in seconds. */
+  life: number | null;
   /** The model of the calls that follow, where a line of its own names it (Codex). */
   model: string | null;
   /**
@@ -43,11 +26,9 @@ export type Calls = {
   branch: boolean;
 };
 
-const KEPT = 256;
-
 export const noCalls = (): Calls => ({
-  seen: [],
   last: null,
+  life: null,
   model: null,
   output: null,
   branch: false,
@@ -66,7 +47,12 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
   for (const item of items) {
     if (item.kind === "model") calls.model = item.model;
     else if (item.kind === "rewind") {
-      calls.last = calls.seen.findLast((call) => call.at <= item.after) ?? null;
+      // After a rewind, as after a compaction, the next call compares with
+      // nothing.
+      // lessismore: a real miss on the first call after a rewind, or after a
+      // return to an abandoned Pi branch, counts nowhere. Revisit when such
+      // misses matter in use.
+      calls.last = null;
       calls.output = null;
     } else if (item.kind === "prompt" && item.branchStart) calls.branch = true;
     else if (
@@ -83,12 +69,12 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
       if (Number.isNaN(time)) continue;
       const { last } = calls;
       if (spent.id !== undefined && spent.id === last?.id) continue;
+      calls.life = spent.life ?? calls.life;
       const call = {
         time,
         prompt: spent.input + spent.cacheRead + spent.cacheWrite,
         read: spent.cacheRead,
-        life: spent.life ?? last?.life ?? null,
-        at,
+        life: calls.life,
         ...(spent.id !== undefined && { id: spent.id }),
       };
       const found = last && miss(last, call, calls.branch);
@@ -106,8 +92,6 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
           at: output,
           n: -1,
         });
-      calls.seen.push(call);
-      if (calls.seen.length > KEPT) calls.seen.shift();
       calls.last = call;
       calls.branch = false;
     }

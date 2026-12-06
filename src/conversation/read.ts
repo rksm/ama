@@ -745,13 +745,12 @@ const SEED_BYTES = PAGE_BYTES;
 
 /**
  * The fold of cache misses (misses.ts) as it stands at byte `before`, a line
- * start: the active calls before it, the cache's life that the conversation
- * last named, and the model that a line of its own last named (Codex). It
- * folds the complete lines before `before` through the branch reader, so a
- * rewind goes back to its call, in windows that grow back until the last
- * call is known: with a call before it in the window, with its life
- * (Claude names one only when a call writes), and with its model (Codex
- * names one at each turn's start).
+ * start: the last call before it, or none after a rewind, the cache's life
+ * that the conversation last named, and the model that a line of its own
+ * last named (Codex). It folds the complete lines before `before` through
+ * the branch reader, which finds the rewinds, in windows that grow back
+ * until those are known: Claude names a life only when a call writes, and
+ * Codex names its model at each turn's start.
  */
 // lessismore: the seed reads back at most SEED_BYTES. Past them, the first
 // call after `before` has no call to compare with, or lacks the life or the
@@ -799,23 +798,27 @@ echo "$base $floor $start"
       })),
       ...lines,
     ];
-    // Through the branch reader, so that a rewind goes back to its call.
+    // Through the branch reader, which finds the rewinds.
     calls = noCalls();
+    /** The window's calls, and whether a rewind came after its last. */
+    let count = 0;
+    let rewound = false;
     const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
-    for (const line of lines)
-      missDividers(
-        calls,
-        line.at,
-        (await reader(line.at, line.text, line.bytes)).items,
-      );
-    // A call to compare with, and one more call in the window, so that it
-    // is no repeat of a call before the window, nor a call before a rewind
-    // whose target lies before the window.
-    const { last } = calls;
+    for (const line of lines) {
+      const { items } = await reader(line.at, line.text, line.bytes);
+      const previous = calls.last;
+      missDividers(calls, line.at, items);
+      if (calls.last !== null && calls.last !== previous) {
+        count++;
+        rewound = false;
+      } else if (items.some((item) => item.kind === "rewind")) rewound = true;
+    }
+    // After a rewind, the next call has nothing to compare with. Else it
+    // compares with the last call, which a call before it in the window
+    // shows to be no repeat of a call before the window.
     const known =
-      last !== null &&
-      calls.seen.length >= 2 &&
-      (file.format !== "claude" || last.life !== null) &&
+      (rewound || count >= 2) &&
+      (file.format !== "claude" || calls.life !== null) &&
       (file.format !== "codex" || calls.model !== null);
     if (known || start === floor) return calls;
     end = lines[0]?.at ?? end;

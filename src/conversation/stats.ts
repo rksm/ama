@@ -67,7 +67,7 @@ export interface TurnFold {
    * count nowhere here (BRIEF.org, "Merges").
    */
   merging?: boolean;
-  /** The model calls so far, for the cache's misses (misses.ts). */
+  /** The last model call and what it carries, for the cache's misses (misses.ts). */
   calls?: Calls;
 }
 
