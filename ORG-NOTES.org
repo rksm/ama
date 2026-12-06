@@ -33,7 +33,7 @@ Robert then decided that each note of ama gets a creation date (D51), which name
 
 Step 3 is done, on the branch and not live: the renderer, the editor of org source, and the notes page at =/notes=, with today's page at =/old-notes=. Three more workers built the page, one part after the other, since one part fills a worker's context: ~org-page-1~ the buffer and the tree, ~org-page-2~ the document, and ~org-page-3~ the edit. ~just check~, ~just test~, ~just smoke~, and the key checks of the notes, the old notes, and the buffers pass on the joined branch. Robert got the screenshots on made-up notes on 2026-12-06. The page goes live on his word, and so does the start of step 4. The points O20 to O27 came out of step 3.
 
-Robert answered step 3's questions on 2026-12-06 (D52 to D54): step 3 goes live, step 4 starts with workers on Opus at the effort high, Copilot shows in the notes' edits with a setting that turns it off, the spell checker stays, and the uppercase tags get their fix now. The branch ~live~ had 167 commits that this branch lacked, so the branch took them in by a merge first (10b3ccc3, F49). ~live~ moved twice more during the checks, and the branch merged it each time. Step 3 is live since that day as 9e844ccc, and not in ~main~. Robert's config names no ~notes-dir~, so the page reads the folder =notes= of his state folder, which holds no org file: the page stays empty until ~notes-dir~ names a folder with org files. Two workers started that day, each on a branch of its own from that merge: ~org-fixes-1~ the setting and the tags (~org-fixes~), and ~org-cards-1~ the first part of step 4 (~org-cards~). The fixes went live the same day as df979432. Step 4 was built and joined on the branch that day, by three workers one after the other. Robert saw its screenshots and said "apply now": it is live since 2026-12-06 as 7a768f2f, and not in ~main~. On his word, his config on storm names the notes folder since then: ~notes-dir: ~/org/ama-notes~, a folder that the server made. He knows that tuxedo and airy still run code in which that key names the folder of the Markdown notes. The entry in =~/org/.gitignore= and the line in =~/org/AGENTS.md= (O9) are not made yet.
+Robert answered step 3's questions on 2026-12-06 (D52 to D54): step 3 goes live, step 4 starts with workers on Opus at the effort high, Copilot shows in the notes' edits with a setting that turns it off, the spell checker stays, and the uppercase tags get their fix now. The branch ~live~ had 167 commits that this branch lacked, so the branch took them in by a merge first (10b3ccc3, F49). ~live~ moved twice more during the checks, and the branch merged it each time. Step 3 is live since that day as 9e844ccc, and not in ~main~. Robert's config names no ~notes-dir~, so the page reads the folder =notes= of his state folder, which holds no org file: the page stays empty until ~notes-dir~ names a folder with org files. Two workers started that day, each on a branch of its own from that merge: ~org-fixes-1~ the setting and the tags (~org-fixes~), and ~org-cards-1~ the first part of step 4 (~org-cards~). The fixes went live the same day as df979432. Step 4 was built and joined on the branch that day, by three workers one after the other. Robert saw its screenshots and said "apply now": it is live since 2026-12-06 as 7a768f2f, and not in ~main~. On his word, his config on storm names the notes folder since then: ~notes-dir: ~/org/ama-notes~, a folder that the server made. He knows that tuxedo and airy still run code in which that key names the folder of the Markdown notes. Robert then said that steps 5 and 6 run side by side, with workers on Opus at the effort high, and: "Make sure to fully remove the old note functionality." Four workers started on 2026-12-06, each in a worktree of its own. =~/org/.gitignore= has the entry of the notes folder since then (commit a4e7745 there, O9). The line in =~/org/AGENTS.md= follows when ~ama notes~ on the files is live.
 
 * Goal
 
@@ -601,9 +601,9 @@ How the work runs:
 - [X] The narrow window's marks, "noted", box, =j=, and capture box (D24).
 - [X] Today's margin notes leave the conversation page. =test/keys-notes.ts= and =test/keys-widths.ts= cover the cards and the narrow window. Screenshots for Robert.
 
-** TODO 5: Agents [0/7]
+** DOING 5: Agents [0/7]
 - Needs: 2
-- Who:
+- Who: workers of agent rustic-heron-6dr6b on Opus at the effort high, from 2026-12-06, side by side with step 6: ~org-agents-1~ builds ~ama notes~ on the files, the project's files, the skill, and the list at an agent's start (branch ~org-agents~), and ~org-remove-1~ removes today's Markdown notes (branch ~org-remove~). The agent itself makes the changes to Robert's files.
 - Result:
 - [ ] The dashboard writes the notes folder's path into each machine's runtime folder at each connect.
 - [ ] ~ama notes~ on the files of its machine: list, show, add, append, tag, done, reopen, and delete, by the rules 2 and 5. It takes a note link wherever it takes an ID.
@@ -613,9 +613,9 @@ How the work runs:
 - [ ] ~just units~ and ~just smoke~: a fake agent adds a note with ~ama notes add --here~, and the dashboard shows it above the conversation's first block.
 - [ ] The changes to Robert's files, which he agreed to on 2026-12-05: ~notes-dir~ in his config once every dashboard runs this code, the entry in =~/org/.gitignore=, the line in =~/org/AGENTS.md= (O9), and the check of O8. ~ama notes~ checks that the notes folder exists before it writes, since a write would make it (O8), and a project's key becomes a folder name by a rule (O11).
 
-** TODO 6: Structure and search [0/5]
+** DOING 6: Structure and search [0/5]
 - Needs: 3
-- Who:
+- Who: workers of agent rustic-heron-6dr6b on Opus at the effort high, from 2026-12-06, side by side with step 5: ~org-structure-1~ builds the move, the outline keys, and the tree's filters (branch ~org-structure~), and ~org-commands-1~ the capture, the lists, and the insert of a note's link (branch ~org-commands~).
 - Result:
 - [ ] Move a note to another file or under another heading, from its card and on the notes page (D30). The palette lists the files and their headings.
 - [ ] Capture from any page: =C-c n s= asks for the file and starts a new heading at its end (D30).
