@@ -1961,7 +1961,7 @@ test("a sandboxed routine's run does not switch away from Claude Code", async ()
   await claudeTranscript(root, "fake-a", conversation.value);
   const guard = {
     sandbox: { enabled: true },
-    permissions: null,
+    settings: null,
     maxTurns: null,
     maxBudgetUsd: null,
   };

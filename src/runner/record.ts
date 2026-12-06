@@ -133,15 +133,15 @@ export interface AgentRecord {
 
 /**
  * What a routine's run on Claude Code gets at each start (ROUTINES.org, "The
- * sandbox" and "A run"). With `sandbox`, the run reads Claude Code's settings
- * only from its config folder, so that no file in its folder can add a hook,
- * an MCP server, or a rule.
+ * sandbox" and "A run"). With `sandbox`, the run reads no settings file and
+ * no MCP server, so that neither its folder nor its profile's config folder
+ * can add a hook, an MCP server, or a rule.
  */
 export interface Guard {
   /** The Agent SDK's `sandbox` option, or null outside the sandbox. */
   sandbox: SandboxSettings | null;
-  /** The `permissions` of Claude Code's settings, in the flag layer, or null. */
-  permissions: Settings["permissions"] | null;
+  /** Claude Code's settings in the flag layer, such as its rules, or null. */
+  settings: Settings | null;
   /** The Agent SDK's limits of a query (F5), or null for none. */
   maxTurns: number | null;
   maxBudgetUsd: number | null;
@@ -577,7 +577,7 @@ export const isBranchLink = hasFields({
 // The settings inside are Claude Code's, which Claude Code checks itself.
 export const isGuard = hasFields({
   sandbox: orNull(isObject),
-  permissions: orNull(isObject),
+  settings: orNull(isObject),
   maxTurns: orNull(isCount),
   maxBudgetUsd: orNull((v) => isNumber(v) && (v as number) > 0),
 }) as (v: unknown) => v is Guard;

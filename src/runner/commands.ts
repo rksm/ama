@@ -161,8 +161,9 @@ export const USAGE = `Usage:
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
       --guard, for a routine's run on Claude Code only, holds its sandbox,
-      its permission rules, maxTurns, and maxBudgetUsd, which the agent gets
-      at each start (ROUTINES.org, "The sandbox").
+      Claude Code's settings, maxTurns, and maxBudgetUsd, which the agent
+      gets at each start (ROUTINES.org, "The sandbox"). A branch keeps its
+      parent's guard.
       CONVERSATION is the conversation's ID, or the path of a Pi session file.
       --branch-of starts a branch of the agent ID, open or closed: a fork of
       its conversation whose record names ID as its parent. It runs with
@@ -1147,6 +1148,7 @@ const AGENT_COMMANDS: Record<string, Command> = {
       throw new UsageError("an agent cannot move itself to another folder");
     }
     const folder = resolve(dir);
+    checkStays(await recordOf(paths, id), folder);
     await checkFolder(folder);
     // lessismore: a prompt that comes between this check and the stop gets
     // cut. Revisit when a move cuts a turn in real use.
@@ -1566,8 +1568,13 @@ async function startParams(
   // without a conversation keeps its caller's.
   const own =
     twin && values.model === undefined && (from === undefined || branched);
-  const guard = guardOf(objects.guard ?? values.guard, harness);
+  // A branch of a routine's run keeps its walls, and so its folder.
+  const guard =
+    guardOf(objects.guard ?? values.guard, harness) ??
+    branched?.record.guard ??
+    null;
   const cwd = resolve(folderOf);
+  if (branched) checkStays(branched.record, cwd);
   await checkFolder(cwd);
   const workspaceId = values.workspace || env.AMA_WORKSPACE;
   if (!workspaceId) {
@@ -1616,7 +1623,7 @@ function guardOf(given: unknown, harness: Harness): Guard | null {
   }
   if (!isGuard(data)) {
     throw new UsageError(
-      "--guard needs sandbox, permissions, maxTurns, and maxBudgetUsd",
+      "--guard needs sandbox, settings, maxTurns, and maxBudgetUsd",
     );
   }
   if (harness !== "claude") {
@@ -1850,6 +1857,18 @@ async function markBoot(
   }
 }
 
+/**
+ * Refuses another folder for a sandboxed routine's run: its guard's walls
+ * name the folder that it started in (ROUTINES.org, "The sandbox").
+ */
+function checkStays(record: AgentRecord, folder: string) {
+  if (record.guard?.sandbox && folder !== record.cwd) {
+    throw new UsageError(
+      `the agent ${record.id} is a sandboxed routine's run, whose walls name its folder`,
+    );
+  }
+}
+
 /** What a resume can change: the profile, as --profile takes it, and the folder, as an absolute path. */
 interface ResumeGiven {
   profile?: string;
@@ -1901,6 +1920,7 @@ async function resumeAgent(
     params.profile = profile;
   }
   const folder = given.folder ?? record.cwd;
+  checkStays(record, folder);
   await checkFolder(folder);
   if (folder !== record.cwd) params.cwd = folder;
   if (params.profile || params.cwd) {

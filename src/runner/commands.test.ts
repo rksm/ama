@@ -436,7 +436,7 @@ test("a start takes a routine's guard only for Claude Code", async () => {
   ]);
   const guard = {
     sandbox: { enabled: true },
-    permissions: null,
+    settings: null,
     maxTurns: null,
     maxBudgetUsd: 0.5,
   };
@@ -470,9 +470,41 @@ test("a start takes a routine's guard only for Claude Code", async () => {
     "--workspace",
     "w1",
     "--guard",
-    '{"maxTurns": -1}',
+    JSON.stringify({ ...guard, maxTurns: -1 }),
   ]);
   expect(broken.code).toBe(2);
+  expect(broken.stderr).toContain("--guard needs");
+});
+
+test("a sandboxed routine's run resumes only in its own folder", async () => {
+  const live = await startAgent("a1");
+  await ama(["agent", "close", "a1"]);
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  const guard = {
+    sandbox: {},
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
+  await mkdir(agentDir(paths, "g5"), { recursive: true });
+  await writeWhole(join(agentDir(paths, "g5"), RECORD), {
+    ...live,
+    id: "g5",
+    closed,
+    guard,
+  });
+  const other = await mkdtemp(join(tmpdir(), "ama-other-"));
+  const moved = await ama(["agent", "resume", "g5", "--folder", other]);
+  expect(moved.code).toBe(2);
+  expect(moved.stderr).toContain("whose walls name its folder");
+  await rm(other, { recursive: true });
 });
 
 test("the short forms reach the runner", async () => {

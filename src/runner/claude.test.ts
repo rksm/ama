@@ -227,10 +227,10 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
-test("a routine's guard reaches Claude: its sandbox and rules over the folder's settings, and its limits", async () => {
+test("a routine's guard reaches Claude: its sandbox and settings over every settings file, and its limits", async () => {
   const guard = {
     sandbox: { enabled: true, network: { allowedDomains: ["a.com"] } },
-    permissions: { deny: ["Edit(//x/watch)"] },
+    settings: { permissions: { deny: ["Edit(//x/watch)"] } },
     maxTurns: 3,
     maxBudgetUsd: 0.5,
   };
@@ -238,52 +238,73 @@ test("a routine's guard reaches Claude: its sandbox and rules over the folder's 
     guard,
   });
   const all = await args();
-  // Only the config folder's settings, so that no hook of the folder runs.
+  // No settings file and no MCP server, so no hook, rule, or server of the
+  // folder or of the profile's config folder.
   expect(all).toEqual(
     expect.arrayContaining([
-      "--setting-sources=user",
+      "--setting-sources=",
+      "--strict-mcp-config",
       "--max-turns=3",
       "--max-budget-usd=0.5",
     ]),
   );
   const settings = JSON.parse(all[all.indexOf("--settings") + 1] as string);
   expect(settings).toEqual({
-    permissions: guard.permissions,
+    ...guard.settings,
     // The SDK adds failIfUnavailable to an enabled sandbox.
     sandbox: { ...guard.sandbox, failIfUnavailable: true },
   });
   await adapter.stop();
 });
 
-test("a turn that a limit of the guard ended leaves a note", async () => {
+test("a guard outside the sandbox leaves the settings files and limits only the dollars", async () => {
+  const guard = {
+    sandbox: null,
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: 2,
+  };
+  const { adapter } = await start(await lines([[1, 7]]), null, "acceptEdits", {
+    guard,
+  });
+  const all = await args();
+  expect(all).toEqual(
+    expect.arrayContaining([
+      "--setting-sources=user,project,local",
+      "--max-budget-usd=2",
+    ]),
+  );
+  expect(all).not.toContain("--strict-mcp-config");
+  expect(all.some((arg) => arg.startsWith("--max-turns"))).toBe(false);
+  await adapter.stop();
+});
+
+test("a turn that a limit ended leaves a note", async () => {
   const all = (await readFile(join(FIXTURES, "turns.jsonl"), "utf8")).split(
     "\n",
   );
-  const result = {
-    ...JSON.parse(all[6] as string),
-    subtype: "error_max_budget_usd",
-    is_error: true,
-    errors: ["Reached maximum budget ($0.5)"],
-  };
-  const guard = {
-    sandbox: null,
-    permissions: null,
-    maxTurns: null,
-    maxBudgetUsd: 0.5,
-  };
-  const { adapter, events } = await start(
-    await lines([[1, 6]], result),
-    null,
-    "bypassPermissions",
-    { guard },
-  );
-  await adapter.prompt(text("What color is this image? Answer in one word."));
-  await until(() => count(events, "turn-end") === 1);
-  expect(events).toContainEqual({
-    type: "note",
-    text: "Claude stopped at its budget of $0.5, and takes no more turns until it starts again",
-  });
-  await adapter.stop();
+  for (const { subtype, note } of [
+    {
+      subtype: "error_max_turns",
+      note: "Claude stopped the turn at its limit of turns",
+    },
+    {
+      subtype: "error_max_budget_usd",
+      note: "Claude stopped at its budget of dollars, and takes no more turns until it starts again",
+    },
+  ]) {
+    const result = {
+      ...JSON.parse(all[6] as string),
+      subtype,
+      is_error: true,
+      errors: ["the limit"],
+    };
+    const { adapter, events } = await start(await lines([[1, 6]], result));
+    await adapter.prompt(text("What color is this image? Answer in one word."));
+    await until(() => count(events, "turn-end") === 1);
+    expect(events).toContainEqual({ type: "note", text: note });
+    await adapter.stop();
+  }
 });
 
 test("a start in bypassPermissions keeps canUseTool, without the SDK's warning that it never runs", async () => {

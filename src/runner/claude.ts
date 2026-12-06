@@ -500,11 +500,8 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           cwd: options.cwd,
           env,
           // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers
-          // (E1). A sandboxed routine's run reads only its config folder's,
-          // since a hook of its folder would run outside the sandbox.
-          settingSources: guard?.sandbox
-            ? ["user"]
-            : ["user", "project", "local"],
+          // (E1). guardOptions takes them away from a sandboxed run.
+          settingSources: ["user", "project", "local"],
           ...guardOptions(guard),
           // The app's own skills, as ama:spawn (skills.ts).
           plugins: [{ type: "local", path: pluginDir(options.dir) }],
@@ -697,13 +694,13 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           if (message.subtype === "error_max_turns") {
             onEvent({
               type: "note",
-              text: `Claude stopped the turn at its limit of ${guard?.maxTurns} turns`,
+              text: "Claude stopped the turn at its limit of turns",
             });
           }
           if (message.subtype === "error_max_budget_usd") {
             onEvent({
               type: "note",
-              text: `Claude stopped at its budget of $${guard?.maxBudgetUsd}, and takes no more turns until it starts again`,
+              text: "Claude stopped at its budget of dollars, and takes no more turns until it starts again",
             });
           }
           if (reason !== null) {
@@ -1269,26 +1266,33 @@ interface SideQuery {
 }
 
 /**
- * The SDK's flags that name the conversation or a setting, which a new logic
- * leaves out when it compares how Claude would start (held.ts). So is the
- * flag of the streamed reply: a Claude that started without it works on,
- * and streams no reply until its next start.
- */
-/**
  * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
- * sandbox, the permission rules in the flag layer of Claude Code's settings,
- * which a settings file cannot loosen, and the SDK's limits (F5).
+ * sandbox, the settings in the flag layer, which no settings file can
+ * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
+ * and no MCP server: the profile's config folder can allow every command
+ * and WebFetch, which the sandbox's domains do not cover, and a hook or an
+ * MCP server of either runs outside the sandbox (step 0's Result).
  */
 function guardOptions(guard: Guard | undefined): Partial<Options> {
   if (!guard) return {};
   return {
-    ...(guard.sandbox && { sandbox: guard.sandbox }),
-    ...(guard.permissions && { settings: { permissions: guard.permissions } }),
+    ...(guard.sandbox && {
+      sandbox: guard.sandbox,
+      settingSources: [],
+      strictMcpConfig: true,
+    }),
+    ...(guard.settings && { settings: guard.settings }),
     ...(guard.maxTurns !== null && { maxTurns: guard.maxTurns }),
     ...(guard.maxBudgetUsd !== null && { maxBudgetUsd: guard.maxBudgetUsd }),
   };
 }
 
+/**
+ * The SDK's flags that name the conversation or a setting, which a new logic
+ * leaves out when it compares how Claude would start (held.ts). So is the
+ * flag of the streamed reply: a Claude that started without it works on,
+ * and streams no reply until its next start.
+ */
 const OWN_FLAGS = [
   "--continue",
   "--effort",

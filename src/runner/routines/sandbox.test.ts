@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { DEFAULT_SANDBOX } from "../../view/routines.ts";
 import { harnessRefusal, runStart } from "./sandbox.ts";
 
+const folder = "/home/r/projects/ai/routines/storm/mail-filer";
 const place = {
-  folder: "/home/r/projects/ai/routines/storm/mail-filer",
+  folder,
+  entries: ["ROUTINE.md", "memory.md", "notes", "watch", "lib"],
   outbox: "/home/r/.local/state/ama/routines/mail-filer/runs/3/outbox",
   agentDir: "/home/r/.local/state/ama/sessions/s/agents/mail-filer-r3",
   home: "/home/r",
@@ -24,22 +26,42 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
     filesystem: {
-      denyRead: ["~/"],
-      allowRead: [place.folder, place.outbox, place.agentDir],
+      denyRead: ["/home/r/"],
+      allowRead: [folder, place.outbox, place.agentDir],
       allowWrite: [place.outbox],
     },
-    network: { allowedDomains: [], strictAllowlist: true },
+    network: {
+      allowedDomains: [],
+      strictAllowlist: true,
+      allowAllUnixSockets: false,
+    },
   });
-  // No Unix socket: none is named, and not all are opened.
-  expect(guard?.sandbox?.network).not.toHaveProperty("allowAllUnixSockets");
-  const deny = guard?.permissions?.deny ?? [];
-  expect(deny).toContain(`Edit(/${place.folder}/watch)`);
-  expect(deny).toContain(`Edit(/${place.folder}/.claude/**)`);
-  expect(deny.some((rule) => rule.includes("memory.md"))).toBe(false);
-  expect(guard?.permissions).toMatchObject({
-    blockReadsOutsideWorkingDirectories: true,
-    blockWritesOutsideWorkingDirectories: true,
+  expect(guard?.settings).toMatchObject({
+    permissions: {
+      allow: [],
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+    },
+    autoMemoryEnabled: false,
   });
+});
+
+test("in its folder, a run may write only ROUTINE.md, memory.md, and notes/", () => {
+  const { guard } = runStart(place, DEFAULT_SANDBOX, noBudget, "claude");
+  const closed = guard?.sandbox?.filesystem?.denyWrite ?? [];
+  // What exists, and what the tick or Claude Code would run or load.
+  for (const name of ["watch", "lib", "listen", "state", ".claude", ".envrc"]) {
+    expect(closed).toContain(`${folder}/${name}`);
+  }
+  for (const name of ["ROUTINE.md", "memory.md", "notes"]) {
+    expect(closed).not.toContain(`${folder}/${name}`);
+  }
+  const deny = guard?.settings?.permissions?.deny ?? [];
+  expect(deny).toContain(`Edit(/${folder}/lib)`);
+  expect(deny).toContain(`Edit(/${folder}/lib/**)`);
+  expect(deny.some((rule) => /memory\.md|notes|ROUTINE/.test(rule))).toBe(
+    false,
+  );
 });
 
 test("the entry's folders and domains open, with ~ as the home folder", () => {
@@ -54,22 +76,28 @@ test("the entry's folders and domains open, with ~ as the home folder", () => {
     "/home/r/Documents",
     "/srv/x",
   ]);
-  expect(guard?.permissions?.additionalDirectories).toEqual([
+  expect(guard?.settings?.permissions?.additionalDirectories).toEqual([
     "/home/r/Documents",
     "/srv/x",
   ]);
   expect(guard?.sandbox?.network?.allowedDomains).toEqual(["a.com"]);
+  expect(guard?.settings?.permissions?.allow).toEqual([
+    "WebFetch(domain:a.com)",
+  ]);
+  expect(() =>
+    runStart(
+      place,
+      { ...DEFAULT_SANDBOX, write: ["Documents"] },
+      noBudget,
+      "claude",
+    ),
+  ).toThrow("no absolute path");
 });
 
 test("a run outside the sandbox gets only its budget, and only on Claude Code", () => {
   const off = { ...DEFAULT_SANDBOX, sandbox: false };
   expect(runStart(place, off, { dollarsPerRun: 2 }, "claude")).toEqual({
-    guard: {
-      sandbox: null,
-      permissions: null,
-      maxTurns: null,
-      maxBudgetUsd: 2,
-    },
+    guard: { sandbox: null, settings: null, maxTurns: null, maxBudgetUsd: 2 },
     permissionMode: null,
   });
   expect(runStart(place, off, noBudget, "claude").guard).toBeNull();
