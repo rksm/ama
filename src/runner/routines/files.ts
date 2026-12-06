@@ -284,6 +284,105 @@ export function parseRoutine(text: string): {
   };
 }
 
+/** A command of may.run, with the day when "Allow for this routine" added it (P10), or null. */
+export interface MayCommand {
+  rule: string;
+  date: string | null;
+}
+
+/** The comment on a line of may.run that "Allow for this routine" wrote. */
+const ALLOWED = /#\s*allowed (\d{4}-\d{2}-\d{2})\s*$/;
+
+/** may.run of ROUTINE.md's text, each command with its day. Throws as parseRoutine does. */
+export function mayCommands(text: string): MayCommand[] {
+  const { settings } = parseRoutine(text);
+  const yaml = text.split("\n");
+  const dates = new Map<string, string>();
+  const run = runBlock(yaml);
+  for (const line of run ? yaml.slice(run.start + 1, run.end) : []) {
+    const date = ALLOWED.exec(line)?.[1];
+    const item = /^\s*-\s*(.*)$/.exec(line)?.[1];
+    if (!date || item === undefined) continue;
+    const rule = Bun.YAML.parse(item);
+    if (typeof rule === "string") dates.set(rule, date);
+  }
+  return settings.may.run.map((rule) => ({
+    rule,
+    date: dates.get(rule) ?? null,
+  }));
+}
+
+/**
+ * ROUTINE.md's text with may.run set to `commands`, as a block list with
+ * each one's day as a comment. The rest of the text stays as it is. Throws
+ * when the text does not parse, or writes `may` on one line.
+ */
+export function withMayCommands(text: string, commands: MayCommand[]): string {
+  parseRoutine(text);
+  const lines = text.split("\n");
+  const run = runBlock(lines);
+  const block = (indent: string) =>
+    commands.length === 0
+      ? [`${indent}run: []`]
+      : [
+          `${indent}run:`,
+          ...commands.map(
+            ({ rule, date }) =>
+              `${indent}  - ${JSON.stringify(rule)}${date ? `  # allowed ${date}` : ""}`,
+          ),
+        ];
+  if (run) {
+    lines.splice(run.start, run.end - run.start, ...block(run.indent));
+  } else {
+    const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+    const may = lines.findIndex((l, i) => i < end && /^may\s*:/.test(l));
+    if (may < 0) lines.splice(end, 0, "may:", ...block("  "));
+    else if (!/^may\s*:\s*(#.*)?$/.test(lines[may] ?? ""))
+      throw new Error("may is written on one line: write it as a block");
+    else lines.splice(may + 1, 0, ...block(childIndent(lines, may)));
+  }
+  const changed = lines.join("\n");
+  const got = parseRoutine(changed).settings.may.run;
+  if (JSON.stringify(got) !== JSON.stringify(commands.map((c) => c.rule)))
+    throw new Error("may.run did not take the change: write it as a block");
+  return changed;
+}
+
+/** The indent of the first line below `at` that has one, or two spaces. */
+function childIndent(lines: string[], at: number): string {
+  const next = lines.slice(at + 1).find((l) => l.trim() !== "");
+  return /^(\s+)\S/.exec(next ?? "")?.[1] ?? "  ";
+}
+
+/**
+ * The lines of may.run in ROUTINE.md's settings, counted in `lines`: its key
+ * at start, its list up to end. Null when may has no run.
+ */
+function runBlock(
+  lines: string[],
+): { start: number; end: number; indent: string } | null {
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  const may = lines.findIndex((l, i) => i < end && /^may\s*:/.test(l));
+  if (may < 0) return null;
+  for (let i = may + 1; i < end && /^(\s|$)/.test(lines[i] ?? ""); i++) {
+    const m = /^(\s+)run\s*:/.exec(lines[i] ?? "");
+    if (!m?.[1]) continue;
+    const indent = m[1];
+    let last = i + 1;
+    while (last < end) {
+      const line = lines[last] ?? "";
+      const own = /^(\s*)/.exec(line)?.[1]?.length ?? 0;
+      const item = own === indent.length && /^\s*-/.test(line);
+      if (line.trim() !== "" && own <= indent.length && !item) break;
+      last++;
+    }
+    // Blank lines after the list belong to what follows.
+    while (last > i + 1 && (lines[last - 1] ?? "").trim() === "") last--;
+    return { start: i, end: last, indent };
+  }
+  return null;
+}
+
 /**
  * Parses SANDBOX.yaml: one entry per routine (D10). A routine without an
  * entry gets the default (P20). Throws a LineError for the first problem.

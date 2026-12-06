@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_SANDBOX } from "../../view/routines.ts";
+import { DEFAULT_SANDBOX, type RoutineSettings } from "../../view/routines.ts";
 import { harnessRefusal, runStart } from "./sandbox.ts";
 
 const folder = "/home/r/projects/ai/routines/storm/mail-filer";
@@ -11,16 +11,33 @@ const place = {
   home: "/home/r",
   secretCache: "/run/user/1000",
 };
-const noBudget = { dollarsPerRun: null };
 
-test("the default sandbox opens only the run's own places, in acceptEdits", () => {
+/** A routine's may and budget: nothing allowed, and no dollars per run. */
+function routine(
+  may: Partial<RoutineSettings["may"]> = {},
+  dollarsPerRun: number | null = null,
+): Pick<RoutineSettings, "may" | "budget"> {
+  return {
+    may: { write: [], run: [], askFirst: [], ...may },
+    budget: { runsPerDay: null, dollarsPerWeek: null, dollarsPerRun },
+  };
+}
+
+const ownFiles = [
+  `Edit(/${folder}/ROUTINE.md)`,
+  `Edit(/${folder}/memory.md)`,
+  `Edit(/${folder}/notes/**)`,
+];
+
+test("the default sandbox opens only the run's own places, in the mode that asks", () => {
   const { guard, permissionMode } = runStart(
     place,
     DEFAULT_SANDBOX,
-    { dollarsPerRun: 0.5 },
+    routine({}, 0.5),
+    false,
     "claude",
   );
-  expect(permissionMode).toBe("acceptEdits");
+  expect(permissionMode).toBe("default");
   expect(guard?.maxBudgetUsd).toBe(0.5);
   expect(guard?.sandbox).toMatchObject({
     enabled: true,
@@ -40,18 +57,26 @@ test("the default sandbox opens only the run's own places, in acceptEdits", () =
   });
   expect(guard?.settings).toMatchObject({
     permissions: {
-      allow: [],
+      allow: ownFiles,
+      additionalDirectories: [],
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
     },
     disableAutoMode: "disable",
     autoMemoryEnabled: false,
+    env: { GIT_CONFIG_GLOBAL: "/dev/null" },
   });
 });
 
 test("the folder's names at the start and the names a harness loads are closed", () => {
-  const { guard } = runStart(place, DEFAULT_SANDBOX, noBudget, "claude");
+  const { guard } = runStart(
+    place,
+    DEFAULT_SANDBOX,
+    routine(),
+    false,
+    "claude",
+  );
   const closed = guard?.sandbox?.filesystem?.denyWrite ?? [];
   // What exists, what the tick runs, git, and what direnv and each harness
   // load; not ROUTINE.md, memory.md, and notes/.
@@ -88,7 +113,8 @@ test("the entry's folders and domains open, with ~ as the home folder", () => {
   const { guard } = runStart(
     place,
     { sandbox: true, write: ["~/Documents", "/srv/x"], domains: ["a.com"] },
-    noBudget,
+    routine(),
+    false,
     "claude",
   );
   expect(guard?.sandbox?.filesystem?.allowWrite).toEqual([
@@ -96,32 +122,70 @@ test("the entry's folders and domains open, with ~ as the home folder", () => {
     "/home/r/Documents",
     "/srv/x",
   ]);
-  expect(guard?.settings?.permissions?.additionalDirectories).toEqual([
-    "/home/r/Documents",
-    "/srv/x",
-  ]);
   expect(guard?.sandbox?.network?.allowedDomains).toEqual(["a.com"]);
   expect(guard?.settings?.permissions?.allow).toEqual([
+    ...ownFiles,
     "WebFetch(domain:a.com)",
   ]);
   expect(() =>
     runStart(
       place,
       { ...DEFAULT_SANDBOX, write: ["Documents"] },
-      noBudget,
+      routine(),
+      false,
       "claude",
     ),
   ).toThrow("no absolute path");
 });
 
-test("a run outside the sandbox gets only its budget, and only on Claude Code", () => {
+test("may's commands and files go without a question, but not on trial (P10, P5)", () => {
+  const entry = {
+    sandbox: true,
+    write: ["~/Documents"],
+    domains: [],
+  };
+  const may = routine({
+    write: ["~/Documents/bills/**", "~/Documents/todo.md"],
+    run: ["date", "git log *"],
+  });
+  const { guard } = runStart(place, entry, may, false, "claude");
+  expect(guard?.settings?.permissions?.allow).toEqual([
+    ...ownFiles,
+    "Bash(date)",
+    "Bash(git log *)",
+    "Edit(//home/r/Documents/bills/**)",
+    "Edit(//home/r/Documents/todo.md)",
+  ]);
+  // The file tools write only in working folders.
+  expect(guard?.settings?.permissions?.additionalDirectories).toEqual([
+    "/home/r/Documents/bills",
+    "/home/r/Documents",
+  ]);
+  const onTrial = runStart(place, entry, may, true, "claude").guard;
+  expect(onTrial?.settings?.permissions?.allow).toEqual(ownFiles);
+  // A folder of may outside the entry's walls would open it to the file tools.
+  expect(() =>
+    runStart(place, entry, routine({ write: ["/srv/x/*"] }), false, "claude"),
+  ).toThrow("may.write names /srv/x");
+});
+
+test("a run outside the sandbox gets may's rules and its budget, and only on Claude Code", () => {
   const off = { ...DEFAULT_SANDBOX, sandbox: false };
-  expect(runStart(place, off, { dollarsPerRun: 2 }, "claude")).toEqual({
+  expect(runStart(place, off, routine({}, 2), false, "claude")).toEqual({
     guard: { sandbox: null, settings: null, maxTurns: null, maxBudgetUsd: 2 },
     permissionMode: null,
   });
-  expect(runStart(place, off, noBudget, "claude").guard).toBeNull();
-  expect(runStart(place, off, { dollarsPerRun: 2 }, "pi").guard).toBeNull();
+  expect(runStart(place, off, routine(), false, "claude").guard).toBeNull();
+  expect(
+    runStart(place, off, routine({ run: ["date"] }), false, "claude").guard
+      ?.settings,
+  ).toEqual({
+    permissions: { allow: ["Bash(date)"], additionalDirectories: [] },
+  });
+  expect(
+    runStart(place, off, routine({ run: ["date"] }), true, "claude").guard,
+  ).toBeNull();
+  expect(runStart(place, off, routine({}, 2), false, "pi").guard).toBeNull();
 });
 
 test("a sandboxed routine runs only on Claude Code", () => {

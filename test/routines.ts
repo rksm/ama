@@ -253,6 +253,51 @@ test("a sandboxed routine whose profile names another harness than Claude Code f
   expect((await record(name)).openRun).toBeNull();
 }, 60_000);
 
+test("allow for this routine commits its rule into may.run and answers the question, and disallow takes it out (P10)", async () => {
+  const name = "allower";
+  const id = `${name}-r1`;
+  await routine(name);
+  await ok(["routine", "tick"]);
+  await idle(id);
+  await ok(["agent", "prompt", id, "ask permission"]);
+  expect((await idle(id)).requests).toHaveLength(1);
+  // The run's own change of ROUTINE.md stays in the folder, for its own commit.
+  const file = join(repo, name, "ROUTINE.md");
+  await appendFile(file, "A run's note.\n");
+  const day = new Date().toISOString().slice(0, 10);
+  const allowed = JSON.parse(
+    await ok(["routine", "allow", id, "git log *", "--json"]),
+  );
+  expect(allowed).toMatchObject({
+    routine: name,
+    rule: "git log *",
+    may: [{ rule: "git log *", date: day }],
+    answer: { ok: true },
+  });
+  expect(allowed.holds).toContain("once its trial ends");
+  const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
+  expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
+  expect(head).not.toContain("A run's note.");
+  expect(await Bun.file(file).text()).toContain("A run's note.");
+  expect(await Bun.file(file).text()).toContain('- "git log *"');
+  expect((await idle(id)).requests).toEqual([]);
+  expect(await ok(["routine", "log", name])).toContain(
+    "you changed ROUTINE.md in",
+  );
+  expect(await ok(["routine", "may", name])).toBe(
+    `git log *  (allowed ${day})\n`,
+  );
+  await ok(["routine", "disallow", name, "git log *"]);
+  expect(JSON.parse(await ok(["routine", "may", name, "--json"]))).toEqual({
+    routine: name,
+    may: [],
+  });
+  // No question waits now.
+  expect((await ama(["routine", "allow", id, "date"])).stderr).toContain(
+    "asks for no permission",
+  );
+}, 60_000);
+
 /** Kills the agent's holder, as a crash of the runner would. */
 async function crash(id: string): Promise<void> {
   const pid = (await agent(id)).run?.holder?.pid;

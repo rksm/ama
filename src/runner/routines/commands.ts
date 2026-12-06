@@ -19,23 +19,28 @@ import {
   type Verdict,
   weekOf,
 } from "../../view/routines.ts";
-import { machineFlag, onMachine, UsageError } from "../commands.ts";
-import { type Env, sessionName } from "../paths.ts";
+import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
+import { agentDir, type Env, sessionName, sessionPaths } from "../paths.ts";
+import { readRecord } from "../record.ts";
 import { parseLines } from "./check.ts";
 import {
   atHead,
   ensureRepo,
   listRoutines,
+  type MayCommand,
+  mayCommands,
   parseSandbox,
+  ROUTINE_FILE,
   readRoutine,
   readRoutineAtHead,
   readSandbox,
   repoDir,
   routineDir,
   SANDBOX_FILE,
+  withMayCommands,
 } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
-import { ownOutbox, parseRequest, writeRequest } from "./outbox.ts";
+import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import {
   addEvents,
   addInbox,
@@ -92,6 +97,17 @@ export const USAGE = `Usage:
       last commit (P27), so a change takes effect only once committed. It
       refuses while a run is open, and a ROUTINE.md or SANDBOX.yaml that
       does not parse.
+  ama routine may NAME [--json]
+      Prints the commands of may.run in the last commit's ROUTINE.md, one
+      per line, with the day when ama routine allow added each.
+  ama routine allow AGENT [RULE] [--request REQUEST] [--json]
+      Allows a run's command for its routine: puts RULE, or else the
+      command that the run's agent AGENT asks about, into may.run of the
+      routine's ROUTINE.md with today's date, commits it, and answers the
+      question with Allow. RULE is a rule of Claude Code, such as
+      "git log *". It holds from the next run on (P27), and not on trial.
+  ama routine disallow NAME RULE [--json]
+      Takes RULE out of may.run of NAME's ROUTINE.md, and commits it.
   ama routine tick
       Does what is due for each routine that is on, and ends. A timer runs
       it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
@@ -131,6 +147,7 @@ const OPTIONS = {
   lines: { type: "string" },
   message: { type: "string", short: "m" },
   sandbox: { type: "boolean" },
+  request: { type: "string" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -374,6 +391,88 @@ const COMMANDS: Record<string, Command> = {
     });
   },
 
+  async may(m, values, positionals) {
+    const name = oneName(m, positionals);
+    const text = await atHead(m.repo, join(name, ROUTINE_FILE), m.env);
+    if (text === null) throw new Error(`${name} has no committed ROUTINE.md`);
+    const may = mayCommands(text);
+    if (values.json) console.log(JSON.stringify({ routine: name, may }));
+    for (const { rule, date } of values.json ? [] : may)
+      console.log(date ? `${rule}  (allowed ${date})` : rule);
+    return 0;
+  },
+
+  async allow(m, values, positionals, env) {
+    const [agent, ...words] = positionals;
+    const run = runOfAgent(agent ?? "");
+    if (!agent || !run)
+      throw new UsageError("give a run's agent, such as mail-filer-r3");
+    const name = oneName(m, [run.name]);
+    const paths = sessionPaths(m.session, env);
+    const asked = (await readRecord(agentDir(paths, agent)))?.requests.find(
+      (r) => values.request === undefined || r.id === values.request,
+    );
+    if (asked?.kind !== "permission")
+      throw new Error(`${agent} asks for no permission`);
+    // Claude Code's question about a command shows the command after its title.
+    const command =
+      asked.question.tool === "Bash"
+        ? asked.question.questions[0]?.question
+            .split("\n\n")
+            .slice(1)
+            .join("\n\n")
+        : "";
+    const rule = words.join(" ").trim() || (command ?? "").trim();
+    if (!rule || rule.includes("\n"))
+      throw new UsageError("give the rule on one line, such as 'git log *'");
+    const date = new Date().toISOString().slice(0, 10);
+    const result = await changeMay(
+      m,
+      name,
+      (may) => [...may.filter((c) => c.rule !== rule), { rule, date }],
+      `Allow ${JSON.stringify(rule)} for ${name}`,
+    );
+    // The line holds before the answer, so a failed answer loses no rule.
+    const answer = await send(paths, agent, {
+      type: "answer",
+      request: asked.id,
+      answers: [{ picks: [0], text: "" }],
+    });
+    const trial = (await readRoutineRecord(routineContext(m, name).state))
+      ?.trial;
+    const holds = `It holds from ${name}'s next run on (P27)${trial ? ", once its trial ends" : ""}.`;
+    if (values.json)
+      console.log(JSON.stringify({ ...result, rule, holds, answer }));
+    else
+      console.log(
+        `${name}: allowed ${JSON.stringify(rule)} in ${result.commit ?? "no new commit"}. ${holds}${answer.ok ? "" : ` The question got no answer: ${String(answer.message)}`}`,
+      );
+    return answer.ok ? 0 : 1;
+  },
+
+  async disallow(m, values, positionals) {
+    const [given, ...words] = positionals;
+    const name = oneName(m, given === undefined ? [] : [given]);
+    const rule = words.join(" ").trim();
+    if (!rule) throw new UsageError("give the rule to take out");
+    const result = await changeMay(
+      m,
+      name,
+      (may) => {
+        if (!may.some((c) => c.rule === rule))
+          throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
+        return may.filter((c) => c.rule !== rule);
+      },
+      `Disallow ${JSON.stringify(rule)} for ${name}`,
+    );
+    if (values.json) console.log(JSON.stringify({ ...result, rule }));
+    else
+      console.log(
+        `${name}: took ${JSON.stringify(rule)} out of may.run in ${result.commit}`,
+      );
+    return 0;
+  },
+
   async tick(m) {
     // The tick printed each problem that started; one that lasts is no new failure.
     const started = await tick(m);
@@ -456,6 +555,56 @@ async function change(
     console.log(`${name}: ${text}`);
     return 0;
   });
+}
+
+/**
+ * Changes may.run of the routine's ROUTINE.md and commits only that, also
+ * while a run is open: the commit takes the last commit's file with the
+ * change, and the folder's file keeps its other changes, such as a run's,
+ * for their own commit. The log book gets the change.
+ */
+async function changeMay(
+  m: Machine,
+  name: string,
+  edit: (may: MayCommand[]) => MayCommand[],
+  text: string,
+): Promise<{ routine: string; commit: string | null; may: MayCommand[] }> {
+  const file = join(name, ROUTINE_FILE);
+  const path = join(m.repo, file);
+  const { commit, may } = await withRepo(m.repo, async () => {
+    const head = await atHead(m.repo, file, m.env);
+    if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
+    const may = edit(mayCommands(head));
+    const committed = withMayCommands(head, may);
+    const working = await Bun.file(path).text();
+    // A folder's file that does not parse stays as it is; the run's end
+    // then puts back the committed one (P18).
+    let kept = working;
+    try {
+      kept = withMayCommands(working, edit(mayCommands(working)));
+    } catch {}
+    await Bun.write(path, committed);
+    try {
+      const { commit } = await commitPaths(m.repo, [file], text, m.env);
+      return { commit, may };
+    } finally {
+      await Bun.write(path, kept);
+    }
+  });
+  if (commit)
+    await addLog(routineContext(m, name).state, [
+      {
+        at: Date.now(),
+        routine: name,
+        kind: "change",
+        by: "you",
+        run: null,
+        files: [ROUTINE_FILE],
+        commit,
+        text,
+      },
+    ]);
+  return { routine: name, commit, may };
 }
 
 /**

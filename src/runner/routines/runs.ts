@@ -147,7 +147,16 @@ export async function lookAtRun(
   const agent = await shownRecord(ctx.session, run.agent, ctx.env);
   const taken = await takeOutbox(ctx, run, seams, now);
   try {
-    const done = await lookAt(ctx, run, agent, settings, sandbox, seams, now);
+    const done = await lookAt(
+      ctx,
+      run,
+      agent,
+      settings,
+      sandbox,
+      record.trial !== null,
+      seams,
+      now,
+    );
     return done ? { ...record, openRun: null } : record;
   } finally {
     // Also after a problem: the run's file keeps what the outbox gave.
@@ -221,6 +230,7 @@ async function lookAt(
   agent: AgentRecord | null,
   settings: RoutineSettings | null,
   sandbox: SandboxEntry,
+  trial: boolean,
   seams: Seams,
   now: number,
 ): Promise<boolean> {
@@ -253,7 +263,7 @@ async function lookAt(
       return finishRun(ctx, run, now);
     }
     try {
-      await startAgent(ctx, run, settings, sandbox);
+      await startAgent(ctx, run, settings, sandbox, trial);
     } catch (err) {
       await fail(`its agent did not start: ${errorMessage(err)}`);
       return finishRun(ctx, run, now);
@@ -273,7 +283,7 @@ async function lookAt(
       );
       return finishRun(ctx, run, now);
     }
-    return lookAt(ctx, run, started, settings, sandbox, seams, now);
+    return lookAt(ctx, run, started, settings, sandbox, trial, seams, now);
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
@@ -410,6 +420,7 @@ async function startAgent(
   run: RoutineRun,
   settings: RoutineSettings,
   sandbox: SandboxEntry,
+  trial: boolean,
 ): Promise<void> {
   const { harness } = await readProfile(settings.run.profile, ctx.env);
   const refusal = harnessRefusal(sandbox, harness);
@@ -424,7 +435,8 @@ async function startAgent(
       secretCache: secretCache(ctx.env),
     },
     sandbox,
-    settings.budget,
+    settings,
+    trial,
     harness,
   );
   const repo = join(ctx.folder, "..");

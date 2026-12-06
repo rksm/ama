@@ -4,7 +4,7 @@
 // the permission mode that the run starts in (P19, P20). Step 0's trials
 // proved each part on 2026-12-06 (ROUTINES.org, step 0's Result).
 
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import {
   type RoutineSettings,
   RUN_WRITABLE,
@@ -91,41 +91,77 @@ export function secretCache(env: Env): string {
  * harness. A null mode leaves the profile's. Throws for a folder of the entry
  * that is no absolute path.
  *
- * A sandboxed run starts in acceptEdits: it writes its own files without a
- * question, and asks before each command that `may` does not allow. Its
- * commands read nothing in the home folder but its own folder, its outbox,
- * its agent's folder, and the entry's folders, nor the machine's config and
- * Robert's secret cache, and the Claude adapter hides the environment's keys
- * from them. They write those folders but the agent's, and reach only
- * the entry's domains, and so does WebFetch. Its file tools stay in its
- * folder and the entry's folders. In its folder, everything that exists at
- * the start is closed but ROUTINE.md, memory.md, and notes/, and so are the
- * names that a harness loads. No mode skips the questions. A run outside the
- * sandbox gets only the limit of its dollars, which only Claude Code knows
- * (F5).
+ * A sandboxed run starts in the mode that asks: it writes its own files,
+ * runs the commands of `may`, and writes the files of may.write without a
+ * question, and asks before everything else; on trial only its own files go
+ * without one (P5). Its commands read nothing in the home folder but its own
+ * folder, its outbox, its agent's folder, and the entry's folders, nor the
+ * machine's config and Robert's secret cache, and the Claude adapter hides
+ * the environment's keys from them. They write those folders but the
+ * agent's, and reach only the entry's domains, and so does WebFetch. Its
+ * file tools stay in its folder and the folders of may.write, which must lie
+ * within the entry's. In its folder, everything that exists at the start is
+ * closed but ROUTINE.md, memory.md, and notes/, and so are the names that a
+ * harness loads. No mode skips the questions. A run outside the sandbox on
+ * Claude Code gets the rules of `may` and the limit of its dollars, which
+ * only Claude Code knows (F5).
  */
 export function runStart(
   place: RunPlace,
   entry: SandboxEntry,
-  budget: Pick<RoutineSettings["budget"], "dollarsPerRun">,
+  routine: Pick<RoutineSettings, "may" | "budget">,
+  trial: boolean,
   harness: Harness,
 ): { guard: Guard | null; permissionMode: string | null } {
   const { folder, outbox, agentDir, home } = place;
-  const maxBudgetUsd = budget.dollarsPerRun;
+  const maxBudgetUsd = routine.budget.dollarsPerRun;
+  const absolute = (path: string, file: string) => {
+    const full = path.replace(/^~(?=\/|$)/, home);
+    if (!isAbsolute(full))
+      throw new Error(`the path ${path} of ${file} is no absolute path`);
+    return full;
+  };
+  const write = entry.write.map((path) => absolute(path, "SANDBOX.yaml"));
+  // What the run does without a question (P10): the commands of may, and
+  // the files of may.write, whose folders become working folders, since no
+  // allow rule lifts the block of writes outside them (step 0's Result). On
+  // trial every such action asks (P5).
+  const may = routine.may.write.map((glob) => {
+    const full = absolute(glob, "may.write");
+    const wild = full.search(/[*?[{]/);
+    const dir =
+      wild < 0 ? dirname(full) : full.slice(0, full.lastIndexOf("/", wild));
+    return { full, dir: dir || "/" };
+  });
+  const allowed = trial
+    ? []
+    : [
+        ...routine.may.run.map((command) => `Bash(${command})`),
+        ...may.map(({ full }) => `Edit(/${full})`),
+      ];
+  const folders = [...new Set(may.map(({ dir }) => dir))];
   if (!entry.sandbox) {
+    const settings =
+      allowed.length > 0
+        ? {
+            permissions: { allow: allowed, additionalDirectories: folders },
+          }
+        : null;
     const guard =
-      harness === "claude" && maxBudgetUsd !== null
-        ? { sandbox: null, settings: null, maxTurns: null, maxBudgetUsd }
+      harness === "claude" && (maxBudgetUsd !== null || settings)
+        ? { sandbox: null, settings, maxTurns: null, maxBudgetUsd }
         : null;
     return { guard, permissionMode: null };
   }
-  const write = entry.write.map((path) => {
-    const full = path.replace(/^~(?=\/|$)/, home);
-    if (!isAbsolute(full)) {
-      throw new Error(`the folder ${path} of SANDBOX.yaml is no absolute path`);
-    }
-    return full;
-  });
+  // The file tools run outside the sandbox: a folder of may beyond its
+  // walls would open it to them.
+  const outside = folders.find(
+    (dir) => !write.some((w) => dir === w || dir.startsWith(`${w}/`)),
+  );
+  if (outside)
+    throw new Error(
+      `may.write names ${outside}, which SANDBOX.yaml does not let the routine write`,
+    );
   // Claude Code cannot close the working folder but some of its files: a
   // sandbox that denies writes to it fails each command, and a deny rule
   // with "!" opens no subfolder again (step 0's Result). So this closes each
@@ -167,15 +203,24 @@ export function runStart(
       },
       settings: {
         permissions: {
-          // The sandbox's domains do not cover WebFetch, which runs in Claude
-          // Code's own process. Another domain asks.
-          allow: entry.domains.map((domain) => `WebFetch(domain:${domain})`),
+          allow: [
+            // The run's own files, also on trial.
+            ...RUN_WRITABLE.map((name) =>
+              name.endsWith("/")
+                ? `Edit(/${folder}/${name}**)`
+                : `Edit(/${folder}/${name})`,
+            ),
+            ...allowed,
+            // The sandbox's domains do not cover WebFetch, which runs in
+            // Claude Code's own process. Another domain asks.
+            ...entry.domains.map((domain) => `WebFetch(domain:${domain})`),
+          ],
           // A deny rule holds in every mode, and wins over every allow rule.
           deny: closed.flatMap((path) => [
             `Edit(/${path})`,
             `Edit(/${path}/**)`,
           ]),
-          additionalDirectories: write,
+          additionalDirectories: folders,
           blockReadsOutsideWorkingDirectories: true,
           blockWritesOutsideWorkingDirectories: true,
           // The allow rules keep WebFetch to the entry's domains only while
@@ -194,6 +239,7 @@ export function runStart(
       maxTurns: null,
       maxBudgetUsd,
     },
-    permissionMode: "acceptEdits",
+    // Each action asks that no allow rule names.
+    permissionMode: "default",
   };
 }
