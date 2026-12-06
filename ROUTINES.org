@@ -21,9 +21,9 @@ To track progress:
 
 Robert asked for a brainstorm on 2026-12-06, with the meta agent ~ama-bold-owl-k7nkp~. The agent read the research of 2026-11-17, asked both research agents a side question, and had three more agents look into ama's code, into the pages of other products, and into how other tools survive crashes and limit cost. It then showed three rounds of mockups (=docs/routines/mockups/=). Robert decided D1 to D8 in three rounds of questions, and asked for this plan.
 
-On the same day he went through the open points of the plan's first version in rounds of questions. D9 to D27 hold his answers. The answers closed thirteen of the fourteen open points, and opened five new ones.
+On the same day he went through the open points of the plan's first version in rounds of questions. D9 to D27 hold his answers. Those answers opened five new points. He went through them in a second set of rounds, and through every proposal. D28 to D38 hold those answers.
 
-No code exists. Robert reviews this plan before anyone builds a part of it. The design below also rests on the rows of [[*Proposals]], which he has not decided yet.
+No code exists. Robert reviews this plan before anyone builds a part of it. Three points are open ([[*Open points]]), and one proposal (P25).
 
 * Goal
 
@@ -60,7 +60,8 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 - Run :: one wake of a routine: a fresh agent of ama that handles the events that passed the gate.
 - Verdict :: how a run ended: ~quiet~, ~done~, ~needs-you~, ~failed~, or ~unknown~.
 - Sandbox file :: =SANDBOX.yaml= at the top of a machine's repo. It says for each routine whether its runs are sandboxed, and what the sandbox lets through.
-- Approver :: one call of a strong model without tools, which approves or rejects a run's request to change a script.
+- Approver :: one call without tools of a model that Robert names, which approves or rejects a run's request to change a script.
+- Urgent event :: an event that its script marked, so that Robert hears of it at once.
 - Keeper :: the agent that built a routine with Robert, and that he talks to when the routine should change.
 - Rehearsal :: a pass of the gate over real events that starts no run and shows what would have woken an agent.
 - Trial :: a switch per routine, which Robert also calls debug mode. A routine on trial shows and asks more.
@@ -69,7 +70,7 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 
 * Decisions
 
-Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the rounds of questions on the open points. Where a row quotes him, he typed the answer himself.
+Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. Where a row quotes him, he typed the answer himself.
 
 | ID   | Decision |
 |------+----------|
@@ -95,15 +96,26 @@ Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questi
 | D20  | The routines together get 10% of each quota pool's week. |
 | D21  | =ROUTINE.md= names the profile of the routine's runs. The default is a lean profile with a bare config folder. |
 | D22  | ama does nothing special for a site that blocks a watch script. A blocked check is a failed check, and the keeper changes the script. |
-| D23  | The first version takes pushed events in three ways: a command that puts events into a routine's inbox, a listener that ama keeps running, and an HTTP route on the dashboard server for webhooks, on the tailnet only. |
+| +D23+ | +The first version takes pushed events in three ways: a command that puts events into a routine's inbox, a listener that ama keeps running, and an HTTP route on the dashboard server for webhooks, on the tailnet only.+ D34 replaced the third way. |
 | D24  | Each routine says in =ROUTINE.md= how long ama keeps its closed runs. The default keeps all. |
 | D25  | After 3 failed checks in a row a routine is ~broken~ and tells Robert once. It does not pause: it keeps checking once an hour, and says when it works again. |
 | D26  | The trial is a switch per routine. "I should be able to enable and disable trial (aka debug mode) any time." A new routine starts on trial, and the trial has no fixed length. After 14 days and 10 runs, the routine's page suggests turning it off. |
 | D27  | ama has no default limits. Every routine names its limits in its file. The keeper proposes them from the rehearsal's numbers, and a routine without limits does not start. |
+| D28  | ~infra-guard~ first watches three things: failed units and full disks, ama and the proxy, and the Kubernetes cluster. It does not watch for machines that stop answering. |
+| D29  | ~infra-guard~ runs on agent-1. |
+| D30  | The runs of ~infra-guard~ look at the machines themselves, with ~ssh~ and ~kubectl~, outside the sandbox. They have all of Robert's rights on agent-1. |
+| D31  | Only its instructions keep ~infra-guard~ read-only. Nothing enforces that, and it may run on any harness. |
+| D32  | A watch script may mark an event as urgent. ama then sends the event's title to Telegram at once, with no model in between. The run follows when one can start. |
+| D33  | The keeper works as any agent of Robert's: its profile's permission mode, no sandbox, and direct writes to the scripts. ama commits each of its changes, and the log book shows it with the diff and an undo. Only =SANDBOX.yaml= asks (D11). |
+| D34  | A webhook reaches a routine through a listener that is part of ama. It takes POSTs on a port of 127.0.0.1 on the routine's machine, under a secret path, and prints each as an event. ~tailscale serve~ on that machine opens it to the tailnet. The dashboard server gets no route for webhooks. The inbox command and the listeners of D23 stay. |
+| D35  | The share of D20 is a number per machine: each machine's config names the share of its own routines. agent-1 has the 10% while it is the only machine with routines. |
+| D36  | Step 0 tests the timer and the sandbox on airy, so that the first version covers the Mac. |
+| D37  | The approver of D14 is one model and one effort for all approvals. Robert names them in ama's config on the machine. |
+| D38  | Robert accepted the proposals P1 to P24 as [[*Proposals]] states them. |
 
 * Proposals
 
-The agent proposed these. Robert saw P5, P9, P10, and P14 in the mockups as assumptions, and did not object. P18 to P23 follow from his answers on the open points. He has decided none of the rows.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 is new, and he has not decided it.
 
 | ID  | Proposal |
 |-----+----------|
@@ -111,7 +123,7 @@ The agent proposed these. Robert saw P5, P9, P10, and P14 in the mockups as assu
 | P2  | One timer per machine and session starts the tick each minute. The Nix module declares it, as a systemd user timer on Linux and a launchd job on the Macs. The dashboard server takes no part. |
 | P3  | The watch script prints one JSON line per event. A line with ~drop~ names the script's reason to drop the event. The rules are code in the script, and ama has no rule language. |
 | P4  | ama keeps a seen-list per routine. An event whose ID it saw before goes no further. |
-| P5  | On trial (D26), a quiet run shows in the log book too, and every outside action asks first. The switch is in ama's record of the routine, where a run cannot reach it. |
+| P5  | On trial (D26), a quiet run shows in the log book too, and every outside action asks first, where the harness can ask. The switch is in ama's record of the routine, where a run cannot reach it. |
 | P6  | A routine has one open run at most. Events that pass the gate meanwhile wait for the next run. |
 | P7  | A run ends with a verdict that it gives through a command. The tick resumes a crashed run once, and then counts it as failed. |
 | P8  | An outside action goes through one command that writes its intent first. An action that a crash interrupted is ~unknown~: ama shows it to Robert and never repeats it. |
@@ -119,17 +131,19 @@ The agent proposed these. Robert saw P5, P9, P10, and P14 in the mockups as assu
 | P10 | "Allow for this routine" is a new answer to a permission question. It writes the command into ~may~ in =ROUTINE.md=, so the next run does not ask. When the answer needs a folder or a domain that the sandbox closes, ama writes that line into =SANDBOX.yaml=, on Robert's answer. |
 | P11 | A failed check runs again after 2, 4, and 8 minutes. After the third failure in a row (D25), the routine checks once an hour. |
 | P12 | The limits that a routine names (D27) are runs per day, dollars per week, and minutes and dollars per run. |
-| P13 | Beside the share of D20, the routines wait when a pool's forecast shows no quota left before its reset. |
+| P13 | Beside the share of D35, the routines start no run while a pool's forecast shows no quota left before its reset. An urgent event still tells Robert at once (D32). |
 | P14 | The states of a routine are ~on~, ~asks~, ~waiting~, ~paused~, ~late~, and ~broken~. The trial is a mark beside the state, since it is a switch (D26). |
-| P15 | Messages to Robert have a limit per day. A message over the limit goes into a daily digest. |
+| P15 | Messages to Robert have a limit per day. A message over the limit goes into a daily digest. Questions and urgent events always come through. |
 | P16 | The summary of an issue (D7) is text that ama puts together from its own data, without a model. |
-| P17 | A run counts two of three: it reads untrusted text, it reaches private data, it acts outside. A routine with all three asks before every outside action. A routine outside the sandbox that reads untrusted text shows a warning on its page. |
+| P17 | ama stops nothing with the rule of two (F17). A routine's page shows which of the three the routine has: it reads untrusted text, it reaches private data, it acts outside. The page warns when it has all three. |
 | P18 | ama commits what a run changed, one commit per run. A sandboxed run cannot write the repo's =.git=, which is outside its subfolder. ama commits changes to =ROUTINE.md=, =memory.md=, and =notes/=. It undoes a change to any other file and treats it as a request to change that file (D14). |
 | P19 | The sandbox file wins over =ROUTINE.md=. For a sandboxed routine, ama sets the sandbox and the permission mode itself, through the Agent SDK's options and not through a file in the folder. A sandboxed routine whose profile names another harness does not start: it is ~broken~ and says why. |
 | P20 | A routine without lines in =SANDBOX.yaml= gets the default sandbox. Its runs write only =ROUTINE.md=, =memory.md=, and =notes/= in their own subfolder. Their commands read nothing else in Robert's home folder, and reach no domain. |
 | P21 | A run asks for a script change with ~ama routine change FILE NEW-FILE REASON~. On the approver's yes, ama puts the new file in place and commits it, and the log book shows the diff, the approver's reason, and an undo. On its no, or when the approver cannot answer, Robert gets the diff and the reason as a question. |
-| P22 | Pushed events (D23) all go through the inbox. ~ama routine event NAME~ reads JSON lines, as the watch script prints them. The tick starts a routine's listener in a unit of its own when it does not run, and the listener's lines go into the inbox. The webhook's address carries a secret per routine, which is in ama's record. |
+| P22 | Pushed events all go through the inbox. ~ama routine event NAME~ reads JSON lines, as the watch script prints them. The tick starts a routine's listener in a unit of its own when it does not run, and the listener's lines go into the inbox. ama's own listener for webhooks (D34) is such a listener. |
 | P23 | The links in Telegram messages name the dashboard's tailnet address, from the config. |
+| P24 | The tick asks the triage about one event at a time, and about 20 events per routine and tick at most. More events wait for the next tick. |
+| P25 | Without a named approver (D37), every request to change a script goes to Robert. |
 
 * Design
 
@@ -186,6 +200,7 @@ ama's own record of the routine is not in the repo. It is in the session's state
 - ~id~ is required. The same thing has the same ID at every check.
 - ~title~ is what the pages show.
 - ~drop~ is optional and names the reason why the script's rules drop the event. ama counts the event and its reason, and passes it no further.
+- ~urgent~ is optional. ama sends the title of an urgent event to Robert at once, without a model (D32). The event then goes through the gate as any other.
 - Every other field goes to the triage and to the run as it is.
 - An exit with 0 means that the check worked, also with no line. Another exit, a line that is no JSON, more than 60 s, more than 1 MB, or more than 500 events is a failed check.
 - A routine without a watch script and without a listener has only a schedule. Each due time is then one event.
@@ -194,11 +209,11 @@ A failed check runs again after 2, 4, and 8 minutes (P11). After the third failu
 
 ** Pushed events
 
-Some events should not wait for a check. Every pushed event goes into the routine's inbox, and the next tick takes it through the gate as it takes a watch script's line (D23, P22). A pushed event therefore waits a minute at most.
+Some events should not wait for a check. Every pushed event goes into the routine's inbox, and the next tick takes it through the gate as it takes a watch script's line (D34, P22). A pushed event therefore waits a minute at most.
 
 - The command :: ~ama routine event NAME~ reads JSON lines and puts them into the inbox. Any program of Robert's can call it: a unit, a hook, a script.
 - The listener :: =listen= is a program that runs all the time, such as ~journalctl -f~ with a filter, or ~kubectl get events --watch~. Each line that it prints is an event. The tick starts it in a unit of its own when it does not run. A listener that ends counts as a failed check, with the same waits.
-- The webhook :: an HTTP route on the dashboard server takes a POST and passes its event to the routine's machine. The address carries the routine's secret. The server listens on the tailnet only, and it runs only with Robert's desktop session (F2), so a sender must try again when it gets no answer (O17).
+- The webhook :: ama has a listener for webhooks, and a routine's =listen= calls it (D34). It takes POSTs on a port of 127.0.0.1, under a secret path, and prints each as an event. ~tailscale serve~ on the routine's machine opens the port to the tailnet. It needs no dashboard server, which agent-1 does not have (F22).
 
 A listener is a unit per routine, as a runner is a unit per agent. =BRIEF.org='s rule of no daemon per machine holds.
 
@@ -209,8 +224,8 @@ A timer starts ~ama routine tick~ each minute (P2). For each routine of the sess
 1. It looks at every open run and compares it with the run's agent ([[*A run]]).
 2. It starts the routine's listener when the routine has one and it does not run.
 3. When a check is due, it runs the watch script. After a time in which the machine was off, one check runs, not one per missed time.
-4. It takes the events of the check and of the inbox. It drops each whose ID is in the seen-list, and each that carries ~drop~.
-5. It asks the triage about each event that is left, when the routine has one. An event whose label is in ~wake-on~ passes.
+4. It takes the events of the check and of the inbox. It drops each whose ID is in the seen-list, and each that carries ~drop~. It sends the title of each urgent event that is left to Robert (D32).
+5. It asks the triage about each event that is left, when the routine has one. An event whose label is in ~wake-on~ passes. It asks about one event at a time, and about 20 per tick at most (P24).
 6. It holds the passed events until the batch's time since the first of them is over.
 7. It starts a run with all waiting events, when no run of the routine is open and the limits allow one.
 8. It writes one line about the check: the counts, the reasons, or why the check did not run.
@@ -276,15 +291,15 @@ The sandbox does not stop an injected run from leaving text in =ROUTINE.md= or =
 The tick starts =watch= and =listen= outside the sandbox, with Robert's rights. A run that could rewrite them would leave the sandbox at the next check. So a run cannot change a script by itself (D14):
 
 1. The run writes the new version into =notes/= and calls ~ama routine change~ with the file and a reason (P21).
-2. ama makes one call to a strong model without tools. The call holds the routine's instructions, the current script, and the diff. It holds neither the run's conversation nor its events.
+2. ama makes one call without tools to the model that Robert named for approvals (D37). The call holds the routine's instructions, the current script, and the diff. It holds neither the run's conversation nor its events.
 3. On a yes, ama puts the new file in place and commits it. The log book shows the diff, the approver's reason, and an undo.
-4. On a no, Robert gets the diff and the reason as a question: apply or reject. The same happens when the approver cannot answer.
+4. On a no, Robert gets the diff and the reason as a question: apply or reject. The same happens when the approver cannot answer, and when Robert named none (P25).
 
 The approver reads a diff that a possibly injected run wrote. It has no tools, so a misled approver can do one wrong thing: say yes. The log book's entry and its undo are the check on that.
 
 For a run outside the sandbox, nothing stops the write itself. ama therefore undoes a script change that it finds after a run, and treats it as a request (P18).
 
-The keeper changes the scripts without the approver, since it works with Robert (O16).
+The keeper changes the scripts without the approver (D33). It works as any agent of Robert's. ama commits each of its changes, and the log book shows it with the diff and an undo.
 
 ** Outside actions and what a routine may do
 
@@ -295,11 +310,11 @@ An outside action is anything that changes something outside the routine's folde
 - "Allow for this routine" (P10) adds the command to ~may~ in the file. The opened routine lists these lines, each with its date, and Robert can take one out.
 - ~ama routine once KEY -- COMMAND~ runs an outside action once per key. It writes the intent, runs the command, and writes the result. A key that has a result runs nothing again. A key with an intent and no result is ~unknown~ (P8).
 - ~ama routine tell~ sends Robert a message, once per key.
-- While the trial is on, every outside action asks, whatever ~may~ says (P5).
+- While the trial is on, every outside action asks, whatever ~may~ says, where the harness can ask (P5).
 
 Claude Code's permission rules enforce ~may~. On Pi and Antigravity, which ask no permissions, nothing enforces it. Only a routine outside the sandbox can run there (D13), and it has all of Robert's rights anyway.
 
-P17 only checks a routine's settings. It stops no process.
+ama stops nothing with the rule of two (P17). A routine's page shows which of the three the routine has, and warns when it has all three.
 
 ** Memory and corrections
 
@@ -328,7 +343,7 @@ Every event climbs a ladder, and each rung costs far more than the one below:
 Runs and triage calls draw from Robert's subscription pools (D15). What keeps each rung small:
 
 - The routine's own limits (D27, P12). A routine that reached one is ~waiting~, and says how many events wait. They are in =ROUTINE.md=, so a run can change them.
-- The routines' share of 10% of each pool's week (D20), and the wait when a pool's forecast shows no quota left (P13). The share is in ama's config, where no run can change it. ama already knows each pool's forecast.
+- The share of the machine's routines in each pool's week (D20, D35), and the wait when a pool's forecast shows no quota left (P13). The share is in ama's config on the machine, where no run can change it. ama already knows each pool's forecast.
 - The limit on messages per day (P15).
 - A failed check's waits (P11).
 - A run that ends ~quiet~ shows that the gate is too loose. After three in a row, the routine proposes a stricter rule to Robert.
@@ -342,6 +357,7 @@ One Telegram bot and one chat (D5). The machine that runs the routine sends the 
 
 - a question of a run, or about a script change that the approver rejected
 - a result that the routine tells at once (~tell: now~)
+- the title of an urgent event, at once and without a model (D32)
 - the day's digest, with what each routine did, what still waits, and the day's cost
 - a routine that broke, and that it works again
 
@@ -387,10 +403,24 @@ The palette's "Start routine" asks for the machine and a name, and whether the r
 
 After that the keeper closes. "Talk to it" on the routine's page resumes it.
 
+** The first routine
+
+~infra-guard~ is the first real routine (D17).
+
+- It runs on agent-1 (D29), which is always on and has no desktop session.
+- It watches failed units and full disks, ama and the proxy, and the Kubernetes cluster (D28).
+- It is read-only: it reports and fixes nothing. Only its instructions keep it so (D31).
+- Its runs are outside the sandbox (D30). They use ~ssh~ and ~kubectl~ with Robert's rights on agent-1. Its entry in =SANDBOX.yaml= is ~sandbox: off~, and its profile's permission mode asks for nothing.
+- Its page shows the warning of P17: it reads log lines, which others can influence, it reaches private data, and it can act outside.
+- Its watch script marks an event as urgent when a run may not be able to start, such as a proxy that is down (D32).
+
+On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. Each is a change of =/etc/nixos= and a deploy of agent-1, on Robert's word (O20).
+
 ** What this plan leaves out
 
 - A routine as one long-lived agent (D1). A short, dense watch inside one conversation stays what it is today: Claude's Monitor, as Clippy uses it.
 - Answer buttons in Telegram.
+- A route for webhooks on the dashboard server (D34).
 - Paid keys for runs or for the triage (D15).
 - A wall beyond Claude Code's sandbox, such as a machine or a Linux user of its own.
 - A sandbox around the watch script and the listener. The approver guards them (D14).
@@ -420,20 +450,17 @@ After that the keeper closes. "Talk to it" on the routine's page resumes it.
 | F19 | The Agent SDK 0.3.334 has a ~sandbox~ option for commands: ~enabled~, ~failIfUnavailable~, ~filesystem~ with ~allowWrite~, ~denyWrite~, ~allowRead~, and ~denyRead~, and ~network~ with ~allowedDomains~ and ~allowUnixSockets~. On Linux it needs bubblewrap. Its text says that the permission rules for Read, Edit, and WebFetch restrict those tools, and that Claude Code applies both. ama's Claude adapter does not set it. Nobody has run it under ama or on a Mac yet. | =sdk.d.ts= of the package, read 2026-12-06 |
 | F20 | On 2026-12-06 the forecast for the Claude pool's week was 72% at the week's rate and 92% at Robert's usual rate, from his own work. | ~ama quota~, 2026-12-06 |
 | F21 | ama's Antigravity adapter already starts a process in a mount namespace of its own, with ~unshare --user --map-current-user~. | =src/runner/antigravity.ts=, read 2026-12-06 |
+| F22 | agent-1 is a server without a graphical session, so no dashboard server runs there (F2). | The agent's notes on the machines, not checked on 2026-12-06 |
 
 * Open points
 
-Robert answered O1 to O3, O5 to O8, and O10 to O14 on 2026-12-06. Their answers are D9 to D27. O4 waits for step 0 (D16). O15 to O19 are new: they follow from his answers.
+Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers are D9 to D37. O4 waits for step 0 (D16), and O9 for the screenshots of step 4. O20 is new.
 
 | ID  | Point |
 |-----+-------|
-| O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). Also how ama limits its calls at once (F8). |
+| O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). |
 | O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
-| O15 | ~infra-guard~ (D17): which machines it watches, what it looks at, and on which machine it runs. Its runs need ~ssh~ and ~kubectl~, which are no web requests. Step 0 tests whether the sandbox lets them through. If not, ~infra-guard~ runs outside the sandbox. |
-| O16 | The keeper's reach. It changes the scripts without the approver, and it reads a run's text when it takes a correction. Whether it runs in the sandbox, and whether its script changes after a correction also go through the approver. |
-| O17 | The webhook's route (D23). The secret in the address stands in for ~checkAction~, which a sender outside the page cannot pass. A POST gets no answer while the dashboard server is down (F2). |
-| O18 | The share of 10% (D20) counts the routines of all machines, but a tick knows only its own machine's use. A share per machine would need no such knowledge. |
-| O19 | The sandbox on the Macs. F19 names bubblewrap for Linux. Nobody has run it on airy. |
+| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. |
 
 * Steps
 
@@ -453,7 +480,7 @@ How the work runs:
 - [ ] The cost of one wake (D21). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
 - [ ] The triage (D16): one label for each of 20 made-up events, with each of the four candidates of O4. Compare the time, the cost, and the labels.
 - [ ] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
-- [ ] ~ssh~ and ~kubectl~ through the sandbox (O15), and the sandbox on airy (O19).
+- [ ] The sandbox on airy (D36).
 - [ ] ~may~ on Claude Code: a rule that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
 - [ ] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
 
@@ -506,10 +533,10 @@ How the work runs:
 - Needs: 2, and O4
 - Who:
 - Result:
-- [ ] The triage's call, with the labels as the answer's only form.
+- [ ] The triage's call, with the labels as the answer's only form, and its pace (P24).
 - [ ] The limits of a routine (D27), and the state ~waiting~.
 - [ ] The cost of a run and of a triage call, for the pages.
-- [ ] The share of a pool (D20, O18), and the wait on a low forecast (P13).
+- [ ] The machine's share of a pool (D20, D35), and the wait on a low forecast (P13).
 
 ** TODO 6: The sandbox and outside actions [0/6]
 - Needs: 0, 2
@@ -519,24 +546,26 @@ How the work runs:
 - [ ] ~may~ in the file, as the harness's rules at a run's start.
 - [ ] "Allow for this routine", and the list on the routine's page.
 - [ ] ~ama routine once~, and the verdict ~unknown~.
-- [ ] ~ama routine change~, the approver's call, and the question to Robert on its no (D14, P21).
+- [ ] ~ama routine change~, the approver's call with the model from the config, and the question to Robert on its no (D14, D37, P21, P25).
 - [ ] The trial's switch, and its rule that every outside action asks (D26, P5).
 
-** TODO 7: Messages [0/4]
+** TODO 7: Messages [0/5]
 - Needs: 2
 - Who:
 - Result:
 - [ ] The bot's token and the chat in the Nix module and in =/etc/nixos=, on Robert's word (D18).
 - [ ] ~ama routine tell~, and the send from the machine.
 - [ ] The kinds of message, and the limit per day.
+- [ ] An urgent event's message, without a model (D32).
 - [ ] The digest.
 
-** TODO 8: The keeper, the rehearsal, and corrections [0/6]
+** TODO 8: The keeper, the rehearsal, and corrections [0/7]
 - Needs: 4, 5, 6
 - Who:
 - Result:
 - [ ] "Start routine", and the keeper's instructions.
 - [ ] The keeper's question for a write to =SANDBOX.yaml= (D11).
+- [ ] ama's commit of the keeper's changes, and their entries in the log book (D33).
 - [ ] ~ama routine rehearse~.
 - [ ] The rehearsal in the conversation, with the marks of good and bad wakes, and the limits that the keeper proposes.
 - [ ] A correction with its three targets, and the summary of the issue.
@@ -548,13 +577,14 @@ How the work runs:
 - Result:
 - [ ] ~ama routine event~, and the inbox in the tick.
 - [ ] The listener's unit, its start by the tick, and its end as a failed check.
-- [ ] The webhook's route on the dashboard server (O17).
+- [ ] ama's own listener for webhooks (D34).
 
-** TODO 10: The first routine [0/3]
-- Needs: 3 to 9, and O15
+** TODO 10: The first routine [0/4]
+- Needs: 3 to 9, and O20
 - Who:
 - Result:
-- [ ] Build ~infra-guard~ with the keeper, read-only (D17).
+- [ ] The timer, the bot's token, and the cluster's login on agent-1, each on Robert's word (O20).
+- [ ] Build ~infra-guard~ with the keeper on agent-1, read-only (D17, D28 to D31).
 - [ ] Run it with the trial on.
 - [ ] Write what the trial showed into [[*Facts]], and what it changes into [[*Proposals]].
 
