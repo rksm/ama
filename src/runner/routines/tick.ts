@@ -58,6 +58,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
+import { keeperOpen } from "./keeper.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -336,14 +337,17 @@ export async function tickRoutine(
     await addEvents(ctx.state, decided);
     if (inbox.length > 0) await dropTaken(ctx.state);
 
-    // 6 and 7. The batch, and the run.
+    // 6 and 7. The batch, and the run. No run starts by itself while the
+    // keeper is open: it edits the folder, and ama counts each change in the
+    // folder at a run's end as the run's (commitRun).
     if (
       record.openRun === null &&
       record.waiting.length > 0 &&
       (run !== null ||
         (!paused &&
           batchOver(record, settings, now) &&
-          limitsAllow(record, settings, now)))
+          limitsAllow(record, settings, now) &&
+          !(await keeperOpen(ctx))))
     ) {
       record = await startRun(ctx, record, settings, sandbox, seams, now);
       if (check) check.woke = record.openRun;

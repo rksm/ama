@@ -38,12 +38,7 @@ import {
   SANDBOX_FILE,
 } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
-import {
-  type AgentChoice,
-  createWithKeeper,
-  keeperPrompt,
-  talkToKeeper,
-} from "./keeper.ts";
+import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import { ownOutbox, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { SEAMS } from "./seams.ts";
@@ -74,9 +69,10 @@ export const USAGE = `Usage:
       runs on the profile P, by default claude.
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
-      Prompts the routine's keeper with LINE, as "Talk to it" does: it
-      resumes when it closed, and starts when it is missing. Without LINE,
-      it gets its first prompt, as from create.
+      Resumes the routine's keeper, as "Talk to it" does, and prompts it
+      with LINE. A missing keeper starts, and without LINE gets its first
+      prompt, as from create. While the keeper is open, the routine starts
+      no run by itself.
   ama routine list [--json]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, the next check, the open run, and the waiting events.
@@ -248,12 +244,7 @@ const COMMANDS: Record<string, Command> = {
     oneName(m, [name]);
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
-    const text =
-      words.join(" ").trim() ||
-      keeperPrompt(
-        ctx,
-        (await readSandbox(m.repo, name, m.env)).sandbox.sandbox,
-      );
+    const text = words.join(" ").trim() || null;
     const keeper = await talkToKeeper(ctx, text, agentChoice(values));
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,

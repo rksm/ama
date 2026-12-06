@@ -15,6 +15,7 @@ import {
   createRoutine,
   ensureRepo,
   parseSandbox,
+  readSandbox,
   SANDBOX_FILE,
 } from "./files.ts";
 import { commitPaths, withRepo } from "./git.ts";
@@ -46,6 +47,11 @@ export async function createWithKeeper(
     if (existsSync(ctx.folder))
       throw new Error(
         `the routine ${ctx.name} exists: start or resume its keeper with ama routine keeper ${ctx.name}`,
+      );
+    // A removed routine's record would turn the new one on at once.
+    if (existsSync(ctx.state))
+      throw new Error(
+        `ama keeps the record of an old routine ${ctx.name} in ${ctx.state}: remove it first`,
       );
     const file = join(repo, SANDBOX_FILE);
     const text = await Bun.file(file)
@@ -88,19 +94,32 @@ async function addSandboxOff(
 
 /**
  * Prompts the routine's keeper: it starts when it does not exist, and
- * resumes when it closed. Returns its ID.
+ * resumes when it closed. Without a text, a keeper that exists only
+ * resumes, and a new one gets its first prompt. Returns its ID.
  */
 export async function talkToKeeper(
   ctx: RoutineContext,
-  text: string,
+  text: string | null,
   choice: AgentChoice,
 ): Promise<string> {
   const id = keeperId(ctx.name);
   const agent = await shownRecord(ctx.session, id, ctx.env);
   if (!agent) await startAgent(ctx, id, `${ctx.name} keeper`, choice);
   else if (agent.closed) await amaCommand(ctx, ["agent", "resume", id]);
-  await amaCommand(ctx, ["agent", "prompt", id], text);
+  let prompt = text;
+  if (prompt === null && !agent) {
+    const repo = join(ctx.folder, "..");
+    const { sandbox } = await readSandbox(repo, ctx.name, ctx.env);
+    prompt = keeperPrompt(ctx, sandbox.sandbox);
+  }
+  if (prompt !== null) await amaCommand(ctx, ["agent", "prompt", id], prompt);
   return id;
+}
+
+/** Whether the routine's keeper is open, during which no run starts by itself (tick.ts). */
+export async function keeperOpen(ctx: RoutineContext): Promise<boolean> {
+  const agent = await shownRecord(ctx.session, keeperId(ctx.name), ctx.env);
+  return agent !== null && agent.closed === null;
 }
 
 /** Starts an agent in the routine's folder, in the routines' workspace. Returns its ID. */
@@ -129,7 +148,7 @@ export async function startAgent(
 }
 
 /** The keeper's first prompt. Its instructions are the skill `keeper`. */
-export function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
+function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
   return `You are the keeper of the new routine ${ctx.name}: you build it with Robert, rehearse it, and hand it to him to turn on. Your folder is the routine's folder, ${ctx.folder}, in the machine's repo of routines.
 
 Run \`ama skill keeper\` first, and read all of it: it says how a routine works, what you write, and in which order.

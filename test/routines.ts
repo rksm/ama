@@ -337,6 +337,17 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   await ok(["routine", "resume", name]);
   expect((await record(name)).keeper).toBe("fixer-keeper");
 
+  // No run starts while the keeper is open; "Talk to it" without a line
+  // only resumes the closed keeper.
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBeNull();
+  expect((await record(name)).waiting.map((e) => e.id)).toEqual(["e1"]);
+  await ok(["agent", "close", "fixer-keeper"]);
+  await ok(["routine", "keeper", name]);
+  const resumed = await idle("fixer-keeper");
+  expect(resumed).toMatchObject({ closed: null, turns: 2 });
+  await ok(["agent", "close", "fixer-keeper"]);
+
   await ok(["routine", "tick"]);
   await idle("fixer-r1");
   await finish(name, 1, "");

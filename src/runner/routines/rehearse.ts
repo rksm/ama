@@ -76,8 +76,11 @@ export interface Rehearsal {
   name: string;
   /** The check now, or null for a routine without a watch script. */
   check: { events: number; failure: string | null } | null;
-  /** The recorded events of the last RECORDED_DAYS, and the days that they cover. */
-  recorded: { events: number; days: number };
+  /**
+   * The recorded events of the last RECORDED_DAYS, the days that they
+   * cover (0 for no rate), and how many the triage did not judge.
+   */
+  recorded: { events: number; days: number; unjudged: number };
   /** The check now and the recorded events. */
   funnel: Funnel;
   wakes: Wake[];
@@ -199,8 +202,12 @@ export async function rehearse(
   // The times of the recorded events that wake, for the runs per week.
   const recordedAt = new Map(recorded.map((e) => [e.id, e.at]));
   const wakeTimes: number[] = [];
+  // The recorded events that the triage did not judge leave the rate unknown.
+  let unjudged = 0;
   for (const event of [...fromRecords.fresh, ...fromCheck.fresh]) {
     const { wakes: woke, label, why } = await judge(event);
+    if (why !== null && NOT_JUDGED.includes(why) && recordedAt.has(event.id))
+      unjudged++;
     if (woke) {
       wakes.push(wakeOf(event, label));
       const at = recordedAt.get(event.id);
@@ -213,10 +220,9 @@ export async function rehearse(
   funnel.wakes = wakes.length;
 
   // The rates come from the recorded events alone: the check now may hold
-  // a backlog. A routine that is off has none, and events past the cap
-  // leave the wakes unknown.
+  // a backlog. A routine that is off has none.
   const days =
-    record && funnel.unasked === 0
+    record && unjudged === 0
       ? Math.max(1, Math.min(RECORDED_DAYS, (now - record.createdAt) / DAY))
       : 0;
   const triageCalls = settings.gate.triage
@@ -230,7 +236,7 @@ export async function rehearse(
   return {
     name: ctx.name,
     check: check && { events: check.lines.length, failure: check.failure },
-    recorded: { events: recorded.length, days },
+    recorded: { events: recorded.length, days, unjudged },
     funnel,
     wakes,
     tests: results,
@@ -422,8 +428,8 @@ export function rehearsalText(r: Rehearsal): string {
   }
   const c = r.cost;
   const money = (d: number) => `$${d.toFixed(2)}`;
-  const noRate = f.unasked
-    ? "the triage judged only some of the events, so no rate"
+  const noRate = r.recorded.unjudged
+    ? `the triage did not judge ${r.recorded.unjudged} of the recorded events, so no rate`
     : "no recorded events yet, so no rate";
   lines.push(
     c.perWeek === null

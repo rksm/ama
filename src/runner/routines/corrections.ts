@@ -14,7 +14,7 @@ import type {
   RoutineRun,
 } from "../../view/routines.ts";
 import { shownRecord } from "../units.ts";
-import { SANDBOX_FILE } from "./files.ts";
+import { parseSandbox, SANDBOX_FILE } from "./files.ts";
 import { commitPaths, git, withRepo } from "./git.ts";
 import { type AgentChoice, startAgent, talkToKeeper } from "./keeper.ts";
 import { amaCommand } from "./runs.ts";
@@ -51,7 +51,10 @@ export async function correct(
     const run = await readRun(ctx.state, n);
     if (!record || !run) throw new Error(`${ctx.name} has no run ${n}`);
     // Also for the keeper and a new agent: what changes in the folder while
-    // a run is open counts as the run's at its end (commitRun).
+    // a run is open counts as the run's at its end (commitRun). Later runs
+    // wait while the keeper is open (tick.ts). lessismore: a new agent is
+    // not tracked, so a run may start while it edits the folder. Revisit
+    // when a correction's new agent edits a routine that is on.
     if (record.openRun !== null)
       throw new Error(
         `run ${record.openRun} of ${ctx.name} is open: correct after its end`,
@@ -132,8 +135,8 @@ async function reopen(
       `Robert corrects this run: "${line}"\n\nRepair what you did where you can, and write the rule into memory.md, so that later runs do not make the same mistake. Then end the run again with ama routine done quiet|done|needs-you|failed "LINE".`,
     );
   } catch (err) {
-    await writeRoutineRecord(ctx.state, record);
     await writeRun(ctx.state, before);
+    await writeRoutineRecord(ctx.state, record);
     throw err;
   }
   return run.agent;
@@ -153,9 +156,9 @@ export function issueSummary(
 ): string {
   const data = {
     verdict: run.verdict,
-    line: run.line,
+    line: run.line?.slice(0, 1000) ?? null,
     events: run.events.map((e) => ({
-      id: e.id,
+      id: e.id.slice(0, 200),
       title: e.title.slice(0, 200),
       source: e.source,
     })),
@@ -215,6 +218,23 @@ export async function undo(
       const paths = [name, SANDBOX_FILE].filter((p) =>
         touched.some((t) => t === p || t.startsWith(`${p}/`)),
       );
+      // An undo here takes back only this routine's sandbox: a commit with
+      // --sandbox takes the whole file, also other routines' entries.
+      if (paths.includes(SANDBOX_FILE)) {
+        const others = async (rev: string) => {
+          const text = await git(
+            repo,
+            ["show", `${rev}:${SANDBOX_FILE}`],
+            ctx.env,
+          ).catch(() => "");
+          const { [name]: _own, ...rest } = parseSandbox(text);
+          return JSON.stringify(rest);
+        };
+        if ((await others(`${commit}^`)) !== (await others(commit)))
+          throw new Error(
+            `${commit} changed other routines' entries in ${SANDBOX_FILE}: undo it by hand`,
+          );
+      }
       // Also an ignored file, which commitPaths would take along.
       const dirty = await git(
         repo,
@@ -245,6 +265,9 @@ export async function undo(
       } finally {
         await rm(file, { force: true });
       }
+      // lessismore: a crash between the apply and the commit leaves the undo
+      // in the folder, uncommitted, which the next undo refuses and the next
+      // run's commit takes as the run's. Revisit when that shows up.
       try {
         return await commitPaths(
           repo,
@@ -256,6 +279,8 @@ export async function undo(
         // A failed commit leaves the folder as it was.
         await git(repo, ["reset", "--quiet", "--", ...paths], ctx.env);
         await git(repo, ["checkout", "--", ...paths], ctx.env);
+        // The files that the undo made: the folder had no other untracked file.
+        await git(repo, ["clean", "-f", "-d", "-x", "--", ...paths], ctx.env);
         throw err;
       }
     });

@@ -157,3 +157,44 @@ test("a new routine rehearses with ./state/ and its seen-list, and counts a fail
   );
   await expect(rehearse(ctx, failing)).rejects.toThrow("of an earlier one");
 });
+
+test("the triage's cap leaves the weekly rate only when it cut recorded events", async () => {
+  const folder = await createRoutine(m.repo, "busy", m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+  );
+  // A backlog of 60 new events at the check now.
+  const watch = join(folder, "watch");
+  await writeFile(
+    watch,
+    `#!/bin/sh\nfor i in $(seq 60); do echo "{\\"id\\":\\"new$i\\",\\"kind\\":\\"bike\\"}"; done\n`,
+  );
+  await chmod(watch, 0o755);
+  expect(await routineCommand(["resume", "busy"], m.env)).toBe(0);
+  const ctx = routineContext(m, "busy");
+  const recorded = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      JSON.stringify({
+        id: `old${i}`,
+        title: `old${i}`,
+        urgent: false,
+        source: "watch",
+        at: Date.now() - 1000,
+        planned: Date.now() - 1000,
+        line: { id: `old${i}`, kind: "bike" },
+        fate: { kind: "waits", label: "bike" },
+      }),
+    ).join("\n");
+
+  await writeFile(join(ctx.state, "events.jsonl"), `${recorded(3)}\n`);
+  let r = await rehearse(ctx, seams);
+  expect(r.funnel.unasked).toBe(13);
+  expect(r.recorded.unjudged).toBe(0);
+  expect(r.cost.perWeek).not.toBeNull();
+
+  await writeFile(join(ctx.state, "events.jsonl"), `${recorded(60)}\n`);
+  r = await rehearse(ctx, seams);
+  expect(r.recorded.unjudged).toBe(10);
+  expect(r.cost.perWeek).toBeNull();
+});

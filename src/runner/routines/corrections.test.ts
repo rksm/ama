@@ -3,7 +3,7 @@
 // keeper and the corrections' agents on the fake harness.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routineCommand } from "./commands.ts";
@@ -106,4 +106,27 @@ test("a correction waits for the end of an open run, whatever its target", async
         m.env,
       ),
     ).toBe(1);
+});
+
+test("create refuses a name whose old record ama keeps", async () => {
+  await mkdir(routineContext(m, "mail").state, { recursive: true });
+  expect(await routineCommand(["create", "mail"], m.env)).toBe(1);
+  expect(await Bun.file(join(m.repo, "mail")).exists()).toBe(false);
+});
+
+test("undo refuses a commit that changed another routine's sandbox", async () => {
+  await createRoutine(m.repo, "guard", m.env);
+  await createRoutine(m.repo, "mail", m.env);
+  await writeFile(
+    join(m.repo, SANDBOX_FILE),
+    "guard:\n  domains: [x.org]\nmail:\n  sandbox: off\n",
+  );
+  expect(await routineCommand(["commit", "mail", "--sandbox"], m.env)).toBe(0);
+  const commit = (
+    await git(m.repo, ["rev-parse", "--short", "HEAD"], m.env)
+  ).trim();
+  expect(await routineCommand(["undo", "mail", commit], m.env)).toBe(1);
+  expect(await sandbox()).toBe(
+    "guard:\n  domains: [x.org]\nmail:\n  sandbox: off\n",
+  );
 });
