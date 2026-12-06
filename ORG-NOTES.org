@@ -585,16 +585,17 @@ How the work runs:
 - [X] On a heading: done, tags, delete into =trash.org=, go to its block, copy its link, and the =⋯= menu.
 - [X] =test/keys-notes.ts= for the new page, and its commands in =keys.ts= and =config.yaml=. Screenshots for Robert in both themes and at a phone's width.
 
-** DOING 4: Notes beside a conversation [2/7]
+** DOING 4: Notes beside a conversation [4/7]
 - Needs: 3
 - Who: workers of agent rustic-heron-6dr6b on Opus at the effort high, one part after the other on the branch ~org-cards~, from 2026-12-06. ~org-cards-1~ builds what shows and moves: the data, the marks, the cards, and the keys that move. A second worker, ~org-cards-2~, builds the changes of a note and a card's edit, and a third the new note and the narrow window's boxes.
 - Part 1, by ~org-cards-1~, 33e7ca55 to 7342f084 on ~org-cards~, not live: =src/page/tied-notes.ts= reads a conversation's notes once per change for all views, =src/page/card-places.ts= holds where the cards stand and where a range lies in a block's text, and =src/page/cards.ts= is the view, with the marks, the cards, the row above the first block, the cursor in a card, and the keys that move, =j= among them. =src/page/margin-notes.ts= is gone, and with it the checks of today's notes beside a conversation. A window under 1000 px shows the marks and "noted". ~just test~, ~just smoke~, and the key checks of the cards (12), the conversation, the notes, the old notes, and the widths pass (F51, O29).
+- Part 2, by ~org-cards-2~, 85d418a3 to 287d6974 on ~org-cards~, not live: =src/page/card-commands.ts= holds the commands of a note in a card and its =⋯= menu, and =src/page/card-edit.ts= the edit inside a card. What the notes page and the cards share has two new homes: =src/page/org-change.ts= for a heading's change, and =src/page/org-accept.ts= for an edit's accept and reject. A tick in a card is a card's edit of one changed character, so the server merges it by lines. An open edit survives a reload, Back, and a switch of the buffer, and a change of its note from elsewhere. A closed agent's page shows its cards, with the commands and the edit. The key checks of the cards (26) and the others pass. A third worker, ~org-cards-3~, builds the new note and the narrow window's boxes, and makes the screenshots.
 - Result:
 - [X] The marks from ~AMA_RANGE~, and the cards in the margin at the height of their text, with the row above the first block (D23).
 - [X] A card shows its title, TODO word, tags, and file's link, then about ten lines, and all of it while the keys are in it (D32).
 - [ ] A new note: =N= with the quote selected, the heading from the first line, the file's name with its picker, and =C-u N= (D7, D25 to D27). A quote's line that starts with stars needs a rule first (O12).
-- [ ] A card's edit of the title and the text (D41), with the keys of D42 and the merge of D33.
-- [ ] The keys of a note in a card ([[*Keys]]), with the quote into the prompt box as org (D8).
+- [X] A card's edit of the title and the text (D41), with the keys of D42 and the merge of D33.
+- [X] The keys of a note in a card ([[*Keys]]), with the quote into the prompt box as org (D8).
 - [ ] The narrow window's marks, "noted", box, =j=, and capture box (D24).
 - [ ] Today's margin notes leave the conversation page. =test/keys-notes.ts= and =test/keys-widths.ts= cover the cards and the narrow window. Screenshots for Robert.
 
