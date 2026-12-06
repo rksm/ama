@@ -107,6 +107,7 @@ export function apply(change: Change): void {
     saveView({
       maxWidth: config.maxWidth,
       conversation: config.conversation,
+      overview: config.overview,
       keys: config.keys,
       openFiles: config.openFiles,
       openLinks: config.openLinks,

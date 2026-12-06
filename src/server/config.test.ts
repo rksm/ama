@@ -122,6 +122,20 @@ test("the keys that the conversation section replaced are unknown keys", () => {
   );
 });
 
+test("overview.show-cache starts the overview with the prompt cache's pill, on by default", () => {
+  expect(DEFAULT_CONFIG.overview).toEqual({ showCache: true });
+  expect(parseConfig("overview: {show-cache: false}\n").overview).toEqual({
+    showCache: false,
+  });
+  expect(parseConfig("overview:\n").overview.showCache).toBe(true);
+  for (const [text, problem] of [
+    ["overview: 3", "overview must hold keys"],
+    ["overview: {show-cache: no}", "overview.show-cache must be true or false"],
+    ["overview: {cache: false}", 'unknown key "overview.cache"'],
+  ] as const)
+    expect(() => parseConfig(text)).toThrow(problem);
+});
+
 test("open-files turns the files of o on or off, on by default", () => {
   expect(DEFAULT_CONFIG.openFiles).toBe(true);
   expect(parseConfig("open-files: false\n").openFiles).toBe(false);

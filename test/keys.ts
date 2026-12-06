@@ -3896,13 +3896,35 @@ test("restart-all restarts the agents that offer Restart, and asks first when on
   }
 });
 
-test("t C shows the prompt cache's pill on idle agents, and M-x checks view-toggle-cache while it is on", async () => {
+test("config.yaml's overview.show-cache starts the prompt cache's pill on idle agents, t C switches it in the window, which keeps that across a reload, and M-x checks view-toggle-cache while it is on", async () => {
   // A turn gives the record its last model call, from an hour's cache
   // (src/runner/fake.ts).
   await session.reportAgent(pane.other, "omp", "working");
   await session.reportAgent(pane.other, "omp", "idle");
   const pill = `document.querySelector('${rowOf(pane.other)} td.when .cache-pill')`;
-  await press("t C");
+  const checked = async () => {
+    await press("M-x");
+    await type("view-toggle-cache");
+    const mark = await js<string | null>(
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].find((li) => li.textContent.includes("view-toggle-cache"))?.getAttribute("aria-checked") ?? null`,
+    );
+    await press("C-g");
+    return mark;
+  };
+  /** Opens the overview again in this tab, after `script` runs on a page without it. */
+  const reopen = async (script = "") => {
+    const detour = new URL("/not-a-page", base).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await js(`${script};0`);
+    await cdp("Page.navigate", { url: base });
+    await until(
+      `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+    );
+  };
+  const saved = `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}")`;
+
+  // On by default.
   await until(`${pill}?.textContent === "cache 60m"`);
   expect(await js<string>(`${pill}.title`)).toMatch(
     /^Prompt cache warm until \d\d:\d\d$/,
@@ -3919,19 +3941,38 @@ test("t C shows the prompt cache's pill on idle agents, and M-x checks view-togg
     `document.querySelector('${rowOf(pane.other)} .line .age .cache-pill')?.textContent === "cache 60m"`,
   );
   await press("t c");
-  const checked = async () => {
-    await press("M-x");
-    await type("view-toggle-cache");
-    const mark = await js<string | null>(
-      `[...document.querySelectorAll('#palette-list li[role="option"]')].find((li) => li.textContent.includes("view-toggle-cache"))?.getAttribute("aria-checked") ?? null`,
-    );
-    await press("C-g");
-    return mark;
-  };
   expect(await checked()).toBe("true");
   await press("t C");
   await until(`!document.querySelector(".cache-pill")`);
   expect(await checked()).toBe("false");
+  // localStorage keeps no switch: the window's memory does.
+  expect(await js<unknown>(`${saved}.showCache ?? null`)).toBe(null);
+  await reopen();
+  expect(await checked()).toBe("false");
+  expect(await js<boolean>(`!document.querySelector(".cache-pill")`)).toBe(
+    true,
+  );
+
+  // With show-cache: false, a new tab starts without the pill, also over a
+  // switch that an older page saved in localStorage.
+  await Bun.write(
+    CONFIG_FILE,
+    `${AGENT_COMMANDS}overview: {show-cache: false}\n`,
+  );
+  try {
+    await until(`${saved}.overview?.showCache === false`);
+    await reopen(
+      `sessionStorage.clear(); localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...${saved}, showCache: true }))`,
+    );
+    expect(await checked()).toBe("false");
+    expect(await js<boolean>(`!document.querySelector(".cache-pill")`)).toBe(
+      true,
+    );
+    await press("t C");
+    await until(`${pill}?.textContent === "cache 60m"`);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
+  }
 });
 
 test("non-compact rows show agent age, compact rows do not", async () => {
