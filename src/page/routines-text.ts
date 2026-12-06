@@ -145,11 +145,52 @@ export function funnel(view: RoutineView, now: number): Funnel {
 export const sum = (counts: Record<string, number>) =>
   Object.values(counts).reduce((a, b) => a + b, 0);
 
-/** The dollars of the runs of the last 7 days. */
-export const weekCost = (view: RoutineView, now: number) =>
-  funnel(view, now).runs.reduce((a, r) => a + (r.dollars ?? 0), 0);
-
 export const dollars = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * The dollars of all of a routine's calls of the last 7 days (its runs',
+ * its triage's, and its approver's, as its weekly limit counts them), with
+ * a "?" when a model has no price, and the title that says why.
+ */
+export function weekCost(view: RoutineView): { text: string; title: string } {
+  const { week, weekUnpriced } = view.cost;
+  return {
+    text: `${dollars(week)}${weekUnpriced.length ? "?" : ""}`,
+    title: `All calls of the last 7 days: runs, triage, and approver${unknownNote(weekUnpriced)}`,
+  };
+}
+
+/**
+ * What a routine's calls cost since its first, such as "$4.20 since 6 Dec
+ * in 31 runs and 120 triage calls, of which $0.31 triage", or null before
+ * its first call.
+ */
+export function totalLine(view: RoutineView): string | null {
+  const { since, dollars: by, triageCalls, unpriced } = view.cost;
+  if (since === null) return null;
+  const runs = view.record?.runs ?? 0;
+  const counts = [
+    `${runs} ${runs === 1 ? "run" : "runs"}`,
+    triageCalls
+      ? `${triageCalls} triage ${triageCalls === 1 ? "call" : "calls"}`
+      : "",
+  ].filter(Boolean);
+  const parts = [
+    by.triage ? `${dollars(by.triage)} triage` : "",
+    by.approver ? `${dollars(by.approver)} approver` : "",
+  ].filter(Boolean);
+  const day = new Date(since).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
+  return `${dollars(by.run + by.triage + by.approver)} since ${day} in ${counts.join(" and ")}${parts.length ? `, of which ${parts.join(" and ")}` : ""}${unknownNote(unpriced)}`;
+}
+
+/** What a cost leaves out: the calls of the models without a price. */
+const unknownNote = (unpriced: string[]) =>
+  unpriced.length
+    ? `; without the calls of ${unpriced.join(", ")}, which ${unpriced.length === 1 ? "has" : "have"} no price, so their dollars are unknown`
+    : "";
 
 /** When the routine checks next, as the Ledger's last column says it. */
 export function next(view: RoutineView, now: number): string {

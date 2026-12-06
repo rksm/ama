@@ -197,7 +197,12 @@ ${diff}
 </diff>`;
   const { answer, use } = await approver.ask(prompt, SCHEMA);
   if (use) {
-    const line: UsageLine = { at: Date.now(), run: null, ...use };
+    const line: UsageLine = {
+      at: Date.now(),
+      run: null,
+      approver: true,
+      ...use,
+    };
     await addLines(ctx.state, USAGE, [line]);
   }
   const a = answer as { yes?: unknown; reason?: unknown } | null;

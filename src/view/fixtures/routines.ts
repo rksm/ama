@@ -8,6 +8,7 @@ import {
   DEFAULT_SANDBOX,
   dayOf,
   type LogEntry,
+  type RoutineCost,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineRun,
@@ -166,7 +167,34 @@ function view(
     memory: null,
     changes: [],
     unknown: [],
+    cost: cost(now, s, r, runs),
     ...rest,
+  };
+}
+
+/**
+ * A made-up cost since the routine's start: its shown runs' dollars, as
+ * many times as it has runs, and a triage call for every 3 cents of runs.
+ */
+function cost(
+  now: number,
+  s: RoutineSettings | null,
+  r: RoutineRecord | null,
+  runs: RoutineRun[],
+): RoutineCost {
+  const shown = runs.reduce((a, x) => a + (x.dollars ?? 0), 0);
+  const run = runs.length ? (shown * (r?.runs ?? 0)) / runs.length : 0;
+  const triageCalls = s?.gate.triage ? Math.round(run / 0.03) : 0;
+  const week = runs
+    .filter((x) => x.startedAt > now - 7 * DAY)
+    .reduce((a, x) => a + (x.dollars ?? 0), 0);
+  return {
+    since: r && r.runs > 0 ? r.createdAt : null,
+    dollars: { run, triage: triageCalls * 0.0013, approver: 0 },
+    triageCalls,
+    unpriced: [],
+    week: week * (s?.gate.triage ? 1.1 : 1),
+    weekUnpriced: [],
   };
 }
 

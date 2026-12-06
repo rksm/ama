@@ -189,6 +189,7 @@
     border: 0;
     padding: 0;
   }
+  .total,
   .trial-line {
     margin: 10px 2ch;
     font: 14px / 22px var(--prose);

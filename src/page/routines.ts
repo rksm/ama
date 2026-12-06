@@ -44,7 +44,6 @@ import {
 import {
   batchNote,
   clock,
-  dollars,
   funnel,
   next,
   openRun,
@@ -166,6 +165,8 @@ export function openRoutines(
         ? `${fresh} → ${passed} → ${runs} ${runs === 1 ? "run" : "runs"}`
         : "";
       const why = note(view);
+      // All calls, as the weekly limit counts them, and not only the runs'.
+      const week = weekCost(view);
       const bar =
         view.record && fresh
           ? `<span class="fbar" title="${fresh} new events, ${passed} passed the gate, ${runs} runs; ${sum(f.dropped) + sum(f.triaged)} dropped"><i style="width:${width(fresh)}%"></i><i style="width:${width(passed)}%"></i><i style="width:${width(runs)}%"></i></span>`
@@ -174,7 +175,7 @@ export function openRoutines(
         <span class="name">${stateBadge(view)} <b>${esc(view.name)}</b> <small>${esc(view.machine)}</small></span>
         <span class="next" title="The next check">${esc(next(view, now))}</span>
         <span class="line2">${esc(trigger(view))}${counts ? ` · ${counts}` : ""}</span>
-        <span class="cost" title="The runs of the last 7 days">${view.record ? dollars(weekCost(view, now)) : ""}</span>
+        <span class="cost" title="${esc(week.title)}">${view.record ? esc(week.text) : ""}</span>
         <span class="line3">${why || bar}</span>
       </div>`;
     }

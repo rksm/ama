@@ -81,6 +81,12 @@ import {
   tick,
   tickRoutine,
 } from "./tick.ts";
+import {
+  machineSnapshot,
+  routineCost,
+  USAGE as USAGE_FILE,
+  type UsageLine,
+} from "./usage.ts";
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
@@ -1094,6 +1100,8 @@ export async function routineView(
     memory,
     changes,
     actions,
+    usage,
+    snapshot,
   ] = await Promise.all([
     readRoutineAtHead(m.repo, name, m.env),
     readSandbox(m.repo, name, m.env),
@@ -1120,6 +1128,8 @@ export async function routineView(
     // Those that wait, and a few others: the list moves few diffs.
     readChanges(ctx.state, 5),
     readLines<ActionLine>(ctx.state, ACTIONS),
+    readLines<UsageLine>(ctx.state, USAGE_FILE),
+    machineSnapshot(m.session, m.env),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
@@ -1153,6 +1163,7 @@ export async function routineView(
     memory,
     changes,
     unknown,
+    cost: routineCost(usage, snapshot, now),
   };
 }
 
