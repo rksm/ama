@@ -13,6 +13,7 @@ import {
   dismissalsHeld,
   localTimes,
   logBook,
+  routineFiles,
   totalLine,
   weekCost,
 } from "./routines-text.ts";
@@ -86,6 +87,37 @@ test("the cost since the start, and of the week, say which models have no price"
   expect(weekCost(view).text).toBe("$1.50?");
   view.cost.since = null;
   expect(totalLine(view)).toBeNull();
+});
+
+test("\"o\" offers the routine's own files first, then its folder's by name, SANDBOX.yaml, and its record", () => {
+  const view = structuredClone(fixtureRoutines(now)[0]) as RoutineView;
+  const f = view.folder;
+  const repo = f.slice(0, f.lastIndexOf("/"));
+  const state = "/state/routines/x";
+  view.files = [
+    `${state}/runs/`,
+    `${f}/zeta.txt`,
+    `${state}/routine.json`,
+    `${repo}/SANDBOX.yaml`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${state}/`,
+    `${f}/watch`,
+    `${state}/log.jsonl`,
+    `${f}/ROUTINE.md`,
+  ];
+  expect(routineFiles(view)).toEqual([
+    `${f}/ROUTINE.md`,
+    `${f}/watch`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${f}/zeta.txt`,
+    `${repo}/SANDBOX.yaml`,
+    `${state}/`,
+    `${state}/log.jsonl`,
+    `${state}/routine.json`,
+    `${state}/runs/`,
+  ]);
 });
 
 test("events that wait for the batch say until when", () => {

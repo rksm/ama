@@ -244,6 +244,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   // ama predates cost has no cost yet, which the pages show as none.
   expect(listed[0]?.unknown).toEqual([]);
   expect(listed[0]?.cost.since).toBeNull();
+  expect(listed[0]?.files).toEqual([]);
   await backend.pause(remote, "a", 5);
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);

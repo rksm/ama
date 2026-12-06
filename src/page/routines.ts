@@ -34,6 +34,7 @@ import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
 import {
+  openRoutineFiles,
   pauseOrResume,
   reloadRoutines,
   routineOf,
@@ -243,6 +244,7 @@ export function openRoutines(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       quit: () => go(root, "/"),
       pins: openAllPins,

@@ -379,6 +379,50 @@ test("a run that asks for a permission offers allow for this routine in its verd
   });
 });
 
+test("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine", async () => {
+  await routinesPage();
+  await js(
+    `document.querySelector('${LEDGER} #rows [data-key="local/mail-filer"]').click()`,
+  );
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  const folder = "/home/sample/projects/ai/routines/agent-1/mail-filer";
+  const state =
+    "/home/sample/.local/state/all-my-agents/sessions/agent-1/routines/mail-filer";
+  const listed = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  expect(await listed()).toEqual([
+    `${folder}/ROUTINE.md`,
+    `${folder}/watch`,
+    `${folder}/memory.md`,
+    `${folder}/notes/`,
+    `${folder}/test-events.jsonl`,
+    "/home/sample/projects/ai/routines/agent-1/SANDBOX.yaml",
+    `${state}/`,
+    `${state}/log.jsonl`,
+    `${state}/checks.jsonl`,
+    `${state}/routine.json`,
+    `${state}/runs/`,
+    folder,
+  ]);
+  // RET opens the first, ROUTINE.md, on the routine's machine. The made-up
+  // folder is not on this one, and the server says so.
+  await press("RET");
+  await until(`document.getElementById("echo").textContent.includes("failed")`);
+  expect(await text("#echo")).toBe(
+    `Opening ${folder}/ROUTINE.md failed: local has no file or folder ${folder}/ROUTINE.md`,
+  );
+  // The opened routine offers the same.
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  expect((await listed()).at(-1)).toBe(folder);
+  await press("C-g");
+});
+
 test("K on a routine without a keeper starts one, the Ledger and the opened routine name the limit that holds a routine, and the log book a message not sent", async () => {
   await routinesPage();
   expect(await text(`${LEDGER} #rows [data-key="local/rss-digest"]`)).toContain(

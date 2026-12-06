@@ -498,6 +498,12 @@ export interface RoutineView {
   unknown: OutsideAction[];
   /** What its calls cost. */
   cost: RoutineCost;
+  /**
+   * The absolute paths of its files and folders that exist on its machine,
+   * for "o": the top level of its folder, the repo's SANDBOX.yaml, and its
+   * record's folder and files. A folder's path ends with "/".
+   */
+  files: string[];
 }
 
 // ---------------------------------------------------------------------------

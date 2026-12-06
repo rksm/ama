@@ -109,11 +109,12 @@ const AGENT_MS = 300_000;
 
 /**
  * The fields that a machine whose ama predates them leaves out, until its
- * live sync brings them: no outside action waits there, and its cost is
- * not known yet.
+ * live sync brings them: no outside action waits there, its cost is not
+ * known yet, and "o" offers only the routine's folder.
  */
-const OLDER: Pick<RoutineView, "unknown" | "cost"> = {
+const OLDER: Pick<RoutineView, "unknown" | "cost" | "files"> = {
   unknown: [],
+  files: [],
   cost: {
     since: null,
     dollars: { run: 0, triage: 0, approver: 0 },
