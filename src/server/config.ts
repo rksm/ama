@@ -282,13 +282,16 @@ export interface Config {
    * tokenFile, which /etc/nixos places, and no bot means no send. Beyond
    * messagesPerDay a day, a message waits for the digest, but a question
    * or an urgent event does not (P15). dashboard is the dashboard's tailnet
-   * address for the messages' links (P23), or null for none.
+   * address for the messages' links (P23), or null for none. approver is
+   * the model and the effort that approve a run's script change (D14,
+   * D37), or null, which sends each request to Robert (P25).
    */
   routines: {
     share: number;
     telegram: { tokenFile: string | null; chat: string | null };
     messagesPerDay: number;
     dashboard: string | null;
+    approver: { model: string; effort: string } | null;
   };
 }
 
@@ -380,6 +383,7 @@ export const DEFAULT_CONFIG: Config = {
     telegram: { tokenFile: null, chat: null },
     messagesPerDay: 10,
     dashboard: null,
+    approver: null,
   },
 };
 
@@ -719,6 +723,23 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
       else
         problems.push(
           `routines.dashboard must be the dashboard's https address without a path, such as https://storm.example.ts.net:8443, or null, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "approver") {
+      const a = v as Record<string, unknown> | null;
+      if (a === null) routines.approver = null;
+      else if (
+        typeof a === "object" &&
+        !Array.isArray(a) &&
+        Object.keys(a).sort().join() === "effort,model" &&
+        typeof a.model === "string" &&
+        /^[\w.:/-]+$/.test(a.model) &&
+        typeof a.effort === "string" &&
+        /^\w+$/.test(a.effort)
+      )
+        routines.approver = { model: a.model, effort: a.effort };
+      else
+        problems.push(
+          `routines.approver must hold a model and an effort, such as model: opus and effort: high, or be null, not ${JSON.stringify(v)}`,
         );
     } else problems.push(`unknown key "routines.${key}"`);
   }

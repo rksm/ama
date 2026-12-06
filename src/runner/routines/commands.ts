@@ -15,6 +15,7 @@ import {
   type RoutineRecord,
   type RoutineView,
   routineState,
+  type ScriptChange,
   VERDICTS,
   type Verdict,
   weekOf,
@@ -22,6 +23,7 @@ import {
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
 import { agentDir, type Env, sessionName, sessionPaths } from "../paths.ts";
 import { readRecord } from "../record.ts";
+import { applyChange } from "./change.ts";
 import { parseLines } from "./check.ts";
 import {
   atHead,
@@ -61,6 +63,7 @@ import {
   readRuns,
   takeInbox,
   withLock,
+  writeChange,
   writeRoutineRecord,
 } from "./store.ts";
 import {
@@ -143,6 +146,16 @@ export const USAGE = `Usage:
       stored output and exits with the stored code. A KEY with an intent
       and no result may have run: it runs nothing, exits with 3, and the
       run ends as unknown, so that Robert checks it.
+  ama routine change FILE NEW-FILE --reason TEXT
+      For a run only: asks to change the script FILE of its folder, such as
+      watch, to NEW-FILE, a file in notes/. The approver of config.yaml
+      puts it in place, or it waits for Robert (P21, P25).
+  ama routine apply NAME ID [--json]
+  ama routine reject NAME ID [--json]
+      Robert's word on the script change ID of NAME that waits for him, as
+      ama routine show lists it: apply puts it in place and commits it.
+  ama routine undo NAME ID [--json]
+      Takes back the change ID that is in place, and commits that.
   ama routine mark NAME KEY done|not-done [--json]
       Robert's word on an unknown action of NAME: done, so it never runs
       again, or not-done, so the next run that names KEY runs it.
@@ -174,6 +187,7 @@ const OPTIONS = {
   message: { type: "string", short: "m" },
   sandbox: { type: "boolean" },
   request: { type: "string" },
+  reason: { type: "string" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -195,7 +209,7 @@ export async function routineCommand(
     // A run's once passes the command's own flags on as they are.
     if (name === "once") return await onceCommand(given, env);
     const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-    if (!command && name !== "done")
+    if (!command && name !== "done" && name !== "change")
       throw new UsageError(`no command routine ${name}`);
     let parsed: ReturnType<
       typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>
@@ -209,7 +223,10 @@ export async function routineCommand(
     } catch (err) {
       throw new UsageError(errorMessage(err));
     }
-    // A run's done needs no repo: it finds its outbox from its own agent.
+    // A run's done and change need no repo: they find the outbox from
+    // their own agent.
+    if (name === "change")
+      return await changeRequest(parsed.values, parsed.positionals, env);
     if (!command) return await done(parsed.positionals, env);
     const session = sessionName(parsed.values.session, env);
     const m: Machine = { session, repo: repoDir(session, env), env };
@@ -504,6 +521,18 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async apply(m, values, positionals) {
+    return decide(m, values, positionals, "apply");
+  },
+
+  async reject(m, values, positionals) {
+    return decide(m, values, positionals, "reject");
+  },
+
+  async undo(m, values, positionals) {
+    return decide(m, values, positionals, "undo");
+  },
+
   async mark(m, values, positionals) {
     const [given, key, marked, ...extra] = positionals;
     const name = oneName(m, given === undefined ? [] : [given]);
@@ -552,6 +581,33 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
+/** `ama routine change FILE NEW-FILE --reason TEXT`: a run's request to change a script (P21). */
+async function changeRequest(
+  values: Values,
+  positionals: string[],
+  env: Env,
+): Promise<number> {
+  const [file, from, ...extra] = positionals;
+  if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
+  let request: ReturnType<typeof parseRequest>;
+  try {
+    request = parseRequest({
+      kind: "change",
+      at: Date.now(),
+      file,
+      from,
+      reason: values.reason,
+    });
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+  await writeRequest(ownOutbox(env), request);
+  console.log(
+    "ama takes the request within a minute: the approver puts the change in place, or it waits for Robert. Go on with the run; the change holds from a later check on.",
+  );
+  return 0;
+}
+
 /** `ama routine done`: a run's verdict, as a request in its outbox (P26). */
 async function done(positionals: string[], env: Env): Promise<number> {
   const [verdict, ...words] = positionals;
@@ -571,6 +627,53 @@ async function done(positionals: string[], env: Env): Promise<number> {
       ? "ama takes the verdict within a minute and tells Robert. End your turn now, and wait for his answer."
       : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
   );
+  return 0;
+}
+
+/**
+ * Robert's word on a script change (P25): apply or reject one that asks,
+ * or undo one in place.
+ */
+async function decide(
+  m: Machine,
+  values: Values,
+  positionals: string[],
+  how: "apply" | "reject" | "undo",
+): Promise<number> {
+  const [given, id, ...extra] = positionals;
+  const name = oneName(m, given === undefined ? [] : [given]);
+  if (!id || extra.length)
+    throw new UsageError("give the routine and the change's ID");
+  const ctx = routineContext(m, name);
+  const change = await withLock(ctx.state, async () => {
+    const found = (await readChanges(ctx.state)).find((c) => c.id === id);
+    if (!found) throw new Error(`${name} has no change ${id}`);
+    const needs = how === "undo" ? "applied" : "asks";
+    if (found.state !== needs)
+      throw new Error(`the change ${id} is ${found.state}, not ${needs}`);
+    if (how !== "reject")
+      return applyChange(ctx, found, how, {
+        by: "you",
+        text: `${how === "apply" ? "applied" : "undid"} ${id}`,
+      });
+    const rejected: ScriptChange = { ...found, state: "rejected" };
+    await writeChange(ctx.state, rejected);
+    await addLog(ctx.state, [
+      {
+        at: Date.now(),
+        routine: name,
+        kind: "you",
+        action: "reject",
+        text: `rejected ${id}`,
+      },
+    ]);
+    return rejected;
+  });
+  if (values.json) console.log(JSON.stringify({ routine: name, change }));
+  else
+    console.log(
+      `${name}: the change ${id} of ${change.file} is ${change.state}${change.commit && how !== "reject" ? ` in ${change.commit}` : ""}.`,
+    );
   return 0;
 }
 

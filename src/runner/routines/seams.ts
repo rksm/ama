@@ -6,10 +6,11 @@
 // - tell (step 7, messages.ts): a message to Robert, by Telegram; also a
 //   run's `ama routine tell` from its outbox (P26)
 // - digest (step 7, messages.ts): the day's digest, once per tick of the machine
-// - action (step 6, worker routines-sandbox): a run's `ama routine once`,
-//   its intent and its result, from its outbox (P8, P26)
-// - change (step 6, worker routines-sandbox): a run's `ama routine change`
-//   from its outbox (D14, P21, P26)
+// - action (step 6, once.ts): a run's `ama routine once`, its intent and
+//   its result, from its outbox (P8, P26)
+// - change (step 6, change.ts): a run's `ama routine change` from its
+//   outbox, which the approver of config.yaml or Robert decides (D14, P21,
+//   P25, P26)
 // - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
 //   the listener's unit
 //
@@ -17,17 +18,20 @@
 // and removes its file once the seam returns: a seam that throws gets the
 // same request again at the next tick.
 
+import { readConfig } from "../../server/config.ts";
+import { errorMessage } from "../../shared/errors.ts";
 import type {
   RoutineEvent,
   RoutineSettings,
   TellReason,
 } from "../../view/routines.ts";
-import type { Env } from "../paths.ts";
+import { configFile, type Env } from "../paths.ts";
 import { ensureListener } from "../units.ts";
+import { approverOf, takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
-import { addLines, addLog } from "./store.ts";
+import { addLines } from "./store.ts";
 import { triageEvent } from "./triage.ts";
 import { USAGE, type UsageLine } from "./usage.ts";
 
@@ -120,25 +124,15 @@ export const SEAMS: Seams = {
   tell: (routine, message) => tellRobert(routine, message),
   digest: (machine) => sendDigest(machine),
   action: (routine, run, request) => takeAction(routine.state, run, request),
-  // Today the request waits for Robert in the log book (P25).
   async change(routine, run, request) {
-    await addLog(routine.state, [
-      {
-        at: Date.now(),
-        routine: routine.name,
-        kind: "asks",
-        change: `r${run}-${request.at}`,
-        file: request.file,
-        reason: request.reason,
-      },
-    ]);
-    // Step 6's approver tells only on its no, or without an approver (P25).
-    await tellRobert(routine, {
-      why: "change",
-      text: `${routine.name} run ${run} asks to change ${request.file}: ${request.reason}`,
-      run,
-      key: `change r${run} ${request.at}`,
-    });
+    let named = null;
+    try {
+      named = readConfig(configFile(routine.env)).routines.approver;
+    } catch (err) {
+      // Then the change waits for Robert, as without an approver (P25).
+      routine.problems.push(`config.yaml: ${errorMessage(err)}`);
+    }
+    await takeChange(routine, run, request, approverOf(named), tellRobert);
   },
   ensureListener(routine) {
     return ensureListener(

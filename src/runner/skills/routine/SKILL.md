@@ -21,6 +21,16 @@ ama routine tell bike-ad-4711 "Maybe your bike: Cube Nuroad, 58 cm, 450 €, htt
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
+## Change a script
+
+You cannot change `watch`, `listen`, or another file of the folder outside `ROUTINE.md`, `memory.md`, and `notes/` yourself. Write the new version into `notes/` and ask for the change:
+
+```sh
+ama routine change watch notes/watch.new --reason "The site moved to new.example"
+```
+
+An approver or Robert decides. The change holds from a later check on; go on with the run as the script is now.
+
 ## Act outside once
 
 Run each action that changes something outside the folder, such as a sent mail, a filed document, or a post, through `ama routine once`, with a key that names the thing:

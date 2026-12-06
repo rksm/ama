@@ -481,6 +481,14 @@ routines:
   # The dashboard's tailnet address for the links in the messages, such as
   # https://storm.example.ts.net:8443, or null for messages without links.
   dashboard: null
+  # The approver of a run's request to change a script: one call without
+  # tools to a Claude model, through claude, or an OpenAI model, through
+  # codex, with its effort. A yes puts the change in place; a no, a failed
+  # call, and no approver send the request to Robert. For example:
+  #   approver:
+  #     model: opus
+  #     effort: high
+  approver: null
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model

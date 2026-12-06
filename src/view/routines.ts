@@ -397,7 +397,8 @@ export type YouAction =
   | "trial-off"
   | "run"
   | "event"
-  | "mark";
+  | "mark"
+  | "reject";
 
 export type TellReason =
   | "tell"
