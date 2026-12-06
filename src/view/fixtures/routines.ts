@@ -564,6 +564,7 @@ function logRun(routine: string, r: RoutineRun): LogEntry {
     run: r.n,
     verdict: r.verdict ?? "unknown",
     line: r.line,
-    dollars: r.dollars,
+    // As the machine writes it: at the verdict, before the run's dollars.
+    dollars: null,
   };
 }

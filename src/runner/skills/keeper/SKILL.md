@@ -38,6 +38,7 @@ A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change ev
 
 ## The watch script
 
+- Start a script with `#!/usr/bin/env bash`, or `env` with another program such as `sh` or `python3`. NixOS has no `/bin/bash`, so `#!/bin/bash` fails on Robert's machines.
 - It prints one JSON object per line, one per event, and exits with 0. An exit with 0 and no line is a check that found nothing.
 - `id` is required: the same thing has the same ID at every check. ama drops an event whose ID it saw before, so print everything that is current; ama keeps the seen-list.
 - `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once. Every other field goes to the triage and to the run as it is.

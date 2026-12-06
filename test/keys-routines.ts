@@ -183,6 +183,12 @@ test("a in the log book answers a run's question in place, and RET opens the run
   // The run's question shows its answers in place.
   const run = `${LOG} #rows .entry.k-run.waits`;
   await until(`document.querySelectorAll("${run} [data-answer]").length === 2`);
+  // A run's line shows the run's dollars, which come after its verdict's entry.
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("${LOG} #rows .entry.k-run .cost")].map((c) => c.textContent).filter(Boolean)`,
+    ),
+  ).toContain("$0.12");
   await js(`document.querySelector("${run}").click()`);
   await press("a");
   await until(`document.getElementById("palette").open`);
