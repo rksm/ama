@@ -233,13 +233,55 @@
     width: calc(var(--step) - 8px);
     border-top: 1.5px solid var(--edge);
   }
-  tr.agent.compact > td {
-    --step: 14px;
-    padding-left: calc(10px + var(--depth, 0) * var(--step));
+  /* The line of the rows under a row starts in that row, under its name. */
+  #agents .stem {
+    position: absolute;
+    bottom: -1px;
+    left: calc(var(--guide-pad) + 4px + var(--depth, 0) * var(--step));
+    border-left: 1.5px solid var(--edge);
   }
-  tr.agent.compact .guides {
-    left: 8px;
+  /* In the table, the stem starts under the name's first line. What
+     follows that line makes room for it: the name's later lines and the
+     lines under the name stand a step to the right, in line with the marks
+     of the rows below. */
+  @container (min-width: 1051px) {
+    #agents tr.agent:not(.compact) .stem {
+      top: 30px;
+    }
+    #agents tr.agent.slim:not(.compact) .stem {
+      top: 22px;
+    }
+    #agents tr.agent:not(.compact) > td.pane:has(> .stem) {
+      padding-left: calc(
+        var(--guide-pad) +
+        (var(--depth, 0) + 1) *
+        var(--step)
+      );
+      text-indent: calc(-1 * var(--step));
+    }
+    #agents tr.agent:not(.compact) > td.pane:has(> .stem) > * {
+      text-indent: 0;
+    }
+  }
+  /* Compact rows sit in a single cell over the whole row: the guides and
+     stem follow the cell's own --guide-pad and --step (set at the end of the
+     scope so its padding-left beats style.css without descending specificity)
+     and meet each row's status dot at its middle. */
+  #agents tr.agent.compact .guides {
+    left: calc(var(--guide-pad) - 1.75px);
     --at: 50%;
+  }
+  #agents tr.agent.compact .guides i.elbow {
+    height: calc(var(--at) + 1.75px);
+  }
+  #agents tr.agent.compact .guides i.tee::after {
+    top: calc(var(--at) - 0.75px);
+    width: calc(var(--step) - 9.5px);
+  }
+  /* A compact row is one line: the stem leaves under its status dot. */
+  #agents tr.agent.compact .stem {
+    top: calc(50% + 7px);
+    left: calc(var(--guide-pad) + 4.25px + var(--depth, 0) * var(--step));
   }
   /* The mark of a branch (⑂) or a worker (↳) before its name, and the line
      under its ID that names where it left its parent. */
@@ -272,6 +314,20 @@
   }
   td.text .merged-tag {
     margin: 0 1ch 0 0;
+  }
+  /* How many closed branches an agent has that show no row of their own. */
+  .closed-count {
+    margin-left: 1ch;
+    color: var(--dim);
+    font: 500 12px / 17px var(--mono);
+    white-space: nowrap;
+  }
+  td.text .closed-count {
+    margin: 0 1ch 0 0;
+  }
+  /* A closed parent's row: its status reads "Closed". */
+  .s-closed {
+    color: var(--dim);
   }
   /* What a folded row shows of the rows under it: their number and a
      square in each one's status. In the name's cell it is a button that
@@ -312,7 +368,7 @@
     color: var(--dim);
     font-size: 13px;
   }
-  #agents tr.slim .guides {
+  #agents tr.slim:not(.compact) .guides {
     --at: 12px;
   }
   #agents tr.slim td.status .badge {
@@ -324,7 +380,7 @@
     color: var(--dim);
     font-weight: 500;
   }
-  #agents tr.slim a.work {
+  #agents tr.slim:not(.compact) a.work {
     display: block;
     overflow: hidden;
     color: var(--dim);
@@ -616,7 +672,11 @@
     #agents .guides {
       --at: 50%;
     }
-    #agents td.pane :is(.fold-sum, .merged-tag) {
+    /* One line per agent: the stem leaves under the name. */
+    #agents tr.agent:not(.compact) .stem {
+      top: calc(50% + 10px);
+    }
+    #agents td.pane :is(.fold-sum, .merged-tag, .closed-count) {
       display: none;
     }
   }
@@ -625,7 +685,8 @@
     #agents td.status {
       align-self: center;
     }
-    #agents td.status .badge {
+    #agents td.status .badge,
+    #agents tr.slim td.status .badge {
       display: block;
       width: 10px;
       height: 10px;
@@ -761,7 +822,7 @@
     #agents tr.agent:not(.compact) {
       padding-left: calc(2ch + var(--depth, 0) * 12px);
     }
-    #agents tr.agent:not(.compact) .guides {
+    #agents tr.agent:not(.compact) :is(.guides, .stem) {
       display: none;
     }
     /* Long labels wrap, as the name does. */
@@ -833,6 +894,19 @@
       content: "";
       position: absolute;
       inset: -17px;
+    }
+  }
+  /* Compact row outline indentation: beats style.css's :first-child and
+     narrow-row cell padding, and lives after the other td rules. */
+  .top + main #agents tr.agent.compact > td:first-child {
+    --guide-pad: 2ch;
+    --step: 18px;
+    padding-left: calc(var(--guide-pad) + var(--depth, 0) * var(--step));
+  }
+  @container (max-width: 1050px) {
+    .top + main #agents tr.agent.compact > td:first-child {
+      --guide-pad: 12px;
+      --step: 16px;
     }
   }
 }

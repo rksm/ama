@@ -237,6 +237,16 @@ test("branches takes one agent, and prints its family as a nested list", () => {
             way: "message",
             through: 2,
           },
+          // A source that Robert forgot since: the family holds no line of it.
+          {
+            entry: { at: 30, n: 0, block: null },
+            time: null,
+            after: 1,
+            source: null,
+            sourceName: "gone",
+            way: "turns",
+            through: 0,
+          },
         ],
       },
       {
@@ -272,6 +282,7 @@ test("branches takes one agent, and prints its family as a nested list", () => {
       "- **root** [claude, opus, done] http://127.0.0.1:4781/agents/storm/root",
       "  - 1. — a · 12%",
       "  - merged from left (message, through its turn 2)",
+      "  - merged from gone, which is no branch of this family (turns)",
       "  - 2. — b",
       "  - **dropped by a rewind of root** after turn 1 of root",
       "    - 2. — x",

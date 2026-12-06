@@ -580,6 +580,11 @@ export interface View {
   shown: Row[];
   /** The shown agents in groups, in the order of each group's first row. */
   groups: RowGroup[];
+  /**
+   * The closed agents of the open agents' families (TargetInfo.closedKin),
+   * as rows for the outline. No filter and no count takes them.
+   */
+  kin: Row[];
 }
 
 /**
@@ -678,27 +683,35 @@ export function buildView(
   now: number,
   kept?: { machine: string; id: string },
 ): View {
+  const rowOf = (target: TargetInfo, agent: AgentView): Row => {
+    const workspace = target.workspaces.find(
+      (w) => w.id === agent.record.workspaceId,
+    );
+    const date = agent.lastActivity;
+    return {
+      target,
+      agent,
+      status: statusOf(agent),
+      workspace,
+      workspaceLabel: workspace?.label ?? agent.record.workspaceId,
+      labels: labelsOf(agent, workspace),
+      workspaceLabels: [],
+      date,
+      stale: date !== null && (now - date) / 86_400_000 > state.staleDays,
+    };
+  };
   const rows: Row[] = [];
+  const kin: Row[] = [];
   for (const { agents, ...target } of state.targets) {
     for (const agent of agents) {
       // Clippy shows only in its box (CLIPPY.org).
       if (isClippy(state.clippy, target.id, agent.record.id)) continue;
-      const workspace = target.workspaces.find(
-        (w) => w.id === agent.record.workspaceId,
-      );
-      const date = agent.lastActivity;
-      rows.push({
-        target,
-        agent,
-        status: statusOf(agent),
-        workspace,
-        workspaceLabel: workspace?.label ?? agent.record.workspaceId,
-        labels: labelsOf(agent, workspace),
-        workspaceLabels: [],
-        date,
-        stale: date !== null && (now - date) / 86_400_000 > state.staleDays,
-      });
+      rows.push(rowOf(target, agent));
     }
+    // A change of the agents can reach the page before the kin's.
+    for (const agent of target.closedKin ?? [])
+      if (!agents.some((open) => open.record.id === agent.record.id))
+        kin.push(rowOf(target, agent));
   }
 
   for (const group of Map.groupBy(
@@ -750,7 +763,7 @@ export function buildView(
       rows: shown,
       date: newest(shown),
     };
-    return { rows, shown, groups: shown.length ? [group] : [] };
+    return { rows, shown, groups: shown.length ? [group] : [], kin };
   }
   const groups = new Map<string, RowGroup>();
   for (const row of shown) {
@@ -761,7 +774,7 @@ export function buildView(
     groups.set(key, group);
   }
   for (const group of groups.values()) group.date = newest(group.rows);
-  return { rows, shown, groups: [...groups.values()] };
+  return { rows, shown, groups: [...groups.values()], kin };
 }
 
 /** The newest last activity of the rows, or null when none is known. */

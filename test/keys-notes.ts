@@ -1503,7 +1503,7 @@ test("a reload during an edit comes back into the edit", async () => {
   await untilEditing(false);
 });
 
-test("Copilot's suggestion shows in the edit at the end of a paragraph while notes.copilot holds, and none with it off", async () => {
+test("Copilot's suggestion shows in the edit at the end of a line while notes.copilot holds, and none with it off", async () => {
   const file = join(session.dir, "config.yaml");
   const saved = await Bun.file(file).text();
   /** Turns Copilot on, and notes.copilot to `on`, and waits until the page has it. copilot-inside-text keeps its default, false. */
@@ -1527,12 +1527,12 @@ test("Copilot's suggestion shows in the edit at the end of a paragraph while not
   };
   try {
     await notesCopilot(true);
-    // The end of a paragraph in the middle of the file: a heading follows.
+    // The end of a line in the middle of the file, before a heading.
     await typeAtEnd("It clicks twice");
     // The stand-in gets the file's text and no conversation.
     await waitFor(
       async () => (await suggestion()) === " one two\nthree blind",
-      "the suggestion at the paragraph's end",
+      "the suggestion at the line's end",
     );
     await press("C-M-<right>");
     await waitFor(
@@ -1545,9 +1545,21 @@ test("Copilot's suggestion shows in the edit at the end of a paragraph while not
     await press("C-c C-k");
     await untilEditing(false);
 
-    // The middle of a paragraph: a list item follows. A pause asks
-    // nothing, and copilot-complete asks by hand.
+    // The end of a line before a list item asks too.
     await typeAtEnd("The kiln reached");
+    await waitFor(
+      async () => (await suggestion()) === " one two\nthree blind",
+      "the suggestion at the end of a line before a list item",
+    );
+    await press("C-c C-k");
+    await untilEditing(false);
+
+    // Inside a line with text after the cursor: a pause asks nothing,
+    // and copilot-complete asks by hand.
+    await placeCursor("The kiln reached", 4);
+    await press("e");
+    await untilEditing(true);
+    await type(" and");
     await Bun.sleep(500);
     expect(await suggestion()).toBeNull();
     await press("C-c q c");

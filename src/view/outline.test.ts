@@ -106,7 +106,9 @@ function drawn(state: State, filters: Partial<Filters> = {}): string[] {
     ];
   };
   return view.groups.flatMap((group) =>
-    outline(group.rows, view.rows, all.group).flatMap((root) => line(root, 0)),
+    outline(group.rows, [...view.rows, ...view.kin], all.group).flatMap(
+      (root) => line(root, 0),
+    ),
   );
 }
 
@@ -154,6 +156,29 @@ test("an ancestor that the filters hide stays as an unlisted node, and other hid
     "  ⑂ (reconnect-b)",
     "    ⑂ stateless",
   ]);
+});
+
+test("a closed parent of an open agent stays as an unlisted node, and a closed branch has none", () => {
+  const state = stateOf({
+    relay: {},
+    b: { branch: ["relay", 2] },
+    header: { branch: ["b", 2] },
+    old: { branch: ["relay", 1] },
+  });
+  // b and old closed: the machine names them as its closed kin.
+  const [target] = state.targets;
+  if (!target) throw new Error("no target");
+  const closed = (a: AgentView) => ["b", "old"].includes(a.record.id);
+  target.closedKin = target.agents.filter(closed);
+  target.agents = target.agents.filter((a) => !closed(a));
+  expect(drawn(state)).toEqual(["relay", "  ⑂ (b)", "    ⑂ header"]);
+  // The filters and the counts take only the open agents.
+  const view = buildView(state, DEFAULT_FILTERS, NOW);
+  expect(view.rows.map((row) => row.agent.record.id)).toEqual([
+    "relay",
+    "header",
+  ]);
+  expect(view.kin.map((row) => row.agent.record.id)).toEqual(["b", "old"]);
 });
 
 test("a row whose parent is unknown or of another group is a root", () => {
