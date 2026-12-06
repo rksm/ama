@@ -347,14 +347,20 @@ export async function startRunner(
     goingOn && old.activity !== "starting" && old.conversation !== null;
   const params = old ? null : await readStart(dir);
   // A branch that copied all of its parent's conversation starts on the
-  // parent's prompt cache, so it shows the parent's last call until its own.
-  const parentCache =
+  // parent's prompt cache, so it shows the parent's last call until its own:
+  // with the parent's model, and from the parent's conversation without a
+  // rewind that no turn followed yet, which cuts the copy before that call.
+  const parent =
     params?.branch && params.from?.fork && !params.from.cut
-      ? (
-          await readRecord(agentDir(paths, params.branch.parent)).catch(
-            () => null,
-          )
-        )?.cache
+      ? await readRecord(agentDir(paths, params.branch.parent)).catch(
+          () => null,
+        )
+      : null;
+  const parentCache =
+    parent?.model === params?.model &&
+    parent?.conversation?.value === params?.from?.conversation.value &&
+    !parent?.conversation?.rewind
+      ? parent?.cache
       : undefined;
   // A resume can bring the profile as the caller's config has it now.
   const resume = old && !goingOn ? await readResume(dir) : null;

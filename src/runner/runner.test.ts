@@ -795,21 +795,37 @@ test("a branch of its parent's whole conversation starts with the parent's last 
   if (!conversation) throw new Error("no conversation");
   await call(parent, { type: "prompt", text: "hi" });
   const done = await until(parent, (r) => r.turns === 1);
-  const branch = async (cut?: { last: string; next: string }) => {
+  const branch = async (
+    cut?: { last: string; next: string },
+    model = "fake-1",
+    parent: AgentRecord = done,
+  ) => {
     const agent = await newAgent({
+      model,
       from: { conversation, fork: true, ...(cut && { cut }) },
       branch: { parent: "p1", turns: 1 },
     });
     // Each test agent has a session of its own, so the parent moves into
     // the branch's.
     await mkdir(agentDir(agent.paths, "p1"), { recursive: true });
-    await writeRecord(agentDir(agent.paths, "p1"), { ...done, id: "p1" });
+    await writeRecord(agentDir(agent.paths, "p1"), { ...parent, id: "p1" });
     await run(agent);
     return until(agent, (r) => r.activity === "idle");
   };
   expect((await branch()).cache).toEqual(done.cache);
   // A branch at an earlier turn has no call of its own yet.
   expect((await branch({ last: "x", next: "y" })).cache).toBeUndefined();
+  // Another model has no cache of the parent's.
+  expect((await branch(undefined, "fake-2")).cache).toBeUndefined();
+  // A rewind that no turn followed yet cuts the copy before the parent's last call.
+  const rewound = {
+    ...done,
+    conversation: done.conversation && {
+      ...done.conversation,
+      rewind: { prompt: "hi", bytes: 10 },
+    },
+  };
+  expect((await branch(undefined, "fake-1", rewound)).cache).toBeUndefined();
 });
 
 /** The texts of the queue's prompts. */

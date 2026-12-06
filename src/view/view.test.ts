@@ -8,6 +8,7 @@ import {
   ALL_STATUSES,
   agentAge,
   buildView,
+  cacheClock,
   cacheState,
   contextLabel,
   contextTitle,
@@ -610,6 +611,12 @@ test("the context shows as a percentage of its window, else as tokens", () => {
   expect(contextLabel({ tokens: 196_833, window: null })).toBe(
     "context 197k tokens",
   );
+});
+
+test("a cache's expiry names the clock alone, also past midnight", () => {
+  const night = new Date();
+  night.setHours(23, 50, 0, 0);
+  expect(cacheClock(night.getTime() + 40 * 60_000)).toBe("00:30");
 });
 
 test("the cache's state: the share while working or without a life, else warm or cold", () => {
