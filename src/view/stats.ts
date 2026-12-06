@@ -1330,3 +1330,125 @@ export function agentAgeSeries(
   ];
   return { buckets: all, groups: seriesGroups };
 }
+
+// ---- tools ----
+
+export interface ToolCount {
+  tool: string;
+  total: number;
+  /** Counts per group key when broken down by a dimension, in `groups` order (non-zero only). */
+  by: { key: string; count: number }[];
+}
+
+export interface ToolBreakdown {
+  /** Total tool calls across all turns. */
+  totalCalls: number;
+  /** Number of distinct tools called across all turns. */
+  totalTools: number;
+  /** Top `top` dimension values by tool calls, plus OTHER when more exist. Empty without a dimension. */
+  groups: string[];
+  /** Top `limit` tools, most-called first. */
+  tools: ToolCount[];
+}
+
+/**
+ * Counts tool calls across `turns`, returning the top `limit` tools (default 30),
+ * optionally broken down by `dimension` into its top `top` values (default 5) plus OTHER.
+ */
+export function toolBreakdown(
+  turns: readonly StatTurn[],
+  dimension?: Dimension | null,
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  const totals = new Map<string, number>();
+  const dimTotals = new Map<string, number>();
+  const perTool = new Map<string, Map<string, number>>();
+  const ofDim = dimension ? DIMENSIONS[dimension].of : null;
+  let totalCalls = 0;
+
+  for (const t of turns) {
+    const dimKey = ofDim ? ofDim(t) : null;
+    for (const [tool, n] of Object.entries(t.tools)) {
+      if (!(n > 0)) continue;
+      totalCalls += n;
+      totals.set(tool, (totals.get(tool) ?? 0) + n);
+      if (dimKey !== null) {
+        dimTotals.set(dimKey, (dimTotals.get(dimKey) ?? 0) + n);
+        let by = perTool.get(tool);
+        if (!by) {
+          by = new Map<string, number>();
+          perTool.set(tool, by);
+        }
+        by.set(dimKey, (by.get(dimKey) ?? 0) + n);
+      }
+    }
+  }
+
+  let groups: string[] = [];
+  let topSet: Set<string> | null = null;
+  if (ofDim) {
+    const ranked = [...dimTotals].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    );
+    const kept = ranked.slice(0, top).map(([k]) => k);
+    topSet = new Set(kept);
+    groups = ranked.length > top ? [...kept, OTHER] : kept;
+  }
+
+  const rankedTools = [...totals]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit);
+
+  const tools: ToolCount[] = rankedTools.map(([tool, total]) => {
+    if (!topSet) return { tool, total, by: [] };
+    const counts = perTool.get(tool);
+    if (!counts) return { tool, total, by: [] };
+    const by: { key: string; count: number }[] = [];
+    let other = 0;
+    for (const [k, n] of counts) {
+      if (!topSet.has(k)) other += n;
+    }
+    for (const g of groups) {
+      const count = g === OTHER ? other : (counts.get(g) ?? 0);
+      if (count > 0) by.push({ key: g, count });
+    }
+    return { tool, total, by };
+  });
+
+  return { totalCalls, totalTools: totals.size, groups, tools };
+}
+
+export interface DimensionTopTools {
+  key: string;
+  /** Total tool calls for this dimension value. */
+  calls: number;
+  /** Top tools for this dimension value, most-called first. */
+  top: { tool: string; count: number }[];
+}
+
+/**
+ * Tool calls and top tools per value of `dimension`, under the other filters
+ * (so the dimension's own filter can widen again), largest total calls first.
+ */
+export function topToolsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  topTools = 5,
+): DimensionTopTools[] {
+  const pool = select(turns, filter, span, dimension);
+  const picked = new Set(filter.only[dimension] ?? []);
+  return groupBy(pool, DIMENSIONS[dimension].of)
+    .map((g) => {
+      const bd = toolBreakdown(g.turns, null, topTools);
+      return {
+        key: g.key,
+        calls: bd.totalCalls,
+        top: bd.tools.map((t) => ({ tool: t.tool, count: t.total })),
+      };
+    })
+    .filter((g) => g.calls > 0 || picked.has(g.key))
+    .sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
+}

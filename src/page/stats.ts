@@ -63,6 +63,8 @@ import {
   spanOf,
   statsQuery,
   toggled,
+  toolBreakdown,
+  topToolsByDimension,
   unitFor,
   week,
   weekdayName,
@@ -227,29 +229,10 @@ const FACTS = {
       ];
     },
   },
-  tools: {
-    label: "Most used tool",
-    of: (turns) => {
-      const by = new Map<string, number>();
-      for (const t of turns)
-        for (const [tool, n] of Object.entries(t.tools))
-          by.set(tool, (by.get(tool) ?? 0) + n);
-      const top = [...by].sort((a, b) => b[1] - a[1]);
-      return top[0]
-        ? [
-            top[0][0],
-            top
-              .slice(1, 6)
-              .map(([tool, n]) => `${tool} ${fmt.num(n)}`)
-              .join("   "),
-          ]
-        : ["–", ""];
-    },
-  },
 } satisfies Record<string, Fact>;
 
 type AgentStatId = "alive" | "working" | "agentAge";
-type StatId = MeasureId | AgentStatId;
+type StatId = MeasureId | AgentStatId | "tools";
 type AgentFactId = "aliveNow" | "peakConcurrent" | "openAge" | "longestLived";
 type RowId = StatId | keyof typeof FACTS | AgentFactId;
 
@@ -299,8 +282,19 @@ const LEDGER: [string, RowId[]][] = [
 const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
 const isAgentStat = (id: string): id is AgentStatId =>
   id === "alive" || id === "working" || id === "agentAge";
-const isStat = (id: string): id is StatId => isMeasure(id) || isAgentStat(id);
+const isStat = (id: string): id is StatId =>
+  isMeasure(id) || isAgentStat(id) || id === "tools";
+const isDimension = (value: string | null | undefined): value is Dimension =>
+  Boolean(value && (DIMENSION_IDS as readonly string[]).includes(value));
 const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isStat);
+
+const SERIES_COLORS = [
+  "var(--s1)",
+  "var(--s2)",
+  "var(--s3)",
+  "var(--s4)",
+  "var(--s5)",
+] as const;
 
 /** Each harness's name and the color of its marks, in a fixed order. */
 const HARNESSES: Record<string, [name: string, color: string]> = {
@@ -314,6 +308,16 @@ const harnessName = (id: string) => HARNESSES[id]?.[0] ?? id;
 const harnessColor = (id: string) => HARNESSES[id]?.[1] ?? "var(--other)";
 const valueName = (dimension: Dimension, value: string) =>
   dimension === "harness" ? harnessName(value) : value;
+const groupColor = (
+  dimension: Dimension,
+  key: string,
+  index: number,
+): string =>
+  key === OTHER
+    ? "var(--other)"
+    : dimension === "harness"
+      ? harnessColor(key)
+      : (SERIES_COLORS[index % SERIES_COLORS.length] ?? "var(--other)");
 
 /** Each cause of a cache miss: its name in the legend and its color. */
 const CAUSE_NAMES: Record<Cause, string> = {
@@ -338,9 +342,10 @@ const HOUR_CACHE = {
 /** The stats whose chart shows when the page opens. */
 const OPEN_AT_FIRST: StatId[] = ["alive"];
 
-/** What a reload keeps of the buffer: the stats that are open. */
+/** What a reload keeps of the buffer: the stats that are open, and the tool breakdown dimension. */
 interface SavedBuffer {
   open: string[];
+  toolsBy?: Dimension | null;
 }
 
 /** What a reload keeps of a view: its scroll position. */
@@ -379,6 +384,14 @@ export function openStats(
       OPEN_AT_FIRST
     ).filter(isStat),
   );
+  const paramToolsBy = address.searchParams.get("toolsBy");
+  const savedToolsBy = (saved as SavedBuffer | undefined)?.toolsBy;
+  /** The dimension that "Most used tool" breaks its top 30 bars down by, or null for totals. */
+  let toolsBy: Dimension | null = isDimension(paramToolsBy)
+    ? paramToolsBy
+    : isDimension(savedToolsBy)
+      ? savedToolsBy
+      : null;
   let notice = "";
   /** A fetch of the price list runs. */
   let fetching = false;
@@ -469,6 +482,12 @@ export function openStats(
     update("agents");
   }
 
+  function setToolsBy(next: Dimension | null): void {
+    if (toolsBy === next) return;
+    toolsBy = next;
+    update();
+  }
+
   /** The span that the filter names, anchored on the oldest turn or agent for all time. */
   const span = (): Span => {
     const firstTurn = turns[0]?.at;
@@ -492,6 +511,7 @@ export function openStats(
     if (share !== 10) params.set("agents", String(share));
     if ([...open].join() !== OPEN_AT_FIRST.join())
       params.set("open", [...open].join(","));
+    if (toolsBy) params.set("toolsBy", toolsBy);
     return params.toString();
   }
 
@@ -813,6 +833,21 @@ export function openStats(
             );
             continue;
           }
+          if (id === "tools") {
+            const bd = toolBreakdown(shown, null, 6);
+            const first = bd.tools[0];
+            const value = first ? first.tool : "–";
+            const second = first ? `${fmt.num(first.total)} calls` : "";
+            const note = bd.tools
+              .slice(1, 6)
+              .map((t) => `${t.tool} ${fmt.num(t.total)}`)
+              .join("   ");
+            html += `<div class="stat fact-stat" data-key="tools" role="button" aria-expanded="${open.has("tools")}"><span class="name"><span class="fold">${open.has("tools") ? "▾" : "▸"}</span>Most used tool</span><span class="value" title="${esc(value)}">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            if (open.has("tools")) {
+              html += `<div class="detail tools-detail" data-detail="tools"><div class="tools-head"><span class="what"></span><span class="tools-by" role="group" aria-label="Break down tools by"><span class="label">Break down by</span><button type="button" class="seg" data-tools-by="" aria-pressed="${toolsBy === null}">total</button>${DIMENSION_IDS.map((d) => `<button type="button" class="seg" data-tools-by="${d}" aria-pressed="${toolsBy === d}">${esc(DIMENSIONS[d].label)}</button>`).join("")}</span></div><div class="legend"></div><div class="tool-bars"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+            }
+            continue;
+          }
           if (!isMeasure(id)) {
             const fact: Fact = FACTS[id];
             const [value, note] = fact.of(shown);
@@ -1112,6 +1147,11 @@ export function openStats(
         return;
       }
 
+      if (id === "tools") {
+        drawTools(detail, range, shown);
+        return;
+      }
+
       const measure: Measure = MEASURES[id];
       if (id === "lost") {
         drawLost(detail, legend, chartBox, range, shown, onBrush);
@@ -1236,6 +1276,133 @@ export function openStats(
             `<div class="bar-row"><span class="name">${esc(c === "branch" ? "branch start" : c)}</span><span class="track"><i style="width:${((lostOf(shown, c) / max) * 100).toFixed(1)}%;--c:${CAUSE_COLORS[c]}"></i></span><span class="val">${esc(each(shown, c))}</span></div>`,
         )
         .join("");
+    }
+
+    /** Draws the expanded "Most used tool": top 30 tools (optionally stacked by a dimension) and dimension splits. */
+    function drawTools(
+      detail: HTMLElement,
+      range: Span,
+      shown: readonly StatTurn[],
+    ): void {
+      const dim = toolsBy;
+      const bd = toolBreakdown(shown, dim, 30, 5);
+      const what = detail.querySelector(".tools-head .what") as HTMLElement;
+      what.textContent =
+        bd.totalCalls === 0
+          ? "No tool calls in this span."
+          : bd.totalTools > bd.tools.length
+            ? `Top ${bd.tools.length} of ${fmt.num(bd.totalTools)} tools · ${fmt.num(bd.totalCalls)} calls`
+            : `${fmt.num(bd.totalTools)} ${bd.totalTools === 1 ? "tool" : "tools"} · ${fmt.num(bd.totalCalls)} calls`;
+
+      const legend = detail.querySelector(".legend") as HTMLElement;
+      const groupColors = new Map<string, string>();
+      if (dim && bd.groups.length > 0) {
+        const only = filter.only[dim] ?? [];
+        bd.groups.forEach((g, i) => {
+          groupColors.set(g, groupColor(dim, g, i));
+        });
+        legend.hidden = false;
+        legend.dataset.dimension = dim;
+        legend.innerHTML =
+          bd.groups
+            .map((g) => {
+              const color = groupColors.get(g) ?? "var(--other)";
+              if (g === OTHER)
+                return `<span><i class="key" style="--c:${color}"></i>other</span>`;
+              const off = only.length > 0 && !only.includes(g);
+              return `<button type="button" class="legend-pick${off ? " off" : ""}" data-pick="${esc(g)}" aria-pressed="${!off}"><i class="key" style="--c:${color}"></i>${esc(valueName(dim, g))}</button>`;
+            })
+            .join("") +
+          `<span class="what">Hover a bar for the split. Click a group to filter.</span>`;
+      } else {
+        legend.hidden = true;
+        delete legend.dataset.dimension;
+        legend.innerHTML = "";
+      }
+
+      const list = detail.querySelector(".tool-bars") as HTMLElement;
+      if (bd.tools.length === 0) {
+        list.innerHTML = "";
+      } else {
+        const max = Math.max(...bd.tools.map((t) => t.total), 1);
+        list.innerHTML = bd.tools
+          .map((t, i) => {
+            const width = ((t.total / max) * 100).toFixed(1);
+            const share =
+              bd.totalCalls > 0 ? fmt.pct(t.total / bd.totalCalls) : "";
+            const stack =
+              dim && t.by.length > 0
+                ? t.by
+                    .map(
+                      (s) =>
+                        `<i style="flex:${s.count};--c:${groupColors.get(s.key) ?? "var(--other)"}"></i>`,
+                    )
+                    .join("")
+                : `<i style="flex:1;--c:var(--mark)"></i>`;
+            return `<div class="bar-row tool-row" data-tool-index="${i}"><span class="rank">${i + 1}</span><span class="name" title="${esc(t.tool)}">${esc(t.tool)}</span><span class="track"><span class="stack" style="width:${width}%">${stack}</span></span><span class="val">${esc(fmt.num(t.total))}${share ? ` <span class="pct">${esc(share)}</span>` : ""}</span></div>`;
+          })
+          .join("");
+        list.addEventListener(
+          "pointermove",
+          (event) => {
+            const row = (event.target as Element).closest<HTMLElement>(
+              ".tool-row",
+            );
+            const idx = row ? Number(row.dataset.toolIndex) : -1;
+            const tool = bd.tools[idx];
+            if (!tool) return tip.hide();
+            const tipRows: TipRow[] =
+              dim && tool.by.length > 0
+                ? [
+                    ...tool.by.map((s) => ({
+                      name: s.key === OTHER ? "other" : valueName(dim, s.key),
+                      value: `${fmt.num(s.count)} (${fmt.pct(s.count / tool.total)})`,
+                      color: groupColors.get(s.key),
+                    })),
+                    {
+                      name: "total",
+                      value: `${fmt.num(tool.total)} (${fmt.pct(tool.total / bd.totalCalls)} of all calls)`,
+                    },
+                  ]
+                : [
+                    { name: "calls", value: fmt.num(tool.total) },
+                    {
+                      name: "share",
+                      value: fmt.pct(tool.total / bd.totalCalls),
+                    },
+                  ];
+            tip.show(event, tool.tool, tipRows);
+          },
+          { signal: drawn.signal },
+        );
+        list.addEventListener("pointerleave", () => tip.hide(), {
+          signal: drawn.signal,
+        });
+      }
+
+      for (const box of detail.querySelectorAll<HTMLElement>(
+        ".splits [data-dimension]",
+      )) {
+        const dimension = box.dataset.dimension as Dimension;
+        const only = filter.only[dimension] ?? [];
+        const by = topToolsByDimension(turns, filter, range, dimension, 5);
+        const rows = by.slice(0, 6);
+        const max = Math.max(...rows.map((g) => g.calls), 1);
+        box.innerHTML = rows
+          .map((g) => {
+            const off = only.length > 0 && !only.includes(g.key);
+            const label = valueName(dimension, g.key);
+            const top = g.top[0];
+            const valText = top ? `${top.tool} ${fmt.num(top.count)}` : "0";
+            const summary = g.top.length
+              ? `${label} — ${fmt.num(g.calls)} calls: ${g.top.map((t) => `${t.tool} ${fmt.num(t.count)}`).join(", ")}`
+              : `${label} — 0 calls`;
+            const color =
+              dimension === "harness" ? `;--c:${harnessColor(g.key)}` : "";
+            return `<button type="button" class="bar-row${off ? " off" : ""}" data-pick="${esc(g.key)}" aria-pressed="${!off}" title="${esc(summary)}"><span class="name">${esc(label)}</span><span class="track"><i style="width:${((g.calls / max) * 100).toFixed(1)}%${color}"></i></span><span class="val tool-top">${esc(valText)}</span></button>`;
+          })
+          .join("");
+      }
     }
 
     /** The price of each model of the turns, where it is from, and what the model's turns cost. */
@@ -1450,6 +1617,12 @@ export function openStats(
       "click",
       (event) => {
         const target = event.target as Element;
+        const byButton = target.closest<HTMLElement>("[data-tools-by]");
+        if (byButton) {
+          const next = byButton.dataset.toolsBy ?? "";
+          setToolsBy(isDimension(next) ? next : null);
+          return;
+        }
         const pick = target.closest<HTMLElement>("[data-pick]");
         const dimension = pick?.closest<HTMLElement>("[data-dimension]")
           ?.dataset.dimension as Dimension | undefined;
@@ -1631,7 +1804,7 @@ export function openStats(
     title: () => "Stats",
     view,
     live: () => ({ json, turns, filter, share }),
-    snapshot: (): SavedBuffer => ({ open: [...open] }),
+    snapshot: (): SavedBuffer => ({ open: [...open], toolsBy }),
     changed: (change) => {
       for (const view of views) view.changed(change);
       if (

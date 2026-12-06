@@ -121,7 +121,11 @@
   .stat .change.worse {
     color: var(--blocked);
   }
-  .fact .note {
+  .stat.fact-stat .value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :is(.stat, .fact) .note {
     grid-column: 3 / -1;
     color: var(--dim);
     overflow: hidden;
@@ -227,6 +231,9 @@
     max-width: 26ch;
     font-family: var(--mono);
   }
+  .tool-row .name {
+    max-width: 28ch;
+  }
   .bar-row:hover .name {
     text-decoration: underline;
   }
@@ -255,6 +262,107 @@
   }
   .bar-row.off > * {
     opacity: 0.38;
+  }
+
+  /* Expanded "Most used tool": breakdown selector, top 30 stacked bars, and dimension splits. */
+  .tools-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .tools-by {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .tools-by .label {
+    margin-right: 4px;
+    color: var(--dim);
+  }
+  .tools-by .seg {
+    height: 22px;
+    padding: 0 0.8ch;
+    font: 400 12px var(--mono);
+    color: var(--dim);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .tools-by .seg:hover {
+    color: var(--text);
+  }
+  .tools-by .seg[aria-pressed="true"] {
+    color: var(--text);
+    background: var(--sel);
+    border-color: var(--focus);
+  }
+  .legend .legend-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7ch;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .legend .legend-pick:hover {
+    text-decoration: underline;
+  }
+  .legend .legend-pick.off {
+    opacity: 0.38;
+  }
+  .tool-bars {
+    display: grid;
+    grid-template-columns: 3ch minmax(10ch, 28ch) minmax(60px, 1fr) max-content;
+    gap: 3px 1.2ch;
+    margin-top: 6px;
+  }
+  .tool-row:hover {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .tool-row .rank {
+    font-size: 12px;
+    color: var(--dim);
+    text-align: right;
+  }
+  .tool-row .stack {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    gap: 1px;
+    min-width: 1px;
+    border-radius: 0 4px 4px 0;
+    overflow: hidden;
+  }
+  .tool-row .stack i {
+    position: static;
+    inset: auto;
+    height: 100%;
+    min-width: 1px;
+    border-radius: 0;
+    background: var(--c, var(--mark));
+  }
+  .tool-row .val .pct {
+    display: inline-block;
+    min-width: 4ch;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--dim);
+  }
+  .tools-detail .splits .val.tool-top {
+    max-width: 18ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* A chart over time. */
@@ -492,8 +600,14 @@
     .price {
       grid-template-columns: minmax(8ch, 1fr) 8ch 9ch;
     }
-    .fact .note {
+    :is(.stat, .fact) .note {
       grid-column: 3;
+    }
+    .tools-by {
+      margin-left: 0;
+    }
+    .tool-bars {
+      grid-template-columns: 2.5ch minmax(8ch, 16ch) minmax(40px, 1fr) max-content;
     }
     .detail {
       padding-left: 2ch;
