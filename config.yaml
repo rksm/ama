@@ -454,6 +454,23 @@ app:
   # spellcheck off.
   spellcheck: [en-US, de-DE]
 
+# This machine's routines (ROUTINES.org).
+routines:
+  # The messages to Robert, which this machine sends itself through one
+  # Telegram bot and one chat. Without a token file or a chat, a message
+  # only goes into the log book, marked as not sent.
+  telegram:
+    # The file that holds the bot's token, which /etc/nixos places, or null.
+    token-file: null
+    # The chat's ID, such as 123456789, or null.
+    chat: null
+  # The messages per day. A message beyond them waits for the day's digest,
+  # but a question of a run and an urgent event always come through.
+  messages-per-day: 10
+  # The dashboard's tailnet address for the links in the messages, such as
+  # https://storm.example.ts.net:8443, or null for messages without links.
+  dashboard: null
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
