@@ -209,7 +209,8 @@ in
           Type = "oneshot";
           ExecStart = lib.escapeShellArgs tick;
           # A oneshot service waits for ever by default, and a tick that hangs
-          # would hold back every later one.
+          # would hold back every later one. launchd has no such limit, so on
+          # macOS only the tick's own limits bound it.
           TimeoutStartSec = "15min";
           # The user manager logs a start and an end of each tick at the level
           # info, 4320 lines a day. Only failures and the tick's own output
