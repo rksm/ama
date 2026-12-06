@@ -28,7 +28,7 @@ function settings(over: Partial<RoutineSettings>): RoutineSettings {
     run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
     may: { write: [], run: [], askFirst: [] },
     tell: { at: "now" },
-    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: null },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: 0.5 },
     keep: {},
     ...over,
   };
@@ -55,6 +55,7 @@ function record(
     runs: 0,
     keeper: `${name}-keeper`,
     use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    limit: null,
     ...over,
   };
 }
@@ -93,6 +94,7 @@ function run(
     startedAt,
     workSince: startedAt,
     endedAt: startedAt + 3 * MIN,
+    commitError: null,
     verdict: "done",
     line: null,
     dollars: 0.1,
@@ -259,6 +261,15 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
   // asks: bike-watch waits on Robert's answer, on trial.
   const bikeRuns = [
     run("bike-watch", 6, now - 5 * DAY, {
+      events: [
+        event(
+          "kleinanzeigen-2702",
+          "Cube Nuroad Pro 58, olive, 520 €",
+          now - 5 * DAY,
+          { kind: "woke", run: 6, label: "match" },
+          { price: 520, place: "Leipzig" },
+        ),
+      ],
       verdict: "quiet",
       line: '"Cube Nuroad Pro 58 olive", Leipzig, 520 €. Same model, but the photo shows another frame number. Added the listing to memory.md.',
       dollars: 0.12,
@@ -302,18 +313,28 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     {
       runs: bikeRuns,
-      checks: checks(now, 30 * MIN, 2 * DAY, 210, (i, c) =>
-        i === 10
-          ? { ...c, events: 212, seen: 210, dropped: { "over 900 €": 2 } }
-          : i === 20
-            ? {
-                ...c,
-                outcome: "skipped",
-                skipped: "agent-1 was off from 00:31 to 01:09",
-                events: 0,
-                seen: 0,
-              }
-            : c,
+      // 288 checks over 6 days, one each 30 minutes: the 48th and the 144th
+      // ran 5 and 3 days ago, and woke runs 6 and 7.
+      checks: checks(now, 30 * MIN, 6 * DAY, 210, (i, c) =>
+        i === 48 || i === 144
+          ? {
+              ...c,
+              events: 211,
+              seen: 210,
+              passed: 1,
+              woke: i === 48 ? 6 : 7,
+            }
+          : i === 202
+            ? { ...c, events: 212, seen: 210, dropped: { "over 900 €": 2 } }
+            : i === 212
+              ? {
+                  ...c,
+                  outcome: "skipped",
+                  skipped: "agent-1 was off from 00:31 to 01:09",
+                  events: 0,
+                  seen: 0,
+                }
+              : c,
       ),
       log: [
         {
@@ -432,11 +453,12 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     now,
     settings({
       every: 60 * MIN,
-      budget: { runsPerDay: 2, dollarsPerWeek: 1, dollarsPerRun: null },
+      budget: { runsPerDay: 2, dollarsPerWeek: 1, dollarsPerRun: 0.25 },
     }),
     record("rss-digest", now, {
       runs: 40,
       use: { day: dayOf(now), runs: 2, week: weekOf(now), dollars: 0.4 },
+      limit: "2 of 2 runs today",
       waiting: [1, 2, 3, 4].map((i) =>
         event(`post-${i}`, `New post ${i}`, now - i * HOUR, {
           kind: "waits",

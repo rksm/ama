@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_SANDBOX,
+  missingLimits,
   type RoutineSettings,
   routineNameError,
   type SandboxEntry,
@@ -23,7 +24,7 @@ import {
   type Verdict,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
-import { commitPaths, git } from "./git.ts";
+import { commitStaged, git } from "./git.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -54,8 +55,10 @@ export const LISTEN = "listen";
 export const MEMORY = "memory.md";
 export const SANDBOX_FILE = "SANDBOX.yaml";
 
-/** The entries of a routine's folder that a run may write (D10, P18). */
-export const RUN_WRITABLE_ENTRIES = [ROUTINE_FILE, MEMORY, "notes"];
+export const NOTES = "notes";
+
+/** The entries of a routine's folder that a run may write (D10, P18): two files and a folder. */
+export const RUN_WRITABLE_ENTRIES = [ROUTINE_FILE, MEMORY, NOTES];
 
 /**
  * Makes the repo when it does not exist. The scripts' own notes are not in
@@ -93,7 +96,10 @@ export async function atHead(
  * it. The copy leaves out what a run may write, so a run's commit does not
  * move it; a change of a script or a helper file does. Its `state` is a
  * link to the scripts' own notes in the record folder, which outlive the
- * copies. Old copies go.
+ * copies. Old copies stay until dropOldCopies.
+ *
+ * lessismore: `git archive` leaves out a file that a .gitattributes of
+ * Robert's marks export-ignore. Revisit when a routine's folder has one.
  */
 export async function scriptCopy(
   repo: string,
@@ -154,11 +160,19 @@ export async function scriptCopy(
     await symlink(notes, join(part, "state"));
     await rename(part, copy);
   }
-  for (const old of await readdir(copies)) {
-    if (old !== key)
-      await rm(join(copies, old), { recursive: true, force: true });
-  }
   return copy;
+}
+
+/** Removes the copies of scripts other than `keep`, once no listener runs from them. */
+export async function dropOldCopies(
+  record: string,
+  keep: string,
+): Promise<void> {
+  const copies = join(record, "copy");
+  for (const old of await readdir(copies).catch(() => [])) {
+    const path = join(copies, old);
+    if (path !== keep) await rm(path, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -180,22 +194,29 @@ export async function createRoutine(
     join(dir, ROUTINE_FILE),
     "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n",
   );
-  await commitPaths(repo, [name], `New routine ${name}`, env);
+  await git(repo, ["add", "-A", "--", name], env);
+  await commitStaged(repo, [name], `New routine ${name}`, env);
   return dir;
 }
 
-/** The names of the repo's routines: its subfolders with a ROUTINE.md. */
-export async function listRoutines(repo: string): Promise<string[]> {
-  let entries: string[];
+/** The names of the repo's routines: the subfolders of its last commit with a ROUTINE.md (P27). */
+export async function listRoutines(repo: string, env: Env): Promise<string[]> {
+  let files: string;
   try {
-    entries = await readdir(repo);
+    files = await git(
+      repo,
+      ["ls-tree", "-r", "-z", "--name-only", "HEAD"],
+      env,
+    );
   } catch {
     return [];
   }
-  return entries
-    .filter(
-      (e) => !e.startsWith(".") && existsSync(join(repo, e, ROUTINE_FILE)),
-    )
+  // lessismore: a subfolder whose name is no routine's name is left out
+  // without a word. Revisit when Robert makes routines' folders by hand.
+  return files
+    .split("\0")
+    .map((f) => /^([^/]+)\/ROUTINE\.md$/.exec(f)?.[1])
+    .filter((n): n is string => n !== undefined && routineNameError(n) === null)
     .sort();
 }
 
@@ -219,6 +240,39 @@ export async function readRoutineAtHead(
   env: Env,
 ): Promise<ReadRoutine> {
   return routineOf(await atHead(repo, `${name}/${ROUTINE_FILE}`, env));
+}
+
+/**
+ * Why the routine's ROUTINE.md in git's index is not one that the tick
+ * would take once committed, or null: it must be a file, not a link, and
+ * parse and name its limits (D27).
+ */
+export async function stagedRoutineError(
+  repo: string,
+  name: string,
+  env: Env,
+): Promise<string | null> {
+  const path = `${name}/${ROUTINE_FILE}`;
+  // Each entry is "<mode> <hash> <stage>\t<path>"; a folder of that name
+  // shows the paths under it.
+  const entries = (await git(repo, ["ls-files", "-s", "-z", "--", path], env))
+    .split("\0")
+    .filter(Boolean);
+  const [entry] = entries;
+  if (
+    entries.length !== 1 ||
+    !entry?.endsWith(`\t${path}`) ||
+    !/^100(644|755) /.test(entry)
+  )
+    return `${ROUTINE_FILE} is no file`;
+  const read = routineOf(
+    await git(repo, ["show", `:${path}`], env).catch(() => null),
+  );
+  if (!read.settings) return read.error;
+  const missing = missingLimits(read.settings);
+  return missing.length > 0
+    ? `${ROUTINE_FILE} names no ${missing.join(", ")}`
+    : null;
 }
 
 function routineOf(text: string | null): ReadRoutine {
@@ -396,10 +450,16 @@ function readSettings(data: unknown, at: At): RoutineSettings {
       }
     } else if (key === "tell") {
       const m =
-        typeof value === "string" ? /^digest (\d\d:\d\d)$/.exec(value) : null;
+        typeof value === "string"
+          ? /^digest (([01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+          : null;
       if (value === "now") settings.tell = { at: "now" };
       else if (m?.[1]) settings.tell = { at: "digest", time: m[1] };
-      else throw new LineError(line, 'tell is "now" or "digest HH:MM"');
+      else
+        throw new LineError(
+          line,
+          'tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+        );
     } else if (key === "budget") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         const l = at(key, k);

@@ -118,8 +118,13 @@ const keyOf = (target: Target, conversation: Stint["conversation"]) =>
   `${target.id}|${conversation.agent}|${conversation.value}`;
 
 /** What the turn cost, in dollars: the harness's own count, or else its tokens at the model's price. */
-export function costOf(turn: Turn, price: Price | null): number | null {
-  if (turn.cost !== null) return turn.cost;
+export function costOf(
+  turn: Pick<Turn, "input" | "cacheRead" | "cacheWrite" | "output"> & {
+    cost?: number | null;
+  },
+  price: Price | null,
+): number | null {
+  if (typeof turn.cost === "number") return turn.cost;
   if (!price) return null;
   return (
     (turn.input * price.input +

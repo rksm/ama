@@ -37,7 +37,12 @@ export async function git(
       ...args,
     ],
     {
-      env: { ...rest, GIT_LITERAL_PATHSPECS: "1" } as Record<string, string>,
+      // A read, such as the view's status, takes no index lock that a commit would meet.
+      env: {
+        ...rest,
+        GIT_LITERAL_PATHSPECS: "1",
+        GIT_OPTIONAL_LOCKS: "0",
+      } as Record<string, string>,
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -54,18 +59,22 @@ export async function git(
 }
 
 /**
- * Commits the changes in `paths` (also of files that a .gitignore names),
- * and only those. Returns the short commit and the changed files as git
- * names them from the repo, or a null commit when nothing changed. Call it
- * under withRepo.
+ * Commits the changes of `paths` that the caller staged and checked, and
+ * only those. Returns the short commit and the changed files as git names
+ * them from the repo, or a null commit when nothing changed. Call it under
+ * withRepo.
+ *
+ * lessismore: `git commit -- paths` takes the working files as they are
+ * at the commit, so a change between the caller's check and the commit
+ * gets through. Revisit when a process changes a routine's folder while
+ * ama commits it.
  */
-export async function commitPaths(
+export async function commitStaged(
   repo: string,
   paths: string[],
   message: string,
   env: Env,
 ): Promise<{ commit: string | null; files: string[] }> {
-  await git(repo, ["add", "-A", "-f", "--", ...paths], env);
   const files = (
     await git(
       repo,

@@ -14,7 +14,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 1. Ask Robert what you need (see "Ask Robert").
 2. Write `watch` or `listen`, and `ROUTINE.md` with its instructions.
 3. Write test events for both outcomes, in `test-events.jsonl`.
-4. Commit, then rehearse with `ama routine rehearse NAME`. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
+4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
 6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
 7. Commit, and tell Robert that the routine is ready. He turns it on. Do not turn it on yourself.
@@ -83,7 +83,7 @@ keep:
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
 ```
 
-Durations are a number and s, m, h, or d. A routine turns on only with `runs-per-day`, `dollars-per-week`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
+Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
 
 ## Test events
 
@@ -119,7 +119,7 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 ## Commit
 
-`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open and while `ROUTINE.md` does not parse. Commit each step that works, with a message that says what changed and why.
+`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits. Commit each step that works after that, with a message that says what changed and why.
 
 ## A correction
 

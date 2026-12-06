@@ -18,7 +18,7 @@ import {
   readSandbox,
   SANDBOX_FILE,
 } from "./files.ts";
-import { commitPaths, withRepo } from "./git.ts";
+import { commitStaged, git, withRepo } from "./git.ts";
 import { amaCommand, ensureWorkspace, WORKSPACE } from "./runs.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import { LOG, readLines } from "./store.ts";
@@ -85,7 +85,8 @@ async function addSandboxOff(
 ) {
   const gap = text === "" || text.endsWith("\n") ? "" : "\n";
   await writeFile(file, `${text}${gap}${ctx.name}:\n  sandbox: off\n`);
-  await commitPaths(
+  await git(repo, ["add", "--", SANDBOX_FILE], ctx.env);
+  await commitStaged(
     repo,
     [SANDBOX_FILE],
     `Take ${ctx.name} out of the sandbox`,

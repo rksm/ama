@@ -1067,6 +1067,7 @@ export async function startRunner(
         : await harnessSetup({
             cwd: record.cwd,
             unitEnv: env,
+            harness: as.harness,
             profile: as.profile,
             agentEnv: {
               AMA_AGENT: record.id,

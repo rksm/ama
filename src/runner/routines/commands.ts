@@ -12,7 +12,6 @@ import {
   dayOf,
   keeperId,
   type LogEntry,
-  missingLimits,
   type RoutineRecord,
   type RoutineView,
   routineState,
@@ -28,18 +27,17 @@ import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
   atHead,
   ensureRepo,
-  listRoutines,
   parseSandbox,
-  readRoutine,
   readRoutineAtHead,
   readSandbox,
   repoDir,
   routineDir,
   SANDBOX_FILE,
+  stagedRoutineError,
 } from "./files.ts";
-import { commitPaths, git, withRepo } from "./git.ts";
+import { commitStaged, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
-import { ownOutbox, writeRequest } from "./outbox.ts";
+import { ownOutbox, parseRequest, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { SEAMS } from "./seams.ts";
 import {
@@ -49,6 +47,7 @@ import {
   CHECKS,
   dropTaken,
   LOG,
+  readChanges,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -56,7 +55,13 @@ import {
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
-import { type Machine, routineContext, tick, tickRoutine } from "./tick.ts";
+import {
+  type Machine,
+  routineContext,
+  routineNames,
+  tick,
+  tickRoutine,
+} from "./tick.ts";
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
@@ -88,8 +93,8 @@ export const USAGE = `Usage:
   ama routine resume NAME [--skip]
       Turns a routine on, on trial, or resumes a paused one. With --skip,
       the events that the pause kept, and those in the inbox, are dropped
-      instead of caught up. A
-      routine turns on only when its ROUTINE.md parses and names its limits.
+      instead of caught up. A routine turns on only when its ROUTINE.md is
+      a file that parses and names its limits. ama then commits its folder.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
@@ -109,9 +114,13 @@ export const USAGE = `Usage:
       Commits the changes of the routine's folder, and with --sandbox those
       of SANDBOX.yaml too. The tick sees a routine only as of the repo's
       last commit (P27), so a change takes effect only once committed. It
-      refuses while a run is open, and a ROUTINE.md or SANDBOX.yaml that
-      does not parse. The log book names the keeper for its commits, and
-      shows a commit with --learned, after a correction, as "Learned".
+      prints the files that it commits. It refuses while a run is open, a
+      SANDBOX.yaml that does not parse, and a ROUTINE.md that is a link,
+      does not parse, or lacks one of its four limits (budget.runs-per-day,
+      budget.dollars-per-week, budget.dollars-per-run, run.max-minutes),
+      as a new routine's does.
+      The log book names the keeper for its commits, and shows a commit
+      with --learned, after a correction, as "Learned".
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
@@ -125,19 +134,26 @@ export const USAGE = `Usage:
       with a summary of the issue and a link to the run; or to a new agent
       on the profile P (by default claude), with the same.
   ama routine undo NAME COMMIT [--format json]
-      Takes the commit back in the routine's folder only, as a commit of
-      its own. It refuses while a run is open, and while the folder has
-      changes that are not committed.
+      Takes the commit's changes of the routine's folder and of its entry
+      in SANDBOX.yaml back, as a commit of its own. It refuses while a run
+      is open, while those files have changes that are not committed, and
+      as commit does, a ROUTINE.md that the tick would not take.
   ama routine tick
       Does what is due for each routine that is on, and ends. A timer runs
       it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
       commit, and runs watch and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
+      It prints a routine's problem when it starts and when it ends, and
+      exits with 1 only when one started.
   ama routine done quiet|done|needs-you|failed [LINE...]
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
+  ama routine tell KEY TEXT...
+      For a run only: tells Robert TEXT, once per KEY and routine: at once,
+      or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
+      1 to 100 letters, digits, and . _ : -. The tick sends it within a minute.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -264,7 +280,7 @@ const COMMANDS: Record<string, Command> = {
 
   async list(m, values) {
     const now = Date.now();
-    for (const name of await listRoutines(m.repo)) {
+    for (const name of await routineNames(m)) {
       const view = await routineView(m, name, now);
       if (values.json) {
         console.log(JSON.stringify(view));
@@ -402,11 +418,8 @@ const COMMANDS: Record<string, Command> = {
       const record = await readRoutineRecord(ctx.state);
       if (record?.openRun)
         throw new Error(
-          `run ${record.openRun} of ${name} is open: commit after its end`,
+          `run ${record.openRun} of ${name} is open. Commit after its end. Its end undoes uncommitted changes outside ROUTINE.md, memory.md, and notes/, and files each as a change request of the run's, with its diff.`,
         );
-      const read = await readRoutine(ctx.folder);
-      if (!read.settings)
-        throw new Error(`${name} is not committed: ${read.error}`);
       const paths = [name];
       if (values.sandbox) {
         const sandbox = await Bun.file(join(m.repo, SANDBOX_FILE))
@@ -429,13 +442,19 @@ const COMMANDS: Record<string, Command> = {
           paths.push(SANDBOX_FILE);
       }
       const text = values.message === undefined ? null : String(values.message);
-      const { commit, files } = await withRepo(m.repo, () =>
-        commitPaths(m.repo, paths, text ?? `Change ${name}`, m.env),
-      );
+      const { commit, files } = await commitChecked(
+        m,
+        name,
+        paths,
+        text ?? `Change ${name}`,
+      ).catch((err) => {
+        throw new Error(`${name} is not committed: ${errorMessage(err)}`);
+      });
       if (!commit) {
         console.log(`${name}: nothing to commit`);
         return 0;
       }
+      for (const file of files) console.log(`  ${file}`);
       const now = Date.now();
       await addLog(ctx.state, [
         {
@@ -508,9 +527,29 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async tick(m) {
-    const problems = await tick(m);
-    for (const problem of problems) console.error(problem);
-    return problems.length > 0 ? 1 : 0;
+    // The tick printed each problem that started; one that lasts is no new failure.
+    const started = await tick(m);
+    return started.length > 0 ? 1 : 0;
+  },
+
+  async tell(_m, _values, positionals, env) {
+    const [key, ...words] = positionals;
+    let request: ReturnType<typeof parseRequest>;
+    try {
+      request = parseRequest({
+        kind: "tell",
+        at: Date.now(),
+        key,
+        text: words.join(" "),
+      });
+    } catch (err) {
+      throw new UsageError(errorMessage(err));
+    }
+    await writeRequest(ownOutbox(env), request);
+    console.log(
+      "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
+    );
+    return 0;
   },
 };
 
@@ -578,18 +617,11 @@ async function change(
  */
 async function turnOn(m: Machine, name: string): Promise<number> {
   const ctx = routineContext(m, name);
-  const read = await readRoutine(ctx.folder);
-  if (!read.settings)
-    throw new Error(`${name} does not turn on: ${read.error}`);
-  const missing = missingLimits(read.settings);
-  if (missing.length > 0)
-    throw new Error(
-      `${name} does not turn on: its ROUTINE.md names no ${missing.join(", ")}`,
-    );
   await ensureRepo(m.repo, m.env);
-  await withRepo(m.repo, () =>
-    commitPaths(m.repo, [name], `Turn ${name} on`, m.env),
-  );
+  await commitChecked(m, name, [name], `Turn ${name} on`).catch((err) => {
+    throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+  });
+  const read = await readRoutineAtHead(m.repo, name, m.env);
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
@@ -612,6 +644,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
         ? keeperId(name)
         : null,
       use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+      limit: null,
     };
     await writeRoutineRecord(ctx.state, record);
     const text = `Turned ${name} on, on trial.`;
@@ -623,6 +656,28 @@ async function turnOn(m: Machine, name: string): Promise<number> {
   });
 }
 
+/**
+ * Commits Robert's changes in `paths`, when the routine's ROUTINE.md, as
+ * the tick will read it once committed, is a file that parses and names
+ * its limits (D27, P27). Throws why not, and leaves the index as it was.
+ */
+async function commitChecked(
+  m: Machine,
+  name: string,
+  paths: string[],
+  message: string,
+): Promise<{ commit: string | null; files: string[] }> {
+  return withRepo(m.repo, async () => {
+    await git(m.repo, ["add", "-A", "--", ...paths], m.env);
+    const error = await stagedRoutineError(m.repo, name, m.env);
+    if (error) {
+      await git(m.repo, ["reset", "--quiet", "--", ...paths], m.env);
+      throw new Error(error);
+    }
+    return commitStaged(m.repo, paths, message, m.env);
+  });
+}
+
 /** A routine as a machine prints it, for the pages and `show`. */
 export async function routineView(
   m: Machine,
@@ -630,8 +685,8 @@ export async function routineView(
   now: number,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
-  const [read, sandbox, changed, record, checks, runs, log] = await Promise.all(
-    [
+  const [read, sandbox, changed, record, checks, runs, log, changes] =
+    await Promise.all([
       readRoutineAtHead(m.repo, name, m.env),
       readSandbox(m.repo, name, m.env),
       git(
@@ -652,14 +707,20 @@ export async function routineView(
       readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
       readRuns(ctx.state, 20),
       readLines<LogEntry>(ctx.state, LOG, 200),
-    ],
-  );
+      readChanges(ctx.state),
+    ]);
   const open = runs.find((r) => r.n === record?.openRun);
   return {
     name,
     machine: m.session,
     folder: ctx.folder,
-    state: routineState(record, read.settings, now, open?.verdict ?? null),
+    state: routineState(
+      record,
+      read.settings,
+      now,
+      open?.verdict ?? null,
+      changes.filter((c) => c.state === "asks").length,
+    ),
     settings: read.settings,
     // Each entry is "XY path".
     changed: changed

@@ -14,8 +14,8 @@ import type {
   RoutineRun,
 } from "../../view/routines.ts";
 import { shownRecord } from "../units.ts";
-import { parseSandbox, SANDBOX_FILE } from "./files.ts";
-import { commitPaths, git, withRepo } from "./git.ts";
+import { parseSandbox, SANDBOX_FILE, stagedRoutineError } from "./files.ts";
+import { commitStaged, git, withRepo } from "./git.ts";
 import { type AgentChoice, startAgent, talkToKeeper } from "./keeper.ts";
 import { amaCommand } from "./runs.ts";
 import type { RoutineContext } from "./seams.ts";
@@ -249,7 +249,6 @@ export async function undo(
             `${commit} changed other routines' entries in ${SANDBOX_FILE}: undo it by hand`,
           );
       }
-      // Also an ignored file, which commitPaths would take along.
       const dirty = await git(
         repo,
         [
@@ -280,7 +279,13 @@ export async function undo(
         // undo in the folder, uncommitted, which the next undo refuses and the
         // next run's commit takes as the run's. Revisit when that shows up.
         try {
-          return await commitPaths(
+          await git(repo, ["add", "-A", "--", ...paths], ctx.env);
+          // As ama routine commit: the tick must take the ROUTINE.md.
+          const error =
+            paths.includes(name) &&
+            (await stagedRoutineError(repo, name, ctx.env));
+          if (error) throw new Error(`after the undo, ${error}`);
+          return await commitStaged(
             repo,
             paths,
             `Undo ${commit} in ${name}`,

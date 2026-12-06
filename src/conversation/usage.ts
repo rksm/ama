@@ -2,12 +2,13 @@
 // for the seed of the quota's history (BRIEF.org, "The forecast"): when
 // each call came, its model, and its tokens. It reads the harnesses'
 // default folders, so it counts the conversations that ama did not start
-// too, such as Herdr's. The model's lines of Claude Code's transcripts are
+// too, such as Herdr's, and the routines' Claude Code folder. The model's lines of Claude Code's transcripts are
 // too many to send, more than a GB on storm for 5 weeks, so a script on the
 // machine cuts each call down to these numbers. Codex's token counts go to
 // its parser, cut down to the last call's counts: on agent-1 they held
 // 107 MB for 5 weeks, mostly totals and rate limits.
 
+import { ROUTINE_CLAUDE_DIR } from "../runner/profiles.ts";
 import {
   configFolder,
   LINE_BYTES,
@@ -69,24 +70,30 @@ const CODEX_MARK = "--- codex";
 const READ_MS = 5 * 60_000;
 
 /**
+ * The folder of the routines' lean Claude Code profile (src/runner/profiles.ts)
+ * in ama's state folder on the machine, as stateDir finds it.
+ */
+const ROUTINE_CLAUDE = `"\${AMA_STATE_DIR:-$HOME/.local/state/all-my-agents}"/${ROUTINE_CLAUDE_DIR}`;
+
+/**
  * The calls of the transcripts that changed in the last `days` days on a
- * machine, in the harnesses' default folders. A folder that is not there
- * gives none.
+ * machine, in the harnesses' default folders and the routines' Claude Code
+ * folder. A folder that is not there gives none.
  */
 export async function readCalls(
   ssh: Ssh,
   days: number,
   signal?: AbortSignal,
   folders = {
-    claude: configFolder({ agent: "claude" }),
+    claude: [configFolder({ agent: "claude" }), ROUTINE_CLAUDE],
     codex: configFolder({ agent: "codex" }),
   },
 ): Promise<Call[]> {
   const since = `-mtime -${Math.ceil(days) + 1}`;
   const text = await runScript(
-    `claude=${folders.claude}/projects
+    `claude_lines() { [ ! -d "$1/projects" ] || find "$1/projects" -name '*.jsonl' ${since} -exec env LC_ALL=C grep -a -h -F ${shellQuote('"type":"assistant"')} {} +; }
 codex=${folders.codex}/sessions
-[ ! -d "$claude" ] || find "$claude" -name '*.jsonl' ${since} -exec env LC_ALL=C grep -a -h -F ${shellQuote('"type":"assistant"')} {} + | LC_ALL=C awk ${shellQuote(CLAUDE_CALLS)}
+{ ${folders.claude.map((folder) => `claude_lines ${folder};`).join(" ")} } | LC_ALL=C awk ${shellQuote(CLAUDE_CALLS)}
 echo ${shellQuote(CODEX_MARK)}
 [ ! -d "$codex" ] || find "$codex" -name 'rollout-*.jsonl' ${since} -exec env LC_ALL=C grep -a -H -F -e ${shellQuote('"type":"token_count"')} -e ${shellQuote('"type":"turn_context"')} {} + | LC_ALL=C sed -E ${shellQuote(CODEX_COUNTS)} | LC_ALL=C cut -b 1-${LINE_BYTES}
 exit 0`,

@@ -58,7 +58,7 @@ test("a rehearsal runs the gate on recorded, new, and test events, and changes n
   const folder = await createRoutine(m.repo, "bikes", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch for bikes.\n",
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch for bikes.\n",
   );
   const watch = join(folder, "watch");
   await writeFile(watch, `#!/bin/sh\necho x >> ./state/n\n${EVENTS}\n`);
@@ -162,7 +162,7 @@ test("the triage's cap leaves the weekly rate only when it cut recorded events",
   const folder = await createRoutine(m.repo, "busy", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
   );
   // A backlog of 60 new events at the check now.
   const watch = join(folder, "watch");
@@ -203,7 +203,7 @@ test("a failed triage call of a recorded event leaves no weekly rate", async () 
   const folder = await createRoutine(m.repo, "down", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5\n---\nWatch.\n",
+    "---\nevery: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n  batch: 1h\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nWatch.\n",
   );
   expect(await routineCommand(["resume", "down"], m.env)).toBe(0);
   const ctx = routineContext(m, "down");

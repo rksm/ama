@@ -34,6 +34,17 @@ afterEach(async () => {
 const head = () => git(m.repo, ["rev-parse", "HEAD"], m.env);
 const sandbox = () => Bun.file(join(m.repo, SANDBOX_FILE)).text();
 
+/** A new routine whose ROUTINE.md names its limits, which a commit requires. */
+async function limitedRoutine(name: string): Promise<string> {
+  const folder = await createRoutine(m.repo, name, m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nGuard.\n",
+  );
+  expect(await routineCommand(["commit", name], m.env)).toBe(0);
+  return folder;
+}
+
 test("create refuses an existing name, an old entry, and SANDBOX.yaml changes, before it writes", async () => {
   await createRoutine(m.repo, "guard", m.env);
   const before = await head();
@@ -56,7 +67,10 @@ test("create refuses an existing name, an old entry, and SANDBOX.yaml changes, b
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {
-  const folder = await createRoutine(m.repo, "guard", m.env);
+  const folder = await limitedRoutine("guard");
+  const limits = (
+    await git(m.repo, ["rev-parse", "--short", "HEAD"], m.env)
+  ).trim();
   await writeFile(join(folder, "memory.md"), "a rule\n");
   await writeFile(join(m.repo, SANDBOX_FILE), "guard:\n  domains: [x.org]\n");
   expect(await routineCommand(["commit", "guard", "--sandbox"], m.env)).toBe(0);
@@ -77,13 +91,18 @@ test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", asy
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
   // A second undo of the same commit finds its lines gone.
   expect(await routineCommand(["undo", "guard", commit], m.env)).toBe(1);
+  // An undo that would leave a ROUTINE.md without limits, as commit refuses it.
+  const before = await head();
+  expect(await routineCommand(["undo", "guard", limits], m.env)).toBe(1);
+  expect(await head()).toBe(before);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });
 
 test("a correction waits for the end of an open run, whatever its target", async () => {
   const folder = await createRoutine(m.repo, "guard", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\nrun:\n  max-minutes: 5\n---\nGuard.\n",
+    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nGuard.\n",
   );
   expect(await routineCommand(["resume", "guard"], m.env)).toBe(0);
   const ctx = routineContext(m, "guard");
@@ -98,6 +117,7 @@ test("a correction waits for the end of an open run, whatever its target", async
     startedAt: 0,
     workSince: 0,
     endedAt: null,
+    commitError: null,
     verdict: null,
     line: null,
     dollars: null,
@@ -125,7 +145,7 @@ test("create refuses a name whose old record ama keeps", async () => {
 
 test("undo refuses a commit that changed another routine's sandbox", async () => {
   await createRoutine(m.repo, "guard", m.env);
-  await createRoutine(m.repo, "mail", m.env);
+  await limitedRoutine("mail");
   await writeFile(
     join(m.repo, SANDBOX_FILE),
     "guard:\n  domains: [x.org]\nmail:\n  sandbox: off\n",

@@ -213,7 +213,9 @@ test("the skill routine names only verdicts and commands that ama routine has", 
   const commands = new Set(
     [...skill.matchAll(/ama routine ([a-z]+)/g)].map((m) => m[1] as string),
   );
-  expect([...commands]).toEqual(["done"]);
+  expect([...commands].sort()).toEqual(["done", "tell"]);
+  for (const command of commands)
+    expect(ROUTINE_USAGE).toContain(`ama routine ${command} `);
   for (const [, verdict] of skill.matchAll(/ama routine done ([a-z-]+)/g)) {
     expect(ROUTINE_USAGE).toContain(verdict as string);
   }
