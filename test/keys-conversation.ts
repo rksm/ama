@@ -327,7 +327,7 @@ test("the mode line's cache segment says until when the cache holds while the ag
   await session.prompt(pane, "work 20000");
   await session.reportAgent(pane, "claude", "idle");
   await until(
-    `/^cache warm until \\d\\d:\\d\\d \\(60m\\)$/.test(${segment}.textContent)`,
+    `/^cachewarm until \\d\\d:\\d\\d \\(60m\\)$/.test(${segment}.textContent)`,
   );
   // It sits between the context and the quota's place.
   expect(

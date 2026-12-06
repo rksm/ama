@@ -1881,24 +1881,27 @@ export function openConversation(
       } else if (state.kind === "warm") {
         const left = `${Math.ceil((state.until - now) / 60_000)}m`;
         const until = quotaTime(state.until, now);
-        segment.replaceChildren(
-          label,
-          " warm",
+        // The text shortens with an ellipsis where the line has no room (.clip).
+        const text = el("span", "clip");
+        text.append(
+          "warm",
           el("span", "muted tokens", " until"),
           el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
           el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
         );
+        segment.replaceChildren(label, text);
         segment.title = `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
       } else {
         const model = agent.model?.model ?? agent.record.runner.model;
         const price = model ? snapshotPrice(model, store.prices) : null;
         const usd = price ? lostCost(state.tokens, true, price) : null;
         const cost = usd === null ? "" : ` ≈ ${fmt.usd(usd)}`;
-        segment.replaceChildren(
-          label,
-          " cold",
+        const text = el("span", "clip");
+        text.append(
+          "cold",
           el("span", "cache-cost", ` · ${k(state.tokens)}${cost}`),
         );
+        segment.replaceChildren(label, text);
         segment.title = `Prompt cache: cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
       }
     }
