@@ -14,6 +14,7 @@ import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
 import type {
   Activity,
+  CacheCall,
   Conversation,
   Harness,
   RequestKind,
@@ -42,6 +43,12 @@ export interface AdapterOptions {
   env: Record<string, string>;
   /** The agent's folder on the machine, for the adapter's files, such as Pi's extension. */
   dir: string;
+  /**
+   * What the harness gets on top of its own system prompt (skills.ts):
+   * INSTRUCTIONS with the list of the project's notes at the start, or
+   * INSTRUCTIONS alone when left out.
+   */
+  instructions?: string;
   /**
    * The conversation to continue, or to fork into a new one, or a history
    * to start a new one from at a harness switch, or null for a new
@@ -160,6 +167,11 @@ export type AdapterEvent =
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
+  /**
+   * A model call of the agent's own conversation, not of a sub-agent's, for
+   * the prompt cache's state. The runner stamps its time.
+   */
+  | { type: "cache"; call: Omit<CacheCall, "at"> }
   /**
    * The session's accumulated cost and tokens, as Pi's `get_session_stats`
    * reports it, or null when zero.

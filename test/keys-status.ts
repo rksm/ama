@@ -232,33 +232,6 @@ test("standalone /status/log/... switches runner sources and returns to /status 
   );
 });
 
-test("clicking an ama:log:... link opens the standalone /status/log/... buffer", async () => {
-  const origin = new URL(base).origin;
-  const createRes = await fetch(new URL("api/notes", base), {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({
-      body: "# Log link check\n\nInspect [alpha unit log](ama:log:runner:local:alpha?source=unit).",
-    }),
-  });
-  expect(createRes.ok).toBe(true);
-
-  // The note is a Markdown one, which the old notes page shows.
-  await load(new URL("old-notes", base).href);
-  await until(`document.querySelector('a[data-ama-log]') !== null`);
-  await js(`document.querySelector('a[data-ama-log]').click()`);
-  await until(
-    `document.querySelector(".status-log-page .log-viewer") !== null`,
-  );
-  expect(await js<string>("location.pathname")).toBe(
-    "/status/log/runner/local/alpha",
-  );
-  expect(await js<string>("location.search")).toBe("?source=unit");
-  await until(
-    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
-  );
-});
-
 test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
   const origin = new URL(base).origin;
   // Clear any pre-existing transient issues from earlier tests in the shared dashboard.
@@ -778,4 +751,49 @@ test("browser back restores /status and /status/log/... selection, filter, focus
   }))()`);
   expect(afterStandalone.scrollTop).toBe(beforeStandalone.scrollTop);
   expect(afterStandalone.regionTexts).toEqual(beforeStandalone.regionTexts);
+});
+
+test("C-M-, and C-M-. step log cursor through visible top, center, and bottom without scrolling", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  // Scroll into the middle of the log.
+  const scrollTop = await js<number>(`(() => {
+    const body = document.querySelector(".status-log-page .log-body");
+    body.scrollTop = Math.round((body.scrollHeight - body.clientHeight) / 2);
+    return body.scrollTop;
+  })()`);
+  expect(scrollTop).toBeGreaterThan(0);
+
+  const state = () =>
+    js<{ scrollTop: number; index: number }>(`(() => {
+      const body = document.querySelector(".status-log-page .log-body");
+      const lines = [...document.querySelectorAll(".status-log-page .log-line")];
+      const index = lines.findIndex((el) => el.classList.contains("selected"));
+      return { scrollTop: body.scrollTop, index };
+    })()`);
+
+  // No selection yet: C-M-. selects top visible line, then center, then bottom, without scrolling.
+  await press("C-M-.");
+  const top = await state();
+  expect(top.scrollTop).toBe(scrollTop);
+  expect(top.index).toBeGreaterThan(0);
+
+  await press("C-M-.");
+  const center = await state();
+  expect(center.scrollTop).toBe(scrollTop);
+  expect(center.index).toBeGreaterThan(top.index);
+
+  await press("C-M-.");
+  const bottom = await state();
+  expect(bottom.scrollTop).toBe(scrollTop);
+  expect(bottom.index).toBeGreaterThan(center.index);
+
+  // C-M-, steps back up: bottom -> center -> top, without scrolling.
+  await press("C-M-,");
+  expect(await state()).toEqual({ scrollTop, index: center.index });
+
+  await press("C-M-,");
+  expect(await state()).toEqual({ scrollTop, index: top.index });
 });

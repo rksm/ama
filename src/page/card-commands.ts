@@ -18,6 +18,7 @@ import {
   askDelete,
   copyHeadingLink,
   openInEmacs,
+  pickMovePlace,
   pickTags,
   sendChange,
   type Taken,
@@ -41,6 +42,8 @@ export function createNoteCommands(options: {
   quote: (text: string) => void;
   /** A change failed: the page's notice says why, and the notes read again. */
   failed: (text: string) => void;
+  /** A move took the note into the file `file`. */
+  moved: (note: OrgNoteJson, file: string) => void;
   echo: (text: string) => void;
   signal: AbortSignal;
 }) {
@@ -174,6 +177,19 @@ export function createNoteCommands(options: {
       if (quote !== null) options.quote(quote);
     },
     "open-in-emacs": ({ note }: ShownNote) => void toEmacs(note),
+    // C-c C-w: the tie moves with the note, so its card stays beside its block.
+    "move-note": ({ note }: ShownNote) =>
+      void pickMovePlace(
+        note,
+        async (to, where) => {
+          const answer = await send(note, { action: "move", to });
+          if (typeof answer === "string") return;
+          options.moved(note, to.file);
+          echo(`Moved ${note.title} to ${where}`);
+        },
+        echo,
+        signal,
+      ),
   };
 
   /**
@@ -211,6 +227,7 @@ export function createNoteCommands(options: {
         run["toggle-note-done"](card),
       ),
       item("Tags…", "note-labels", () => run["note-labels"](card)),
+      item("Move…", "move-note", () => run["move-note"](card)),
       item("Copy its link", "copy-note-link", () =>
         run["copy-note-link"](card),
       ),

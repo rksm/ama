@@ -14,12 +14,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { textVersion } from "../notes/changes.ts";
 import { DEFAULT_TODO } from "../shared/org.ts";
-import type {
-  OrgChangeAnswer,
-  OrgChangeJson,
-  OrgFileTextJson,
-  OrgNotesJson,
-  OrgTreeJson,
+import {
+  MATCH_CAP,
+  type OrgChangeAnswer,
+  type OrgChangeJson,
+  type OrgFileTextJson,
+  type OrgNotesJson,
+  type OrgTreeJson,
 } from "../view/org.ts";
 import type { Locate } from "./actions.ts";
 import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
@@ -234,7 +235,8 @@ test(
     const moved = await next();
     expect(moved.full).toBe(true);
     expect(titles(moved)).toEqual(["Moved"]);
-    expect(org.file("inbox.org")).toMatchObject({ status: 404 });
+    // inbox.org reads empty until its first note.
+    expect(org.file("inbox.org")).toMatchObject({ text: "" });
     // The first folder's watch has ended: a change there tells nothing.
     putOld("inbox.org", tied("Late"));
     putOld("moved.org", tied("Moved again"), other);
@@ -325,6 +327,7 @@ test(
             problem: expect.stringContaining("conflict copy"),
           },
         ],
+        tags: ["inbox", "replay"],
       },
     ]);
 
@@ -369,9 +372,40 @@ test(
       id: null,
       tie: null,
     });
+    expect(tree.matched).toBe(2);
+    expect(tree.files[0]?.version).toEqual(expect.any(String));
+    // With headings: every file with all its headings, for a move's palette.
+    const [, every] = await get<OrgTreeJson>("tree", "headings");
+    expect(every.matched).toBeUndefined();
+    expect(
+      every.files.map((f) => [f.path, f.matches?.map((h) => h.title)]),
+    ).toEqual([
+      ["inbox.org", ["Speed", "Clock", "Gaps"]],
+      ["projects/tide.org", ["Plain", "Later"]],
+    ]);
     expect(await get("tree", "state=active")).toEqual([
       400,
       { error: 'state is one of open, done, not "active"' },
+    ]);
+  },
+  SLOW,
+);
+
+test(
+  "a filter answers at most MATCH_CAP headings, in the paths' order, and counts all that match (O16)",
+  async () => {
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => `* Step ${i}\n`).join("");
+    putOld("a.org", many(MATCH_CAP - 2));
+    putOld("b.org", many(5));
+    putOld("c.org", many(1));
+    await org.follow(dir, DEFAULT_TODO);
+    await next();
+    const [, tree] = await get<OrgTreeJson>("tree", "search=step");
+    expect(tree.matched).toBe(MATCH_CAP + 4);
+    expect(tree.files.map((f) => [f.path, f.matches?.length])).toEqual([
+      ["a.org", MATCH_CAP - 2],
+      ["b.org", 2],
     ]);
   },
   SLOW,
@@ -913,7 +947,7 @@ test(
       400,
     );
     expect(
-      (await post("file", { path: "gone.org", start: "", edited: "x" }))[1],
+      (await post("file", { path: "gone.org", start: "x", edited: "y" }))[1],
     ).toEqual({ kind: "changed", error: "gone.org is not there", files: [] });
   },
   SLOW,

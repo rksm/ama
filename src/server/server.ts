@@ -11,6 +11,7 @@ import { readModel } from "../conversation/model.ts";
 import * as transcripts from "../conversation/read.ts";
 import { listSubagents } from "../conversation/subagents.ts";
 import { runningCode } from "../live/code.ts";
+import { NOTES_FILE, notesJson } from "../notes/machine.ts";
 import framePage from "../page/frame.html";
 import { dashboardStateDir, type Env } from "../runner/paths.ts";
 import { LAUNCHD } from "../runner/units.ts";
@@ -85,13 +86,6 @@ import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
 import { answerModels } from "./models.ts";
-import {
-  editNoteRoute,
-  Notes,
-  noteRoute,
-  notesRoute,
-  renameSectionRoute,
-} from "./notes.ts";
 import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
@@ -125,6 +119,7 @@ import {
 } from "./refresh.ts";
 import { type ReplyWriter, recommendReply } from "./reply.ts";
 import { runnerRoute } from "./requests.ts";
+import { writeRuntimeFile } from "./runtime-file.ts";
 import { loadSaved, savedFile, saver } from "./saved.ts";
 import { startScratchAgent } from "./scratch.ts";
 import { answerSearch, type SearchSessions } from "./search.ts";
@@ -144,6 +139,7 @@ import {
   type Change,
   lineKey,
   type ManualStatus,
+  type Settings,
   type State,
   Store,
   summaryKey,
@@ -291,11 +287,37 @@ async function startDashboardWithLogs(
       notesFolder(store.getConfig().notesDir, options.stateDir),
       store.getConfig().notes.todoWords,
     );
+  // Each machine learns the notes folder at each connect, and again when
+  // config.yaml names another one or other TODO words (src/notes/machine.ts).
+  // The writes to one machine run in turn, each with the config of its turn.
+  const notesWrites = new Map<string, Promise<void>>();
+  const pushNotes = (target: Target) => {
+    const write = (notesWrites.get(target.id) ?? Promise.resolve())
+      .then(() => {
+        const { notesDir, notes } = store.getConfig();
+        const dir = notesFolder(notesDir, options.stateDir);
+        const line = notesJson(dir, target.label, notes.todoWords);
+        return writeRuntimeFile(target, NOTES_FILE, line);
+      })
+      .catch((err) =>
+        console.warn(
+          `ama: writing ${NOTES_FILE} on ${target.label} failed: ${errorMessage(err)}`,
+        ),
+      );
+    notesWrites.set(target.id, write);
+  };
+  /** The notes folder and its words as the machines know them, or null before the first read. */
+  let notesNamed: string | null = null;
   const stopConfig = watchConfig(
     options.configFile,
     (config, error) => {
       store.setConfig(config, error);
       void followOrg();
+      const named = JSON.stringify([config.notesDir, config.notes.todoWords]);
+      // The first read only notes them: each machine learns them at its connect.
+      if (notesNamed !== null && named !== notesNamed)
+        for (const target of onlineTargets()) pushNotes(target);
+      notesNamed = named;
       const list = JSON.stringify(config.machines);
       // The first read only notes the list: the targets came with the options.
       if (followed !== null && list !== followed) {
@@ -310,20 +332,13 @@ async function startDashboardWithLogs(
     (snippets) => store.setSnippets(snippets),
     options.pollMs,
   );
-  // The Markdown notes stay in the state folder, whatever notes-dir says,
-  // until the org notes replace them (ORG-NOTES.org, step 5). They read only
-  // the .md files at the folder's top, and the org notes only .org files.
-  const notes = new Notes(
-    () => join(options.stateDir, "notes"),
-    (change) => store.notesChanged(change),
-  );
-  await notes.start(options.pollMs);
   await followOrg();
   // watchConfig has read the file by now. A later change to on-at-start waits
   // for the next start, and a switch that Robert set stays as he left it.
   store.setSettings({
     autoSummaries:
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
+    staleDaysOverride: saved.staleDaysOverride ?? null,
   });
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
@@ -440,7 +455,10 @@ async function startDashboardWithLogs(
       if (!wasOnline.has(change.target.id)) {
         wasOnline.add(change.target.id);
         const target = targets.find((t) => t.id === change.target.id);
-        if (target) quotaPusher.sync(target);
+        if (target) {
+          quotaPusher.sync(target);
+          pushNotes(target);
+        }
       }
     } else {
       wasOnline.delete(change.target.id);
@@ -450,19 +468,22 @@ async function startDashboardWithLogs(
     () => store.getConfig().quota,
     targets,
     (json, error) => {
-      store.setQuota(json, error);
       const rates = quotaHistory.rates();
       const ownPrices = store.getConfig().stats.prices;
       const snapshotPrices = prices.forSnapshot();
+      const priced = {
+        ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
+        ...(Object.keys(snapshotPrices).length > 0 && {
+          prices: snapshotPrices,
+        }),
+      };
+      store.setQuota(json, error, priced);
       quotaPusher.update(
         {
           quota: json,
           error,
           ...(Object.keys(rates).length > 0 && { rates }),
-          ...(Object.keys(ownPrices).length > 0 && { ownPrices }),
-          ...(Object.keys(snapshotPrices).length > 0 && {
-            prices: snapshotPrices,
-          }),
+          ...priced,
         },
         onlineTargets(),
       );
@@ -538,7 +559,6 @@ async function startDashboardWithLogs(
     closed,
     stats,
     quota,
-    notes,
     org,
     editor: options.editor,
     configFile: options.configFile,
@@ -603,7 +623,6 @@ async function startDashboardWithLogs(
       stopTracking();
       stopConfig();
       stopSnippets();
-      notes.stop();
       org.stop();
       server.stop(true);
       await Promise.all([
@@ -664,8 +683,6 @@ export interface ServeOptions {
   stats?: Stats;
   /** The model accounts' quota. Without it, the quota route answers 404. */
   quota?: Quota;
-  /** The notes' files. Without them, the notes routes answer 404. */
-  notes?: Notes;
   /** The org notes' cache. Without it, the routes of /api/org answer 404. */
   org?: OrgNotes;
   waitMs?: number;
@@ -715,7 +732,6 @@ export function serve(options: ServeOptions): Server<undefined> {
     browser,
     pages,
     app,
-    notes,
     org,
     status,
   } = options;
@@ -812,7 +828,6 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/quota": framePage,
       "/search": framePage,
       "/notes": framePage,
-      "/old-notes": framePage,
       "/status": framePage,
       "/status/log/*": framePage,
       // The app's icon (src/server/icon.svg), named by src/page/app.webmanifest.
@@ -833,7 +848,7 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ?? listAgents(req, store),
       "/api/events": (req, server) =>
         checkHost(req, server.port, tailnet) ??
-        eventStream(req, server, store, notes, org, pages, status),
+        eventStream(req, server, store, org, pages, status),
       // lessismore: tabs that ran live's code at phase 1's apply. Revisit
       // when phase 2 applies (PageStreams.codeStream).
       "/api/code": (req, server) =>
@@ -1003,25 +1018,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/api/labels/:action": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
-        renameLabel(req, req.params.action, store, closed, notes, save),
-      "/api/notes": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        (req.method === "GET" ? undefined : checkAction(req)) ??
-        (notes
-          ? notesRoute(req, notes, locate)
-          : errorResponse(404, "Not found")),
-      "/api/notes/:id": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        (req.method === "GET" ? undefined : checkAction(req)) ??
-        (notes
-          ? noteRoute(req, req.params.id, notes, locate)
-          : errorResponse(404, "Not found")),
-      "/api/notes/:id/editor": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (notes
-          ? editNoteRoute(req, req.params.id, notes, editor)
-          : errorResponse(404, "Not found")),
+        renameLabel(req, req.params.action, store, closed, save),
       "/api/org/open": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         checkAction(req) ??
@@ -1033,12 +1030,6 @@ export function serve(options: ServeOptions): Server<undefined> {
         (req.method === "GET" ? undefined : checkAction(req)) ??
         (org
           ? orgRoute(req, req.params.what, org, locate)
-          : errorResponse(404, "Not found")),
-      "/api/sections/rename": (req, server) =>
-        checkHost(req, server.port, tailnet) ??
-        checkAction(req) ??
-        (notes
-          ? renameSectionRoute(req, notes)
           : errorResponse(404, "Not found")),
       "/api/workspaces/:machine": (req, server) =>
         checkHost(req, server.port, tailnet) ??
@@ -1324,8 +1315,10 @@ async function within(
 }
 
 /**
- * Changes the settings that the server owns: `{showSubAgents, autoSummaries}`,
- * either or both. The SSE stream tells every page.
+ * Changes the settings that the server owns: `{showSubAgents, autoSummaries,
+ * staleDaysOverride}`, any one or more. `staleDaysOverride` is a number of days
+ * above 0, or `null` to reset to config.yaml's `stale-days`. The SSE stream
+ * tells every page.
  */
 async function updateSettings(
   req: Request,
@@ -1333,18 +1326,39 @@ async function updateSettings(
   save: () => void,
 ): Promise<Response> {
   const body = await req.json().catch(() => undefined);
-  const given = (["showSubAgents", "autoSummaries"] as const).filter(
-    (name) => body?.[name] !== undefined,
-  );
-  if (!given.length || given.some((name) => typeof body[name] !== "boolean")) {
+  const patch: Partial<Settings> = {};
+  if (body?.showSubAgents !== undefined) {
+    if (typeof body.showSubAgents !== "boolean") {
+      return errorResponse(400, "showSubAgents must be true or false");
+    }
+    patch.showSubAgents = body.showSubAgents;
+  }
+  if (body?.autoSummaries !== undefined) {
+    if (typeof body.autoSummaries !== "boolean") {
+      return errorResponse(400, "autoSummaries must be true or false");
+    }
+    patch.autoSummaries = body.autoSummaries;
+  }
+  if (body?.staleDaysOverride !== undefined) {
+    const value = body.staleDaysOverride;
+    if (
+      value !== null &&
+      !(typeof value === "number" && Number.isFinite(value) && value > 0)
+    ) {
+      return errorResponse(
+        400,
+        "staleDaysOverride must be a number of days above 0, or null",
+      );
+    }
+    patch.staleDaysOverride = value;
+  }
+  if (Object.keys(patch).length === 0) {
     return errorResponse(
       400,
-      "give showSubAgents or autoSummaries, each true or false",
+      "give showSubAgents, autoSummaries, or staleDaysOverride",
     );
   }
-  store.setSettings(
-    Object.fromEntries(given.map((name) => [name, body[name]])),
-  );
+  store.setSettings(patch);
   save();
   return Response.json(store.getSettings());
 }
@@ -1523,17 +1537,15 @@ function listPins(store: Store, closed: ClosedList): Response {
 /**
  * POST /api/labels/rename gives a label another name, `{from, to}`, and
  * POST /api/labels/remove takes a label off everything, `{label}`: stored
- * labels of agents, workspaces, and sessions that are gone, the labels of
- * closed agents, and the notes' labels. Answers in how many places it was
- * stored: `{changed}` counts each agent, session, workspace, closed entry,
- * and note.
+ * labels of agents, workspaces, and sessions that are gone, and the labels
+ * of closed agents. Answers in how many places it was stored: `{changed}`
+ * counts each agent, session, workspace, and closed entry.
  */
 async function renameLabel(
   req: Request,
   action: string,
   store: Store,
   closed: ClosedList,
-  notes: Notes | undefined,
   save: () => void,
 ): Promise<Response> {
   if (action !== "rename" && action !== "remove") {
@@ -1546,10 +1558,7 @@ async function renameLabel(
   if (error) return errorResponse(400, error);
   const to: string | null = action === "rename" ? body.to : null;
   if (from === to) return Response.json({ changed: 0 });
-  // The notes' files first: a write that fails leaves the rest as it was.
-  const inNotes = (await notes?.renameLabel(from as string, to)) ?? 0;
   const changed =
-    inNotes +
     store.renameLabel(from as string, to) +
     closed.renameLabel(from as string, to);
   save();
@@ -1561,7 +1570,6 @@ function eventStream(
   req: Request,
   server: Server<undefined>,
   store: Store,
-  notes: Notes | undefined,
   org: OrgNotes | undefined,
   pages: PageStreams | undefined,
   status: StatusService | undefined,
@@ -1592,7 +1600,6 @@ function eventStream(
       send(store.configChange());
       send(store.snippetsChange());
       send(store.quotaChange());
-      if (notes) send({ type: "notes", ...notes.snapshot() });
       if (org) send({ type: "org", ...org.snapshot() });
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>

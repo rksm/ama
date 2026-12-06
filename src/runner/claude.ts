@@ -32,6 +32,7 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeLife } from "../conversation/cache.ts";
 import {
   type ClaudeMessage,
   claudeLines,
@@ -156,6 +157,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     configDir,
     ...(rewound && { rewind: rewound }),
   });
+  /**
+   * The prompt cache's life in seconds that the newest call named by its
+   * writes, or at first the one that Claude was asked for.
+   */
+  let cacheLife: number | null =
+    { "1h": 3600, "5m": 300 }[env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? ""] ?? null;
+  /** The ID of the newest model call: Claude sends one message per content block, each with the call's usage. */
+  let lastCall = "";
   // At an attach the harness has started, and its first events count.
   let started = attach !== null;
   const onEvent = (event: AdapterEvent) => {
@@ -498,7 +507,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           systemPrompt: {
             type: "preset",
             preset: "claude_code",
-            append: INSTRUCTIONS,
+            append: options.instructions ?? INSTRUCTIONS,
           },
           // The settings files may not hold the effort that the record names (E1).
           model: known.model ?? undefined,
@@ -613,7 +622,29 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           }
           return;
         }
-        case "assistant":
+        case "assistant": {
+          const usage = message.message.usage;
+          // A sub-agent's calls have a cache of their own.
+          if (
+            message.parent_tool_use_id === null &&
+            message.message.id !== lastCall &&
+            usage
+          ) {
+            lastCall = message.message.id;
+            const read = usage.cache_read_input_tokens ?? 0;
+            const prompt =
+              usage.input_tokens +
+              read +
+              (usage.cache_creation_input_tokens ?? 0);
+            cacheLife = claudeLife(usage) ?? cacheLife;
+            // A synthetic message, as for an API error, names no tokens.
+            if (prompt > 0) {
+              onEvent({
+                type: "cache",
+                call: { prompt, read, life: cacheLife },
+              });
+            }
+          }
           for (const block of message.message.content) {
             if (block.type !== "tool_use") continue;
             calls.add(block.id);
@@ -627,6 +658,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             });
           }
           return;
+        }
         case "user": {
           const blocks = message.message.content;
           if (typeof blocks === "string") return;

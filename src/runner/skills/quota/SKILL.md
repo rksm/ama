@@ -1,6 +1,6 @@
 ---
 name: quota
-description: Check the quota and forecasts of Robert's model account pools with `ama quota` to pace work and avoid running a pool dry before its reset. Use when asked to keep cost or quota limits in mind, before spawning multiple workers or starting a heavy phase, or when choosing a model or pool.
+description: Check model account quotas and forecasts with `ama quota`. Use before spawning several workers or a heavy phase, when choosing a model, or when asked to mind cost or quota.
 ---
 
 # Check quota and pace work

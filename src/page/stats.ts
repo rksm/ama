@@ -15,6 +15,7 @@
 // share of the agents that show. Each window on it builds a view with its
 // own DOM, selection, and scroll.
 
+import type { Cause } from "../conversation/cache.ts";
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -28,6 +29,7 @@ import {
   aliveIntervals,
   aliveNow,
   buckets,
+  CAUSES,
   concurrencyOver,
   DEFAULT_FILTER,
   DIMENSION_IDS,
@@ -36,13 +38,16 @@ import {
   fmt,
   groupBy,
   intervalStats,
+  lostOf,
   MEASURES,
   type Measure,
   type MeasureId,
+  missesOf,
   OTHER,
   openAgentAgeStats,
   own,
   parseStatsQuery,
+  perBucket,
   RANGES,
   readTurns,
   type Span,
@@ -84,6 +89,7 @@ import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import {
   barsHtml,
+  type ChartGroup,
   spark,
   type TipRow,
   timeChart,
@@ -276,7 +282,16 @@ const LEDGER: [string, RowId[]][] = [
   ["Speed", ["took", "took90", "first", "longest"]],
   [
     "Tokens and cost",
-    ["tokens", "output", "subTokens", "cache", "cost", "piCost", "perPrompt"],
+    [
+      "tokens",
+      "output",
+      "subTokens",
+      "cache",
+      "lost",
+      "cost",
+      "piCost",
+      "perPrompt",
+    ],
   ],
   ["Errors", ["errors", "failed", "statuses"]],
   ["Tools", ["calls", "callsPerPrompt", "tools"]],
@@ -299,6 +314,26 @@ const harnessName = (id: string) => HARNESSES[id]?.[0] ?? id;
 const harnessColor = (id: string) => HARNESSES[id]?.[1] ?? "var(--other)";
 const valueName = (dimension: Dimension, value: string) =>
   dimension === "harness" ? harnessName(value) : value;
+
+/** Each cause of a cache miss: its name in the legend and its color. */
+const CAUSE_NAMES: Record<Cause, string> = {
+  pause: "pause longer than the cache's life",
+  branch: "branch start",
+  unexplained: "unexplained",
+};
+const CAUSE_COLORS: Record<Cause, string> = {
+  pause: "var(--pause)",
+  branch: "var(--branch)",
+  unexplained: "var(--blocked)",
+};
+/**
+ * When Claude agents began to keep their prompt cache for an hour (commit
+ * 02641390), which the chart of the misses marks.
+ */
+const HOUR_CACHE = {
+  at: Date.parse("2026-12-05T21:13:53+01:00"),
+  label: "1h cache",
+};
 
 /** The stats whose chart shows when the page opens. */
 const OPEN_AT_FIRST: StatId[] = ["alive"];
@@ -609,10 +644,11 @@ export function openStats(
       tone: string,
       sparkHtml: string,
       byHtml: string,
+      second = "",
     ): string {
-      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
       if (open.has(id))
-        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${id === "lost" ? `<div><h3>By cause</h3><div class="bars" data-causes></div></div>` : ""}${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
       return html;
     }
 
@@ -796,14 +832,37 @@ export function openStats(
                 ? " worse"
                 : " better";
           const over = series(shown, range, unit, id).groups[0]?.values ?? [];
+          // The hit rate names what was possible, as a dashed line too, and
+          // the misses their count (cache.ts).
+          const possible =
+            id === "cache"
+              ? series(shown, range, unit, "possible").groups[0]?.values
+              : undefined;
+          let second = "";
+          if (id === "cache")
+            second = `of ${MEASURES.possible.format(MEASURES.possible.of(shown))} possible`;
+          if (id === "lost") {
+            const misses = missesOf(shown);
+            second = `${fmt.num(misses)} ${misses === 1 ? "miss" : "misses"}`;
+          }
           html += statRowHtml(
             id,
             measure.label,
             measure.format(value),
             change,
             tone,
-            spark(over, !measure.adds),
+            spark(
+              over,
+              !measure.adds,
+              id === "lost" ? CAUSE_COLORS.pause : undefined,
+              possible && {
+                values: possible,
+                color: "var(--mark)",
+                dash: true,
+              },
+            ),
             byHarness(measure, shown),
+            second,
           );
         }
       }
@@ -1054,33 +1113,45 @@ export function openStats(
       }
 
       const measure: Measure = MEASURES[id];
-      const { buckets: all, groups } = series(
-        shown,
-        range,
-        unit,
-        id,
-        "harness",
-      );
-      const marks = groups.map((g) => ({
-        label: g.key === OTHER ? "other" : harnessName(g.key),
-        color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
-        values: g.values,
-      }));
-      legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
-      timeChart(
-        chartBox,
-        all,
-        marks,
-        {
-          format: measure.format,
-          height: 170,
-          lines: !measure.adds,
-          name: `${measure.label} per ${unit}, by harness`,
-          tip,
-          onBrush,
-        },
-        drawn.signal,
-      );
+      if (id === "lost") {
+        drawLost(detail, legend, chartBox, range, shown, onBrush);
+      } else {
+        const { buckets: all, groups } = series(
+          shown,
+          range,
+          unit,
+          id,
+          "harness",
+        );
+        const marks: ChartGroup[] = groups.map((g) => ({
+          label: g.key === OTHER ? "other" : harnessName(g.key),
+          color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
+          values: g.values,
+        }));
+        if (id === "cache")
+          marks.push({
+            label: "possible",
+            color: "var(--mark)",
+            values:
+              series(shown, range, unit, "possible").groups[0]?.values ?? [],
+            dash: true,
+          });
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}${g.dash ? " dash" : ""}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          all,
+          marks,
+          {
+            format: measure.format,
+            height: 170,
+            lines: !measure.adds,
+            name: `${measure.label} per ${unit}, by harness`,
+            tip,
+            onBrush,
+          },
+          drawn.signal,
+        );
+      }
       for (const box of detail.querySelectorAll<HTMLElement>(
         "[data-dimension]",
       )) {
@@ -1106,6 +1177,65 @@ export function openStats(
           measure.format,
         );
       }
+    }
+
+    /**
+     * Draws the chart of "Lost to cache misses": the dollars per bucket in
+     * stacked columns by cause, with a mark where the 1-hour cache began, and
+     * the split by cause.
+     */
+    function drawLost(
+      detail: HTMLElement,
+      legend: HTMLElement,
+      chartBox: HTMLElement,
+      range: Span,
+      shown: readonly StatTurn[],
+      onBrush: (from: number, to: number) => void,
+    ): void {
+      const unit = unitFor(range);
+      const all = buckets(range, unit);
+      const per = perBucket(shown, all);
+      const marks = CAUSES.map((cause) => ({
+        label: CAUSE_NAMES[cause],
+        color: CAUSE_COLORS[cause],
+        values: per.map((x) => lostOf(x, cause)),
+      }));
+      legend.innerHTML = `${marks.map((g) => `<span><i class="key" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">Dollars lost to cache misses per ${unit}, by cause. Drag over the chart to pick a span.</span>`;
+      const each = (turns: readonly StatTurn[], cause: Cause) =>
+        `${fmt.num(missesOf(turns, cause))} × ${fmt.usd(lostOf(turns, cause))}`;
+      timeChart(
+        chartBox,
+        all,
+        marks,
+        {
+          format: fmt.usd,
+          height: 170,
+          name: `Dollars lost to cache misses per ${unit}, by cause`,
+          tip,
+          tipRows: (i): TipRow[] => {
+            const turns = per[i] ?? [];
+            return CAUSES.filter((cause) => missesOf(turns, cause) > 0).map(
+              (cause) => ({
+                name: CAUSE_NAMES[cause],
+                value: each(turns, cause),
+                color: CAUSE_COLORS[cause],
+              }),
+            );
+          },
+          marker: HOUR_CACHE,
+          onBrush,
+        },
+        drawn.signal,
+      );
+      const box = detail.querySelector("[data-causes]");
+      if (!box) return;
+      const max = Math.max(...CAUSES.map((c) => lostOf(shown, c)), 1e-9);
+      box.innerHTML = CAUSES.filter((c) => missesOf(shown, c) > 0)
+        .map(
+          (c) =>
+            `<div class="bar-row"><span class="name">${esc(c === "branch" ? "branch start" : c)}</span><span class="track"><i style="width:${((lostOf(shown, c) / max) * 100).toFixed(1)}%;--c:${CAUSE_COLORS[c]}"></i></span><span class="val">${esc(each(shown, c))}</span></div>`,
+        )
+        .join("");
     }
 
     /** The price of each model of the turns, where it is from, and what the model's turns cost. */

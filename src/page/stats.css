@@ -17,6 +17,8 @@
     --other: light-dark(#a3adb9, #5c6672);
     --mark: light-dark(#5d7187, #8195ab);
     --mark-soft: light-dark(#c9d2dc, #39424d);
+    /* A cache miss after a pause (cache.ts). */
+    --pause: light-dark(#d98a00, #f0b35c);
     /* The name column of the agents of the span. */
     --who: 46ch;
     --cols: minmax(20ch, 34ch) 13ch 10ch minmax(140px, 1fr) minmax(150px, 30ch);
@@ -103,6 +105,12 @@
     font-weight: 600;
     white-space: nowrap;
   }
+  /* A second line under a value, such as what was possible. */
+  .stat .value .second {
+    display: block;
+    font: 400 12px / 15px var(--mono);
+    color: var(--dim);
+  }
   :is(.cols, .stat) .change {
     color: var(--dim);
     white-space: nowrap;
@@ -164,6 +172,10 @@
     height: 2px;
     border-radius: 0;
   }
+  .key.dash {
+    background: none;
+    border-top: 2px dashed var(--c);
+  }
 
   /* An open stat: its chart and its splits. */
   .detail {
@@ -217,6 +229,13 @@
   }
   .bar-row:hover .name {
     text-decoration: underline;
+  }
+  /* The split by cause filters nothing. */
+  div.bar-row {
+    cursor: default;
+  }
+  div.bar-row:hover .name {
+    text-decoration: none;
   }
   .bar-row .track {
     position: relative;
@@ -273,6 +292,18 @@
     stroke-width: 2;
     stroke-linejoin: round;
     stroke-linecap: round;
+  }
+  .chart .line.dash {
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+  }
+  .chart .marker {
+    stroke: var(--text);
+    stroke-dasharray: 2 3;
+  }
+  .chart text.marker {
+    stroke: none;
+    fill: var(--text);
   }
   .chart .area {
     opacity: 0.16;

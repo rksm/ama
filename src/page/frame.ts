@@ -144,10 +144,8 @@ import {
 import { openLog } from "./log.ts";
 import { openOverview } from "./main.ts";
 import { openGlobalMcpDialog } from "./mcp-dialog.ts";
-import { NEW_NOTE_ADDRESS } from "./note.ts";
-import { openNoteList } from "./note-list.ts";
+import { captureNote, findNote, noteAddress } from "./note-commands.ts";
 import { openNotes } from "./notes.ts";
-import { openOldNotes } from "./old-notes.ts";
 import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
@@ -213,8 +211,8 @@ export interface ViewHandle {
   snapshot(): unknown;
   /** Settles once the view restored its part of the snapshot. */
   restored: Promise<unknown>;
-  /** On /old-notes, opens the new-note-in-section palette in place without remounting. */
-  newNote?(): void;
+  /** On a conversation page, the file of its next note (D7), which a capture offers first. */
+  noteFile?(): string | null;
 }
 
 /** Opens the buffer of `address` until `signal` aborts (see the contract above). */
@@ -232,7 +230,6 @@ const OPENS: Record<BufferKind, Open> = {
   quota: openQuota,
   search: openSearch,
   notes: openNotes,
-  "old-notes": openOldNotes,
   status: openStatus,
   "status-log": openStatusLog,
   agent: openConversation,
@@ -1249,18 +1246,11 @@ export function openAllPins(): void {
   void openPinList((address) => show(active, address), openAllPins);
 }
 
-/** C-c n L (and C-c n l outside a conversation): the list of all notes. */
+/** C-c n L (and C-c n l outside a conversation): the list of all notes (D40). */
 export function openAllNotes(): void {
-  openNoteList(
-    (address) => show(active, address),
-    (address) =>
-      showInWindow(
-        otherWindowOf(active),
-        addressOf(new URL(address, location.href)),
-        true,
-      ),
-    openAllNotes,
-  );
+  findNote("All notes", (note) => show(active, noteAddress(note)), {
+    resume: openAllNotes,
+  });
 }
 
 /** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
@@ -1275,12 +1265,10 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();
   },
-  "new-note": () => {
-    const shownView = shown.get(active);
-    if (shownView?.view.newNote) shownView.view.newNote();
-    else show(active, NEW_NOTE_ADDRESS);
-  },
-  "old-notes": () => show(active, "/old-notes"),
+  "new-note": () =>
+    captureNote(shown.get(active)?.view.noteFile?.() ?? null, (address) =>
+      show(active, address),
+    ),
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),

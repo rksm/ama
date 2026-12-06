@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { USAGE as CLI_USAGE } from "../cli.ts";
 import { USAGE as LIVE_USAGE } from "../live/commands.ts";
+import { NOTES_USAGE } from "../notes/command.ts";
 import { USAGE } from "./commands.ts";
 import { QUOTA_USAGE } from "./quota.ts";
 import {
@@ -110,18 +111,17 @@ test("the skill notes names only commands and options that ama notes has", () =>
     "append",
     "delete",
     "done",
-    "edit",
-    "label",
     "list",
     "reopen",
     "show",
+    "tag",
   ]);
   for (const command of commands)
-    expect(CLI_USAGE).toMatch(
+    expect(NOTES_USAGE).toMatch(
       new RegExp(`ama notes ([a-z]+\\|)*${command}\\b`),
     );
   for (const [option] of skill.matchAll(/(?<![-|])--[a-z][a-z-]*/g))
-    expect(CLI_USAGE).toContain(option);
+    expect(NOTES_USAGE).toContain(option);
   expect(INSTRUCTIONS).toContain("ama notes");
 });
 

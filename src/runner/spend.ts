@@ -12,13 +12,13 @@ import {
   type Turn,
 } from "../conversation/stats.ts";
 import { listSubagents } from "../conversation/subagents.ts";
-import { priceOf } from "../server/prices.ts";
 import { costOf } from "../server/stats.ts";
 import {
   forecastAccounts,
   modelPool,
   poolName,
   type QuotaSnapshot,
+  snapshotPrice,
   weightOf,
   windowBinds,
   windowLabel,
@@ -169,7 +169,7 @@ async function readAgentTurns(
       );
       if (read) {
         const fold = emptyFold();
-        foldTurns(fold, read.items);
+        foldTurns(fold, read.lines);
         for (const turn of fold.turns) {
           out.push({ turn, harness: part.conversation.agent, isWorker });
         }
@@ -190,7 +190,7 @@ async function readAgentTurns(
         );
         if (!read) continue;
         const fold = emptyFold();
-        foldTurns(fold, read.items, true);
+        foldTurns(fold, read.lines, true);
         for (const turn of fold.turns) {
           out.push({ turn, harness: part.conversation.agent, isWorker });
         }
@@ -256,11 +256,7 @@ export function aggregateSpend(
     seen.add(same);
 
     const model = turn.model ?? "unknown";
-    const price = turn.model
-      ? (snapshot?.ownPrices && priceOf(turn.model, snapshot.ownPrices)) ||
-        (snapshot?.prices && priceOf(turn.model, snapshot.prices)) ||
-        null
-      : null;
+    const price = turn.model ? snapshotPrice(turn.model, snapshot) : null;
     const cost = costOf(turn, price);
     if (cost === null && turn.model) unpriced.add(turn.model);
 

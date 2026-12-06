@@ -156,6 +156,11 @@ export interface Config {
     /** Whether a conversation opens with its thinking shown (t T switches it). */
     showThinking: boolean;
   };
+  /** The overview section. */
+  overview: {
+    /** Whether the overview starts with the prompt cache's pill on idle agents (t C switches it). */
+    showCache: boolean;
+  };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
     provider: (typeof PROVIDERS)[number];
@@ -293,6 +298,7 @@ export const DEFAULT_CONFIG: Config = {
     showTools: true,
     showThinking: true,
   },
+  overview: { showCache: true },
   summaries: {
     provider: "codex",
     ...DEFAULT_CODEX,
@@ -317,7 +323,6 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     search: {},
     notes: {},
-    "old-notes": {},
     status: {},
     "status-log": {},
     log: {},
@@ -372,6 +377,8 @@ export function parseConfig(text: string): Config {
       config.maxWidth = parseMaxWidth(value, problems);
     } else if (key === "conversation") {
       config.conversation = parseConversation(value, problems);
+    } else if (key === "overview") {
+      config.overview = parseOverview(value, problems);
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
     } else if (key === "reply") {
@@ -763,6 +770,25 @@ function parseConversation(
     }
   }
   return conversation;
+}
+
+/** The overview section. A missing key keeps its default. */
+function parseOverview(value: unknown, problems: string[]): Config["overview"] {
+  const overview = { ...DEFAULT_CONFIG.overview };
+  if (value === null) return overview;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("overview must hold keys, such as show-cache: false");
+    return overview;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "show-cache") {
+      if (typeof v === "boolean") overview.showCache = v;
+      else problems.push("overview.show-cache must be true or false");
+    } else {
+      problems.push(`unknown key "overview.${key}"`);
+    }
+  }
+  return overview;
 }
 
 /** The conversation section's column: whole numbers of pixels. A missing key keeps its default. */

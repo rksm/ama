@@ -8,6 +8,8 @@ import {
   ALL_STATUSES,
   agentAge,
   buildView,
+  cacheClock,
+  cacheState,
   contextLabel,
   contextTitle,
   countLabels,
@@ -15,8 +17,11 @@ import {
   type Filters,
   filtersQuery,
   findMachine,
+  formatStaleAge,
+  formatStaleInput,
   labelError,
   parseFilters,
+  parseStaleAge,
   readSort,
   shortFolder,
   shortModel,
@@ -121,6 +126,7 @@ function state(): State {
     staleDays: 7,
     showSubAgents: false,
     autoSummaries: false,
+    staleDaysOverride: null,
     targets: [
       target("local", "storm", [
         agent("w1:p1", { status: "working" }, { order: 1 }),
@@ -210,6 +216,7 @@ test("a silence wins over every status, and only status=silenced shows the agent
     staleDays: 7,
     showSubAgents: false,
     autoSummaries: false,
+    staleDaysOverride: null,
     clippy: null,
     targets: [
       target("local", "storm", [
@@ -611,6 +618,38 @@ test("the context shows as a percentage of its window, else as tokens", () => {
   );
 });
 
+test("a cache's expiry names the clock alone, also past midnight", () => {
+  const night = new Date();
+  night.setHours(23, 50, 0, 0);
+  expect(cacheClock(night.getTime() + 40 * 60_000)).toBe("00:30");
+});
+
+test("the cache's state: the share while working or without a life, else warm or cold", () => {
+  const at = 1_795_000_000_000;
+  const cache = { at, prompt: 243_000, read: 240_570, life: 3600 };
+  const min = 60_000;
+  expect(cacheState(cache, true, at + 90 * min)).toEqual({
+    kind: "share",
+    share: 0.99,
+  });
+  expect(cacheState({ ...cache, life: null }, false, at + 90 * min)).toEqual({
+    kind: "share",
+    share: 0.99,
+  });
+  expect(cacheState(cache, false, at + 19 * min)).toEqual({
+    kind: "warm",
+    until: at + 60 * min,
+    soon: false,
+  });
+  expect(cacheState(cache, false, at + 51 * min)).toMatchObject({
+    soon: true,
+  });
+  expect(cacheState(cache, false, at + 60 * min)).toEqual({
+    kind: "cold",
+    tokens: 243_000,
+  });
+});
+
 test("the JSON carries the session reference without its source", () => {
   const session = {
     source: "herdr:claude",
@@ -886,4 +925,36 @@ test("age-desc and age-asc sort by creation time, with unknown createdAt last", 
     );
   expect(ids("age-desc")).toEqual(["w1:old", "w1:mid", "w1:new", "w1:none"]);
   expect(ids("age-asc")).toEqual(["w1:new", "w1:mid", "w1:old", "w1:none"]);
+});
+
+test("parseStaleAge parses bare days, unit durations, and rejects invalid inputs", () => {
+  expect(parseStaleAge("7")).toEqual({ days: 7 });
+  expect(parseStaleAge("0.5")).toEqual({ days: 0.5 });
+  expect(parseStaleAge("3d")).toEqual({ days: 3 });
+  expect(parseStaleAge("1.5 days")).toEqual({ days: 1.5 });
+  expect(parseStaleAge("12h")).toEqual({ days: 0.5 });
+  expect(parseStaleAge("24 hours")).toEqual({ days: 1 });
+  expect(parseStaleAge("30m")).toEqual({ days: 30 / 1440 });
+  expect(parseStaleAge("2w")).toEqual({ days: 14 });
+  expect(parseStaleAge("1d 12h")).toEqual({ days: 1.5 });
+  expect(parseStaleAge("1d12h")).toEqual({ days: 1.5 });
+  for (const bad of ["", "   ", "0", "-3", "0h", "abc", "5x", "1d -2h"]) {
+    expect("error" in parseStaleAge(bad)).toBe(true);
+  }
+});
+
+test("formatStaleAge and formatStaleInput format days, hours, minutes, and round-trip", () => {
+  expect(formatStaleAge(7)).toBe("7 days");
+  expect(formatStaleAge(1)).toBe("1 day");
+  expect(formatStaleAge(1.5)).toBe("1.5 days");
+  expect(formatStaleAge(0.5)).toBe("12 hours");
+  expect(formatStaleAge(1 / 24)).toBe("1 hour");
+  expect(formatStaleAge(30 / 1440)).toBe("30 minutes");
+  expect(formatStaleAge(1 / 1440)).toBe("1 minute");
+  expect(formatStaleAge(26 / 24)).toBe("1d 2h");
+
+  for (const days of [7, 1, 1.5, 0.5, 1 / 24, 30 / 1440, 26 / 24, 0.1]) {
+    const parsed = parseStaleAge(formatStaleInput(days));
+    expect("days" in parsed && Math.abs(parsed.days - days) < 1e-6).toBe(true);
+  }
 });

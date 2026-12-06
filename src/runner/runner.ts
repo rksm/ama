@@ -116,7 +116,7 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
-import { writeSkills } from "./skills.ts";
+import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
   bootId,
@@ -346,6 +346,22 @@ export async function startRunner(
   const attaching =
     goingOn && old.activity !== "starting" && old.conversation !== null;
   const params = old ? null : await readStart(dir);
+  // A branch that copied all of its parent's conversation starts on the
+  // parent's prompt cache, so it shows the parent's last call until its own:
+  // with the parent's model, and from the parent's conversation without a
+  // rewind that no turn followed yet, which cuts the copy before that call.
+  const parent =
+    params?.branch && params.from?.fork && !params.from.cut
+      ? await readRecord(agentDir(paths, params.branch.parent)).catch(
+          () => null,
+        )
+      : null;
+  const parentCache =
+    parent?.model === params?.model &&
+    parent?.conversation?.value === params?.from?.conversation.value &&
+    !parent?.conversation?.rewind
+      ? parent?.cache
+      : undefined;
   // A resume can bring the profile as the caller's config has it now.
   const resume = old && !goingOn ? await readResume(dir) : null;
   const run: RunnerInfo = {
@@ -388,7 +404,10 @@ export async function startRunner(
           mcpIssues: undefined,
           closed: null,
         }
-      : newRecord(id, session, params as StartParams, run);
+      : {
+          ...newRecord(id, session, params as StartParams, run),
+          ...(parentCache && { cache: parentCache }),
+        };
   const logFile = join(dir, LOG);
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
@@ -646,6 +665,7 @@ export async function startRunner(
           // window of its own, and it reports its own MCP servers.
           Object.assign(record, naming.setup, {
             context: null,
+            cache: undefined,
             cost: undefined,
             background: [],
             mcpIssues: undefined,
@@ -687,6 +707,9 @@ export async function startRunner(
       }
       case "context":
         record.context = { tokens: event.tokens, window: event.window };
+        break;
+      case "cache":
+        record.cache = { at: Date.now(), ...event.call };
         break;
       case "cost": {
         const next = event.cost ?? undefined;
@@ -1077,6 +1100,11 @@ export async function startRunner(
       };
       return harnessProcess;
     };
+    // The list of the project's notes is as of a start: an attach keeps the
+    // harness that started with its own.
+    const instructions = attach
+      ? undefined
+      : await startInstructions(record.cwd, env);
     const startAdapter = ADAPTERS[as.harness];
     if (!startAdapter) {
       throw new Error(`no adapter for the harness ${as.harness}`);
@@ -1107,6 +1135,7 @@ export async function startRunner(
       cwd: record.cwd,
       env: setup.env,
       dir,
+      instructions,
       from,
       model: as.model,
       effort: as.effort,
@@ -1708,8 +1737,10 @@ export async function startRunner(
           await adapter.set(harness);
         }
         // The old model's window is not the new one's, until the next turn says.
+        // Nor does the old model's prompt cache serve the new one.
         if ("model" in harness && harness.model !== record.model) {
           record.context = null;
+          record.cache = undefined;
         }
         Object.assign(record, harness);
         if (typeof r.name === "string") record.name = r.name;
@@ -1759,6 +1790,7 @@ export async function startRunner(
         generation += 1;
         record.conversation = to;
         record.cost = undefined;
+        record.cache = undefined;
         // The harness that asked them is gone.
         record.requests = [];
         setActivity("starting");
@@ -1797,6 +1829,7 @@ export async function startRunner(
         // The new conversation starts empty, so how full the old one was no
         // longer holds. It has no chain, since naming stays null.
         record.context = null;
+        record.cache = undefined;
         record.cost = undefined;
         await (adapter as Adapter).clear();
         return accept(r);

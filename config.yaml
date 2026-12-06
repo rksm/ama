@@ -58,6 +58,13 @@ conversation:
   # t T shows or hides it on the page.
   show-thinking: true
 
+# The overview. Each overview takes these settings at its next load.
+overview:
+  # Whether the overview starts with the prompt cache's pill on idle agents:
+  # true or false. t C shows or hides it in that window, and the window
+  # keeps that across a reload.
+  show-cache: true
+
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
 summaries:
@@ -387,8 +394,7 @@ scratch-dir: ~/.cache/all-my-agents/scratch
 # can also edit in Emacs and sync. The dashboard follows each change of the
 # folder. null keeps them in the folder "notes" of the state folder
 # (--state-dir). Otherwise an absolute path, or one from ~/, such as
-# ~/org/ama-notes. The Markdown notes of the notes page stay in the folder
-# "notes" of the state folder.
+# ~/org/ama-notes.
 notes-dir: null
 
 # The org notes. todo-words are the TODO words of a file without a #+TODO
@@ -505,6 +511,8 @@ keys:
     group-header: [u]
     page-down: [C-v, PgDn]
     page-up: [M-v, PgUp]
+    next-group: [M-n, C-↓]
+    previous-group: [M-p, C-↑]
     scroll-line-down: [S-↓]
     scroll-line-up: [S-↑]
     recenter: [C-l]
@@ -556,10 +564,6 @@ keys:
     select-all-log-lines: []
     notes: [C-c n a]
     new-note: [C-c n s]
-    old-notes: []
-    jump: [M-j]
-    backward-block: [C-c C-p]
-    forward-block: [C-c C-n]
     branch-point: ["^"]
     reset-branch: [x]
     manage-global-mcp: []
@@ -596,6 +600,8 @@ keys:
     history-forward: [M-→]
     edit-config: []
     edit-snippet: []
+    set-stale-age: []
+    reset-stale-age: []
     split-window-right: [C-x 3]
     split-window-below: [C-x 2]
     delete-window: [C-x 0]
@@ -683,6 +689,8 @@ keys:
     backward-paragraph: [C-↑]
     beginning-of-buffer: [M-<]
     end-of-buffer: [M->]
+    goto-window-top-center-up: ["C-M-,"]
+    goto-window-top-center-down: [C-M-.]
     open-line: [C-o]
     delete-char: [C-d]
     transpose-chars: [C-t]
@@ -713,33 +721,30 @@ keys:
     upcase-region: [C-x C-u]
     downcase-region: [C-x C-l]
     undo: [C-z, s-z]
-    open-note: [RET]
-    next-note: [n]
-    previous-note: [p]
-    next-link: [TAB]
-    previous-link: [S-TAB]
     toggle-task: [C-c C-c]
     toggle-note-done: [x, C-c C-t]
     note-labels: [l, C-c C-q]
     delete-note: [k, C-c C-d]
     note-source: [M-.]
     copy-note-link: [w l]
-    filter-label: [t l]
     accept-edit: [C-c C-c, "C-c '"]
-    copy-note-quote: [w <]
     drop-edit: [C-c C-k]
-    edit-note: [e]
     open-in-emacs: ["C-c '"]
     reject-edit: [ESC, C-g]
+    move-note: [C-c C-w]
+    promote-heading: [M-←]
+    demote-heading: [M-→]
+    move-subtree-up: [M-↑]
+    move-subtree-down: [M-↓]
+    insert-heading: [M-RET]
   # The overview at /.
   overview:
     next-row: [n, C-n, ↓]
     previous-row: [p, C-p, ↑]
     first-row: [M-<, Home]
     last-row: [M->, End]
-    next-group: [M-n, C-↓]
-    previous-group: [M-p, C-↑]
-    search: [/, C-s]
+    jump: [M-j]
+    filter-label: [t l]
     next-waiting: [N]
     previous-waiting: [P]
     open: [C-RET]
@@ -773,6 +778,7 @@ keys:
     unread-only: [t r]
     hide-stale: [t s]
     compact: [t c]
+    show-cache: [t C]
     toggle-group: [G]
     sort-by: [t o]
     next-agent: [M-n]
@@ -780,6 +786,7 @@ keys:
     branch-parent: [^]
     next-branch: [M-N]
     previous-branch: [M-P]
+    search: [/, C-s]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     leave-notes: [ESC]
@@ -789,8 +796,17 @@ keys:
     note-file: [C-c C-w]
     into-note: [C-c n o]
     toggle-margin: [C-c n b]
+    open-note: [RET]
+    edit-note: [e]
+    next-note: [n]
+    previous-note: [p]
+    next-link: [TAB]
+    previous-link: [S-TAB]
+    copy-note-quote: [w <]
     next-block: [n]
     previous-block: [p]
+    backward-block: [C-c C-p]
+    forward-block: [C-c C-n]
     next-prompt: [M-n]
     previous-prompt: [M-p]
     first-block: [M-<]
@@ -844,12 +860,10 @@ keys:
     previous-row: [p, C-p, ↑]
     first-row: [M-<, Home]
     last-row: [M->, End]
-    next-group: [M-n, C-↓]
-    previous-group: [M-p, C-↑]
-    search: [/, C-s]
     show-log: []
     conversation: [v, RET]
     forget: [k y]
+    search: [/, C-s]
   # The stats page at /stats.
   stats:
     next-row: [n, C-n, ↓]
@@ -879,9 +893,6 @@ keys:
     previous-row: [p, C-p, ↑]
     first-row: [M-<, Home]
     last-row: [M->, End]
-    next-group: [M-n, C-↓]
-    previous-group: [M-p, C-↑]
-    search: [/, C-s]
     conversation: [v, RET]
     copy-file: [w f]
     copy-file-line: [w l]
@@ -892,6 +903,7 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
+    search: [/, C-s]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
     next-row: [n]
@@ -908,23 +920,9 @@ keys:
     fold-heading: [TAB]
     cycle-folds: [S-TAB]
     follow-link: [RET]
-  # The old notes page at /old-notes, until the org notes replace it.
-  old-notes:
-    note-in-editor: ["C-c '"]
-    leave-note: [ESC, C-g]
-    next-row: [n]
-    previous-row: [p]
-    next-group: [M-n]
-    previous-group: [M-p]
-    first-row: [M-<]
-    last-row: [M->]
     search: [/]
-    add-note: [a]
-    add-section: [A]
-    delete-section: [k, C-c C-d]
-    rename-section: [RET, e]
-    show-state: [t d]
-    sort-by: [t s]
+    filter-state: [t d]
+    filter-tag: [t l]
   # The internal status and logs page at /status.
   status:
     next-row: [n, C-n, ↓]
@@ -934,19 +932,19 @@ keys:
     open-log: [RET]
     open-log-other-window: [M-RET]
     restart-component: [R]
-    search: [/, C-s]
     toggle-closed-runners: [t c]
     ack-issues: [a]
     close-log: [q]
+    search: [/, C-s]
   # The standalone log viewer buffer at /status/log/....
   status-log:
     next-row: [↓, C-n, n]
     previous-row: [↑, C-p, p]
     first-line: [M-<, Home]
     last-line: [M->, End]
-    search: [/, C-s]
     open-status: [o]
     back-to-status: [q]
+    search: [/, C-s]
   # The log of a conversation's branches at /branches/<machine>/<agent>.
   log:
     next-row: [n, C-n, ↓]

@@ -550,10 +550,22 @@ describe("the accept of a whole file", () => {
 
   test("a file that is gone", async () => {
     expect(
-      (await acceptFile(folder, "inbox.org", { start: "", edited: "* A\n" }))
-        .kind,
+      (
+        await acceptFile(folder, "inbox.org", {
+          start: "* A\n",
+          edited: "* B\n",
+        })
+      ).kind,
     ).toBe("changed");
     expect(existsSync(join(dir, "inbox.org"))).toBe(false);
+  });
+
+  test("an edit that started empty makes inbox.org, and no other file", async () => {
+    const edit = { start: "", edited: "* Captured\n" };
+    expect((await acceptFile(folder, "gone.org", edit)).kind).toBe("refused");
+    expect(existsSync(join(dir, "gone.org"))).toBe(false);
+    expect((await acceptFile(folder, "inbox.org", edit)).kind).toBe("done");
+    expect(text("inbox.org")).toBe("* Captured\n");
   });
 });
 

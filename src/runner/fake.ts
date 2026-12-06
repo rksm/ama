@@ -105,6 +105,15 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
           tokens: Number(line.tokens),
           window: Number(line.window),
         });
+      case "cache":
+        return onEvent({
+          type: "cache",
+          call: {
+            prompt: Number(line.prompt),
+            read: Number(line.read),
+            life: 3600,
+          },
+        });
       case "call-start":
         // So that a test can wait until the runner knows the call.
         log(`fake: call ${id} starts`);

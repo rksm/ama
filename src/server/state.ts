@@ -16,13 +16,12 @@ import { PROTO, type RequestView } from "../runner/record.ts";
 import type { HealthIssue } from "../shared/status.ts";
 import type { OrgChangeJson } from "../view/org.ts";
 import { changePins, type Pin, type PinChange } from "../view/pins.ts";
-import type { QuotaJson, QuotaSession } from "../view/quota.ts";
+import type { QuotaJson, QuotaPrices, QuotaSession } from "../view/quota.ts";
 import type { Snippet } from "../view/snippets.ts";
 import { closedAddress, conversationAddress, labelsOf } from "../view/view.ts";
 import type { SavedCleanup } from "./cleanup.ts";
 import type { ClosedList } from "./closed.ts";
 import { type Config, DEFAULT_CONFIG, ruleLabels } from "./config.ts";
-import type { NotesChange } from "./notes.ts";
 import type { ModelChoice } from "./programs.ts";
 import type {
   RecordView,
@@ -112,6 +111,8 @@ export interface Saved {
   pins: Record<string, Pin[]>;
   /** The "auto" switch as Robert left it. Files from before it have none, and config.yaml's on-at-start applies. */
   autoSummaries?: boolean;
+  /** Dynamic override of config.yaml's stale-days, if set. */
+  staleDaysOverride?: number;
   /** The pending close-and-cleanups (cleanup.ts). */
   cleanups?: SavedCleanup[];
   /** The agent that the server started as Clippy last (clippy.ts). Files from before Clippy have none. */
@@ -277,6 +278,8 @@ export interface Settings {
   showSubAgents: boolean;
   /** The "Auto summaries" switch. See auto.ts. */
   autoSummaries: boolean;
+  /** Dynamic override of config.yaml's stale-days, or null when config.yaml's value applies. */
+  staleDaysOverride: number | null;
 }
 
 export interface State extends Settings {
@@ -297,11 +300,13 @@ export type Change =
   | { type: "config"; config: Config; error: string | null }
   /** The problems of the snippet files that the server skipped (snippets.ts). The stream sends it after the config. */
   | { type: "snippets"; problems: string[] }
-  /** The model accounts' quota after each fetch (quota.ts), and why the last fetch failed. The stream sends it after the snippets. */
-  | { type: "quota"; quota: QuotaJson | null; error: string | null }
-  /** The notes that changed or went, and the problems of the notes' folder (notes.ts). The stream sends all of them after the quota. */
-  | ({ type: "notes" } & NotesChange)
-  /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the notes. */
+  /** The model accounts' quota after each fetch (quota.ts), why the last fetch failed, and the models' prices, as the runners' quota snapshot has them. The stream sends it after the snippets. */
+  | ({
+      type: "quota";
+      quota: QuotaJson | null;
+      error: string | null;
+    } & QuotaPrices)
+  /** The tied org notes of the files that changed, and the problems of the notes folder (org.ts). The stream sends all of them after the quota. */
   | ({ type: "org" } & OrgChangeJson)
   | { type: "agents"; target: string; upsert: AgentView[]; remove: string[] };
 
@@ -324,7 +329,11 @@ interface TargetEntry {
 export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
-  private settings: Settings = { showSubAgents: false, autoSummaries: false };
+  private settings: Settings = {
+    showSubAgents: false,
+    autoSummaries: false,
+    staleDaysOverride: null,
+  };
   private clippyMark: Clippy | null;
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
@@ -432,7 +441,7 @@ export class Store {
       agents: [...t.agents.values()],
     }));
     return {
-      staleDays: this.config.staleDays,
+      staleDays: this.settings.staleDaysOverride ?? this.config.staleDays,
       ...this.settings,
       targets,
       clippy: this.clippyMark,
@@ -516,6 +525,9 @@ export class Store {
   saved(): Saved {
     return {
       autoSummaries: this.settings.autoSummaries,
+      ...(this.settings.staleDaysOverride !== null && {
+        staleDaysOverride: this.settings.staleDaysOverride,
+      }),
       summaries: Object.fromEntries(this.summaries),
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),
@@ -871,11 +883,6 @@ export class Store {
     this.emit(this.snippetsChange());
   }
 
-  /** Tells the pages of a change of the notes. */
-  notesChanged(change: NotesChange): void {
-    this.emit({ type: "notes", ...change });
-  }
-
   /** Tells the pages of a change of the org notes. */
   orgChanged(change: OrgChangeJson): void {
     this.emit({ type: "org", ...change });
@@ -885,8 +892,12 @@ export class Store {
     return this.quota;
   }
 
-  setQuota(quota: QuotaJson | null, error: string | null): void {
-    this.quota = { type: "quota", quota, error };
+  setQuota(
+    quota: QuotaJson | null,
+    error: string | null,
+    prices: QuotaPrices = {},
+  ): void {
+    this.quota = { type: "quota", quota, error, ...prices };
     this.emit(this.quota);
   }
 

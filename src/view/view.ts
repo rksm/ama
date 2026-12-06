@@ -12,6 +12,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type {
   BranchLink,
+  CacheCall,
   ConversationRef,
   RequestView,
 } from "../runner/record.ts";
@@ -152,8 +153,7 @@ export function readLabelTerm(term: string): {
 
 /**
  * The sorted terms of a label filter's query value, such as
- * "herdr,!urgent", or why it names none. The overview's agents and the
- * notes (src/view/notes.ts) share the filter.
+ * "herdr,!urgent", or why it names none, for the overview's agents.
  */
 export function readLabelFilter(value: string | null): string[] | string {
   const labels = [...new Set((value ?? "").split(",").filter(Boolean))].sort();
@@ -906,6 +906,8 @@ export interface AgentJson {
   background: string[];
   /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
+  /** The agent's last model call, for the prompt cache's state, from its record. Absent before the first call. */
+  cache?: CacheCall;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
@@ -971,6 +973,44 @@ export function contextTitle({ tokens, window }: ContextUse): string {
   return window
     ? `${n(tokens)} of ${n(window)} tokens in the model's context window, after its newest call`
     : `${n(tokens)} tokens in the model's context, after its newest call. The window's size is unknown.`;
+}
+
+/**
+ * What the agent's next prompt finds in the prompt cache, from its last
+ * model call (the record's `cache`). While the agent works, or when the
+ * cache's life is unknown: the share of that call that came from the
+ * cache. Otherwise whether the cache still holds: warm until when, and
+ * `soon` under 10 minutes left, or cold, so that the next call writes the
+ * last call's whole prompt again.
+ */
+export type CacheState =
+  | { kind: "share"; share: number }
+  | { kind: "warm"; until: number; soon: boolean }
+  | { kind: "cold"; tokens: number };
+
+/** The clock time when a cache expires, such as "00:30": it lives an hour at most, so the time names no day, also past midnight. */
+export function cacheClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function cacheState(
+  cache: CacheCall,
+  working: boolean,
+  now: number,
+): CacheState {
+  if (working || cache.life === null) {
+    return {
+      kind: "share",
+      share: cache.prompt ? cache.read / cache.prompt : 0,
+    };
+  }
+  const until = cache.at + cache.life * 1000;
+  return until > now
+    ? { kind: "warm", until, soon: until - now < 10 * 60_000 }
+    : { kind: "cold", tokens: cache.prompt };
 }
 
 /**
@@ -1123,6 +1163,7 @@ function agentJson(row: Row): AgentJson {
     seq: record.seq,
     background: record.runner.background,
     context: row.agent.context,
+    ...(record.runner.cache && { cache: record.runner.cache }),
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     branch: record.runner.branch ?? null,
@@ -1175,4 +1216,155 @@ export function agentAge(ms: number, now: number): string {
   if (minutes < 60) return `${Math.round(minutes)} min`;
   if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h`;
   return `${Math.round(minutes / (24 * 60))} d`;
+}
+
+const STALE_UNIT_MINUTES: Record<string, number> = {
+  w: 7 * 1440,
+  wk: 7 * 1440,
+  wks: 7 * 1440,
+  week: 7 * 1440,
+  weeks: 7 * 1440,
+  d: 1440,
+  day: 1440,
+  days: 1440,
+  h: 60,
+  hr: 60,
+  hrs: 60,
+  hour: 60,
+  hours: 60,
+  m: 1,
+  min: 1,
+  mins: 1,
+  minute: 1,
+  minutes: 1,
+};
+
+const STALE_EPS = 1e-6;
+const nearInt = (n: number): number | null => {
+  const r = Math.round(n);
+  return Math.abs(n - r) < STALE_EPS ? r : null;
+};
+const cleanNum = (n: number, digits: number): number | null => {
+  const r = Number(n.toFixed(digits));
+  return Math.abs(n - r) < STALE_EPS ? r : null;
+};
+
+/**
+ * Parses a stale age entered by the user into days above 0. Accepts bare
+ * numbers as days (such as "7" or "0.5") or durations with units m, h, d, w
+ * (such as "30m", "12h", "3d", "2w", or "1d 12h").
+ */
+export function parseStaleAge(
+  raw: string,
+): { days: number } | { error: string } {
+  const text = raw.trim().toLowerCase();
+  if (!text) {
+    return {
+      error: "Enter a duration above 0, such as 7, 0.5, 12h, or 3d.",
+    };
+  }
+  if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+    const days = Number(text);
+    if (!Number.isFinite(days) || days <= 0) {
+      return { error: "Stale age must be above 0." };
+    }
+    return { days };
+  }
+  let totalMinutes = 0;
+  let rest = text;
+  const token = /^(\d+(?:\.\d*)?|\.\d+)\s*([a-z]+)\s*/;
+  while (rest.length > 0) {
+    const match = token.exec(rest);
+    if (!match) {
+      return {
+        error:
+          "Use a number of days or durations with m, h, d, w (such as 7, 0.5, 12h, or 1d 12h).",
+      };
+    }
+    const amount = Number(match[1]);
+    const unitName = match[2] ?? "";
+    const unit = STALE_UNIT_MINUTES[unitName];
+    if (!unit) {
+      return {
+        error: `Unknown unit "${unitName}". Use m, h, d, or w (such as 30m, 12h, 3d, 2w).`,
+      };
+    }
+    totalMinutes += amount * unit;
+    rest = rest.slice(match[0].length);
+  }
+  const days = totalMinutes / 1440;
+  if (!Number.isFinite(days) || days <= 0) {
+    return { error: "Stale age must be above 0." };
+  }
+  return { days };
+}
+
+/** Human-readable stale age, such as "7 days", "12 hours", "30 minutes", or "1d 2h". */
+export function formatStaleAge(days: number): string {
+  const wholeDays = nearInt(days);
+  if (wholeDays !== null && wholeDays >= 1) {
+    return `${wholeDays} ${wholeDays === 1 ? "day" : "days"}`;
+  }
+  if (days >= 1) {
+    const clean = cleanNum(days, 2);
+    if (clean !== null) return `${clean} days`;
+    const wholeHours = nearInt(days * 24);
+    if (wholeHours !== null) {
+      return `${Math.floor(wholeHours / 24)}d ${wholeHours % 24}h`;
+    }
+    return `${Number(days.toFixed(2))} days`;
+  }
+  const hours = days * 24;
+  const wholeHours = nearInt(hours);
+  if (wholeHours !== null && wholeHours >= 1) {
+    return `${wholeHours} ${wholeHours === 1 ? "hour" : "hours"}`;
+  }
+  if (hours >= 1) {
+    const cleanH = cleanNum(hours, 1);
+    if (cleanH !== null) return `${cleanH} hours`;
+    const wholeMins = nearInt(days * 1440);
+    if (wholeMins !== null) {
+      return `${Math.floor(wholeMins / 60)}h ${wholeMins % 60}m`;
+    }
+    return `${Number(hours.toFixed(1))} hours`;
+  }
+  const mins = days * 1440;
+  const wholeMins = nearInt(mins);
+  if (wholeMins !== null && wholeMins >= 1) {
+    return `${wholeMins} ${wholeMins === 1 ? "minute" : "minutes"}`;
+  }
+  if (mins >= 1) return `${Number(mins.toFixed(1))} minutes`;
+  return `${Number(days.toFixed(4))} days`;
+}
+
+/** Compact stale age for chips and dialog input, such as "7d", "12h", "30m", or "1d 2h". */
+export function formatStaleInput(days: number): string {
+  const wholeDays = nearInt(days);
+  if (wholeDays !== null && wholeDays >= 1) return `${wholeDays}d`;
+  if (days >= 1) {
+    const clean = cleanNum(days, 2);
+    if (clean !== null) return `${clean}d`;
+    const wholeHours = nearInt(days * 24);
+    if (wholeHours !== null) {
+      return `${Math.floor(wholeHours / 24)}d ${wholeHours % 24}h`;
+    }
+    return `${Number(days.toFixed(4))}d`;
+  }
+  const hours = days * 24;
+  const wholeHours = nearInt(hours);
+  if (wholeHours !== null && wholeHours >= 1) return `${wholeHours}h`;
+  if (hours >= 1) {
+    const cleanH = cleanNum(hours, 1);
+    if (cleanH !== null) return `${cleanH}h`;
+    const wholeMins = nearInt(days * 1440);
+    if (wholeMins !== null) {
+      return `${Math.floor(wholeMins / 60)}h ${wholeMins % 60}m`;
+    }
+    return `${Number(hours.toFixed(2))}h`;
+  }
+  const mins = days * 1440;
+  const wholeMins = nearInt(mins);
+  if (wholeMins !== null && wholeMins >= 1) return `${wholeMins}m`;
+  if (mins >= 1) return `${Number(mins.toFixed(2))}m`;
+  return `${Number(days.toFixed(6))}d`;
 }

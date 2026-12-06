@@ -247,3 +247,27 @@ test("a record reads with and without its session cost, and a malformed cost say
     await expect(readRecord(dir)).rejects.toThrow("has bad fields: cost");
   }
 });
+
+test("a record reads with and without its last model call, and a malformed one says so", async () => {
+  for (const life of [3600, null]) {
+    const withCache = {
+      ...newRecord(),
+      cache: { at: 1_795_000_000_000, prompt: 243_000, read: 241_000, life },
+    };
+    await writeRecord(dir, withCache);
+    expect(await readRecord(dir)).toEqual(withCache);
+  }
+
+  for (const bad of [
+    { at: 1, prompt: 10, read: 5 },
+    { at: 1, prompt: -1, read: 0, life: null },
+    { at: 1, prompt: 10, read: 5, life: "1h" },
+    null,
+  ]) {
+    await writeFile(
+      join(dir, "agent.json"),
+      JSON.stringify({ ...newRecord(), cache: bad }),
+    );
+    await expect(readRecord(dir)).rejects.toThrow("has bad fields: cache");
+  }
+});

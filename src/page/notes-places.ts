@@ -18,7 +18,9 @@ export interface Place {
 }
 
 /** The names of a file's headings, in its order (see the header). */
-export function headingNames(org: Org): string[] {
+export function headingNames(org: {
+  headings: readonly Pick<Org["headings"][number], "id" | "title">[];
+}): string[] {
   const seen = new Map<string, number>();
   return org.headings.map((heading) => {
     const name = heading.id ? `id:${heading.id}` : `*${heading.title}`;

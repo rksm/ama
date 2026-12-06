@@ -19,7 +19,6 @@ import type {
   Change,
   ManualStatus,
   Progress,
-  Settings,
   State,
   TargetInfo,
   WorkspaceView,
@@ -40,6 +39,8 @@ import {
   agentAge,
   aiOnly,
   buildView,
+  cacheClock,
+  cacheState,
   canMarkUnread,
   closedAddress,
   conversationAddress,
@@ -51,6 +52,8 @@ import {
   filtersQuery,
   findMachine,
   findWorkspace,
+  formatStaleAge,
+  formatStaleInput,
   GROUPS,
   type Group,
   isUnread,
@@ -176,6 +179,7 @@ import {
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
+import { openStaleDialog, resetStaleAge } from "./stale-dialog.ts";
 import {
   SAVED_VIEW,
   savedCompletion,
@@ -183,6 +187,7 @@ import {
   savedKeys,
   savedOpenFiles,
   savedPromptHeight,
+  savedShowCache,
   saveView,
   showSavedMaxWidth,
 } from "./start.ts";
@@ -305,25 +310,30 @@ interface View extends Filters {
   collapsed: string[];
   /** One line per agent row, for small screens and long lists. */
   compact: boolean;
+  /** The prompt cache's pill on the rows of idle agents (cachePill), t C. */
+  showCache: boolean;
 }
 
 const DEFAULTS: View = {
   ...DEFAULT_FILTERS,
   collapsed: [],
   compact: false,
+  showCache: true,
 };
 
 /**
  * What a window remembers of its overview (frame.ts, remember): its query,
- * with the search, its collapsed groups, and its Compact switch. With
- * filters-per-tab, "/", as from a conversation page's "All agents", shows
- * the window's own view, not the one that another window saved last. The
- * layout in sessionStorage keeps it, so the view checks each field.
+ * with the search, its collapsed groups, and its Compact and Show cache
+ * switches. With filters-per-tab, "/", as from a conversation page's "All
+ * agents", shows the window's own view, not the one that another window
+ * saved last. The layout in sessionStorage keeps it, so the view checks
+ * each field.
  */
 interface Memory {
   query?: unknown;
   collapsed?: unknown;
   compact?: unknown;
+  showCache?: unknown;
 }
 
 /**
@@ -466,17 +476,21 @@ export function openOverview(
     } catch {
       // Storage is unavailable: use the defaults.
     }
+    // config.yaml's overview.show-cache, not localStorage, sets Show cache
+    // for every client, so a window keeps only its own t C.
+    view.showCache = savedShowCache();
     let query = address.search.slice(1);
     if (savedFiltersPerTab()) {
       const kept = (memory ?? legacyMemory()) as Memory;
       if (!query && typeof kept.query === "string") query = kept.query;
-      const { collapsed, compact } = kept;
+      const { collapsed, compact, showCache } = kept;
       if (
         Array.isArray(collapsed) &&
         collapsed.every((key) => typeof key === "string")
       )
         view.collapsed = collapsed;
       if (typeof compact === "boolean") view.compact = compact;
+      if (typeof showCache === "boolean") view.showCache = showCache;
     }
     const urlParams = new URLSearchParams(query);
     if (urlParams.size) {
@@ -500,8 +514,9 @@ export function openOverview(
      * the filters into its window's address and memory.
      */
     function save(): void {
-      // A new window starts without a search. The window's own query keeps it.
-      const { search: _, ...fields } = view;
+      // A new window starts without a search, and with config.yaml's Show
+      // cache. The window's own query and memory keep them.
+      const { search: _, showCache: __, ...fields } = view;
       const query = filtersQuery(view);
       const changed = Object.entries(fields).filter(
         ([key, value]) => JSON.stringify(value) !== savedFields.get(key),
@@ -516,6 +531,7 @@ export function openOverview(
         query,
         collapsed: [...view.collapsed],
         compact: view.compact,
+        showCache: view.showCache,
       } satisfies Memory);
     }
 
@@ -860,7 +876,7 @@ export function openOverview(
         const dot = closed
           ? `<span class="dot s-closed" title="Closed"></span>`
           : `<button type="button" class="dot s-${row.status}" title="${status}. Set the status by hand, until the next summary." aria-label="${status}" ${statusMenu}></button>`;
-        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${ago}</span></div>${stem}</td></tr>`;
+        return `<tr class="${classes} compact${unread ? " unread" : ""}${at?.node.listed === false ? " slim" : ""}" data-key="${esc(agentKey(row))}" data-group="${esc(group)}"${depth}${at?.node.listed === false ? "" : waiting}><td colspan="${columnCount()}">${guides}<div class="line">${dot}${workLink(conversationUrl(row), `<span class="who">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${merges.tag}${goneTag}${foldedInLink}<span class="what">${what}</span>`, `data-act="conversation" data-id="${esc(id)}"`)}<span class="age">${progressMark(progress)}${cachePill(row, now)}${ago}</span></div>${stem}</td></tr>`;
       }
       // Under the status, the agent's state: "unread" is an idle agent with a
       // turn that nobody has read.
@@ -913,9 +929,29 @@ export function openOverview(
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
       <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
       <td class="text">${text}</td>
-      <td data-label="Last activity" class="when">${date}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
+      <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>
     </tr>`;
+    }
+
+    /**
+     * With t C, how long an idle agent's prompt cache still holds, so that a
+     * quick answer goes out while it is cheap: "cache 41m", amber under 10
+     * minutes, and red "cold · 211k" once it expired (BRIEF.org, "Page").
+     * Nothing while the agent works or for an unknown life.
+     */
+    function cachePill(row: Row, now: number): string {
+      const { cache, closed } = row.agent.record.runner;
+      if (!view.showCache || !cache || closed) return "";
+      const state = cacheState(
+        cache,
+        row.agent.record.status === "working",
+        now,
+      );
+      if (state.kind === "share") return "";
+      if (state.kind === "cold")
+        return `<span class="cache-pill cold" title="Prompt cache cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
+      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache warm until ${esc(cacheClock(state.until))}">cache ${Math.ceil((state.until - now) / 60_000)}m</span>`;
     }
 
     /**
@@ -1354,8 +1390,24 @@ export function openOverview(
           }),
         );
       }
-      if (view.hideStale)
-        chips.push(chipHtml("stale", "hide", { remove: "remove-stale" }));
+      if (view.hideStale) {
+        const overridden = store.settings.staleDaysOverride !== null;
+        chips.push(
+          chipHtml(
+            "stale",
+            overridden
+              ? esc(`hide > ${formatStaleInput(store.staleDays)}`)
+              : "hide",
+            {
+              menu: "stale",
+              remove: "remove-stale",
+              title: overridden
+                ? `Hiding agents idle over ${formatStaleAge(store.staleDays)} (overriding config's ${formatStaleAge(store.configStaleDays)})`
+                : `Hiding agents idle over ${formatStaleAge(store.staleDays)}`,
+            },
+          ),
+        );
+      }
       if (view.unreadOnly)
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
       if (store.settings.showSubAgents)
@@ -1409,34 +1461,86 @@ export function openOverview(
 
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-    /** The top edge of each table row, by its data-key. */
-    function rowTops(): Map<string, number> {
-      const tops = new Map<string, number>();
+    interface RowPlace {
+      /** The row's top on screen, including a running slide. */
+      top: number;
+      /** The row's layout top, without a running slide. */
+      offset: number;
+      /** The row's running slides and fades. */
+      animations: Animation[];
+    }
+
+    /** Where each table row is and what animates it now, by its data-key. */
+    function rowPlaces(): Map<string, RowPlace> {
+      const places = new Map<string, RowPlace>();
       for (const tr of byId("rows").querySelectorAll<HTMLElement>(
         "tr[data-key]",
       ))
-        tops.set(tr.dataset.key ?? "", tr.getBoundingClientRect().top);
-      return tops;
+        places.set(tr.dataset.key ?? "", {
+          top: tr.getBoundingClientRect().top,
+          offset: tr.offsetTop,
+          animations: tr.getAnimations(),
+        });
+      return places;
+    }
+
+    /** Whether `animation` fades opacity, rather than sliding a transform. */
+    function fades(animation: Animation): boolean {
+      const effect = animation.effect;
+      return (
+        effect instanceof KeyframeEffect &&
+        effect.getKeyframes().some((frame) => frame.opacity !== undefined)
+      );
+    }
+
+    /** Continues `animation` on `tr`, at the same point of its timing. */
+    function continueAnimation(tr: HTMLElement, animation: Animation): void {
+      const effect = animation.effect;
+      if (!(effect instanceof KeyframeEffect)) return;
+      const copy = tr.animate(effect.getKeyframes(), effect.getTiming());
+      if (animation.startTime !== null) copy.startTime = animation.startTime;
+      else if (animation.currentTime !== null)
+        copy.currentTime = animation.currentTime;
     }
 
     /**
      * Slides each moved row from its old place to its new one, and fades new rows
-     * in. The old places include a running slide, so a quick next update starts
-     * from where the eye is. Gone rows vanish at once.
+     * in. A row whose layout place did not change keeps its running animations,
+     * so a live update during a slide does not restart its easing. A fade goes on
+     * wherever its row moves. Gone rows vanish at once.
      */
-    function animateMoves(before: Map<string, number>): void {
-      const plan = moves(before, rowTops());
+    function animateMoves(before: Map<string, RowPlace>): void {
+      const after = rowPlaces();
+      const plan = moves(
+        new Map([...before].map(([key, place]) => [key, place.top])),
+        new Map([...after].map(([key, place]) => [key, place.top])),
+      );
       for (const tr of byId("rows").querySelectorAll<HTMLElement>(
         "tr[data-key]",
       )) {
-        const move = plan.get(tr.dataset.key ?? "");
+        const key = tr.dataset.key ?? "";
+        const old = before.get(key);
+        const now = after.get(key);
+        if (!now) continue;
+        const stays = old !== undefined && old.offset === now.offset;
+        if (old) {
+          for (const animation of old.animations) {
+            if (stays || fades(animation)) continueAnimation(tr, animation);
+          }
+        }
+        const move = plan.get(key);
         if (move === undefined) continue;
-        tr.animate(
-          move === "new"
-            ? [{ opacity: 0 }, { opacity: 1 }]
-            : [{ transform: `translateY(${move}px)` }, { transform: "none" }],
-          { duration: 250, easing: "ease-out" },
-        );
+        if (move === "new") {
+          tr.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: 250,
+            easing: "ease-out",
+          });
+        } else if (!stays) {
+          tr.animate(
+            [{ transform: `translateY(${move}px)` }, { transform: "none" }],
+            { duration: 250, easing: "ease-out" },
+          );
+        }
       }
     }
 
@@ -1478,15 +1582,19 @@ export function openOverview(
       if (document.activeElement !== search) search.value = view.search;
       byId("footer").textContent =
         `Showing ${table.shown.length} of ${table.rows.length} agents.`;
-      const before =
-        animate && !reducedMotion.matches
-          ? rowTops()
-          : new Map<string, number>();
-      byId("rows").innerHTML = bodyHtml(table.groups, [
-        ...table.rows,
-        ...table.kin,
-      ]);
-      if (before.size) animateMoves(before);
+      const rows = byId("rows");
+      const html = bodyHtml(table.groups, [...table.rows, ...table.kin]);
+      // A render that changes no row leaves the rows and their running
+      // animations alone, so a live update does not restart a slide.
+      if (shownHtml.get(rows) !== html) {
+        const before =
+          animate && !reducedMotion.matches
+            ? rowPlaces()
+            : new Map<string, RowPlace>();
+        shownHtml.set(rows, html);
+        rows.innerHTML = html;
+        if (before.size) animateMoves(before);
+      }
       if (focused?.act && focused.id) {
         const selector = `[data-act="${CSS.escape(focused.act)}"][data-id="${CSS.escape(focused.id)}"]`;
         byId("rows").querySelector<HTMLElement>(selector)?.focus();
@@ -1575,7 +1683,7 @@ export function openOverview(
 
     /** Sets a switch that the server owns. The page shows it once the server sends it back. */
     async function setSetting(
-      name: keyof Settings,
+      name: "showSubAgents" | "autoSummaries",
       on: boolean,
     ): Promise<void> {
       try {
@@ -1838,6 +1946,29 @@ export function openOverview(
       }));
     }
 
+    function staleItems(): MenuItem[] {
+      const items: MenuItem[] = [
+        {
+          label: `Set stale age… (currently ${formatStaleAge(store.staleDays)})`,
+          key: keyOf("set-stale-age"),
+          run: () => openStaleDialog(echo),
+        },
+      ];
+      if (store.settings.staleDaysOverride !== null) {
+        items.push({
+          label: `Reset stale age to config (${formatStaleAge(store.configStaleDays)})`,
+          key: keyOf("reset-stale-age"),
+          run: () => void resetStaleAge(echo),
+        });
+      }
+      return items;
+    }
+
+    function staleFilterLabel(): string {
+      const overridden = store.settings.staleDaysOverride !== null;
+      return `stale: hide the agents idle over ${formatStaleAge(store.staleDays)}${overridden ? " (overridden)" : ""}`;
+    }
+
     /**
      * "+ filter": the filter words that the chip line lacks. A word with values
      * adds its chip and opens its menu; a switch turns on. "status" opens the
@@ -1863,7 +1994,7 @@ export function openOverview(
       word("label", view.labels.length > 0);
       if (!view.hideStale)
         items.push({
-          label: `stale: hide the agents idle over ${store.staleDays} days`,
+          label: staleFilterLabel(),
           key: keyOf("hide-stale"),
           run: () => setView({ hideStale: true }),
         });
@@ -1907,7 +2038,7 @@ export function openOverview(
         add("workspace"),
         add("label"),
         {
-          label: `stale: hide the agents idle over ${store.staleDays} days`,
+          label: staleFilterLabel(),
           key: keyOf("hide-stale"),
           checked: view.hideStale,
           run: () => setView({ hideStale: !view.hideStale }),
@@ -1946,6 +2077,7 @@ export function openOverview(
       show: { items: showItems },
       group: { items: groupItems },
       sort: { items: sortItems },
+      stale: { items: staleItems },
       "add-filter": { items: addFilterItems },
       filters: { items: filterItems },
     };
@@ -3894,6 +4026,7 @@ export function openOverview(
       "unread-only": () => setView({ unreadOnly: !view.unreadOnly }),
       "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
+      "show-cache": () => setView({ showCache: !view.showCache }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
         pickOption(groupItems().slice(0, GROUPS.length), "Group by", signal),
@@ -4142,6 +4275,12 @@ export function openOverview(
           );
         },
         paletteEntries,
+        checked: (command) =>
+          command === "show-cache"
+            ? view.showCache
+            : command === "compact"
+              ? view.compact
+              : undefined,
         helpNote:
           "In the Close dialog, y confirms and n cancels. In the Start dialog, each profile's key starts it outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
       },

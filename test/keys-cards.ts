@@ -814,21 +814,116 @@ test("k deletes the note into trash.org after the question, and its card goes", 
   await until(`!${cardOf("Delete me")}`);
 });
 
+/** The file that the card with the title names. */
+const cardFile = (title: string) =>
+  js<string>(
+    `${cardOf(title)}?.querySelector(".card-file")?.textContent ?? ""`,
+  );
+
+test("C-c C-w moves the note from its card to another file and back, and its card stays beside its block with the keys", async () => {
+  await intoCard("Edit me too");
+  await press("C-c C-w");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
+    ),
+  ).toEqual(
+    expect.arrayContaining(["projects/relay.org", "The relay as a whole"]),
+  );
+  await type("relay.org");
+  await press("RET");
+  await waitFor(
+    async () =>
+      !(await edits()).includes("Edit me too") &&
+      (await noteFile("projects/relay.org")).includes("* TODO Edit me too"),
+    "the note in relay.org",
+  );
+  await waitFor(
+    async () => (await cardFile("Edit me too")) === "projects/relay.org",
+    "the card of the moved note",
+  );
+  expect(await current()).toBe("Edit me too");
+  expect(
+    await js<boolean>(`${entryOf(DONE)}.contains(${cardOf("Edit me too")})`),
+  ).toBe(true);
+  // Back to the end of edits.org, from the card's ⋯ menu.
+  await js(`${cardOf("Edit me too")}.querySelector(".card-actions").click()`);
+  await until(`document.querySelector(".menu")?.checkVisibility() ?? false`);
+  await js(
+    `[...document.querySelectorAll(".menu button")].find((b) => b.textContent.startsWith("Move")).click()`,
+  );
+  await until(`document.getElementById("palette").open`);
+  await type("edits.org");
+  await press("RET");
+  await untilDisk((t) => t.includes("* TODO Edit me too"), "the note back");
+  await waitFor(
+    async () => (await cardFile("Edit me too")) === "edits.org",
+    "the card back in edits.org",
+  );
+});
+
+test("the outline keys work on the headings of a card's edit, below its title, and keep them under the note", async () => {
+  await intoCard("Edit me too");
+  await press("e");
+  await untilEditing(true);
+  await press("M-RET");
+  expect(await echoText()).toBe(
+    "The first line is the note's title: the keys work below it",
+  );
+  await press("M->");
+  await press("M-RET");
+  await type("Sub one");
+  await press("M-RET");
+  await type("Sub two");
+  expect(await field()).toEndWith("\n** Sub one\n** Sub two");
+  await press("M-<up>");
+  expect(await field()).toEndWith("\n** Sub two\n** Sub one\n");
+  await press("M-<left>");
+  expect(await echoText()).toBe("the heading cannot go above level 2");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await untilDisk(
+    (t) => t.includes("\n** Sub two\n** Sub one\n"),
+    "the children on disk",
+  );
+  // The checks after this one edit the note's last line.
+  await Bun.write(
+    EDITS,
+    (await edits()).replace("\n** Sub two\n** Sub one\n", "\n"),
+  );
+  await until(`!${cardOf("Edit me too")}.textContent.includes("Sub one")`);
+});
+
 // ---------------------------------------------------------------------------
 // A new note: its draft beside the block, its file, and its accept
 
 const DRAFT_FIELD = `document.querySelector(".card.draft .card-edit textarea")`;
 const draftField = () => js<string | null>(`${DRAFT_FIELD}?.value ?? null`);
-/** Waits until the draft has the keys, or is gone. A timeout names what the echo area says. */
+/** Waits until the draft has the keys, or is gone. A timeout names what the echo area said meanwhile, which it shows for 3 s only, and where the keys are. */
 async function untilDraft(on: boolean) {
+  const said = new Set<string>();
   try {
-    await until(
-      on
-        ? `document.activeElement === ${DRAFT_FIELD}`
-        : `!document.querySelector(".card.draft")`,
+    await waitFor(
+      async () => {
+        const echo = await echoText();
+        if (echo) said.add(echo);
+        return js<boolean>(
+          on
+            ? `document.activeElement === ${DRAFT_FIELD}`
+            : `!document.querySelector(".card.draft")`,
+        );
+      },
+      `the draft ${on ? "with the keys" : "to go"}`,
+      3_000,
     );
   } catch (err) {
-    throw new Error(`${err}; the echo area says: ${await echoText()}`);
+    const state = await js<string>(
+      `(() => { const a = document.activeElement; return (document.querySelector(".card.draft") ? "a draft shows" : "no draft shows") + ", the keys are in " + (a ? a.tagName + "." + a.className : "nothing"); })()`,
+    );
+    throw new Error(
+      `${err}; the echo area said: ${[...said].join(" | ")}; ${state}`,
+    );
   }
 }
 /** The file that the draft's card names. */
@@ -954,6 +1049,62 @@ test("N without selected text starts a draft on the selected block, without a qu
       `\\* Done for today\\n:PROPERTIES:\\n[^]*?:AMA_SOURCE: ama:local:work#${DONE}\\n:AMA_FROM: [^\\n]+\\n:END:\\nThe rest waits\\.\\n`,
     ),
   );
+});
+
+test("a suggestion of Copilot in a draft grows the box by the lines that it adds, with the card's foot below it", async () => {
+  const file = join(session.dir, "config.yaml");
+  const saved = await Bun.file(file).text();
+  const copilot = async (on: boolean) => {
+    await Bun.write(
+      file,
+      on
+        ? `${saved}completion:\n  copilot: true\n  copilot-idle-delay: 50\n`
+        : saved,
+    );
+    await until(
+      `(JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}").completion?.copilot === true) === ${on}`,
+    );
+  };
+  /** The height of the edit's frame, and how far the card's foot stands below it. */
+  const frame = () =>
+    js<[number, number]>(`(() => {
+      const box = document.querySelector(".card.draft .prompt-editor").getBoundingClientRect();
+      return [box.height, document.querySelector(".card.draft .card-foot").getBoundingClientRect().top - box.bottom];
+    })()`);
+  await copilot(true);
+  try {
+    await press("ESC");
+    await selectBlock(DONE);
+    await press("N");
+    await untilDraft(true);
+    await type("A note");
+    await js(
+      `document.execCommand("insertText", false, "\\nSecond line\\nThird line")`,
+    );
+    const before = await frame();
+    // The stand-in's suggestion has two lines: one more than the text.
+    await waitFor(
+      async () =>
+        (await text(".card.draft .copilot")) === " one two\nthree blind",
+      "the suggestion in the draft",
+    );
+    const line = await js<number>(
+      `Number.parseFloat(getComputedStyle(${DRAFT_FIELD}).lineHeight)`,
+    );
+    expect(before[0]).toBeGreaterThanOrEqual(3 * line);
+    const grown = await frame();
+    expect(Math.round(grown[0] - before[0])).toBe(Math.round(line));
+    expect(grown[1]).toBe(before[1]);
+    // C-g drops the suggestion, and the box fits its text again.
+    await press("C-g");
+    await until(`!document.querySelector(".card.draft .copilot")`);
+    expect(await frame()).toEqual(before);
+    expect(await draftField()).toBe("A note\nSecond line\nThird line");
+    await press("C-c C-k");
+    await untilDraft(false);
+  } finally {
+    await copilot(false);
+  }
 });
 
 test("the draft's picker names another file of the notes folder, and C-u N asks for the file first", async () => {

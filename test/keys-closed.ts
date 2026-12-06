@@ -1232,23 +1232,14 @@ test("R on a workspace header resurrects all of its agents and opens the overvie
 }, 45_000);
 
 test("global pin and note shortcuts work on /closed, also from the search field", async () => {
-  // Create a note via the API so C-c n l / C-c n L list it in the palette.
-  const created = await fetch(new URL("api/notes", base), {
-    method: "POST",
-    headers: {
-      Origin: new URL(base).origin,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ body: "# Closed view note\nBody text\n" }),
-  });
-  expect(created.status).toBe(200);
-  // Wait for the note to reach the page over SSE.
+  // C-c n l lists all notes here, as outside a conversation.
   await waitFor(async () => {
     await press("C-c n l");
-    if (await isOpen("palette")) return true;
-    return false;
+    return isOpen("palette");
   }, "note list palette via C-c n l");
-  expect(await text("#palette-list li .label")).toBe("Closed view note");
+  expect(
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("All notes");
   await press("C-g");
   expect(await isOpen("palette")).toBe(false);
 
@@ -1261,7 +1252,9 @@ test("global pin and note shortcuts work on /closed, also from the search field"
   );
   await press("C-c n L");
   await until(`document.getElementById("palette").open`);
-  expect(await text("#palette-list li .label")).toBe("Closed view note");
+  expect(
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("All notes");
   await press("C-g");
   await press("/");
   expect(await focused()).toBe("q");

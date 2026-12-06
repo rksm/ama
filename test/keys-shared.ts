@@ -392,6 +392,7 @@ const STEPS = [
   "model",
   "labels",
   "status",
+  "cache",
   "name",
 ];
 
@@ -458,7 +459,7 @@ async function setWidth(width: number): Promise<void> {
   await nextFrames();
 }
 
-test("the mode line takes one line wherever it fits, and shortens its parts in order: the context, the folder, the workspace, the model, the labels, the status, and the name", async () => {
+test("the mode line takes one line wherever it fits, and shortens its parts in order: the context, the folder, the workspace, the model, the labels, the status, the cache, and the name", async () => {
   await until(`!${rootIn("1")}.querySelector("#context").hidden`);
   const root = rootIn("1");
   try {

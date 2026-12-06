@@ -6,6 +6,16 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "when Claude refuses the rewind, the agent goes on where it was"
+
+- File :: =src/runner/claude.test.ts=, in ~just test~.
+- Seen :: [2026-12-06 Sun], once during a Codex Nix build on storm, at load 9.4. The fake Claude process returned ~EPIPE~ while the test expected the refusal from its stderr. The case passed when run alone.
+
+** "horizontal resizers above the prompt, side chat, and pin box resize them and double-click resets"
+
+- File :: =test/keys-pins.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on ~meta-ama-tidy-okapi-sqg9g~ at a load of 9.5, while the branch changed only the overview's reorder animation: the wait for the pin box's height to reach 113 px timed out (line 890). The file passed alone right after, 14 of 14.
+
 ** "a reload keeps each window's buffers and places, and a split's copy starts at its window's place"
 
 - File :: =test/keys-buffers.ts=, in ~just keys~.
@@ -57,11 +67,30 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-06 Sun], once, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, while two other agents ran builds: after the new entry, the selected block was not in view (line 3059). The file passed alone right after, 97 of 97.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at dd13c420, at a load of about 2.7 while two workers ran their own checks: the same symptom (line 3080). The file passed alone right after, 99 of 99.
+
+** "C-u C-M-u marks an idle agent unread and stays on the conversation page, from both the prompt box and the list, until a new turn ends"
+
+- File :: =test/keys-conversation.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at dd13c420, at a load of about 2.7 while two workers ran their own checks: the wait for "unread from list" timed out (line 4550), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 99 of 99.
+
+** "a prompt from the box goes with the tab's view before it, and a command without"
+
+- File :: =test/keys-clippy.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once in a full ~just keys~ run on =main= at d7cb731f, at a load of about 2, with ~just test~ right before it: the wait for the command at Clippy's runner timed out (line 165), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 8 of 8.
 
 ** "ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written"
 
 - File :: =test/keys-cards.ts=, in ~just keys~.
 - Seen :: [2026-12-06 Sun], once, on the branch ~org-notes~ at 8fb742af, as the first key check file right after a full ~just test~, at a load of about 6: the draft's text field did not get the focus within 3 s after =N= (line 1015). The file passed alone right after, 35 of 35.
+- Seen :: [2026-12-06 Sun], once more, on the branch ~org-remove~ at cb3c4251, at a load of about 16 while three other workers ran checks: the same wait at line 1015. The run after it failed in "N without selected text starts a draft on the selected block, without a quote" (line 944), with the same symptom. At a load of about 12 the file passed, 35 of 35.
+- Seen :: [2026-12-06 Sun], in three of five runs of the file on the branch ~org-structure~, at a load of 12 to 15 while three other workers ran checks: the same wait after =N=, once in this check and once in "N without selected text starts a draft on the selected block, without a quote". The fifth run passed, 37 of 37.
+- Seen :: [2026-12-06 Sun], once in the full ~just keys~ run of the branch ~org-notes~ at 1a41271f (614 of 615 passed), at a load of about 13 while a Rust build of another agent ran: the same wait after =N=, in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after (37 of 37) at the same load.
+- Seen :: [2026-12-06 Sun], in three runs of the file on the branch ~org-notes~ at 4c582bae and after it, at a load of 6 to 9, in this check and in "N without selected text starts a draft on the selected block, without a quote". ~untilDraft~ now names the page's state at the timeout, and it said "no draft shows, the keys are in BODY": =N= opened no draft at all, so the cause is not the field's focus. The echo area was empty then, which proves nothing, since an echo clears after 3 s, the same time as the wait took then. ~untilDraft~ now also collects what the echo area says during the wait. Four runs after that passed, 38 of 38, so the echo's text is not known yet.
+- Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at 9ce52312 (623 of 624 key checks passed), with the other checks beside it: the same wait after =N=, in this check at line 1166. The echo area said "Select text inside one block to quote it", no draft showed, and the keys were in BODY. So the page still held a text selection when =N= came, one that reached past a single block, and the quote's check in =src/page/conversation.ts= refused it. Earlier in the same check, =N= quoted the selected text "the fake harness" and ESC dropped that draft, so that selection may have outlived the draft.
+- Seen :: [2026-12-06 Sun], once more in the full ~just checks~ run at dd13c420 on the same branch, with the same echo, "Select text inside one block to quote it", at line 1166.
+- Seen :: [2026-12-06 Sun], alone, at a load of about 1.5 with no other check beside it: in 1 of 3 runs of the file at =live= e21e1a81, and in 3 of 4 runs of the file on the branch ~meta-ama-jolly-gecko-7cpet~ at 4d73a1a1. Its full ~just checks~ run at 2e2d10a5 failed the same way in "N without selected text starts a draft on the selected block, without a quote" (line 1039). Each time with the same echo, "Select text inside one block to quote it". So the check fails alone and at a low load too, and =live= has it without the cache-miss work.
+- Seen :: [2026-12-06 Sun], once more in the full ~just keys~ run on =main= at d7cb731f (624 of 626 passed), at a load of about 2: the same echo, in this check.
 
 * Failing every run, not flaky
 

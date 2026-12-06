@@ -36,6 +36,7 @@ import {
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { promptBranch, promptMerge } from "./marker.ts";
+import { type Calls, missDividers, noCalls } from "./misses.ts";
 import { piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -739,6 +740,92 @@ export async function olderPage(
   return readPage(agent, ssh, before, signal);
 }
 
+/** How far back seedCalls reads at most. */
+const SEED_BYTES = PAGE_BYTES;
+
+/**
+ * The fold of cache misses (misses.ts) as it stands at byte `before`, a line
+ * start: the last call before it, or none after a rewind, the cache's life
+ * that the conversation last named, and the model that a line of its own
+ * last named (Codex). It folds the complete lines before `before` through
+ * the branch reader, which finds the rewinds, in windows that grow back
+ * until those are known: Claude names a life only when a call writes, and
+ * Codex names its model at each turn's start.
+ */
+// lessismore: the seed reads back at most SEED_BYTES. Past them, the first
+// call after `before` has no call to compare with, or lacks the life or the
+// model. Revisit when such a gap hides a miss in use.
+async function seedCalls(
+  file: Source,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Calls> {
+  let lines: { at: number; text: string; bytes: number }[] = [];
+  let calls = noCalls();
+  let end = before;
+  let length = WINDOW_BYTES;
+  for (;;) {
+    // The script knows where the agent's own part starts ($base), which a
+    // follower learns only from its stream, after the seed.
+    const output = await runScript(
+      `${sourceScript(file)}
+floor=$((${before - SEED_BYTES} > base ? ${before - SEED_BYTES} : base))
+start=$((${end - length} > floor ? ${end - length} : floor))
+echo "$base $floor $start"
+[ "$start" -ge ${end} ] || bytes "$start" "$((${end} - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    if (output === null) return calls;
+    const [head = "", ...rows] = output.split("\n");
+    const [base = 0, floor = 0, start = 0] = head.split(" ").map(Number);
+    file.base = base;
+    if (start >= end) return calls;
+    const window = rows.slice(0, -1).map((row) => {
+      const colon = row.indexOf(":");
+      return {
+        at: start + Number(row.slice(0, colon)),
+        text: row.slice(colon + 1),
+      };
+    });
+    // The window cuts its first line, unless it starts at the conversation's start.
+    if (start > file.base) window.shift();
+    lines = [
+      ...window.map((line, i) => ({
+        ...line,
+        bytes: (window[i + 1]?.at ?? end) - line.at - 1,
+      })),
+      ...lines,
+    ];
+    // Through the branch reader, which finds the rewinds.
+    calls = noCalls();
+    /** The window's calls, and whether a rewind came after its last. */
+    let count = 0;
+    let rewound = false;
+    const reader = await branchReader(file, lines[0]?.at ?? end, ssh, signal);
+    for (const line of lines) {
+      const { items } = await reader(line.at, line.text, line.bytes);
+      const previous = calls.last;
+      missDividers(calls, line.at, items);
+      if (calls.last !== null && calls.last !== previous) {
+        count++;
+        rewound = false;
+      } else if (items.some((item) => item.kind === "rewind")) rewound = true;
+    }
+    // After a rewind, the next call has nothing to compare with. Else it
+    // compares with the last call, which a call before it in the window
+    // shows to be no repeat of a call before the window.
+    const known =
+      (rewound || count >= 2) &&
+      (file.format !== "claude" || calls.life !== null) &&
+      (file.format !== "codex" || calls.model !== null);
+    if (known || start === floor) return calls;
+    end = lines[0]?.at ?? end;
+    length *= 2;
+  }
+}
+
 /**
  * Reads windows of the transcript back from `before`, or from the file's
  * end, until the page is full. One script per window prints
@@ -756,7 +843,16 @@ async function readPage(
   if (!file) return null;
   let collected: { at: number; text: string; bytes: number }[] = [];
   let count = 0;
+  /** The newer page's first line, with which an older page ends. */
+  const newer = before;
   const finish = async (before: number | null, end: number): Promise<Page> => {
+    // The fold of cache misses starts from the calls before the page. Each
+    // divider belongs to the page that holds its call's line, so it shows
+    // once, even where its call's output starts on the older page.
+    const calls =
+      before === null
+        ? noCalls()
+        : await seedCalls(file, collected[0]?.at ?? end, ssh, signal);
     const reader = await branchReader(
       file,
       collected[0]?.at ?? end,
@@ -771,6 +867,13 @@ async function readPage(
       const clipped = one.entries.map(clip);
       entries.push(...clipped);
       parsed.push({ line: one.line, entries: clipped });
+      // A divider goes before the blocks of the line where its call's output
+      // starts, which may be an earlier line (missDividers).
+      const dividers = missDividers(calls, line.at, one.items);
+      for (const divider of line.at === newer ? [] : dividers) {
+        const i = entries.findIndex((e) => e.at >= divider.at);
+        entries.splice(i === -1 ? entries.length : i, 0, divider);
+      }
       for (const item of one.items)
         if (item.kind === "usage")
           usage.push({ at: line.at, tokens: item.tokens, window: item.window });
@@ -1265,6 +1368,9 @@ while kill -0 "$tail_pid" 2>/dev/null; do
 done
 wait "$tail_pid"`
         : `exec ${tail}`;
+      // The first new call compares with the active call before `from`.
+      const misses = await seedCalls(file, from, ssh, controller.signal);
+      if (controller.signal.aborted) return { reason: "stopped", fresh: false };
       const script = `${sourceScript(file)}
 ${startsLine(from)} || exit 2
 echo "$size $base"
@@ -1307,7 +1413,11 @@ ${watch}`;
           } else {
             const parsed = await reader(offset, text, bytes);
             const clipped = parsed.entries.map(clip);
-            entries.push(...clipped);
+            // A divider can name an earlier line, which the page sorts it before.
+            entries.push(
+              ...missDividers(misses, offset, parsed.items),
+              ...clipped,
+            );
             batch.push({ line: parsed.line, entries: clipped });
             offset += bytes + 1;
           }
@@ -1487,6 +1597,10 @@ function parseLine(
   bytes: number,
   previous: unknown,
 ): { entries: Entry[]; items: Item[]; line: unknown } {
+  // lessismore: a cut line is no tool result to the branch reader, so a
+  // Claude rewind to the call of a result above 1 MB shows on the page and
+  // in a follower as a cache miss, where the stats' read sees the rewind.
+  // Revisit when such a rewind shows up in a real session.
   if (bytes > LINE_BYTES) {
     const large = { ...largeItem(text, bytes), at, n: 0 };
     return { entries: [large], items: [], line: large };

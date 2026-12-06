@@ -17,6 +17,8 @@ import {
   newMergeId,
 } from "../src/conversation/marker.ts";
 import { newestPage } from "../src/conversation/read.ts";
+import { NOTES_FILE, notesJson } from "../src/notes/machine.ts";
+import { projectPath } from "../src/notes/project.ts";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
@@ -24,6 +26,7 @@ import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { START, startRunner } from "../src/runner/runner.ts";
 import { killUnit, unitState } from "../src/runner/units.ts";
+import { DEFAULT_TODO } from "../src/shared/org.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 
@@ -259,6 +262,27 @@ test("an agent runs in its own unit, with its variables and its parent", async (
     if (i > 100) throw new Error("the unit stayed after the close");
     await Bun.sleep(20);
   }
+});
+
+test("an agent adds a note with ama notes add --here into its project's file in the notes folder", async () => {
+  // As a dashboard names the notes folder to the machine at its connect.
+  const notes = join(root, "notes");
+  await mkdir(notes);
+  await mkdir(env.AMA_RUNTIME_DIR as string, { recursive: true });
+  await writeFile(
+    join(env.AMA_RUNTIME_DIR as string, NOTES_FILE),
+    notesJson(notes, "unit-machine", DEFAULT_TODO),
+  );
+  const agent = await start();
+  const command = `${process.execPath} ${MAIN} notes add --title "Unit note" --here --body "- [ ] check it"`;
+  expect(
+    (await ama(["agent", "prompt", agent.id, `run ${command}`])).code,
+  ).toBe(0);
+  expect((await ama(["agent", "wait", agent.id])).json().turns).toBe(1);
+  const text = await readFile(join(notes, projectPath(folder)), "utf8");
+  expect(text).toStartWith(`#+ama_project: ${folder}\n* Unit note\n`);
+  expect(text).toContain(`:AMA_SOURCE: ama:unit-machine:${agent.id}\n`);
+  expect(text).toEndWith(":END:\n- [ ] check it\n");
 });
 
 test("ama agent harness switches an agent between two fake profiles, and back", async () => {

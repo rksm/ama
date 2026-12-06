@@ -12,7 +12,6 @@ import {
   type Context,
   LOG,
   NOTES,
-  OLD_NOTES,
   OVERVIEW,
   QUOTA,
   SEARCH,
@@ -98,7 +97,6 @@ export type PageTableName =
   | "quota"
   | "search"
   | "notes"
-  | "old-notes"
   | "status"
   | "status-log"
   | "log";
@@ -121,7 +119,6 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   quota: "Quota",
   search: "Search",
   notes: "Notes",
-  "old-notes": "Notes",
   status: "Status & Logs",
   "status-log": "Status & Logs",
   log: "Branching",
@@ -343,7 +340,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
 
   // Notes
   notes: { mx: "note-open-page", section: "Notes" },
-  "old-notes": { mx: "note-open-old-page", section: "Notes" },
   // The notes page (notes.ts): its tree, its document, and the document's edit.
   "open-row": { mx: "note-open-row", section: "Notes" },
   "close-row": { mx: "note-close-row", section: "Notes" },
@@ -360,6 +356,32 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "insert-note-links": { mx: "note-insert-links", section: "Notes" },
   "note-block": { mx: "note-add-on-block", section: "Notes" },
   "note-file": { mx: "note-pick-file", section: "Notes", tag: "editor" },
+  "move-note": { mx: "note-move", section: "Notes", tag: "note" },
+  "promote-heading": {
+    mx: "note-promote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "demote-heading": {
+    mx: "note-demote-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-up": {
+    mx: "note-move-subtree-up",
+    section: "Notes",
+    tag: "editor",
+  },
+  "move-subtree-down": {
+    mx: "note-move-subtree-down",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-heading": {
+    mx: "note-insert-heading",
+    section: "Notes",
+    tag: "editor",
+  },
   "into-note": { mx: "note-focus-margin", section: "Notes" },
   "toggle-margin": { mx: "note-toggle-margin", section: "Notes" },
   "leave-notes": { mx: "note-leave-margin", section: "Notes", tag: "note" },
@@ -375,7 +397,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "open-note": { mx: "note-open", section: "Notes", tag: "note" },
   "edit-note": { mx: "note-edit", section: "Notes", tag: "note" },
-  "leave-note": { mx: "note-leave-edit", section: "Notes", tag: "note" },
   "next-note": { mx: "note-next", section: "Notes", tag: "note" },
   "previous-note": { mx: "note-previous", section: "Notes", tag: "note" },
   "next-link": { mx: "note-next-link", section: "Notes", tag: "note" },
@@ -387,12 +408,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "note-source": { mx: "note-goto-source", section: "Notes", tag: "note" },
   "copy-note-link": { mx: "note-copy-link", section: "Notes", tag: "note" },
   "copy-note-quote": { mx: "note-copy-quote", section: "Notes", tag: "note" },
-  "note-in-editor": { mx: "note-edit-file", section: "Notes", tag: "note" },
-  "add-note": { mx: "note-add", section: "Notes" },
-  "add-section": { mx: "note-section-new", section: "Notes" },
-  "rename-section": { mx: "note-section-rename", section: "Notes" },
-  "delete-section": { mx: "note-section-delete", section: "Notes" },
-  "show-state": { mx: "note-filter-state", section: "Notes" },
+  "filter-state": { mx: "note-filter-tree-state", section: "Notes" },
+  "filter-tag": { mx: "note-filter-tree-tag", section: "Notes" },
 
   // Pins
   "all-pins": { mx: "pin-list-all", section: "Pins" },
@@ -537,8 +554,11 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "chip-silenced": { mx: "view-toggle-silenced", section: "View & Filters" },
   "unread-only": { mx: "view-toggle-unread-only", section: "View & Filters" },
   "hide-stale": { mx: "view-toggle-hide-stale", section: "View & Filters" },
+  "set-stale-age": { mx: "view-set-stale-age", section: "View & Filters" },
+  "reset-stale-age": { mx: "view-reset-stale-age", section: "View & Filters" },
   "sub-agents": { mx: "view-toggle-sub-agents", section: "View & Filters" },
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
+  "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
   "group-by": { mx: "view-group-by", section: "View & Filters" },
   "toggle-group": {
     mx: "view-toggle-workspace-grouping",
@@ -680,6 +700,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "backward-paragraph": { mx: "backward-paragraph", section: "Text Editing" },
   "beginning-of-buffer": { mx: "beginning-of-buffer", section: "Text Editing" },
   "end-of-buffer": { mx: "end-of-buffer", section: "Text Editing" },
+  "goto-window-top-center-up": {
+    mx: "goto-window-top-center-up",
+    section: "Text Editing",
+  },
+  "goto-window-top-center-down": {
+    mx: "goto-window-top-center-down",
+    section: "Text Editing",
+  },
   "open-line": { mx: "open-line", section: "Text Editing" },
   "delete-char": { mx: "delete-char", section: "Text Editing" },
   "transpose-chars": { mx: "transpose-chars", section: "Text Editing" },
@@ -740,26 +768,8 @@ const PAGE_OVERRIDES: Partial<
     "delete-note": { mx: "note-delete", section: "Notes" },
     "note-source": { mx: "note-goto-source", section: "Notes" },
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
-  },
-  "old-notes": {
-    // On /old-notes, edit runs openNoteFile (same as note-in-editor), and next/previous-note move by row.
-    edit: { mx: "note-edit-file", section: "Notes" },
-    "note-in-editor": { mx: "note-edit-file", section: "Notes" },
-    "next-note": { mx: "nav-next-row", section: "Navigation" },
-    "previous-note": { mx: "nav-previous-row", section: "Navigation" },
-    // On /old-notes, note-context commands are primary to the page, so drop the "note" scope tag.
-    "open-note": { mx: "note-open", section: "Notes" },
-    "edit-note": { mx: "note-edit", section: "Notes" },
-    "leave-note": { mx: "note-leave-edit", section: "Notes" },
-    "next-link": { mx: "note-next-link", section: "Notes" },
-    "previous-link": { mx: "note-previous-link", section: "Notes" },
-    "toggle-task": { mx: "note-toggle-task", section: "Notes" },
-    "toggle-note-done": { mx: "note-toggle-done", section: "Notes" },
-    "note-labels": { mx: "note-edit-labels", section: "Notes" },
-    "delete-note": { mx: "note-delete", section: "Notes" },
-    "note-source": { mx: "note-goto-source", section: "Notes" },
-    "copy-note-link": { mx: "note-copy-link", section: "Notes" },
-    "copy-note-quote": { mx: "note-copy-quote", section: "Notes" },
+    "move-note": { mx: "note-move", section: "Notes" },
+    search: { mx: "note-search-tree", section: "Notes" },
   },
 };
 
@@ -774,7 +784,6 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [QUOTA, "quota"],
   [SEARCH, "search"],
   [NOTES, "notes"],
-  [OLD_NOTES, "old-notes"],
   [STATUS, "status"],
   [STATUS_LOG, "status-log"],
   [LOG, "log"],
@@ -809,6 +818,8 @@ export interface MxItem<T> {
   keys?: string;
   section?: string;
   tag?: string;
+  /** For a toggle: whether it is on, which the list shows as a check mark. */
+  checked?: boolean | "excluded";
   run: T;
 }
 
@@ -826,9 +837,11 @@ export function buildMxEntries<T>(options: {
   page?: PageTableName;
   contexts: readonly Context[];
   run: (name: string) => T;
+  /** Whether a toggle command of the page is on, or undefined for a command that is no toggle. */
+  checked?: (name: string) => boolean | undefined;
   extra?: readonly MxItem<T>[];
 }): MxItem<T>[] {
-  const { table, page, contexts, run, extra = [] } = options;
+  const { table, page, contexts, run, checked, extra = [] } = options;
   const activeSections = [
     ...table.filter((s) => contexts.includes(s.context)),
     ...table.filter((s) => !contexts.includes(s.context)),
@@ -841,6 +854,7 @@ export function buildMxEntries<T>(options: {
     keys: string[];
     section?: string;
     tag?: string;
+    checked?: boolean | "excluded";
     run: T;
   }
   const byMx = new Map<string, Collected>();
@@ -860,10 +874,12 @@ export function buildMxEntries<T>(options: {
         }
         continue;
       }
+      const on = checked?.(name);
       const item: Collected = {
         label: spec ? spec.mx : label,
         ...(spec ? { doc: label, section: spec.section } : {}),
         ...(spec?.tag ? { tag: spec.tag } : {}),
+        ...(on !== undefined && { checked: on }),
         keys: [...keys],
         run: run(name),
       };
@@ -881,6 +897,7 @@ export function buildMxEntries<T>(options: {
       keys: entry.keys ? [entry.keys] : [],
       section: entry.section,
       tag: entry.tag,
+      checked: entry.checked,
       run: entry.run,
     });
   }
@@ -893,6 +910,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     }));
   }
@@ -935,6 +953,7 @@ export function buildMxEntries<T>(options: {
         ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
         section,
         ...(item.tag ? { tag: item.tag } : {}),
+        ...(item.checked !== undefined && { checked: item.checked }),
         run: item.run,
       });
     }
@@ -945,6 +964,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     });
   }

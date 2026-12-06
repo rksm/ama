@@ -27,6 +27,7 @@ import { type Org, parseOrg, type TodoWords } from "../shared/org.ts";
 import type { AcceptRequest } from "../view/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { measureField } from "./avy-ui.ts";
+import { ACCEPT_BUTTON } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import type { Anchor } from "./notes-document.ts";
 import { acceptEdit, mayDrop } from "./org-accept.ts";
@@ -228,8 +229,10 @@ export function createEdit(options: {
   function open(path: string, start: string, text: string, before: EditEnd) {
     const org = parseOrg(text, options.todo());
     // The prompt box's frame, as the conversation's block editor has it.
-    host.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div><button type="button" hidden></button>`;
-    const acceptButton = host.querySelector("button") as HTMLButtonElement;
+    host.innerHTML = `<div class="prompt-box"><div class="prompt-editor"></div></div>${ACCEPT_BUTTON}`;
+    const acceptButton = host.querySelector(
+      "button.accept",
+    ) as HTMLButtonElement;
     // The editor takes its height from its part as it starts.
     host.hidden = false;
     const editor = createTextEditor({

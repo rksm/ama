@@ -145,6 +145,8 @@ export async function startCodex(
   let threadId = from?.conversation.value ?? "";
   /** The running turn, or null. */
   let turnId: string | null = null;
+  /** The thread's billed input tokens at the last usage update, which grow with each model call. */
+  let billed = 0;
   /**
    * A compaction runs as a turn of its own, which is no turn of the agent:
    * "asked" until it starts, then its turn's ID.
@@ -320,6 +322,23 @@ export async function startCodex(
             type: "context",
             tokens: usage.last.totalTokens,
             window: usage.modelContextWindow,
+          });
+        }
+        // Only an update whose billed input grew names a new call: a resume
+        // and a turn's start repeat the last call's usage, and the end of a
+        // compaction updates the context without a call. Codex's input
+        // tokens hold the cached ones. Its cache's life varies by hours, so
+        // it stays unknown.
+        const grew = usage.total.inputTokens > billed;
+        billed = usage.total.inputTokens;
+        if (grew && turnId !== null && params.turnId === turnId) {
+          onEvent({
+            type: "cache",
+            call: {
+              prompt: usage.last.inputTokens,
+              read: usage.last.cachedInputTokens,
+              life: null,
+            },
           });
         }
         return;
@@ -823,16 +842,19 @@ export async function startCodex(
   } = { model: "", effort: null, approvalPolicy: null, sandboxPolicy: null };
   /** thread/revert takes only the threads that Codex writes since 0.147. */
   let paginated = false;
+  const instructions = options.instructions ?? INSTRUCTIONS;
   /** Starts a new thread. An undefined model leaves the field out: Codex keeps its own. */
   const start = () =>
     request("thread/start", {
       cwd,
       model: model ?? undefined,
-      developerInstructions: INSTRUCTIONS,
+      developerInstructions: instructions,
     });
   /** Goes on in the thread that Codex opened. */
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
   function take(opened: any): void {
+    // Another thread, as after /clear, bills from its own start.
+    if (opened.thread.id !== threadId) billed = 0;
     threadId = opened.thread.id;
     own = {
       model: opened.model,
@@ -870,7 +892,7 @@ export async function startCodex(
             cwd,
             model: model ?? undefined,
             excludeTurns: true,
-            developerInstructions: INSTRUCTIONS,
+            developerInstructions: instructions,
           })
         : from
           ? request(from.fork ? "thread/fork" : "thread/resume", {
@@ -880,7 +902,7 @@ export async function startCodex(
               cwd,
               model: model ?? undefined,
               excludeTurns: true,
-              developerInstructions: INSTRUCTIONS,
+              developerInstructions: instructions,
             })
           : start()
     ).catch(async (err: Error) => {

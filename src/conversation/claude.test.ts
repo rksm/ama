@@ -224,13 +224,34 @@ test("injected text is context, labeled by its leading tag", () => {
       time: "2026-11-01T09:05:00.000Z",
     },
   ]);
+});
+
+test("a local command's output is a mark named by the command", () => {
   expect(items("local-command")).toEqual([
     {
-      kind: "context",
-      label: "local-command-stdout",
-      text: "<local-command-stdout>Set model to Opus</local-command-stdout>",
+      kind: "divider",
+      label: "/model opus",
+      text: "Set model to Opus",
       time: "2026-11-01T09:05:00.000Z",
+      markdown: true,
     },
+  ]);
+  // Run in a terminal, Claude Code 2.1.337 writes /context with colors.
+  const colored = "\x1b[1mContext usage\x1b[22m";
+  expect(
+    shown(
+      claudeItems(
+        {
+          type: "system",
+          subtype: "local_command",
+          content: `<local-command-stdout>${colored}</local-command-stdout>`,
+          commandRun: { command: "context", args: "all" },
+        },
+        undefined,
+      ),
+    ),
+  ).toEqual([
+    { kind: "divider", label: "/context all", text: colored, time: null },
   ]);
 });
 
@@ -544,6 +565,22 @@ test("an assistant line's usage: the tokens it read and wrote, in a window of 1M
     },
     time: "2026-11-01T09:00:05.000Z",
   });
+});
+
+test("an assistant line's usage names the cache's life that its writes asked for", () => {
+  const base = line("thinking") as {
+    message: { usage: Record<string, unknown> };
+  };
+  const withLife = (cache_creation: object) => {
+    const usage = { ...base.message.usage, cache_creation };
+    const message = { ...base.message, usage };
+    const items = claudeItems({ ...base, message }, undefined);
+    const last = items.at(-1);
+    return last?.kind === "usage" ? last.spent?.life : "no usage";
+  };
+  expect(withLife({ ephemeral_1h_input_tokens: 40 })).toBe(3600);
+  expect(withLife({ ephemeral_5m_input_tokens: 40 })).toBe(300);
+  expect(withLife({})).toBe(undefined);
 });
 
 test("a call keeps its tool's arguments as the transcript holds them, and clip drops them", () => {

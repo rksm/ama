@@ -6,6 +6,7 @@
 // turn times. A subagent's transcript, subagents/agent-<id>.jsonl next to the
 // session's, holds the same lines, each marked isSidechain.
 
+import { claudeLife } from "./cache.ts";
 import { type Image, type Item, image } from "./entries.ts";
 import { markerDivider } from "./marker.ts";
 
@@ -44,6 +45,10 @@ type Usage = {
   input_tokens?: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  cache_creation?: {
+    ephemeral_1h_input_tokens?: number;
+    ephemeral_5m_input_tokens?: number;
+  } | null;
   output_tokens?: number;
 };
 
@@ -69,6 +74,8 @@ type Line = {
   content?: string;
   /** What a local command's output reports, such as a command that did not run. */
   commandOutcome?: { kind?: string };
+  /** The command that a local command's output comes from, without its "/". */
+  commandRun?: { command?: string; args?: string };
   message?: {
     /** The API's ID of the message, which every line of its blocks names. */
     id?: string;
@@ -122,14 +129,24 @@ export function claudeItems(line: unknown, _previous: unknown): Item[] {
   // A local command, such as /model, and its output. Claude Code 2.1.332
   // writes some commands as typed, such as one that it cannot run without
   // its terminal UI, and the output of such a command reports its outcome.
+  // The output goes to the user, as in Claude Code's terminal: a mark named
+  // by the command, its text the output. Run by the SDK, the output is
+  // Markdown, such as /context's tables (2.1.337); run in a terminal, it has
+  // colors instead.
   if (e.type === "system" && e.subtype === "local_command" && e.content) {
     const text = e.content.trim();
     if (text.startsWith("/")) {
       return [{ kind: "context", label: "command", text, time }];
     }
+    const output = text.replace(/<\/?local-command-stdout>/g, "").trim();
     if (FAILED.includes(e.commandOutcome?.kind ?? "")) {
-      const output = text.replace(/<\/?local-command-stdout>/g, "").trim();
       return [{ kind: "divider", label: "Command failed", text: output, time }];
+    }
+    const run = e.commandRun;
+    if (text.startsWith("<local-command-stdout>") && output && run?.command) {
+      const label = `/${run.command} ${run.args ?? ""}`.trim();
+      const markdown = output.includes("\x1b[") ? undefined : true;
+      return [{ kind: "divider", label, text: output, time, markdown }];
     }
     return [context(text, time)];
   }
@@ -182,6 +199,7 @@ function assistantItems(e: Line, time: string | null): Item[] {
     (u?.cache_read_input_tokens ?? 0) +
     (u?.output_tokens ?? 0);
   if (tokens > 0) {
+    const life = claudeLife(u);
     items.push({
       kind: "usage",
       tokens,
@@ -195,6 +213,7 @@ function assistantItems(e: Line, time: string | null): Item[] {
         cacheRead: u?.cache_read_input_tokens ?? 0,
         cacheWrite: u?.cache_creation_input_tokens ?? 0,
         output: u?.output_tokens ?? 0,
+        ...(life !== null && { life }),
       },
       time,
     });
