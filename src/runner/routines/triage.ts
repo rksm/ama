@@ -6,27 +6,43 @@
 // the labels, and which runs no command. The tick calls this once per
 // event. It throws when the call fails or the answer is no label: the tick
 // is to catch that per event and count it as a failed triage.
+//
+// lessismore: the tokens of a call whose answer is no label go uncounted.
+// Revisit when such answers show up in the checks' lines.
 
-import { DEFAULT_CODEX, runCodex } from "../../ai/summary.ts";
+import { DEFAULT_CODEX, runCodexCounted } from "../../ai/summary.ts";
 import type { EventLine, RoutineSettings } from "../../view/routines.ts";
+import type { ModelUse } from "./usage.ts";
 
 /** The label of an event that fits none of the routine's wake-on. */
 export const NO_LABEL = "none";
 
 type Triage = NonNullable<RoutineSettings["gate"]["triage"]>;
 
-/** Asks a model once and returns its JSON answer, which `schema` shapes. */
-export type AskModel = (prompt: string, schema: object) => Promise<unknown>;
+/**
+ * Asks a model once and returns its JSON answer, which `schema` shapes,
+ * with the call's tokens, or null when the program counts none.
+ */
+export type AskModel = (
+  prompt: string,
+  schema: object,
+) => Promise<{ answer: unknown; use: ModelUse | null }>;
 
-const askCodex: AskModel = (prompt, schema) =>
-  runCodex(prompt, schema, DEFAULT_CODEX);
+const askCodex: AskModel = async (prompt, schema) => {
+  const { answer, tokens } = await runCodexCounted(
+    prompt,
+    schema,
+    DEFAULT_CODEX,
+  );
+  return { answer, use: tokens && { model: DEFAULT_CODEX.model, ...tokens } };
+};
 
-/** The triage's label for the event: one of wake-on, or NO_LABEL. */
+/** The triage's label for the event, one of wake-on or NO_LABEL, and what the call used. */
 export async function triageEvent(
   triage: Triage,
   event: EventLine,
   ask: AskModel = askCodex,
-): Promise<string> {
+): Promise<{ label: string; use: ModelUse | null }> {
   const labels = [...new Set([...triage.wakeOn, NO_LABEL])];
   const schema = {
     type: "object",
@@ -34,9 +50,13 @@ export async function triageEvent(
     required: ["label"],
     properties: { label: { type: "string", enum: labels } },
   };
-  const answer = await ask(triagePrompt(triage.ask, labels, event), schema);
+  const { answer, use } = await ask(
+    triagePrompt(triage.ask, labels, event),
+    schema,
+  );
   const label = (answer as { label?: unknown } | null)?.label;
-  if (typeof label === "string" && labels.includes(label)) return label;
+  if (typeof label === "string" && labels.includes(label))
+    return { label, use };
   throw new Error(`the triage answered no label: ${JSON.stringify(answer)}`);
 }
 

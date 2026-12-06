@@ -10,14 +10,24 @@ const event = {
   title: "Ihre Rechnung",
   attachments: ["Rechnung.pdf"],
 };
+const use = {
+  model: "gpt-6-luna",
+  input: 400,
+  cacheRead: 600,
+  cacheWrite: 0,
+  output: 5,
+};
 
-test("the triage asks about one event and returns the model's label", async () => {
+test("the triage asks about one event and returns the model's label and tokens", async () => {
   const asked: { prompt: string; schema: object }[] = [];
   const ask: AskModel = async (prompt, schema) => {
     asked.push({ prompt, schema });
-    return { label: "invoice" };
+    return { answer: { label: "invoice" }, use };
   };
-  expect(await triageEvent(triage, event, ask)).toBe("invoice");
+  expect(await triageEvent(triage, event, ask)).toEqual({
+    label: "invoice",
+    use,
+  });
   expect(asked).toHaveLength(1);
   const [{ prompt, schema }] = asked as [{ prompt: string; schema: object }];
   expect(prompt).toContain(triage.ask);
@@ -30,7 +40,7 @@ test("the triage asks about one event and returns the model's label", async () =
 test("an answer that is no label is a failed triage", async () => {
   for (const answer of [{ label: "Invoice" }, { label: 3 }, null, "invoice"]) {
     await expect(
-      triageEvent(triage, event, async () => answer),
+      triageEvent(triage, event, async () => ({ answer, use })),
     ).rejects.toThrow("the triage answered no label");
   }
 });

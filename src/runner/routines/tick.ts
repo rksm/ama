@@ -24,14 +24,10 @@ import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   type CheckLine,
-  dayOf,
   type EventLine,
   failureWait,
   type LogEntry,
-  missingLimits,
   type RoutineEvent,
-  type RoutineRecord,
-  type RoutineSettings,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { runCheck } from "./check.ts";
@@ -53,6 +49,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
+import { checkLimits } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -307,14 +304,13 @@ export async function tickRoutine(
     await addEvents(ctx.state, decided);
     if (inbox.length > 0) await rm(join(ctx.state, INBOX), { force: true });
 
-    // 6 and 7. The batch, and the run.
+    // 6 and 7. The batch, and the run within the limits (limits.ts).
+    record = await checkLimits(ctx, record, settings, now);
     if (
       record.openRun === null &&
       record.waiting.length > 0 &&
       (run !== null ||
-        (!paused &&
-          batchOver(record, settings, now) &&
-          limitsAllow(record, settings, now)))
+        (!paused && batchOver(record, settings, now) && record.limit === null))
     ) {
       record = await startRun(ctx, record, settings, sandbox, seams, now);
       if (check) check.woke = record.openRun;
@@ -343,19 +339,6 @@ export async function tickRoutine(
       );
     }
   });
-}
-
-/** Whether the routine's limits allow a run now (D27, P12). Step 5 adds the dollars and the pools. */
-function limitsAllow(
-  record: RoutineRecord,
-  settings: RoutineSettings,
-  now: number,
-): boolean {
-  if (missingLimits(settings).length > 0) return false;
-  const runs = record.use.day === dayOf(now) ? record.use.runs : 0;
-  return (
-    settings.budget.runsPerDay === null || runs < settings.budget.runsPerDay
-  );
 }
 
 function checkLine(planned: number, now: number, ms: number): CheckLine {

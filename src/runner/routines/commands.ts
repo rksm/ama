@@ -400,6 +400,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       runs: runs.at(-1)?.n ?? 0,
       keeper: null,
       use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+      limit: null,
     };
     await writeRoutineRecord(ctx.state, record);
     const text = `Turned ${name} on, on trial.`;

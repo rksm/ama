@@ -2,7 +2,7 @@
 // function has the simplest behavior that works today, and its step's
 // worker fills it in:
 //
-// - triage (step 5, worker routines-triage): one label per event
+// - triage (step 5, worker routines-triage): one label per event, built
 // - tell (step 7, messages): a message to Robert, by Telegram; also a run's
 //   `ama routine tell` from its outbox (P26)
 // - action (step 6, worker routines-sandbox): a run's `ama routine once`,
@@ -23,6 +23,8 @@ import type {
 import type { Env } from "../paths.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines, addLog } from "./store.ts";
+import { triageEvent } from "./triage.ts";
+import { USAGE, type UsageLine } from "./usage.ts";
 
 /** One routine, as the tick knows it while it holds the routine's lock. */
 export interface RoutineContext {
@@ -80,9 +82,14 @@ export interface Seams {
 }
 
 export const SEAMS: Seams = {
-  // Today every event passes.
-  async triage() {
-    return null;
+  // One call per event (triage.ts); its tokens go into usage.jsonl.
+  async triage(routine, triage, event) {
+    const { label, use } = await triageEvent(triage, event.line);
+    if (use) {
+      const line: UsageLine = { at: Date.now(), run: null, ...use };
+      await addLines(routine.state, USAGE, [line]);
+    }
+    return label;
   },
   // Today the message only goes into the log book.
   async tell(routine, { why, text, run }) {

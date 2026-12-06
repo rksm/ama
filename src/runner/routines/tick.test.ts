@@ -2,7 +2,7 @@
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CheckLine, RoutineRun } from "../../view/routines.ts";
@@ -17,6 +17,7 @@ import {
   readLines,
   readRoutineRecord,
   readSeen,
+  writeRoutineRecord,
 } from "./store.ts";
 import { type Machine, routineContext, tickRoutine } from "./tick.ts";
 
@@ -35,6 +36,8 @@ beforeEach(async () => {
   const env = {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
@@ -143,6 +146,27 @@ test("a paused routine checks and keeps its events, but asks no triage", async (
     0,
   );
   expect((await record()).pending).toEqual([]);
+});
+
+test("a routine that a limit stops waits, with the limit as its reason", async () => {
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  await tickRoutine(m, "bike-watch", seams);
+  const r = await record();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+  expect(r.openRun).toBeNull();
+  expect(r.limit).toStartWith("no quota snapshot yet");
+  // With a snapshot, the runs of the day stop it.
+  await mkdir(join(dir, "run"), { recursive: true });
+  await writeFile(
+    join(dir, "run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+  await writeRoutineRecord(state(), { ...r, use: { ...r.use, runs: 3 } });
+  await tickRoutine(m, "bike-watch", seams);
+  expect((await record()).limit).toBe("3 of 3 runs today");
 });
 
 test("ama commits a run's own files and undoes its change of a script (P18)", async () => {
