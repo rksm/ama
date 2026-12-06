@@ -74,6 +74,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - File :: =test/keys-conversation.ts=, in ~just keys~.
 - Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at dd13c420, at a load of about 2.7 while two workers ran their own checks: the wait for "unread from list" timed out (line 4550), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 99 of 99.
 
+** "a prompt from the box goes with the tab's view before it, and a command without"
+
+- File :: =test/keys-clippy.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once in a full ~just keys~ run on =main= at d7cb731f, at a load of about 2, with ~just test~ right before it: the wait for the command at Clippy's runner timed out (line 165), and the page's event stream closed with ~ECONNRESET~ after it. The file passed alone right after, 8 of 8.
+
 ** "ESC drops an unchanged draft at once and asks before a changed one, and C-c C-k drops it: nothing is written"
 
 - File :: =test/keys-cards.ts=, in ~just keys~.
@@ -85,6 +90,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-06 Sun], once in a full ~just checks~ run on the branch ~meta-ama-jolly-gecko-7cpet~ at 9ce52312 (623 of 624 key checks passed), with the other checks beside it: the same wait after =N=, in this check at line 1166. The echo area said "Select text inside one block to quote it", no draft showed, and the keys were in BODY. So the page still held a text selection when =N= came, one that reached past a single block, and the quote's check in =src/page/conversation.ts= refused it. Earlier in the same check, =N= quoted the selected text "the fake harness" and ESC dropped that draft, so that selection may have outlived the draft.
 - Seen :: [2026-12-06 Sun], once more in the full ~just checks~ run at dd13c420 on the same branch, with the same echo, "Select text inside one block to quote it", at line 1166.
 - Seen :: [2026-12-06 Sun], alone, at a load of about 1.5 with no other check beside it: in 1 of 3 runs of the file at =live= e21e1a81, and in 3 of 4 runs of the file on the branch ~meta-ama-jolly-gecko-7cpet~ at 4d73a1a1. Its full ~just checks~ run at 2e2d10a5 failed the same way in "N without selected text starts a draft on the selected block, without a quote" (line 1039). Each time with the same echo, "Select text inside one block to quote it". So the check fails alone and at a low load too, and =live= has it without the cache-miss work.
+- Seen :: [2026-12-06 Sun], once more in the full ~just keys~ run on =main= at d7cb731f (624 of 626 passed), at a load of about 2: the same echo, in this check.
 
 * Failing every run, not flaky
 
