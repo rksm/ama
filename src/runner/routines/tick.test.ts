@@ -217,6 +217,18 @@ test("while a limit holds a routine, the tick asks no triage, and an urgent even
   expect((await record()).openRun).toBeNull();
 });
 
+test("a test session's tick starts no run on a real harness", async () => {
+  await writeSnapshot();
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  const [problem] = await tickRoutine(m, "bike-watch", seams);
+  expect(problem).toContain(
+    "starts runs only on the fake harness, and the profile routine runs claude: set AMA_TEST_REAL_HARNESS=1",
+  );
+  const r = await record();
+  expect(r.openRun).toBeNull();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+});
+
 test("a failed triage keeps its event for the next tick, and the others go on", async () => {
   await writeSnapshot();
   await routine(

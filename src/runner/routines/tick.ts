@@ -57,7 +57,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { checkLimits } from "./limits.ts";
+import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -402,6 +402,9 @@ async function tickOn(
     (run !== null ||
       (!paused && batchOver(record, settings, now) && record.limit === null))
   ) {
+    // The events stay waiting: the record above holds them.
+    const refused = testHarnessRefusal(ctx.session, ctx.env, settings);
+    if (refused) throw new Error(refused);
     record = await startRun(ctx, record, settings, sandbox, seams, now);
     if (check) check.woke = record.openRun;
   }
