@@ -22,7 +22,7 @@ import {
 import { routineCommand } from "./commands.ts";
 import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
-import { commitRun } from "./runs.ts";
+import { commitRun, firstPrompt } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
   CHECKS,
@@ -569,4 +569,19 @@ test("a folder with a bad name stops no other routine, and a routine that lost i
   expect(err).toEqual([
     `ama routine list: bad routine name "Mail_Filer": use 1 to 24 lowercase letters, digits, and "-", not "-" first`,
   ]);
+});
+
+test("a run's first prompt holds the skill routine, without its front matter", () => {
+  const ctx = routineContext(m, "bike-watch");
+  const text = firstPrompt(ctx, {
+    n: 3,
+    events: [{ id: "a", line: { id: "a", title: "Cube" } }],
+    planned: 0,
+    checked: 0,
+  } as unknown as RoutineRun);
+  expect(text).toStartWith(`You are run 3 of the routine bike-watch`);
+  expect(text).toContain("# A run of a routine");
+  expect(text).toContain('ama routine tell bike-ad-4711 "Maybe your bike');
+  expect(text).toContain('"title": "Cube"');
+  expect(text).not.toContain("description:");
 });

@@ -6,7 +6,7 @@
 //
 // 1. Its watch script prints two events: the gate drops one by the script's
 //    drop rule, and the triage labels the other, which wakes a run. The run
-//    reads its first prompt and the skill `routine`, writes a line into
+//    reads its first prompt, which holds the skill `routine`, writes a line into
 //    memory.md, and ends with `ama routine done`. The next ticks take the
 //    verdict from the outbox, close the run, commit the folder, and write
 //    the log book's line and the usage lines with their dollars.
