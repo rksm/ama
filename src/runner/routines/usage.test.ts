@@ -173,4 +173,18 @@ test("a closed run's tokens count once per model, and its dollars once every mod
   };
   await countRun(ctx, { ...run, n: 2 }, priced, async () => []);
   expect((await readRun(state, 2))?.dollars).toBeCloseTo(0.025);
+  // A correction opened run 2 again, and its next close adds only the
+  // tokens of its later calls.
+  await countRun(ctx, { ...run, n: 2 }, priced, async () => [
+    { ...opus, input: 1500 },
+    fable,
+  ]);
+  expect(
+    (await readLines<UsageLine>(state, USAGE)).map((l) => [l.model, l.input]),
+  ).toEqual([
+    ["claude-opus-5-5", 1000],
+    ["claude-fable-5-2", 2000],
+    ["claude-opus-5-5", 500],
+  ]);
+  expect((await readRun(state, 2))?.dollars).toBeCloseTo(0.0275);
 });
