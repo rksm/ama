@@ -85,7 +85,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     .split("/")
     .map(decodeURIComponent);
   const key = `${machine}/${name}`;
-  const views = new Set<{ render(): void; changed(change?: Change): void }>();
+  const views = new Set<{ changed(change?: Change): void }>();
 
   function view(
     root: HTMLElement,
@@ -97,8 +97,11 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const body = find("body");
-    // The log book beside shows this routine (D4).
-    followIn(logAddress(key));
+    // The log book beside shows this routine (D4), once the frame mounted
+    // this view: a change of the windows now would mount it again.
+    queueMicrotask(() => {
+      if (!signal.aborted) followIn(logAddress(key));
+    });
 
     function render(): void {
       const view = routineOf(key);
@@ -386,7 +389,6 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     bindKeys(savedKeys("routines"), savedKeys("palette"));
 
     const hooks = {
-      render,
       changed(change?: Change) {
         if (change?.type === "routines" || change?.type === "agents") render();
         if (change?.type === "config")

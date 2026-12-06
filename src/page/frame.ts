@@ -1129,32 +1129,36 @@ export function followInOtherWindow(
 }
 
 /** Where only the active window shows (style.css). */
-const ONE_WINDOW = "(max-width: 700px)";
+export const ONE_WINDOW = "(max-width: 700px)";
 
 /**
  * Opens the Routines page (ROUTINES.org, D4): the Ledger and, in a window on
- * its right, the log book. When a window shows each already, the Ledger
- * takes the keys. Else the active window shows the log book, and a new
- * window on its left the Ledger. On a narrow screen, where only the active
- * window shows, the log book takes the keys: the phone shows the log book.
+ * its right, the log book. The Ledger's window shows the Ledger or an opened
+ * routine. When a window shows each already, the Ledger takes the keys.
+ * Else the window of the one that shows, or the active window, shows the
+ * log book, and a new window on its left the Ledger's page. On a narrow
+ * screen, where only the active window shows, the log book takes the keys:
+ * the phone shows the log book.
  */
 export function openRoutinesPage(): void {
   const narrow = matchMedia(ONE_WINDOW).matches;
-  const find = (name: string) =>
-    windows(layout).find((window) => bufferOf(window.address) === name);
-  const ledger = find("/routines");
-  const log = find("/routines/log");
+  const find = (kinds: string[]) =>
+    windows(layout).find((window) =>
+      kinds.includes(bufferKind(bufferOf(window.address)) ?? ""),
+    );
+  const ledger = find(["routines", "routine"]);
+  const log = find(["routines-log"]);
   if (ledger && log) {
     enter(narrow ? log.id : ledger.id);
     return;
   }
-  const id = active;
-  show(id, "/routines/log");
+  const id = (ledger ?? log)?.id ?? active;
+  show(id, log?.address ?? "/routines/log");
   const before = new Set(windows(layout).map((window) => window.id));
-  const next = splitBefore(layout, id, "/routines", 0.5);
+  const next = splitBefore(layout, id, ledger?.address ?? "/routines", 0.5);
   const made = windows(next).find((window) => !before.has(window.id));
   setLayout(next);
-  if (made && !narrow) enter(made.id);
+  enter(narrow || !made ? id : made.id);
 }
 
 /**

@@ -12,7 +12,11 @@
 // sends after each read. Each view has its selection and its keys.
 
 import type { Change } from "../server/state.ts";
-import type { RoutineState, RoutineView } from "../view/routines.ts";
+import {
+  ROUTINE_STATES,
+  type RoutineState,
+  type RoutineView,
+} from "../view/routines.ts";
 import {
   type BufferHandle,
   followIn,
@@ -73,23 +77,12 @@ const MARKUP = `
   <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. <kbd data-key="open-routine"></kbd> opens it. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
 </main>`;
 
-/** A state's word, and the class of its color in routines.css. */
-export const STATE_WORD: Record<RoutineState, string> = {
-  on: "on",
-  asks: "asks",
-  waiting: "waiting",
-  paused: "paused",
-  late: "late",
-  broken: "broken",
-  off: "off",
-};
-
-/** A routine's state as a badge, with the trial's mark beside it (D26, P14). */
+/** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
 export function stateBadge(view: RoutineView): string {
   const trial = view.record?.trial
     ? `<span class="trial" title="On trial: quiet runs show in the log book, and every outside action asks">trial</span>`
     : "";
-  return `<span class="state st-${view.state}">${STATE_WORD[view.state]}</span>${trial}`;
+  return `<span class="state st-${view.state}">${view.state}</span>${trial}`;
 }
 
 /** Why a routine does not run as it should, in a few words, or "". */
@@ -114,7 +107,7 @@ export function openRoutines(
   _address: URL,
   _signal: AbortSignal,
 ): BufferHandle {
-  const views = new Set<{ render(): void; changed(change?: Change): void }>();
+  const views = new Set<{ changed(change?: Change): void }>();
 
   function view(
     root: HTMLElement,
@@ -132,11 +125,9 @@ export function openRoutines(
       const routines = store.routines.routines;
       const by = (s: RoutineState) =>
         routines.filter((r) => r.state === s).length;
-      const parts = (
-        ["on", "asks", "waiting", "paused", "late", "broken", "off"] as const
-      )
-        .filter((s) => by(s))
-        .map((s) => `<span class="st-${s}">${by(s)} ${STATE_WORD[s]}</span>`);
+      const parts = ROUTINE_STATES.filter((s) => by(s)).map(
+        (s) => `<span class="st-${s}">${by(s)} ${s}</span>`,
+      );
       find("states").innerHTML = parts.join(" · ");
       const notice = find("notice");
       notice.textContent = store.routines.errors
@@ -154,8 +145,10 @@ export function openRoutines(
       const fresh = f.events - f.seen;
       const passed = f.passed;
       const runs = f.runs.length;
+      // Runs that a schedule or "run now" started can outnumber the events.
+      const most = Math.max(fresh, passed, runs);
       const width = (n: number) =>
-        fresh ? Math.max(n ? 2 : 0, (n / fresh) * 100) : 0;
+        most ? Math.max(n ? 2 : 0, (n / most) * 100) : 0;
       const counts = view.record
         ? `${fresh} → ${passed} → ${runs} ${runs === 1 ? "run" : "runs"}`
         : "";
@@ -250,7 +243,6 @@ export function openRoutines(
     );
 
     const hooks = {
-      render,
       changed(change?: Change) {
         if (change?.type === "routines") render();
         if (change?.type === "config")

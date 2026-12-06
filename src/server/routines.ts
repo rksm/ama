@@ -70,7 +70,11 @@ export const machineRoutines: RoutinesBackend = {
   read: notYet("read"),
 };
 
-/** How often the server reads the routines again. */
+/** A time in ms from a request's body: JSON reads 1e999 as Infinity. */
+const isTime = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
+
+/** How often the server reads the routines again while a page is open. */
 const READ_MS = 60_000;
 
 export const ROUTINE_ACTIONS = [
@@ -86,13 +90,22 @@ export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
 export class Routines {
   private json: RoutinesJson = { routines: [], errors: [], at: 0 };
   private readonly timer: ReturnType<typeof setInterval>;
+  /** The number of the last read that started, and of the last one applied, so an older read never replaces a newer one. */
+  private started = 0;
+  private applied = 0;
+  /** The routines and errors of the last change sent, as JSON, so an unchanged read sends none. */
+  private sent = "";
 
+  /** `watched` says whether a page is open, which the minute's read needs. */
   constructor(
     private readonly store: Store,
     private readonly targets: readonly Target[],
     private readonly backend: RoutinesBackend,
+    watched: () => boolean = () => true,
   ) {
-    this.timer = setInterval(() => void this.load(), READ_MS);
+    this.timer = setInterval(() => {
+      if (watched()) void this.load();
+    }, READ_MS);
     void this.load();
   }
 
@@ -105,8 +118,9 @@ export class Routines {
     return { type: "routines", routines: this.json };
   }
 
-  /** Reads every machine's routines, and tells the pages. */
+  /** Reads every machine's routines, and tells the pages when they changed. */
   async load(): Promise<RoutinesJson> {
+    const n = ++this.started;
     const read = await Promise.all(
       this.targets.map(async (target) => {
         try {
@@ -117,12 +131,17 @@ export class Routines {
         }
       }),
     );
+    if (n < this.applied) return this.json;
+    this.applied = n;
+    const first = !this.json.at;
     this.json = {
       routines: read.flatMap((r) => r.views ?? []),
       errors: read.flatMap((r) => (r.error ? [r.error] : [])),
       at: Date.now(),
     };
-    this.store.routinesChanged(this.json);
+    const sent = JSON.stringify([this.json.routines, this.json.errors]);
+    if (first || sent !== this.sent) this.store.routinesChanged(this.json);
+    this.sent = sent;
     return this.json;
   }
 
@@ -173,7 +192,7 @@ export class Routines {
     const b = this.backend;
     switch (action) {
       case "pause":
-        if (body.until !== null && typeof body.until !== "number")
+        if (body.until !== null && !isTime(body.until))
           return "until must be a time in ms or null";
         return b.pause(target, name, body.until);
       case "resume":
@@ -188,7 +207,7 @@ export class Routines {
           return "change must be a text and apply true or false";
         return b.answer(target, name, body.change, body.apply);
       case "read":
-        if (typeof body.until !== "number") return "until must be a time in ms";
+        if (!isTime(body.until)) return "until must be a time in ms";
         return b.read(target, name, body.until);
     }
   }

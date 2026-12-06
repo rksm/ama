@@ -539,6 +539,7 @@ async function startDashboardWithLogs(
     store,
     targets,
     options.routines ?? machineRoutines,
+    () => pages.list().open.length > 0,
   );
   await machinesKnown(store, READY_MS);
   quota.start(() => pages.list().open.length > 0 || store.hasWorkingAgent());
@@ -839,7 +840,8 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/stats": framePage,
       "/quota": framePage,
       "/routines": framePage,
-      "/routines/*": framePage,
+      "/routines/log": framePage,
+      "/routines/:machine/:name": framePage,
       "/search": framePage,
       "/notes": framePage,
       "/status": framePage,
@@ -1625,7 +1627,11 @@ function eventStream(
       send(store.snippetsChange());
       send(store.quotaChange());
       if (org) send({ type: "org", ...org.snapshot() });
-      if (routines) send(routines.change());
+      if (routines) {
+        send(routines.change());
+        // The minute's read waits while no page is open: read anew.
+        void routines.load();
+      }
       const stop = store.listen(send);
       const stopIssues = status?.listenIssues((issues) =>
         write(`event: status-issues\ndata: ${JSON.stringify(issues)}\n\n`),

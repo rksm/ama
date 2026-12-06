@@ -4,7 +4,7 @@
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
-import type { RoutinesJson } from "../server/routines.ts";
+import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
@@ -12,6 +12,7 @@ import { getJson, postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
+import { routineKey } from "./routines-text.ts";
 import { store } from "./store.ts";
 
 const HOUR = 3_600_000;
@@ -19,7 +20,7 @@ const HOUR = 3_600_000;
 /** Posts an action of a routine, and says how it went. */
 export async function routineAction(
   view: RoutineView,
-  action: "pause" | "resume" | "run" | "trial" | "answer" | "read",
+  action: RoutineAction,
   body: object,
   done: string,
   signal: AbortSignal,
@@ -144,6 +145,4 @@ export function talkToKeeper(
 
 /** The routine of a key <machine>/<name> in the store, or undefined. */
 export const routineOf = (key: string | null | undefined) =>
-  key
-    ? store.routines.routines.find((r) => `${r.machine}/${r.name}` === key)
-    : undefined;
+  key ? store.routines.routines.find((r) => routineKey(r) === key) : undefined;

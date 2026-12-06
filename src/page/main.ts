@@ -984,15 +984,9 @@ export function openOverview(
      * click anywhere on the heading, except on its buttons, folds or unfolds
      * the group.
      */
-    function groupHtml(
-      { key, label, rows, date }: RowGroup,
-      open: boolean,
-    ): string {
-      // The routines' waiting runs head a group of their own (buildView).
-      const workspace =
-        view.group === "workspace" && !rows[0]?.waitingRun
-          ? rows[0]
-          : undefined;
+    function groupHtml(group: RowGroup, open: boolean): string {
+      const { key, label, rows, date } = group;
+      const workspace = workspaceRow(group);
       const counts = Object.entries(countStatuses(rows))
         .filter(([, n]) => n)
         .map(
@@ -1230,17 +1224,9 @@ export function openOverview(
     }
 
     /**
-     * The mode line. On the left, what wants attention: ama's menu, a count per
-     * status, which turns the status on or off in the filter, and the unread
-     * agents. On the right, the summaries and the machines: Refresh all and its
-     * options, the machine segment, and the connection. A narrow window shows
-     * the counts' numbers only, hides the counts of zero where room is short,
-     * and folds Refresh all, its options, and the machines into one segment,
-     * "summaries", whose menu holds both menus (overview.css).
-     */
-    /**
      * Whether an agent is a routine's run that waits for Robert or that the
-     * overview hides (ROUTINES.org, D4): a run waits on its question.
+     * overview hides (ROUTINES.org, D4). A run waits on its question, or
+     * after its verdict needs-you until it works again.
      */
     function runMark(
       target: TargetInfo,
@@ -1248,7 +1234,9 @@ export function openOverview(
     ): "waits" | "hides" | null {
       const found = runOf(store.routines, target.label, agent.record.id);
       if (!found) return null;
-      return statusOf(agent) === "blocked" || found.run.verdict === "needs-you"
+      const status = statusOf(agent);
+      return status === "blocked" ||
+        (status !== "working" && found.run.verdict === "needs-you")
         ? "waits"
         : "hides";
     }
@@ -1266,6 +1254,15 @@ export function openOverview(
       return `<button type="button" class="segment routines-segment" data-ctl="routines" title="Open the routines: their Ledger and log book">routines${parts.length ? ` ${parts.join(" · ")}` : ""}</button>`;
     }
 
+    /**
+     * The mode line. On the left, what wants attention: ama's menu, a count per
+     * status, which turns the status on or off in the filter, and the unread
+     * agents. On the right, the summaries and the machines: Refresh all and its
+     * options, the machine segment, and the connection. A narrow window shows
+     * the counts' numbers only, hides the counts of zero where room is short,
+     * and folds Refresh all, its options, and the machines into one segment,
+     * "summaries", whose menu holds both menus (overview.css).
+     */
     function modeLineHtml(): string {
       const { counts, unread, newest, running, queued } = shownState;
       // Not summarized and Silenced show only while an agent has them; the
@@ -3497,11 +3494,23 @@ export function openOverview(
       });
     }
 
+    /**
+     * The first agent of a workspace's group, which stands for its workspace.
+     * None for a group of another grouping, or for the group of the routines'
+     * waiting runs, which comes first in every grouping (buildView).
+     */
+    function workspaceRow(group: RowGroup | undefined): Row | undefined {
+      const first = group?.rows[0];
+      return view.group === "workspace" && !first?.waitingRun
+        ? first
+        : undefined;
+    }
+
     /** For a selected workspace header, the first agent of its workspace. */
     function selectedWorkspaceHeader(): Row | undefined {
       const row = selectedItem();
-      if (!row?.header || view.group !== "workspace") return undefined;
-      return shownGroups.find((g) => g.key === row.group)?.rows[0];
+      if (!row?.header) return undefined;
+      return workspaceRow(shownGroups.find((g) => g.key === row.group));
     }
 
     /** All listed agents in the workspace of `row`, on its machine. */
@@ -3679,7 +3688,7 @@ export function openOverview(
      * on the selected row.
      */
     function groupTarget(group: RowGroup, now: number) {
-      const workspace = view.group === "workspace" ? group.rows[0] : undefined;
+      const workspace = workspaceRow(group);
       const counts = Object.entries(countStatuses(group.rows))
         .filter(([, n]) => n)
         .map(([s, n]) => ({

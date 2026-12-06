@@ -26,6 +26,7 @@ import {
   type BufferHandle,
   go,
   inActiveWindow,
+  ONE_WINDOW,
   openAllNotes,
   openAllPins,
   type ViewHandle,
@@ -69,9 +70,6 @@ const MARKUP = `
   <div id="rows" role="list"></div>
 </main>`;
 
-/** Where only the active window shows (style.css): the phone's log book puts what waits first. */
-const ONE_WINDOW = "(max-width: 700px)";
-
 /** An option of a run's question, as one answer in place. */
 interface Choice {
   label: string;
@@ -90,6 +88,8 @@ export function openRoutinesLog(
    * that Robert read them.
    */
   const shownNew = new Set<string>();
+  /** The questions answered in place, by call ID, so a second click sends nothing. */
+  const answered = new Set<string>();
 
   function view(
     root: HTMLElement,
@@ -134,17 +134,21 @@ export function openRoutinesLog(
         return [];
       return only.options.map((option, i) => ({
         label: option.label,
-        send: () =>
+        send: () => {
+          if (answered.has(question.callId)) return;
+          answered.add(question.callId);
           void act(found.label, found.id, "answer", {
             callId: question.callId,
             answers: [{ picks: [i], text: "" }],
-          }).then((error) =>
+          }).then((error) => {
+            if (error) answered.delete(question.callId);
             echo(
               error ?? `Answered run ${run}: ${option.label}`,
               false,
               signal,
-            ),
-          ),
+            );
+          });
+        },
       }));
     }
 
@@ -324,9 +328,13 @@ export function openRoutinesLog(
       }
     }
 
-    /** Tells the server that Robert read the shown routines' new entries, while the view is where he looks. */
+    /**
+     * Tells the server that Robert read the shown routines' new entries,
+     * while the view shows: beside the Ledger, or on a narrow screen, where
+     * only the active window shows, in that window.
+     */
     function markRead(shown: RoutineView[]): void {
-      if (!inActiveWindow(root) && !narrow.matches) return;
+      if (narrow.matches && !inActiveWindow(root)) return;
       for (const view of shown) {
         const newest = Math.max(
           0,
