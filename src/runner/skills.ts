@@ -3,8 +3,7 @@
 // another one, `show` how it shows a page or a picture in its conversation,
 // `close` how it closes itself, `quota` how it checks model pool limits and
 // paces work, `notes` how it reads and writes Robert's notes, and `logs` how
-// it inspects runtime status and reads component logs, and `routine` how a
-// run of a routine ends with its verdict (ROUTINES.org). The logic writes them
+// it inspects runtime status and reads component logs. The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -12,8 +11,13 @@
 // on its command line. `live` says how a meta agent changes the running app.
 // It stays out of the plugin, and only `ama skill live` prints it.
 // `reboot-recovery` also stays out of the plugin, reached by `ama skill
-// reboot-recovery` from Clippy and meta agents. `clippy`
-// holds Clippy's instructions, which the server writes into Clippy's folder
+// reboot-recovery` from Clippy and meta agents, and so does `keeper`, which
+// the first prompt of a routine's keeper has it read with `ama skill keeper`
+// (ROUTINES.org, "The keeper and the rehearsal"). `routine`, how a run of a
+// routine tells Robert and ends with its verdict, stays out too: a run's
+// first prompt holds its text (src/runner/routines/runs.ts), so that no
+// other agent lists it. `clippy` holds Clippy's
+// instructions, which the server writes into Clippy's folder
 // (src/server/clippy.ts).
 //
 // A skill of the same name among the user's own does not go away: Claude
@@ -27,6 +31,7 @@ import { startNotes } from "../notes/project.ts";
 import type { Env } from "./paths.ts";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
+import keeper from "./skills/keeper/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import logs from "./skills/logs/SKILL.md" with { type: "text" };
 import notes from "./skills/notes/SKILL.md" with { type: "text" };
@@ -47,6 +52,7 @@ export const SKILLS: Record<string, string> = {
   notes,
   logs,
   routine,
+  keeper,
   live,
   clippy,
   "reboot-recovery": rebootRecovery,
@@ -84,15 +90,14 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, close, quota, notes, logs, and routine. Only a meta agent
-  // needs live, and the repo's AGENTS.md has it read `ama skill live`.
+  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta
+  // agent needs live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
   "skills/close/SKILL.md": close,
   "skills/quota/SKILL.md": quota,
   "skills/notes/SKILL.md": notes,
   "skills/logs/SKILL.md": logs,
-  "skills/routine/SKILL.md": routine,
 };
 
 /** The plugin with the app's skills in the agent's folder. */

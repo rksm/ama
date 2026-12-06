@@ -302,7 +302,7 @@ export async function decideChange(
       why = `the approver ${approver.model} said no: ${answer.reason}`;
       if (answer.yes) {
         try {
-          await applyChange(ctx, asked, "apply", {
+          await applyChange(ctx, asked, {
             by: "approver",
             text: answer.reason,
           });
@@ -335,14 +335,13 @@ export function configuredApprover(ctx: RoutineContext): Approver | null {
 }
 
 /**
- * Puts a change in place (apply) or takes it back (undo), commits it, and
- * writes the change's new state and the log book's entry. Throws when the
- * file changed since, or the routine's folder is a link.
+ * Puts a change in place, commits it, and writes the change's new state
+ * and the log book's entry, whose commit `ama routine undo` takes back.
+ * Throws when the file changed since, or the routine's folder is a link.
  */
 export async function applyChange(
   ctx: Pick<RoutineContext, "name" | "folder" | "state" | "env">,
   change: ScriptChange,
-  how: "apply" | "undo",
   log: { by: "approver" | "you"; text: string },
 ): Promise<ScriptChange> {
   const { name, folder, env } = ctx;
@@ -354,35 +353,24 @@ export async function applyChange(
   let commit: string | null;
   try {
     await Bun.write(join(temp, "diff"), change.diff);
-    const message = `${how === "apply" ? "Change" : "Undo the change of"} ${path} (${change.id}): ${log.text}`;
+    const message = `Change ${path} (${change.id}): ${log.text}`;
     commit = await withRepo(repo, async () => {
       try {
         await git(
           repo,
-          [
-            "apply",
-            "--index",
-            `--include=${path}`,
-            ...(how === "undo" ? ["-R"] : []),
-            join(temp, "diff"),
-          ],
+          ["apply", "--index", `--include=${path}`, join(temp, "diff")],
           env,
         );
       } catch (err) {
-        throw new Error(`the change does not ${how}: ${errorMessage(err)}`);
+        throw new Error(`the change does not apply: ${errorMessage(err)}`);
       }
       return (await commitStaged(repo, [path], message, env)).commit;
     });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
-  if (!commit)
-    throw new Error(`the change does not ${how}: it changes nothing`);
-  const done: ScriptChange = {
-    ...change,
-    state: how === "apply" ? "applied" : "undone",
-    commit,
-  };
+  if (!commit) throw new Error("the change does not apply: it changes nothing");
+  const done: ScriptChange = { ...change, state: "applied", commit };
   await writeChange(ctx.state, done);
   await addLog(ctx.state, [
     {

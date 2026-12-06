@@ -24,7 +24,11 @@ import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
-import { INBOX, routineStateDir } from "../src/runner/routines/store.ts";
+import {
+  INBOX,
+  routineStateDir,
+  withLock,
+} from "../src/runner/routines/store.ts";
 import { START, startRunner } from "../src/runner/runner.ts";
 import {
   ensureListener,
@@ -979,24 +983,32 @@ test("a routine's listener puts its lines into the inbox, and the next look afte
 
     // A change of a script moves the routine's copy (P27): the listener
     // starts again from the new folder, which is no end. The last line that
-    // the old listener prints at its SIGTERM still reaches the inbox.
+    // the old listener prints at its SIGTERM still reaches the inbox, also
+    // while the stop's caller holds the routine's lock, as the tick does.
+    // The copy's listen knows the working folder.
     const moved = join(root, "copy-2");
     await mkdir(moved);
     await writeFile(
       join(moved, "listen"),
-      '#!/bin/sh\ntrap \'echo "{\\"id\\":\\"bye\\"}"; exit 0\' TERM\necho \'{"id":"e2"}\'\nwhile :; do sleep 0.1; done\n',
+      '#!/bin/sh\necho "$AMA_ROUTINE_FOLDER" > folder\ntrap \'echo "{\\"id\\":\\"bye\\"}"; exit 0\' TERM\necho \'{"id":"e2"}\'\nwhile :; do sleep 0.1; done\n',
       { mode: 0o755 },
     );
     const lookMoved = () =>
-      ensureListener(session, routine, moved, record, env);
+      ensureListener(session, routine, moved, record, {
+        ...env,
+        AMA_ROUTINE_FOLDER: dir,
+      });
     expect(await lookMoved()).toBe("started");
     for (let i = 0; i < 250 && !(await inbox()).includes('"e2"'); i++) {
       await Bun.sleep(20);
     }
     expect(await inbox()).toContain('"id":"e2"');
+    expect((await readFile(join(moved, "folder"), "utf8")).trim()).toBe(dir);
     expect(await lookMoved()).toBe("runs");
-    await stopListener(session, routine, record, env);
+    await withLock(record, () => stopListener(session, routine, record, env));
     expect(await inbox()).toContain('"id":"bye"');
+    // The stop left no listen.folder, so the next stop looks at no unit.
+    expect(await Bun.file(join(record, "listen.folder")).exists()).toBe(false);
   } finally {
     await stopListener(session, routine, record, env);
   }

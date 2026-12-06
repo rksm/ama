@@ -34,6 +34,7 @@ import {
   type LogEntry,
   type RoutineEvent,
   type RoutineRecord,
+  routineNameError,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -58,6 +59,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
+import { keeperHolds } from "./keeper.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
@@ -102,13 +104,24 @@ export function routineContext(m: Machine, name: string): RoutineContext {
 /**
  * The machine's routines: those of the repo's last commit, and those with
  * a record, such as one that Robert removed or renamed, whose record stays.
+ * A folder whose name is no routine's name is left out, with the reason
+ * in `refused`.
  */
-export async function routineNames(m: Machine): Promise<string[]> {
-  const names = new Set([
+export async function routineNames(
+  m: Machine,
+): Promise<{ names: string[]; refused: string[] }> {
+  const all = new Set([
     ...(await listRoutines(m.repo, m.env)),
     ...(await listRecords(m.session, m.env)),
   ]);
-  return [...names].sort();
+  const names: string[] = [];
+  const refused: string[] = [];
+  for (const name of [...all].sort()) {
+    const error = routineNameError(name);
+    if (error) refused.push(error);
+    else names.push(name);
+  }
+  return { names, refused };
 }
 
 /**
@@ -120,7 +133,9 @@ export async function tick(
   seams: Seams = SEAMS,
 ): Promise<string[]> {
   const started: string[] = [];
-  for (const name of await routineNames(m)) {
+  // lessismore: the tick says nothing of a folder with a bad name, which
+  // ama routine list names. Revisit when Robert misses one.
+  for (const name of (await routineNames(m)).names) {
     try {
       started.push(...(await tickRoutine(m, name, seams)));
     } catch (err) {
@@ -411,12 +426,17 @@ async function tickOn(
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
 
-  // 6 and 7. The batch, and the run within the limits of step 5.
+  // 6 and 7. The batch, and the run within the limits of step 5. No run
+  // starts by itself while the keeper is open: it edits the folder, and ama
+  // counts each change in the folder at a run's end as the run's (commitRun).
   if (
     record.openRun === null &&
     record.waiting.length > 0 &&
     (run !== null ||
-      (!paused && batchOver(record, settings, now) && record.limit === null))
+      (!paused &&
+        batchOver(record, settings, now) &&
+        record.limit === null &&
+        !(await keeperHolds(ctx, record, seams))))
   ) {
     // The events stay waiting: the record above holds them.
     const refused = testHarnessRefusal(ctx.session, ctx.env, settings);

@@ -24,7 +24,7 @@ import {
   type Verdict,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
-import { git } from "./git.ts";
+import { commitStaged, git } from "./git.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -194,12 +194,15 @@ export async function createRoutine(
     join(dir, ROUTINE_FILE),
     "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n",
   );
-  await git(repo, ["add", name], env);
-  await git(repo, ["commit", "--quiet", "-m", `New routine ${name}`], env);
+  await git(repo, ["add", "-A", "--", name], env);
+  await commitStaged(repo, [name], `New routine ${name}`, env);
   return dir;
 }
 
-/** The names of the repo's routines: the subfolders of its last commit with a ROUTINE.md (P27). */
+/**
+ * The subfolders of the repo's last commit with a ROUTINE.md (P27), also
+ * those whose name is no routine's name.
+ */
 export async function listRoutines(repo: string, env: Env): Promise<string[]> {
   let files: string;
   try {
@@ -211,12 +214,10 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
   } catch {
     return [];
   }
-  // lessismore: a subfolder whose name is no routine's name is left out
-  // without a word. Revisit when Robert makes routines' folders by hand.
   return files
     .split("\0")
     .map((f) => /^([^/]+)\/ROUTINE\.md$/.exec(f)?.[1])
-    .filter((n): n is string => n !== undefined && routineNameError(n) === null)
+    .filter((n): n is string => n !== undefined)
     .sort();
 }
 

@@ -28,6 +28,10 @@ beforeEach(async () => {
   m = { session: env.AMA_SESSION, repo: join(dir, "repo"), env };
   told.length = 0;
   const folder = await createRoutine(m.repo, "bike-watch", m.env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  max-minutes: 5\nbudget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\n---\nWatch for the bike.\n",
+  );
   await writeFile(join(folder, "watch"), "#!/bin/sh\necho old\n");
   await chmod(join(folder, "watch"), 0o755);
   await git(m.repo, ["add", "-A"], m.env);
@@ -60,7 +64,7 @@ const log = () => readLines<LogEntry>(ctx().state, LOG);
 test("the approver's yes puts the change in place and commits it, and an undo takes it back", async () => {
   const yes = approver({ yes: true, reason: "It only changes the site." });
   await takeChange(ctx(), 1, request(), yes, tell);
-  expect(yes.prompts[0]).toContain("What a run of this routine does.");
+  expect(yes.prompts[0]).toContain("Watch for the bike.");
   expect(yes.prompts[0]).toContain("echo old");
   expect(yes.prompts[0]).toContain("+echo new");
   expect(yes.prompts[0]).not.toContain("a new site");
@@ -87,16 +91,19 @@ test("the approver's yes puts the change in place and commits it, and an undo ta
   // The same request again, as after a crash, changes nothing.
   await takeChange(ctx(), 1, request(), yes, tell);
   expect(yes.prompts).toHaveLength(1);
-  await applyChange(ctx(), change as never, "undo", {
-    by: "you",
-    text: "undid r1-7",
-  });
-  expect(await watch()).toBe("#!/bin/sh\necho old\n");
-  expect((await readChanges(ctx().state))[0]?.state).toBe("undone");
   // The run's new version in notes/ waits for the run's own commit.
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe(
     "?? bike-watch/notes/watch.new\n",
   );
+  // ama routine undo takes the approver's commit back.
+  await rm(join(m.repo, "bike-watch", "notes", "watch.new"));
+  expect(
+    await routineCommand(
+      ["undo", "bike-watch", change?.commit as string],
+      m.env,
+    ),
+  ).toBe(0);
+  expect(await watch()).toBe("#!/bin/sh\necho old\n");
 });
 
 test("a no, a failed call, and no approver leave the change to Robert, who applies it", async () => {
@@ -138,7 +145,7 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   ]);
   // The others now meet a changed file.
   await expect(
-    applyChange(ctx(), changes[0] as never, "apply", { by: "you", text: "" }),
+    applyChange(ctx(), changes[0] as never, { by: "you", text: "" }),
   ).rejects.toThrow("the change does not apply");
 });
 

@@ -24,7 +24,7 @@ import type {
   TellReason,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
-import { ensureListener } from "../units.ts";
+import { ensureListener, stopListener } from "../units.ts";
 import { configuredApprover, takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
@@ -133,5 +133,12 @@ export const SEAMS: Seams = {
       routine.env,
     );
   },
-  async stopListener() {},
+  stopListener(routine) {
+    return stopListener(
+      routine.session,
+      routine.name,
+      routine.state,
+      routine.env,
+    );
+  },
 };

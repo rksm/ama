@@ -30,6 +30,7 @@ import {
 import { readProfile, send } from "../commands.ts";
 import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
+import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
 import { configuredApprover, decideChange } from "./change.ts";
 import {
@@ -500,17 +501,7 @@ async function startAgent(
     trial,
     harness,
   );
-  const repo = join(ctx.folder, "..");
-  await amaCommand(ctx, [
-    "workspace",
-    "create",
-    "--id",
-    WORKSPACE,
-    "--name",
-    WORKSPACE,
-    "--folder",
-    repo,
-  ]);
+  await ensureWorkspace(ctx);
   const options = {
     id: run.agent,
     name: `${ctx.name} run ${run.n}`,
@@ -524,6 +515,20 @@ async function startAgent(
     ...(guard && { guard }),
   };
   await amaCommand(ctx, ["agent", "start", "--json"], JSON.stringify(options));
+}
+
+/** Makes the workspace of the routines' agents, in the repo, when it is missing. */
+export async function ensureWorkspace(ctx: RoutineContext): Promise<void> {
+  await amaCommand(ctx, [
+    "workspace",
+    "create",
+    "--id",
+    WORKSPACE,
+    "--name",
+    WORKSPACE,
+    "--folder",
+    join(ctx.folder, ".."),
+  ]);
 }
 
 /**
@@ -693,15 +698,16 @@ export async function commitRun(
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
   const { commit } = await commitStaged(repo, kept, message, ctx.env);
   if (!commit) return { commit: null, log };
+  // After Robert's correction, what the run changed is what it learned.
   log.push({
     at: now,
     routine: name,
     kind: "change",
-    by: "run",
+    by: run.correction === undefined ? "run" : "correction",
     run: run.n,
     files: kept.map((p) => relative(name, p)),
     commit,
-    text: null,
+    text: run.correction ?? null,
   });
   return { commit, log };
 
@@ -756,6 +762,10 @@ export async function commitRun(
       );
       // Git's checkout replaces a link, a file, or a folder in a tracked
       // path's way, and writes through no link.
+      // lessismore: a nested repo that the routine tracks (a gitlink) keeps
+      // the commit that a run moved it to, and each run's end asks again;
+      // ama does not delete the nested repo, which may hold Robert's work.
+      // Revisit when a routine tracks a submodule.
       if (tracked.trim())
         await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
       else await removeInside(repo, path);
@@ -814,6 +824,12 @@ export async function forgetOldRuns(
   return forgotten;
 }
 
+/**
+ * The skill `routine` without its front matter. A run gets it in its first
+ * prompt, and no other agent lists it (`ama skill routine` prints it).
+ */
+const SKILL_TEXT = skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+
 /** The first prompt of a run (ROUTINES.org, "A run"). */
 export function firstPrompt(
   ctx: Pick<RoutineContext, "name" | "folder">,
@@ -823,21 +839,19 @@ export function firstPrompt(
   const time = (t: number) => new Date(t).toISOString();
   return `You are run ${run.n} of the routine ${ctx.name}, a standing task that ama starts without a prompt from Robert. Your folder is the routine's folder, ${ctx.folder}.
 
-Read ROUTINE.md, whose text below the settings holds your instructions, and memory.md, before you act. The skill \`routine\` lists your commands.
+${SKILL_TEXT}
 
-The events that woke you, as JSON:
+# The events that woke you, as JSON
 
 ${JSON.stringify(events, null, 1)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-You may change ROUTINE.md, memory.md, and the files in notes/. ama undoes a change to any other file of the folder after the run.
-
 End the run with its verdict and one line: ama routine done quiet|done|needs-you|failed "LINE"`;
 }
 
 const REMINDER =
-  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as the skill `routine` says.';
+  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as `ama skill routine` says.';
 
 function resumeNote(name: string, n: number): string {
   return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed "LINE".`;
