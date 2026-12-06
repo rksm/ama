@@ -92,7 +92,6 @@ import {
   type ProfileConfig,
   ROUTINE_PROFILE,
   ROUTINE_PROFILE_CONFIG,
-  routineConfigDir,
 } from "./profiles.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
@@ -1663,35 +1662,20 @@ async function branchFrom(
   return { record, branch, cut: { last: last.id, next: next.id } };
 }
 
-type ReadProfile = {
-  harness: Harness;
-  profile: Profile;
-  permissionMode: string | null;
-};
-
 /**
  * A profile of this machine's config.yaml by its name, with its permission
  * mode, or the whole profile, as JSON on stdin for "-" or as the object of
- * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones.
- * The routine profile gets its own config folder here, on the machine that
- * starts the agent, which ama makes in its state folder.
+ * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones,
+ * and over the routine runs' lean profile, which needs no line there.
  */
 async function readProfile(
   value: unknown,
   environment: Env,
-): Promise<ReadProfile> {
-  const read = await givenProfile(value, environment);
-  const folder = routineConfigDir(read.harness, read.profile, environment);
-  if (!folder) return read;
-  await mkdir(folder, { recursive: true });
-  const env = { ...read.profile.env, CLAUDE_CONFIG_DIR: folder };
-  return { ...read, profile: { ...read.profile, env } };
-}
-
-async function givenProfile(
-  value: unknown,
-  environment: Env,
-): Promise<ReadProfile> {
+): Promise<{
+  harness: Harness;
+  profile: Profile;
+  permissionMode: string | null;
+}> {
   if (typeof value === "string" && value !== "-") {
     const profiles: Record<string, ProfileConfig> = {
       [ROUTINE_PROFILE]: ROUTINE_PROFILE_CONFIG,

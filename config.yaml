@@ -313,8 +313,10 @@ clippy-profile: claude
 # its harness. Every machine also has the profile routine, which no list
 # of profiles shows: the lean profile of a routine's runs, Claude Code in
 # the mode that asks, with a bare config folder in ama's state folder
-# unless its env names CLAUDE_CONFIG_DIR. A profile routine here goes over
-# it. For example, a second Claude account:
+# unless its env names CLAUDE_CONFIG_DIR. A profile routine here replaces
+# it as any profile does: it names its harness, takes the left-out keys
+# from that harness's default, such as Claude's mode that asks nothing, and
+# shows in the lists. For example, a second Claude account:
 #   profiles:
 #     claude-work:
 #       harness: claude

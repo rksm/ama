@@ -31,7 +31,11 @@ import {
 } from "../conversation/read.ts";
 import { geminiDirFlag } from "../runner/antigravity.ts";
 import { isName } from "../runner/paths.ts";
-import type { ProfileConfig } from "../runner/profiles.ts";
+import {
+  type ProfileConfig,
+  ROUTINE_PROFILE,
+  ROUTINE_PROFILE_CONFIG,
+} from "../runner/profiles.ts";
 import type { Conversation } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { findMachine, labelError } from "../view/view.ts";
@@ -350,14 +354,19 @@ async function findSession(
 /**
  * The profile of a runner's agent as config.yaml has it now, or undefined
  * when config.yaml no longer names it for the agent's harness: a profile of
- * another harness cannot go on with the conversation.
+ * another harness cannot go on with the conversation. A routine's run has
+ * the lean profile, which every machine has without a line in config.yaml.
  */
 export function currentProfile(
   agent: RecordView,
   profiles: Record<string, ProfileConfig>,
 ): ProfileConfig | undefined {
   const name = agent.runner.profile;
-  const profile = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
+  const known: Record<string, ProfileConfig> = {
+    [ROUTINE_PROFILE]: ROUTINE_PROFILE_CONFIG,
+    ...profiles,
+  };
+  const profile = Object.hasOwn(known, name) ? known[name] : undefined;
   return profile?.harness === agent.harness ? profile : undefined;
 }
 
