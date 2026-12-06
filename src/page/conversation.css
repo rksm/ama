@@ -156,6 +156,7 @@
   /* Without issues, the MCP button only opens the dialog, which M-x also reaches. */
   .mode-line.fit-mcp #mcp:not(.failed, .needs-auth),
   .mode-line.fit-gauge .gauge,
+  .mode-line.fit-gauge .cache-cost,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,
   .mode-line.fit-workspace .workspace,
