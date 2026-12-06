@@ -164,7 +164,8 @@ export const USAGE = `Usage:
       which an agent's runner sets. With --standalone, the new agent takes
       the same from the agent that starts it, and names no parent: the
       dashboard lists it as an agent of its own, not as a sub-agent.
-      --guard, for a routine's run on Claude Code only, holds its sandbox,
+      --guard, for a routine's run or an agent that edits a routine, on
+      Claude Code only, holds its sandbox,
       Claude Code's settings, maxTurns, and maxBudgetUsd, which the agent
       gets at each start (ROUTINES.org, "The sandbox"). A branch keeps its
       parent's guard.

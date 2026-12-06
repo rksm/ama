@@ -202,20 +202,23 @@ Robert made the routine ${sandbox ? "in the sandbox: its runs write only their o
  * Edit(…) covers the file tools, Edit and Write, whose question shows the
  * diff. A Bash rule sees no redirect: in bypassPermissions, `echo >>
  * SANDBOX.yaml` passed both an ask and a deny rule (step 8's live check).
- * So a hook asks for each command whose input names the file, and a
- * failed hook blocks the command.
+ * So a hook asks for each command whose input names SANDBOX, also in a
+ * variable or a glob, and also for a read. When grep or sh fails, the
+ * hook fails, and its failure blocks the command.
  *
- * lessismore: a command that writes the file without naming it, such as a
- * script, asks nothing. Revisit when a keeper does that.
+ * lessismore: a command that writes the file without naming SANDBOX, such
+ * as `f=SAND; echo >> "../${f}BOX.yaml"`, asks nothing, and a settings file
+ * of the keeper's folder with disableAllHooks may turn the hook off.
+ * Revisit when a keeper does that.
  */
 export function sandboxAsks(repo: string): Guard {
   const file = join(repo, SANDBOX_FILE);
+  // No ' in the text, which the shell's quotes hold.
   const ask = JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "ask",
-      // No ' in the text, which the shell's quotes hold.
-      permissionDecisionReason: `${SANDBOX_FILE} changes only when Robert answers`,
+      permissionDecisionReason: `A command that names ${SANDBOX_FILE} asks Robert first`,
     },
   });
   return {
@@ -230,10 +233,11 @@ export function sandboxAsks(repo: string): Guard {
               {
                 type: "command",
                 // Exec form, so the hook needs no particular shell of Robert's.
+                // grep exits 0 for a match, 1 for none, and else failed.
                 command: "sh",
                 args: [
                   "-c",
-                  `if grep -q 'SANDBOX[.]yaml'; then printf '%s' '${ask}'; fi`,
+                  `grep -q SANDBOX; case $? in 0) printf '%s' '${ask}';; 1) ;; *) exit 1;; esac`,
                 ],
                 onFailure: "block",
               },

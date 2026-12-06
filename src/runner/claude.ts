@@ -1285,7 +1285,8 @@ const LOGIN = [
 ];
 
 /**
- * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
+ * The query's options for a routine's run (ROUTINES.org, "The sandbox"), or
+ * for an agent that edits a routine (D11): the
  * sandbox, the settings in the flag layer, which no settings file can
  * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
  * and no MCP server: the profile's config folder can allow every command

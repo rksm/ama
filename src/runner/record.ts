@@ -129,8 +129,9 @@ export interface AgentRecord {
    */
   merges?: MergeNote[];
   /**
-   * The walls and limits of a routine's run, which the Claude adapter sets
-   * at each start of the harness. Absent for any other agent.
+   * The walls and limits of a routine's run, or the rules of an agent that
+   * edits a routine (D11), which the Claude adapter sets at each start of
+   * the harness. Absent for any other agent.
    */
   guard?: Guard;
   /** Null while the agent is open. */
@@ -138,8 +139,8 @@ export interface AgentRecord {
 }
 
 /**
- * What a routine's run on Claude Code gets at each start (ROUTINES.org, "The
- * sandbox" and "A run"). With `sandbox`, the run reads no settings file and
+ * What a routine's run, or an agent that edits a routine (D11), gets on
+ * Claude Code at each start (ROUTINES.org, "The sandbox" and "A run"). With `sandbox`, the run reads no settings file and
  * no MCP server, so that neither its folder nor its profile's config folder
  * can add a hook, an MCP server, or a rule.
  */

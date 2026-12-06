@@ -10,8 +10,10 @@ test("the keeper's hook asks for a command that names SANDBOX.yaml, and only the
   expect(guard.settings?.permissions?.ask).toEqual(["Edit(//r/SANDBOX.yaml)"]);
   const [hook] = guard.settings?.hooks?.PreToolUse?.[0]?.hooks ?? [];
   if (hook?.type !== "command") throw new Error("no command hook");
-  const run = async (command: string) => {
-    const child = Bun.spawn([hook.command, ...(hook.args ?? [])], {
+  const run = async (command: string, env?: Record<string, string>) => {
+    const sh = Bun.which(hook.command) ?? hook.command;
+    const child = Bun.spawn([sh, ...(hook.args ?? [])], {
+      ...(env && { env }),
       stdin: new TextEncoder().encode(
         JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
       ),
@@ -21,11 +23,21 @@ test("the keeper's hook asks for a command that names SANDBOX.yaml, and only the
       new Response(child.stdout).text(),
       child.exited,
     ]);
-    expect(code).toBe(0);
-    return out;
+    return { out, code };
   };
-  expect(
-    JSON.parse(await run("echo 'x: {}' >> ../SANDBOX.yaml")),
-  ).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
-  expect(await run("echo note >> notes/a.txt")).toBe("");
+  const asks = { hookSpecificOutput: { permissionDecision: "ask" } };
+  for (const command of [
+    "echo 'x: {}' >> ../SANDBOX.yaml",
+    // The name in a variable.
+    `f=SANDBOX; echo 'x: {}' >> "../$f.yaml"`,
+  ]) {
+    const { out, code } = await run(command);
+    expect(code).toBe(0);
+    expect(JSON.parse(out)).toMatchObject(asks);
+  }
+  expect(await run("echo note >> notes/a.txt")).toEqual({ out: "", code: 0 });
+  // A grep that cannot run fails the hook, which then blocks the command.
+  expect((await run("echo x >> ../SANDBOX.yaml", { PATH: "/none" })).code).toBe(
+    1,
+  );
 });

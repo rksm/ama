@@ -1880,11 +1880,12 @@ export async function startRunner(
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
-        // Only Claude Code knows the sandbox (ROUTINES.org, D13).
-        if (record.guard?.sandbox && profile.harness !== "claude") {
+        // Only Claude Code knows the guard: a routine's sandbox (D13), and
+        // the keeper's question before a write to SANDBOX.yaml (D11).
+        if (record.guard && profile.harness !== "claude") {
           return refuse(
             "bad_request",
-            "a sandboxed routine's run stays on Claude Code",
+            "an agent with a routine's guard stays on Claude Code",
           );
         }
         if (profile.name === record.profile.name) {
