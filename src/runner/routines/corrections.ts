@@ -271,7 +271,8 @@ export async function undo(
       const patch = await git(repo, ["diff", "--binary", ...range], ctx.env);
       // git apply takes the patch from a file; .git holds it out of the tree.
       const file = join(repo, ".git", `ama-undo-${process.pid}.patch`);
-      await writeFile(file, patch);
+      // A new file, never one that a link in its place points to.
+      await writeFile(file, patch, { flag: "wx" });
       try {
         await git(repo, ["apply", "-R", file], ctx.env).catch((err) => {
           throw new Error(

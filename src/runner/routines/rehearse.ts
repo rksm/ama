@@ -6,7 +6,7 @@
 // working folder, so that the keeper rehearses a change before its commit.
 
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -280,6 +280,10 @@ async function readTests(file: string): Promise<TestEvent[]> {
 async function checkNow(
   ctx: RoutineContext,
 ): Promise<{ lines: EventLine[]; failure: string | null } | null> {
+  // cp would copy a link in the folder's place as a link, and the writes
+  // into the copy would go where it points.
+  if (!(await lstat(ctx.folder)).isDirectory())
+    throw new Error(`${ctx.folder} is no folder`);
   if (!(await Bun.file(join(ctx.folder, WATCH)).exists())) return null;
   const scratch = await mkdtemp(join(tmpdir(), "ama-rehearse-"));
   try {

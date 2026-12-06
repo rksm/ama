@@ -7,8 +7,10 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -222,4 +224,20 @@ test("a failed triage call of a recorded event leaves no weekly rate", async () 
   expect(r.funnel.failed).toBe(1);
   expect(r.recorded.unjudged).toBe(1);
   expect(r.cost.perWeek).toBeNull();
+});
+
+test("a link in the routine's folder's place is refused, and its target stays as it was", async () => {
+  await createRoutine(m.repo, "real", m.env);
+  const elsewhere = join(dir, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(
+    join(elsewhere, "ROUTINE.md"),
+    "---\nevery: 5m\n---\nWatch.\n",
+  );
+  await writeFile(join(elsewhere, "watch"), "#!/bin/sh\n");
+  await chmod(join(elsewhere, "watch"), 0o755);
+  await symlink(elsewhere, join(m.repo, "linked"));
+  const ctx = routineContext(m, "linked");
+  await expect(rehearse(ctx, seams)).rejects.toThrow("is no folder");
+  expect((await readdir(elsewhere)).sort()).toEqual(["ROUTINE.md", "watch"]);
 });

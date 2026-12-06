@@ -3,7 +3,7 @@
 // keeper and the corrections' agents on the fake harness.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { routineCommand } from "./commands.ts";
@@ -64,6 +64,16 @@ test("create refuses an existing name, an old entry, and SANDBOX.yaml changes, b
   );
   expect(await head()).toBe(before);
   expect(await sandbox()).toBe("guard:\n  domains: [x.org]\n");
+
+  // A link in SANDBOX.yaml's place, whose target the entry would change.
+  const target = join(dir, "elsewhere.yaml");
+  await writeFile(target, "");
+  await rm(join(m.repo, SANDBOX_FILE));
+  await symlink(target, join(m.repo, SANDBOX_FILE));
+  expect(await routineCommand(["create", "new", "--no-sandbox"], m.env)).toBe(
+    1,
+  );
+  expect(await Bun.file(target).text()).toBe("");
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {

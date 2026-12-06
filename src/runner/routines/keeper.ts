@@ -6,7 +6,7 @@
 // entries in the log book name the keeper.
 
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keeperId, type RoutineRecord } from "../../view/routines.ts";
 import { shownRecord } from "../units.ts";
@@ -59,6 +59,9 @@ export async function createWithKeeper(
         `ama keeps the state of an old routine ${ctx.name} in ${ctx.state}: remove it first`,
       );
     const file = join(repo, SANDBOX_FILE);
+    // The write below would go where a link in the file's place points.
+    if ((await lstat(file).catch(() => null))?.isFile() === false)
+      throw new Error(`${SANDBOX_FILE} is no file`);
     const text = await Bun.file(file)
       .text()
       .catch(() => "");
