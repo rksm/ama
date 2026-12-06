@@ -143,10 +143,12 @@ export function machineRoutines(
   return {
     async list(target) {
       const out = await routine(target, ["list", "--json"]);
+      // A machine whose ama predates the field prints no unknown: none
+      // waits there, until its live sync brings the field.
       return out
         .split("\n")
         .filter((line) => line.trim())
-        .map((line) => JSON.parse(line) as RoutineView);
+        .map((line) => ({ unknown: [], ...JSON.parse(line) }) as RoutineView);
     },
     pause: (target, name, until) =>
       action(target, [
@@ -387,6 +389,9 @@ export class Routines {
     try {
       answer = await call;
     } catch (err) {
+      // A failed action may have changed the routine too, as an allow
+      // whose rule holds while its answer failed.
+      await this.load(target);
       return errorResponse(502, errorMessage(err));
     }
     // A start and a talk to the keeper answer the keeper too, whose

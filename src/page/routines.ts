@@ -96,7 +96,13 @@ function note(view: RoutineView): string {
     return `<span class="bad">broken: ${esc(r.broken.reason)}</span>`;
   if (view.state === "asks") {
     const run = openRun(view);
-    return `<span class="asks">${run ? `run ${run.n} asks` : "a script change asks"}</span>`;
+    const action = view.unknown[0];
+    const why = run
+      ? `run ${run.n} asks`
+      : !view.changes.some((c) => c.state === "asks") && action
+        ? `${action.key}: did it happen?`
+        : "a script change asks";
+    return `<span class="asks">${esc(why)}</span>`;
   }
   if (view.state === "waiting") return esc(waitNote(view) ?? "");
   if (view.state === "late") return "late: no check since its time";

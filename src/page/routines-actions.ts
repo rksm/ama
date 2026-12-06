@@ -35,6 +35,24 @@ export async function routineAction(
   }
 }
 
+/** Robert's word on an outside action of unknown outcome (P8): it happened, or it did not. */
+export function markAction(
+  view: RoutineView,
+  key: string,
+  done: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  return routineAction(
+    view,
+    "mark",
+    { key, done },
+    done
+      ? `Marked ${key} as done: it does not run again`
+      : `Marked ${key} as not done: the next run that names it runs it`,
+    signal,
+  );
+}
+
 /** Reads the routines again, as g does. */
 export async function reloadRoutines(signal: AbortSignal): Promise<void> {
   try {

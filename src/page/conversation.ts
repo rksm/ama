@@ -2321,13 +2321,15 @@ export function openConversation(
       toggleMenu("quota", showQuotaMenu),
     );
     byId("folder").addEventListener("click", copyFolder);
-    byId("run-verdict").addEventListener("click", (e) =>
-      allowForRoutine(
-        e,
-        shownAgent().machine,
-        agentMessage?.agent?.record.runner.routine,
-        signal,
-      ),
+    byId("run-verdict").addEventListener(
+      "click",
+      (e) =>
+        void allowForRoutine(
+          e,
+          shownAgent().machine,
+          agentMessage?.agent?.record.runner.routine,
+          signal,
+        ),
     );
 
     /** Opens a segment's menu, or closes it when it is open. */

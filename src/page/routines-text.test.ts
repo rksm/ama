@@ -14,6 +14,9 @@ test("what waits: bike-watch's open question and its script change, and infra-gu
   const routines = fixtureRoutines(now);
   for (const c of routines.flatMap((r) => r.changes)) c.state = "applied";
   expect(counts(json(routines)).waits).toBe(2);
+  // An unknown action counts also once its entry has left the log.
+  for (const r of routines) r.log = r.log.filter((e) => e.kind !== "unknown");
+  expect(counts(json(routines)).waits).toBe(2);
   for (const r of routines) r.unknown = [];
   expect(counts(json(routines)).waits).toBe(1);
 });

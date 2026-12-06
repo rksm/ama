@@ -315,6 +315,8 @@ test("a run that asks for a permission offers allow for this routine in its verd
     `document.querySelector("${allow}").dataset.allow`,
   );
   await js(`document.querySelector("${allow}").click()`);
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
   expect(await sentNext("allow")).toEqual({
     action: "allow",
     name: "bike-watch",

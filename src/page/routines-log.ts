@@ -42,7 +42,11 @@ import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES_LOG } from "./keys.ts";
 import { openPalette } from "./palette.ts";
-import { reloadRoutines, routineAction } from "./routines-actions.ts";
+import {
+  markAction,
+  reloadRoutines,
+  routineAction,
+} from "./routines-actions.ts";
 import { askCorrection } from "./routines-forms.ts";
 import {
   clock,
@@ -195,15 +199,7 @@ export function openRoutinesLog(
     /** Robert's word on an outside action that may have run (P8). */
     function markChoices(view: RoutineView, key: string): Choice[] {
       const send = (done: boolean) => () =>
-        void routineAction(
-          view,
-          "mark",
-          { key, done },
-          done
-            ? `Marked ${key} as done: it does not run again`
-            : `Marked ${key} as not done: the next run that names it runs it`,
-          signal,
-        );
+        void markAction(view, key, done, signal);
       return [
         { label: "it happened", send: send(true) },
         { label: "it did not", send: send(false) },

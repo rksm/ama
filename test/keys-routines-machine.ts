@@ -270,6 +270,12 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
   const allow = ".conversation #run-verdict [data-allow]";
   await slowly(`!!document.querySelector("${allow}")`);
   await js(`document.querySelector("${allow}").click()`);
+  // A confirm shows the rule that goes into may.run first.
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  expect(await text("dialog:has(#confirm-question) [data-title]")).toBe(
+    "make test",
+  );
+  await press("y");
   await slowly(errand(`v.settings.may.run.includes("make test")`));
   await waitFor(
     async () =>
@@ -290,7 +296,7 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
     ].join("\n"),
   );
   const view = await routineView();
-  expect(view?.unknown).toEqual(["mail-1"]);
+  expect(view?.unknown.map((a) => [a.key, a.run])).toEqual([["mail-1", 2]]);
   expect(view?.changes.map((c) => c.state)).toEqual(["asks"]);
 
   // The log book asks whether mail-1 happened.

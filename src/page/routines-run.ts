@@ -11,6 +11,7 @@ import type { RequestView } from "../runner/record.ts";
 import type { RoutineRun, RoutineView, Verdict } from "../view/routines.ts";
 import { logAddress, routineAddress, routineKey } from "../view/routines.ts";
 import { askText } from "../view/view.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import { esc } from "./html.ts";
 import { routineAction } from "./routines-actions.ts";
 import { clock, dollars, runOf } from "./routines-text.ts";
@@ -38,37 +39,67 @@ export function runBlocks(
 ): { woke: string; verdict: string } {
   const found = runOf(store.routines, machine, link);
   if (!found) return { woke: "", verdict: "" };
-  // The machine allows a command, which Claude Code's question about a
-  // Bash call names (ama routine allow).
-  const permission =
-    question &&
-    "kind" in question &&
-    question.kind === "permission" &&
-    question.tool === "Bash"
-      ? question
-      : null;
+  const command = askedCommand(question);
   return {
     woke: woke(found.view, found.run),
     verdict:
       verdict(found.view, found.run) +
-      (permission
-        ? `<p class="allow">It asks: ${esc(askText(permission))} <button type="button" class="seg go" data-allow="${esc(permission.callId)}" title="Yes, and write the command into may.run in ROUTINE.md, so later runs do it without asking">allow for this routine</button></p>`
+      (question && command
+        ? `<p class="allow">It asks: ${esc(askText(question))} <button type="button" class="seg go" data-allow="${esc(question.callId)}" data-rule="${esc(command)}" title="Yes, and write the command into may.run in ROUTINE.md, so later runs do it without asking">allow for this routine</button></p>`
         : ""),
   };
 }
 
-/** A click in the verdict block: its "allow for this routine" sends the allow (P10). */
-export function allowForRoutine(
+/**
+ * The command of a permission that the machine can allow: Claude Code's
+ * question about a Bash call names it after its title, and ama routine
+ * allow takes it only on one line.
+ */
+function askedCommand(
+  question: PendingQuestion | RequestView | null,
+): string | null {
+  if (
+    !question ||
+    !("kind" in question) ||
+    question.kind !== "permission" ||
+    question.tool !== "Bash"
+  )
+    return null;
+  const command = (question.questions[0]?.question ?? "")
+    .split("\n\n")
+    .slice(1)
+    .join("\n\n")
+    .trim();
+  return command && !command.includes("\n") ? command : null;
+}
+
+/**
+ * A click in the verdict block: its "allow for this routine" shows the rule
+ * that goes into may.run, and sends the allow on a yes (P10).
+ */
+export async function allowForRoutine(
   e: MouseEvent,
   machine: string,
   link: { name: string; run: number } | undefined,
   signal: AbortSignal,
-): void {
-  const request = (e.target as Element).closest<HTMLElement>("[data-allow]")
-    ?.dataset.allow;
+): Promise<void> {
+  const button = (e.target as Element).closest<HTMLElement>("[data-allow]");
+  const request = button?.dataset.allow;
+  const rule = button?.dataset.rule ?? "";
   const found = runOf(store.routines, machine, link);
   if (!request || !found) return;
-  void routineAction(
+  // Claude Code reads a * in a rule as any text, also a shell glob's.
+  const yes = await askConfirm(
+    {
+      question: `Allow this command for ${found.view.name}?`,
+      title: rule,
+      detail: `Later runs run it without asking${rule.includes("*") ? ", and its * matches any text, such as more arguments" : ""}. "take out" on the opened routine takes it back.`,
+      yes: "Allow",
+    },
+    signal,
+  );
+  if (!yes) return;
+  await routineAction(
     found.view,
     "allow",
     { run: found.run.n, request },

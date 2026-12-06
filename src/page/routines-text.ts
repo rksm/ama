@@ -145,7 +145,7 @@ export const openRun = (view: RoutineView) =>
     ? undefined
     : view.runs.find((r) => r.n === view.record?.openRun);
 
-/** Whether an entry waits for Robert: an open run's question, or a script change that asks. */
+/** Whether an entry waits for Robert: an open run's question, a script change that asks, or an outside action of unknown outcome. */
 export function waits(entry: LogEntry, view: RoutineView): boolean {
   if (entry.kind === "run")
     return entry.verdict === "needs-you" && openRun(view)?.n === entry.run;
@@ -153,7 +153,8 @@ export function waits(entry: LogEntry, view: RoutineView): boolean {
     return view.changes.some(
       (c) => c.id === entry.change && c.state === "asks",
     );
-  if (entry.kind === "unknown") return view.unknown.includes(entry.key);
+  if (entry.kind === "unknown")
+    return view.unknown.some((a) => a.key === entry.key && a.run === entry.run);
   return false;
 }
 
@@ -167,11 +168,17 @@ export const isNew = (entry: LogEntry, view: RoutineView) =>
 export function counts(json: RoutinesJson): { waits: number; new: number } {
   let w = 0;
   let n = 0;
-  for (const view of json.routines)
+  for (const view of json.routines) {
+    // The changes and actions count from the view, also once their entry
+    // has left the log's newest lines.
+    w +=
+      view.changes.filter((c) => c.state === "asks").length +
+      view.unknown.length;
     for (const entry of view.log) {
-      if (waits(entry, view)) w++;
+      if (entry.kind === "run" && waits(entry, view)) w++;
       if (isNew(entry, view)) n++;
     }
+  }
   return { waits: w, new: n };
 }
 

@@ -49,6 +49,8 @@ export function fixtureRoutinesBackend(
       view.settings,
       at,
       open?.verdict ?? null,
+      view.changes.filter((c) => c.state === "asks").length +
+        view.unknown.length,
     );
   }
 
@@ -137,14 +139,16 @@ export function fixtureRoutinesBackend(
     disallow: async (target, name, rule) => {
       sent.push({ action: "disallow", name, args: [rule] });
       const may = find(target, name).settings?.may;
-      if (may) may.run = may.run.filter((r) => r !== rule);
+      if (!may?.run.includes(rule))
+        throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
+      may.run = may.run.filter((r) => r !== rule);
     },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });
       const view = find(target, name);
-      if (!view.unknown.includes(key))
+      if (!view.unknown.some((a) => a.key === key))
         throw new Error(`no action ${key} waits for a mark`);
-      view.unknown = view.unknown.filter((k) => k !== key);
+      view.unknown = view.unknown.filter((a) => a.key !== key);
       did(view, "mark", `marked ${key} as ${done ? "done" : "not-done"}`);
     },
   };

@@ -4,9 +4,10 @@
 // routine's settings as segments, the trial's switch, the funnel of the
 // last 7 days by stage with the reasons of each drop, the last checks with
 // the reason of each that did not run, the script changes that wait for
-// Robert with the approver's verdict (P21), its sandbox entry, each line of
-// what it may do by itself, which Robert can take out (P10), its file, its
-// memory, and its keeper.
+// Robert with the approver's verdict (P21), the outside actions of unknown
+// outcome, which ask whether they happened (P8), its sandbox entry, what it
+// may do by itself, whose rules of may.run Robert can take out (P10), its
+// file, its memory, and its keeper.
 //
 // It is a page module as frame.ts says. The buffer holds the routine's key;
 // the routine is the store's. Each view has its selection, over the lines
@@ -43,6 +44,7 @@ import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
   keeperOpen,
+  markAction,
   pauseOrResume,
   reloadRoutines,
   routineAction,
@@ -128,6 +130,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         trial(view, now),
         funnelSection(view, now),
         changes(view),
+        unknown(view),
         checks(view, now),
         sandbox(view),
         files(view),
@@ -313,6 +316,17 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         .join("")}`;
     }
 
+    /** The outside actions of unknown outcome, which ask whether they happened (P8). */
+    function unknown(view: RoutineView): string {
+      if (!view.unknown.length) return "";
+      return `<h2 class="section">Unknown outcomes <span class="what">wait for you</span></h2>${view.unknown
+        .map(
+          (a) =>
+            `<div class="fact line" data-key="unknown ${esc(a.key)}" data-unknown="${esc(a.key)}"><span class="name">${esc(a.key)}</span><span class="note">run ${a.run}: <code>${esc(a.command.join(" "))}</code> may have run: a crash cut it. Check whether it happened. <span class="segs"><button type="button" class="seg go" data-act="happened">it happened</button> <button type="button" class="seg" data-act="not-happened">it did not</button></span></span></div>`,
+        )
+        .join("")}`;
+    }
+
     function answerChange(view: RoutineView, change: string, apply: boolean) {
       void routineAction(
         view,
@@ -408,7 +422,23 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         if (line === "keeper") void talkToKeeper(root, view, signal);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
         else if (el?.dataset.may) void takeOut(view, el.dataset.may);
-        else if (el?.dataset.change) {
+        else if (el?.dataset.unknown) {
+          const key = el.dataset.unknown;
+          openPalette(
+            [
+              {
+                label: "it happened",
+                run: () => void markAction(view, key, true, signal),
+              },
+              {
+                label: "it did not",
+                run: () => void markAction(view, key, false, signal),
+              },
+            ],
+            `Did ${key} happen?`,
+            { signal },
+          );
+        } else if (el?.dataset.change) {
           const change = el.dataset.change;
           openPalette(
             [
@@ -466,6 +496,11 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
           void takeOut(view, el.dataset.may);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
           answerChange(view, el.dataset.change, act === "apply");
+        else if (
+          el.dataset.unknown &&
+          (act === "happened" || act === "not-happened")
+        )
+          void markAction(view, el.dataset.unknown, act === "happened", signal);
       },
       { signal },
     );

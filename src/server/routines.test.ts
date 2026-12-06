@@ -238,7 +238,10 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   } as unknown as MachineClient;
   const backend = machineRoutines(new Map([["agent-1", client]]));
   const [, remote] = targets as [Target, Target];
-  expect((await backend.list(remote)).map((r) => r.name)).toEqual(["a", "b"]);
+  const listed = await backend.list(remote);
+  expect(listed.map((r) => r.name)).toEqual(["a", "b"]);
+  // A machine whose ama predates unknown has none waiting.
+  expect(listed[0]?.unknown).toEqual([]);
   await backend.pause(remote, "a", 5);
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);
