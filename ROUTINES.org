@@ -264,7 +264,7 @@ The tick depends on nothing but the machine: it runs without the dashboard serve
 
 The tick starts the run as an agent with the ID =<routine>-r<n>=, in the routine's folder, with the routine's profile, model, and effort (D21). The agent's record names its routine and its run, as a worker's record names its parent. The overview hides such an agent unless it waits for Robert (D4).
 
-The first prompt names the routine and the run, holds the events as JSON, and says when the check was planned and when it ran. It tells the agent to read =ROUTINE.md= and =memory.md=, and to end with a verdict. Every harness gets a skill ~routine~ with the commands, as it gets ~spawn~ and ~show~ today.
+The first prompt names the routine and the run, holds the events as JSON, and says when the check was planned and when it ran. It tells the agent to read =ROUTINE.md= and =memory.md=, and to end with a verdict. The prompt also holds the text of the skill ~routine~ with a run's commands, which ~ama skill routine~ prints too. The skill stays out of the list that every agent gets, so that no other agent of Robert's carries it (the meta agent's change of 2026-12-06, after his trim of the skill lists that day; the first build gave it to every agent).
 
 | Verdict | Meaning | What follows |
 |---------+---------+--------------|
