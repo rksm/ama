@@ -118,6 +118,8 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { outboxDir } from "./routines/outbox.ts";
+import { routineStateDir } from "./routines/store.ts";
 import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
@@ -1069,6 +1071,14 @@ export async function startRunner(
               AMA_AGENT: record.id,
               AMA_SESSION: record.session,
               AMA_WORKSPACE: record.workspace.id,
+              // A run's commands find their outbox here alone: a login
+              // profile can set AMA_SESSION to another session (P26).
+              ...(record.routine && {
+                AMA_ROUTINE_OUTBOX: outboxDir(
+                  routineStateDir(record.session, record.routine.name, env),
+                  record.routine.run,
+                ),
+              }),
             },
             log,
           });
