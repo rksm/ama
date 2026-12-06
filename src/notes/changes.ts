@@ -130,13 +130,17 @@ export function editNote(
   });
 }
 
-/** The accept of an edit of a whole file (D33, "The accept"): merged by lines with the file as it is now. */
+/**
+ * The accept of an edit of a whole file (D33, "The accept"): merged by
+ * lines with the file as it is now. An edit that started empty may make
+ * inbox.org, as a capture there does (D30).
+ */
 export function acceptFile(
   folder: Folder,
   file: string,
   edit: Edit,
 ): Promise<Result> {
-  return changeFile(folder, file, false, async (org) => {
+  return changeFile(folder, file, edit.start === "", async (org) => {
     const merged = await mergeTexts(edit.start, edit.edited, org.text);
     return merged.conflict
       ? { kind: "overlap", text: merged.text, base: org.text, texts: {} }

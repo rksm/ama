@@ -264,9 +264,11 @@ export class OrgNotes {
     const file = this.files.get(path);
     if (file) return { path, text: file.org.text, version: file.version };
     const problem = this.problemOf(path);
-    return problem
-      ? { status: 409, error: problem }
-      : { status: 404, error: `there is no notes file ${path}` };
+    if (problem) return { status: 409, error: problem };
+    // ama makes inbox.org at its first note, so until then it reads empty,
+    // and a capture can go there (ORG-NOTES.org, D30).
+    if (path === INBOX) return { path, text: "", version: textVersion("") };
+    return { status: 404, error: `there is no notes file ${path}` };
   }
 
   /**

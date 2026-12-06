@@ -234,7 +234,8 @@ test(
     const moved = await next();
     expect(moved.full).toBe(true);
     expect(titles(moved)).toEqual(["Moved"]);
-    expect(org.file("inbox.org")).toMatchObject({ status: 404 });
+    // inbox.org reads empty until its first note.
+    expect(org.file("inbox.org")).toMatchObject({ text: "" });
     // The first folder's watch has ended: a change there tells nothing.
     putOld("inbox.org", tied("Late"));
     putOld("moved.org", tied("Moved again"), other);
@@ -913,7 +914,7 @@ test(
       400,
     );
     expect(
-      (await post("file", { path: "gone.org", start: "", edited: "x" }))[1],
+      (await post("file", { path: "gone.org", start: "x", edited: "y" }))[1],
     ).toEqual({ kind: "changed", error: "gone.org is not there", files: [] });
   },
   SLOW,
