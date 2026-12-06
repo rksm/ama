@@ -10,9 +10,9 @@
 // applies or rejects it.
 //
 // Every change, also one that the run's end undid (P18), is a diff from
-// the repo, which `git apply --index` puts in place: git writes through no
-// link, and only to the change's file. ama applies only while no run is
-// open, so nothing of a run goes into the commit.
+// the repo. ama commits it from an index of its own, so nothing of the
+// working file goes into the commit, and then git's checkout puts the file
+// in place, through no link.
 
 import { chmod, lstat, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ import {
   readRoutineAtHead,
   stagedRoutineError,
 } from "./files.ts";
-import { commitStaged, git, withRepo } from "./git.ts";
+import { commitApart, git, withRepo } from "./git.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { loadedOrHiding } from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
@@ -281,14 +281,16 @@ export async function decideChanges(
   approver: () => Approver | null,
   tell: Seams["tell"],
 ): Promise<void> {
-  const waiting = (await readChanges(ctx.state)).filter(
-    (c) => c.run === run && c.state === "asks",
-  );
-  if (waiting.length === 0) return;
+  // The first changes of the run, oldest first, also those decided
+  // before, so that a second pass sends no more to the approver.
+  const ofRun = (await readChanges(ctx.state)).filter((c) => c.run === run);
+  const asks = (changes: ScriptChange[]) =>
+    changes.filter((c) => c.state === "asks");
+  const first = asks(ofRun.slice(0, MOST_CHANGES));
+  const rest = asks(ofRun.slice(MOST_CHANGES)).length;
+  if (first.length === 0 && rest === 0) return;
   const named = approver();
-  for (const change of waiting.slice(0, MOST_CHANGES))
-    await decideChange(ctx, change, named, tell);
-  const rest = waiting.length - MOST_CHANGES;
+  for (const change of first) await decideChange(ctx, change, named, tell);
   if (rest > 0)
     await tell(ctx, {
       why: "change",
@@ -358,11 +360,16 @@ export function configuredApprover(ctx: RoutineContext): Approver | null {
 }
 
 /**
- * Puts a change in place, commits it, and writes the change's new state
+ * Commits a change and puts it in place, and writes the change's new state
  * and the log book's entry, whose commit `ama routine undo` takes back.
- * Call it only while no run of the routine is open: the commit takes the
- * working file. Throws when the file changed since, a ROUTINE.md would
- * not be one that the tick takes, or the routine's folder is a link.
+ * The commit comes from the diff alone, never from the working file, which
+ * a process that a run left behind may still write. Throws when the file
+ * changed since, a ROUTINE.md would not be one that the tick takes, or the
+ * routine's folder is a link.
+ *
+ * lessismore: a crash between the commit and the change's state leaves it
+ * asking, and the next try finds that it does not apply. Revisit when a
+ * change waits although HEAD holds it.
  */
 export async function applyChange(
   ctx: Pick<RoutineContext, "name" | "folder" | "state" | "env">,
@@ -376,26 +383,34 @@ export async function applyChange(
     throw new Error(`${name}'s folder is a link or a file`);
   const message = `Change ${path} (${change.id}): ${log.text}`;
   const commit = await withRepo(repo, async () => {
-    // .git holds the diff out of every run's reach; a new file, never one
-    // that a link in its place points to.
-    const diff = join(repo, ".git", `ama-change-${process.pid}.diff`);
-    await writeFile(diff, change.diff, { flag: "wx" });
-    try {
-      await git(repo, ["apply", "--index", `--include=${path}`, diff], env);
-    } catch (err) {
-      throw new Error(`the change does not apply: ${errorMessage(err)}`);
-    } finally {
-      await rm(diff, { force: true });
-    }
-    // As the run's end: the tick must take the ROUTINE.md.
-    const error =
-      change.file === ROUTINE_FILE &&
-      (await stagedRoutineError(repo, name, env));
-    if (error) {
-      await git(repo, ["checkout", "HEAD", "--", path], env);
-      throw new Error(`the change does not apply: ${error}`);
-    }
-    return (await commitStaged(repo, [path], message, env)).commit;
+    const made = await commitApart(
+      repo,
+      path,
+      message,
+      env,
+      async (own, temp) => {
+        const diff = join(temp, "diff");
+        await writeFile(diff, change.diff);
+        try {
+          await git(
+            repo,
+            ["apply", "--cached", `--include=${path}`, diff],
+            env,
+            own,
+          );
+        } catch (err) {
+          throw new Error(`the change does not apply: ${errorMessage(err)}`);
+        }
+        // As at the run's end: the tick must take the ROUTINE.md.
+        const error =
+          change.file === ROUTINE_FILE &&
+          (await stagedRoutineError(repo, name, env, own));
+        if (error) throw new Error(`the change does not apply: ${error}`);
+      },
+    );
+    // Git's checkout writes through no link.
+    if (made) await git(repo, ["checkout", "HEAD", "--", path], env);
+    return made;
   });
   if (!commit) throw new Error("the change does not apply: it changes nothing");
   const done: ScriptChange = { ...change, state: "applied", commit };

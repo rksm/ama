@@ -244,19 +244,22 @@ export async function readRoutineAtHead(
 }
 
 /**
- * Why the routine's ROUTINE.md in git's index is not one that the tick
- * would take once committed, or null: it must be a file, not a link, and
- * parse and name its limits (D27).
+ * Why the routine's ROUTINE.md in git's index, or in the index `own`
+ * names, is not one that the tick would take once committed, or null: it
+ * must be a file, not a link, and parse and name its limits (D27).
  */
 export async function stagedRoutineError(
   repo: string,
   name: string,
   env: Env,
+  own: { index?: string } = {},
 ): Promise<string | null> {
   const path = `${name}/${ROUTINE_FILE}`;
   // Each entry is "<mode> <hash> <stage>\t<path>"; a folder of that name
   // shows the paths under it.
-  const entries = (await git(repo, ["ls-files", "-s", "-z", "--", path], env))
+  const entries = (
+    await git(repo, ["ls-files", "-s", "-z", "--", path], env, own)
+  )
     .split("\0")
     .filter(Boolean);
   const [entry] = entries;
@@ -267,7 +270,7 @@ export async function stagedRoutineError(
   )
     return `${ROUTINE_FILE} is no file`;
   const read = routineOf(
-    await git(repo, ["show", `:${path}`], env).catch(() => null),
+    await git(repo, ["show", `:${path}`], env, own).catch(() => null),
   );
   if (!read.settings) return read.error;
   const missing = missingLimits(read.settings);

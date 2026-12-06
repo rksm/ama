@@ -3,7 +3,7 @@
 // Paths are literal, since a run names its files, and no excludes file of
 // the machine hides a file that a run wrote.
 
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Env } from "../paths.ts";
 import { withLock } from "./store.ts";
@@ -100,22 +100,51 @@ export async function commitStaged(
 }
 
 /**
- * Commits `text` as the file `path` onto HEAD from an index of ama's own:
- * neither the working file nor the repo's index goes into the commit, so a
- * run that writes the file meanwhile changes nothing of it. The repo's
- * index then takes the path from the commit. Returns the short commit, or
- * null when the text is HEAD's. Call it under withRepo.
+ * Commits what `stage` puts into an index of ama's own onto HEAD. `stage`
+ * gets the options that point git at that index, and a new folder in .git
+ * for its files, out of every run's reach. Neither a working file nor the
+ * repo's index goes into the commit, so a process that writes the file
+ * meanwhile changes nothing of it. The repo's index then takes `path` from
+ * the commit. Returns the short commit, or null when nothing changed.
+ * Call it under withRepo.
  */
-export async function commitText(
+export async function commitApart(
+  repo: string,
+  path: string,
+  message: string,
+  env: Env,
+  stage: (own: { index: string }, folder: string) => Promise<void>,
+): Promise<string | null> {
+  // A fresh folder each time, so a crash leaves no index lock in the way.
+  const folder = await mkdtemp(join(repo, ".git", "ama-commit-"));
+  const own = { index: join(folder, "index") };
+  try {
+    const head = (await git(repo, ["rev-parse", "HEAD"], env)).trim();
+    await git(repo, ["read-tree", head], env, own);
+    await stage(own, folder);
+    const tree = (await git(repo, ["write-tree"], env, own)).trim();
+    if (tree === (await git(repo, ["rev-parse", `${head}^{tree}`], env)).trim())
+      return null;
+    const commit = (
+      await git(repo, ["commit-tree", tree, "-p", head, "-m", message], env)
+    ).trim();
+    await git(repo, ["update-ref", "HEAD", commit, head], env);
+    await git(repo, ["reset", "--quiet", "--", path], env);
+    return (await git(repo, ["rev-parse", "--short", commit], env)).trim();
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/** Commits `text` as the file `path` onto HEAD, as commitApart does. */
+export function commitText(
   repo: string,
   path: string,
   text: string,
   message: string,
   env: Env,
 ): Promise<string | null> {
-  const own = { index: join(repo, ".git", "ama-index") };
-  try {
-    await git(repo, ["read-tree", "HEAD"], env, own);
+  return commitApart(repo, path, message, env, async (own) => {
     const blob = await git(repo, ["hash-object", "-w", "--stdin"], env, {
       input: text,
     });
@@ -133,19 +162,7 @@ export async function commitText(
       env,
       own,
     );
-    const tree = (await git(repo, ["write-tree"], env, own)).trim();
-    const head = (await git(repo, ["rev-parse", "HEAD"], env)).trim();
-    if (tree === (await git(repo, ["rev-parse", "HEAD^{tree}"], env)).trim())
-      return null;
-    const commit = (
-      await git(repo, ["commit-tree", tree, "-p", head, "-m", message], env)
-    ).trim();
-    await git(repo, ["update-ref", "HEAD", commit, head], env);
-    await git(repo, ["reset", "--quiet", "--", path], env);
-    return (await git(repo, ["rev-parse", "--short", commit], env)).trim();
-  } finally {
-    await rm(own.index, { force: true });
-  }
+  });
 }
 
 /**

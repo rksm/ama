@@ -576,6 +576,8 @@ async function finishRun(
       const why = `its folder is ${info ? "a link or a file" : "gone"}, so ama commits nothing of it`;
       if (run.line !== why)
         await setVerdict(ctx, run, "failed", why, seams, now);
+      // Its requests wait for Robert, with no approver.
+      await decideChanges(ctx, run.n, () => null, seams.tell);
       return true;
     }
     const { commit, log } = await withRepo(repo, () =>

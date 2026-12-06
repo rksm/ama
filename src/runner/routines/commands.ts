@@ -885,8 +885,9 @@ async function change(
 /**
  * Changes may.run of the routine's ROUTINE.md and commits only that, also
  * while a run is open: the commit takes the last commit's file with the
- * change, and the folder's file keeps its other changes, such as a run's,
- * for their own commit. The log book gets the change.
+ * change, and the folder's file gets the change too and keeps its other
+ * changes, such as a run's, for their own commit. A folder's file that
+ * cannot take the change refuses it. The log book gets the change.
  */
 async function changeMay(
   m: Machine,
@@ -904,18 +905,9 @@ async function changeMay(
     const head = await atHead(m.repo, file, m.env);
     if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = edit(mayCommands(head));
-    // An open run may write its ROUTINE.md: the commit takes none of it.
-    const commit = await commitText(
-      m.repo,
-      file,
-      withMayCommands(head, may),
-      text,
-      m.env,
-    );
-    // The working file gets the line too, or the run's end would commit it
-    // without. A file that does not parse stays as it is; the run's end then
-    // puts back the committed one (P18).
-    // lessismore: a run's edit between this read and write is lost.
+    // The working file must take the line too, or the run's end, or the
+    // keeper's next commit, would commit it without.
+    // lessismore: a run's edit between this read and the write is lost.
     // Revisit when a run's edit of ROUTINE.md goes missing.
     const working = await readFile(path, {
       encoding: "utf8",
@@ -924,27 +916,38 @@ async function changeMay(
     let kept: string;
     try {
       kept = withMayCommands(working, edit(mayCommands(working)));
-    } catch {
-      return { commit, may };
+    } catch (err) {
+      throw new Error(
+        `${name}'s ROUTINE.md in its folder cannot take the change, so ama commits none: ${errorMessage(err)}. After a run's end its folder holds the committed file again.`,
+      );
     }
+    // An open run may write its ROUTINE.md: the commit takes none of it.
+    const commit = await commitText(
+      m.repo,
+      file,
+      withMayCommands(head, may),
+      text,
+      m.env,
+    );
+    // Logged before the write, which may fail, so no commit goes unseen.
+    if (commit)
+      await addLog(routineContext(m, name).state, [
+        {
+          at: Date.now(),
+          routine: name,
+          kind: "change",
+          by: "you",
+          run: null,
+          files: [ROUTINE_FILE],
+          commit,
+          text,
+        },
+      ]);
     await writeFile(path, kept, {
       flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
     });
     return { commit, may };
   });
-  if (commit)
-    await addLog(routineContext(m, name).state, [
-      {
-        at: Date.now(),
-        routine: name,
-        kind: "change",
-        by: "you",
-        run: null,
-        files: [ROUTINE_FILE],
-        commit,
-        text,
-      },
-    ]);
   return { routine: name, commit, may };
 }
 

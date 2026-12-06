@@ -168,6 +168,37 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   ).rejects.toThrow("the change does not apply");
 });
 
+test("disallow commits from HEAD, and refuses a folder's ROUTINE.md that cannot take the change", async () => {
+  const file = join(m.repo, "bike-watch", "ROUTINE.md");
+  const allowed = ROUTINE.replace(
+    "budget:",
+    "may:\n  run:\n    - date\nbudget:",
+  );
+  await writeFile(file, allowed);
+  await git(m.repo, ["commit", "-qam", "may"], m.env);
+  const disallow = (rule: string) =>
+    routineCommand(["disallow", "bike-watch", rule], m.env);
+  expect(await disallow("uptime")).toBe(1);
+  // A run wrote may on one line: nothing is committed.
+  const inline = ROUTINE.replace("budget:", "may: {run: [date]}\nbudget:");
+  await writeFile(file, inline);
+  expect(await disallow("date")).toBe(1);
+  expect(await git(m.repo, ["show", "HEAD:bike-watch/ROUTINE.md"], m.env)).toBe(
+    allowed,
+  );
+  // A run's note stays in the folder, out of the commit.
+  await writeFile(file, `${allowed}A run's note.\n`);
+  expect(await disallow("date")).toBe(0);
+  expect(await git(m.repo, ["show", "HEAD:bike-watch/ROUTINE.md"], m.env)).toBe(
+    ROUTINE.replace("budget:", "may:\n  run: []\nbudget:"),
+  );
+  expect(await Bun.file(file).text()).toContain("A run's note.");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe(
+    " M bike-watch/ROUTINE.md\n",
+  );
+  expect((await log()).at(-1)).toMatchObject({ kind: "change", by: "you" });
+});
+
 test("past five changes of a run, the rest wait for Robert with one message", async () => {
   const no = approver({ yes: false, reason: "No." });
   for (let at = 1; at <= 7; at++)
