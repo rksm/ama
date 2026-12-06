@@ -83,6 +83,7 @@ function stateOf(agents: Record<string, Made>): State {
           id,
           label: id,
           number: i + 1,
+          folder: "/work",
           labels: [],
           line: null,
           progress: null,

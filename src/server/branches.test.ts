@@ -143,7 +143,7 @@ const conversations: Record<string, Entry[]> = {
 function family(failing?: string) {
   const store = new Store([local]);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [
       agent("root"),
       agent("left", { parent: "root", turns: 2 }),

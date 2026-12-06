@@ -2381,6 +2381,7 @@ export function openConversation(
           command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
+          command("copy-name", "Copy the name", false),
           command("show-runner-log", "View runner log", false),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
@@ -6880,6 +6881,15 @@ export function openConversation(
         else echo("This agent has no session");
       },
       "copy-folder": copyFolder,
+      "copy-name": () => {
+        const name = closedEntry
+          ? closedEntry.name
+          : subagentId !== null
+            ? subagentList?.name
+            : agentMessage?.agent?.record.name || agentMessage?.name;
+        if (name) void copyValue(name, "agent's name");
+        else echo("This agent has no name");
+      },
       "view-block": () => void viewBlock(),
 
       "show-summary": (arg) => {

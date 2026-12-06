@@ -35,7 +35,7 @@ const server = {
 
 /** The machine as a watch shows it, with the agent of `fields`. */
 const snapshot = (fields: Partial<AgentRecord>) => ({
-  workspaces: [{ id: "w1", label: "one", number: 1 }],
+  workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
   agents: [agentOf(record(fields))],
 });
 
@@ -1874,7 +1874,7 @@ function mergeSetup(answer: Parameters<typeof setup>[1]) {
     configDir: "/c",
   };
   set.store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [
       agentOf(record({ conversation: { ...conversation, value: "s-0" } })),
       agentOf(

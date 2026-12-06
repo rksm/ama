@@ -131,8 +131,8 @@ function setup(agents: RecordView[], concurrency = 6) {
   const store = new Store([local]);
   store.applySnapshot("local", {
     workspaces: [
-      { id: "w1", label: "first", number: 1 },
-      { id: "w2", label: "second", number: 2 },
+      { id: "w1", label: "first", number: 1, folder: "/work" },
+      { id: "w2", label: "second", number: 2, folder: "/work" },
     ],
     agents,
   });

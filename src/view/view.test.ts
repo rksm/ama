@@ -111,6 +111,7 @@ const ws = (id: string, label: string, labels: string[] = []) => ({
   id,
   label,
   number: Number(id.slice(1)),
+  folder: "/work",
   labels,
   line: null,
   progress: null,

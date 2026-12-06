@@ -34,8 +34,8 @@ function storeWithLog() {
 
 const snapshot = {
   workspaces: [
-    { id: "w2", label: "second", number: 2 },
-    { id: "w1", label: "first", number: 1 },
+    { id: "w2", label: "second", number: 2, folder: "/work" },
+    { id: "w1", label: "first", number: 1, folder: "/work" },
   ],
   agents: [agent("w1:p1"), agent("w2:p1", { workspaceId: "w2" })],
 };
@@ -184,8 +184,8 @@ const sub = { runner: agentOf(record({ parent: "w1:p1" })).runner };
 
 const withSubAgents = {
   workspaces: [
-    { id: "w1", label: "main", number: 1 },
-    { id: "w2", label: "only sub-agents", number: 2 },
+    { id: "w1", label: "main", number: 1, folder: "/work" },
+    { id: "w2", label: "only sub-agents", number: 2, folder: "/work" },
   ],
   agents: [
     agent("w1:p1"),
@@ -594,7 +594,7 @@ test("a rule's label follows the agent's folder, its workspace's name, and confi
   // The agent moves to another folder, and the workspace gets another name.
   store.applySnapshot("local", {
     ...snapshot,
-    workspaces: [{ id: "w2", label: "renamed", number: 2 }],
+    workspaces: [{ id: "w2", label: "renamed", number: 2, folder: "/work" }],
     agents: [agent("w1:p1", { cwd: "/tmp" }), agents[1] as RecordView],
   });
   expect(labels()).toEqual(["", ""]);

@@ -55,7 +55,7 @@ const agent: RecordView = {
 async function fork(source: RecordView) {
   const store = new Store([local]);
   store.setConfig(DEFAULT_CONFIG, null);
-  const workspaces = [{ id: "w1", label: "one", number: 1 }];
+  const workspaces = [{ id: "w1", label: "one", number: 1, folder: "/work" }];
   store.applySnapshot("local", { workspaces, agents: [source] });
   const runs: { args: string[]; stdin: unknown }[] = [];
   const machine: MachineClient = {
