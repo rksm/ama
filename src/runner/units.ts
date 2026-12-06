@@ -262,7 +262,7 @@ export async function startUnit(
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
   // A runner of another start or resume keeps the name, and systemd-run
   // fails for it below.
-  await cgroupFree(session, id, env);
+  await cgroupFree(unitName(session, id), env);
   const child = Bun.spawn(
     [
       systemdRun,
@@ -443,22 +443,18 @@ async function killNamed(unit: string, env: Env): Promise<void> {
  * removes an empty one. The unit starts in app.slice (startUnit's --slice),
  * so the path of its cgroup holds also after systemd has forgotten the unit.
  */
-async function cgroupFree(
-  session: string,
-  id: string,
-  env: Env,
-): Promise<void> {
+async function cgroupFree(unit: string, env: Env): Promise<void> {
   const slice = (
     await systemctl(["show", "-p", "ControlGroup", "--value", "app.slice"], env)
   ).trim();
   if (!slice) return;
-  const group = `/sys/fs/cgroup${slice}/${unitName(session, id)}`;
+  const group = `/sys/fs/cgroup${slice}/${unit}`;
   const deadline = Date.now() + GONE_WAIT_MS;
   // A run of another start or resume may take the name meanwhile.
-  while (existsSync(group) && !(await unitRuns(session, id, env))) {
+  while (existsSync(group) && !LIVE_STATES.includes(await stateOf(unit, env))) {
     if (Date.now() > deadline) {
       throw new Error(
-        `the cgroup of an earlier run of ${unitName(session, id)} does not go away`,
+        `the cgroup of an earlier run of ${unit} does not go away`,
       );
     }
     // The kernel refuses to remove a cgroup that holds a task.
@@ -510,6 +506,10 @@ export async function ensureListener(
     // The folder is a copy of the routine's last commit (P27), which moves
     // with each commit, and a listener that runs an older copy starts again
     // from the new one.
+    // lessismore: the kill loses the lines that the event command still
+    // holds while it waits for the tick's lock, and the webhook answered 202
+    // for them; and the port is closed for a moment. Revisit when a
+    // routine's runs commit often while its webhook gets events.
     if ((await readFile(ranFrom, "utf8").catch(() => "")) === folder) {
       return "runs";
     }
@@ -530,7 +530,8 @@ export async function ensureListener(
   await writeFile(ranFrom, folder);
   // The tick's PATH, which the launcher gives the tools of ama's package,
   // such as the flock of the event command. A unit's own PATH lacks them on
-  // macOS (seen on airy).
+  // macOS (seen on airy). A tick that a shell started, such as `ama routine
+  // run`, passes on that shell's PATH until the listener's next start.
   const vars = {
     ...unitVars(env),
     AMA_SESSION: session,
@@ -578,12 +579,15 @@ export async function ensureListener(
   }
   const systemdRun = Bun.which("systemd-run", { PATH: env.PATH ?? "" });
   if (!systemdRun) throw new Error("systemd-run is not in the PATH");
+  // A restart after a SIGKILL may meet the cgroup of the killed run.
+  await cgroupFree(unit, env);
   const child = Bun.spawn(
     [
       systemdRun,
       "--user",
       "--quiet",
       `--unit=${unit}`,
+      "--slice=app.slice",
       `--working-directory=${folder}`,
       ...Object.entries(vars).map(([key, value]) => `--setenv=${key}=${value}`),
       ...command,
