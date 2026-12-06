@@ -709,3 +709,77 @@ test("an earlier stint's subagent that grew after the stint's last read is read 
     [Date.parse(time(100)), 0],
   ]);
 });
+
+/**
+ * An open Claude agent with a subagent "task", whose listing the test sets:
+ * its size and write time, or none when its transcript is gone. The task's
+ * transcript holds a turn per 100 bytes.
+ */
+function withTask() {
+  const target = { id: "local", label: "storm", ssh: null };
+  const agent = record("a", claude("one"), "/p/ama");
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [{ record: agent }] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  const test = {
+    task: { bytes: 100, lastWrite: 5 } as {
+      bytes: number;
+      lastWrite: number;
+    } | null,
+    reads: [] as string[],
+    stats: undefined as unknown as Stats,
+    /** The times of the task's turns that the JSON counts. */
+    counted: () =>
+      test.stats
+        .json(PRICES)
+        .turns.filter((r) => r[17] === 2)
+        .map((r) => r[4]),
+  };
+  test.stats = new Stats(
+    {},
+    () => {},
+    store,
+    new ClosedList([]),
+    [target],
+    new Prices(null),
+    async (a, from) => {
+      if (!a.subagent)
+        return { lines: byLine(turn(0, "go", 10)), reached: 100, end: 100 };
+      test.reads.push(`task@${from}`);
+      const size = test.task?.bytes ?? 0;
+      const items = [turn(50, "task", 10), turn(150, "task", 10)]
+        .slice(from / 100, size / 100)
+        .flat();
+      return { lines: byLine(items), reached: size, end: size };
+    },
+    async (c) => [{ conversation: c, start: 0, end: 100, at: 0 }],
+    async () => (test.task ? [{ id: "task", ...test.task } as Subagent] : []),
+  );
+  return test;
+}
+
+test("a subagent that a listing no longer finds keeps its counted turns", async () => {
+  const t = withTask();
+  await t.stats.refresh();
+  expect(t.counted()).toEqual([Date.parse(time(50))]);
+  // Its transcript is gone.
+  t.task = null;
+  await t.stats.refresh();
+  expect(t.counted()).toEqual([Date.parse(time(50))]);
+});
+
+test("a subagent that grew within the same second of its write time is read again", async () => {
+  const t = withTask();
+  await t.stats.refresh();
+  t.task = { bytes: 200, lastWrite: 5 };
+  await t.stats.refresh();
+  expect(t.reads).toEqual(["task@0", "task@100"]);
+  expect(t.counted()).toEqual([Date.parse(time(50)), Date.parse(time(150))]);
+  // Unchanged in size and time, it is not read again.
+  await t.stats.refresh();
+  expect(t.reads).toHaveLength(2);
+});
