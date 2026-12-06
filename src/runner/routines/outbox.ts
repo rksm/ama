@@ -73,8 +73,10 @@ export async function writeRequest(
 /**
  * The requests in the outbox, oldest first, each with the function that
  * removes its file once the tick acted on it. A file that does not parse
- * is removed with a problem. Throws when ama cannot read the outbox, so
- * that the run waits for the next tick.
+ * is removed with a problem, and so is what a run can do to its outbox or
+ * a file in it: a link, a socket, a FIFO, or a folder in its place, or no
+ * read right. Throws on another error of the system, such as too many open
+ * files, so that the run waits for the next tick.
  */
 export async function readOutbox(outbox: string): Promise<{
   requests: { request: OutboxRequest; done: () => Promise<void> }[];
@@ -93,11 +95,18 @@ export async function readOutbox(outbox: string): Promise<{
       problems: ["a link or a file stood in the outbox's place"],
     };
   }
-  const names = (await readdir(outbox))
-    .filter((n) => /^\d{15}-[0-9a-f]{8}\.json$/.test(n))
-    .sort();
+  let names: string[];
+  try {
+    names = (await readdir(outbox).catch(refuse))
+      .filter((n) => /^\d{15}-[0-9a-f]{8}\.json$/.test(n))
+      .sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code) throw err;
+    return { requests: [], problems: ["ama cannot read the outbox"] };
+  }
   const requests: { request: OutboxRequest; done: () => Promise<void> }[] = [];
   const problems: string[] = [];
+  const refused: string[] = [];
   for (const name of names) {
     const file = join(outbox, name);
     // Also a folder that the run made in a request's place.
@@ -105,31 +114,42 @@ export async function readOutbox(outbox: string): Promise<{
     try {
       requests.push({ request: parseRequest(await readRequest(file)), done });
     } catch (err) {
-      // An error of the system, such as too many open files, is no fault
-      // of the request's.
       if ((err as NodeJS.ErrnoException).code) throw err;
       problems.push(`${name}: ${(err as Error).message}`);
-      await done().catch(() => null);
+      refused.push(file);
     }
   }
+  // Only once all of the outbox read, so that a throw leaves the files of
+  // the problems that it drops.
+  for (const file of refused)
+    await rm(file, { force: true, recursive: true }).catch(() => null);
   return { requests, problems };
 }
 
 /**
- * The JSON of a request file. A run may put a link or a FIFO in its place:
- * the open follows no link and waits for no writer, and the checks look at
- * what it opened. The errors hold none of the file's text.
+ * For an error that a run can cause, with no right, a link, or a file
+ * gone, an Error without a code, which refuses what ama read; any other
+ * error as it is.
+ */
+function refuse(err: NodeJS.ErrnoException): never {
+  if (["ELOOP", "EACCES", "EPERM", "ENOENT"].includes(err.code ?? ""))
+    throw new Error("no file that ama can open");
+  throw err;
+}
+
+/**
+ * The JSON of a request file. A run may put a link, a socket, or a FIFO in
+ * its place: the look before the open refuses each, and the open follows
+ * no link and waits for no writer, for a swap in between. The errors hold
+ * none of the file's text.
  */
 async function readRequest(file: string): Promise<unknown> {
+  if (!(await lstat(file).catch(refuse)).isFile())
+    throw new Error("no plain file");
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  ).catch((err) => {
-    // What a run can do to the file: a link, no read right, or gone.
-    if (["ELOOP", "EACCES", "EPERM", "ENOENT"].includes(err.code))
-      throw new Error("no file that ama can open");
-    throw err;
-  });
+  ).catch(refuse);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > MOST_BYTES)

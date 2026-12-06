@@ -655,6 +655,10 @@ export async function commitRun(
       );
       // Git's checkout replaces a link, a file, or a folder in a tracked
       // path's way, and writes through no link.
+      // lessismore: a nested repo that the routine tracks (a gitlink) keeps
+      // the commit that a run moved it to, and each run's end asks again;
+      // ama does not delete the nested repo, which may hold Robert's work.
+      // Revisit when a routine tracks a submodule.
       if (tracked.trim())
         await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
       else await removeInside(repo, path);
