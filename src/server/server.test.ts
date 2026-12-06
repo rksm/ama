@@ -503,15 +503,44 @@ test("POST /api/edit answers with the text that the editor saved", async () => {
   expect((await post("/api/edit", { prompt: "draft" })).status).toBe(400);
 });
 
-test("POST /api/settings changes either switch and answers with both", async () => {
-  const { post } = setup();
+test("POST /api/settings changes switches and staleDaysOverride and validates input", async () => {
+  const { get, post } = setup();
   const res = await post("/api/settings", { autoSummaries: true });
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({
     showSubAgents: false,
     autoSummaries: true,
+    staleDaysOverride: null,
   });
-  for (const body of [{}, { autoSummaries: "yes" }, { showSubAgents: 1 }]) {
+
+  const override = await post("/api/settings", { staleDaysOverride: 0.5 });
+  expect(override.status).toBe(200);
+  expect(await override.json()).toEqual({
+    showSubAgents: false,
+    autoSummaries: true,
+    staleDaysOverride: 0.5,
+  });
+  const agents = (await (await get("/api/agents")).json()) as AgentsJson;
+  expect(agents.staleDays).toBe(0.5);
+
+  const reset = await post("/api/settings", { staleDaysOverride: null });
+  expect(reset.status).toBe(200);
+  expect(await reset.json()).toEqual({
+    showSubAgents: false,
+    autoSummaries: true,
+    staleDaysOverride: null,
+  });
+  const afterReset = (await (await get("/api/agents")).json()) as AgentsJson;
+  expect(afterReset.staleDays).toBe(7);
+
+  for (const body of [
+    {},
+    { autoSummaries: "yes" },
+    { showSubAgents: 1 },
+    { staleDaysOverride: 0 },
+    { staleDaysOverride: -2 },
+    { staleDaysOverride: "7d" },
+  ]) {
     expect([body, (await post("/api/settings", body)).status]).toEqual([
       body,
       400,

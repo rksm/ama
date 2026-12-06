@@ -111,6 +111,8 @@ export interface Saved {
   pins: Record<string, Pin[]>;
   /** The "auto" switch as Robert left it. Files from before it have none, and config.yaml's on-at-start applies. */
   autoSummaries?: boolean;
+  /** Dynamic override of config.yaml's stale-days, if set. */
+  staleDaysOverride?: number;
   /** The pending close-and-cleanups (cleanup.ts). */
   cleanups?: SavedCleanup[];
   /** The agent that the server started as Clippy last (clippy.ts). Files from before Clippy have none. */
@@ -276,6 +278,8 @@ export interface Settings {
   showSubAgents: boolean;
   /** The "Auto summaries" switch. See auto.ts. */
   autoSummaries: boolean;
+  /** Dynamic override of config.yaml's stale-days, or null when config.yaml's value applies. */
+  staleDaysOverride: number | null;
 }
 
 export interface State extends Settings {
@@ -325,7 +329,11 @@ interface TargetEntry {
 export class Store {
   private readonly targets = new Map<string, TargetEntry>();
   private readonly listeners = new Set<(change: Change) => void>();
-  private settings: Settings = { showSubAgents: false, autoSummaries: false };
+  private settings: Settings = {
+    showSubAgents: false,
+    autoSummaries: false,
+    staleDaysOverride: null,
+  };
   private clippyMark: Clippy | null;
   private config: Config = DEFAULT_CONFIG;
   private configError: string | null = null;
@@ -433,7 +441,7 @@ export class Store {
       agents: [...t.agents.values()],
     }));
     return {
-      staleDays: this.config.staleDays,
+      staleDays: this.settings.staleDaysOverride ?? this.config.staleDays,
       ...this.settings,
       targets,
       clippy: this.clippyMark,
@@ -517,6 +525,9 @@ export class Store {
   saved(): Saved {
     return {
       autoSummaries: this.settings.autoSummaries,
+      ...(this.settings.staleDaysOverride !== null && {
+        staleDaysOverride: this.settings.staleDaysOverride,
+      }),
       summaries: Object.fromEntries(this.summaries),
       lines: Object.fromEntries(this.lines),
       manualStatuses: Object.fromEntries(this.manualStatuses),

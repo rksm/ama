@@ -70,6 +70,7 @@ function stateOf(agents: Record<string, Made>): State {
     staleDays: 7,
     showSubAgents: true,
     autoSummaries: false,
+    staleDaysOverride: null,
     clippy: null,
     targets: [
       {

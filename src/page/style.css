@@ -1765,7 +1765,8 @@ a.work:focus-visible {
 }
 #start-dialog input,
 #start-dialog select,
-#fork-dialog input {
+#fork-dialog input,
+#stale-dialog input {
   display: block;
   width: 100%;
   margin: 4px 0 8px;

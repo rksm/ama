@@ -19,7 +19,6 @@ import type {
   Change,
   ManualStatus,
   Progress,
-  Settings,
   State,
   TargetInfo,
   WorkspaceView,
@@ -53,6 +52,8 @@ import {
   filtersQuery,
   findMachine,
   findWorkspace,
+  formatStaleAge,
+  formatStaleInput,
   GROUPS,
   type Group,
   isUnread,
@@ -178,6 +179,7 @@ import {
   resumeAfterRestart,
   switchMode,
 } from "./runner-actions.ts";
+import { openStaleDialog, resetStaleAge } from "./stale-dialog.ts";
 import {
   SAVED_VIEW,
   savedCompletion,
@@ -1388,8 +1390,24 @@ export function openOverview(
           }),
         );
       }
-      if (view.hideStale)
-        chips.push(chipHtml("stale", "hide", { remove: "remove-stale" }));
+      if (view.hideStale) {
+        const overridden = store.settings.staleDaysOverride !== null;
+        chips.push(
+          chipHtml(
+            "stale",
+            overridden
+              ? esc(`hide > ${formatStaleInput(store.staleDays)}`)
+              : "hide",
+            {
+              menu: "stale",
+              remove: "remove-stale",
+              title: overridden
+                ? `Hiding agents idle over ${formatStaleAge(store.staleDays)} (overriding config's ${formatStaleAge(store.configStaleDays)})`
+                : `Hiding agents idle over ${formatStaleAge(store.staleDays)}`,
+            },
+          ),
+        );
+      }
       if (view.unreadOnly)
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
       if (store.settings.showSubAgents)
@@ -1665,7 +1683,7 @@ export function openOverview(
 
     /** Sets a switch that the server owns. The page shows it once the server sends it back. */
     async function setSetting(
-      name: keyof Settings,
+      name: "showSubAgents" | "autoSummaries",
       on: boolean,
     ): Promise<void> {
       try {
@@ -1928,6 +1946,29 @@ export function openOverview(
       }));
     }
 
+    function staleItems(): MenuItem[] {
+      const items: MenuItem[] = [
+        {
+          label: `Set stale age… (currently ${formatStaleAge(store.staleDays)})`,
+          key: keyOf("set-stale-age"),
+          run: () => openStaleDialog(echo),
+        },
+      ];
+      if (store.settings.staleDaysOverride !== null) {
+        items.push({
+          label: `Reset stale age to config (${formatStaleAge(store.configStaleDays)})`,
+          key: keyOf("reset-stale-age"),
+          run: () => void resetStaleAge(echo),
+        });
+      }
+      return items;
+    }
+
+    function staleFilterLabel(): string {
+      const overridden = store.settings.staleDaysOverride !== null;
+      return `stale: hide the agents idle over ${formatStaleAge(store.staleDays)}${overridden ? " (overridden)" : ""}`;
+    }
+
     /**
      * "+ filter": the filter words that the chip line lacks. A word with values
      * adds its chip and opens its menu; a switch turns on. "status" opens the
@@ -1953,7 +1994,7 @@ export function openOverview(
       word("label", view.labels.length > 0);
       if (!view.hideStale)
         items.push({
-          label: `stale: hide the agents idle over ${store.staleDays} days`,
+          label: staleFilterLabel(),
           key: keyOf("hide-stale"),
           run: () => setView({ hideStale: true }),
         });
@@ -1997,7 +2038,7 @@ export function openOverview(
         add("workspace"),
         add("label"),
         {
-          label: `stale: hide the agents idle over ${store.staleDays} days`,
+          label: staleFilterLabel(),
           key: keyOf("hide-stale"),
           checked: view.hideStale,
           run: () => setView({ hideStale: !view.hideStale }),
@@ -2036,6 +2077,7 @@ export function openOverview(
       show: { items: showItems },
       group: { items: groupItems },
       sort: { items: sortItems },
+      stale: { items: staleItems },
       "add-filter": { items: addFilterItems },
       filters: { items: filterItems },
     };

@@ -341,6 +341,16 @@ export const EVERYWHERE = {
       label: "Edit snippet in $EDITOR",
       keys: [],
     },
+    {
+      name: "set-stale-age",
+      label: "Set stale age (overrides config)",
+      keys: [],
+    },
+    {
+      name: "reset-stale-age",
+      label: "Reset stale age to config",
+      keys: [],
+    },
   ],
 } as const satisfies Section;
 

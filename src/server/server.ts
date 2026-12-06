@@ -139,6 +139,7 @@ import {
   type Change,
   lineKey,
   type ManualStatus,
+  type Settings,
   type State,
   Store,
   summaryKey,
@@ -337,6 +338,7 @@ async function startDashboardWithLogs(
   store.setSettings({
     autoSummaries:
       saved.autoSummaries ?? store.getConfig().autoSummaries.onAtStart,
+    staleDaysOverride: saved.staleDaysOverride ?? null,
   });
   // Listens before the first snapshot, so it sees every agent arrive.
   const stopTracking = trackActivity(store, targets);
@@ -1313,8 +1315,10 @@ async function within(
 }
 
 /**
- * Changes the settings that the server owns: `{showSubAgents, autoSummaries}`,
- * either or both. The SSE stream tells every page.
+ * Changes the settings that the server owns: `{showSubAgents, autoSummaries,
+ * staleDaysOverride}`, any one or more. `staleDaysOverride` is a number of days
+ * above 0, or `null` to reset to config.yaml's `stale-days`. The SSE stream
+ * tells every page.
  */
 async function updateSettings(
   req: Request,
@@ -1322,18 +1326,39 @@ async function updateSettings(
   save: () => void,
 ): Promise<Response> {
   const body = await req.json().catch(() => undefined);
-  const given = (["showSubAgents", "autoSummaries"] as const).filter(
-    (name) => body?.[name] !== undefined,
-  );
-  if (!given.length || given.some((name) => typeof body[name] !== "boolean")) {
+  const patch: Partial<Settings> = {};
+  if (body?.showSubAgents !== undefined) {
+    if (typeof body.showSubAgents !== "boolean") {
+      return errorResponse(400, "showSubAgents must be true or false");
+    }
+    patch.showSubAgents = body.showSubAgents;
+  }
+  if (body?.autoSummaries !== undefined) {
+    if (typeof body.autoSummaries !== "boolean") {
+      return errorResponse(400, "autoSummaries must be true or false");
+    }
+    patch.autoSummaries = body.autoSummaries;
+  }
+  if (body?.staleDaysOverride !== undefined) {
+    const value = body.staleDaysOverride;
+    if (
+      value !== null &&
+      !(typeof value === "number" && Number.isFinite(value) && value > 0)
+    ) {
+      return errorResponse(
+        400,
+        "staleDaysOverride must be a number of days above 0, or null",
+      );
+    }
+    patch.staleDaysOverride = value;
+  }
+  if (Object.keys(patch).length === 0) {
     return errorResponse(
       400,
-      "give showSubAgents or autoSummaries, each true or false",
+      "give showSubAgents, autoSummaries, or staleDaysOverride",
     );
   }
-  store.setSettings(
-    Object.fromEntries(given.map((name) => [name, body[name]])),
-  );
+  store.setSettings(patch);
   save();
   return Response.json(store.getSettings());
 }

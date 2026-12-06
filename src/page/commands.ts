@@ -554,6 +554,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "chip-silenced": { mx: "view-toggle-silenced", section: "View & Filters" },
   "unread-only": { mx: "view-toggle-unread-only", section: "View & Filters" },
   "hide-stale": { mx: "view-toggle-hide-stale", section: "View & Filters" },
+  "set-stale-age": { mx: "view-set-stale-age", section: "View & Filters" },
+  "reset-stale-age": { mx: "view-reset-stale-age", section: "View & Filters" },
   "sub-agents": { mx: "view-toggle-sub-agents", section: "View & Filters" },
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
   "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
