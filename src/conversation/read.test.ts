@@ -2266,7 +2266,8 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
       e.kind !== "rewind" &&
       !compRanges.some((r) => e.at > r.after && e.at < r.at),
   );
-  expect(activeComp.some((e) => e.kind === "divider")).toBe(false);
+  // The second call's miss is the reader's, not the parser's (misses.ts).
+  expect(activeComp.some((e) => e.kind === "divider" && !e.miss)).toBe(false);
   expect(
     activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
   ).toEqual(["0", "2"]);
@@ -2357,4 +2358,92 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
     ["rewind", 0],
     ["prompt", 1],
   ]);
+});
+
+/**
+ * A Pi call: a prompt line and an answer line, 10 minutes after the call
+ * before, whose prompt grows and reads nothing from the cache, so each call
+ * after the first misses after a pause.
+ */
+function piCall(i: number): string[] {
+  const timestamp = new Date(Date.UTC(2026, 11, 5, 0, 10 * i)).toISOString();
+  const prompt = 10_000 * (i + 1);
+  return [
+    JSON.stringify({
+      type: "message",
+      id: `p${i}`,
+      parentId: i === 0 ? null : `a${i - 1}`,
+      timestamp,
+      message: { role: "user", content: [{ type: "text", text: `q${i}` }] },
+    }),
+    JSON.stringify({
+      type: "message",
+      id: `a${i}`,
+      parentId: `p${i}`,
+      timestamp,
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: `a${i} ${"x".repeat(9000)}` }],
+        provider: "anthropic",
+        model: "claude-opus-5-5",
+        stopReason: "stop",
+        usage: {
+          input: prompt,
+          cacheRead: 0,
+          cacheWrite: 0,
+          output: 10,
+          totalTokens: prompt + 10,
+        },
+      },
+    }),
+  ];
+}
+
+test("each cache miss shows once: on the newest page, on older pages, and in the follow", async () => {
+  const calls = 150;
+  const { path, offsets } = await transcript(
+    "misses.jsonl",
+    Array.from({ length: calls }, (_, i) => piCall(i)).flat(),
+  );
+  const misses: string[] = [];
+  let pages = 0;
+  let page = await newestPage(pi(path), machine);
+  const end = page?.end ?? 0;
+  for (;;) {
+    pages++;
+    for (const e of page?.entries ?? [])
+      if (e.kind === "divider" && e.miss) misses.push(`${e.at} ${e.n}`);
+    if (page?.before == null) break;
+    page = await olderPage(pi(path), machine, page.before);
+  }
+  expect(pages).toBe(2);
+  // Each call but the first, before its answer.
+  const answers = offsets.filter((_, i) => i % 2 === 1).slice(1);
+  expect(misses.toSorted()).toEqual(answers.map((at) => `${at} -1`).toSorted());
+
+  // Following from the end, the next call compares with the last one, which
+  // only the look back before `from` holds.
+  const arrived: Entry[] = [];
+  const follower = follow(pi(path), machine, end, (entries) =>
+    arrived.push(...entries),
+  );
+  try {
+    await appendFile(
+      path,
+      piCall(calls)
+        .map((l) => `${l}\n`)
+        .join(""),
+    );
+    await until(() => arrived.some((e) => e.kind === "reply"));
+    const answerAt = end + Buffer.byteLength(piCall(calls)[0] ?? "") + 1;
+    expect(arrived.filter((e) => e.kind === "divider")).toMatchObject([
+      {
+        at: answerAt,
+        n: -1,
+        miss: { cause: "pause", gap: 600, life: null, lost: 1_500_000 },
+      },
+    ]);
+  } finally {
+    follower.stop();
+  }
 });

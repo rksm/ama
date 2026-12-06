@@ -36,6 +36,7 @@ import {
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { promptBranch, promptMerge } from "./marker.ts";
+import { missDividers, noCalls } from "./misses.ts";
 import { piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -754,9 +755,23 @@ async function readPage(
 ): Promise<Page | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
-  let collected: { at: number; text: string; bytes: number }[] = [];
+  /** The page's lines, and whether each holds a model call's usage. */
+  let collected: { at: number; text: string; bytes: number; call: boolean }[] =
+    [];
   let count = 0;
   const finish = async (before: number | null, end: number): Promise<Page> => {
+    // A page that does not reach the conversation's start starts at its
+    // first model call, and the older page ends with that line again. So
+    // each page holds both calls of every miss that it shows, and the line
+    // before a page's first call shows only on the older page.
+    // lessismore: a page without a model call of its own loses the miss of
+    // the call that starts the newer page. Revisit when such a page holds
+    // a miss in use.
+    const first = before === null ? -1 : collected.findIndex((l) => l.call);
+    if (first > 0) {
+      collected = collected.slice(first);
+      before = collected[0]?.at ?? before;
+    }
     const reader = await branchReader(
       file,
       collected[0]?.at ?? end,
@@ -766,11 +781,18 @@ async function readPage(
     const entries: Entry[] = [];
     const usage: UsageAt[] = [];
     const parsed: { line: unknown; entries: Entry[] }[] = [];
+    const calls = noCalls();
     for (const line of collected) {
       const one = await reader(line.at, line.text, line.bytes);
       const clipped = one.entries.map(clip);
       entries.push(...clipped);
       parsed.push({ line: one.line, entries: clipped });
+      // A divider goes before the blocks of the line where its call's output
+      // starts, which may be an earlier line (missDividers).
+      for (const divider of missDividers(calls, line.at, one.items)) {
+        const i = entries.findIndex((e) => e.at >= divider.at);
+        entries.splice(i === -1 ? entries.length : i, 0, divider);
+      }
       for (const item of one.items)
         if (item.kind === "usage")
           usage.push({ at: line.at, tokens: item.tokens, window: item.window });
@@ -804,7 +826,13 @@ bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
     );
     if (line?.endsWith("\n")) {
       const text = line.slice(0, -1);
-      collected.push({ at: before, text, bytes: Buffer.byteLength(text) });
+      // The newer page's first line: the older page ends with it again.
+      collected.push({
+        at: before,
+        text,
+        bytes: Buffer.byteLength(text),
+        call: false,
+      });
     }
   }
   for (;;) {
@@ -853,9 +881,16 @@ echo "$size $start $complete $base"
 
     const windowLines = lines.map((line, i) => {
       const bytes = (lines[i + 1]?.at ?? linesEnd) - line.at - 1;
-      count += parseLine(file.parse, line.at, line.text, bytes, undefined)
-        .entries.length;
-      return { ...line, bytes };
+      const parsed = parseLine(
+        file.parse,
+        line.at,
+        line.text,
+        bytes,
+        undefined,
+      );
+      count += parsed.entries.length;
+      const call = parsed.items.some((item) => item.kind === "usage");
+      return { ...line, bytes, call };
     });
     collected = [...windowLines, ...collected];
 
@@ -1265,10 +1300,17 @@ while kill -0 "$tail_pid" 2>/dev/null; do
 done
 wait "$tail_pid"`
         : `exec ${tail}`;
+      // The stream starts up to WINDOW_BYTES before `from`: those lines only
+      // give the calls before it, so that the first new call has the one
+      // before it (misses.ts).
+      // lessismore: a call before a longer stretch without one, such as a
+      // huge tool result, has no call to compare with. Revisit when such
+      // misses go missing in use.
       const script = `${sourceScript(file)}
 ${startsLine(from)} || exit 2
-echo "$size $base"
-bytes ${from} "$((size - ${from}))"
+start=$((${from} - ${WINDOW_BYTES} > base ? ${from} - ${WINDOW_BYTES} : base))
+echo "$size $base $start"
+bytes "$start" "$((size - start))"
 ${watch}`;
       proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
         stdin: new Blob([script]),
@@ -1279,6 +1321,11 @@ ${watch}`;
       const stderr = new Response(running.stderr).text();
       let offset = from;
       let reader: Awaited<ReturnType<typeof branchReader>> | undefined;
+      const calls = noCalls();
+      /** The line before the next one, while the stream is before `from`. */
+      let previous: unknown;
+      /** The stream's first line is cut, unless it starts at the conversation's start. */
+      let cut = false;
       let kept: Uint8Array[] = [];
       let bytes = 0;
       // lessismore: tail sends all bytes of a large line, though the server
@@ -1299,15 +1346,35 @@ ${watch}`;
           if (newline === -1) break;
           const text = Buffer.concat(kept).toString();
           if (!reader) {
-            [file.size, file.base] = text.split(" ").map(Number) as [
+            [file.size, file.base, offset] = text.split(" ").map(Number) as [
+              number,
               number,
               number,
             ];
+            cut = offset > file.base;
             reader = await branchReader(file, from, ssh, controller.signal);
+          } else if (offset < from) {
+            if (!cut) {
+              const parsed = parseLine(
+                file.parse,
+                offset,
+                text,
+                bytes,
+                previous,
+              );
+              previous = parsed.line;
+              missDividers(calls, offset, parsed.items);
+            }
+            cut = false;
+            offset += bytes + 1;
           } else {
             const parsed = await reader(offset, text, bytes);
             const clipped = parsed.entries.map(clip);
-            entries.push(...clipped);
+            // A divider can name an earlier line, which the page sorts it before.
+            entries.push(
+              ...missDividers(calls, offset, parsed.items),
+              ...clipped,
+            );
             batch.push({ line: parsed.line, entries: clipped });
             offset += bytes + 1;
           }
