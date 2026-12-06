@@ -181,8 +181,6 @@ function cache(fold: TurnFold, turn: Turn, spent: Spent, time: number): void {
     life: spent.life ?? fold.call?.life ?? null,
   };
   const previous = fold.call;
-  // Codex at times writes a call's token count twice.
-  if (previous?.prompt === call.prompt && previous.read === call.read) return;
   const missed = previous && miss(previous, call, fold.branching);
   if (missed) {
     const { cause, lost } = missed;

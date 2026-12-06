@@ -386,6 +386,35 @@ test("each model call that missed the cache counts to its turn, with its cause",
   expect(fold.turns.at(-1)?.misses).toHaveLength(2);
 });
 
+test("two calls with equal counts and different IDs both count", () => {
+  const call = (seconds: number, id: string): Item => ({
+    kind: "usage",
+    tokens: 0,
+    window: null,
+    model: null,
+    spent: { id, input: 10, cacheRead: 0, cacheWrite: 50_000, output: 100 },
+    time: at(seconds),
+  });
+  const fold = emptyFold();
+  foldTurns(fold, [
+    {
+      kind: "prompt",
+      text: "go",
+      absorbed: false,
+      images: [],
+      time: at(0),
+    },
+    call(1, "total 50110"),
+    // The same counts after a pause longer than the cache's life: a call of
+    // its own, which wrote it all again.
+    call(1000, "total 100220"),
+  ]);
+  expect(fold.turns[0]).toMatchObject({ input: 20, cacheWrite: 100_000 });
+  expect(fold.turns[0]?.misses).toEqual([
+    { cause: "pause", lost: 50_010, wrote: true },
+  ]);
+});
+
 test("a miss keeps its call's model, also where the turn changes model later", () => {
   const call = (seconds: number, model: string, cacheRead: number): Item => ({
     kind: "usage",
