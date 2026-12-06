@@ -45,6 +45,17 @@ export function clock(at: number, now: number): string {
   return `${day} ${time}`;
 }
 
+/**
+ * Robert's line with each time in it as clock() says it: the machine writes
+ * a time such as a pause's end as ISO in UTC, and the log book shows local
+ * times.
+ */
+export function localTimes(text: string, now: number): string {
+  return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (iso) =>
+    clock(Date.parse(iso), now),
+  );
+}
+
 /** A day's heading in the log book, such as "Today, Sun 6 Dec". */
 export function dayTitle(day: string, now: number): string {
   const [y = 0, m = 1, d = 1] = day.split("-").map(Number);

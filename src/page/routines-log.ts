@@ -55,6 +55,7 @@ import {
   dollars,
   isNew,
   type LogLine,
+  localTimes,
   logBook,
   quietText,
   waits,
@@ -342,7 +343,7 @@ export function openRoutinesLog(
           return line;
         }
         case "you":
-          return esc(entry.text);
+          return esc(localTimes(entry.text, Date.now()));
         case "told":
           return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${esc(entry.text)}${delivery(entry.delivery, entry.error)}`;
         case "broken":

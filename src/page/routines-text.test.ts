@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
-import { counts, logBook } from "./routines-text.ts";
+import { clock, counts, localTimes, logBook } from "./routines-text.ts";
 
 const now = Date.now();
 const json = (routines = fixtureRoutines(now)) => ({
@@ -37,4 +37,12 @@ test("the phone's log book shows what waits first, and a quiet run only on trial
   expect(quietRuns.length).toBeGreaterThan(0);
   expect(quietRuns.every((l) => l.view.record?.trial)).toBe(true);
   expect(logBook(routines)[0]?.day).not.toBe("waits");
+});
+
+test("a pause's end shows in local time, as the log book's other times", () => {
+  const until = now + 3_600_000;
+  expect(
+    localTimes(`Paused until ${new Date(until).toISOString()}.`, now),
+  ).toBe(`Paused until ${clock(until, now)}.`);
+  expect(localTimes("Paused for good.", now)).toBe("Paused for good.");
 });
