@@ -13,7 +13,8 @@
 // Robert's. Each takes the routine's lock first (withLock), and writes a
 // file whole or adds a line.
 
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CheckLine,
@@ -75,6 +76,21 @@ export async function withLock<T>(
   }
 }
 
+/** The names of the session's routines that have a record. */
+export async function listRecords(
+  session: string,
+  env: Env,
+): Promise<string[]> {
+  try {
+    const names = await readdir(routinesStateDir(session, env));
+    return names.filter((n) =>
+      existsSync(join(routinesStateDir(session, env), n, RECORD)),
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function readRoutineRecord(
   dir: string,
 ): Promise<RoutineRecord | null> {
@@ -130,10 +146,32 @@ export async function addLines(
 ): Promise<void> {
   if (values.length === 0) return;
   await mkdir(dir, { recursive: true });
-  await appendFile(
+  await appendText(
     join(dir, file),
     values.map((v) => `${JSON.stringify(v)}\n`).join(""),
   );
+}
+
+/**
+ * Adds lines to a file. A line that a crash cut short gets its end first,
+ * so that the next line does not join it.
+ */
+async function appendText(file: string, text: string): Promise<void> {
+  let cut = false;
+  try {
+    const handle = await open(file, "r");
+    try {
+      const { size } = await handle.stat();
+      const last = Buffer.alloc(1);
+      if (size > 0) await handle.read(last, 0, 1, size - 1);
+      cut = size > 0 && last[0] !== 0x0a;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // No file yet.
+  }
+  await appendFile(file, cut ? `\n${text}` : text);
 }
 
 /**
@@ -187,7 +225,7 @@ export async function addSeen(dir: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await mkdir(dir, { recursive: true });
   // An ID is one line: the watch script's IDs hold no line breaks (gate.ts).
-  await appendFile(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
+  await appendText(join(dir, SEEN), ids.map((id) => `${id}\n`).join(""));
 }
 
 async function readJson<T>(file: string): Promise<T | null> {

@@ -189,15 +189,26 @@ for (const point of ["triage", "record", "run-file", "start"]) {
     // The first prompt and, a tick later, the one reminder.
     expect(a.turns).toBeLessThanOrEqual(2);
     expect((await run(name)).events.map((e) => e.id)).toEqual(["e1"]);
+    // The next check prints the same event, which the seen-list drops.
+    await writeFile(
+      join(state(name), "routine.json"),
+      JSON.stringify({ ...(await record(name)), nextCheck: Date.now() - 1 }),
+    );
+    await ok(["routine", "tick"]);
+    const after = await record(name);
+    expect([...after.pending, ...after.waiting]).toEqual([]);
   }, 60_000);
 }
 
 test("a run over its minutes fails, and its agent closes", async () => {
-  const name = "cut-start";
+  const name = "slow";
+  await routine(name);
+  await ok(["routine", "tick"]);
+  await idle(`${name}-r1`);
   const r = await run(name);
   await writeFile(
     join(state(name), "runs", "1.json"),
-    JSON.stringify({ ...r, startedAt: r.startedAt - 11 * 60_000 }),
+    JSON.stringify({ ...r, workSince: r.workSince - 11 * 60_000 }),
   );
   await ok(["routine", "tick"]);
   expect(await run(name)).toMatchObject({

@@ -29,13 +29,20 @@ export interface Sorted {
   newIds: string[];
 }
 
+/** An event's line as the gate takes it, with where it came from and when its check was due. */
+export interface GateItem {
+  line: EventLine;
+  source: EventSource;
+  planned: number;
+}
+
 /**
  * Sorts the events of a check and of the inbox: each whose ID the seen-list
  * has, or that came earlier in the same list, goes no further, and each with
  * `drop` counts under its reason.
  */
 export function sortEvents(
-  items: { line: EventLine; source: EventSource }[],
+  items: GateItem[],
   seen: Set<string>,
   now: number,
 ): Sorted {
@@ -47,7 +54,7 @@ export function sortEvents(
     newIds: [],
   };
   const taken = new Set<string>();
-  for (const { line, source } of items) {
+  for (const { line, source, planned } of items) {
     if (seen.has(line.id) || taken.has(line.id)) {
       sorted.seen++;
       continue;
@@ -61,6 +68,7 @@ export function sortEvents(
       urgent: line.urgent === true,
       source,
       at: now,
+      planned,
       line,
       fate: { kind: "triage" },
     };
@@ -97,7 +105,7 @@ export function batchOver(
 /** The event of a routine that has only a schedule: the due time itself. */
 export function scheduleEvent(planned: number): EventLine {
   const at = new Date(planned).toISOString();
-  return { id: `schedule-${at}`, title: `the schedule at ${at}`, planned: at };
+  return { id: `schedule-${at}`, title: `the schedule at ${at}` };
 }
 
 /** When the check after the one planned at `planned` is due: one after a missed time, not one per missed time. */

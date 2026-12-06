@@ -47,6 +47,7 @@ import {
   addNew,
   afterCheck,
   batchOver,
+  type GateItem,
   missedChecks,
   scheduleEvent,
   sortEvents,
@@ -61,6 +62,7 @@ import {
   addSeen,
   crashPoint,
   INBOX,
+  listRecords,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -96,7 +98,12 @@ export async function tick(
   seams: Seams = SEAMS,
 ): Promise<string[]> {
   const problems: string[] = [];
-  for (const name of await listRoutines(m.repo)) {
+  // Also a routine whose run deleted its ROUTINE.md: its record stays.
+  const names = new Set([
+    ...(await listRoutines(m.repo)),
+    ...(await listRecords(m.session, m.env)),
+  ]);
+  for (const name of names) {
     try {
       await tickRoutine(m, name, seams);
     } catch (err) {
@@ -125,8 +132,17 @@ export async function tickRoutine(
     const { settings } = await readRoutine(ctx.folder);
     const { sandbox } = await readSandbox(m.repo, name);
 
-    // 1. The open run.
-    record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
+    // The seen-list file takes the IDs that the last tick kept in the record.
+    await addSeen(ctx.state, record.unseen);
+    const seen = await readSeen(ctx.state);
+    record.unseen = [];
+
+    // 1. The open run. A problem with it stops no check.
+    try {
+      record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
+    } catch (err) {
+      console.error(`${name} run ${record.openRun}: ${errorMessage(err)}`);
+    }
     if (!settings) {
       // A file that does not parse stops the checks: the routine shows as broken with the file's error.
       await writeRoutineRecord(ctx.state, record);
@@ -175,8 +191,7 @@ export async function tickRoutine(
     const checks = settings.every !== null && (hasWatch || !hasListen);
     if (!checks) record.nextCheck = null;
     else if (record.nextCheck === null) record.nextCheck = now;
-    const items: { line: EventLine; source: "watch" | "inbox" | "schedule" }[] =
-      [];
+    const items: GateItem[] = [];
     let check: CheckLine | null = null;
     if (
       checks &&
@@ -198,7 +213,11 @@ export async function tickRoutine(
         ms = result.ms;
         if (result.ok)
           items.push(
-            ...result.lines.map((line) => ({ line, source: "watch" as const })),
+            ...result.lines.map((line) => ({
+              line,
+              source: "watch" as const,
+              planned,
+            })),
           );
         else failure = `${result.failure.kind}: ${result.failure.detail}`;
         check = checkLine(planned, now, ms);
@@ -207,7 +226,11 @@ export async function tickRoutine(
           check.failure = result.failure;
         }
       } else {
-        items.push({ line: scheduleEvent(planned), source: "schedule" });
+        items.push({
+          line: scheduleEvent(planned),
+          source: "schedule",
+          planned,
+        });
         check = checkLine(planned, now, 0);
       }
       const after = afterCheck(record, settings.every, planned, failure, now);
@@ -218,9 +241,14 @@ export async function tickRoutine(
 
     // 4. The events of the check and of the inbox.
     const inbox = await readLines<EventLine>(ctx.state, INBOX);
-    items.push(...inbox.map((line) => ({ line, source: "inbox" as const })));
-    if (inbox.length > 0 && !check) check = checkLine(now, now, 0);
-    const sorted = sortEvents(items, await readSeen(ctx.state), now);
+    items.push(
+      ...inbox.map((line) => ({
+        line,
+        source: "inbox" as const,
+        planned: now,
+      })),
+    );
+    const sorted = sortEvents(items, seen, now);
     for (const event of sorted.fresh.filter((e) => e.urgent)) {
       tells.push({ why: "urgent", text: `${name}: ${event.title}` });
     }
@@ -234,9 +262,11 @@ export async function tickRoutine(
     const triaged: Record<string, number> = {};
     const passed: RoutineEvent[] = [];
     if (!paused) {
-      const asked = pending.slice(0, TRIAGE_PER_TICK);
-      pending = pending.slice(TRIAGE_PER_TICK);
       const triage = settings.gate.triage;
+      // Only the triage's calls have a pace; without one, all pass at once.
+      const most = triage ? TRIAGE_PER_TICK : pending.length;
+      const asked = pending.slice(0, most);
+      pending = pending.slice(most);
       for (const event of asked) {
         const label = triage ? await seams.triage(ctx, triage, event) : null;
         if (label === null || triage?.wakeOn.includes(label)) {
@@ -249,22 +279,32 @@ export async function tickRoutine(
     }
     if (run) {
       const [manual] = sortEvents(
-        [{ line: run, source: "inbox" }],
+        [{ line: run, source: "inbox", planned: now }],
         new Set(),
         now,
       ).fresh;
       if (manual)
         passed.push({ ...manual, fate: { kind: "waits", label: null } });
     }
-    record = { ...record, pending, waiting: addNew(record.waiting, passed) };
+    record = {
+      ...record,
+      pending,
+      waiting: addNew(record.waiting, passed),
+      unseen: sorted.newIds,
+    };
     decided.push(...passed);
     crashPoint(ctx.env, "triage");
 
-    // The gate's results, before a run starts.
+    // The messages and the log book go first: a crash after them tells
+    // Robert twice at most, and none is lost (D25, D32).
+    for (const tell of tells) await seams.tell(ctx, { ...tell, run: null });
+    await addLog(ctx.state, log);
+
+    // The gate's results in one write, before a run starts: the events, and
+    // the IDs that the seen-list file takes at the next tick.
     await writeRoutineRecord(ctx.state, record);
     crashPoint(ctx.env, "record");
     await addEvents(ctx.state, decided);
-    await addSeen(ctx.state, sorted.newIds);
     if (inbox.length > 0) await rm(join(ctx.state, INBOX), { force: true });
 
     // 6 and 7. The batch, and the run.
@@ -291,8 +331,6 @@ export async function tickRoutine(
       check.urgent = sorted.fresh.filter((e) => e.urgent).length;
       await addCheck(ctx.state, check);
     }
-    await addLog(ctx.state, log);
-    for (const tell of tells) await seams.tell(ctx, { ...tell, run: null });
 
     // lessismore: reads every run's file at each tick of a routine with
     // keep. Revisit when a routine has thousands of runs.
