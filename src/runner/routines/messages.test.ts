@@ -94,6 +94,15 @@ test("a message carries the link to its routine, and a question the link to its 
     "urgent sent: bike-watch: Cube",
     "needs-you sent: may I buy it?",
   ]);
+  // Telegram's limit counts UTF-16 units, the link included.
+  await tellRobert(
+    ctx,
+    { why: "urgent", text: "🚲".repeat(3000), run: null },
+    post(),
+  );
+  const long = sent.at(-1) ?? "";
+  expect(long.length).toBeLessThanOrEqual(4096);
+  expect(long).toEndWith(`🚲…\n${DASHBOARD}/routines/${machine}/bike-watch`);
 });
 
 test("beyond the limit a message waits for the digest, but questions and urgent events come through", async () => {
@@ -262,18 +271,21 @@ test("the tick tells an urgent event at once, before the triage, and once also w
   };
   await tickRoutine(m, "bike-watch", seams);
   expect(order).toEqual(["tell bike-watch: Proxy down", "triage"]);
-  // A question that the tick takes again from the outbox after a crash tells once.
+  // A question that the tick takes again from the outbox after a crash
+  // tells once; the same question asked anew tells again.
   const question = { why: "needs-you" as const, text: "mine?", run: 1 };
-  await tellRobert(ctx, question, post({ dashboard: null }));
-  await tellRobert(ctx, question, post({ dashboard: null }));
-  expect(sent).toEqual(["bike-watch: Proxy down", "mine?"]);
+  const plain = post({ dashboard: null });
+  await tellRobert(ctx, { ...question, key: "needs-you r1 100" }, plain);
+  await tellRobert(ctx, { ...question, key: "needs-you r1 100" }, plain);
+  await tellRobert(ctx, { ...question, key: "needs-you r1 200" }, plain);
+  expect(sent).toEqual(["bike-watch: Proxy down", "mine?", "mine?"]);
   // As after a crash before the seen-list took the event.
   await rm(join(ctx.state, "seen"));
   await rm(join(ctx.state, "routine.json"));
   expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
   await tickRoutine(m, "bike-watch", seams);
   expect(order.filter((o) => o.startsWith("tell"))).toHaveLength(2);
-  expect(sent).toEqual(["bike-watch: Proxy down", "mine?"]);
+  expect(sent).toEqual(["bike-watch: Proxy down", "mine?", "mine?"]);
 });
 
 test("ama routine tell leaves the message in the run's outbox, and refuses a bad key", async () => {

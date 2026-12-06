@@ -114,6 +114,7 @@ export const SEAMS: Seams = {
       why: "change",
       text: `${routine.name} run ${run} asks to change ${request.file}: ${request.reason}`,
       run,
+      key: `change r${run} ${request.at}`,
     });
   },
   // Today no listener runs, and none ends.

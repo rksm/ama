@@ -155,7 +155,15 @@ async function takeOutbox(
     if (request.kind === "done") {
       // A run that ended keeps its verdict.
       if (run.verdict === null || run.verdict === "needs-you") {
-        await setVerdict(ctx, run, request.verdict, request.line, seams, now);
+        await setVerdict(
+          ctx,
+          run,
+          request.verdict,
+          request.line,
+          seams,
+          now,
+          `${request.verdict} r${run.n} ${request.at}`,
+        );
         if (request.verdict !== "needs-you") {
           await send(sessionPaths(ctx.session, ctx.env), run.agent, {
             type: "close",
@@ -267,6 +275,7 @@ async function lookAt(
         `waits on a ${agent.requests[0]?.kind} request: ${question ?? ""}`.trim(),
         seams,
         now,
+        `needs-you r${run.n} ${agent.requests[0]?.id}`,
       );
     }
     run.askedSeq = agent.seq;
@@ -316,6 +325,8 @@ export async function setVerdict(
   line: string | null,
   seams: Seams,
   now: number,
+  /** What caused a question, so that the tick tells it once also when it takes it again after a crash. */
+  key?: string,
 ): Promise<void> {
   run.verdict = verdict;
   run.line = line;
@@ -334,7 +345,12 @@ export async function setVerdict(
   ]);
   if (verdict === "needs-you" || verdict === "failed") {
     const text = `${ctx.name} run ${run.n} ${verdict === "failed" ? "failed" : "asks"}: ${line ?? ""}`;
-    await seams.tell(ctx, { why: verdict, text: text.trim(), run: run.n });
+    await seams.tell(ctx, {
+      why: verdict,
+      text: text.trim(),
+      run: run.n,
+      ...(key !== undefined && { key }),
+    });
   }
 }
 

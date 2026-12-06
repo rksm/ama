@@ -83,13 +83,13 @@ export interface Message {
 
 /** The kinds that always come through, past the limit and past `tell: digest` (P15, D32). */
 const AT_ONCE: readonly TellReason[] = ["needs-you", "change", "urgent"];
-/** The kinds that a run's outbox causes, which the tick takes again after a crash. */
-const REPLAYED: readonly TellReason[] = ["needs-you", "failed", "change"];
 /** The digest's time when no routine names one. */
 const DEFAULT_DIGEST = "18:00";
-/** Telegram takes 4,096 characters a message. */
-const MOST_CHARACTERS = 4000;
+/** Telegram takes 4,096 characters a message, which it counts in UTF-16 units. */
+const MOST_CHARACTERS = 4096;
 const DAY = 24 * 60 * 60_000;
+/** The farthest back a digest reaches, so that one Telegram refuses for good does not block the next. */
+const MOST_DAYS = 7;
 
 /** One line of the journal: where a message goes, or the result of a send. */
 type JournalLine =
@@ -154,12 +154,12 @@ export async function tellRobert(
     await settleUnknown(ctx.session, ctx.env, lines, now);
     const decisions = lines.filter(isDecision);
     const failed = failedSends(lines);
-    // A question, a failed run, or a change that the tick takes again after
-    // a crash tells once, by what caused it.
+    // A run fails once, also when the tick takes it again after a crash.
+    // The callers key a question and a change by what caused it.
     const key =
       message.key ??
-      (message.run !== null && REPLAYED.includes(message.why)
-        ? `${message.why} r${message.run} ${message.text}`
+      (message.why === "failed" && message.run !== null
+        ? `failed r${message.run}`
         : null);
     if (
       key !== null &&
@@ -258,10 +258,16 @@ export async function sendDigest(
     const newest = digests.at(-1);
     if (newest && dayOf(newest.at) === dayOf(now)) return;
     // From the last digest that went out or had nothing to tell, so that a
-    // failed one loses nothing.
+    // failed one loses nothing, but at most MOST_DAYS back. The held
+    // messages go by the journal's order, which the lock keeps, and the
+    // runs by their time.
     const last = digests.findLast((d) => d.to === "none" || !failed.has(d.id));
-    const from = last?.at ?? (digests[0]?.at ?? now) - DAY;
-    const held = decisions.flatMap((d) =>
+    const from = Math.max(
+      last?.at ?? (digests[0]?.at ?? now) - DAY,
+      now - MOST_DAYS * DAY,
+    );
+    const after = last ? decisions.indexOf(last) + 1 : 0;
+    const held = decisions.slice(after).flatMap((d) =>
       d.at < from || d.routine === null
         ? []
         : d.to === "digest"
@@ -301,6 +307,8 @@ export async function sendDigest(
         ? { id: decision.id, at: Date.now(), result: "sent" }
         : { id: decision.id, at: Date.now(), result: "failed", error },
     ]);
+    // lessismore: a failed digest shows only in the tick's log; the next
+    // digest carries what it held. Revisit when the pages show the digests.
     if (error !== null) console.error(`the routines' digest: ${error}`);
   });
 }
@@ -371,10 +379,15 @@ async function digestText(
 /** A digest's line, shortened to 300 characters. */
 const short = (text: string) => cut(text, 300);
 
-/** The text cut to `most` characters, at a whole character. */
+/** The text cut to `most` UTF-16 units with its "…", at a whole character. */
 function cut(text: string, most: number): string {
-  const chars = Array.from(text);
-  return chars.length > most ? `${chars.slice(0, most).join("")}…` : text;
+  if (text.length <= most) return text;
+  let kept = "";
+  for (const char of text) {
+    if (kept.length + char.length > most - 1) break;
+    kept += char;
+  }
+  return `${kept}…`;
 }
 
 /** "no run", or "3 runs (2 quiet, 1 done)". */
@@ -472,8 +485,8 @@ export function routineLink(
 }
 
 function withLink(text: string, link: string | null): string {
-  const body = cut(text, MOST_CHARACTERS);
-  return link ? `${body}\n${link}` : body;
+  if (!link) return cut(text, MOST_CHARACTERS);
+  return `${cut(text, MOST_CHARACTERS - link.length - 1)}\n${link}`;
 }
 
 /** The local time of day as HH:MM, which compares as text. */
