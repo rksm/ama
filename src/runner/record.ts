@@ -116,6 +116,12 @@ export interface AgentRecord {
    */
   branch?: BranchLink;
   /**
+   * The routine and the run of an agent that a routine's tick started
+   * (ROUTINES.org, "A run"). Absent for any other agent, and in a record of
+   * an older runner.
+   */
+  routine?: RoutineLink;
+  /**
    * The newest merge from each source that went into the agent's
    * conversation, for the overview's marks (BRIEF.org, "On the overview").
    * Absent before the first merge, and in a record of an older runner.
@@ -146,6 +152,12 @@ export interface MergeNote {
   at: number;
   /** How many turns the source had ended then, or null when its record was gone. */
   turns: number | null;
+}
+
+/** A run's link to its routine: the routine's name and the run's number. */
+export interface RoutineLink {
+  name: string;
+  run: number;
 }
 
 /**
@@ -637,6 +649,8 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       }),
     )(v),
   branch: (v) => v === undefined || isBranchLink(v),
+  routine: (v) =>
+    v === undefined || hasFields({ name: isText, run: isCount })(v),
   merges: (v) =>
     v === undefined ||
     isList(

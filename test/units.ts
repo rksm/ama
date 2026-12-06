@@ -24,8 +24,15 @@ import { claudeFake, claudeTranscript } from "../src/runner/fixtures/switch.ts";
 import { fakeTools } from "../src/runner/fixtures/tools.ts";
 import { agentDir, sessionPaths, socketFile } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
+import { INBOX, routineStateDir } from "../src/runner/routines/store.ts";
 import { START, startRunner } from "../src/runner/runner.ts";
-import { killUnit, unitState } from "../src/runner/units.ts";
+import {
+  ensureListener,
+  killUnit,
+  type Listener,
+  stopListener,
+  unitState,
+} from "../src/runner/units.ts";
 import { DEFAULT_TODO } from "../src/shared/org.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
@@ -903,3 +910,94 @@ test("resume-after-boot resumes only the last reboot's agents, also with --force
   expect(automatic.stderr).toContain("ran already");
   expect((await recordOf(left.id))?.run?.bootId).toBe(boot(1).AMA_BOOT_ID);
 }, 60_000);
+
+test("a routine's listener puts its lines into the inbox, and the next look after an end of either side finds the end once", async () => {
+  const session = env.AMA_SESSION as string;
+  env.AMA_ROUTINES_DIR = join(root, "repo");
+  const routine = "pusher";
+  const dir = join(env.AMA_ROUTINES_DIR, routine);
+  const record = routineStateDir(session, routine, env);
+  await mkdir(dir, { recursive: true });
+  await mkdir(record, { recursive: true });
+  // It names its parent's process group, which holds the event command (its
+  // own group holds only it), prints one event, and waits for the file stop.
+  await writeFile(
+    join(dir, "listen"),
+    '#!/bin/sh\nps -o pgid= -p $PPID > group\necho "$AMA_ROUTINE_DIR" > seen\necho \'{"id":"e1","title":"first"}\'\nwhile [ ! -e stop ]; do sleep 0.1; done\n',
+    { mode: 0o755 },
+  );
+  const look = () => ensureListener(session, routine, dir, record, env);
+  const ending = async () => {
+    let seen: Listener = "runs";
+    for (let i = 0; i < 250 && seen === "runs"; i++) {
+      await Bun.sleep(20);
+      seen = await look();
+    }
+    return seen;
+  };
+  const inbox = () => readFile(join(record, INBOX), "utf8").catch(() => "");
+  try {
+    expect(await look()).toBe("started");
+    for (let i = 0; i < 250 && !(await inbox()).includes('"e1"'); i++) {
+      await Bun.sleep(20);
+    }
+    expect(await inbox()).toContain('"id":"e1"');
+    expect(await look()).toBe("runs");
+    expect((await readFile(join(dir, "seen"), "utf8")).trim()).toBe(record);
+
+    await writeFile(join(dir, "stop"), "");
+    expect(await ending()).toEqual({
+      ended: expect.stringContaining("the listener ended with exit code 0"),
+    });
+
+    // The end freed the name, and the tick starts it again. An event
+    // command that dies ends the listener too, which would lose each line.
+    await rm(join(dir, "stop"));
+    expect(await look()).toBe("started");
+    // The second e1 in the inbox shows that the new event command runs.
+    const twice = async () => (await inbox()).split('"e1"').length === 3;
+    for (let i = 0; i < 250 && !(await twice()); i++) await Bun.sleep(20);
+    const group = (await readFile(join(dir, "group"), "utf8")).trim();
+    // Its command line, unlike the shell's, starts with Bun.
+    const found = Bun.spawnSync([
+      "pgrep",
+      "-g",
+      group,
+      "-f",
+      `^${process.execPath} .*routine event`,
+    ]);
+    const pid = Number(found.stdout.toString().trim().split("\n")[0]);
+    expect(pid).toBeGreaterThan(0);
+    process.kill(pid, "SIGTERM");
+    expect(await ending()).toEqual({
+      ended: expect.stringContaining("ama routine event ended with exit code"),
+    });
+
+    expect(await look()).toBe("started");
+    await stopListener(session, routine, record, env);
+    expect(await look()).toBe("started");
+
+    // A change of a script moves the routine's copy (P27): the listener
+    // starts again from the new folder, which is no end. The last line that
+    // the old listener prints at its SIGTERM still reaches the inbox.
+    const moved = join(root, "copy-2");
+    await mkdir(moved);
+    await writeFile(
+      join(moved, "listen"),
+      '#!/bin/sh\ntrap \'echo "{\\"id\\":\\"bye\\"}"; exit 0\' TERM\necho \'{"id":"e2"}\'\nwhile :; do sleep 0.1; done\n',
+      { mode: 0o755 },
+    );
+    const lookMoved = () =>
+      ensureListener(session, routine, moved, record, env);
+    expect(await lookMoved()).toBe("started");
+    for (let i = 0; i < 250 && !(await inbox()).includes('"e2"'); i++) {
+      await Bun.sleep(20);
+    }
+    expect(await inbox()).toContain('"id":"e2"');
+    expect(await lookMoved()).toBe("runs");
+    await stopListener(session, routine, record, env);
+    expect(await inbox()).toContain('"id":"bye"');
+  } finally {
+    await stopListener(session, routine, record, env);
+  }
+}, 30_000);

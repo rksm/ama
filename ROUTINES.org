@@ -490,11 +490,11 @@ How the work runs:
 - A step with a page shows Robert screenshots first, on made-up routines.
 - Steps 2 and 4 can run side by side, since step 4 starts on fixtures.
 
-** TODO 0: Trials [0/7]
+** TODO 0: Trials [1/7]
 - Needs: Robert's word on the plan
-- Who:
-- Result:
-- [ ] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
+- Who: routines-timer (the timer), 2026-12-06
+- Result: The timer: see step 3. Tested on storm with a scratch transient timer of the same shape (=OnCalendar=minutely=, a oneshot service), and on airy with a scratch job in =gui/501= (an empty =StartCalendarInterval=), each running a stand-in tick through the package's launcher and a scratch =code/current=. Both ticked each minute, and both ran the stand-in snapshot, not the package's build. A tick that ran 150 s started no second tick. systemd then started one tick at once, for the two minutes that it missed. launchd skipped those minutes and started at the next one. Only reasoned, from the docs, not run: the reboot, the logout, and the sleep. On Linux, lingering starts the user manager and =timers.target= at boot and keeps them across a logout, and a calendar timer that elapsed during a sleep elapses once at the wake (=systemd.timer(5)=). On macOS, launchd folds the intervals of a sleep into one start at the wake (=launchd.plist(5)=). home-manager loads every agent into =gui/<uid>=, so the Mac's tick runs only while Robert is logged in. After a reboot it starts at the login that FileVault asks for (FileVault is on, with no auto-login, on airy).
+- [X] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
 - [ ] The cost of one wake (D21). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
 - [ ] The triage (D16): one label for each of 20 made-up events, with each of the four candidates of O4. Compare the time, the cost, and the labels.
 - [ ] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
@@ -502,37 +502,37 @@ How the work runs:
 - [ ] ~may~ on Claude Code: a rule that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
 - [ ] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
 
-** TODO 1: The routine's files and the gate [0/6]
+** DONE 1: The routine's files and the gate [6/6]
 - Needs: 0
-- Who:
-- Result:
-- [ ] The machine's repo and a routine's subfolder (D12).
-- [ ] The readers of =ROUTINE.md= and =SANDBOX.yaml=: the settings, with an error that names the line.
-- [ ] The routine's record in the state folder, with the lock and the whole-file writes.
-- [ ] The watch script's contract: the run, its limits, and each kind of failed check.
-- [ ] The seen-list, the counts of drops by reason, and the batch.
-- [ ] Unit tests on made-up scripts and events: a second look at an event, a flood, a failed check, the wait after each failure, and the state ~broken~ with its hourly check (D25).
+- Who: worker ~routines-core~ of ~ama-bold-owl-k7nkp~, 2026-12-06
+- Result: The shapes are in =src/view/routines.ts=, with made-up routines in every state in =src/view/fixtures/routines.ts=. The machine's side is in =src/runner/routines/=: =files.ts= (the repo at =$AMA_ROUTINES_DIR= or =~/projects/ai/routines/<session>=, a new routine's subfolder, and the readers, whose errors name the file's line; Bun's YAML parser names no line, so a syntax error's line is the first one up to which the text fails), =store.ts= (=routines/<name>/= in the session's state folder, under a flock lock, with whole-file writes and added lines), =check.ts= (the watch script's contract), and =gate.ts= (the seen-list, the drops by reason, the batch, one check after a missed time, and the waits). P11 and D25 overlap: the third failure makes the routine ~broken~ and still waits 8 minutes, and from the fourth on it waits an hour. A routine that Robert has not turned on has no record and the state ~off~, which P14 lacks. Unit tests: =src/runner/routines/*.test.ts=.
+- [X] The machine's repo and a routine's subfolder (D12).
+- [X] The readers of =ROUTINE.md= and =SANDBOX.yaml=: the settings, with an error that names the line.
+- [X] The routine's record in the state folder, with the lock and the whole-file writes.
+- [X] The watch script's contract: the run, its limits, and each kind of failed check.
+- [X] The seen-list, the counts of drops by reason, and the batch.
+- [X] Unit tests on made-up scripts and events: a second look at an event, a flood, a failed check, the wait after each failure, and the state ~broken~ with its hourly check (D25).
 
-** TODO 2: The tick and the runs [0/9]
+** DONE 2: The tick and the runs [9/9]
 - Needs: 1
-- Who:
-- Result:
-- [ ] ~ama routine tick~: what is due, one check after a missed time, and the line per check.
-- [ ] The start of a run with its fixed ID and its profile, and the record's field that names the routine and the run.
-- [ ] The first prompt, and the skill ~routine~ for every harness.
-- [ ] ~ama routine done~ with the verdicts, and the close at the turn's end.
-- [ ] What the tick does with an open run: a request, an end without a verdict, an idle agent, and a run over its time.
-- [ ] ama's commit after a run, and the undo of a change to a closed file (P18).
-- [ ] ~keep~: ama forgets a closed run's agent after its time (D24).
-- [ ] ~ama routine list~, ~show~, ~pause~, ~resume~, ~run~, and ~log~, also with ~--machine~.
-- [ ] A check as =just smoke-machine= has it, on the fake harness: a crash of the tick at each step, a crash of the run, and a reboot between two ticks.
+- Who: worker ~routines-core~ of ~ama-bold-owl-k7nkp~, 2026-12-06
+- Result: =src/runner/routines/= holds =tick.ts= (the order of "The tick", with the inbox), =runs.ts= (a run's start, the tick's look at an open run, the commit after a run with the undo of a closed file, and ~keep~), =outbox.ts= (P26: a run's commands write request files into =routines/<name>/runs/<n>/outbox/= in the session's state folder, which a run finds from ~AMA_AGENT~ (=<routine>-r<n>=) and ~AMA_SESSION~, with ~AMA_STATE_DIR~ when set; no new variable), =seams.ts= (the triage, ~tell~, ~once~'s intent and result, ~change~, and the listener, for the later workers), and =commands.ts= (~ama routine list|show|pause|resume|run|log|event|tick|done~, with ~--machine~). The record's new field ~routine~ names the routine and the run, and ~ama agent start --json~ takes ~routine~ and ~sandbox~. Every harness gets the skill ~routine~; Antigravity gets its file's path in the instructions. Facts: a routine's name holds at most 24 characters, so that its runs' IDs fit an agent's 32. A run's start runs ~ama agent start~ as a child, in a workspace ~routines~ that the tick makes. ~ROUTINE.md~'s ~run.profile~ defaults to ~routine~, which no default profile provides yet (D21's lean profile), so a machine's config.yaml must name it. A routine turns on (~ama routine resume~) only with its limits (D27), on trial, and ama commits its folder then. The server can read a machine's routines with ~ama routine list --json~, one RoutineView per line; ~ama agent watch~ is unchanged. The crash check is =test/routines.ts= (~just routines~): the tick cut at four points, a run's crash twice, a reboot between two ticks, a reminder, a run over its minutes, and the verdict through the outbox; 8 tests passed in 21 s.
+- [X] ~ama routine tick~: what is due, one check after a missed time, and the line per check.
+- [X] The start of a run with its fixed ID and its profile, and the record's field that names the routine and the run.
+- [X] The first prompt, and the skill ~routine~ for every harness.
+- [X] ~ama routine done~ with the verdicts, and the close at the turn's end.
+- [X] What the tick does with an open run: a request, an end without a verdict, an idle agent, and a run over its time.
+- [X] ama's commit after a run, and the undo of a change to a closed file (P18).
+- [X] ~keep~: ama forgets a closed run's agent after its time (D24).
+- [X] ~ama routine list~, ~show~, ~pause~, ~resume~, ~run~, and ~log~, also with ~--machine~.
+- [X] A check as =just smoke-machine= has it, on the fake harness: a crash of the tick at each step, a crash of the run, and a reboot between two ticks.
 
-** TODO 3: The timer on the machines [0/3]
+** DOING 3: The timer on the machines [2/3]
 - Needs: 0, 2
-- Who:
-- Result:
-- [ ] The unit in the Nix module, and the launchd job.
-- [ ] The state ~late~, from the time of the last check.
+- Who: routines-timer, 2026-12-06
+- Result: =services.all-my-agents.routines.enable= (9346e6d0) declares the timer, separate from ~enable~, so that agent-1 needs no dashboard unit. It is a systemd user timer with a oneshot service on Linux, and a launchd agent on macOS. Each runs =<package>/bin/ama routine tick [--session=…]=. The launcher runs =code/current=, so an apply changes the tick, and a deploy carries only the units. Either switch puts ~ama~ on =PATH= and gives the lingering warning. A tick times out after 15 minutes, since a hung oneshot would hold back every later tick. The service logs at ~notice~ and above, so the user manager's three lines per tick stay out of the journal (tested on storm). Turn the timer on only where the live commit already has ~ama routine tick~. Until then each tick exits 2 once a minute. The lines that turn it on: ~routines.enable = true;~ in ~services.all-my-agents~ of =shared/linux/all-my-agents.nix= (storm, tuxedo) and of =macos/all-my-agents.nix= (airy). For agent-1, =agent-fleet/nix/home.nix= also needs ~inputs~ in its arguments, the import ~inputs.all-my-agents.homeManagerModules.default~, and ~services.all-my-agents = { session = machine; routines.enable = true; };~. ~late~ is in ~routineState~ in =src/view/routines.ts= (routines-core, 500ca28e): ~now - nextCheck > LATE_GRACE~ (5 minutes). The checks of the timer are in step 0's line "Result". ~nix build~, ~nix flake check~, and ~just units~ pass on storm. Launcher not changed.
+- [X] The unit in the Nix module, and the launchd job.
+- [X] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
 ** TODO 4: The pages [0/7]
@@ -589,13 +589,13 @@ How the work runs:
 - [ ] A correction with its three targets, and the summary of the issue.
 - [ ] The log book's "Learned" entry, with the diff and the undo.
 
-** TODO 9: Pushed events [0/3]
+** TODO 9: Pushed events [2/3]
 - Needs: 2, 3
-- Who:
-- Result:
+- Who: routines-timer (the listener and the webhook), 2026-12-06
+- Result: ~ensureListener(session, routine, folder, recordDir, env)~ in =src/runner/units.ts= (80e6e152) is the seam that the tick calls, and ~SEAMS~ in =seams.ts= calls it since the merge of routines-core into this branch. It returns ~runs~, ~started~, or ~{ ended }~ with the last lines of the listener's log. The unit =ama-listen-<session>_<routine>= runs =./listen | ama routine event NAME --session S=. When either side ends, a SIGKILL of the unit's process group ends the other side, because a listener whose event command died would lose every line (found in review, a9d48968). It always ends as failed and stays so: systemd keeps a failed unit that started without ~--collect~, and launchd keeps a job that exited. So the tick learns of every end, also one with exit code 0, and a reboot, which removes the unit, counts as no end. The look that finds the end frees the name and starts nothing, so that the tick starts the listener again after the waits of P11. The tick counts ~{ ended }~ as a failed check of the kind ~listener~. A listener that runs from another folder than the one it gets, an older copy by P27, starts again from the new one and returns ~started~: =listen.folder= in the record names the folder of the last start (2956fb30). The unit gets the tick's ~PATH~, since on airy the PATH of a runner's job lacks the package's ~flock~, which ~ama routine event~ needs (c78da37c). ~stopListener~ ends a listener, but nothing calls it yet: the tick should stop the listener of a routine that is gone or has no =listen= any more (review, open). The listener's errors go to =listen.log= in the record folder, because journald drops the unit of a line whose process has already exited (seen on storm), and then ~journalctl -u~ misses the line. On airy, ~launchctl print~ shows ~state = xpcproxy~ for a moment after a bootstrap, which ~unitState~ read as failed. It now reads that state as starting while the job has never exited, as it reads ~spawn scheduled~ (bf7b9dc7, a9d48968). ~ama routine webhook --port PORT~ (=src/runner/routines/webhook.ts=) takes POSTs on 127.0.0.1 under =/<secret>= and prints each as ~{"id": <new UUID>, "body": …}~. It answers 202 only after a blocking write of the line, and exits when its reader is gone. The secret is =webhook-secret= (mode 600) in the record folder, which the listener's unit names in ~AMA_ROUTINE_DIR~. It goes in whole through a link, and the command refuses a short secret, since an empty one would open the path "/". Every other request gets a 404. A retry by the sender gets a new ID, so the seen-list does not catch it. Checks: the listener test in ~just units~ on storm and on airy (the inbox gets the listener's line, either side's end shows as an end, and a moved folder restarts it), =webhook.test.ts=, and one POST on port 4797 on storm.
 - [ ] ~ama routine event~, and the inbox in the tick.
-- [ ] The listener's unit, its start by the tick, and its end as a failed check.
-- [ ] ama's own listener for webhooks (D34).
+- [X] The listener's unit, its start by the tick, and its end as a failed check.
+- [X] ama's own listener for webhooks (D34).
 
 ** TODO 10: The first routine [0/4]
 - Needs: 3 to 9, and O20

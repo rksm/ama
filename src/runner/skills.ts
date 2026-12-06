@@ -3,7 +3,8 @@
 // another one, `show` how it shows a page or a picture in its conversation,
 // `close` how it closes itself, `quota` how it checks model pool limits and
 // paces work, `notes` how it reads and writes Robert's notes, and `logs` how
-// it inspects runtime status and reads component logs. The logic writes them
+// it inspects runtime status and reads component logs, and `routine` how a
+// run of a routine ends with its verdict (ROUTINES.org). The logic writes them
 // into the agent's folder at each start and attach, so that they describe the
 // commands of the code that runs, and the path stays the same for the
 // harness's life. Each adapter names the folder to its harness: Claude Code
@@ -33,6 +34,7 @@ import quota from "./skills/quota/SKILL.md" with { type: "text" };
 import rebootRecovery from "./skills/reboot-recovery/SKILL.md" with {
   type: "text",
 };
+import routine from "./skills/routine/SKILL.md" with { type: "text" };
 import show from "./skills/show/SKILL.md" with { type: "text" };
 import spawn from "./skills/spawn/SKILL.md" with { type: "text" };
 
@@ -44,6 +46,7 @@ export const SKILLS: Record<string, string> = {
   quota,
   notes,
   logs,
+  routine,
   live,
   clippy,
   "reboot-recovery": rebootRecovery,
@@ -81,7 +84,7 @@ const FILES: Record<string, string> = {
     name: PLUGIN,
     description: "The skills of all-my-agents, for the agents that it runs.",
   })}\n`,
-  // Every agent gets spawn, show, close, quota, notes, and logs. Only a meta agent
+  // Every agent gets spawn, show, close, quota, notes, logs, and routine. Only a meta agent
   // needs live, and the repo's AGENTS.md has it read `ama skill live`.
   "skills/spawn/SKILL.md": spawn,
   "skills/show/SKILL.md": show,
@@ -89,6 +92,7 @@ const FILES: Record<string, string> = {
   "skills/quota/SKILL.md": quota,
   "skills/notes/SKILL.md": notes,
   "skills/logs/SKILL.md": logs,
+  "skills/routine/SKILL.md": routine,
 };
 
 /** The plugin with the app's skills in the agent's folder. */
