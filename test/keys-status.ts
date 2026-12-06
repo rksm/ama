@@ -232,33 +232,6 @@ test("standalone /status/log/... switches runner sources and returns to /status 
   );
 });
 
-test("clicking an ama:log:... link opens the standalone /status/log/... buffer", async () => {
-  const origin = new URL(base).origin;
-  const createRes = await fetch(new URL("api/notes", base), {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({
-      body: "# Log link check\n\nInspect [alpha unit log](ama:log:runner:local:alpha?source=unit).",
-    }),
-  });
-  expect(createRes.ok).toBe(true);
-
-  // The note is a Markdown one, which the old notes page shows.
-  await load(new URL("old-notes", base).href);
-  await until(`document.querySelector('a[data-ama-log]') !== null`);
-  await js(`document.querySelector('a[data-ama-log]').click()`);
-  await until(
-    `document.querySelector(".status-log-page .log-viewer") !== null`,
-  );
-  expect(await js<string>("location.pathname")).toBe(
-    "/status/log/runner/local/alpha",
-  );
-  expect(await js<string>("location.search")).toBe("?source=unit");
-  await until(
-    `document.querySelector('.status-log-page .log-tab[data-source="unit"]')?.getAttribute("aria-selected") === "true"`,
-  );
-});
-
 test("ambient health badge appears on page error ingest and clears when acknowledged", async () => {
   const origin = new URL(base).origin;
   // Clear any pre-existing transient issues from earlier tests in the shared dashboard.

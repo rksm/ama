@@ -405,13 +405,6 @@ test("a narrow window shows the tree or the document, and RET, a tap, and ◀ Tr
   }
 });
 
-test("the palette opens the old notes page", async () => {
-  await press("M-x");
-  await type("old notes page");
-  await press("RET");
-  await until(`location.pathname === "/old-notes"`);
-});
-
 // ---------------------------------------------------------------------------
 // The rendered document
 
@@ -430,7 +423,7 @@ The timer counts down from the firing's start.
 ** The relay
 It clicks.
 * Links
-See [[id:replay-speed-a1b2c][the replay note]], [[file:projects/tidepool.org::*Cache eviction][the cache]], [[*Kiln timer][the timer]], [[https://example.com/kiln][a site]], [[ama:local:work][the agent]], [[ama:note:old-note][an old note]], and [[elisp:(beep)][a command]].
+See [[id:replay-speed-a1b2c][the replay note]], [[file:projects/tidepool.org::*Cache eviction][the cache]], [[*Kiln timer][the timer]], [[https://example.com/kiln][a site]], [[ama:local:work][the agent]], [[ama:note:kiln-timer-x1y2z][a note link]], and [[elisp:(beep)][a command]].
 * Plain heading
 Without an ID.
 ${filler(40)}
@@ -748,7 +741,7 @@ test("a link to a file of the folder, and to a heading of the same file, open th
   await untilPlace({ file: "journal.org", heading: "*Links" });
 });
 
-test("a link to another site goes to the server's opener, an agent link to the agent, an old note's link to the old notes, and another link stays", async () => {
+test("a link to another site goes to the server's opener, an agent link to the agent, a note link to its note, and another link stays", async () => {
   await untilShows(LINKS, "Links");
   await followByKey("a site");
   await waitFor(
@@ -767,10 +760,11 @@ test("a link to another site goes to the server's opener, an agent link to the a
   await until(`location.pathname === "/notes"`);
   await untilShows(LINKS, "Links");
   if (!(await inDocument())) await press("RET");
-  await followByKey("an old note");
-  await until(`location.pathname === "/old-notes"`);
+  await followByKey("a note link");
+  await untilPlace({ file: "journal.org", heading: "id:kiln-timer-x1y2z" });
+  await untilShows(KILN, "TODOKiln timer");
   await js("history.back()");
-  await until(`location.pathname === "/notes"`);
+  await untilPlace({ file: "journal.org", heading: "*Links" });
   await untilShows(LINKS, "Links");
   if (!(await inDocument())) await press("RET");
   await followByKey("a command");

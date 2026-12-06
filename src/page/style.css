@@ -44,7 +44,7 @@
      purple, apart from Progress's, with a wash for the merge box. */
   --branch: light-dark(#7a3fa0, #cf9cf0);
   --branch-wash: color-mix(in srgb, var(--branch) 9%, transparent);
-  /* Notes (note.ts): an olive yellow, with a wash for a note's box. */
+  /* Notes (notes.ts, cards.ts): an olive yellow, with a wash for a note's box. */
   --note: light-dark(#6f6500, #dccf6a);
   --note-wash: color-mix(in srgb, var(--note) 13%, transparent);
   /* The ANSI colors of a background task's output (ansi.ts). Red, green,
@@ -1128,7 +1128,7 @@ a.work:focus-visible {
  * bottom-right corner. agent-panel.ts keeps the text clear of the button.
  * It holds its text in Iosevka (agent-panel.ts). A .text-editor holds the
  * same editor outside the panel: the conversation's block editor, and a
- * note's edit (note.ts).
+ * note's edit (notes.ts, card-edit.ts).
  */
 .agent-panel .prompt-box,
 .text-editor .prompt-box {

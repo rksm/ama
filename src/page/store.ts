@@ -14,7 +14,6 @@ import type {
   TargetInfo,
 } from "../server/state.ts";
 import type { HealthIssue } from "../shared/status.ts";
-import { linksBetween, type Note } from "../view/notes.ts";
 import type { QuotaJson } from "../view/quota.ts";
 import { findMachine } from "../view/view.ts";
 import {
@@ -50,12 +49,6 @@ export const store = {
   quota: null as QuotaJson | null,
   /** Why the server's last fetch of the quota failed, or null. */
   quotaError: null as string | null,
-  /** The notes by ID (BRIEF.org, "Notes"). */
-  notes: new Map<string, Note>(),
-  /** The notes that link each note, by the linked note's ID (linksBetween), as of the server's last change of the notes. */
-  linkedFrom: new Map<string, string[]>(),
-  /** The problems of the notes' folder, as the server words them. */
-  noteProblems: [] as string[],
   /** Active ambient health issues (STATUS.org). Empty when healthy or unsupported. */
   statusIssues: [] as HealthIssue[],
   /** The theme that the overview's menu picked. */
@@ -132,12 +125,6 @@ export function apply(change: Change): void {
   } else if (change.type === "quota") {
     store.quota = change.quota;
     store.quotaError = change.error;
-  } else if (change.type === "notes") {
-    if (change.full) store.notes.clear();
-    for (const note of change.notes) store.notes.set(note.id, note);
-    for (const id of change.gone) store.notes.delete(id);
-    store.linkedFrom = linksBetween(store.notes.values());
-    store.noteProblems = change.problems;
   } else if (change.type === "agents") {
     const target = store.targets.get(change.target);
     if (!target) return;

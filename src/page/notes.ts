@@ -48,6 +48,7 @@ import {
   parseOrg,
 } from "../shared/org.ts";
 import { ticked } from "../shared/org-edit.ts";
+import { noteOfLink } from "../view/agent-links.ts";
 import type { Name, OrgFileTextJson, OrgTreeJson } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
@@ -973,7 +974,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** RET or a click on a link: follows it, where the page knows how. */
     function followTarget(target: string, kind: LinkKind): void {
-      const id = /^id:(.+)$/i.exec(target)?.[1];
+      // A note link, ama:note:ID, names the same note as id:ID.
+      const id = /^id:(.+)$/i.exec(target)?.[1] ?? noteOfLink(target);
       const inFolder =
         place && tree && kind !== "url" && kind !== "agent"
           ? linkPlace(
@@ -989,7 +991,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         const hash = new URLSearchParams(holder ? { file: holder } : {});
         hash.set("heading", `id:${id}`);
         goFollowed(`/notes#${hash}`);
-      } else if (kind === "note" || kind === "agent") followLink(root, target);
+      } else if (kind === "agent") followLink(root, target);
       else if (kind === "url" && /^(?:https?|mailto):/i.test(target))
         openLink(target);
       else if (inFolder) goFollowed(addressOf(inFolder));

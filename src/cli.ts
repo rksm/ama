@@ -152,8 +152,8 @@ export const USAGE = `Usage:
 
   ama label rename OLD NEW [--url URL]
   ama label delete NAME [--url URL]
-      Renames a label, or takes it off, on every agent, workspace, closed
-      agent, and note.
+      Renames a label, or takes it off, on every agent, workspace, and
+      closed agent.
 
   ama notes list|show|add|append|tag|done|reopen|delete ...
       Reads and writes Robert's notes: the headings of the org files in the

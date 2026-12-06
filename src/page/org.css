@@ -1,7 +1,7 @@
 /*
  * A rendered org text (org.ts): a file on the notes page, .org-file, and a
- * note's card, .org-card. A page's sheet imports this one, as it imports
- * note.css, and style.css holds the colors of both themes. Each mark that is
+ * note's card, .org-card. A page's sheet imports this one, and style.css
+ * holds the colors of both themes. Each mark that is
  * no source text, such as a bullet, a box, a tag, a chip, or a fold mark, is
  * an empty element whose text comes from CSS, so the cursor of point.ts and
  * a selection pass it by (ORG-NOTES.org, F22).

@@ -49,7 +49,6 @@ import type { SwitchPlan } from "../src/server/harness.ts";
 import { startDashboard } from "../src/server/server.ts";
 import type { AgentView, Change, WorkspaceView } from "../src/server/state.ts";
 import type { ClosedAgentsJson } from "../src/view/closed.ts";
-import type { Note } from "../src/view/notes.ts";
 import type {
   OrgChangeAnswer,
   OrgHead,
@@ -72,7 +71,6 @@ const MACHINE = session.target.label;
 const seen = {
   workspaces: [] as WorkspaceView[],
   agents: new Map<string, AgentView>(),
-  notes: new Map<string, Note>(),
   /** The tied org notes. */
   org: [] as OrgHead[],
 };
@@ -86,10 +84,6 @@ function apply(change: Change) {
   } else if (change.type === "agents") {
     for (const a of change.upsert) seen.agents.set(a.record.id, a);
     for (const paneId of change.remove) seen.agents.delete(paneId);
-  } else if (change.type === "notes") {
-    if (change.full) seen.notes.clear();
-    for (const note of change.notes) seen.notes.set(note.id, note);
-    for (const id of change.gone) seen.notes.delete(id);
   } else if (change.type === "org") {
     const kept = change.full
       ? []

@@ -52,9 +52,9 @@ export {
   stamp,
 } from "../view/agent-links.ts";
 
-/** The old notes page at the note `id`, where a note link (noteLink) leads until the org notes take over (ORG-NOTES.org, step 5). */
+/** The notes page at the note `id`, where a note link (noteLink) leads: the page finds the note's file by its ID. */
 export const noteHref = (id: string) =>
-  `/old-notes#note=${encodeURIComponent(id)}`;
+  `/notes#heading=id:${encodeURIComponent(id)}`;
 
 /** The standalone log buffer path `/status/log/...`, where an `ama:log:...` link leads. */
 export const logHref = logBufferPath;
