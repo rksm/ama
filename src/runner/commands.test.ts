@@ -833,6 +833,40 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   expect(await child.exited).toBe(0);
 }, 15_000);
 
+test("a pipe gets all of a snapshot over 200 KiB before ama ends", async () => {
+  // Process.stdout.write to a pipe ran after process.exit, which cut the
+  // list at 64 KiB.
+  const dir = sessionPaths(env.AMA_SESSION as string, env).workspaces;
+  await mkdir(dir, { recursive: true });
+  const folder = `/${"f".repeat(1000)}`;
+  for (let i = 0; i < 250; i++) {
+    const workspace = { id: `w${i}`, name: `w${i}`, folder, order: i };
+    await writeFile(join(dir, `w${i}.json`), JSON.stringify(workspace));
+  }
+  const list = await ama(["agent", "list"]);
+  expect(list.code).toBe(0);
+  expect(list.stdout.length).toBeGreaterThan(200 * 1024);
+  expect(list.json().workspaces).toHaveLength(250);
+  // Through a shell's pipe to a reader that starts late, as `| jq`.
+  // The test's PATH holds only fake tools.
+  const tool = (name: string) => Bun.which(name) ?? name;
+  const piped = Bun.spawn(
+    [
+      tool("sh"),
+      "-c",
+      '"$0" "$1" agent list | ("$2" 0.5; "$3" -c)',
+      process.execPath,
+      MAIN,
+      tool("sleep"),
+      tool("wc"),
+    ],
+    { env: env as Record<string, string>, stdout: "pipe" },
+  );
+  const bytes = Number((await new Response(piped.stdout).text()).trim());
+  expect(await piped.exited).toBe(0);
+  expect(bytes).toBe(list.stdout.length);
+});
+
 test("the stream prints the running reply, ends with its input, and ends when the agent closes", async () => {
   await startAgent("a1");
   const stream = () => {

@@ -990,8 +990,6 @@ const AGENT_COMMANDS: Record<string, Command> = {
     const page = await readFile(file).catch(() => {
       throw new Error(`the agent ${id} has no artifact ${artifact}`);
     });
-    // A process.stdout.write to a pipe can still run when main.ts exits,
-    // which cut a page at 8 kB. Bun.write returns once all of it went out.
     await Bun.write(Bun.stdout, page);
     return 0;
   },
@@ -2363,8 +2361,8 @@ async function streamLogCommand(
   process.on("SIGINT", abort);
   process.on("SIGTERM", abort);
 
-  // Serialize writes via Bun.write so buffered stdout bytes are never cut when
-  // main.ts calls process.exit() immediately after streamLogCommand returns.
+  // One write at a time, so the lines keep their order, and the stream stops
+  // at the first failed write.
   let writeQueue = Promise.resolve();
   let writeErr: unknown = null;
   const writeEntry = (entry: LogEntry) => {

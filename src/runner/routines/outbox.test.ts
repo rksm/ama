@@ -29,30 +29,22 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test("a run finds its outbox from AMA_AGENT and the session", () => {
+test("a run finds its outbox in AMA_ROUTINE_OUTBOX alone, whatever the session", () => {
   expect(runOfAgent("bike-watch-r7")).toEqual({ name: "bike-watch", run: 7 });
   expect(runOfAgent("quiet-otter-k7m2x")).toBeNull();
+  const outbox = outboxDir(join(dir, "bike-watch"), 7);
   expect(
     ownOutbox({
       AMA_AGENT: "bike-watch-r7",
-      AMA_SESSION: "s1",
-      AMA_STATE_DIR: dir,
+      AMA_SESSION: "another-session",
+      AMA_ROUTINE_OUTBOX: outbox,
     }),
-  ).toBe(
-    join(
-      dir,
-      "sessions",
-      "s1",
-      "routines",
-      "bike-watch",
-      "runs",
-      "7",
-      "outbox",
-    ),
-  );
-  expect(() =>
-    ownOutbox({ AMA_AGENT: "worker-1", AMA_STATE_DIR: dir }),
-  ).toThrow("only a routine's run");
+  ).toBe(outbox);
+  for (const env of [
+    { AMA_AGENT: "bike-watch-r7", AMA_STATE_DIR: dir },
+    { AMA_ROUTINE_OUTBOX: "runs/7/outbox" },
+  ])
+    expect(() => ownOutbox(env)).toThrow("$AMA_ROUTINE_OUTBOX names none");
 });
 
 test("the requests come back oldest first, and a file that breaks the rules goes", async () => {

@@ -5,9 +5,8 @@
 // `once`, `change`) only write a request file there, and the tick reads it
 // outside the sandbox and acts.
 //
-// A run finds its outbox from what its runner gives it: AMA_SESSION, and
-// AMA_AGENT, which is <routine>-r<n> (runAgentId), with AMA_STATE_DIR when a
-// test moves the state folder. Every file there is untrusted text from the
+// A run finds its outbox in AMA_ROUTINE_OUTBOX, an absolute path that its
+// runner sets from the agent's record. Every file there is untrusted text from the
 // run: the tick parses it strictly, takes only the known kinds and fields,
 // and takes file names only inside the routine's subfolder.
 
@@ -15,9 +14,8 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rm } from "node:fs/promises";
 import { isAbsolute, join, normalize } from "node:path";
 import { VERDICTS, type Verdict } from "../../view/routines.ts";
-import { type Env, isName, sessionName } from "../paths.ts";
+import { type Env, isName } from "../paths.ts";
 import { writeWhole } from "../record.ts";
-import { routineStateDir } from "./store.ts";
 
 /** A request of a run, as the tick takes it from the outbox. */
 export type OutboxRequest =
@@ -53,15 +51,18 @@ export function runOfAgent(id: string): { name: string; run: number } | null {
   return { name: m[1], run: Number(m[2]) };
 }
 
-/** The outbox of the run that calls, from its environment. Throws outside a run. */
+/**
+ * The outbox of the run that calls, which its runner names in
+ * AMA_ROUTINE_OUTBOX. Not from AMA_SESSION: a login profile, which Claude
+ * Code's Bash tool runs, can set it to another session. Throws outside a run.
+ */
 export function ownOutbox(env: Env): string {
-  const run = runOfAgent(env.AMA_AGENT ?? "");
-  if (!run)
+  const outbox = env.AMA_ROUTINE_OUTBOX;
+  if (!outbox || !isAbsolute(outbox))
     throw new Error(
-      "only a routine's run has an outbox: $AMA_AGENT names none",
+      "only a routine's run has an outbox: $AMA_ROUTINE_OUTBOX names none",
     );
-  const state = routineStateDir(sessionName(undefined, env), run.name, env);
-  return outboxDir(state, run.run);
+  return outbox;
 }
 
 /** Writes a request into the outbox, whole, under a name of its own. */
@@ -253,8 +254,15 @@ function text(value: unknown, name: string): string {
 }
 
 function key(value: unknown): string {
-  if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,100}$/.test(value))
-    throw new Error("key must be 1 to 100 letters, digits, and . _ : -");
+  // A letter or digit first, so that the key reads as no flag in
+  // ama routine mark, and the dashboard sends it as a word.
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(value)
+  )
+    throw new Error(
+      "key must be 1 to 100 letters, digits, and . _ : -, and start with a letter or digit",
+    );
   return value;
 }
 

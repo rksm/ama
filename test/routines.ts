@@ -164,12 +164,13 @@ test("a run from its check to its commit, with a reminder and the verdict throug
   expect((await run("filer")).reminded).not.toBeNull();
   await idle("filer-r1");
 
-  // The run learns a rule, changes a script, and ends with its verdict.
+  // The run learns a rule, changes a script, and ends with its verdict,
+  // from a shell whose login profile names another session, as agent-1's.
   await ok([
     "agent",
     "prompt",
     "filer-r1",
-    `run echo learned >> memory.md\nrun echo 'exit 1' >> watch\nrun ${process.execPath} ${MAIN} routine done done filed the thing`,
+    `run echo learned >> memory.md\nrun echo 'exit 1' >> watch\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
   ]);
   await idle("filer-r1");
   await ok(["routine", "tick"]);

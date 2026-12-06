@@ -300,7 +300,15 @@ test("the tick tells an urgent event at once, before the triage, and once also w
 });
 
 test("ama routine tell leaves the message in the run's outbox, and refuses a bad key", async () => {
-  const env = { ...m.env, AMA_AGENT: "bike-watch-r3" };
+  // A login profile, as agent-1's, sets AMA_SESSION to another session:
+  // the outbox comes from the runner's AMA_ROUTINE_OUTBOX alone.
+  const env = {
+    ...m.env,
+    AMA_SESSION: "agent-1",
+    AMA_AGENT: "bike-watch-r3",
+    AMA_ROUTINE_OUTBOX: outboxDir(ctx.state, 3),
+  };
+  expect(await routineCommand(["tell", "a", "b"], { ...m.env })).toBe(1);
   expect(
     await routineCommand(["tell", "ad-4711", "Maybe", "your", "bike"], env),
   ).toBe(0);

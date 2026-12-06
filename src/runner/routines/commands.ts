@@ -53,6 +53,7 @@ import {
   isUnknown,
   markAction,
   once,
+  writeActionsView,
 } from "./once.ts";
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
@@ -212,7 +213,8 @@ export const USAGE = `Usage:
   ama routine tell KEY TEXT...
       For a run only: tells Robert TEXT, once per KEY and routine: at once,
       or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
-      1 to 100 letters, digits, and . _ : -. The tick sends it within a minute.
+      1 to 100 letters, digits, and . _ : -, with a letter or digit first,
+      as once's KEY. The tick sends it within a minute.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -680,9 +682,13 @@ const COMMANDS: Record<string, Command> = {
     if (!key || (marked !== "done" && marked !== "not-done") || extra.length)
       throw new UsageError("give the routine, the key, and done or not-done");
     const ctx = routineContext(m, name);
-    const action = await withLock(ctx.state, () =>
-      markAction(ctx.state, key, marked),
-    );
+    const action = await withLock(ctx.state, async () => {
+      const action = await markAction(ctx.state, key, marked);
+      // An open run's once reads the actions from its outbox.
+      const open = (await readRoutineRecord(ctx.state))?.openRun;
+      if (open) await writeActionsView(ctx.state, open);
+      return action;
+    });
     const text = `marked ${key} as ${marked}`;
     await addLog(ctx.state, [
       { at: Date.now(), routine: name, kind: "you", action: "mark", text },
@@ -1116,9 +1122,9 @@ export async function routineView(
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
   // open run's may still run.
-  const unknown = Object.values(foldActions(actions))
-    .filter((a) => isUnknown(a) && a.run !== record?.openRun)
-    .map((a) => a.key);
+  const unknown = Object.values(foldActions(actions)).filter(
+    (a) => isUnknown(a) && a.run !== record?.openRun,
+  );
   return {
     name,
     machine: m.session,
