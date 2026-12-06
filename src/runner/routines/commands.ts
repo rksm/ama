@@ -156,7 +156,8 @@ export const USAGE = `Usage:
       question with Allow. RULE is a rule of Claude Code, such as
       "git log *". It holds from the next run on (P27), and not on trial.
   ama routine disallow NAME RULE [--json]
-      Takes RULE out of may.run of NAME's ROUTINE.md, and commits it.
+      Takes RULE out of may.run of NAME's ROUTINE.md, and commits it. A RULE
+      of "-" reads the rule from stdin, as the dashboard sends it.
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
@@ -638,7 +639,9 @@ const COMMANDS: Record<string, Command> = {
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
     const name = oneName(m, given === undefined ? [] : [given]);
-    const rule = words.join(" ").trim();
+    const rule = (
+      words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
+    ).trim();
     if (!rule) throw new UsageError("give the rule to take out");
     const result = await changeMay(
       m,
