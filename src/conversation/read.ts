@@ -808,12 +808,14 @@ echo "$base $floor $start"
         line.at,
         (await reader(line.at, line.text, line.bytes)).items,
       );
-    // Two calls, so that the last one is no repeat of a call before the
-    // window, and no call that a rewind to before the window dropped.
-    const last = calls.kept.at(-1);
+    // A call to compare with, and one more call in the window, so that it
+    // is no repeat of a call before the window, nor a call before a rewind
+    // whose target lies before the window.
+    const { last } = calls;
     const known =
-      calls.kept.length >= 2 &&
-      (file.format !== "claude" || last?.life !== null) &&
+      last !== null &&
+      calls.seen.length >= 2 &&
+      (file.format !== "claude" || last.life !== null) &&
       (file.format !== "codex" || calls.model !== null);
     if (known || start === floor) return calls;
     end = lines[0]?.at ?? end;

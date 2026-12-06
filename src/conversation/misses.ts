@@ -8,19 +8,29 @@
 import { type Call, miss } from "./cache.ts";
 import type { Entry, Item } from "./entries.ts";
 
+/** A model call as the fold keeps it: with its line's offset, and its ID (Spent.id). */
+type KeptCall = Call & { at: number; id?: string };
+
 /** What the fold carries from one line to the next. */
 export type Calls = {
   /**
-   * The model calls so far, oldest first, each with the life that the
-   * conversation last named, the offset of its line, and its ID where
-   * several lines repeat one call's counts (Spent.id). A rewind drops the
-   * calls after its target, so the next call compares with the one that
-   * the conversation went back to.
+   * The model calls so far, active or abandoned, oldest first, each with the
+   * life that the conversation last named at it. A rewind finds its call
+   * here.
    */
   // lessismore: only the last KEPT calls stay, so a rewind past them leaves
-  // the next call without one to compare with. Revisit when such a rewind
-  // hides a miss in use.
-  kept: (Call & { at: number; id?: string })[];
+  // the next call without one to compare with. The stats save them for each
+  // transcript (stats.json). Revisit when such a rewind hides a miss in use.
+  seen: KeptCall[];
+  /**
+   * The call that the next one compares with: the last call, or after a
+   * rewind, the last call at or before its target, also one that an earlier
+   * rewind abandoned.
+   */
+  // lessismore: a rewind to a line of a branch that holds no call yet goes
+  // back to the last call before that line in the file, which may lie on an
+  // abandoned branch. Revisit when one shows up.
+  last: KeptCall | null;
   /** The model of the calls that follow, where a line of its own names it (Codex). */
   model: string | null;
   /**
@@ -33,10 +43,11 @@ export type Calls = {
   branch: boolean;
 };
 
-const KEPT = 64;
+const KEPT = 256;
 
 export const noCalls = (): Calls => ({
-  kept: [],
+  seen: [],
+  last: null,
   model: null,
   output: null,
   branch: false,
@@ -55,7 +66,7 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
   for (const item of items) {
     if (item.kind === "model") calls.model = item.model;
     else if (item.kind === "rewind") {
-      calls.kept = calls.kept.filter((call) => call.at <= item.after);
+      calls.last = calls.seen.findLast((call) => call.at <= item.after) ?? null;
       calls.output = null;
     } else if (item.kind === "prompt" && item.branchStart) calls.branch = true;
     else if (
@@ -70,7 +81,7 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
       const { spent } = item;
       const time = item.time === null ? Number.NaN : Date.parse(item.time);
       if (Number.isNaN(time)) continue;
-      const last = calls.kept.at(-1);
+      const { last } = calls;
       if (spent.id !== undefined && spent.id === last?.id) continue;
       const call = {
         time,
@@ -95,8 +106,9 @@ export function missDividers(calls: Calls, at: number, items: Item[]): Entry[] {
           at: output,
           n: -1,
         });
-      calls.kept.push(call);
-      if (calls.kept.length > KEPT) calls.kept.shift();
+      calls.seen.push(call);
+      if (calls.seen.length > KEPT) calls.seen.shift();
+      calls.last = call;
       calls.branch = false;
     }
   }

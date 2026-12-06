@@ -199,3 +199,27 @@ test("a Codex call that its rollout repeats counts once, and a context update co
   expect(fold.turns[0]).toMatchObject({ input: 12_000, cacheRead: 10_000 });
   expect(fold.turns[0]?.misses).toEqual([]);
 });
+
+test("a rewind back to an abandoned branch's call compares with that call", () => {
+  const calls = noCalls();
+  missDividers(calls, 0, [usage(0, 40_000, 0)]);
+  missDividers(calls, 10, [usage(1, 130_000, 40_000)]);
+  // Back to the first call, and another branch from there.
+  missDividers(calls, 20, [{ kind: "rewind", after: 0, time: at(2) }]);
+  missDividers(calls, 30, [usage(2, 50_000, 40_000)]);
+  // Back to the first branch's call, and a call that reads nothing.
+  missDividers(calls, 40, [{ kind: "rewind", after: 10, time: at(3) }]);
+  expect(missDividers(calls, 50, [usage(3, 135_000, 0)])).toMatchObject([
+    { miss: { lost: 130_000 } },
+  ]);
+});
+
+test("a rewind back past many calls still finds its call", () => {
+  const calls = noCalls();
+  for (let i = 0; i < 70; i++)
+    missDividers(calls, i * 10, [usage(0, 40_000 + i * 100, 40_000)]);
+  missDividers(calls, 1000, [{ kind: "rewind", after: 0, time: at(1) }]);
+  expect(missDividers(calls, 1010, [usage(1, 45_000, 0)])).toMatchObject([
+    { miss: { lost: 40_000 } },
+  ]);
+});
