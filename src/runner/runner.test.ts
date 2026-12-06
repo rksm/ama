@@ -43,6 +43,7 @@ import {
   PROTO,
   type QueuedPrompt,
   readRecord,
+  writeRecord,
 } from "./record.ts";
 import {
   LOG,
@@ -371,6 +372,12 @@ test("a fake agent starts, takes a prompt, and ends its turn", async () => {
   const done = await until(agent, (r) => r.turns === 1);
   expect(done.activity).toBe("idle");
   expect(done.context).toEqual({ tokens: 1000, window: 200000 });
+  expect(done.cache).toEqual({
+    at: expect.any(Number),
+    prompt: 1000,
+    read: 0,
+    life: 3600,
+  });
   // starting → idle → working → idle, each a change of the activity.
   expect(done.seq).toBe(record.seq + 2);
   expect(await call(agent, { type: "nope" })).toMatchObject({
@@ -780,6 +787,29 @@ test("a fork starts a new conversation, also while the old one runs", async () =
   expect((await (await run(twin)).done).reason).toContain(
     "holds the conversation",
   );
+});
+
+test("a branch of its parent's whole conversation starts with the parent's last model call", async () => {
+  const { agent: parent, record } = await idleAgent();
+  const conversation = record.conversation;
+  if (!conversation) throw new Error("no conversation");
+  await call(parent, { type: "prompt", text: "hi" });
+  const done = await until(parent, (r) => r.turns === 1);
+  const branch = async (cut?: { last: string; next: string }) => {
+    const agent = await newAgent({
+      from: { conversation, fork: true, ...(cut && { cut }) },
+      branch: { parent: "p1", turns: 1 },
+    });
+    // Each test agent has a session of its own, so the parent moves into
+    // the branch's.
+    await mkdir(agentDir(agent.paths, "p1"), { recursive: true });
+    await writeRecord(agentDir(agent.paths, "p1"), { ...done, id: "p1" });
+    await run(agent);
+    return until(agent, (r) => r.activity === "idle");
+  };
+  expect((await branch()).cache).toEqual(done.cache);
+  // A branch at an earlier turn has no call of its own yet.
+  expect((await branch({ last: "x", next: "y" })).cache).toBeUndefined();
 });
 
 /** The texts of the queue's prompts. */
@@ -2250,14 +2280,16 @@ test("a copy of the conversation keeps its chain, and another conversation has n
   expect(forked.conversation).toMatchObject(chain);
 });
 
-test("set forgets the context when the model changes", async () => {
+test("set forgets the context and the cache when the model changes", async () => {
   const { agent } = await idleAgent();
   await call(agent, { type: "prompt", text: "hi" });
   await until(agent, (r) => r.turns === 1);
   await call(agent, { type: "set", model: "fake-1" });
   expect((await call(agent, { type: "get" })).record?.context).not.toBeNull();
   await call(agent, { type: "set", model: "fake-2" });
-  expect((await call(agent, { type: "get" })).record?.context).toBeNull();
+  const { record } = await call(agent, { type: "get" });
+  expect(record?.context).toBeNull();
+  expect(record?.cache).toBeUndefined();
 });
 
 test("commands answers the harness's newest session commands from memory, and clears on reload", async () => {

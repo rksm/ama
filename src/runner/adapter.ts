@@ -14,6 +14,7 @@ import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
 import type {
   Activity,
+  CacheCall,
   Conversation,
   Harness,
   RequestKind,
@@ -160,6 +161,11 @@ export type AdapterEvent =
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
+  /**
+   * A model call of the agent's own conversation, not of a sub-agent's, for
+   * the prompt cache's state. The runner stamps its time.
+   */
+  | { type: "cache"; call: Omit<CacheCall, "at"> }
   /**
    * The session's accumulated cost and tokens, as Pi's `get_session_stats`
    * reports it, or null when zero.

@@ -12,6 +12,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type {
   BranchLink,
+  CacheCall,
   ConversationRef,
   RequestView,
 } from "../runner/record.ts";
@@ -906,6 +907,8 @@ export interface AgentJson {
   background: string[];
   /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
+  /** The agent's last model call, for the prompt cache's state, from its record. Absent before the first call. */
+  cache?: CacheCall;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
@@ -1123,6 +1126,7 @@ function agentJson(row: Row): AgentJson {
     seq: record.seq,
     background: record.runner.background,
     context: row.agent.context,
+    ...(record.runner.cache && { cache: record.runner.cache }),
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     branch: record.runner.branch ?? null,

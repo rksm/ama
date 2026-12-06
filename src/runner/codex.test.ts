@@ -130,10 +130,16 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
     "activity",
     "text",
     "context",
+    "cache",
     "turn-end",
   ]);
   expect(events[3]).toEqual({ type: "activity", activity: "working" });
   expect(events[5]).toMatchObject({ type: "text", text: "one" });
+  // Codex's input tokens hold the cached ones.
+  expect(events[7]).toEqual({
+    type: "cache",
+    call: { prompt: 13660, read: 8192, life: null },
+  });
 
   await adapter.stop();
   await until((e) => e.type === "exit");
@@ -150,13 +156,16 @@ test("a message that the adapter cannot read is logged and skipped", async () =>
 });
 
 test("a resume continues the thread without loading its turns", async () => {
-  const { adapter, events, sent } = await replay("resume-thread", {
+  const { adapter, events, sent, until } = await replay("resume-thread", {
     from: from(false),
   });
   const resume = sent()[2];
   expect(resume.method).toBe("thread/resume");
   expect(resume.params).toMatchObject({ threadId: THREAD, excludeTurns: true });
   expect(events[0]).toMatchObject({ conversation: { value: THREAD } });
+  // The usage that the resume repeats is no new model call.
+  await until((e) => e.type === "context");
+  expect(events.some((e) => e.type === "cache")).toBe(false);
   await adapter.stop();
 });
 
