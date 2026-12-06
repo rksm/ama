@@ -1569,10 +1569,11 @@ async function startParams(
   const own =
     twin && values.model === undefined && (from === undefined || branched);
   // A branch of a routine's run keeps its walls, and so its folder.
-  const guard =
-    guardOf(objects.guard ?? values.guard, harness) ??
-    branched?.record.guard ??
-    null;
+  const given = guardOf(objects.guard ?? values.guard, harness);
+  if (given && branched?.record.guard) {
+    throw new UsageError("a branch keeps its parent's guard");
+  }
+  const guard = given ?? branched?.record.guard ?? null;
   const cwd = resolve(folderOf);
   if (branched) checkStays(branched.record, cwd);
   await checkFolder(cwd);

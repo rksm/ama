@@ -15,18 +15,30 @@ import type { Guard, Harness } from "../record.ts";
 /**
  * The names in a routine's folder that stay closed to a run also while they
  * do not exist: the scripts that the tick runs (D14), the scripts' own
- * notes, and what Claude Code or direnv would load from the folder.
+ * notes, git, and what direnv or a harness would load from the folder, since
+ * an agent that Robert starts there runs without the sandbox.
  */
 const CLOSED = [
   "watch",
   "listen",
   "state",
-  ".claude",
+  ".git",
   ".envrc",
+  ".claude",
   ".mcp.json",
   "CLAUDE.md",
+  "CLAUDE.local.md",
   "AGENTS.md",
+  "AGENTS.override.md",
+  ".codex",
+  ".pi",
 ];
+
+/**
+ * What commands do not read outside the home folder: the machine's config,
+ * whose secrets git-crypt leaves decrypted on disk.
+ */
+const PRIVATE = ["/etc/nixos"];
 
 /** The variables of the harness's environment that its commands do not see. */
 const SECRETS = [
@@ -61,6 +73,8 @@ export interface RunPlace {
   agentDir: string;
   /** Robert's home folder, for the entry's paths that start with ~. */
   home: string;
+  /** The machine's runtime folder of Robert's ($XDG_RUNTIME_DIR), with cached secrets and sockets, or null where there is none. */
+  runtime: string | null;
 }
 
 /**
@@ -71,12 +85,14 @@ export interface RunPlace {
  * A sandboxed run starts in acceptEdits: it writes its own files without a
  * question, and asks before each command that `may` does not allow. Its
  * commands read nothing in the home folder but its own folder, its outbox,
- * its agent's folder, and the entry's folders. They write those folders but
- * the agent's, and reach only the entry's domains, and so does WebFetch.
- * Its file tools stay in its folder and the entry's folders. In its folder,
- * everything but ROUTINE.md, memory.md, and notes/ is closed, in every mode,
- * bypassPermissions too. A run outside the sandbox gets only the limit of
- * its dollars, which only Claude Code knows (F5).
+ * its agent's folder, and the entry's folders, nor the machine's config and
+ * runtime folder. They write those folders but the agent's, and reach only
+ * the entry's domains, and so does WebFetch. Its file tools stay in its
+ * folder and the entry's folders. In its folder, everything that exists at
+ * the start is closed but ROUTINE.md, memory.md, and notes/, and so are the
+ * names that a harness loads. No mode skips the questions. A run outside the
+ * sandbox gets only the limit of its dollars, which only Claude Code knows
+ * (F5).
  */
 export function runStart(
   place: RunPlace,
@@ -121,8 +137,15 @@ export function runStart(
         autoAllowBashIfSandboxed: false,
         // So Claude Code ignores dangerouslyDisableSandbox.
         allowUnsandboxedCommands: false,
+        // lessismore: a list of what to hide outside the home folder, so a
+        // command still reads /tmp and the rest of the system. Revisit when
+        // Robert decides whether commands read only what they need (P20).
         filesystem: {
-          denyRead: [`${home}/`],
+          denyRead: [
+            `${home}/`,
+            ...PRIVATE,
+            ...(place.runtime ? [place.runtime] : []),
+          ],
           allowRead: [folder, outbox, agentDir, ...write],
           allowWrite: [outbox, ...write],
           denyWrite: closed,
@@ -152,7 +175,11 @@ export function runStart(
           additionalDirectories: write,
           blockReadsOutsideWorkingDirectories: true,
           blockWritesOutsideWorkingDirectories: true,
+          // The allow rules keep WebFetch to the entry's domains only while
+          // other domains ask, so no mode may skip the questions.
+          disableBypassPermissionsMode: "disable",
         },
+        disableAutoMode: "disable",
         // Claude Code writes its memory outside the folder, where neither
         // git nor the walls reach.
         autoMemoryEnabled: false,
