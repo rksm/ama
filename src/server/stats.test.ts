@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Item } from "../conversation/entries.ts";
 import type { ConversationRef } from "../conversation/read.ts";
-import type { Turn, TurnLine } from "../conversation/stats.ts";
+import {
+  readTurnItems,
+  type Turn,
+  type TurnLine,
+} from "../conversation/stats.ts";
 import { ClosedList } from "./closed.ts";
 import { Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
@@ -98,7 +105,7 @@ test("a read takes only what a transcript got since the last one, and nothing of
           ),
         );
       }
-      return { lines: byLine(items), reached: size };
+      return { lines: byLine(items), reached: size, end: size };
     },
     async (conversation) => [
       { conversation, start: 0, end: sizes[conversation.value] ?? 0, at: 0 },
@@ -235,7 +242,7 @@ test("a sub-agent's turns and a harness's subagent's turns count, each marked", 
       const items = agent.subagent
         ? turn(start, "", 7).slice(1)
         : turn(start, "go", 7);
-      return { lines: byLine(from ? [] : items), reached: 10 };
+      return { lines: byLine(from ? [] : items), reached: 10, end: 10 };
     },
     async (conversation) => [{ conversation, start: 0, end: 10, at: 0 }],
     async (agent) =>
@@ -369,7 +376,7 @@ test("a closed scan from before SCAN_VERSION rescans once and then stays cached"
     new Prices(null),
     async (agent) => {
       reads.push(agent.conversation?.value ?? "");
-      return { lines: byLine(turn(20, "pi", 100)), reached: 100 };
+      return { lines: byLine(turn(20, "pi", 100)), reached: 100, end: 100 };
     },
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
     async () => [],
@@ -426,6 +433,7 @@ test("a turn's cache misses reach the JSON, priced at its model's price", async 
         call(602, 0, 101_000),
       ]),
       reached: 100,
+      end: 100,
     }),
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
     async () => [],
@@ -479,7 +487,9 @@ test("a scan of an older version keeps its turns until a read replaces it", asyn
     [target],
     new Prices(null),
     async () =>
-      readable ? { lines: byLine(turn(30, "new", 10)), reached: 100 } : null,
+      readable
+        ? { lines: byLine(turn(30, "new", 10)), reached: 100, end: 100 }
+        : null,
     async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
     async () => [],
   );
@@ -495,4 +505,104 @@ test("a scan of an older version keeps its turns until a read replaces it", asyn
   expect(stats.json(PRICES).turns.map((r) => r[4])).toEqual([
     Date.parse(time(30)),
   ]);
+});
+
+test("a transcript that ends inside a line keeps a closed agent's old scan until a read reaches its end", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-stats-"));
+  try {
+    const file = join(dir, "conversation.jsonl");
+    const line = (seconds: number, type: "user" | "assistant") =>
+      `${JSON.stringify({
+        type,
+        timestamp: time(seconds),
+        uuid: `${type}-${seconds}`,
+        message:
+          type === "user"
+            ? { role: "user", content: `prompt ${seconds}` }
+            : {
+                id: `msg-${seconds}`,
+                content: [{ type: "text", text: "done" }],
+                usage: { input_tokens: 5, output_tokens: 7 },
+              },
+      })}\n`;
+    const whole = line(100, "user") + line(101, "assistant");
+    const last = line(200, "user");
+    // The harness died while it wrote the last line.
+    await writeFile(file, whole + last.slice(0, 20));
+    const conversation: ConversationRef = {
+      agent: "claude",
+      kind: "path",
+      value: file,
+    };
+
+    // The read stops after the last whole line, and says where the file ends.
+    const read = await readTurnItems({ conversation }, 0, null);
+    expect(read?.reached).toBe(whole.length);
+    expect(read?.end).toBe(whole.length + 20);
+    expect(
+      read?.lines.flatMap((l) => l.items).filter((i) => i.kind === "prompt"),
+    ).toHaveLength(1);
+
+    const target = { id: "local", label: "storm", ssh: null };
+    const store = {
+      state: () => ({
+        targets: [{ id: "local", status: "online", agents: [] }],
+      }),
+      agentLabels: () => [],
+      subAgents: () => [],
+    } as unknown as Store;
+    const closed = new ClosedList([]);
+    closed.add({
+      closedAt: 10,
+      target: "local",
+      machine: "storm",
+      record: record("c", conversation, "/p/ama"),
+      workspaceLabel: null,
+      labels: [],
+      summary: null,
+      manualStatus: null,
+      lastActivity: null,
+      outdated: false,
+    });
+    // An older version's scan, with a turn of its own.
+    const old = { at: Date.parse(time(0)), chars: 3, misses: [] };
+    let reads = 0;
+    const stats = new Stats(
+      {
+        [`local|claude|${file}`]: {
+          reached: 50,
+          fold: { turns: [old as unknown as Turn], last: null, named: null },
+          closedAt: 10,
+          subagents: [],
+        },
+      },
+      () => {},
+      store,
+      closed,
+      [target],
+      new Prices(null),
+      (agent, from, ssh) => {
+        reads++;
+        return readTurnItems(agent, from, ssh);
+      },
+      async (c) => [{ conversation: c, start: 0, end: 1_000_000, at: 0 }],
+      async () => [],
+    );
+    const times = () => stats.json(PRICES).turns.map((r) => r[4]);
+    // Twice: a read that stops before the end keeps the old scan, and does
+    // not mark the agent as read for good.
+    await stats.refresh();
+    await stats.refresh();
+    expect(times()).toEqual([old.at]);
+    expect(reads).toBe(2);
+    // Once the line is whole, the read replaces the old scan, and the
+    // closed agent is read no more.
+    await appendFile(file, last.slice(20));
+    await stats.refresh();
+    expect(times()).toEqual([Date.parse(time(100)), Date.parse(time(200))]);
+    await stats.refresh();
+    expect(reads).toBe(3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -259,6 +259,9 @@ export class Stats {
     )
       return;
     const parts = await this.chain(conversation, target.ssh);
+    // Whether every read reached its transcript's end: only then is a
+    // closed agent read for good.
+    let complete = true;
     for (const part of parts) {
       const key = keyOf(target, part.conversation);
       const on = readsOn(part.conversation.agent);
@@ -270,7 +273,11 @@ export class Stats {
           from,
           target.ssh,
         );
+        if (!read || read.reached < read.end) complete = false;
         if (!read) continue;
+        // A read from the start replaces a scan, such as one of an older
+        // version, only once it reached the end.
+        if (!had && this.scans.has(key) && read.reached < read.end) continue;
         const scan = had ?? {
           reached: from,
           fold: emptyFold(),
@@ -283,24 +290,28 @@ export class Stats {
         // An earlier stint's harness ended, and so did its subagents.
         continue;
       }
-      await this.scanSubagents(target, part.conversation, key);
+      if (!(await this.scanSubagents(target, part.conversation, key)))
+        complete = false;
     }
     const read = this.scans.get(keyOf(target, conversation));
-    if (read && job.closedAt !== undefined) read.closedAt = job.closedAt;
+    if (read && complete && job.closedAt !== undefined)
+      read.closedAt = job.closedAt;
   }
 
   /**
    * Reads the transcripts of the harness's own subagents of a conversation,
    * each as far as it changed since the last read. A subagent can write
-   * while its agent's transcript stands still.
+   * while its agent's transcript stands still. Says whether every read
+   * reached its transcript's end.
    */
   private async scanSubagents(
     target: Target,
     conversation: Stint["conversation"],
     key: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const scan = this.scans.get(key);
-    if (!scan) return;
+    if (!scan) return false;
+    let complete = true;
     const subagents = await this.subagents({ conversation }, target.ssh);
     scan.subagents = subagents.map((s) => s.id);
     for (const { id, lastWrite } of subagents) {
@@ -313,7 +324,9 @@ export class Stats {
         on?.reached ?? 0,
         target.ssh,
       );
-      if (!read) continue;
+      const done = read !== null && read.reached >= read.end;
+      if (!done) complete = false;
+      if (!read || (!on && had && !done)) continue;
       const next = on ?? {
         reached: 0,
         fold: emptyFold(),
@@ -321,9 +334,11 @@ export class Stats {
       };
       foldTurns(next.fold, read.lines, true);
       next.reached = read.reached;
-      next.written = lastWrite;
+      // A read that stopped before the end goes on at the next refresh.
+      if (done) next.written = lastWrite;
       this.scans.set(subKey, next);
     }
+    return complete;
   }
 
   /** The turns that stats.json holds, of the agents that the dashboard lists now. */

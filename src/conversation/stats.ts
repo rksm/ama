@@ -213,10 +213,12 @@ export const readsOn = (format: string) =>
 /**
  * The lines of the agent's transcript from byte `from` on, a line start,
  * with their items as the conversation page reads them (rewinds included),
- * and the offset that the read reached. The read starts no earlier than the
- * transcript's own part: after what a harness switch imported, or after the
- * history that a subagent got as a copy. A last line that the agent still
- * writes waits for the next read. Null without a transcript.
+ * the offset that the read reached, and the transcript's end as the read
+ * measured it. The read starts no earlier than the transcript's own part:
+ * after what a harness switch imported, or after the history that a
+ * subagent got as a copy. A last line that the agent still writes waits for
+ * the next read, so `reached` stays before `end` then. Null without a
+ * transcript.
  */
 // lessismore: a line of more than 1 MB leaves the machine cut and counts
 // nowhere, such as a prompt with large images. Revisit when the prompt
@@ -226,7 +228,7 @@ export async function readTurnItems(
   from: number,
   ssh: Ssh,
   signal?: AbortSignal,
-): Promise<{ lines: TurnLine[]; reached: number } | null> {
+): Promise<{ lines: TurnLine[]; reached: number; end: number } | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
   const filter = file.format === "claude" ? ` | ${CLAUDE_LINES}` : "";
@@ -235,8 +237,10 @@ export async function readTurnItems(
 from=${from}
 [ "$from" -ge "$base" ] || from=$base
 [ "$from" -le "$size" ] || from=$size
-[ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$from
-echo "$size $from"
+end=$size
+# The read stops after the last whole line.
+[ "$size" -eq "$from" ] || [ $(( $(bytes $((size - 1)) 1 | wc -l) )) -eq 1 ] || size=$((size - $(bytes "$from" "$((size - from))" | tail -n 1 | wc -c)))
+echo "$size $end $from"
 bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
     ssh,
     signal,
@@ -244,7 +248,7 @@ bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cu
   );
   if (text === null) return null;
   const [head = "", ...rows] = text.split("\n");
-  const [reached = 0, start = 0] = head.split(" ").map(Number);
+  const [reached = 0, end = 0, start = 0] = head.split(" ").map(Number);
   const reader = await branchReader(file, start, ssh, signal);
   const lines: TurnLine[] = [];
   for (const row of rows) {
@@ -255,5 +259,5 @@ bytes "$from" "$((size - from))" | LC_ALL=C grep -a -b ''${filter} | LC_ALL=C cu
     const { items } = await reader(at, line, Buffer.byteLength(line));
     lines.push({ at, items });
   }
-  return { lines, reached };
+  return { lines, reached, end };
 }
