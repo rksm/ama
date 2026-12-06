@@ -191,6 +191,8 @@ export interface CheckLine {
   dropped: Record<string, number>;
   /** Events that the triage dropped, by label. */
   triaged: Record<string, number>;
+  /** Triage calls that failed: their events wait for the next tick. */
+  triageFailed: number;
   /** Events that passed the gate at this tick. */
   passed: number;
   urgent: number;

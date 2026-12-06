@@ -127,6 +127,7 @@ function checks(
         seen: events,
         dropped: {},
         triaged: {},
+        triageFailed: 0,
         passed: 0,
         urgent: 0,
         woke: null,
@@ -233,7 +234,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
               ...c,
               events: 43,
               seen: 40,
-              triaged: { newsletter: 1 },
+              triaged: { none: 1 },
               passed: 2,
               woke: 31,
             }
