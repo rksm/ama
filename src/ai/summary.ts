@@ -396,6 +396,27 @@ export async function runCodex(
   codex: CodexOptions,
   signal?: AbortSignal,
 ): Promise<unknown> {
+  return (await runCodexCounted(prompt, schema, codex, signal)).answer;
+}
+
+/** The tokens of a call: read fresh, read from the cache, written to the cache, and written. */
+export interface CallTokens {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/**
+ * runCodex, with the call's tokens as Codex counts them in its JSON
+ * events, or null when it printed none.
+ */
+export async function runCodexCounted(
+  prompt: string,
+  schema: object,
+  codex: CodexOptions,
+  signal?: AbortSignal,
+): Promise<{ answer: unknown; tokens: CallTokens | null }> {
   const dir = await mkdtemp(join(tmpdir(), "ama-codex-"));
   try {
     await Bun.write(join(dir, "schema.json"), JSON.stringify(schema));
@@ -419,18 +440,20 @@ export async function runCodex(
         "schema.json",
         "-o",
         "out.json",
+        "--json",
       ],
       {
         cwd: dir,
         env,
         stdin: new Blob([prompt]),
-        stdout: "ignore",
+        stdout: "pipe",
         stderr: "pipe",
         timeout: CODEX_TIMEOUT_MS,
         signal,
       },
     );
-    const [stderr, code] = await Promise.all([
+    const [events, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
@@ -442,8 +465,38 @@ export async function runCodex(
         `codex failed (${reason}): ${stderr.trim().split("\n").slice(-5).join("\n")}`,
       );
     }
-    return JSON.parse(await Bun.file(join(dir, "out.json")).text());
+    return {
+      answer: JSON.parse(await Bun.file(join(dir, "out.json")).text()),
+      tokens: codexTokens(events),
+    };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The tokens of `codex exec --json`'s turn.completed events. Codex counts
+ * the cached tokens within input_tokens, as its transcripts do
+ * (src/conversation/codex.ts).
+ */
+export function codexTokens(events: string): CallTokens | null {
+  let tokens: CallTokens | null = null;
+  for (const line of events.split("\n")) {
+    if (!line.includes('"turn.completed"')) continue;
+    let usage: Record<string, unknown> | undefined;
+    try {
+      usage = JSON.parse(line).usage;
+    } catch {
+      continue;
+    }
+    const count = (key: string) =>
+      typeof usage?.[key] === "number" ? usage[key] : 0;
+    const cacheRead = count("cached_input_tokens");
+    tokens ??= { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+    tokens.input += Math.max(0, count("input_tokens") - cacheRead);
+    tokens.cacheRead += cacheRead;
+    tokens.cacheWrite += count("cache_write_input_tokens");
+    tokens.output += count("output_tokens");
+  }
+  return tokens;
 }
