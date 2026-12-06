@@ -400,10 +400,16 @@ function readSettings(data: unknown, at: At): RoutineSettings {
       }
     } else if (key === "tell") {
       const m =
-        typeof value === "string" ? /^digest (\d\d:\d\d)$/.exec(value) : null;
+        typeof value === "string"
+          ? /^digest (([01]\d|2[0-3]):[0-5]\d)$/.exec(value)
+          : null;
       if (value === "now") settings.tell = { at: "now" };
       else if (m?.[1]) settings.tell = { at: "digest", time: m[1] };
-      else throw new LineError(line, 'tell is "now" or "digest HH:MM"');
+      else
+        throw new LineError(
+          line,
+          'tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+        );
     } else if (key === "budget") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         const l = at(key, k);
