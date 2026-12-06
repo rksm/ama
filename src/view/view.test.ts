@@ -8,6 +8,8 @@ import {
   ALL_STATUSES,
   agentAge,
   buildView,
+  cacheClock,
+  cacheState,
   contextLabel,
   contextTitle,
   countLabels,
@@ -609,6 +611,38 @@ test("the context shows as a percentage of its window, else as tokens", () => {
   expect(contextLabel({ tokens: 196_833, window: null })).toBe(
     "context 197k tokens",
   );
+});
+
+test("a cache's expiry names the clock alone, also past midnight", () => {
+  const night = new Date();
+  night.setHours(23, 50, 0, 0);
+  expect(cacheClock(night.getTime() + 40 * 60_000)).toBe("00:30");
+});
+
+test("the cache's state: the share while working or without a life, else warm or cold", () => {
+  const at = 1_795_000_000_000;
+  const cache = { at, prompt: 243_000, read: 240_570, life: 3600 };
+  const min = 60_000;
+  expect(cacheState(cache, true, at + 90 * min)).toEqual({
+    kind: "share",
+    share: 0.99,
+  });
+  expect(cacheState({ ...cache, life: null }, false, at + 90 * min)).toEqual({
+    kind: "share",
+    share: 0.99,
+  });
+  expect(cacheState(cache, false, at + 19 * min)).toEqual({
+    kind: "warm",
+    until: at + 60 * min,
+    soon: false,
+  });
+  expect(cacheState(cache, false, at + 51 * min)).toMatchObject({
+    soon: true,
+  });
+  expect(cacheState(cache, false, at + 60 * min)).toEqual({
+    kind: "cold",
+    tokens: 243_000,
+  });
 });
 
 test("the JSON carries the session reference without its source", () => {

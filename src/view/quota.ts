@@ -117,16 +117,65 @@ export interface QuotaPrice {
   output: number;
 }
 
-/** What the server pushes to each machine's runtime folder (quota.json) and sends on /api/events. */
-export interface QuotaSnapshot {
-  quota: QuotaJson | null;
-  error: string | null;
-  /** Accounts used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
-  rates?: Record<string, number>;
+/** The models' prices, as the server sends them to the runners and the pages. */
+export interface QuotaPrices {
   /** config.yaml's stats.prices overrides (checked before `prices`, matching Prices.of). */
   ownPrices?: Record<string, QuotaPrice>;
   /** Fetched model prices for main providers (dollars per million tokens) for local notional cost estimates. */
   prices?: Record<string, QuotaPrice>;
+}
+
+/** What the server pushes to each machine's runtime folder (quota.json) and sends on /api/events. */
+export interface QuotaSnapshot extends QuotaPrices {
+  quota: QuotaJson | null;
+  error: string | null;
+  /** Accounts used per unit token weight (weightOf), by "<provider> <window>" (from quota-seed calibration). */
+  rates?: Record<string, number>;
+}
+
+/**
+ * A model's name as the prices compare it: without its provider, in lower
+ * case, and with "-" for ".". A transcript says "claude-opus-5-5" where the
+ * list says "anthropic/claude-opus-5.5".
+ */
+const nameOf = (model: string) =>
+  model
+    .slice(model.lastIndexOf("/") + 1)
+    .toLowerCase()
+    .replaceAll(".", "-");
+
+/**
+ * The entry of `prices` for the model: the one of its own name, or of the
+ * longest name that its name starts with, such as "gemini-4-neon" for
+ * "gemini-4-neon-xhigh". Null without one.
+ */
+export function priceOf<P extends QuotaPrice>(
+  model: string,
+  prices: Record<string, P>,
+): (P & { from: string }) | null {
+  const name = nameOf(model);
+  let best: string | null = null;
+  for (const key of Object.keys(prices)) {
+    if (
+      name.startsWith(nameOf(key)) &&
+      nameOf(key).length > (best === null ? -1 : nameOf(best).length)
+    )
+      best = key;
+  }
+  const price = best === null ? undefined : prices[best];
+  return best !== null && price ? { ...price, from: best } : null;
+}
+
+/** A model's price from a quota snapshot: Robert's own first, then the fetched one. */
+export function snapshotPrice(
+  model: string,
+  snapshot: QuotaPrices | null,
+): QuotaPrice | null {
+  return (
+    (snapshot?.ownPrices && priceOf(model, snapshot.ownPrices)) ||
+    (snapshot?.prices && priceOf(model, snapshot.prices)) ||
+    null
+  );
 }
 
 /** A call's or turn's tokens, weighed by API price ratios: cache read 0.1, cache write 1.25, output 5. */

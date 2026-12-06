@@ -467,3 +467,131 @@ export function pointLine(
   const top = y + preview.scrollTop - leading;
   return { top, bottom: top + lineHeight };
 }
+
+/** One visual line shown inside an OverType or org-editor text field. */
+export interface VisibleFieldLine {
+  /** Top and bottom of the line box in the field's scroll coordinates (same as pointLine). */
+  top: number;
+  bottom: number;
+  /** Start character offset of this visual line in `field.value`. */
+  index(): number;
+}
+
+/**
+ * The visual lines currently visible in an OverType or org-editor textarea,
+ * ordered top to bottom in the same scroll coordinates as `pointLine`, or null
+ * for a plain textarea without a preview copy.
+ */
+export function visibleFieldLines(
+  field: HTMLTextAreaElement,
+): VisibleFieldLine[] | null {
+  const preview = field
+    .closest(".overtype-wrapper")
+    ?.querySelector<HTMLElement>(".overtype-preview");
+  if (!preview) return null;
+  const style = getComputedStyle(field);
+  const lineHeight = Number.parseFloat(style.lineHeight) || 20;
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  const padBottom = Math.max(
+    padTop,
+    Number.parseFloat(style.paddingBottom) || 0,
+  );
+  const visTop = field.scrollTop + padTop;
+  const visBottom = field.scrollTop + field.clientHeight - padBottom;
+  const atTop = field.scrollTop <= 0.5;
+  const atBottom =
+    field.scrollTop >= field.scrollHeight - field.clientHeight - 0.5;
+
+  const previewRect = preview.getBoundingClientRect();
+  const previewTop = previewRect.top;
+  const previewScroll = preview.scrollTop;
+  const frameTop = previewTop + (field.scrollTop - previewScroll);
+  const frameBottom = frameTop + field.clientHeight;
+  const frame = new DOMRect(
+    previewRect.left,
+    frameTop,
+    previewRect.width,
+    field.clientHeight,
+  );
+
+  const { rangeOf } = measureField(field);
+  const org = orgCopyOf(preview);
+  let parts: Region[];
+  if (org) {
+    parts = org.shown(frame);
+  } else {
+    const texts = field.value.split("\n");
+    let from = 0;
+    parts = [];
+    for (const [i, { element }] of copyLines(preview).entries()) {
+      const length = texts[i]?.length ?? 0;
+      const box = element.getBoundingClientRect();
+      if (box.bottom > frameTop && box.top < frameBottom)
+        parts.push([from, from + length]);
+      from += length + 1;
+    }
+  }
+
+  const toLine = (r: DOMRect) => {
+    const leading = (lineHeight - r.height) / 2;
+    const top = r.top - previewTop + previewScroll - leading;
+    return { top, bottom: top + lineHeight };
+  };
+
+  const all: VisibleFieldLine[] = [];
+  for (const [from, to] of parts) {
+    if (from === to) {
+      const at = rangeOf([from, from + 1])?.getBoundingClientRect();
+      if (at && at.height > 0) {
+        all.push({ ...toLine(at), index: () => from });
+      } else {
+        const prev = all.at(-1);
+        if (prev)
+          all.push({
+            top: prev.bottom,
+            bottom: prev.bottom + lineHeight,
+            index: () => from,
+          });
+      }
+      continue;
+    }
+    const range = rangeOf([from, to]);
+    if (!range) continue;
+    const rows: DOMRect[] = [];
+    for (const r of range.getClientRects()) {
+      if (r.height <= 0) continue;
+      const last = rows.at(-1);
+      if (last && Math.abs(r.top - last.top) < lineHeight * 0.5) continue;
+      rows.push(r);
+    }
+    for (const [rowIdx, r] of rows.entries()) {
+      const rowTop = r.top;
+      all.push({
+        ...toLine(r),
+        index:
+          rowIdx === 0
+            ? () => from
+            : () => {
+                let low = from;
+                let high = to - 1;
+                while (low < high) {
+                  const mid = (low + high) >> 1;
+                  const rect = rangeOf([mid, mid + 1])?.getClientRects()[0];
+                  if (!rect || rect.bottom > rowTop + 2) high = mid;
+                  else low = mid + 1;
+                }
+                return low;
+              },
+      });
+    }
+  }
+
+  all.sort((a, b) => a.top - b.top);
+  const topBound = atTop ? visTop - 1 : visTop;
+  const bottomBound = atBottom ? visBottom + 1 : visBottom;
+  const strict = all.filter(
+    (line) => line.top >= topBound && line.bottom <= bottomBound,
+  );
+  if (strict.length) return strict;
+  return all.filter((line) => line.bottom > visTop && line.top < visBottom);
+}

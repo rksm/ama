@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { Prices, priceOf, readOpenRouter } from "./prices.ts";
+import { priceOf } from "../view/quota.ts";
+import { Prices, readOpenRouter } from "./prices.ts";
 
 /** OpenRouter's answer, cut down to what the reader takes. */
 const ANSWER = {

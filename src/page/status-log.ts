@@ -37,7 +37,7 @@ import {
   type Run,
   registerKeys,
 } from "./keyboard.ts";
-import { type PrefixArg, STATUS_LOG } from "./keys.ts";
+import { type PrefixArg, STATUS_LOG, windowLineTarget } from "./keys.ts";
 import { savedKeys } from "./start.ts";
 import {
   buildLogChunkUrl,
@@ -140,6 +140,7 @@ export interface LogViewerHandle {
   selectAll(): void;
   clearSelection(): boolean;
   moveLine(direction: 1 | -1, arg?: PrefixArg): void;
+  gotoWindowLine(direction: "up" | "down"): void;
   scrollHorizontal(direction: 1 | -1, arg?: PrefixArg): void;
   scrollByPage(direction: 1 | -1, arg?: PrefixArg): void;
   scrollToTop(): void;
@@ -681,6 +682,43 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     if (!target) return;
     setSelectedLine(target);
     scrollLineIntoView(target);
+    recentered = null;
+    notifyState();
+  }
+
+  function gotoWindowLine(direction: "up" | "down"): void {
+    const nodes = lineNodes();
+    if (!nodes.length) return;
+    const bodyRect = bodyEl.getBoundingClientRect();
+    let firstStrict = -1;
+    let lastStrict = -1;
+    let firstLoose = -1;
+    let lastLoose = -1;
+    for (let i = 0; i < nodes.length; i++) {
+      const rect = (nodes[i] as HTMLElement).getBoundingClientRect();
+      if (
+        rect.top >= bodyRect.top - 0.5 &&
+        rect.bottom <= bodyRect.bottom + 0.5
+      ) {
+        if (firstStrict === -1) firstStrict = i;
+        lastStrict = i;
+      }
+      if (rect.bottom > bodyRect.top && rect.top < bodyRect.bottom) {
+        if (firstLoose === -1) firstLoose = i;
+        lastLoose = i;
+      }
+    }
+    const start = firstStrict !== -1 ? firstStrict : firstLoose;
+    const end = firstStrict !== -1 ? lastStrict : lastLoose;
+    if (start === -1 || end === -1) return;
+    const curIndex =
+      selectedUid === null
+        ? null
+        : nodes.findIndex((el) => Number(el.dataset.uid) === selectedUid);
+    const current = curIndex === -1 ? null : curIndex;
+    const target = nodes[windowLineTarget(current, start, end, direction)];
+    if (!target) return;
+    setSelectedLine(target);
     recentered = null;
     notifyState();
   }
@@ -1365,6 +1403,7 @@ export function createLogViewer(options: LogViewerOptions): LogViewerHandle {
     selectAll: selectAllLines,
     clearSelection,
     moveLine,
+    gotoWindowLine,
     scrollHorizontal,
     scrollByPage(direction, arg) {
       const n = checkedCount(arg);
@@ -1552,6 +1591,8 @@ export function openStatusLog(
             "select-all": () => viewer.selectAll(),
             "set-mark-command": () => viewer.toggleSelection(),
             "kill-ring-save": () => void viewer.copyVisible(),
+            "goto-window-top-center-up": () => viewer.gotoWindowLine("up"),
+            "goto-window-top-center-down": () => viewer.gotoWindowLine("down"),
           },
           drop: () => viewer.clearSelection(),
           fromPanel: () => {},

@@ -145,6 +145,8 @@ export async function startCodex(
   let threadId = from?.conversation.value ?? "";
   /** The running turn, or null. */
   let turnId: string | null = null;
+  /** The thread's billed input tokens at the last usage update, which grow with each model call. */
+  let billed = 0;
   /**
    * A compaction runs as a turn of its own, which is no turn of the agent:
    * "asked" until it starts, then its turn's ID.
@@ -320,6 +322,23 @@ export async function startCodex(
             type: "context",
             tokens: usage.last.totalTokens,
             window: usage.modelContextWindow,
+          });
+        }
+        // Only an update whose billed input grew names a new call: a resume
+        // and a turn's start repeat the last call's usage, and the end of a
+        // compaction updates the context without a call. Codex's input
+        // tokens hold the cached ones. Its cache's life varies by hours, so
+        // it stays unknown.
+        const grew = usage.total.inputTokens > billed;
+        billed = usage.total.inputTokens;
+        if (grew && turnId !== null && params.turnId === turnId) {
+          onEvent({
+            type: "cache",
+            call: {
+              prompt: usage.last.inputTokens,
+              read: usage.last.cachedInputTokens,
+              life: null,
+            },
           });
         }
         return;
@@ -834,6 +853,8 @@ export async function startCodex(
   /** Goes on in the thread that Codex opened. */
   // biome-ignore lint/suspicious/noExplicitAny: a result of the app-server
   function take(opened: any): void {
+    // Another thread, as after /clear, bills from its own start.
+    if (opened.thread.id !== threadId) billed = 0;
     threadId = opened.thread.id;
     own = {
       model: opened.model,

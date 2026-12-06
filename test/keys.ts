@@ -3896,6 +3896,44 @@ test("restart-all restarts the agents that offer Restart, and asks first when on
   }
 });
 
+test("t C shows the prompt cache's pill on idle agents, and M-x checks view-toggle-cache while it is on", async () => {
+  // A turn gives the record its last model call, from an hour's cache
+  // (src/runner/fake.ts).
+  await session.reportAgent(pane.other, "omp", "working");
+  await session.reportAgent(pane.other, "omp", "idle");
+  const pill = `document.querySelector('${rowOf(pane.other)} td.when .cache-pill')`;
+  await press("t C");
+  await until(`${pill}?.textContent === "cache 60m"`);
+  expect(await js<string>(`${pill}.title`)).toMatch(
+    /^Prompt cache warm until \d\d:\d\d$/,
+  );
+  // The blocked agent's turn made no call yet.
+  expect(
+    await js<boolean>(
+      `!document.querySelector('${rowOf(pane.blocked)} .cache-pill')`,
+    ),
+  ).toBe(true);
+  // The compact line keeps it before the age.
+  await press("t c");
+  await until(
+    `document.querySelector('${rowOf(pane.other)} .line .age .cache-pill')?.textContent === "cache 60m"`,
+  );
+  await press("t c");
+  const checked = async () => {
+    await press("M-x");
+    await type("view-toggle-cache");
+    const mark = await js<string | null>(
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].find((li) => li.textContent.includes("view-toggle-cache"))?.getAttribute("aria-checked") ?? null`,
+    );
+    await press("C-g");
+    return mark;
+  };
+  expect(await checked()).toBe("true");
+  await press("t C");
+  await until(`!document.querySelector(".cache-pill")`);
+  expect(await checked()).toBe("false");
+});
+
 test("non-compact rows show agent age, compact rows do not", async () => {
   const created = await js<{ text: string; title: string }[]>(
     `[...document.querySelectorAll('#rows tr.agent td.when .meta.created')].map((el) => ({ text: el.textContent, title: el.getAttribute("title") ?? "" }))`,

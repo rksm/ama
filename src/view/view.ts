@@ -12,6 +12,7 @@ import type { PendingQuestion } from "../conversation/question.ts";
 import type { Tasks } from "../conversation/tasks.ts";
 import type {
   BranchLink,
+  CacheCall,
   ConversationRef,
   RequestView,
 } from "../runner/record.ts";
@@ -905,6 +906,8 @@ export interface AgentJson {
   background: string[];
   /** How full the model's context was after its newest call, from the agent's record. */
   context: ContextUse | null;
+  /** The agent's last model call, for the prompt cache's state, from its record. Absent before the first call. */
+  cache?: CacheCall;
   /** Claude's task list and background tasks, from its transcript. Null for other agents. */
   tasks: Tasks | null;
   /** The agent is idle, and finished a turn that nobody has read since. */
@@ -970,6 +973,44 @@ export function contextTitle({ tokens, window }: ContextUse): string {
   return window
     ? `${n(tokens)} of ${n(window)} tokens in the model's context window, after its newest call`
     : `${n(tokens)} tokens in the model's context, after its newest call. The window's size is unknown.`;
+}
+
+/**
+ * What the agent's next prompt finds in the prompt cache, from its last
+ * model call (the record's `cache`). While the agent works, or when the
+ * cache's life is unknown: the share of that call that came from the
+ * cache. Otherwise whether the cache still holds: warm until when, and
+ * `soon` under 10 minutes left, or cold, so that the next call writes the
+ * last call's whole prompt again.
+ */
+export type CacheState =
+  | { kind: "share"; share: number }
+  | { kind: "warm"; until: number; soon: boolean }
+  | { kind: "cold"; tokens: number };
+
+/** The clock time when a cache expires, such as "00:30": it lives an hour at most, so the time names no day, also past midnight. */
+export function cacheClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function cacheState(
+  cache: CacheCall,
+  working: boolean,
+  now: number,
+): CacheState {
+  if (working || cache.life === null) {
+    return {
+      kind: "share",
+      share: cache.prompt ? cache.read / cache.prompt : 0,
+    };
+  }
+  const until = cache.at + cache.life * 1000;
+  return until > now
+    ? { kind: "warm", until, soon: until - now < 10 * 60_000 }
+    : { kind: "cold", tokens: cache.prompt };
 }
 
 /**
@@ -1122,6 +1163,7 @@ function agentJson(row: Row): AgentJson {
     seq: record.seq,
     background: record.runner.background,
     context: row.agent.context,
+    ...(record.runner.cache && { cache: record.runner.cache }),
     tasks: row.agent.tasks,
     unread: isUnread(row.agent),
     branch: record.runner.branch ?? null,

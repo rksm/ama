@@ -14,7 +14,7 @@ import type {
   TargetInfo,
 } from "../server/state.ts";
 import type { HealthIssue } from "../shared/status.ts";
-import type { QuotaJson } from "../view/quota.ts";
+import type { QuotaJson, QuotaPrices } from "../view/quota.ts";
 import { findMachine } from "../view/view.ts";
 import {
   savedTheme,
@@ -49,6 +49,8 @@ export const store = {
   quota: null as QuotaJson | null,
   /** Why the server's last fetch of the quota failed, or null. */
   quotaError: null as string | null,
+  /** The models' prices, which come with the quota. */
+  prices: {} as QuotaPrices,
   /** Active ambient health issues (STATUS.org). Empty when healthy or unsupported. */
   statusIssues: [] as HealthIssue[],
   /** The theme that the overview's menu picked. */
@@ -125,6 +127,7 @@ export function apply(change: Change): void {
   } else if (change.type === "quota") {
     store.quota = change.quota;
     store.quotaError = change.error;
+    store.prices = { ownPrices: change.ownPrices, prices: change.prices };
   } else if (change.type === "agents") {
     const target = store.targets.get(change.target);
     if (!target) return;
