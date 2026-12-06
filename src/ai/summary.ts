@@ -51,7 +51,8 @@ Fields:
 // Features that a summary never needs. Off, they cannot load plugins,
 // install MCP dependencies, ask for MCP input, or start MCP apps. Codex
 // 0.166 has all four; it ignores a feature name it does not know. Without
-// shell_tool and unified_exec, Codex 0.174 runs no command; without
+// shell_tool, Codex 0.174 runs no command (unified_exec=false alone does
+// not take, but stays off in case a version needs it); without
 // view_image, multi_agent, and image_generation, it opens no image and
 // starts no sub-agent. That matters for text from outside, such as a
 // routine's events.
