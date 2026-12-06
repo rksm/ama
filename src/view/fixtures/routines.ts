@@ -151,10 +151,31 @@ function view(
 ): RoutineView {
   const runs = rest.runs ?? [];
   const open = runs.find((x) => x.n === r?.openRun);
+  const repo = "/home/sample/projects/ai/routines/agent-1";
+  const folder = `${repo}/${name}`;
+  const state = `/home/sample/.local/state/all-my-agents/sessions/agent-1/routines/${name}`;
   return {
     name,
     machine: "agent-1",
-    folder: `/home/sample/projects/ai/routines/agent-1/${name}`,
+    folder,
+    // As the machine lists them: its folder's top level, in no order.
+    files: [
+      `${folder}/notes/`,
+      `${folder}/memory.md`,
+      `${folder}/watch`,
+      `${folder}/ROUTINE.md`,
+      `${folder}/test-events.jsonl`,
+      `${repo}/SANDBOX.yaml`,
+      ...(r
+        ? [
+            `${state}/`,
+            `${state}/log.jsonl`,
+            `${state}/checks.jsonl`,
+            `${state}/routine.json`,
+            `${state}/runs/`,
+          ]
+        : []),
+    ],
     state: routineState(r, s, now, open?.verdict ?? null),
     settings: s,
     changed: [],

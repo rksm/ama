@@ -31,10 +31,11 @@ import {
   readLines,
   routineStateDir,
   routinesStateDir,
+  USAGE,
   writeRun,
 } from "./store.ts";
 
-export const USAGE = "usage.jsonl";
+export { USAGE };
 
 const WEEK = 7 * 24 * 60 * 60_000;
 

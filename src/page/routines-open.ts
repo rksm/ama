@@ -45,6 +45,7 @@ import { stateBadge } from "./routines.ts";
 import {
   keeperOpen,
   markAction,
+  openRoutineFiles,
   pauseOrResume,
   reloadRoutines,
   routineAction,
@@ -472,6 +473,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       quit: () => go(root, "/routines"),
       pins: openAllPins,

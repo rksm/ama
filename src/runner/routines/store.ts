@@ -50,8 +50,47 @@ const INBOX_LOCK = "inbox.lock";
 export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
+/** What the routine's model calls used (usage.ts). */
+export const USAGE = "usage.jsonl";
 const RUNS = "runs";
 const CHANGES = "changes";
+
+/** The files of the record that "o" on the pages offers, in its order. */
+const OFFERED = [LOG, EVENTS, CHECKS, USAGE, RECORD, RUNS];
+
+/**
+ * The files and folders of a routine that exist, for "o" on the pages:
+ * the top level of its folder, the repo's sandbox file, and its record's
+ * folder with the files of OFFERED in it. A folder's path ends with "/".
+ * It walks into no subfolder, so the list stays small.
+ */
+export async function routineFiles(
+  folder: string,
+  sandbox: string,
+  state: string,
+): Promise<string[]> {
+  const top = async (dir: string) => {
+    try {
+      const entries = await readdir(dir, { withFileTypes: true });
+      return new Map(entries.map((e) => [e.name, e.isDirectory()]));
+    } catch {
+      return new Map<string, boolean>();
+    }
+  };
+  const path = (dir: string, name: string, isDir: boolean) =>
+    `${join(dir, name)}${isDir ? "/" : ""}`;
+  const own = await top(folder);
+  const record = await top(state);
+  return [
+    ...[...own].map(([name, isDir]) => path(folder, name, isDir)),
+    ...(existsSync(sandbox) ? [sandbox] : []),
+    ...(existsSync(state) ? [`${state}/`] : []),
+    ...OFFERED.flatMap((name) => {
+      const isDir = record.get(name);
+      return isDir === undefined ? [] : [path(state, name, isDir)];
+    }),
+  ];
+}
 
 /** The folder of a routine's record in the session. */
 export function routineStateDir(

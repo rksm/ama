@@ -407,6 +407,7 @@ Each carries a link to the dashboard's tailnet address (P23). Buttons in the cha
 - The log book :: the runs' lines by day, newest first, in the window beside the Ledger. A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
 - A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, the last checks with the reason for each that did not run, its sandbox entry, what it may do by itself, its file, its memory, and its keeper.
 - A run :: an ordinary conversation page with two blocks that ama adds: what woke the run on top, and the verdict at its end.
+- Its files :: =o= on the Ledger's row and on the opened routine offers what exists of the routine on its machine, to open with config.yaml's file-opener (2026-12-07, on Robert's word): =ROUTINE.md=, =watch=, =listen=, =memory.md=, the rest of its folder's top level by name, the repo's =SANDBOX.yaml=, ama's record (its folder, =log.jsonl=, =events.jsonl=, =checks.jsonl=, =usage.jsonl=, =routine.json=, =runs/=), and last the routine's folder. The machine lists them in the view's ~files~ (=store.ts=, ~routineFiles~), and the page orders them.
 - The overview :: one heading for the runs that wait for Robert, and a segment in the mode line that counts what waits and what is new and opens the Routines page.
 - The phone :: the log book, with what waits for Robert first.
 

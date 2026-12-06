@@ -11,11 +11,30 @@ import { keeperId, routineKey } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
-import { echo } from "./keyboard.ts";
+import { echo, openLinks } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
+import { routineFiles } from "./routines-text.ts";
+import { savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
 
 const HOUR = 3_600_000;
+
+/**
+ * "o": a file or folder of the routine on its machine, opened with
+ * config.yaml's file-opener, and the routine's folder last. While
+ * open-files is off, it offers none, as the other pages do.
+ */
+export function openRoutineFiles(view: RoutineView, signal: AbortSignal): void {
+  const on = savedOpenFiles();
+  openLinks(
+    [],
+    on ? routineFiles(view) : [],
+    on ? view.folder : null,
+    view.machine,
+    signal,
+    "Opening files is off: config.yaml's open-files",
+  );
+}
 
 /** Posts an action of a routine, and says how it went. */
 export async function routineAction(

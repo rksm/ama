@@ -69,6 +69,7 @@ import {
   readLines,
   readRoutineRecord,
   readRuns,
+  routineFiles,
   takeInbox,
   withLock,
   writeChange,
@@ -1102,6 +1103,7 @@ export async function routineView(
     actions,
     usage,
     snapshot,
+    files,
   ] = await Promise.all([
     readRoutineAtHead(m.repo, name, m.env),
     readSandbox(m.repo, name, m.env),
@@ -1130,6 +1132,7 @@ export async function routineView(
     readLines<ActionLine>(ctx.state, ACTIONS),
     readLines<UsageLine>(ctx.state, USAGE_FILE),
     machineSnapshot(m.session, m.env),
+    routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
@@ -1164,6 +1167,7 @@ export async function routineView(
     changes,
     unknown,
     cost: routineCost(usage, snapshot, now),
+    files,
   };
 }
 

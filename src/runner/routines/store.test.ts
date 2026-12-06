@@ -9,6 +9,7 @@ import {
   readChanges,
   readLines,
   readSeen,
+  routineFiles,
   withLock,
 } from "./store.ts";
 
@@ -18,6 +19,37 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
+});
+
+test("a routine's files for \"o\": its folder's top level, SANDBOX.yaml, and the record's named files, only what exists", async () => {
+  const folder = join(dir, "repo", "mail");
+  const state = join(dir, "state");
+  await mkdir(join(folder, "notes", "deep"), { recursive: true });
+  await writeFile(join(folder, "ROUTINE.md"), "");
+  await writeFile(join(folder, "notes", "deep", "x.md"), "");
+  await mkdir(join(state, "runs"), { recursive: true });
+  await mkdir(join(state, "copy"));
+  await writeFile(join(state, "log.jsonl"), "");
+  await writeFile(join(state, "seen"), "");
+  const sandbox = join(dir, "repo", "SANDBOX.yaml");
+  const files = await routineFiles(folder, sandbox, state);
+  expect(files.sort()).toEqual(
+    [
+      join(folder, "ROUTINE.md"),
+      `${join(folder, "notes")}/`,
+      `${state}/`,
+      join(state, "log.jsonl"),
+      `${join(state, "runs")}/`,
+    ].sort(),
+  );
+  await writeFile(sandbox, "");
+  expect(await routineFiles(folder, sandbox, state)).toContain(sandbox);
+  // A routine that is off has no record yet.
+  expect(
+    (await routineFiles(folder, sandbox, join(dir, "none"))).sort(),
+  ).toEqual(
+    [join(folder, "ROUTINE.md"), `${join(folder, "notes")}/`, sandbox].sort(),
+  );
 });
 
 test("the lock lets one writer in at a time", async () => {

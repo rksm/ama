@@ -2806,6 +2806,11 @@ export const ROUTINES = [
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
       { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      {
+        name: "open-link",
+        label: "Open a file or folder of the routine",
+        keys: ["o"],
+      },
     ],
   },
   {
