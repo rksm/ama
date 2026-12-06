@@ -2552,6 +2552,81 @@ test("after a Pi rewind, the stats and the page compare a call with the one the 
   ).toEqual([40_000]);
 });
 
+test("Claude's stats read knows the lines it leaves out by their IDs, so a rewind needs no lookup", async () => {
+  const time = (minute: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, minute)).toISOString();
+  const user = (uuid: string, parentUuid: string | null, content: unknown) =>
+    json({
+      parentUuid,
+      type: "user",
+      uuid,
+      timestamp: time(0),
+      message: { role: "user", content },
+    });
+  const call = (
+    uuid: string,
+    parentUuid: string,
+    prompt: number,
+    read: number,
+    minute: number,
+  ) =>
+    json({
+      parentUuid,
+      type: "assistant",
+      uuid,
+      timestamp: time(minute),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: uuid }],
+        usage: {
+          input_tokens: prompt - read,
+          cache_read_input_tokens: read,
+          output_tokens: 10,
+        },
+      },
+    });
+  const { path } = await transcript("claude-stats-rewind.jsonl", [
+    user("u0", null, "go"),
+    call("a0", "u0", 40_000, 0, 0),
+    // A tool's result, which the read leaves out, and a hook's summary.
+    user("r0", "a0", [
+      { type: "tool_result", tool_use_id: "t", content: "ok" },
+    ]),
+    json({
+      parentUuid: "r0",
+      type: "system",
+      subtype: "stop_hook_summary",
+      uuid: "s0",
+    }),
+    user("u1", "s0", "more"),
+    call("a1", "u1", 130_000, 40_000, 1),
+    // The rewind back to the tool's result, and a call that reads nothing.
+    user("u2", "r0", "again"),
+    call("a2", "u2", 55_000, 0, 2),
+  ]);
+  const calls = join(home, "stats-rewind-calls");
+  const wrapper = join(home, "count-stats-rewind");
+  await writeFile(
+    wrapper,
+    `#!/bin/sh\necho call >> ${shellQuote(calls)}\nexec "$@"\n`,
+    { mode: 0o700 },
+  );
+  const read = await readTurnItems(
+    { conversation: { agent: "claude", kind: "path", value: path } },
+    0,
+    [...machine, wrapper],
+  );
+  const fold = emptyFold();
+  foldTurns(fold, read?.lines ?? []);
+  expect(fold.turns.flatMap((t) => t.misses)).toMatchObject([
+    { cause: "unexplained", lost: 40_000 },
+  ]);
+  // One script for the read, and no lookup of a parent.
+  expect(await Bun.file(calls).text()).toBe("call\n");
+});
+
 /** The cache misses of all the agent's pages, newest page first. */
 async function allMisses(agent: Agent) {
   const misses: CacheMiss[] = [];
