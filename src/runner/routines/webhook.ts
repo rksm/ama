@@ -65,9 +65,6 @@ export async function webhookCommand(
   // A blocking write, so that a request gets its 202 only once its line is
   // out, and a reader that lags holds the sender back. A reader that is gone
   // ends the listener: no request gets a 202 for a lost line.
-  // lessismore: the event command takes the routine's lock for each line,
-  // which a tick holds for its whole run, so a full pipe holds every
-  // request until the tick ends. Revisit when a sender times out on it.
   serveWebhook(port, await webhookSecret(file), (line) => {
     try {
       writeSync(1, `${line}\n`);

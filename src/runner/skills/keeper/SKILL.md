@@ -1,0 +1,126 @@
+---
+name: keeper
+description: Build, rehearse, and fix a routine of ama as its keeper. Use only when your first prompt says that you are a routine's keeper, or that Robert corrects a routine's run.
+---
+
+# The keeper of a routine
+
+A routine is a standing task that ama runs on this machine without a prompt from Robert. Cheap programs watch, a gate lets few events through, and each event that passes wakes a run: a fresh agent in the routine's folder, which acts and ends with a verdict. You are the keeper. You build the routine with Robert, rehearse it, and hand it to him to turn on. Later he may send you a correction of a run.
+
+Your folder is the routine's folder in the machine's repo of routines. Its name is the routine's name. `ama routine --help` lists every command; each takes the routine's name.
+
+## The order of the work
+
+1. Ask Robert what you need (see "Ask Robert").
+2. Write `watch` or `listen`, and `ROUTINE.md` with its instructions.
+3. Write test events for both outcomes, in `test-events.jsonl`.
+4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
+5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
+6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
+7. Commit, and tell Robert that the routine is ready. He turns it on. Do not turn it on yourself.
+
+While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
+
+## Ask Robert
+
+Ask with your harness's question tool, such as AskUserQuestion in Claude Code: a few questions at a time, each with options, and a recommended option first. Ask about what you cannot find out yourself: what to watch, what counts as worth a run, what a run should do, how soon he wants to hear of a result, and which logins or folders the routine needs. Never guess a password or a token. Ask where it is kept.
+
+## The routine's folder
+
+- `ROUTINE.md`: YAML settings between `---` lines, then the instructions for a run. A run reads them first.
+- `watch`: the watch script, any executable file. The tick runs it at each check.
+- `listen`: a program that runs all the time, for events that should not wait for a check.
+- `memory.md`: what runs learned. Runs add rules to it.
+- `notes/`: a run's own working files.
+- `test-events.jsonl`: your test events.
+
+A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit.
+
+## The watch script
+
+- It prints one JSON object per line, one per event, and exits with 0. An exit with 0 and no line is a check that found nothing.
+- `id` is required: the same thing has the same ID at every check. ama drops an event whose ID it saw before, so print everything that is current; ama keeps the seen-list.
+- `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once. Every other field goes to the triage and to the run as it is.
+- Another exit code, a line that is no JSON object, more than 60 s, more than 1 MB, or more than 500 events is a failed check. After 3 failed checks in a row the routine is broken.
+- It runs from a copy of the routine's last commit, not from your folder. `./state/` there is the scripts' own folder for notes, such as the time of the last check, and outlives the copy. `$AMA_ROUTINE_FOLDER` names the routine's working folder.
+
+## The listener
+
+- `listen` runs all the time, such as `journalctl -f` with a filter. Each line that it prints is an event, in the watch script's form.
+- Flush each line as you print it. A program that buffers its output, as Python does into a pipe, holds the events back: use `python3 -u`, `stdbuf -oL`, or the language's flush.
+- It runs from the same copy as the watch script, with `./state/` and `$AMA_ROUTINE_FOLDER`. A listener that ends counts as a failed check, and the tick starts it again after the wait.
+- For webhooks, `listen` is one line: `exec ama routine webhook --port PORT`. It takes POSTs on 127.0.0.1:PORT under a secret path, and prints each as an event whose ID is the body's hash. `ama routine webhook --help` says where the secret is. `tailscale serve` opens the port to the tailnet, on Robert's word.
+- A routine without `every` and with a listener only takes pushed events. Any program can also push events with `ama routine event NAME`.
+
+## The settings of ROUTINE.md
+
+```yaml
+---
+every: 5m              # how often the watch script runs; leave it out for a routine with only a listener
+gate:
+  triage:              # optional: one call of a cheap model per event
+    ask: Does this mail carry a document worth keeping?
+    wake-on: [invoice, contract]
+  batch: 15m           # passed events wait this long for more, then wake one run
+run:
+  profile: routine     # the profile of the runs
+  model: sonnet
+  effort: low
+  max-minutes: 10
+may:
+  write: [~/Documents/**]
+  run: [git status]
+  ask-first: [send-mail]
+tell: now              # or "digest 18:00"
+budget:
+  runs-per-day: 12
+  dollars-per-week: 5
+  dollars-per-run: 1
+keep:
+  quiet: 14d           # how long ama keeps a closed run's agent, by verdict
+---
+
+What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
+```
+
+Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
+
+## Test events
+
+`test-events.jsonl` holds events in the watch script's form, each with `"wake": true` or `"wake": false`: the events that must wake a run, and those that must not. Write some of both. The rehearsal puts each through the gate and says where the gate disagrees. When Robert marks a wake of the rehearsal as good or bad, add the event here with that mark, so that later rehearsals check it too.
+
+## The rehearsal
+
+`ama routine rehearse NAME` runs the gate as the tick would, but starts no run and leaves the routine's state alone. It takes one check now (the working folder's watch script, with a copy of `./state/`), the events of the last two weeks that ama recorded, and the test events. It prints the funnel (events, seen, dropped by reason, triaged by label, wakes), the events that would have woken a run, the test events that the gate got wrong, and the cost per week. Each triage asks a model, so rehearse when something changed, not in a loop.
+
+Show Robert the would-wake events, and ask him which are good and which are bad. Fix the script's drops or the triage's question and labels, and rehearse again.
+
+## Limits
+
+Propose them from the rehearsal's numbers, and say how you got each:
+
+- `runs-per-day`: above the busiest day of the rehearsal's wakes, with room for a busy day.
+- `dollars-per-week`: about one and a half times the rehearsal's cost per week.
+- `max-minutes` and `dollars-per-run`: from what one run has to do.
+
+## SANDBOX.yaml
+
+At the top of the repo, `SANDBOX.yaml` holds each routine's sandbox. A routine without an entry runs in the default sandbox: its runs write only their own files and reach no domain. An entry can add folders and domains, or take the routine out:
+
+```yaml
+mail-filer:
+  write: [~/Documents]
+  domains: [api.fastmail.com]
+infra-guard:
+  sandbox: off
+```
+
+Propose the fewest lines that the routine needs, and say why. Write them with your file tools, never with a shell command: Robert gets a permission question with the diff for each write, whatever your mode, and answers it. Then commit with `ama routine commit NAME --sandbox`.
+
+## Commit
+
+`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits. Commit each step that works after that, with a message that says what changed and why.
+
+## A correction
+
+Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned".

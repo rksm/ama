@@ -92,6 +92,11 @@ test("an error in ROUTINE.md names the file's line", () => {
   expect(
     error(MAIL_FILER.replace("tell: digest 18:00", "tell: [later")),
   ).toStartWith("line 16: ");
+  expect(
+    error(MAIL_FILER.replace("tell: digest 18:00", "tell: digest 25:00")),
+  ).toBe(
+    'line 16: tell is "now" or "digest HH:MM", a time from 00:00 to 23:59',
+  );
   expect(error("every: 5m\n")).toStartWith("line 1: ");
   expect(error("---\nevery: 5m\n")).toBe(
     'line 3: the settings end with a "---" line',
@@ -132,7 +137,7 @@ test("the repo and a new routine's subfolder, committed", async () => {
   const repo = join(dir, "storm");
   await createRoutine(repo, "bike-watch", process.env);
   expect(existsSync(join(repo, "bike-watch", "notes"))).toBe(true);
-  expect(await listRoutines(repo)).toEqual(["bike-watch"]);
+  expect(await listRoutines(repo, process.env)).toEqual(["bike-watch"]);
   const read = await readRoutine(join(repo, "bike-watch"));
   expect(read.error).toBeNull();
   expect(read.settings?.every).toBe(3_600_000);

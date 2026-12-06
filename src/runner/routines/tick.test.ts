@@ -1,13 +1,26 @@
 // The tick's gate on a made-up routine, and ama's commit after a run. No
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { CheckLine, RoutineRun } from "../../view/routines.ts";
+import { dirname, join } from "node:path";
+import {
+  type CheckLine,
+  type RoutineRun,
+  routineState,
+} from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
-import { createRoutine } from "./files.ts";
+import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import { commitRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
@@ -17,8 +30,9 @@ import {
   readLines,
   readRoutineRecord,
   readSeen,
+  writeRoutineRecord,
 } from "./store.ts";
-import { type Machine, routineContext, tickRoutine } from "./tick.ts";
+import { type Machine, routineContext, tick, tickRoutine } from "./tick.ts";
 
 let dir = "";
 let m: Machine;
@@ -39,6 +53,8 @@ beforeEach(async () => {
   const env = {
     ...process.env,
     AMA_STATE_DIR: join(dir, "state"),
+    AMA_RUNTIME_DIR: join(dir, "run"),
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
@@ -63,8 +79,19 @@ async function routine(settings: string, watch: string): Promise<string> {
 }
 
 const LIMITS =
-  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5";
+  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\nrun:\n  max-minutes: 5";
 const state = () => routineContext(m, "bike-watch").state;
+/** A dashboard's quota snapshot, without which no limit lets a routine go. */
+async function writeSnapshot(): Promise<void> {
+  await mkdir(join(dir, "run"), { recursive: true });
+  await writeFile(
+    join(dir, "run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+}
 const record = async () => {
   const r = await readRoutineRecord(state());
   if (!r) throw new Error("no record");
@@ -149,7 +176,63 @@ test("a paused routine checks and keeps its events, but asks no triage", async (
   expect((await record()).pending).toEqual([]);
 });
 
-test("a failed triage keeps its event for the next tick, and the others go on", async () => {
+test("a routine that a limit stops waits, with the limit as its reason", async () => {
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  await tickRoutine(m, "bike-watch", seams);
+  const r = await record();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+  expect(r.openRun).toBeNull();
+  expect(r.limit).toStartWith("no quota snapshot yet");
+  // With a snapshot, the runs of the day stop it.
+  await writeSnapshot();
+  await writeRoutineRecord(state(), { ...r, use: { ...r.use, runs: 3 } });
+  await tickRoutine(m, "bike-watch", seams);
+  expect((await record()).limit).toBe("3 of 3 runs today");
+});
+
+test("while a limit holds a routine, the tick asks no triage, and an urgent event still tells (P28)", async () => {
+  // The batch keeps the passed events from starting a run, a real unit.
+  const folder = await routine(
+    `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
+    `echo '{"id":"a","title":"Cube","urgent":true}'; echo '{"id":"b"}'`,
+  );
+  const asked: string[] = [];
+  const counting: Seams = {
+    ...seams,
+    async triage(_ctx, _triage, event) {
+      asked.push(event.id);
+      return "bike";
+    },
+  };
+  // No quota snapshot yet: a limit.
+  await tickRoutine(m, "bike-watch", counting);
+  const r = await record();
+  expect(asked).toEqual([]);
+  expect(r.pending.map((e) => e.id)).toEqual(["a", "b"]);
+  expect(told).toEqual(["urgent: bike-watch: Cube"]);
+  const { settings } = await readRoutine(folder);
+  expect(routineState(r, settings, Date.now())).toBe("waiting");
+  // Once the limit lets go, the triage asks.
+  await writeSnapshot();
+  await tickRoutine(m, "bike-watch", counting);
+  expect(asked).toEqual(["a", "b"]);
+  expect((await record()).openRun).toBeNull();
+});
+
+test("a test session's tick starts no run on a real harness", async () => {
+  await writeSnapshot();
+  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
+  const [problem] = await tickRoutine(m, "bike-watch", seams);
+  expect(problem).toContain(
+    "starts runs only on the fake harness, and the profile routine runs claude: set AMA_TEST_REAL_HARNESS=1",
+  );
+  const r = await record();
+  expect(r.openRun).toBeNull();
+  expect(r.waiting.map((e) => e.id)).toEqual(["a"]);
+});
+
+test("a failed triage call ends the tick's triage, and its event goes last", async () => {
+  await writeSnapshot();
   await routine(
     `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
     `echo '{"id":"a"}'; echo '{"id":"b"}'; echo '{"id":"c"}'`,
@@ -164,13 +247,13 @@ test("a failed triage keeps its event for the next tick, and the others go on", 
   };
   await tickRoutine(m, "bike-watch", flaky);
   let r = await record();
-  expect(r.pending.map((e) => e.id)).toEqual(["a"]);
-  expect(r.waiting.map((e) => e.id)).toEqual(["b"]);
+  expect(r.pending.map((e) => e.id)).toEqual(["b", "c", "a"]);
+  expect(r.waiting).toEqual([]);
   const [check] = await readLines<CheckLine>(state(), CHECKS);
   expect([check?.triageFailed, check?.triaged, check?.passed]).toEqual([
     1,
-    { none: 1 },
-    1,
+    {},
+    0,
   ]);
   down = false;
   await tickRoutine(m, "bike-watch", flaky);
@@ -224,6 +307,77 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
   expect(second.commit).toBeNull();
   expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
   expect(second.log.map((e) => e.kind)).toEqual(["undone", "asks"]);
+  // So does one that links elsewhere; a deleted note is the run's to delete.
+  await rm(join(folder, "ROUTINE.md"));
+  await symlink("notes/seen.txt", join(folder, "ROUTINE.md"));
+  await rm(join(folder, "notes", "seen.txt"));
+  const third = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 3 },
+    Date.now(),
+  );
+  expect(third.commit).not.toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(
+    await git(m.repo, ["show", "--name-only", "--format=", "HEAD"], m.env),
+  ).toBe("bike-watch/notes/seen.txt\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+  // A .gitignore that hides itself and a planted hook, and a folder in
+  // place of ROUTINE.md: all go back, and the run still ends.
+  await writeFile(join(folder, ".gitignore"), "*\n");
+  await mkdir(join(folder, ".claude"));
+  await writeFile(join(folder, ".claude", "settings.json"), "{}");
+  await rm(join(folder, "ROUTINE.md"));
+  await mkdir(join(folder, "ROUTINE.md"));
+  await writeFile(join(folder, "ROUTINE.md", "x"), "x");
+  const fourth = await commitRun(
+    routineContext(m, "bike-watch"),
+    { ...run, n: 4 },
+    Date.now(),
+  );
+  expect(fourth.commit).toBeNull();
+  expect(await Bun.file(join(folder, "ROUTINE.md")).text()).toBe(before);
+  expect(existsSync(join(folder, ".gitignore"))).toBe(false);
+  expect(existsSync(join(folder, ".claude", "settings.json"))).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+});
+
+test("the undo of a run follows no link that the run made, out of the repo", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  for (const f of ["lib/data/list", "bin/a.sh"]) {
+    await mkdir(join(folder, dirname(f)), { recursive: true });
+    await writeFile(join(folder, f), `${f}\n`);
+  }
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "helpers"], m.env);
+  // Robert's files outside the repo, with the paths of the routine's.
+  const outside = join(dir, "outside");
+  await mkdir(join(outside, "data", "list"), { recursive: true });
+  await writeFile(join(outside, "data", "list", "keep"), "Robert's\n");
+  await writeFile(join(outside, "a.sh"), "Robert's\n");
+  // A link in place of a tracked folder, a file in place of another, and
+  // a link under a new name.
+  await rm(join(folder, "lib"), { recursive: true });
+  await symlink(outside, join(folder, "lib"));
+  await rm(join(folder, "bin"), { recursive: true });
+  await writeFile(join(folder, "bin"), "a file\n");
+  await symlink(outside, join(folder, "planted"));
+  const { commit } = await commitRun(
+    routineContext(m, "bike-watch"),
+    { n: 1, verdict: "quiet", line: null } as RoutineRun,
+    Date.now(),
+  );
+  expect(commit).toBeNull();
+  expect(await Bun.file(join(outside, "data", "list", "keep")).text()).toBe(
+    "Robert's\n",
+  );
+  expect(await Bun.file(join(outside, "a.sh")).text()).toBe("Robert's\n");
+  expect(await Bun.file(join(folder, "lib", "data", "list")).text()).toBe(
+    "lib/data/list\n",
+  );
+  expect(await Bun.file(join(folder, "bin", "a.sh")).text()).toBe("bin/a.sh\n");
+  expect(existsSync(join(folder, "planted"))).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
 });
 
 test("a listener that ends is a failed check, and starts again only after the wait", async () => {
@@ -326,17 +480,39 @@ test("the tick runs only the last commit's scripts, from a copy that a run's com
   expect(await routineCommand(["commit", "bike-watch"], m.env)).toBe(1);
 });
 
-/** What `work` prints on stdout. */
-async function captured(work: () => Promise<unknown>): Promise<string> {
-  const log = console.log;
+test("a problem that lasts prints when it starts and when it ends, not at each tick", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  const good = await Bun.file(join(folder, "ROUTINE.md")).text();
+  await writeFile(join(folder, "ROUTINE.md"), "no settings\n");
+  await git(m.repo, ["commit", "-qam", "break it"], m.env);
+  const ticks = async () =>
+    captured(() => tickRoutine(m, "bike-watch", seams), "error");
+  expect(await ticks()).toStartWith(
+    "bike-watch: the last commit's ROUTINE.md, line 1:",
+  );
+  expect(await ticks()).toBe("");
+  await writeFile(join(folder, "ROUTINE.md"), good);
+  await git(m.repo, ["commit", "-qam", "fix it"], m.env);
+  expect(await ticks()).toStartWith(
+    "bike-watch: ended: the last commit's ROUTINE.md, line 1:",
+  );
+  expect(await ticks()).toBe("");
+});
+
+/** What `work` prints on stdout, or with "error" on stderr. */
+async function captured(
+  work: () => Promise<unknown>,
+  stream: "log" | "error" = "log",
+): Promise<string> {
+  const print = console[stream];
   let out = "";
-  console.log = (text: string) => {
+  console[stream] = (text: string) => {
     out += `${text}\n`;
   };
   try {
     await work();
   } finally {
-    console.log = log;
+    console[stream] = print;
   }
   return out;
 }
@@ -364,4 +540,33 @@ test("ama routine event puts each line into the inbox as it comes", async () => 
   child.stdin.end();
   expect(await child.exited).toBe(1);
   expect(await readLines(state(), INBOX)).toEqual([{ id: "a" }, { id: "b" }]);
+});
+
+test("a folder with a bad name stops no other routine, and a routine that lost its ROUTINE.md lists as broken", async () => {
+  await routine(`every: 5m\n${LIMITS}`, "true");
+  await mkdir(join(m.repo, "Mail_Filer"));
+  await writeFile(join(m.repo, "Mail_Filer", "ROUTINE.md"), "---\n---\n");
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "by hand"], m.env);
+  expect(await tick(m, seams)).toEqual([]);
+  expect(await readLines(state(), CHECKS)).toHaveLength(1);
+
+  await git(m.repo, ["rm", "-q", "bike-watch/ROUTINE.md"], m.env);
+  await git(m.repo, ["commit", "-qm", "lost"], m.env);
+  const out: string[] = [];
+  const err: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((s) => out.push(s));
+  const error = spyOn(console, "error").mockImplementation((s) => err.push(s));
+  try {
+    expect(await routineCommand(["list", "--json"], m.env)).toBe(0);
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+  }
+  expect(out.map((l) => JSON.parse(l))).toMatchObject([
+    { name: "bike-watch", state: "broken", error: "ROUTINE.md is missing" },
+  ]);
+  expect(err).toEqual([
+    `ama routine list: bad routine name "Mail_Filer": use 1 to 24 lowercase letters, digits, and "-", not "-" first`,
+  ]);
 });

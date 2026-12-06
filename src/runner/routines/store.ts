@@ -9,6 +9,7 @@
 // - events.jsonl: each new event with what the gate made of it
 // - checks.jsonl: one line per check
 // - runs/<n>.json: one file per run, written whole, and runs/<n>/outbox/
+// - changes/<id>.json: one file per script change (P18, P25), written whole
 // - log.jsonl: the log book's entries
 // - copy/<key>/: the copy of the scripts of the last commit (P27), and
 //   state/: the scripts' own notes, which the copy links as ./state
@@ -50,6 +51,7 @@ export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
 const RUNS = "runs";
+const CHANGES = "changes";
 
 /** The folder of a routine's record in the session. */
 export function routineStateDir(
@@ -132,29 +134,6 @@ export async function readRun(
 export async function writeRun(dir: string, run: RoutineRun): Promise<void> {
   await mkdir(join(dir, RUNS), { recursive: true });
   await writeWhole(join(dir, RUNS, `${run.n}.json`), run);
-}
-
-/**
- * The script changes of a routine (changes/<id>.json, which runs.ts
- * writes), oldest first: those that wait for Robert, and the newest
- * `others` of the rest, so a list moves few diffs.
- */
-export async function readChanges(
-  dir: string,
-  others = 5,
-): Promise<ScriptChange[]> {
-  const names = await readdir(join(dir, "changes")).catch(() => []);
-  const changes = (
-    await Promise.all(
-      names
-        .filter((n) => n.endsWith(".json"))
-        .map((n) => readJson<ScriptChange>(join(dir, "changes", n))),
-    )
-  )
-    .filter((c): c is ScriptChange => c !== null)
-    .sort((a, b) => a.at - b.at);
-  const newest = changes.filter((c) => c.state !== "asks").slice(-others);
-  return changes.filter((c) => c.state === "asks" || newest.includes(c));
 }
 
 /** The newest `limit` runs, oldest first. */
@@ -268,6 +247,37 @@ export async function takeInbox(dir: string): Promise<EventLine[]> {
 
 export async function dropTaken(dir: string): Promise<void> {
   await rm(join(dir, TAKEN), { force: true });
+}
+
+/** Writes a script change, whole, as changes/<id>.json. */
+export async function writeChange(
+  dir: string,
+  change: ScriptChange,
+): Promise<void> {
+  await mkdir(join(dir, CHANGES), { recursive: true });
+  await writeWhole(join(dir, CHANGES, `${change.id}.json`), change);
+}
+
+/**
+ * The routine's script changes, oldest first: those that wait for Robert,
+ * and the newest `others` of the rest, so a list moves few diffs.
+ */
+export async function readChanges(
+  dir: string,
+  others = 5,
+): Promise<ScriptChange[]> {
+  const names = await readdir(join(dir, CHANGES)).catch(() => []);
+  const changes = (
+    await Promise.all(
+      names
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => readJson<ScriptChange>(join(dir, CHANGES, n))),
+    )
+  )
+    .filter((c): c is ScriptChange => c !== null)
+    .sort((a, b) => a.at - b.at);
+  const newest = changes.filter((c) => c.state !== "asks").slice(-others);
+  return changes.filter((c) => c.state === "asks" || newest.includes(c));
 }
 
 export const addLog = (dir: string, entries: LogEntry[]) =>

@@ -1086,3 +1086,23 @@ test("edit-config makes a missing config file from the template, keeps one that 
     await rm(root, { recursive: true });
   }
 });
+
+test("the routines section names the Telegram bot's token file and chat, the messages per day, and the dashboard's address", () => {
+  expect(
+    parseConfig(
+      "routines:\n  telegram:\n    token-file: /run/secrets/telegram\n    chat: 123456789\n  messages-per-day: 5\n  dashboard: https://storm.example.ts.net:8443\n",
+    ).routines,
+  ).toEqual({
+    share: 10,
+    telegram: { tokenFile: "/run/secrets/telegram", chat: "123456789" },
+    messagesPerDay: 5,
+    dashboard: "https://storm.example.ts.net:8443",
+  });
+  expect(() =>
+    parseConfig(
+      "routines:\n  telegram:\n    token: abc\n    chat: hello\n  messages-per-day: -1\n  dashboard: http://storm/routines\n",
+    ),
+  ).toThrow(
+    /routines\.telegram\.token".*routines\.telegram\.chat.*routines\.messages-per-day.*routines\.dashboard/,
+  );
+});

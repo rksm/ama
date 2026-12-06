@@ -236,10 +236,21 @@ export interface RoutineRecord {
   runs: number;
   /** The agent ID of the routine's keeper, or null. */
   keeper: string | null;
+  /**
+   * The ID of the first waiting event when the tick last told Robert that
+   * the open keeper holds the events, or null: one message per wait.
+   */
+  keeperTold: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
   readUntil: number;
+  /**
+   * The limit that kept the last tick from starting a run, such as "2 of 2
+   * runs today", or null. A routine with waiting events and a limit is
+   * waiting.
+   */
+  limit: string | null;
 }
 
 /** What a routine used of its limits. */
@@ -271,6 +282,11 @@ export interface RoutineRun {
   workSince: number;
   /** When it got its verdict, or null while open. */
   endedAt: number | null;
+  /**
+   * Why ama's commit after the run's end fails, while it fails: the run
+   * stays open until the commit works, and Robert hears of it once.
+   */
+  commitError: string | null;
   verdict: Verdict | null;
   /** The run's one line: what it did, why it failed, or what it asks. */
   line: string | null;
@@ -290,6 +306,11 @@ export interface RoutineRun {
   commit: string | null;
   /** When ama forgot the run's agent (D24), or null. */
   forgotten: number | null;
+  /**
+   * Robert's line of his last correction of this run (D6), which opened the
+   * run again: its commit then shows as "Learned". Absent before one.
+   */
+  correction?: string;
 }
 
 /** An outside action of a run, through `ama routine once` (P8). */
@@ -341,8 +362,19 @@ export type LogEntry = {
     }
   /** Something that Robert did, such as turning the routine on or the trial off. */
   | { kind: "you"; action: YouAction; text: string }
-  /** A message to Robert (D5): a run's `ama routine tell`, an urgent event's title, a question. */
-  | { kind: "told"; why: TellReason; text: string; run: number | null }
+  /**
+   * A message to Robert (D5): a run's `ama routine tell`, an urgent event's
+   * title, a question. delivery says what became of it (messages.ts), and
+   * error why a send failed.
+   */
+  | {
+      kind: "told";
+      why: TellReason;
+      text: string;
+      run: number | null;
+      delivery?: Delivery;
+      error?: string;
+    }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
   | { kind: "works"; failures: number }
@@ -379,7 +411,8 @@ export type YouAction =
   | "trial-off"
   | "run"
   | "event"
-  | "mark";
+  | "mark"
+  | "correct";
 
 export type TellReason =
   | "tell"
@@ -387,7 +420,17 @@ export type TellReason =
   | "needs-you"
   | "failed"
   | "broken"
-  | "works";
+  | "works"
+  /** A script change that waits for Robert (D14, P25). */
+  | "change";
+
+/**
+ * What became of a message: sent to the chat; held for the day's digest;
+ * not sent, since the machine has no bot; failed, as Telegram or the
+ * network answered; or unknown, since a crash came between the send and its
+ * record, and ama never sends it again (F15).
+ */
+export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
 
 // ---------------------------------------------------------------------------
 // What a machine says about its routines
@@ -446,38 +489,42 @@ export function failureWait(failures: number): number {
   return FAILURE_WAITS[failures - 1] ?? (failures > 0 ? BROKEN_WAIT : 0);
 }
 
-/** A routine's state, from its record, its settings, and the time. */
+/**
+ * A routine's state, from its record, its settings, the time, the open
+ * run's verdict, and the number of script changes that wait for Robert.
+ */
 export function routineState(
   record: RoutineRecord | null,
   settings: RoutineSettings | null,
   now: number,
   openVerdict: Verdict | null = null,
+  changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
   if (record.paused && (record.paused.until ?? Infinity) > now) return "paused";
   if (record.broken || !settings) return "broken";
-  if (openVerdict === "needs-you") return "asks";
+  // A run or a script change waits for Robert (P14).
+  if (openVerdict === "needs-you" || changesAsking > 0) return "asks";
+  // Its events wait for a run, or for the triage, which a limit holds too (P28).
   if (
-    settings.budget.runsPerDay !== null &&
-    record.waiting.length > 0 &&
+    record.waiting.length + record.pending.length > 0 &&
     record.openRun === null &&
-    record.use.day === dayOf(now) &&
-    record.use.runs >= settings.budget.runsPerDay
+    record.limit !== null
   )
-    return "waiting";
-  if (record.waiting.length > 0 && missingLimits(settings).length > 0)
     return "waiting";
   if (record.nextCheck !== null && now - record.nextCheck > LATE_GRACE)
     return "late";
   return "on";
 }
 
-/** What ROUTINE.md lacks of the limits that every routine names (D27), or an empty list. */
+/** What ROUTINE.md lacks of the four limits that every routine names (D27, P12), or an empty list. */
 export function missingLimits(settings: RoutineSettings): string[] {
   const missing: string[] = [];
   if (settings.budget.runsPerDay === null) missing.push("budget.runs-per-day");
   if (settings.budget.dollarsPerWeek === null)
     missing.push("budget.dollars-per-week");
+  if (settings.budget.dollarsPerRun === null)
+    missing.push("budget.dollars-per-run");
   if (settings.run.maxMinutes === null) missing.push("run.max-minutes");
   return missing;
 }
@@ -496,6 +543,11 @@ export function routineNameError(name: string): string | null {
 /** The ID of a routine's run's agent. */
 export function runAgentId(routine: string, n: number): string {
   return `${routine}-r${n}`;
+}
+
+/** The ID of a routine's keeper (D2): fixed, so that one start starts one keeper (F1). */
+export function keeperId(routine: string): string {
+  return `${routine}-keeper`;
 }
 
 /** The day of a time, as YYYY-MM-DD in the local time zone. */

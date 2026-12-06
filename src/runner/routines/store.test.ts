@@ -37,8 +37,17 @@ test("lines that a crash cut short are skipped, and the seen-list reads back", a
   await appendFile(join(dir, "x.jsonl"), '{"n": 3');
   expect(await readLines(dir, "x.jsonl")).toEqual([{ n: 1 }, { n: 2 }]);
   expect(await readLines(dir, "x.jsonl", 1)).toEqual([{ n: 2 }]);
+  // The next line starts on a line of its own, so the cut line takes none with it.
+  await addLines(dir, "x.jsonl", [{ n: 4 }]);
+  expect(await readLines(dir, "x.jsonl")).toEqual([
+    { n: 1 },
+    { n: 2 },
+    { n: 4 },
+  ]);
   await addSeen(dir, ["a", "b"]);
-  expect([...(await readSeen(dir))]).toEqual(["a", "b"]);
+  await appendFile(join(dir, "seen"), "c-cut");
+  await addSeen(dir, ["d"]);
+  expect([...(await readSeen(dir))]).toEqual(["a", "b", "c-cut", "d"]);
 });
 
 test("readChanges gives the changes that wait and the newest others, oldest first", async () => {
