@@ -59,6 +59,8 @@ export interface RoutinesBackend {
     name: string,
     sandbox: boolean,
   ): Promise<{ keeper: string }>;
+  /** Robert talks to the routine's keeper: it resumes, or starts when it is missing. */
+  keeper(target: Target, name: string): Promise<{ keeper: string }>;
   /** Robert's correction of a run's result (D6, D7, D19). */
   correct(target: Target, name: string, correction: Correction): Promise<void>;
   /** The undo of a change of the routine's folder by its commit: a Learned entry's, the approver's, or the keeper's (P21, D33). */
@@ -87,7 +89,7 @@ export type CorrectionTarget =
   | { kind: "run" }
   | { kind: "keeper" }
   | {
-      kind: "agent";
+      kind: "new";
       profile: string;
       model: string | null;
       effort: string | null;
@@ -107,18 +109,27 @@ const notYet = (what: string) => async (): Promise<never> => {
 /**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
- * RoutineView per line. A routine's name goes to the machine as a word of a
- * command, which act allows only for a name that the machine printed, or a
- * new one that routineNameError allows.
+ * RoutineView per line. Over SSH, the machine's shell parses each word
+ * again, so only words go as arguments: a routine's name, which act allows
+ * only for a name that the machine printed or a new one that
+ * routineNameError allows, and the checked words of a correction. Robert's
+ * own text goes on stdin.
  */
 export function machineRoutines(
   machines: ReadonlyMap<string, MachineClient>,
 ): RoutinesBackend {
-  const routine = (target: Target, args: string[]) => {
+  const routine = (target: Target, args: string[], stdin = "") => {
     const machine = machines.get(target.id);
     if (!machine)
       throw new Error(`the machine ${target.label} is not followed`);
-    return machine.run(["routine", ...args]);
+    return machine.run(["routine", ...args], stdin);
+  };
+  /** The keeper that a command with --format json names. */
+  const keeperOf = async (target: Target, args: string[]) => {
+    const { keeper } = JSON.parse(
+      await routine(target, [...args, "--format", "json"]),
+    ) as { keeper: string };
+    return { keeper };
   };
   const action = async (target: Target, args: string[]) => {
     await routine(target, args);
@@ -144,14 +155,29 @@ export function machineRoutines(
       action(target, ["trial", name, on ? "on" : "off"]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    // lessismore: other workers build these commands on the machine: the
-    // keeper's worker `ama routine new` (start) and the corrections (correct,
-    // undo, step 8), the sandbox's worker the script changes and `may`
-    // (answer, allow, disallow, step 6). Revisit when each exists: its
-    // function then runs it as the others do.
-    start: notYet("starting a routine"),
-    correct: notYet("a correction"),
-    undo: notYet("an undo"),
+    start: (target, name, sandbox) =>
+      keeperOf(target, ["create", name, ...(sandbox ? [] : ["--no-sandbox"])]),
+    keeper: (target, name) => keeperOf(target, ["keeper", name]),
+    correct: async (target, name, { run, line, to }) => {
+      const agent =
+        to.kind === "new"
+          ? [
+              "--profile",
+              to.profile,
+              ...(to.model === null ? [] : ["--model", to.model]),
+              ...(to.effort === null ? [] : ["--effort", to.effort]),
+            ]
+          : [];
+      await routine(
+        target,
+        ["correct", name, String(run), "--to", to.kind, ...agent, "-"],
+        line,
+      );
+    },
+    undo: (target, name, commit) => action(target, ["undo", name, commit]),
+    // lessismore: the sandbox's worker builds the script changes and `may`
+    // on the machine (step 6). Revisit when its commands exist: each then
+    // runs as the others do, with a request's or a line's text on stdin.
     answer: notYet("a script change's answer"),
     allow: notYet("allow for this routine"),
     disallow: notYet("taking a line out of may"),
@@ -173,6 +199,7 @@ export const ROUTINE_ACTIONS = [
   "answer",
   "read",
   "start",
+  "keeper",
   "correct",
   "undo",
   "allow",
@@ -184,8 +211,13 @@ const isText = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.trim() !== "" && v.length <= max;
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-const textOrNull = (v: unknown): v is string | null =>
-  v === null || isText(v, 200);
+/**
+ * A profile's, a model's, or an effort's name, which goes to the machine as
+ * a word of a command: over SSH, its shell parses the words again.
+ */
+const isWord = (v: unknown): v is string =>
+  typeof v === "string" && /^[A-Za-z0-9._:/@+-]{1,100}$/.test(v);
+const wordOrNull = (v: unknown): v is string | null => v === null || isWord(v);
 
 /** The correction in a request's body, or null when it is none. */
 function correctionOf(body: Record<string, unknown>): Correction | null {
@@ -194,17 +226,17 @@ function correctionOf(body: Record<string, unknown>): Correction | null {
   if (to.kind === "run" || to.kind === "keeper")
     return { run: body.run, line: body.line, to: { kind: to.kind } };
   if (
-    to.kind !== "agent" ||
-    !isText(to.profile, 200) ||
-    !textOrNull(to.model) ||
-    !textOrNull(to.effort)
+    to.kind !== "new" ||
+    !isWord(to.profile) ||
+    !wordOrNull(to.model) ||
+    !wordOrNull(to.effort)
   )
     return null;
   return {
     run: body.run,
     line: body.line,
     to: {
-      kind: "agent",
+      kind: "new",
       profile: to.profile,
       model: to.model,
       effort: to.effort,
@@ -346,7 +378,8 @@ export class Routines {
     } catch (err) {
       return errorResponse(502, errorMessage(err));
     }
-    // A start answers its keeper too, whose conversation the page shows.
+    // A start and a talk to the keeper answer the keeper too, whose
+    // conversation the page shows.
     return Response.json({
       ...(await this.load(target)),
       ...(answer as { keeper: string } | undefined),
@@ -384,10 +417,12 @@ export class Routines {
         if (typeof body.sandbox !== "boolean")
           return "sandbox must be true or false";
         return b.start(target, name, body.sandbox);
+      case "keeper":
+        return b.keeper(target, name);
       case "correct": {
         const correction = correctionOf(body);
         if (!correction)
-          return "a correction needs a run, a line, and a target: the run, the keeper, or an agent with a profile";
+          return "a correction needs a run, a line, and a target: the run, the keeper, or a new agent with a profile";
         return b.correct(target, name, correction);
       }
       case "undo":

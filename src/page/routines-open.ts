@@ -16,9 +16,11 @@ import type { MayKind } from "../server/routines.ts";
 import type { Change } from "../server/state.ts";
 import {
   type CheckLine,
+  dayOf,
   logAddress,
   missingLimits,
   type RoutineView,
+  weekOf,
 } from "../view/routines.ts";
 import {
   closedAddress,
@@ -122,7 +124,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
 
     function page(view: RoutineView, now: number): string {
       return [
-        settings(view),
+        settings(view, now),
         trial(view, now),
         funnelSection(view, now),
         changes(view),
@@ -136,11 +138,15 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     const seg = (text: string, title = "") =>
       `<span class="seg"${title ? ` title="${esc(title)}"` : ""}>${text}</span>`;
 
-    function settings(view: RoutineView): string {
+    function settings(view: RoutineView, now: number): string {
       if (!view.settings)
         return `<p class="notice warn">${esc(view.error ?? "ROUTINE.md does not parse")}</p>`;
       const s = view.settings;
       const b = s.budget;
+      // What the routine used counts only in its own day and week.
+      const use = view.record?.use;
+      const today = use?.day === dayOf(now) ? use.runs : 0;
+      const week = use?.week === weekOf(now) ? use.dollars : 0;
       const segs = [
         seg(s.every === null ? "pushed events" : `every ${span(s.every)}`),
         s.gate.batch ? seg(`batch ${span(s.gate.batch)}`) : "",
@@ -160,19 +166,23 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         ),
         seg(
           [
-            b.runsPerDay === null ? "" : `${b.runsPerDay} runs/day`,
+            b.runsPerDay === null
+              ? ""
+              : `${today} of ${b.runsPerDay} runs today`,
             b.dollarsPerWeek === null
               ? ""
-              : `${dollars(b.dollarsPerWeek)}/week`,
+              : `${dollars(week)} of ${dollars(b.dollarsPerWeek)} this week`,
             b.dollarsPerRun === null ? "" : `${dollars(b.dollarsPerRun)}/run`,
           ]
             .filter(Boolean)
             .join(" · ") || "no limits",
-          "The routine's limits (P12)",
+          "The routine's limits and what it used of them (P12)",
         ),
       ];
       const missing = missingLimits(s);
-      return `<div class="segments">${segs.join("")}</div>${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      // The limit that holds its events back, which makes it waiting.
+      const limit = view.record?.limit;
+      return `<div class="segments">${segs.join("")}</div>${limit ? `<p class="notice">${view.record?.waiting.length ?? 0} events wait: ${esc(limit)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 
     function trial(view: RoutineView, now: number): string {
@@ -342,7 +352,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
 
     function keeper(view: RoutineView): string {
       const id = view.record?.keeper;
-      return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note">${id ? `<code>${esc(id)}</code>, ${keeperOpen(view) ? "open" : "closed: talking to it resumes it"} <kbd data-key="talk-to-keeper"></kbd>` : "none"}</span></div>`;
+      return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note">${id ? `<code>${esc(id)}</code>, ${keeperOpen(view) ? "open" : "closed: talking to it resumes it"} <kbd data-key="talk-to-keeper"></kbd>` : `none: talking to it starts one <kbd data-key="talk-to-keeper"></kbd>`}</span></div>`;
     }
 
     /** The keeper's machine label and whether its agent is open there. */
@@ -403,7 +413,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         const el = root.querySelector<HTMLElement>(
           `.line[data-key="${CSS.escape(line)}"]`,
         );
-        if (line === "keeper") talkToKeeper(root, view, signal);
+        if (line === "keeper") void talkToKeeper(root, view, signal);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
         else if (el?.dataset.may)
           void takeOut(view, el.dataset.may as MayKind, el.dataset.text ?? "");
@@ -422,7 +432,9 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
-      "talk-to-keeper": withRoutine((view) => talkToKeeper(root, view, signal)),
+      "talk-to-keeper": withRoutine(
+        (view) => void talkToKeeper(root, view, signal),
+      ),
       reload: () => void reloadRoutines(signal),
       quit: () => go(root, "/routines"),
       pins: openAllPins,

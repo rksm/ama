@@ -123,24 +123,33 @@ export function runNow(view: RoutineView, signal: AbortSignal): void {
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
 }
 
-/** Shows the keeper's conversation while it is open. A closed keeper resumes with step 8. */
-export function talkToKeeper(
+/**
+ * Shows the keeper's conversation. A closed keeper resumes first, and a
+ * missing one starts, through the machine's `ama routine keeper`.
+ */
+export async function talkToKeeper(
   root: HTMLElement,
   view: RoutineView,
   signal: AbortSignal,
-): void {
-  const keeper = view.record?.keeper;
+): Promise<void> {
+  const open = view.record?.keeper;
   const infos = [...store.targets.values()].map((t) => t.info);
   const target = store.targets.get(findMachine(infos, view.machine)?.id ?? "");
-  if (!keeper) echo(`${view.name} has no keeper`, false, signal);
-  else if (target?.agents.has(keeper))
-    go(root, conversationAddress(target.info.label, keeper));
-  else
-    echo(
-      `The keeper ${keeper} is closed. Talking to it resumes it, which comes with a later step.`,
-      false,
+  if (open && target?.agents.has(open)) {
+    go(root, conversationAddress(view.machine, open));
+    return;
+  }
+  echo(`Waking the keeper of ${view.name}…`, false, signal);
+  try {
+    const { keeper } = await postJson<{ keeper: string }>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/keeper`,
+      {},
       signal,
     );
+    go(root, conversationAddress(view.machine, keeper));
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+  }
 }
 
 /** The routine of a key <machine>/<name> in the store, or undefined. */

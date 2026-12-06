@@ -305,3 +305,20 @@ test("a run that asks for a permission offers allow for this routine in its verd
     args: [6, request],
   });
 });
+
+test("K on a routine without a keeper starts one and opens its conversation, and the Ledger names the limit that holds a routine", async () => {
+  await routinesPage();
+  expect(await text(`${LEDGER} #rows [data-key="local/rss-digest"]`)).toContain(
+    "4 events wait: 2 of 2 runs today",
+  );
+  await js(
+    `document.querySelector('${LEDGER} #rows [data-key="local/photo-sorter"]').click()`,
+  );
+  await press("K");
+  expect(await sentNext("keeper")).toEqual({
+    action: "keeper",
+    name: "photo-sorter",
+    args: [],
+  });
+  await until(`location.pathname.endsWith("/photo-sorter-keeper")`);
+});

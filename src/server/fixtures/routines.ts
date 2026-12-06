@@ -103,7 +103,7 @@ export function fixtureRoutinesBackend(
       if (view.record)
         view.record.readUntil = Math.max(view.record.readUntil, until);
     },
-    // The actions whose machine commands other workers build: each writes
+    // The actions beyond the record's switches: each writes
     // down what the page sent, and changes the fixtures as little as a
     // check needs.
     start: async (target, name, sandbox) => {
@@ -111,6 +111,11 @@ export function fixtureRoutinesBackend(
       const off = views.find((v) => !v.record);
       if (target.id !== first || !off) throw new Error("no machine for it");
       views.push({ ...structuredClone(off), name, folder: `${name}/` });
+      return { keeper: `${name}-keeper` };
+    },
+    keeper: async (target, name) => {
+      sent.push({ action: "keeper", name, args: [] });
+      if (target.id !== first) throw new Error(`no routine ${name}`);
       return { keeper: `${name}-keeper` };
     },
     correct: async (target, name, correction) => {

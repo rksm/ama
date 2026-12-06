@@ -398,6 +398,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           why: "needs-you",
           text: "bike-watch asks: is this your bike?",
           run: 7,
+          delivery: "sent",
         },
       ],
     },
@@ -458,6 +459,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           why: "urgent",
           text: "cli-proxy-api on agent-1 does not answer",
           run: null,
+          delivery: "failed",
+          error: "Telegram answered 502 Bad Gateway",
         },
         {
           at: now - 5 * HOUR,

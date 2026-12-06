@@ -98,7 +98,7 @@ function note(view: RoutineView): string {
     return `<span class="asks">${run ? `run ${run.n} asks` : "a script change asks"}</span>`;
   }
   if (view.state === "waiting")
-    return `${r.waiting.length} events wait: the limit of ${view.settings?.budget.runsPerDay} runs a day is reached`;
+    return `${r.waiting.length} events wait${r.limit ? `: ${esc(r.limit)}` : ""}`;
   if (view.state === "late") return "late: no check since its time";
   return "";
 }
@@ -198,7 +198,9 @@ export function openRoutines(
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
-      "talk-to-keeper": withRoutine((view) => talkToKeeper(root, view, signal)),
+      "talk-to-keeper": withRoutine(
+        (view) => void talkToKeeper(root, view, signal),
+      ),
       reload: () => void reloadRoutines(signal),
       quit: () => go(root, "/"),
       pins: openAllPins,

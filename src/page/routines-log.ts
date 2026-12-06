@@ -18,7 +18,7 @@
 // own: the routines are the store's.
 
 import type { Change } from "../server/state.ts";
-import type { LogEntry, RoutineView } from "../view/routines.ts";
+import type { Delivery, LogEntry, RoutineView } from "../view/routines.ts";
 import { routineKey } from "../view/routines.ts";
 import {
   closedAddress,
@@ -79,6 +79,22 @@ const MARKUP = `
 interface Choice {
   label: string;
   send: () => void;
+}
+
+/** What became of a message, after its text: nothing for one that went out. */
+function delivery(d: Delivery | undefined, error: string | undefined): string {
+  switch (d) {
+    case "failed":
+      return ` <span class="bad">Not sent: ${esc(error ?? "the send failed")}.</span>`;
+    case "not-sent":
+      return ` <span class="dim">Not sent: the machine has no bot.</span>`;
+    case "unknown":
+      return ` <span class="bad">Maybe not sent: a crash came during its send.</span>`;
+    case "digest":
+      return ` <span class="dim">In the day's digest.</span>`;
+    default:
+      return "";
+  }
 }
 
 /** Opens the log book's buffer (frame.ts, Open). */
@@ -307,7 +323,7 @@ export function openRoutinesLog(
         case "you":
           return esc(entry.text);
         case "told":
-          return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${esc(entry.text)}`;
+          return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${esc(entry.text)}${delivery(entry.delivery, entry.error)}`;
         case "broken":
           return `<b class="bad">Broke:</b> ${esc(entry.reason)}. It checks once an hour and says when it works again.`;
         case "works":

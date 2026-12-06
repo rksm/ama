@@ -368,6 +368,6 @@
 .routine-form .agent-fields {
   margin: 4px 0 0 3ch;
 }
-.routine-form fieldset:has(input[value="agent"]:not(:checked)) .agent-fields {
+.routine-form fieldset:has(input[value="new"]:not(:checked)) .agent-fields {
   display: none;
 }

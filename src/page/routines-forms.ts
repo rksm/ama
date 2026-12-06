@@ -75,7 +75,7 @@ const correctDialog = dialog(
     <small>It still has its context, repairs what it did, and writes the rule into memory.md.</small>
     <label><input type="radio" name="to" value="keeper" /> The keeper</label>
     <small data-keeper></small>
-    <label><input type="radio" name="to" value="agent" /> A new agent</label>
+    <label><input type="radio" name="to" value="new" /> A new agent</label>
     <small>It gets a summary of the issue and a link to the run's conversation.</small>
     <div class="agent-fields">
       <label>Profile <select name="profile"></select></label>
@@ -199,7 +199,7 @@ correctDialog.querySelector("form")?.addEventListener("submit", (e) => {
   const text = (name: string) =>
     field<HTMLInputElement>(correctDialog, name).value.trim() || null;
   const to =
-    kind === "agent"
+    kind === "new"
       ? {
           kind,
           profile: field<HTMLSelectElement>(correctDialog, "profile").value,

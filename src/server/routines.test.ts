@@ -117,7 +117,7 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   expect(await status("storm/mail-filer/run", {})).toBe(200);
 });
 
-test("start, correct, undo, allow, and disallow check their bodies, and reach the backend", async () => {
+test("start, keeper, correct, undo, allow, and disallow check their bodies, and reach the backend", async () => {
   const backend = fixtureRoutinesBackend();
   routines = new Routines(store, targets, backend);
   await routines.load();
@@ -147,13 +147,24 @@ test("start, correct, undo, allow, and disallow check their bodies, and reach th
   expect(
     await status("storm/mail-filer/correct", {
       ...correction,
-      to: { kind: "agent" },
+      to: { kind: "new" },
     }),
   ).toBe(400);
+  // A model goes to the machine as a word, so it holds no space.
   expect(
     await status("storm/mail-filer/correct", {
       ...correction,
-      to: { kind: "agent", profile: "claude", model: null, effort: "high" },
+      to: { kind: "new", profile: "claude", model: "opus; rm", effort: null },
+    }),
+  ).toBe(400);
+  const keeper = (await (
+    await act("storm/photo-sorter/keeper", {})
+  ).json()) as RoutinesJson & { keeper: string };
+  expect(keeper.keeper).toBe("photo-sorter-keeper");
+  expect(
+    await status("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "new", profile: "claude", model: null, effort: "high" },
     }),
   ).toBe(200);
   expect(await status("storm/mail-filer/undo", { commit: "HEAD~1" })).toBe(400);
@@ -178,12 +189,13 @@ test("start, correct, undo, allow, and disallow check their bodies, and reach th
   ).toEqual([]);
   expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
     ["start", "tax-papers", false],
+    ["keeper", "photo-sorter"],
     [
       "correct",
       "mail-filer",
       {
         ...correction,
-        to: { kind: "agent", profile: "claude", model: null, effort: "high" },
+        to: { kind: "new", profile: "claude", model: null, effort: "high" },
       },
     ],
     ["undo", "mail-filer", "4c1d7b2"],
@@ -193,13 +205,17 @@ test("start, correct, undo, allow, and disallow check their bodies, and reach th
 });
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
   const calls: string[][] = [];
+  const stdins: string[] = [];
   let down = false;
   const client = {
-    run: async (args: string[]) => {
+    run: async (args: string[], stdin = "") => {
       calls.push(args);
+      if (stdin) stdins.push(stdin);
       if (down) throw new Error("agent-1 does not answer");
-      return args[1] === "list"
-        ? `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`
+      if (args[1] === "list")
+        return `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`;
+      return args.includes("json")
+        ? JSON.stringify({ keeper: "a-keeper" })
         : "";
     },
   } as unknown as MachineClient;
@@ -211,13 +227,47 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.resume(remote, "a", false);
   await backend.trial(remote, "a", true);
   await backend.read(remote, "a", 7);
+  expect(await backend.start(remote, "a", false)).toEqual({
+    keeper: "a-keeper",
+  });
+  expect(await backend.keeper(remote, "a")).toEqual({ keeper: "a-keeper" });
+  await backend.correct(remote, "a", {
+    run: 3,
+    line: "it is; wrong",
+    to: { kind: "run" },
+  });
+  await backend.correct(remote, "a", {
+    run: 3,
+    line: "again",
+    to: { kind: "new", profile: "codex", model: null, effort: "high" },
+  });
+  await backend.undo(remote, "a", "4c1d7b2");
   expect(calls.slice(1)).toEqual([
     ["routine", "pause", "a", "--until", "5"],
     ["routine", "pause", "a"],
     ["routine", "resume", "a", "--skip"],
     ["routine", "trial", "a", "on"],
     ["routine", "read", "a", "--until", "7"],
+    ["routine", "create", "a", "--no-sandbox", "--format", "json"],
+    ["routine", "keeper", "a", "--format", "json"],
+    ["routine", "correct", "a", "3", "--to", "run", "-"],
+    [
+      "routine",
+      "correct",
+      "a",
+      "3",
+      "--to",
+      "new",
+      "--profile",
+      "codex",
+      "--effort",
+      "high",
+      "-",
+    ],
+    ["routine", "undo", "a", "4c1d7b2"],
   ]);
+  // Robert's line goes on stdin, never as words that a shell parses.
+  expect(stdins).toEqual(["it is; wrong", "again"]);
 
   routines = new Routines(store, [remote], backend);
   const before = Date.now();
