@@ -35,8 +35,14 @@ export type Miss = {
 
 /** The cache's life when no call named one. */
 const DEFAULT_LIFE = 300;
-/** Fewer lost tokens are noise, such as Codex's 128-token cache blocks. */
+/**
+ * Fewer lost tokens are noise of the providers' caches, such as Codex's
+ * 128-token cache blocks: a miss loses at least 1,024 tokens and 5% of its
+ * possible read. A real miss, after a pause or at a branch's start, loses
+ * nearly all of it.
+ */
 const MIN_LOST = 1024;
+const MIN_LOST_SHARE = 0.05;
 
 /**
  * The miss of `call` against the call before it, or null when it read all
@@ -47,8 +53,9 @@ const MIN_LOST = 1024;
 export function miss(previous: Call, call: Call, branch = false): Miss | null {
   // A prompt that shrank this much was compacted or rewound.
   if (call.prompt < 0.8 * previous.prompt) return null;
-  const lost = Math.min(previous.prompt, call.prompt) - call.read;
-  if (lost < MIN_LOST) return null;
+  const possible = Math.min(previous.prompt, call.prompt);
+  const lost = possible - call.read;
+  if (lost < Math.max(MIN_LOST, MIN_LOST_SHARE * possible)) return null;
   const gap = Math.max(0, (call.time - previous.time) / 1000);
   const life = previous.life;
   const cause: Cause = branch

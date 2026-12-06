@@ -11,7 +11,16 @@ const call = (time: number, prompt: number, read: number, life = 300) => ({
 test("a call that read what the call before sent did not miss", () => {
   expect(miss(call(0, 100_000, 90_000), call(10, 101_000, 100_000))).toBe(null);
   // Fewer than 1,024 lost tokens are noise.
-  expect(miss(call(0, 100_000, 0), call(10, 101_000, 99_000))).toBe(null);
+  expect(miss(call(0, 10_000, 0), call(10, 11_000, 8_977))).toBe(null);
+  expect(miss(call(0, 10_000, 0), call(10, 11_000, 8_976))?.lost).toBe(1_024);
+  // So are fewer than 5% of the possible read, whatever the cause.
+  expect(miss(call(0, 100_000, 0), call(10, 101_000, 95_001))).toBe(null);
+  expect(miss(call(0, 100_000, 0), call(10, 101_000, 95_000))?.lost).toBe(
+    5_000,
+  );
+  expect(miss(call(0, 100_000, 0), call(9999, 101_000, 95_001), true)).toBe(
+    null,
+  );
 });
 
 test("a prompt that shrank below 0.8 of the one before was compacted: no miss", () => {
