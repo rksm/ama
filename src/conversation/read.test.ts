@@ -3094,3 +3094,136 @@ test("following after a line above 1 MB still finds the call before it", async (
     follower.stop();
   }
 });
+
+test("a branch's first call misses for the branch on real-shaped Claude and Antigravity transcripts: in the stats, on the page, and in the follow", async () => {
+  // The runner puts the marker before the first prompt that it sends to a
+  // branch (runner.ts, branchStart). The copied history ends hours before.
+  const start = branchStartText({
+    agent: "b2",
+    name: "try b",
+    parent: "a1",
+    parentName: "relay",
+    turns: 1,
+    folder: "/tmp/relay",
+  });
+  const first = `${branchStartPrefix(start)}Make an html version of the report.`;
+  const time = (hour: number) =>
+    new Date(Date.UTC(2026, 11, 5, hour)).toISOString();
+  // Claude's lines in its key order: the content is a list of blocks, and
+  // bookkeeping lines follow the prompt (version 2.1.337).
+  const claudeUser = (uuid: string, parentUuid: string | null, text: string) =>
+    json({
+      parentUuid,
+      isSidechain: false,
+      promptId: `p-${uuid}`,
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text }] },
+      uuid,
+      timestamp: time(uuid === "u0" ? 16 : 19),
+      permissionMode: "bypassPermissions",
+      userType: "external",
+      entrypoint: "sdk-ts",
+      sessionId: "s",
+      version: "2.1.337",
+    });
+  const claudeCall = (uuid: string, parentUuid: string, hour: number) =>
+    json({
+      parentUuid,
+      isSidechain: false,
+      type: "assistant",
+      uuid,
+      timestamp: time(hour),
+      message: {
+        id: `m-${uuid}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: uuid }],
+        usage: {
+          input_tokens: 3,
+          cache_creation_input_tokens: 223_238,
+          cache_read_input_tokens: 0,
+          output_tokens: 10,
+        },
+      },
+    });
+  const claude = {
+    agent: "claude",
+    copy: [
+      claudeUser("u0", null, "Write the report."),
+      claudeCall("a0", "u0", 16),
+      json({ parentUuid: "a0", type: "system", subtype: "turn_duration" }),
+    ],
+    own: [
+      claudeUser("u1", "a0", first),
+      json({ type: "attachment", timestamp: time(19), uuid: "t1" }),
+      json({ type: "api-request-shape", timestamp: time(19) }),
+      claudeCall("a1", "u1", 19),
+    ],
+  };
+  // Antigravity wraps the prompt that it got in a block of its own.
+  const step = (index: number, hour: number, fields: object) =>
+    json({
+      step_index: index,
+      status: "DONE",
+      created_at: time(hour),
+      ...fields,
+    });
+  const agyCall = (index: number, hour: number) =>
+    step(index, hour, {
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      model: "gemini-4-neon-high",
+      input_tokens: 223_241,
+      cache_read_tokens: 0,
+      output_tokens: 10,
+      content: "done",
+    });
+  const agyPrompt = (index: number, hour: number, text: string) =>
+    step(index, hour, {
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnone\n</ADDITIONAL_METADATA>`,
+    });
+  const antigravity = {
+    agent: "antigravity",
+    copy: [agyPrompt(0, 16, "Write the report."), agyCall(1, 16)],
+    own: [
+      agyPrompt(2, 19, first),
+      step(3, 19, {
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        content: "The following is a <SYSTEM_MESSAGE>",
+      }),
+      agyCall(4, 19),
+    ],
+  };
+  for (const shape of [claude, antigravity]) {
+    const name = `branch-${shape.agent}.jsonl`;
+    const { path, end } = await transcript(name, shape.copy);
+    const agent: Agent = {
+      conversation: { agent: shape.agent, kind: "path", value: path },
+    };
+    const arrived: Entry[] = [];
+    const follower = follow(agent, machine, end, (entries) =>
+      arrived.push(...entries),
+    );
+    try {
+      await appendFile(path, shape.own.map((l) => `${l}\n`).join(""));
+      await until(() => arrived.some((e) => e.kind === "divider"));
+    } finally {
+      follower.stop();
+      await follower.ended;
+    }
+    const page = await newestPage(agent, machine);
+    const read = await readTurnItems(agent, 0, machine);
+    const fold = emptyFold();
+    foldTurns(fold, read?.lines ?? []);
+    const cause = { cause: "branch", gap: 3 * 3600 };
+    expect([
+      shape.agent,
+      arrived.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+      page?.entries.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+      fold.turns.flatMap((t) => t.misses),
+    ]).toMatchObject([shape.agent, [cause], [cause], [{ cause: "branch" }]]);
+  }
+});
