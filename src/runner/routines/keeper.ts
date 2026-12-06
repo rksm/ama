@@ -9,6 +9,8 @@ import { existsSync } from "node:fs";
 import { lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keeperId, type RoutineRecord } from "../../view/routines.ts";
+import { readProfile } from "../commands.ts";
+import type { Guard } from "../record.ts";
 import { shownRecord } from "../units.ts";
 import {
   atHead,
@@ -151,13 +153,18 @@ export async function keeperHolds(
   return true;
 }
 
-/** Starts an agent in the routine's folder, in the routines' workspace. Returns its ID. */
+/**
+ * Starts an agent in the routine's folder, in the routines' workspace: the
+ * keeper, or a correction's new agent. On Claude Code its writes to
+ * SANDBOX.yaml ask Robert (D11). Returns its ID.
+ */
 export async function startAgent(
   ctx: RoutineContext,
   id: string | null,
   name: string,
   choice: AgentChoice,
 ): Promise<string> {
+  const { harness } = await readProfile(choice.profile, ctx.env);
   await ensureWorkspace(ctx);
   const options = {
     ...(id && { id }),
@@ -167,6 +174,7 @@ export async function startAgent(
     workspace: WORKSPACE,
     ...(choice.model && { model: choice.model }),
     ...(choice.effort && { effort: choice.effort }),
+    ...(harness === "claude" && { guard: sandboxAsks(join(ctx.folder, "..")) }),
   };
   const out = await amaCommand(
     ctx,
@@ -186,17 +194,55 @@ Robert made the routine ${sandbox ? "in the sandbox: its runs write only their o
 }
 
 /**
- * The rules of D11 for the keeper's start on Claude Code: each write to
- * SANDBOX.yaml asks Robert, with the edit's diff, whatever the keeper's
- * permission mode. Edit(…) covers every file tool that writes, and the Bash
- * rule a command that names the file.
+ * The guard of D11 for an agent that edits a routine on Claude Code: no
+ * sandbox and no limits, as any agent of Robert's (D33), but each write to
+ * SANDBOX.yaml asks him, with the change, whatever the agent's permission
+ * mode. It sits in the flag layer, which no settings file loosens.
  *
- * Not wired yet: the keeper's start passes these as `guard.settings`
- * ({permissions: {ask: …}}) once the worker routines-sandbox's guard is in
- * this branch. lessismore: a command that writes the file without naming
- * it, such as a script, asks nothing. Revisit when a keeper does that.
+ * Edit(…) covers the file tools, Edit and Write, whose question shows the
+ * diff. A Bash rule sees no redirect: in bypassPermissions, `echo >>
+ * SANDBOX.yaml` passed both an ask and a deny rule (step 8's live check).
+ * So a hook asks for each command whose input names the file, and a
+ * failed hook blocks the command.
+ *
+ * lessismore: a command that writes the file without naming it, such as a
+ * script, asks nothing. Revisit when a keeper does that.
  */
-export function keeperAskRules(repo: string): string[] {
+export function sandboxAsks(repo: string): Guard {
   const file = join(repo, SANDBOX_FILE);
-  return [`Edit(/${file})`, `Bash(*${SANDBOX_FILE}*)`];
+  const ask = JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      // No ' in the text, which the shell's quotes hold.
+      permissionDecisionReason: `${SANDBOX_FILE} changes only when Robert answers`,
+    },
+  });
+  return {
+    sandbox: null,
+    settings: {
+      permissions: { ask: [`Edit(/${file})`] },
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              {
+                type: "command",
+                // Exec form, so the hook needs no particular shell of Robert's.
+                command: "sh",
+                args: [
+                  "-c",
+                  `if grep -q 'SANDBOX[.]yaml'; then printf '%s' '${ask}'; fi`,
+                ],
+                onFailure: "block",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
 }

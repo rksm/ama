@@ -115,7 +115,7 @@ infra-guard:
   sandbox: off
 ```
 
-Propose the fewest lines that the routine needs, and say why. Write them with your file tools, never with a shell command: Robert gets a permission question with the diff for each write, whatever your mode, and answers it. Then commit with `ama routine commit NAME --sandbox`.
+Propose the fewest lines that the routine needs, and say why. Write them with your file tools, never with a shell command. On Claude Code, Robert gets a permission question with the diff for each write, whatever your mode, and answers it; a shell command that names the file asks him too, but shows no diff. On another harness nothing asks him: show him the lines and get his yes before you write them. Then commit with `ama routine commit NAME --sandbox`.
 
 ## Commit
 
