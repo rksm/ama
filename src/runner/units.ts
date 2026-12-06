@@ -303,22 +303,6 @@ function unitVars(env: Env): Record<string, string> {
   );
 }
 
-/** The PATH that nix-darwin gives a shell, as nix/module.nix gives the dashboard's launchd agent. */
-function launchdPath(env: Env): string {
-  return [
-    `${env.HOME ?? ""}/.nix-profile/bin`,
-    `/etc/profiles/per-user/${env.USER ?? ""}/bin`,
-    "/run/current-system/sw/bin",
-    "/nix/var/nix/profiles/default/bin",
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "/usr/bin",
-    "/bin",
-    "/usr/sbin",
-    "/sbin",
-  ].join(":");
-}
-
 /**
  * Starts the runner as a launchd job of the user's Background domain, which
  * outlives the session that started it, the dashboard's own job in the GUI
@@ -340,12 +324,29 @@ async function startJob(
     throw new Error("launchctl is not in the PATH");
   }
   const dir = agentDir(sessionPaths(session, env), id);
+  const home = env.HOME ?? "";
+  const user = env.USER ?? "";
   const definition = join(dir, "launchd.plist");
   await writePlist(definition, {
     Label: unitName(session, id),
     ProgramArguments: command,
     WorkingDirectory: cwd,
-    EnvironmentVariables: { ...vars, PATH: launchdPath(env) },
+    EnvironmentVariables: {
+      ...vars,
+      // As nix/module.nix gives the dashboard's launchd agent.
+      PATH: [
+        `${home}/.nix-profile/bin`,
+        `/etc/profiles/per-user/${user}/bin`,
+        "/run/current-system/sw/bin",
+        "/nix/var/nix/profiles/default/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+      ].join(":"),
+    },
     // Without it, launchd refuses the job in the Background domain.
     LimitLoadToSessionType: "Background",
     RunAtLoad: true,
@@ -504,8 +505,10 @@ export async function ensureListener(
   // A unit that ends is failed at the next look.
   if (LIVE_STATES.includes(state) || state === "deactivating") return "runs";
   if (state === "failed") {
-    const tail = await Bun.file(join(record, LISTEN_LOG))
-      .slice(-4096)
+    const log = Bun.file(join(record, LISTEN_LOG));
+    // A negative start gives "" for a small file on macOS (seen on airy).
+    const tail = await log
+      .slice(Math.max(0, log.size - 4096))
       .text()
       .catch(() => "");
     // lessismore: a crash of the tick between this free and its note of the
@@ -514,10 +517,14 @@ export async function ensureListener(
     await killNamed(unit, env);
     return { ended: tail.trimEnd().split("\n").slice(-5).join("\n") };
   }
+  // The tick's PATH, which the launcher gives the tools of ama's package,
+  // such as the flock of the event command. A unit's own PATH lacks them on
+  // macOS (seen on airy).
   const vars = {
     ...unitVars(env),
     AMA_SESSION: session,
     AMA_ROUTINE_DIR: record,
+    PATH: env.PATH ?? "",
   };
   // The errors of each start go to a log of their own, in place of the
   // journal, which loses the unit of a line whose process ended at once.
@@ -545,7 +552,7 @@ export async function ensureListener(
       Label: unit,
       ProgramArguments: command,
       WorkingDirectory: folder,
-      EnvironmentVariables: { ...vars, PATH: launchdPath(env) },
+      EnvironmentVariables: vars,
       LimitLoadToSessionType: "Background",
       RunAtLoad: true,
     });
