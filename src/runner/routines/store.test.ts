@@ -50,7 +50,7 @@ test("lines that a crash cut short are skipped, and the seen-list reads back", a
   expect([...(await readSeen(dir))]).toEqual(["a", "b", "c-cut", "d"]);
 });
 
-test("readChanges gives the changes that wait and the newest others, oldest first", async () => {
+test("readChanges gives all changes, or those that wait and the newest others, oldest first", async () => {
   await mkdir(join(dir, "changes"));
   const states: ScriptChange["state"][] = [
     "asks",
@@ -78,4 +78,5 @@ test("readChanges gives the changes that wait and the newest others, oldest firs
   }
   const ids = (await readChanges(dir, 2)).map((c) => c.id);
   expect(ids).toEqual(["c-0", "c-3", "c-4"]);
+  // Without others, as undo and the approver read them, all of them. expect((await readChanges(dir)).length).toBe(5);
 });

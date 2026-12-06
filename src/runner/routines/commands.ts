@@ -1101,7 +1101,8 @@ export async function routineView(
     readLines<LogEntry>(ctx.state, LOG, 200),
     // As of the last commit, as the tick and the runs see it (P27).
     atHead(m.repo, join(name, MEMORY), m.env),
-    readChanges(ctx.state),
+    // Those that wait, and a few others: the list moves few diffs.
+    readChanges(ctx.state, 5),
     readLines<ActionLine>(ctx.state, ACTIONS),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
