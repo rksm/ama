@@ -3,6 +3,7 @@
 // reads the items that the conversation page's parsers make, so what counts
 // as a prompt, a reply, or a tool call has one home per harness.
 
+import { type Call, type Cause, miss } from "./cache.ts";
 import type { Item, Spent } from "./entries.ts";
 import {
   type Agent,
@@ -43,6 +44,12 @@ export interface Turn {
   errors: number[];
   /** Robert stopped the turn. */
   interrupted: boolean;
+  /**
+   * Its model calls that missed the prompt cache (cache.ts): the cause, the
+   * tokens lost, and whether the call wrote to the cache, which sets what a
+   * lost token cost (lostCost).
+   */
+  misses: { cause: Cause; lost: number; wrote: boolean }[];
 }
 
 /**
@@ -59,6 +66,16 @@ export interface TurnFold {
    * count nowhere here (BRIEF.org, "Merges").
    */
   merging?: boolean;
+  /**
+   * The last model call, for the cache's rule: its `life` is the last life
+   * that a call of the conversation named.
+   */
+  call?: Call;
+  /**
+   * A branch's first prompt came, and its first model call did not: that
+   * call compares with the last call of the history that the fork copied.
+   */
+  branching?: boolean;
 }
 
 export const emptyFold = (): TurnFold => ({
@@ -123,7 +140,10 @@ export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
         failed: 0,
         errors: [],
         interrupted: false,
+        misses: [],
       });
+      if (item.kind === "prompt" && item.branchStart !== undefined)
+        fold.branching = true;
       if (prompt !== null) continue;
     }
     const turn = fold.turns.at(-1);
@@ -143,9 +163,32 @@ export function foldTurns(fold: TurnFold, items: Item[], whole = false): void {
         turn.errors.push(Number(/\b[45]\d\d\b/.exec(item.text)?.[0] ?? 0));
       }
     } else if (item.kind === "usage" && item.spent) {
+      if (item.spent.id === undefined || item.spent.id !== fold.last?.id)
+        cache(fold, turn, item.spent, time);
       spend(fold, turn, item.spent);
     }
   }
+}
+
+/** Applies the cache's rule to a model call (cache.ts). */
+function cache(fold: TurnFold, turn: Turn, spent: Spent, time: number): void {
+  if (Number.isNaN(time)) return;
+  const call: Call = {
+    time,
+    prompt: spent.input + spent.cacheRead + spent.cacheWrite,
+    read: spent.cacheRead,
+    life: spent.life ?? fold.call?.life ?? null,
+  };
+  const previous = fold.call;
+  // Codex at times writes a call's token count twice.
+  if (previous?.prompt === call.prompt && previous.read === call.read) return;
+  const missed = previous && miss(previous, call, fold.branching);
+  if (missed) {
+    const { cause, lost } = missed;
+    turn.misses.push({ cause, lost, wrote: spent.cacheWrite > 0 });
+  }
+  fold.call = call;
+  fold.branching = false;
 }
 
 /** Counts a model call. Lines that repeat a call's ID repeat its counts: the last one counts. */

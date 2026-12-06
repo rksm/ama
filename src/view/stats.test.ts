@@ -14,8 +14,10 @@ import {
   DEFAULT_FILTER,
   fmt,
   intervalStats,
+  lostOf,
   MEASURES,
   mergeIntervals,
+  missesOf,
   openAgentAgeStats,
   parseStatsQuery,
   projectOf,
@@ -69,6 +71,7 @@ function json(): StatsJson {
     harness === 1 ? [429] : [],
     0,
     sub,
+    [],
   ];
   return {
     agents: [
@@ -598,8 +601,10 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
         failed: 0,
         errors: [],
         interrupted: false,
+        misses: [],
       },
       cost,
+      null,
       2,
       2,
       2,
@@ -614,4 +619,47 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
   const s = series(turns, [at(23, 0), at(25, 0)], "day", "piCost", "harness");
   expect(s.groups.map((g) => g.key)).toEqual(["pi"]);
   expect(s.groups[0]?.values[1]).toBeCloseTo(0.00065, 6);
+});
+
+test("a turn's cache misses come priced from the row, and count to the hit rate possible", () => {
+  const data = json();
+  const turn = {
+    at: at(24, 12),
+    took: 2,
+    first: 1,
+    chars: 10,
+    model: "opus",
+    effort: null,
+    input: 100,
+    cacheRead: 600,
+    cacheWrite: 300,
+    output: 50,
+    cost: null,
+    tools: {},
+    failed: 0,
+    errors: [],
+    interrupted: false,
+    misses: [
+      { cause: "pause" as const, lost: 200, wrote: true },
+      { cause: "unexplained" as const, lost: 100, wrote: false },
+    ],
+  };
+  const price = { input: 10_000, cacheRead: 1_000, cacheWrite: 12_500 };
+  data.turns = [toRow(turn, null, price, 0, 0, 0, 0, 0)];
+  // Without a price, a miss counts, but adds no dollars.
+  data.turns.push(
+    toRow({ ...turn, at: at(24, 13) }, null, null, 0, 0, 0, 0, 0),
+  );
+  const turns = readTurns(data);
+  expect(turns[0]?.misses).toEqual([
+    { cause: "pause", lost: 200, cost: 2.3 },
+    { cause: "unexplained", lost: 100, cost: 0.9 },
+  ]);
+  expect(MEASURES.lost.of(turns)).toBeCloseTo(3.2);
+  expect(lostOf(turns, "pause")).toBeCloseTo(2.3);
+  expect(missesOf(turns)).toBe(4);
+  expect(missesOf(turns, "branch")).toBe(0);
+  // Read 1,200 of 2,000 sent, and 1,800 were possible.
+  expect(MEASURES.cache.of(turns)).toBeCloseTo(0.6);
+  expect(MEASURES.possible.of(turns)).toBeCloseTo(0.9);
 });

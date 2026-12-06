@@ -373,3 +373,60 @@ test("a closed scan from before SCAN_VERSION rescans once and then stays cached"
   await stats.refresh();
   expect(reads).toEqual(["/p.jsonl"]);
 });
+
+test("a turn's cache misses reach the JSON, priced at its model's price", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const open = { record: record("a", claude("one"), "/p/ama") };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [open] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  const call = (s: number, cacheRead: number, cacheWrite: number): Item => ({
+    kind: "usage",
+    tokens: 0,
+    window: null,
+    model: null,
+    spent: {
+      model: "claude-opus-5-5",
+      input: 0,
+      cacheRead,
+      cacheWrite,
+      output: 10,
+    },
+    time: time(s),
+  });
+  const prompt = (s: number): Item => ({
+    kind: "prompt",
+    text: "go",
+    absorbed: false,
+    images: [],
+    time: time(s),
+  });
+  const stats = new Stats(
+    {},
+    () => {},
+    store,
+    new ClosedList([]),
+    [target],
+    new Prices(null),
+    async () => ({
+      // A pause of 10 minutes, past the 5 minutes of an unknown life.
+      items: [
+        prompt(0),
+        call(1, 0, 100_000),
+        prompt(601),
+        call(602, 0, 101_000),
+      ],
+      reached: 100,
+    }),
+    async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
+    async () => [],
+  );
+  await stats.refresh();
+  const rows = stats.json(PRICES).turns;
+  // 100,000 tokens written again, at $5 less $0.20 read per million.
+  expect(rows.map((r) => r[18])).toEqual([[], [["pause", 100_000, 0.48]]]);
+});

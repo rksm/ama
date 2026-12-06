@@ -48,7 +48,7 @@ interface Scan {
   fold: TurnFold;
   /** When its agent closed, once a read saw all of it: such a transcript needs no further read. */
   closedAt?: number;
-  /** Bumped when transcript parsing gains new cost/turn data so closed scans refresh once. */
+  /** The SCAN_VERSION that wrote it. */
   version?: number;
   /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
   subagents?: string[];
@@ -56,8 +56,12 @@ interface Scan {
   written?: number | null;
 }
 
-/** Current scan format version: v2 adds Pi non-assistant spend and abandoned branches. */
-const SCAN_VERSION = 2;
+/**
+ * The version of the turns' data. Bumped when the turns gain new data, so
+ * the server reads every transcript again once: v2 adds Pi's non-assistant
+ * spend and abandoned branches, and v3 the cache misses.
+ */
+const SCAN_VERSION = 3;
 
 /** An agent to read: its machine, its record, and what the dashboard knows about it. */
 interface Job {
@@ -136,7 +140,10 @@ export class Stats {
     private readonly chain = readChain,
     private readonly subagents = listSubagents,
   ) {
-    this.scans = new Map(Object.entries(saved));
+    // A scan of an older version is read again whole.
+    this.scans = new Map(
+      Object.entries(saved).filter(([, s]) => s.version === SCAN_VERSION),
+    );
   }
 
   /** What stats.json holds. */
@@ -239,7 +246,6 @@ export class Stats {
     // from before the stats counted them, and gets one.
     if (
       newest?.subagents &&
-      newest.version === SCAN_VERSION &&
       job.closedAt !== undefined &&
       newest.closedAt === job.closedAt
     )
@@ -257,7 +263,11 @@ export class Stats {
           target.ssh,
         );
         if (!read) continue;
-        const scan = had ?? { reached: from, fold: emptyFold() };
+        const scan = had ?? {
+          reached: from,
+          fold: emptyFold(),
+          version: SCAN_VERSION,
+        };
         foldTurns(scan.fold, read.items);
         scan.reached = read.reached;
         this.scans.set(key, scan);
@@ -268,10 +278,7 @@ export class Stats {
       await this.scanSubagents(target, part.conversation, key);
     }
     const read = this.scans.get(keyOf(target, conversation));
-    if (read && job.closedAt !== undefined) {
-      read.closedAt = job.closedAt;
-      read.version = SCAN_VERSION;
-    }
+    if (read && job.closedAt !== undefined) read.closedAt = job.closedAt;
   }
 
   /**
@@ -299,7 +306,11 @@ export class Stats {
         target.ssh,
       );
       if (!read) continue;
-      const next = on ?? { reached: 0, fold: emptyFold() };
+      const next = on ?? {
+        reached: 0,
+        fold: emptyFold(),
+        version: SCAN_VERSION,
+      };
       foldTurns(next.fold, read.items, true);
       next.reached = read.reached;
       next.written = lastWrite;
@@ -365,6 +376,7 @@ export class Stats {
           toRow(
             turn,
             cost,
+            price,
             agent,
             index(harnesses, harness),
             index(models, model),
