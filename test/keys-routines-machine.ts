@@ -251,6 +251,27 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   expect(
     JSON.parse(await session.ama(["agent", "get", "chores-keeper"])).closed,
   ).toBeNull();
+
+  // Once the keeper committed chores with its limits, P on the opened
+  // routine turns it on, on trial, on the machine.
+  const chores = join(process.env.AMA_ROUTINES_DIR ?? "", "chores");
+  await writeFile(
+    join(chores, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nDo the chores.\n",
+  );
+  await routine("commit", "chores", "-m", "Chores with limits");
+  await load(new URL("routines/local/chores", base).href);
+  await slowly(
+    `document.querySelector("${OPENED} #pause")?.textContent.includes("turn on")`,
+  );
+  await press("P");
+  await slowly(
+    `document.querySelector("#echo")?.textContent.includes("Turned chores on, on trial; no run starts while its keeper chores-keeper is open")`,
+  );
+  expect((await routineView("chores"))?.record?.trial).not.toBeNull();
+  await until(
+    `document.querySelector("${OPENED} #pause")?.textContent.includes("pause")`,
+  );
 }, 180_000);
 
 /** Whether errand's view, read anew, passes `check`. */

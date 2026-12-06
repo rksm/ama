@@ -17,7 +17,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
 6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
-7. Commit, and tell Robert that the routine is ready. He turns it on. Do not turn it on yourself.
+7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 
