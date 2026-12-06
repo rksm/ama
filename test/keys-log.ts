@@ -489,7 +489,7 @@ test("a row that the cursor reaches shows between the head and the hint, also th
   await press("2");
 });
 
-test("M-RET makes the row's branch current and keeps the log active, RET goes to its conversation, and q puts the windows back", async () => {
+test("M-RET makes the row's branch current and keeps the log active, RET goes to its conversation, and q only closes the log", async () => {
   await openLog();
   await press("M-n");
   await press("M-RET");
@@ -512,7 +512,7 @@ test("M-RET makes the row's branch current and keeps the log active, RET goes to
     await js<string>(`${LOG}.querySelector(".ref.current")?.textContent`),
   ).toBe("stateless token");
   // C-x g goes back to the log, now from c, at C4. SPC on B3 shows b
-  // beside, and q closes the log and shows c again, as before the log.
+  // beside, and q closes the log and leaves b there.
   await press("C-x g");
   await until(`document.querySelector(".window.active .buffer.log") !== null`);
   await press("p");
@@ -527,7 +527,7 @@ test("M-RET makes the row's branch current and keeps the log active, RET goes to
     async () => (await addresses()).length === 1,
     "one window again",
   );
-  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${c}`);
+  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${b}`);
 });
 
 test("on a branch's newest row, RET and M-RET show the end of its conversation, and SPC its prompt", async () => {
