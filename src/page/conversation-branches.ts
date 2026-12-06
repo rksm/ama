@@ -10,7 +10,6 @@
 
 import type { Entry } from "../conversation/entries.ts";
 import type { FamilyJson } from "../view/branches.ts";
-import { blockPart } from "./agent-links.ts";
 import type { FamilyState } from "./family.ts";
 import { watchFamily } from "./family.ts";
 import { go, showBeside } from "./frame.ts";
@@ -24,19 +23,18 @@ export const logAddress = (family: FamilyJson): string =>
 
 /**
  * The commands of BRANCH_MOVES for the view in `root` of the conversation
- * at `page`, of the agent `agent` on `machine`, whose selected block starts
+ * of the agent `agent` on `machine`, whose selected block starts
  * with the entry that `selected` gives, until `signal` aborts.
  */
 export function branchCommands(options: {
   root: HTMLElement;
-  page: string;
   machine: string;
   agent: string;
   selected: () => Entry | undefined;
   echo: (text: string) => void;
   signal: AbortSignal;
 }): Run<[typeof BRANCH_MOVES]> {
-  const { root, page, machine, agent, selected, echo, signal } = options;
+  const { root, machine, agent, selected, echo, signal } = options;
   let state: FamilyState | undefined;
   /** The command that waits for the family's first answer. */
   let waiting: ((family: FamilyJson) => void) | undefined;
@@ -80,11 +78,8 @@ export function branchCommands(options: {
     "branch-log": () =>
       withFamily((family) => {
         const entry = selected();
-        const part = entry && blockPart(entry);
         const hash = new URLSearchParams({ from: agent });
         if (entry) hash.set("block", `${entry.at}.${entry.n}`);
-        // The log's q shows this conversation again at this block.
-        hash.set("back", part ? `${page}#block=${part}` : page);
         showBeside(root, `${logAddress(family)}#${hash}`);
       }),
     "next-branch": () => step(1),
