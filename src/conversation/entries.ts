@@ -121,8 +121,8 @@ export type Item = { time: string | null } & (
   | { kind: "rewind"; after: number }
   /**
    * A mark in the conversation: a compaction (`text` holds the summary), an
-   * interruption, a new session, a harness switch, or a merge's markers
-   * (marker.ts). A merge's opening divider, "Merged from <name>", carries the
+   * interruption, a local command's output, a new session, a harness switch,
+   * or a merge's markers (marker.ts). A merge's opening divider, "Merged from <name>", carries the
    * merge, and its text is the body of a merge as a prompt. The end of a
    * merge of turns as history is a divider with `mergeEnd`, the merge's ID.
    * No parser makes a cache miss's divider: the reader does (misses.ts).
@@ -141,6 +141,8 @@ export type Item = { time: string | null } & (
        */
       id?: string;
       absorbed?: boolean;
+      /** The text is Markdown, as a local command's output, such as Claude Code's /context. */
+      markdown?: true;
     }
   /**
    * Context the agent's program injected: system reminders, hook output,

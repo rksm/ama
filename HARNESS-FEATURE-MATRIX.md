@@ -187,6 +187,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Compaction divider                             | yes    | yes   | yes | yes         | parsers                                                          |
 | Interruption divider                           | yes    | yes   | yes | no          | parsers                                                          |
 | Divider of a built-in command that did not run | yes    | n/a   | n/a | n/a         | `FAILED` in `claude.ts`, from the output's `commandOutcome`      |
+| Divider of a built-in command's output, such as `/context` | yes | n/a | n/a | n/a | `claude.ts`, from the output's `commandRun`; Markdown in the page |
 | Harness switch divider, from the marker line   | yes    | yes   | yes | yes         | `markerDivider` in `src/conversation/marker.ts`, parsers         |
 | Merge dividers and merged entries              | yes    | yes   | yes | partial     | `markerDivider` and `promptMerge` in `src/conversation/marker.ts`, `markMerged` in `entries.ts`; Codex: `injectedItems` in `codex.ts`; Antigravity: only a merge as a prompt, which no run showed |
 | A call's raw arguments, for a harness switch   | yes    | partial | yes | yes         | the call item's `arguments`, parsers; `clip` drops them        |

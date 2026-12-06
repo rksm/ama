@@ -3286,11 +3286,20 @@ export function openConversation(
                 "divider-text",
                 [key],
                 [to ? "What the next model got" : "Details"],
-                (body) =>
-                  body.append(
-                    el("div", "text", entry.text),
-                    ...showAll([entry]),
-                  ),
+                (body) => {
+                  let text: HTMLElement;
+                  if (entry.markdown) {
+                    text = html(
+                      "markdown",
+                      markdown.reply(entry.text, machine),
+                    );
+                  } else {
+                    // A command's output from a terminal has colors (claude.ts).
+                    text = el("div", "text");
+                    renderAnsi(text, entry.text);
+                  }
+                  body.append(text, ...showAll([entry]));
+                },
               ),
             );
           }
