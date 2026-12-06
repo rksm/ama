@@ -118,6 +118,7 @@ import {
   inActiveWindow,
   openAllNotes,
   openAllPins,
+  openRoutinesPage,
   remember,
   setAddress,
   type ViewHandle,
@@ -167,6 +168,7 @@ import {
   pickOption,
 } from "./palette.ts";
 import { openResume, resumeCommand } from "./resume.ts";
+import { counts as routineCounts, runOf } from "./routines-text.ts";
 import {
   changeFolder,
   moveAgent,
@@ -982,11 +984,9 @@ export function openOverview(
      * click anywhere on the heading, except on its buttons, folds or unfolds
      * the group.
      */
-    function groupHtml(
-      { key, label, rows, date }: RowGroup,
-      open: boolean,
-    ): string {
-      const workspace = view.group === "workspace" ? rows[0] : undefined;
+    function groupHtml(group: RowGroup, open: boolean): string {
+      const { key, label, rows, date } = group;
+      const workspace = workspaceRow(group);
       const counts = Object.entries(countStatuses(rows))
         .filter(([, n]) => n)
         .map(
@@ -1224,6 +1224,42 @@ export function openOverview(
     }
 
     /**
+     * Whether an agent is a routine's run that waits for Robert or that the
+     * overview hides (ROUTINES.org, D4). A run waits on its question, or
+     * after its verdict needs-you until it works again. A run is an agent
+     * whose record names its routine. A run that the routines lack, as
+     * before their first read, shows as any agent does.
+     */
+    function runMark(
+      target: TargetInfo,
+      agent: AgentView,
+    ): "waits" | "hides" | null {
+      const link = agent.record.runner.routine;
+      if (!link) return null;
+      // The harness's state, which no status set by hand overrides.
+      const { status } = agent.record;
+      if (status === "blocked") return "waits";
+      const found = runOf(store.routines, target.label, link);
+      if (!found) return null;
+      return status !== "working" && found.run.verdict === "needs-you"
+        ? "waits"
+        : "hides";
+    }
+
+    /** The mode line's segment of the routines: what waits for Robert and what is new. It opens the Routines page. */
+    function routinesSegment(): string {
+      if (!store.routines.routines.length) return "";
+      const c = routineCounts(store.routines);
+      const parts = [
+        c.waits
+          ? `<span class="asks">${c.waits} ${c.waits === 1 ? "waits" : "wait"}</span>`
+          : "",
+        c.new ? `${UNREAD_DOT}${c.new} new` : "",
+      ].filter(Boolean);
+      return `<button type="button" class="segment routines-segment" data-ctl="routines" title="Open the routines: their Ledger and log book">routines${parts.length ? ` ${parts.join(" · ")}` : ""}</button>`;
+    }
+
+    /**
      * The mode line. On the left, what wants attention: ama's menu, a count per
      * status, which turns the status on or off in the filter, and the unread
      * agents. On the right, the summaries and the machines: Refresh all and its
@@ -1270,7 +1306,7 @@ export function openOverview(
               return `<a href="/status" class="segment health-badge sev-${sev}" data-ctl="status-health" title="${esc(tip)}"><span class="health-dot" aria-hidden="true"></span>${issues.length} ${issues.length === 1 ? "issue" : "issues"}</a>`;
             })()
           : "";
-      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button></span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
+      return `<span class="zone">${menuSegment("app", `<span class="title">ama</span>`, "The connection, the theme, compact rows, the other pages, and the keys")}${healthBadge}${statuses.join("")}<button type="button" class="segment toggle" data-ctl="unread" aria-pressed="${view.unreadOnly}" title="Show only the unread agents${unreadKey ? ` (${unreadKey})` : ""}">${unread ? UNREAD_DOT : ""}${unread} unread</button>${routinesSegment()}</span><span class="spacer"></span><span class="zone quiet"><button type="button" class="segment" data-ctl="refresh-all" title="Ask for new summaries of the agents that the filters show">Refresh all${refreshKey ? ` <kbd>${esc(refreshKey)}</kbd>` : ""}</button>${menuSegment("refresh-options", summaries, "Refresh also without new activity, auto summaries, and the summaries' age")}${menuSegment("machines", machineLabel(), "The machines, their state, and the machine filter")}${menuSegment("summaries", `<span>${both} · ${machineLabel(true)}</span>`, "Refresh all, the summaries' options, and the machines")}${connection}</span>`;
     }
 
     /**
@@ -1552,7 +1588,7 @@ export function openOverview(
       // A late timer or answer finds the buffer gone.
       if (signal.aborted) return;
       const state = storeState();
-      const table = buildView(state, view, Date.now(), kept);
+      const table = buildView(state, view, Date.now(), kept, runMark);
       // The table is rebuilt, so put the keyboard focus back on the same row button.
       const focused = byId("rows").contains(document.activeElement)
         ? (document.activeElement as HTMLElement).dataset
@@ -2090,6 +2126,7 @@ export function openOverview(
     /** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
+      routines: openRoutinesPage,
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
         added.delete("machine");
@@ -3462,11 +3499,23 @@ export function openOverview(
       });
     }
 
+    /**
+     * The first agent of a workspace's group, which stands for its workspace.
+     * None for a group of another grouping, or for the group of the routines'
+     * waiting runs, which comes first in every grouping (buildView).
+     */
+    function workspaceRow(group: RowGroup | undefined): Row | undefined {
+      const first = group?.rows[0];
+      return view.group === "workspace" && !first?.waitingRun
+        ? first
+        : undefined;
+    }
+
     /** For a selected workspace header, the first agent of its workspace. */
     function selectedWorkspaceHeader(): Row | undefined {
       const row = selectedItem();
-      if (!row?.header || view.group !== "workspace") return undefined;
-      return shownGroups.find((g) => g.key === row.group)?.rows[0];
+      if (!row?.header) return undefined;
+      return workspaceRow(shownGroups.find((g) => g.key === row.group));
     }
 
     /** All listed agents in the workspace of `row`, on its machine. */
@@ -3644,7 +3693,7 @@ export function openOverview(
      * on the selected row.
      */
     function groupTarget(group: RowGroup, now: number) {
-      const workspace = view.group === "workspace" ? group.rows[0] : undefined;
+      const workspace = workspaceRow(group);
       const counts = Object.entries(countStatuses(group.rows))
         .filter(([, n]) => n)
         .map(([s, n]) => ({

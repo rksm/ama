@@ -564,6 +564,13 @@ export function runAgentId(routine: string, n: number): string {
   return `${routine}-r${n}`;
 }
 
+/** What a waiting routine waits for, such as "4 events wait: 2 of 2 runs today", or null for another. */
+export function waitNote(view: RoutineView): string | null {
+  const r = view.record;
+  if (view.state !== "waiting" || !r) return null;
+  return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+}
+
 /** The ID of a routine's keeper (D2): fixed, so that one start starts one keeper (F1). */
 export function keeperId(routine: string): string {
   return `${routine}-keeper`;

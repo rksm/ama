@@ -474,6 +474,16 @@ export const WINDOWS = {
       keys: [],
     },
     {
+      name: "routines",
+      label: "Open routines page (Ledger and log book)",
+      keys: [],
+    },
+    {
+      name: "routine-start",
+      label: "Start routine with its keeper",
+      keys: [],
+    },
+    {
       name: "status",
       label: "Open status and logs page",
       keys: [],
@@ -2743,6 +2753,130 @@ export const QUOTA = [
 ] as const satisfies Table;
 
 /**
+ * The bindings of the routines' Ledger and of an opened routine
+ * (routines.ts, routines-open.ts; ROUTINES.org, "The pages"). The selected
+ * item is a routine's row of the Ledger, or a line of the opened routine.
+ */
+export const ROUTINES = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Recenter selected row (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The routine",
+    context: "list",
+    commands: [
+      {
+        name: "open-routine",
+        label: "Open routine, or the run or keeper that the line names",
+        keys: ["RET"],
+      },
+      { name: "pause-routine", label: "Pause or resume routine", keys: ["P"] },
+      { name: "run-routine", label: "Run routine now", keys: ["r"] },
+      { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
+      { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
+      {
+        name: "quit",
+        label: "Go back: to the Ledger, or from it to the overview",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The bindings of the routines' log book (routines-log.ts). The selected
+ * item is an entry or a day's quiet line.
+ */
+export const ROUTINES_LOG = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Recenter selected row (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The entry",
+    context: "list",
+    commands: [
+      { name: "open-run", label: "Open run conversation", keys: ["RET"] },
+      {
+        name: "answer-entry",
+        label: "Answer question or script change",
+        keys: ["a"],
+      },
+      { name: "wrong-result", label: "Correct wrong result", keys: ["w"] },
+      { name: "undo-change", label: "Undo change of routine", keys: ["u"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
+      { name: "overview", label: "Open overview", keys: ["q"] },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The search page's bindings (search.ts). See BRIEF.org, "Keyboard". The
  * moves take the overview's names, so they are Moves too. The selected item
  * is a line: a session's heading, a match, or an outside session's resume
@@ -3705,6 +3839,8 @@ export const TABLES = {
   closed: CLOSED,
   stats: STATS,
   quota: QUOTA,
+  routines: ROUTINES,
+  "routines-log": ROUTINES_LOG,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,

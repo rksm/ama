@@ -21,6 +21,9 @@ export type BufferKind =
   | "recently-closed"
   | "stats"
   | "quota"
+  | "routines"
+  | "routines-log"
+  | "routine"
   | "search"
   | "notes"
   | "status"
@@ -35,6 +38,9 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/closed$/, "recently-closed"],
   [/^\/stats$/, "stats"],
   [/^\/quota$/, "quota"],
+  [/^\/routines$/, "routines"],
+  [/^\/routines\/log$/, "routines-log"],
+  [/^\/routines\/[^/]+\/[^/]+$/, "routine"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
   [/^\/status$/, "status"],
@@ -438,6 +444,7 @@ export function rankBuffers({
     "/closed",
     "/stats",
     "/quota",
+    "/routines",
     "/search",
     "/notes",
     "/status",

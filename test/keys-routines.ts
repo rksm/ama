@@ -1,0 +1,355 @@
+// Keyboard check of the Routines pages (ROUTINES.org, step 4), in headless
+// Chrome: the Ledger with the log book beside it, an opened routine, the
+// answers in the log book, and the overview's heading and segment.
+//
+// The test dashboard serves the fixture routines (fixtureRoutinesBackend in
+// src/server/fixtures/routines.ts) on its one machine, "local". Two fake
+// agents stand for runs that the fixtures name, each with its record's
+// routine as a tick starts it: bike-watch run 7 asks a
+// question (the fake harness's Red or Blue), and mail-filer-r31 ended.
+//
+// The forms post to the stand-in, whose `sent` shows what the page sent;
+// test/keys-routines-machine.ts runs them over the real machine side. The
+// permission check starts bike-watch run 6, which asks for a permission.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { join } from "node:path";
+import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
+import { WAITING_RUNS } from "../src/view/view.ts";
+import {
+  js,
+  keysOf,
+  load,
+  press,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+} from "./browser.ts";
+import { CHECK_MS, fakeProfile, fakeSession } from "./fake-session.ts";
+
+const session = fakeSession("keys");
+
+setDefaultTimeout(CHECK_MS);
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+const backend = fixtureRoutinesBackend();
+
+const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
+const LOG = ".routines-log";
+const OPENED = ".routine-open";
+const active = () =>
+  js<string>(
+    `[...document.querySelector(".window.active > .buffer").classList].join(" ")`,
+  );
+
+/** Starts a fake agent whose record names its routine and run, as a routine's tick starts one. */
+async function run(routine: string, n: number): Promise<void> {
+  await session.ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({
+      id: `${routine}-r${n}`,
+      name: `${routine} run ${n}`,
+      folder: session.dir,
+      workspace: "routines",
+      profile: fakeProfile(),
+      routine: { name: routine, run: n },
+    }),
+  );
+}
+
+beforeAll(async () => {
+  await session.start();
+  await session.workspace("work", "work");
+  await session.workspace("routines", "routines");
+  await session.agent("helper", "work", { name: "Fix the login page" });
+  await run("bike-watch", 7);
+  await run("mail-filer", 31);
+  await session.reportAgent("bike-watch-r7", "fake", "blocked");
+  dashboard = await startTestDashboard(session, 0, [], {
+    routines: backend,
+  });
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+/** Opens the Routines page from the overview with the palette's command. */
+async function routinesPage(): Promise<void> {
+  await load(base);
+  await until(`document.querySelector(".overview #rows tr.agent")`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routines-open");
+  await press("RET");
+  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+}
+
+test("the palette opens the Ledger beside the log book, which follows the cursor", async () => {
+  await routinesPage();
+  expect(
+    await js<number>(`document.querySelectorAll(".windows > .window").length`),
+  ).toBe(2);
+  expect(await active()).toContain("routines");
+  expect(await keysOf(`${LEDGER} #rows .routine`)).toEqual([
+    "local/mail-filer",
+    "local/bike-watch",
+    "local/infra-guard",
+    "local/morning-brief",
+    "local/rss-digest",
+    "local/backup-check",
+    "local/photo-sorter",
+    "local/feed-watch",
+  ]);
+  expect(await text(`${LOG} #scope`)).toBe("all routines");
+
+  await press("n n");
+  expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+  await until(
+    `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
+  );
+  expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
+});
+
+test("RET opens a routine, t t switches its trial, and q goes back", async () => {
+  await routinesPage();
+  await press("n n RET");
+  await until(`document.querySelector("${OPENED} #title")`);
+  expect(await text(`${OPENED} #title`)).toBe("bike-watch");
+  const trial = () =>
+    js<string | null>(
+      `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") ?? null`,
+    );
+  expect(await trial()).toBe("true");
+  await press("t t");
+  await until(
+    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "false"`,
+  );
+  await press("t t");
+  await until(
+    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "true"`,
+  );
+  await press("q");
+  await until(`document.querySelector(".window.active > ${LEDGER}")`);
+  // q on the Ledger goes to the overview.
+  await press("q");
+  await until(`document.querySelector(".window.active > .overview")`);
+});
+
+test("the overview heads the run that waits and hides the other, and its segment opens the page", async () => {
+  await load(base);
+  await until(`document.querySelector(".overview #rows tr.agent")`);
+  const agents = await keysOf(".overview #rows tr.agent");
+  expect(agents.some((k) => k?.includes("bike-watch-r7"))).toBe(true);
+  expect(agents.some((k) => k?.includes("mail-filer-r31"))).toBe(false);
+  expect(await text(".overview #rows tr.group .title")).toBe(WAITING_RUNS);
+  expect(await text('[data-ctl="routines"]')).toContain("3 wait");
+  await js(`document.querySelector('[data-ctl="routines"]').click()`);
+  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+});
+
+test("a in the log book answers a run's question in place, and RET opens the run", async () => {
+  await routinesPage();
+  await press("C-x o");
+  await until(`document.querySelector(".window.active > ${LOG}")`);
+  // The run's question shows its answers in place.
+  const run = `${LOG} #rows .entry.k-run.waits`;
+  await until(`document.querySelectorAll("${run} [data-answer]").length === 2`);
+  await js(`document.querySelector("${run}").click()`);
+  await press("a");
+  await until(`document.getElementById("palette").open`);
+  expect(await text("#palette")).toContain("Blue");
+  await press("RET");
+  await until(`!document.querySelector("${run} [data-answer]")`);
+  await js(
+    `document.querySelector("${LOG} #rows .entry.k-run [data-act='open-run']").closest(".entry").click()`,
+  );
+  await press("RET");
+  await until(`document.querySelector(".conversation #run-woke:not(:empty)")`);
+  expect(await text(".conversation #run-woke")).toContain("What woke run");
+});
+
+/** The next call that the stand-in gets for an action of another worker's command, once the page's post arrives. */
+async function sentNext(action: string) {
+  for (let i = 0; i < 100 && backend.sent.at(-1)?.action !== action; i++)
+    await Bun.sleep(50);
+  return backend.sent.at(-1);
+}
+
+test("the palette's routine-start asks for the machine, a name, and the sandbox, and posts the start", async () => {
+  await routinesPage();
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await until(`document.getElementById("routine-start-dialog").open`);
+  // A name that createRoutine refuses keeps the form open with the rule.
+  await type("Tax");
+  await press("RET");
+  await until(
+    `document.querySelector("#routine-start-dialog [data-hint]").textContent.includes("lowercase")`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("routine-start-dialog").open`),
+  ).toBe(true);
+  await press("Backspace Backspace Backspace");
+  await type("tax-papers");
+  await press("RET");
+  await until(`!document.getElementById("routine-start-dialog").open`);
+  await until(`location.pathname.includes("tax-papers-keeper")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "tax-papers",
+    args: [true],
+  });
+});
+
+test("w on a result opens its correction, which goes to the run by default, and u undoes a Learned change", async () => {
+  await routinesPage();
+  await press("C-x o");
+  await until(`document.querySelector(".window.active > ${LOG}")`);
+  await js(
+    `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
+  );
+  await press("w");
+  await until(`document.getElementById("routine-correct-dialog").open`);
+  // C-g closes a form, as ESC does.
+  await press("C-g");
+  await until(`!document.getElementById("routine-correct-dialog").open`);
+  await press("w");
+  await until(`document.getElementById("routine-correct-dialog").open`);
+  expect(
+    await js<string>(
+      `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,
+    ),
+  ).toBe("run");
+  await type("Wrong folder");
+  await js(
+    `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
+  );
+  await until(`!document.getElementById("routine-correct-dialog").open`);
+  expect(await sentNext("correct")).toMatchObject({
+    action: "correct",
+    args: [{ line: "Wrong folder", to: { kind: "run" } }],
+  });
+
+  const learned = `${LOG} #rows .entry.k-change`;
+  expect(await text(learned)).toContain("Learned");
+  expect(await text(`${learned} .diff`)).toContain("Auto/Versicherung");
+  await js(`document.querySelector("${learned}").click()`);
+  await press("u");
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
+  await until(`!document.querySelector("dialog:has(#confirm-question)").open`);
+  expect(await sentNext("undo")).toEqual({
+    action: "undo",
+    name: "mail-filer",
+    args: ["4c1d7b2"],
+  });
+});
+
+test("an opened routine applies a script change and takes a rule out of may.run", async () => {
+  await routinesPage();
+  await press("n n RET");
+  await until(`document.querySelector("${OPENED} [data-change]")`);
+  expect(await text(`${OPENED} [data-change]`)).toContain(
+    "sends the listings' text",
+  );
+  await js(`document.querySelector("${OPENED} [data-change]").click()`);
+  await press("RET");
+  await until(`document.getElementById("palette").open`);
+  await type("apply");
+  await press("RET");
+  await until(`!document.querySelector("${OPENED} [data-change]")`);
+
+  await press("q");
+  await until(`document.querySelector(".window.active > ${LEDGER}")`);
+  await press("p RET");
+  await until(`document.querySelector("${OPENED} [data-may]")`);
+  expect(await text(`${OPENED} #title`)).toBe("mail-filer");
+  await js(`document.querySelector("${OPENED} [data-may]").click()`);
+  await press("RET");
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
+  await until(`!document.querySelector("${OPENED} [data-may]")`);
+  expect(await sentNext("disallow")).toEqual({
+    action: "disallow",
+    name: "mail-filer",
+    args: ["notmuch search *"],
+  });
+});
+
+test("the log book asks whether an outside action of unknown outcome happened (P8)", async () => {
+  await routinesPage();
+  const unknown = `${LOG} #rows .entry.k-unknown`;
+  expect(await text(unknown)).toContain("Check whether it happened");
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll('${unknown} [data-answer]')].map((b) => b.textContent)`,
+    ),
+  ).toEqual(["it happened", "it did not"]);
+  await js(`document.querySelector('${unknown} [data-answer="1"]').click()`);
+  expect(await sentNext("mark")).toEqual({
+    action: "mark",
+    name: "infra-guard",
+    args: ["restart-proxy", false],
+  });
+  await until(`!document.querySelector("${unknown} .segs")`);
+});
+
+test("a run that asks for a permission offers allow for this routine in its verdict block", async () => {
+  await run("bike-watch", 6);
+  await session.ama(["agent", "prompt", "bike-watch-r6", "ask permission"]);
+  await load(new URL("/agents/local/bike-watch-r6", base).href);
+  const allow = ".conversation #run-verdict [data-allow]";
+  await until(`document.querySelector("${allow}")`);
+  const request = await js<string>(
+    `document.querySelector("${allow}").dataset.allow`,
+  );
+  await js(`document.querySelector("${allow}").click()`);
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  await press("y");
+  expect(await sentNext("allow")).toEqual({
+    action: "allow",
+    name: "bike-watch",
+    args: [6, request],
+  });
+});
+
+test("K on a routine without a keeper starts one, the Ledger and the opened routine name the limit that holds a routine, and the log book a message not sent", async () => {
+  await routinesPage();
+  expect(await text(`${LEDGER} #rows [data-key="local/rss-digest"]`)).toContain(
+    "4 events wait: 2 of 2 runs today",
+  );
+  // The log book says when a message did not go out.
+  expect(await text(`${LOG} #rows`)).toContain(
+    "Not sent: Telegram answered 502 Bad Gateway.",
+  );
+  await js(
+    `document.querySelector('${LEDGER} #rows [data-key="local/photo-sorter"]').click()`,
+  );
+  await press("K");
+  expect(await sentNext("keeper")).toEqual({
+    action: "keeper",
+    name: "photo-sorter",
+    args: [],
+  });
+  await until(`location.pathname.endsWith("/photo-sorter-keeper")`);
+
+  // The opened routine says what it used of its limits, and what holds it.
+  await load(new URL("routines/local/rss-digest", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
+  );
+  const page = await text(OPENED);
+  expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
+  expect(page).toContain("4 events wait: 2 of 2 runs today.");
+});

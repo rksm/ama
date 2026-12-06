@@ -150,6 +150,10 @@ import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
+import { openRoutines } from "./routines.ts";
+import { askStartRoutine } from "./routines-forms.ts";
+import { openRoutinesLog } from "./routines-log.ts";
+import { openRoutine } from "./routines-open.ts";
 import { openSearch } from "./search.ts";
 import {
   refuseFrame,
@@ -228,6 +232,9 @@ const OPENS: Record<BufferKind, Open> = {
   "recently-closed": openClosed,
   stats: openStats,
   quota: openQuota,
+  routines: openRoutines,
+  "routines-log": openRoutinesLog,
+  routine: openRoutine,
   search: openSearch,
   notes: openNotes,
   status: openStatus,
@@ -1122,6 +1129,55 @@ export function followInOtherWindow(
   if (focus) enter(target);
 }
 
+/** Where only the active window shows (style.css). */
+export const ONE_WINDOW = "(max-width: 700px)";
+
+/**
+ * Opens the Routines page (ROUTINES.org, D4): the Ledger and, in a window on
+ * its right, the log book. The Ledger's window shows the Ledger or an opened
+ * routine. When a window shows each already, the Ledger takes the keys.
+ * Else the window of the one that shows, or the active window, shows the
+ * log book, and a new window on its left the Ledger's page. On a narrow
+ * screen, where only the active window shows, the log book takes the keys:
+ * the phone shows the log book.
+ */
+export function openRoutinesPage(): void {
+  const narrow = matchMedia(ONE_WINDOW).matches;
+  const find = (kinds: string[]) =>
+    windows(layout).find((window) =>
+      kinds.includes(bufferKind(bufferOf(window.address)) ?? ""),
+    );
+  const ledger = find(["routines", "routine"]);
+  const log = find(["routines-log"]);
+  if (ledger && log) {
+    enter(narrow ? log.id : ledger.id);
+    return;
+  }
+  const id = (ledger ?? log)?.id ?? active;
+  show(id, log?.address ?? "/routines/log");
+  const before = new Set(windows(layout).map((window) => window.id));
+  const next = splitBefore(layout, id, ledger?.address ?? "/routines", 0.5);
+  const made = windows(next).find((window) => !before.has(window.id));
+  setLayout(next);
+  enter(narrow || !made ? id : made.id);
+}
+
+/**
+ * Shows `address` in place in each window that shows its buffer, without a
+ * change of their lists, as the log book follows the Ledger's cursor
+ * (routines.ts). A window that shows another buffer stays as it is.
+ */
+export function followIn(address: string): void {
+  const url = addressOf(new URL(address, location.href));
+  const changed = windows(layout)
+    .filter(
+      (window) =>
+        bufferOf(window.address) === bufferOf(url) && window.address !== url,
+    )
+    .map((window) => replaceBuffer(window, url));
+  if (changed.length) setWindows(changed);
+}
+
 /**
  * The log's q, as Emacs's quit-window: the window of `root` shows its
  * previous buffer, or else closes, unless it is the only window, and the
@@ -1272,6 +1328,8 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
+  routines: () => openRoutinesPage(),
+  "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,

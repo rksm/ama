@@ -251,6 +251,7 @@ import {
   resumeClosed,
   resumeCommand,
 } from "./resume.ts";
+import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
   moveAgent,
@@ -337,6 +338,8 @@ const MARKUP = `
   <p id="notice" class="notice toast" role="status"></p>
 </header>
 <main>
+  <!-- A routine's run: what woke it (routines-run.ts). -->
+  <section id="run-woke" class="run-block" aria-label="What woke the run" hidden></section>
   <div id="top"></div>
   <!-- The notes on the whole conversation, as cards above its first block (cards.ts). -->
   <div id="conversation-notes" class="card-row" hidden></div>
@@ -344,6 +347,8 @@ const MARKUP = `
   <div id="streamed"></div>
   <div id="sent"></div>
   <div id="tasks" class="tasks-panel"></div>
+  <!-- A routine's run: its verdict (routines-run.ts). -->
+  <section id="run-verdict" class="run-block" aria-label="The run's verdict" hidden></section>
   <p id="end" class="end" role="status"></p>
   <!-- The selected block's commands, in the right margin beside it (conversation.css), or after its cards there (cards.ts). -->
   <nav class="block-commands" aria-label="The selected block">
@@ -2236,6 +2241,7 @@ export function openConversation(
             ? "Working…"
             : "";
       end.classList.toggle("working", working);
+      renderRun();
       // An open menu shows the agent as it is now.
       if (menuAnchor() === status) showStatusMenu();
       else if (menuAnchor() === byId("name")) showDetails();
@@ -2315,6 +2321,16 @@ export function openConversation(
       toggleMenu("quota", showQuotaMenu),
     );
     byId("folder").addEventListener("click", copyFolder);
+    byId("run-verdict").addEventListener(
+      "click",
+      (e) =>
+        void allowForRoutine(
+          e,
+          shownAgent().machine,
+          agentMessage?.agent?.record.runner.routine,
+          signal,
+        ),
+    );
 
     /** Opens a segment's menu, or closes it when it is open. */
     function toggleMenu(id: string, open: () => void): void {
@@ -7232,7 +7248,25 @@ export function openConversation(
       requestAnimationFrame(() => requestAnimationFrame(place));
     }
 
+    /** The blocks of a routine's run: what woke it, on top, and its verdict, at the end. */
+    function renderRun(): void {
+      const blocks = runBlocks(
+        shownAgent().machine,
+        agentMessage?.agent?.record.runner.routine,
+        agentMessage?.agent?.question ?? null,
+      );
+      for (const [id, html] of [
+        ["run-woke", blocks.woke],
+        ["run-verdict", blocks.verdict],
+      ] as const) {
+        const block = byId(id);
+        if (block.innerHTML !== html) block.innerHTML = html;
+        block.hidden = !html;
+      }
+    }
+
     const changed = (change?: Change) => {
+      if (change?.type === "routines") return renderRun();
       if (change?.type === "quota") {
         renderQuota();
         renderMissLabels();

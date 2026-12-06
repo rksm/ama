@@ -330,7 +330,7 @@ test("the form answers the oldest request, and another dashboard's answer wins",
   // A permission, then a plan that ends by itself.
   await ama(["agent", "prompt", "working", "ask permission; ask plan 60000"]);
   await waitFor(
-    async () => (await agentView("working"))?.question?.tool === "permission",
+    async () => (await agentView("working"))?.question?.tool === "Bash",
     "the permission",
   );
   const permission = (await agentView("working"))?.question;
