@@ -31,6 +31,8 @@ import {
   pointLine,
   popAvy,
   startAvy,
+  type VisibleFieldLine,
+  visibleFieldLines,
 } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
@@ -81,6 +83,7 @@ import {
   typesText,
   WINDOWS,
   type WindowCommand,
+  windowLineTarget,
   withKeys,
 } from "./keys.ts";
 import {
@@ -3174,6 +3177,12 @@ const editing: Record<
   ),
   "beginning-of-buffer": onMove(() => 0),
   "end-of-buffer": onMove((at) => at.value.length),
+  "goto-window-top-center-up": onCursor(({ field }) =>
+    gotoWindowLineField(field, "up"),
+  ),
+  "goto-window-top-center-down": onCursor(({ field }) =>
+    gotoWindowLineField(field, "down"),
+  ),
   "open-line": (arg) => {
     const field = document.activeElement;
     if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
@@ -3415,6 +3424,8 @@ const RUN_ONCE: ReadonlySet<string> = new Set([
   "er/contract-region",
   "pop-to-mark-command",
   "select-all",
+  "goto-window-top-center-up",
+  "goto-window-top-center-down",
 ]);
 
 /** Whether a command runs at each cursor: an editing command (except prefixed set-mark-command), and the writing aids' newline. */
@@ -3809,6 +3820,90 @@ function recenterField(field: TextField): void {
     line.bottom - height + margin,
   ][step] as number;
   textRecentered = { field, point, scrollTop: field.scrollTop, step };
+}
+
+/**
+ * C-M-, (up) and C-M-. (down) in a text field: moves the cursor between the
+ * top, center, and bottom lines currently visible in the field without
+ * scrolling, matching rk/goto-window-top-center-up / -down in Emacs.
+ */
+function gotoWindowLineField(field: TextField, direction: "up" | "down"): void {
+  textRecentered = undefined;
+  if (!(field instanceof HTMLTextAreaElement)) {
+    setPoint(field, 0);
+    return;
+  }
+  const scrollTop = field.scrollTop;
+  const vis = visibleFieldLines(field);
+  if (vis) {
+    if (!vis.length) return;
+    const lineHeight =
+      Number.parseFloat(getComputedStyle(field).lineHeight) || 20;
+    const cur = pointLine(field);
+    let current: number | null = null;
+    if (cur) {
+      const first = vis[0] as VisibleFieldLine;
+      const last = vis.at(-1) as VisibleFieldLine;
+      if (cur.top < first.top - lineHeight * 0.5) current = -1;
+      else if (cur.top > last.top + lineHeight * 0.5) current = vis.length;
+      else {
+        let best = 0;
+        let dist = Infinity;
+        for (let i = 0; i < vis.length; i++) {
+          const d = Math.abs((vis[i] as VisibleFieldLine).top - cur.top);
+          if (d < dist) {
+            dist = d;
+            best = i;
+          }
+        }
+        current = best;
+      }
+    }
+    const target = windowLineTarget(current, 0, vis.length - 1, direction);
+    setPoint(field, (vis[target] as VisibleFieldLine).index());
+    field.scrollTop = scrollTop;
+    return;
+  }
+  // Plain textarea without an OverType preview (e.g. merge box).
+  const starts = [0];
+  for (let i = 0; i < field.value.length; i++)
+    if (field.value[i] === "\n") starts.push(i + 1);
+  const style = getComputedStyle(field);
+  const lineHeight = Number.parseFloat(style.lineHeight) || 20;
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  const padBottom = Number.parseFloat(style.paddingBottom) || padTop;
+  const contentHeight = Math.max(
+    lineHeight,
+    field.clientHeight - padTop - padBottom,
+  );
+  const firstVisible = Math.min(
+    starts.length - 1,
+    Math.max(0, Math.ceil((scrollTop - 0.5) / lineHeight)),
+  );
+  const lastVisible = Math.min(
+    starts.length - 1,
+    Math.max(
+      firstVisible,
+      Math.floor((scrollTop + contentHeight + 0.5) / lineHeight) - 1,
+    ),
+  );
+  const point = pointOf(field);
+  let current = starts.length - 1;
+  for (let i = 0; i < starts.length; i++) {
+    const next = starts[i + 1];
+    if (next === undefined || point < next) {
+      current = i;
+      break;
+    }
+  }
+  const target = windowLineTarget(
+    current,
+    firstVisible,
+    lastVisible,
+    direction,
+  );
+  setPoint(field, starts[target] ?? 0);
+  field.scrollTop = scrollTop;
 }
 
 const lineCommands: Record<

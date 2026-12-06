@@ -752,3 +752,48 @@ test("browser back restores /status and /status/log/... selection, filter, focus
   expect(afterStandalone.scrollTop).toBe(beforeStandalone.scrollTop);
   expect(afterStandalone.regionTexts).toEqual(beforeStandalone.regionTexts);
 });
+
+test("C-M-, and C-M-. step log cursor through visible top, center, and bottom without scrolling", async () => {
+  await load(new URL("status/log/runner/local/alpha", base).href);
+  await until(
+    `document.querySelectorAll(".status-log-page .log-line").length >= 140`,
+  );
+  // Scroll into the middle of the log.
+  const scrollTop = await js<number>(`(() => {
+    const body = document.querySelector(".status-log-page .log-body");
+    body.scrollTop = Math.round((body.scrollHeight - body.clientHeight) / 2);
+    return body.scrollTop;
+  })()`);
+  expect(scrollTop).toBeGreaterThan(0);
+
+  const state = () =>
+    js<{ scrollTop: number; index: number }>(`(() => {
+      const body = document.querySelector(".status-log-page .log-body");
+      const lines = [...document.querySelectorAll(".status-log-page .log-line")];
+      const index = lines.findIndex((el) => el.classList.contains("selected"));
+      return { scrollTop: body.scrollTop, index };
+    })()`);
+
+  // No selection yet: C-M-. selects top visible line, then center, then bottom, without scrolling.
+  await press("C-M-.");
+  const top = await state();
+  expect(top.scrollTop).toBe(scrollTop);
+  expect(top.index).toBeGreaterThan(0);
+
+  await press("C-M-.");
+  const center = await state();
+  expect(center.scrollTop).toBe(scrollTop);
+  expect(center.index).toBeGreaterThan(top.index);
+
+  await press("C-M-.");
+  const bottom = await state();
+  expect(bottom.scrollTop).toBe(scrollTop);
+  expect(bottom.index).toBeGreaterThan(center.index);
+
+  // C-M-, steps back up: bottom -> center -> top, without scrolling.
+  await press("C-M-,");
+  expect(await state()).toEqual({ scrollTop, index: center.index });
+
+  await press("C-M-,");
+  expect(await state()).toEqual({ scrollTop, index: top.index });
+});

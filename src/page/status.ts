@@ -1884,6 +1884,12 @@ export function openStatus(
             "kill-ring-save": () => {
               if (viewer) void viewer.copyVisible();
             },
+            "goto-window-top-center-up": () => {
+              if (logFocused()) viewer?.gotoWindowLine("up");
+            },
+            "goto-window-top-center-down": () => {
+              if (logFocused()) viewer?.gotoWindowLine("down");
+            },
           },
           drop: () => (viewer ? viewer.clearSelection() : false),
           fromPanel: () => {},

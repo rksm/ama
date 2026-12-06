@@ -1095,6 +1095,19 @@ export const LINES = {
   ],
 } as const satisfies Section;
 
+const WINDOW_LINE = [
+  {
+    name: "goto-window-top-center-up",
+    label: "Move cursor up to bottom, center, or top of view",
+    keys: ["C-M-,"],
+  },
+  {
+    name: "goto-window-top-center-down",
+    label: "Move cursor down to top, center, or bottom of view",
+    keys: ["C-M-."],
+  },
+] as const;
+
 export const EDITING = {
   title: "Editing text",
   context: "text",
@@ -1157,6 +1170,7 @@ export const EDITING = {
       label: "Move to end of text",
       keys: ["M->"],
     },
+    ...WINDOW_LINE,
     {
       name: "open-line",
       label: "Insert newline after cursor",
@@ -1669,6 +1683,8 @@ const POINT: readonly string[] = [
   "backward-sentence",
   "forward-paragraph",
   "backward-paragraph",
+  "goto-window-top-center-up",
+  "goto-window-top-center-down",
   "kill-ring-save",
   "select-word",
   "select-line",
@@ -3148,6 +3164,7 @@ export const STATUS = [
         label: "Recenter selected component or log line (center, top, bottom)",
         keys: ["C-l"],
       },
+      ...WINDOW_LINE,
     ],
   },
   {
@@ -3298,6 +3315,7 @@ export const STATUS_LOG = [
         label: "Recenter selected log line (center, top, bottom)",
         keys: ["C-l"],
       },
+      ...WINDOW_LINE,
       {
         name: "load-earlier",
         label: "Load earlier log lines",
@@ -4456,4 +4474,30 @@ export function filterHelp(
     sections,
     notes: notes.filter((note) => matchesWords(note, typed)),
   };
+}
+
+/**
+ * Target visible line index for C-M-, (up) and C-M-. (down), matching
+ * rk/goto-window-top-center-up and rk/goto-window-top-center-down in Emacs:
+ * steps through top, center, and bottom of the visible lines [start, end]
+ * without scrolling. When `current` is outside [start, end] (e.g. after a
+ * wheel scroll) or unknown (`null`), moves into the visible area at `start`
+ * or `end`.
+ */
+export function windowLineTarget(
+  current: number | null,
+  start: number,
+  end: number,
+  direction: "up" | "down",
+): number {
+  if (end <= start) return start;
+  const center = start + Math.floor((end - start) / 2);
+  if (direction === "down") {
+    if (current === null || current < start) return start;
+    if (current < center) return center;
+    return end;
+  }
+  if (current === null || current > end) return end;
+  if (current > center) return center;
+  return start;
 }

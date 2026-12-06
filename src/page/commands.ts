@@ -698,6 +698,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "backward-paragraph": { mx: "backward-paragraph", section: "Text Editing" },
   "beginning-of-buffer": { mx: "beginning-of-buffer", section: "Text Editing" },
   "end-of-buffer": { mx: "end-of-buffer", section: "Text Editing" },
+  "goto-window-top-center-up": {
+    mx: "goto-window-top-center-up",
+    section: "Text Editing",
+  },
+  "goto-window-top-center-down": {
+    mx: "goto-window-top-center-down",
+    section: "Text Editing",
+  },
   "open-line": { mx: "open-line", section: "Text Editing" },
   "delete-char": { mx: "delete-char", section: "Text Editing" },
   "transpose-chars": { mx: "transpose-chars", section: "Text Editing" },
