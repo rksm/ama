@@ -8,7 +8,14 @@
 // and the test kills exactly the units that it started, also when it fails.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -51,7 +58,9 @@ let count = 0;
 const started: string[] = [];
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "ama-units-"));
+  // On macOS /tmp is a link to /private/tmp, and an agent sees its folder
+  // by the resolved path.
+  root = await realpath(await mkdtemp(join(tmpdir(), "ama-units-")));
   folder = join(root, "folder");
   await mkdir(folder);
   // The caller's own agent variables would make a parent or pick a session.
