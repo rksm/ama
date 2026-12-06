@@ -118,6 +118,8 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { outboxDir } from "./routines/outbox.ts";
+import { routineStateDir } from "./routines/store.ts";
 import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
@@ -1069,6 +1071,14 @@ export async function startRunner(
               AMA_AGENT: record.id,
               AMA_SESSION: record.session,
               AMA_WORKSPACE: record.workspace.id,
+              // A run's commands find their outbox here alone: a login
+              // profile can set AMA_SESSION to another session (P26).
+              ...(record.routine && {
+                AMA_ROUTINE_OUTBOX: outboxDir(
+                  routineStateDir(record.session, record.routine.name, env),
+                  record.routine.run,
+                ),
+              }),
             },
             log,
           });
@@ -1880,11 +1890,12 @@ export async function startRunner(
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
-        // Only Claude Code knows the sandbox (ROUTINES.org, D13).
-        if (record.guard?.sandbox && profile.harness !== "claude") {
+        // Only Claude Code knows the guard: a routine's sandbox (D13), and
+        // the keeper's question before a write to SANDBOX.yaml (D11).
+        if (record.guard && profile.harness !== "claude") {
           return refuse(
             "bad_request",
-            "a sandboxed routine's run stays on Claude Code",
+            "an agent with a routine's guard stays on Claude Code",
           );
         }
         if (profile.name === record.profile.name) {

@@ -1956,12 +1956,13 @@ test("a harness switch refuses what it cannot switch", async () => {
   await call(agent, { type: "interrupt" });
 });
 
-test("a sandboxed routine's run does not switch away from Claude Code", async () => {
+test("an agent with a guard, even without a sandbox, does not switch away from Claude Code", async () => {
   const conversation = claudeConversation("fake-a", crypto.randomUUID());
   await claudeTranscript(root, "fake-a", conversation.value);
+  // As the keeper's guard of D11: rules only.
   const guard = {
-    sandbox: { enabled: true },
-    settings: null,
+    sandbox: null,
+    settings: { permissions: { ask: ["Edit(//r/SANDBOX.yaml)"] } },
     maxTurns: null,
     maxBudgetUsd: null,
   };
@@ -1974,7 +1975,7 @@ test("a sandboxed routine's run does not switch away from Claude Code", async ()
   expect(await call(agent, toProfile(record, "fake-b"))).toMatchObject({
     ok: false,
     error: "bad_request",
-    message: "a sandboxed routine's run stays on Claude Code",
+    message: "an agent with a routine's guard stays on Claude Code",
   });
 });
 

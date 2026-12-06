@@ -176,7 +176,7 @@ ${JSON.stringify(data, null, 1)}
 }
 
 function fixNote(name: string): string {
-  return `Find the fault: in the routine's scripts, its ROUTINE.md, or its memory.md. Fix it, check the fix with \`ama routine rehearse ${name}\`, and commit it with \`ama routine commit ${name} --learned -m "WHAT THE ROUTINE LEARNED"\`, which the log book shows as "Learned". If the fault is ama's and not the routine's, say so in your reply and change nothing in the routine.`;
+  return `Find the fault: in the routine's scripts, its ROUTINE.md, or its memory.md. Fix it, check the fix with \`ama routine rehearse ${name}\`, and commit it with \`ama routine commit ${name} --learned -m "WHAT THE ROUTINE LEARNED"\`, which the log book shows as "Learned". If the fault is ama's and not the routine's, say so in your reply and change nothing in the routine. Do not change SANDBOX.yaml: if the routine needs other lines there, propose them to Robert in your reply.`;
 }
 
 /**

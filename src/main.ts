@@ -30,33 +30,46 @@ import { startDashboard } from "./server/server.ts";
 import { realLiveUndo, realRestartDashboard } from "./server/status.ts";
 import { errorMessage } from "./shared/errors.ts";
 
+/**
+ * Ends a command once stdout took all that it wrote. Bun writes
+ * process.stdout.write to a pipe later, and process.exit drops what still
+ * waits: `ama agent list | jq` got only the first 64 KiB. The end's
+ * callback comes once all of it went out, or the reader is gone. Nothing may
+ * write to process.stdout after its command returned: in Bun, a write while
+ * the end waits keeps the process spinning for good.
+ */
+async function exit(code: number): Promise<never> {
+  await new Promise<void>((resolve) => process.stdout.end(() => resolve()));
+  process.exit(code);
+}
+
 const args = process.argv.slice(2);
 if (args[0] === "run") {
-  process.exit(await runCommand(args.slice(1), process.env));
+  await exit(await runCommand(args.slice(1), process.env));
 }
 if (args[0] === "agent" || args[0] === "workspace") {
-  process.exit(await machineCommand(args, process.env));
+  await exit(await machineCommand(args, process.env));
 }
 if (args[0] === "routine") {
-  process.exit(await routineCommand(args.slice(1), process.env));
+  await exit(await routineCommand(args.slice(1), process.env));
 }
 if (args[0] === "mcp") {
-  process.exit(await mcpCommand(args.slice(1), process.env));
+  await exit(await mcpCommand(args.slice(1), process.env));
 }
 if (args[0] === "live") {
-  process.exit(await liveCommand(args.slice(1), process.env));
+  await exit(await liveCommand(args.slice(1), process.env));
 }
 if (args[0] === "show") {
-  process.exit(await showCommand(args.slice(1), process.env));
+  await exit(await showCommand(args.slice(1), process.env));
 }
 if (args[0] === "notes") {
-  process.exit(await notesCommand(args.slice(1), process.env));
+  await exit(await notesCommand(args.slice(1), process.env));
 }
 if (args[0] === "quota") {
-  process.exit(await quotaCommand(args.slice(1), process.env));
+  await exit(await quotaCommand(args.slice(1), process.env));
 }
 if (args[0] === "app") {
-  process.exit(await appCommand(args.slice(1), process.env));
+  await exit(await appCommand(args.slice(1), process.env));
 }
 if (args[0] === "skill") {
   const text = Object.hasOwn(SKILLS, args[1] ?? "") && SKILLS[args[1] ?? ""];
@@ -64,11 +77,11 @@ if (args[0] === "skill") {
     console.error(`ama skill: give one of ${Object.keys(SKILLS).join(", ")}`);
     process.exit(2);
   }
-  await Bun.write(Bun.stdout, text);
-  process.exit(0);
+  process.stdout.write(text);
+  await exit(0);
 }
 if (COMMANDS.some((command) => command === args[0])) {
-  process.exit(await runCli(args, process.env));
+  await exit(await runCli(args, process.env));
 }
 // A bare ama starts nothing: a command that lost its words, as one that SSH
 // joined for a shell, would start a second server.

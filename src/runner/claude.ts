@@ -1267,12 +1267,12 @@ interface SideQuery {
 
 /**
  * The variables that a sandboxed command sees: what a shell, its locale,
- * its certificates, and `ama agent get` need, and the marks such as
+ * its certificates, `ama agent get`, and a run's outbox need, and the marks such as
  * __HM_SESS_VARS_SOURCED without which the shell runs Robert's profile
  * again and sets its own AMA_SESSION (step 0's Result).
  */
 const SHOWN =
-  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TERMINFO_DIRS|LANG|LC_\w+|LOCALE_ARCHIVE\w*|TZ|TZDIR|TMPDIR|XDG_RUNTIME_DIR|NIX_PROFILES|NIX_SSL_CERT_FILE|SSL_CERT_FILE|AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|AMA_STATE_DIR|__\w+)$/;
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TERMINFO_DIRS|LANG|LC_\w+|LOCALE_ARCHIVE\w*|TZ|TZDIR|TMPDIR|XDG_RUNTIME_DIR|NIX_PROFILES|NIX_SSL_CERT_FILE|SSL_CERT_FILE|AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|AMA_STATE_DIR|AMA_ROUTINE_OUTBOX|__\w+)$/;
 
 /**
  * Claude's login, which a wrapper as Robert's `claude` sets only after ama
@@ -1285,7 +1285,8 @@ const LOGIN = [
 ];
 
 /**
- * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
+ * The query's options for a routine's run (ROUTINES.org, "The sandbox"), or
+ * for an agent that edits a routine (D11): the
  * sandbox, the settings in the flag layer, which no settings file can
  * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
  * and no MCP server: the profile's config folder can allow every command
