@@ -608,11 +608,34 @@ test("a transcript that ends inside a line keeps a closed agent's old scan until
   }
 });
 
-test("a closed agent's earlier stint keeps reading a subagent whose read failed", async () => {
+test("an earlier stint's subagent that grew after the stint's last read is read again before the agent counts as read", async () => {
   const target = { id: "local", label: "storm", ssh: null };
+  const conversation: ConversationRef = {
+    ...claude("two"),
+    earlier: [
+      {
+        conversation: claude("one"),
+        marker: null,
+        start: 0,
+        end: 100,
+        profile: "claude",
+        model: null,
+        switchedAt: 5,
+      },
+    ],
+  };
+  const agent = record("c", conversation, "/p/ama");
+  // The agent runs in "one" at first, then switches to "two" and closes.
+  let open = true;
   const store = {
     state: () => ({
-      targets: [{ id: "local", status: "online", agents: [] }],
+      targets: [
+        {
+          id: "local",
+          status: "online",
+          agents: open ? [{ record: agent }] : [],
+        },
+      ],
     }),
     agentLabels: () => [],
     subAgents: () => [],
@@ -622,24 +645,7 @@ test("a closed agent's earlier stint keeps reading a subagent whose read failed"
     closedAt: 10,
     target: "local",
     machine: "storm",
-    record: record(
-      "c",
-      {
-        ...claude("two"),
-        earlier: [
-          {
-            conversation: claude("one"),
-            marker: null,
-            start: 0,
-            end: 100,
-            profile: "claude",
-            model: null,
-            switchedAt: 5,
-          },
-        ],
-      },
-      "/p/ama",
-    ),
+    record: agent,
     workspaceLabel: null,
     labels: [],
     summary: null,
@@ -647,6 +653,9 @@ test("a closed agent's earlier stint keeps reading a subagent whose read failed"
     lastActivity: null,
     outdated: false,
   });
+  // The subagent of "one" writes a second turn after the stint's last read.
+  let task = { size: 100, lastWrite: 5 };
+  let failing = false;
   const reads: string[] = [];
   const stats = new Stats(
     {},
@@ -655,32 +664,48 @@ test("a closed agent's earlier stint keeps reading a subagent whose read failed"
     closed,
     [target],
     new Prices(null),
-    async (agent) => {
-      const id = `${agent.conversation?.value}${agent.subagent ? `/${agent.subagent}` : ""}`;
-      reads.push(id);
-      // The subagent's first read fails, as when its machine went away.
-      if (id === "one/task" && reads.filter((r) => r === id).length === 1)
-        return null;
-      const at = { one: 0, two: 100, "one/task": 50 }[id] ?? 0;
-      return { lines: byLine(turn(at, id, 10)), reached: 100, end: 100 };
+    async (a, from) => {
+      const id = `${a.conversation?.value}${a.subagent ? `/${a.subagent}` : ""}`;
+      reads.push(`${id}@${from}`);
+      if (id !== "one/task") {
+        const at = id === "one" ? 0 : 100;
+        return { lines: byLine(turn(at, id, 10)), reached: 100, end: 100 };
+      }
+      // A reread that fails, as when it timed out.
+      if (failing) return null;
+      const items = [turn(50, "task", 10), turn(150, "task", 10)]
+        .slice(from / 100, task.size / 100)
+        .flat();
+      return { lines: byLine(items), reached: task.size, end: task.size };
     },
-    // An earlier stint in "one", then the agent's own in "two".
-    async (conversation) => [
+    async (c) => [
       { conversation: claude("one"), start: 0, end: 100, at: 0 },
-      { conversation, start: 0, end: 100, at: 0 },
+      ...(open ? [] : [{ conversation: c, start: 0, end: 100, at: 0 }]),
     ],
-    async ({ conversation }) =>
-      conversation?.value === "one"
-        ? [{ id: "task", lastWrite: 5 } as Subagent]
+    async ({ conversation: c }) =>
+      c?.value === "one"
+        ? [{ id: "task", lastWrite: task.lastWrite } as Subagent]
         : [],
   );
   await stats.refresh();
+  expect(reads.splice(0)).toEqual(["one@0", "one/task@0"]);
+  task = { size: 200, lastWrite: 6 };
+  open = false;
+  failing = true;
+  // The parent's transcript of "one" stands still, but its subagent grew:
+  // a reread that fails leaves the agent not read.
   await stats.refresh();
+  expect(reads.splice(0)).toEqual(["one/task@100", "two@0"]);
+  failing = false;
   await stats.refresh();
-  expect(reads).toEqual(["one", "one/task", "two", "one/task"]);
+  expect(reads.splice(0)).toEqual(["one/task@100"]);
+  // Now the agent counts as read, and its subagent's new turn counts.
+  await stats.refresh();
+  expect(reads).toEqual([]);
   expect(stats.json(PRICES).turns.map((r) => [r[4], r[17]])).toEqual([
     [Date.parse(time(0)), 0],
     [Date.parse(time(50)), 2],
+    [Date.parse(time(150)), 2],
     [Date.parse(time(100)), 0],
   ]);
 });

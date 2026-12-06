@@ -52,8 +52,6 @@ interface Scan {
   version?: number;
   /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
   subagents?: string[];
-  /** Every read of the subagents of this transcript reached its end. */
-  subagentsRead?: boolean;
   /** For a subagent's transcript: when it last changed, as the read found it. An unchanged one needs no read. */
   written?: number | null;
 }
@@ -288,18 +286,11 @@ export class Stats {
         foldTurns(scan.fold, read.lines);
         scan.reached = read.reached;
         this.scans.set(key, scan);
-      } else if (part !== parts.at(-1) && had.subagentsRead) {
-        // An earlier stint's harness ended, and so did its subagents.
-        continue;
       }
-      const subagentsRead = await this.scanSubagents(
-        target,
-        part.conversation,
-        key,
-      );
-      const scan = this.scans.get(key);
-      if (scan) scan.subagentsRead = subagentsRead;
-      if (!subagentsRead) complete = false;
+      // Each stint's subagents, also an earlier stint's: a subagent can
+      // grow after its stint's last read. An unchanged one is not read.
+      if (!(await this.scanSubagents(target, part.conversation, key)))
+        complete = false;
     }
     const read = this.scans.get(keyOf(target, conversation));
     if (read && complete && job.closedAt !== undefined)
