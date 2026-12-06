@@ -11,7 +11,7 @@
 // (fixtures/routines.ts).
 
 import { errorMessage } from "../shared/errors.ts";
-import type { RoutineView } from "../view/routines.ts";
+import { type RoutineView, routineNameError } from "../view/routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -53,13 +53,63 @@ export interface RoutinesBackend {
   ): Promise<void>;
   /** Robert read the routine's log book up to `until`. */
   read(target: Target, name: string, until: number): Promise<void>;
+  /** A new routine, in the sandbox or not (D9), and its keeper (D2): the keeper's agent ID. */
+  start(
+    target: Target,
+    name: string,
+    sandbox: boolean,
+  ): Promise<{ keeper: string }>;
+  /** Robert's correction of a run's result (D6, D7, D19). */
+  correct(target: Target, name: string, correction: Correction): Promise<void>;
+  /** The undo of a change of the routine's folder by its commit: a Learned entry's, the approver's, or the keeper's (P21, D33). */
+  undo(target: Target, name: string, commit: string): Promise<void>;
+  /** "Allow for this routine" (P10): yes to a run's permission request, whose command goes into `may`. */
+  allow(
+    target: Target,
+    name: string,
+    run: number,
+    request: string,
+  ): Promise<void>;
+  /** Takes a line out of `may` (P10). */
+  disallow(
+    target: Target,
+    name: string,
+    kind: MayKind,
+    line: string,
+  ): Promise<void>;
 }
+
+/** A list of `may` in ROUTINE.md. */
+export type MayKind = "write" | "run";
+
+/** Where Robert sends a correction (D7): the run that erred, the keeper, or a new agent (D19). */
+export type CorrectionTarget =
+  | { kind: "run" }
+  | { kind: "keeper" }
+  | {
+      kind: "agent";
+      profile: string;
+      model: string | null;
+      effort: string | null;
+    };
+
+/** Robert's correction of a run's result: his one line, and its target (D6, D7). */
+export interface Correction {
+  run: number;
+  line: string;
+  to: CorrectionTarget;
+}
+
+const notYet = (what: string) => async (): Promise<never> => {
+  throw new Error(`the machine has no command for ${what} yet`);
+};
 
 /**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
  * RoutineView per line. A routine's name goes to the machine as a word of a
- * command, which act allows only for a name that the machine printed.
+ * command, which act allows only for a name that the machine printed, or a
+ * new one that routineNameError allows.
  */
 export function machineRoutines(
   machines: ReadonlyMap<string, MachineClient>,
@@ -92,13 +142,19 @@ export function machineRoutines(
     run: (target, name) => action(target, ["run", name]),
     trial: (target, name, on) =>
       action(target, ["trial", name, on ? "on" : "off"]),
-    // lessismore: the sandbox worker builds the machine's answer to a script
-    // change. Revisit when its command exists.
-    answer: async () => {
-      throw new Error("the machine has no command for a script change yet");
-    },
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
+    // lessismore: other workers build these commands on the machine: the
+    // keeper's worker `ama routine new` (start) and the corrections (correct,
+    // undo, step 8), the sandbox's worker the script changes and `may`
+    // (answer, allow, disallow, step 6). Revisit when each exists: its
+    // function then runs it as the others do.
+    start: notYet("starting a routine"),
+    correct: notYet("a correction"),
+    undo: notYet("an undo"),
+    answer: notYet("a script change's answer"),
+    allow: notYet("allow for this routine"),
+    disallow: notYet("taking a line out of may"),
   };
 }
 
@@ -116,7 +172,45 @@ export const ROUTINE_ACTIONS = [
   "trial",
   "answer",
   "read",
+  "start",
+  "correct",
+  "undo",
+  "allow",
+  "disallow",
 ] as const;
+
+/** A text from a request's body, of at most `max` characters. */
+const isText = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.trim() !== "" && v.length <= max;
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+const textOrNull = (v: unknown): v is string | null =>
+  v === null || isText(v, 200);
+
+/** The correction in a request's body, or null when it is none. */
+function correctionOf(body: Record<string, unknown>): Correction | null {
+  const to = body.to as Record<string, unknown> | null | undefined;
+  if (!isCount(body.run) || !isText(body.line, 2000) || !to) return null;
+  if (to.kind === "run" || to.kind === "keeper")
+    return { run: body.run, line: body.line, to: { kind: to.kind } };
+  if (
+    to.kind !== "agent" ||
+    !isText(to.profile, 200) ||
+    !textOrNull(to.model) ||
+    !textOrNull(to.effort)
+  )
+    return null;
+  return {
+    run: body.run,
+    line: body.line,
+    to: {
+      kind: "agent",
+      profile: to.profile,
+      model: to.model,
+      effort: to.effort,
+    },
+  };
+}
 export type RoutineAction = (typeof ROUTINE_ACTIONS)[number];
 
 export class Routines {
@@ -201,11 +295,19 @@ export class Routines {
     if (!target) return errorResponse(404, `No machine ${params.machine}`);
     const action = ROUTINE_ACTIONS.find((a) => a === params.action);
     if (!action) return errorResponse(404, `No action ${params.action}`);
-    if (
-      !this.json.routines.some(
-        (r) => r.machine === target.label && r.name === params.name,
-      )
-    )
+    const exists = this.json.routines.some(
+      (r) => r.machine === target.label && r.name === params.name,
+    );
+    // A new routine's name goes to the machine as a word of a command.
+    if (action === "start") {
+      const bad = routineNameError(params.name);
+      if (bad) return errorResponse(400, bad);
+      if (exists)
+        return errorResponse(
+          409,
+          `${target.label} has a routine ${params.name}`,
+        );
+    } else if (!exists)
       return errorResponse(404, `No routine ${params.name} on ${target.label}`);
     const body = (await req.json().catch(() => null)) as Record<
       string,
@@ -215,12 +317,17 @@ export class Routines {
       return errorResponse(400, "The body must be a JSON object");
     const call = this.call(target, params.name, action, body);
     if (typeof call === "string") return errorResponse(400, call);
+    let answer: unknown;
     try {
-      await call;
+      answer = await call;
     } catch (err) {
       return errorResponse(502, errorMessage(err));
     }
-    return Response.json(await this.load());
+    // A start answers its keeper too, whose conversation the page shows.
+    return Response.json({
+      ...(await this.load()),
+      ...(answer as { keeper: string } | undefined),
+    });
   }
 
   /** The backend's call for an action, or what the body lacks. */
@@ -229,7 +336,7 @@ export class Routines {
     name: string,
     action: RoutineAction,
     body: Record<string, unknown>,
-  ): Promise<void> | string {
+  ): Promise<unknown> | string {
     const b = this.backend;
     switch (action) {
       case "pause":
@@ -250,6 +357,34 @@ export class Routines {
       case "read":
         if (!isTime(body.until)) return "until must be a time in ms";
         return b.read(target, name, body.until);
+      case "start":
+        if (typeof body.sandbox !== "boolean")
+          return "sandbox must be true or false";
+        return b.start(target, name, body.sandbox);
+      case "correct": {
+        const correction = correctionOf(body);
+        if (!correction)
+          return "a correction needs a run, a line, and a target: the run, the keeper, or an agent with a profile";
+        return b.correct(target, name, correction);
+      }
+      case "undo":
+        if (
+          typeof body.commit !== "string" ||
+          !/^[0-9a-f]{4,40}$/.test(body.commit)
+        )
+          return "commit must be a commit's hash";
+        return b.undo(target, name, body.commit);
+      case "allow":
+        if (!isCount(body.run) || !isText(body.request, 200))
+          return "allow needs a run and a request";
+        return b.allow(target, name, body.run, body.request);
+      case "disallow":
+        if (
+          (body.kind !== "write" && body.kind !== "run") ||
+          !isText(body.line, 2000)
+        )
+          return "disallow needs a kind, write or run, and a line";
+        return b.disallow(target, name, body.kind, body.line);
     }
   }
 }

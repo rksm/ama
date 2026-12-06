@@ -16,8 +16,12 @@ import type { RoutinesBackend } from "../routines.ts";
 
 export function fixtureRoutinesBackend(
   now: number = Date.now(),
-): RoutinesBackend & { views: RoutineView[] } {
+): RoutinesBackend & {
+  views: RoutineView[];
+  sent: { action: string; name: string; args: unknown[] }[];
+} {
   const views = fixtureRoutines(now);
+  const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
 
   /** The routine `name`, on the first machine that asked only. */
@@ -50,6 +54,7 @@ export function fixtureRoutinesBackend(
 
   return {
     views,
+    sent,
     list: async (target) => {
       first ??= target.id;
       return target.id === first ? structuredClone(views) : [];
@@ -97,6 +102,37 @@ export function fixtureRoutinesBackend(
       const view = find(target, name);
       if (view.record)
         view.record.readUntil = Math.max(view.record.readUntil, until);
+    },
+    // The actions whose machine commands other workers build: each writes
+    // down what the page sent, and changes the fixtures as little as a
+    // check needs.
+    start: async (target, name, sandbox) => {
+      sent.push({ action: "start", name, args: [sandbox] });
+      const off = views.find((v) => !v.record);
+      if (target.id !== first || !off) throw new Error("no machine for it");
+      views.push({ ...structuredClone(off), name, folder: `${name}/` });
+      return { keeper: `${name}-keeper` };
+    },
+    correct: async (target, name, correction) => {
+      sent.push({ action: "correct", name, args: [correction] });
+      did(
+        find(target, name),
+        "mark",
+        `Sent a correction of run ${correction.run}.`,
+      );
+    },
+    undo: async (target, name, commit) => {
+      sent.push({ action: "undo", name, args: [commit] });
+      did(find(target, name), "mark", `Undid ${commit}.`);
+    },
+    allow: async (target, name, run, request) => {
+      sent.push({ action: "allow", name, args: [run, request] });
+      find(target, name);
+    },
+    disallow: async (target, name, kind, line) => {
+      sent.push({ action: "disallow", name, args: [kind, line] });
+      const may = find(target, name).settings?.may;
+      if (may) may[kind] = may[kind].filter((l) => l !== line);
     },
   };
 }

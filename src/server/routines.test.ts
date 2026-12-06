@@ -91,6 +91,80 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   expect(await status("storm/mail-filer/run", {})).toBe(200);
 });
 
+test("start, correct, undo, allow, and disallow check their bodies, and reach the backend", async () => {
+  const backend = fixtureRoutinesBackend();
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  const act = (path: string, body: object) => {
+    const [machine = "", name = "", action = ""] = path.split("/");
+    return (routines as Routines).act(post(path, body), {
+      machine,
+      name,
+      action,
+    });
+  };
+  const status = async (path: string, body: object) =>
+    (await act(path, body)).status;
+
+  // A start takes a new name that createRoutine accepts, and answers the keeper.
+  expect(await status("storm/Mail_Filer/start", { sandbox: true })).toBe(400);
+  expect(await status("storm/mail-filer/start", { sandbox: true })).toBe(409);
+  expect(await status("storm/tax-papers/start", {})).toBe(400);
+  const started = (await (
+    await act("storm/tax-papers/start", { sandbox: false })
+  ).json()) as RoutinesJson & { keeper: string };
+  expect(started.keeper).toBe("tax-papers-keeper");
+  expect(started.routines.some((r) => r.name === "tax-papers")).toBe(true);
+
+  // A correction to a new agent needs its profile (D19).
+  const correction = { run: 30, line: "Kfz letters go to Auto/Versicherung" };
+  expect(
+    await status("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "agent" },
+    }),
+  ).toBe(400);
+  expect(
+    await status("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "agent", profile: "claude", model: null, effort: "high" },
+    }),
+  ).toBe(200);
+  expect(await status("storm/mail-filer/undo", { commit: "HEAD~1" })).toBe(400);
+  expect(await status("storm/mail-filer/undo", { commit: "4c1d7b2" })).toBe(
+    200,
+  );
+  expect(await status("storm/bike-watch/allow", { run: 7 })).toBe(400);
+  expect(
+    await status("storm/bike-watch/allow", { run: 7, request: "call-1" }),
+  ).toBe(200);
+  expect(
+    await status("storm/mail-filer/disallow", { kind: "read", line: "x" }),
+  ).toBe(400);
+  const after = (await (
+    await act("storm/mail-filer/disallow", {
+      kind: "write",
+      line: "~/Documents/**",
+    })
+  ).json()) as RoutinesJson;
+  expect(
+    after.routines.find((r) => r.name === "mail-filer")?.settings?.may.write,
+  ).toEqual([]);
+  expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
+    ["start", "tax-papers", false],
+    [
+      "correct",
+      "mail-filer",
+      {
+        ...correction,
+        to: { kind: "agent", profile: "claude", model: null, effort: "high" },
+      },
+    ],
+    ["undo", "mail-filer", "4c1d7b2"],
+    ["allow", "bike-watch", 7, "call-1"],
+    ["disallow", "mail-filer", "write", "~/Documents/**"],
+  ]);
+});
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
   const calls: string[][] = [];
   let down = false;
