@@ -314,6 +314,15 @@ test("ama routine tell leaves the message in the run's outbox, and refuses a bad
   ).toBe(0);
   expect(await routineCommand(["tell", "ad 4711", "Maybe"], env)).toBe(2);
   expect(await routineCommand(["tell", "ad-4712"], env)).toBe(2);
+  // A sandboxed run's commands see no AMA_ROUTINES_DIR, which a test
+  // session's repo needs.
+  expect(
+    await routineCommand(["tell", "ad-4713", "Seen"], {
+      ...env,
+      AMA_ROUTINES_DIR: undefined,
+      AMA_SESSION: "ama-test-1-1",
+    }),
+  ).toBe(0);
   const { requests } = await readOutbox(outboxDir(ctx.state, 3));
   expect(requests.map((r) => r.request)).toEqual([
     {
@@ -322,5 +331,6 @@ test("ama routine tell leaves the message in the run's outbox, and refuses a bad
       key: "ad-4711",
       text: "Maybe your bike",
     },
+    { kind: "tell", at: expect.any(Number), key: "ad-4713", text: "Seen" },
   ]);
 });
