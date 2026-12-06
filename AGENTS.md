@@ -1,12 +1,12 @@
 # all-my-agents
 
-`ama` runs coding agents (Claude Code, Codex, Pi, and Antigravity) on this machine and on other machines, without Herdr. Each agent has a runner (`ama run`) as its own systemd user unit or launchd job, so it runs on without SSH, the dashboard, or a page. The dashboard server follows each machine's session through `ama agent watch` and pushes changes over Server-Sent Events. Robert runs the dashboard in Ama (`ama app`, `Ama.app`, an Electron app with live-swappable logic) or in a browser. On Refresh, or while "auto" is on, the server asks Codex for agent summaries. Agents use the HTTP API and CLI (`ama agents`, `ama refresh`, `ama label`, `ama agent`, `ama closed`, `ama search`, `ama notes`, `ama branches`, `ama status`, `ama logs`). Conversations branch and merge (`ama agent start --branch-of`, `ama agent merge`).
+`ama` runs coding agents (Claude Code, Codex, Pi, and Antigravity) on this machine and on other machines, without Herdr. Each agent has a runner (`ama run`) as its own systemd user unit or launchd job, so it runs on without SSH, the dashboard, or a page. The dashboard server follows each machine's session through `ama agent watch` and pushes changes over Server-Sent Events. Robert runs the dashboard in Ama (`ama app`, `Ama.app`, an Electron app with live-swappable logic) or in a browser. On Refresh, or while "auto" is on, the server asks Codex for agent summaries. Agents use the HTTP API and CLI (`ama agents`, `ama refresh`, `ama label`, `ama agent`, `ama closed`, `ama search`, `ama notes`, `ama branches`, `ama status`, `ama logs`, `ama routine`). Conversations branch and merge (`ama agent start --branch-of`, `ama agent merge`).
 
 ## The spec
 
 `BRIEF.org` is the one spec of the app: what it is, what it does, and why. Read it before changing behavior. Treat its decisions as settled; if one cannot work, stop and report it with evidence instead of working around it.
 
-`docs/backlog.org` holds open items carried over from completed change plans. While a larger change runs, its plan is a root file (such as `CLIPPY.org`); at the end, fold its design into `BRIEF.org`, move follow-ups to `docs/backlog.org`, and remove the plan file.
+`docs/backlog.org` holds open items carried over from completed change plans. While a larger change runs, its plan is a root file (such as `CLIPPY.org`); at the end, fold its design into `BRIEF.org`, move follow-ups to `docs/backlog.org`, and remove the plan file. `ROUTINES.org` is the running plan of routines.
 
 ## This project and herdr-dashboard
 
@@ -19,7 +19,7 @@ Robert's real agents run in his `ama` sessions on storm and agent-1, served by `
 - **Robert's agents and sessions are read-only:** never prompt, answer, stop, rewind, close, restart, or resume one, and never mark one read. This holds for Herdr workspaces/tabs/panes, his `ama` sessions, and his transcripts. `ama agent side ID [--machine LABEL] QUESTION` is read-only (`/btw` on an ephemeral copy). A workflow Robert asks for (such as a spawned reviewer) prompts and closes only the agents it started.
 - Always give `herdr` a subcommand; bare `herdr` starts the TUI.
 - Leave this project's service and Robert's `~/.config/all-my-agents` and `~/.local/state/all-my-agents` untouched.
-- **Isolate every test and check:** run on the fake harness with a session `ama-test-<pid>-<n>` (`test/fake-session.ts`), its own `AMA_STATE_DIR`, `AMA_RUNTIME_DIR`, `--config`, `--state-dir`, and `--port` (e.g. 4791). Without these flags, a server reads Robert's config (enabling "auto" and snippets) and overwrites his state. Open conversation pages only against a test dashboard, because opening a page marks the agent read on its machine for every dashboard.
+- **Isolate every test and check:** run on the fake harness with a session `ama-test-<pid>-<n>` (`test/fake-session.ts`), its own `AMA_STATE_DIR`, `AMA_RUNTIME_DIR`, `--config`, `--state-dir`, and `--port` (e.g. 4791). Without these flags, a server reads Robert's config (enabling "auto" and snippets) and overwrites his state. Open conversation pages only against a test dashboard, because opening a page marks the agent read on its machine for every dashboard. A routines test also sets `AMA_ROUTINES_DIR`. A test session's tick starts a real harness only with `AMA_TEST_REAL_HARNESS=1`.
 - **Isolate Ama / Electron:** run desktop app checks (`just app`) only inside a private headless session (`test/gnome-session.ts` or private Xvfb), never on Robert's display: unset `DISPLAY` and `WAYLAND_DISPLAY` for child processes, and pass a temporary `HOME` and `--user-data-dir`.
 - **Isolate live harness checks:** run with a real harness only when your task asks for one, in a scratch folder with `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `PI_CODING_AGENT_DIR` set to config copies (Claude saves model switches as default; fork/resume/edit/rewind write into the config folder).
 - **A branch is a new agent:** a fork of a conversation (`F`) starts a second agent on a copy, in its parent's folder, and its first prompt starts with a `<branch-start>` note that names it. As a branch, leave the parent's workers, background tasks, open tasks, and checkout alone. Before you edit, commit, or run a git command that moves `HEAD`, make a worktree and branch of your own (`git worktree add ../<repo>.<name> -b <name> live`, then `direnv allow`); a branch that only reads needs none. A meta agent's branch is a meta agent, and applies only from its own worktree.
@@ -62,6 +62,8 @@ Run all commands in the nix dev shell (direnv loads it, or prefix with `nix deve
 - `just checks` to run all integration checks side by side with `just check` and `just test`. On intermittent failures, rerun alone and check `uptime` before suspecting a change; record unfixed flakes in `docs/flaky-tests.org` with date, conditions, and symptom.
 - `just units` after changes to machine commands or runner units (`src/runner/`).
 - `just smoke-machine` after changes to the machine layer (runner, record, watch, machine client).
+- `just routines` after changes to `src/runner/routines/`.
+- `just routines-live` after changes to a run's start, the guard, `may`, or the triage's call (runs real Haiku and GPT-6 Luna, costs a few cents).
 - `just dashboard-units` after changes to server machine driving (`src/server/machine.ts`, `records.ts`, `requests.ts`, `resume.ts`, `workspaces.ts`, `reboot.ts`).
 - `just smoke` after changes to state, HTTP API, or CLI.
 - `just keys` after changes to page keys, overview, or UI (`test/keys*.ts` in headless Chrome; filter with `just keys ./test/keys.ts -t NAME`).
@@ -100,6 +102,7 @@ Quick directory map and hard module boundaries:
 - `src/view/`: view, filters, labels, closed, stats, quota/policy, search, notes, pins, branches, merge, snippets, attachments. **No Bun or DOM APIs** (shared by server, page, and CLI).
 - `src/shared/`: cross-cutting contracts (`app`, `artifacts`, `ids`, `errors`, `side`, `mcp`). **No Bun, Node, DOM, or Electron APIs.**
 - `src/runner/`: per-machine runner holder (`holder.ts`), logic (`runner.ts`), harness adapters, units (`units.ts` — the only file knowing systemd/launchd), logs (`logs.ts`), `ama agent`/`ama workspace`/`ama mcp`/`ama quota`/`ama show`, and embedded skills (`skills/`).
+- `src/runner/routines/`: `ama routine`, the tick, a routine's runs, and their sandbox, with the shapes in `src/view/routines.ts` (see `docs/layout.md#routines`).
 - `src/live/`: `ama live` snapshots, gate, apply/undo/take, sync, runner reloads, merge, eval.
 - `src/server/`: HTTP/SSE server, state store, status/logs (`status.ts`), machine client (`machine.ts`), config (`config.ts` + `config.yaml` defaults — unit-tested to match code), quota, search, notes, branches, and desktop app routes. **Every route with data calls `checkHost` first; mutating routes also call `checkAction`.**
 - `src/page/`: plain TypeScript/DOM SPA frame (`frame.ts` + window/buffer model, no framework). See `frame.ts` header comment and `docs/layout.md` before editing buffers.
@@ -119,3 +122,4 @@ Read [`docs/lessons.md`](docs/lessons.md) before changing:
 - Frame/buffer mount order, `localStorage` settings, `history.state`, or abort cleanup
 - macOS socket lengths, `launchd` jobs, fish/zsh shells, or `/etc/nixos` git-crypt
 - Electron startup, Chromium switches, permissions, macOS signing, or `WebContentsView` background
+- Routines: files that a run wrote, Claude Code's sandbox and rules, the Agent SDK's limits, or the tick's and listener's units
