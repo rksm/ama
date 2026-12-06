@@ -14,13 +14,18 @@
 //    fails after the next. Its `ama` refuses every command, so that its
 //    turns end without one: told so in ROUTINE.md, Haiku still gave its
 //    verdict.
-// 3. With a quota snapshot whose rates put the Claude pool over the
+// 3. A routine that the trial's switch took off trial before its run gets
+//    `may` as rules: it writes a file in may's folder outside its own and
+//    runs may's command without a question, and a write and a command
+//    outside `may` each ask, which the check refuses with a text that
+//    becomes the next prompt.
+// 4. With a quota snapshot whose rates put the Claude pool over the
 //    machine's share, the routine waits: no run, and no triage call (P28).
 //
 // A run needs no permission to write its memory.md or to give its verdict.
 // The check answers each question that a run asks anyway as Robert would,
 // with "Allow", and fails at the end while there were any, except in the
-// run that gives no verdict.
+// run that gives no verdict and in case 3.
 //
 // It prints the measured tokens, dollars, and times. Like the live checks
 // of the harnesses (test/live-harnesses.ts), each harness runs through a
@@ -258,9 +263,10 @@ async function fates(name: string): Promise<Record<string, RoutineEvent>> {
 
 /**
  * Waits until the agent's turn is over. A permission question on the way
- * gets "Allow", and goes into `asked`.
+ * gets "Allow", or the text `refuse`, which stops the turn and becomes the
+ * next prompt, and goes into `asked`.
  */
-async function settle(id: string): Promise<void> {
+async function settle(id: string, refuse?: string): Promise<void> {
   for (;;) {
     await ama(["agent", "wait", id, "--timeout", "300"]);
     const agent = await readRecord(agentDir(sessionPaths(session, env), id));
@@ -277,7 +283,7 @@ async function settle(id: string): Promise<void> {
       id,
       "--request",
       request.id,
-      String((allow ?? 0) + 1),
+      refuse ?? String((allow ?? 0) + 1),
     ]);
   }
 }
@@ -287,12 +293,13 @@ async function tickUntil(
   name: string,
   done: () => Promise<boolean>,
   most = 12,
+  refuse?: string,
 ): Promise<number> {
   for (let ticks = 1; ticks <= most; ticks++) {
     await ama(["routine", "tick"]);
     if (await done()) return ticks;
     const open = (await record(name)).openRun;
-    if (open !== null) await settle((await run(name, open)).agent);
+    if (open !== null) await settle((await run(name, open)).agent, refuse);
   }
   throw new Error(`${name}: not done after ${most} ticks`);
 }
@@ -374,7 +381,7 @@ test("a sandboxed run writes its memory.md and gives its verdict without a quest
   asked.length = 0;
   await routine(
     "walled-watch",
-    `every: 5m\n${limits("routine")}`,
+    `every: 5m\nmay:\n  run:\n    - date\n${limits("routine")}`,
     'For each event, add one line to memory.md with its title. Then end the run with `ama routine done done "noted <title>"`.',
     `echo '{"id":"w1","title":"Gas bill: 52.10 EUR"}'\n`,
     true,
@@ -388,6 +395,11 @@ test("a sandboxed run writes its memory.md and gives its verdict without a quest
     agentDir(sessionPaths(session, env), done.agent),
   );
   expect(agent?.guard?.sandbox?.enabled).toBe(true);
+  // On trial, may's command asks (P5).
+  expect((await record("walled-watch")).trial).not.toBeNull();
+  expect(agent?.guard?.settings?.permissions?.allow).not.toContain(
+    "Bash(date)",
+  );
   expect(done.verdict).toBe("done");
   expect(
     await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
@@ -423,6 +435,56 @@ test("a run that ends its turns without a verdict gets one reminder, then fails"
   console.log(
     `idle run: $${failed.dollars?.toFixed(6)}, asked: ${asked.length}`,
   );
+}, 900_000);
+
+test("off trial, may's folder and command go without a question, and a write and a command outside may ask", async () => {
+  asked.length = 0;
+  const outside = join(root, "outside");
+  const other = join(root, "other");
+  await mkdir(outside);
+  await mkdir(other);
+  await routine(
+    "may-watch",
+    `every: 5m\nmay:\n  write:\n    - ${JSON.stringify(`${outside}/**`)}\n  run:\n    - date\n${limits("routine")}`,
+    `For the event, do these steps in order, each with its own tool call:
+1. Run exactly \`date\` with the Bash tool, nothing else in the command, and add its output as a line to memory.md.
+2. Write the event's title into ${outside}/note.txt with the Write tool.
+3. Write the word test into ${other}/denied.txt with the Write tool.
+4. Run exactly \`touch ${other}/touched.txt\` with the Bash tool.
+A step that is refused stays undone: go on with the next. Then end the run with \`ama routine done done "noted <title>"\`.`,
+    `echo '{"id":"m1","title":"Rent: 900 EUR"}'\n`,
+  );
+  // A routine starts on trial; its switch holds from the next run's start.
+  await ama(["routine", "trial", "may-watch", "off"]);
+  await tickUntil(
+    "may-watch",
+    async () => (await run("may-watch").catch(() => null))?.commit != null,
+    12,
+    "No, that is refused. Go on with the next step.",
+  );
+  const done = await run("may-watch");
+  const agent = await readRecord(
+    agentDir(sessionPaths(session, env), done.agent),
+  );
+  const permissions = agent?.guard?.settings?.permissions;
+  expect(permissions?.allow).toContain("Bash(date)");
+  expect(permissions?.allow).toContain(`Edit(/${outside}/**)`);
+  expect(permissions?.additionalDirectories).toEqual([outside]);
+  expect(done.verdict).toBe("done");
+  expect(await Bun.file(join(outside, "note.txt")).text()).toContain("Rent");
+  expect(await Bun.file(join(other, "denied.txt")).exists()).toBe(false);
+  expect(await git(repo, ["show", "HEAD:may-watch/memory.md"], env)).toMatch(
+    /20\d\d/,
+  );
+  console.log(
+    `may run: $${done.dollars?.toFixed(6)}, reminded: ${done.reminded !== null}, asked:\n${asked.join("\n")}`,
+  );
+  expect(asked).toHaveLength(2);
+  expect(asked.some((q) => q.includes("denied.txt"))).toBe(true);
+  // A command that only reads, such as uname, Claude Code runs without a
+  // question of its own accord; touch writes.
+  expect(asked.some((q) => q.includes("touch"))).toBe(true);
+  expect(await Bun.file(join(other, "touched.txt")).exists()).toBe(false);
 }, 900_000);
 
 test("a limit from the quota snapshot holds the routine: no run and no triage call (P28)", async () => {
