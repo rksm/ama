@@ -506,7 +506,6 @@ keys:
     page-up: [M-v, PgUp]
     next-group: [M-n, C-↓]
     previous-group: [M-p, C-↑]
-    search: [/, C-s]
     scroll-line-down: [S-↓]
     scroll-line-up: [S-↑]
     recenter: [C-l]
@@ -775,6 +774,7 @@ keys:
     branch-parent: [^]
     next-branch: [M-N]
     previous-branch: [M-P]
+    search: [/, C-s]
   # An agent's conversation page, also a closed agent's at /closed/<id> and a subagent's.
   conversation:
     leave-notes: [ESC]
@@ -851,6 +851,7 @@ keys:
     show-log: []
     conversation: [v, RET]
     forget: [k y]
+    search: [/, C-s]
   # The stats page at /stats.
   stats:
     next-row: [n, C-n, ↓]
@@ -890,6 +891,7 @@ keys:
     cycle-case: [t c]
     cycle-state: [t s]
     reset-search: [s-k]
+    search: [/, C-s]
   # The notes page at /notes: the tree of the notes folder beside a file.
   notes:
     next-row: [n]
@@ -921,6 +923,7 @@ keys:
     toggle-closed-runners: [t c]
     ack-issues: [a]
     close-log: [q]
+    search: [/, C-s]
   # The standalone log viewer buffer at /status/log/....
   status-log:
     next-row: [↓, C-n, n]
@@ -929,6 +932,7 @@ keys:
     last-line: [M->, End]
     open-status: [o]
     back-to-status: [q]
+    search: [/, C-s]
   # The log of a conversation's branches at /branches/<machine>/<agent>.
   log:
     next-row: [n, C-n, ↓]
