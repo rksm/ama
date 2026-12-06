@@ -253,8 +253,15 @@ function text(value: unknown, name: string): string {
 }
 
 function key(value: unknown): string {
-  if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,100}$/.test(value))
-    throw new Error("key must be 1 to 100 letters, digits, and . _ : -");
+  // A letter or digit first, so that the key reads as no flag in
+  // ama routine mark, and the dashboard sends it as a word.
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(value)
+  )
+    throw new Error(
+      "key must be 1 to 100 letters, digits, and . _ : -, and start with a letter or digit",
+    );
   return value;
 }
 
