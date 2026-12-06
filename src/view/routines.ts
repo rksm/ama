@@ -238,6 +238,12 @@ export interface RoutineRecord {
   keeper: string | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
+  /**
+   * The limit that kept the last tick from starting a run, such as "2 of 2
+   * runs today", or null. A routine with waiting events and a limit is
+   * waiting.
+   */
+  limit: string | null;
 }
 
 /** What a routine used of its limits. */
@@ -475,27 +481,26 @@ export function routineState(
   if (record.broken || !settings) return "broken";
   // A run or a script change waits for Robert (P14).
   if (openVerdict === "needs-you" || changesAsking > 0) return "asks";
+  // Its events wait for a run, or for the triage, which a limit holds too (P28).
   if (
-    settings.budget.runsPerDay !== null &&
-    record.waiting.length > 0 &&
+    record.waiting.length + record.pending.length > 0 &&
     record.openRun === null &&
-    record.use.day === dayOf(now) &&
-    record.use.runs >= settings.budget.runsPerDay
+    record.limit !== null
   )
-    return "waiting";
-  if (record.waiting.length > 0 && missingLimits(settings).length > 0)
     return "waiting";
   if (record.nextCheck !== null && now - record.nextCheck > LATE_GRACE)
     return "late";
   return "on";
 }
 
-/** What ROUTINE.md lacks of the limits that every routine names (D27), or an empty list. */
+/** What ROUTINE.md lacks of the four limits that every routine names (D27, P12), or an empty list. */
 export function missingLimits(settings: RoutineSettings): string[] {
   const missing: string[] = [];
   if (settings.budget.runsPerDay === null) missing.push("budget.runs-per-day");
   if (settings.budget.dollarsPerWeek === null)
     missing.push("budget.dollars-per-week");
+  if (settings.budget.dollarsPerRun === null)
+    missing.push("budget.dollars-per-run");
   if (settings.run.maxMinutes === null) missing.push("run.max-minutes");
   return missing;
 }

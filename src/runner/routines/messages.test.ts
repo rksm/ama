@@ -35,7 +35,7 @@ const post = (settings: Partial<Post["settings"]> = {}): Post => ({
   },
 });
 const LIMITS =
-  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\nrun:\n  max-minutes: 5";
+  "budget:\n  runs-per-day: 3\n  dollars-per-week: 2\n  dollars-per-run: 0.5\nrun:\n  max-minutes: 5";
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ama-routines-messages-"));

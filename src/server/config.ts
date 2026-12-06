@@ -276,7 +276,8 @@ export interface Config {
    */
   app: AppSettings;
   /**
-   * This machine's routines (ROUTINES.org). The messages to Robert go
+   * This machine's routines (ROUTINES.org). share is the percent of each
+   * quota pool's week that they may take together (D20, D35). The messages to Robert go
    * through one Telegram bot and one chat (D5, D18): the bot's token is in
    * tokenFile, which /etc/nixos places, and no bot means no send. Beyond
    * messagesPerDay a day, a message waits for the digest, but a question
@@ -284,6 +285,7 @@ export interface Config {
    * address for the messages' links (P23), or null for none.
    */
   routines: {
+    share: number;
     telegram: { tokenFile: string | null; chat: string | null };
     messagesPerDay: number;
     dashboard: string | null;
@@ -374,6 +376,7 @@ export const DEFAULT_CONFIG: Config = {
     spellcheck: ["en-US", "de-DE"],
   },
   routines: {
+    share: 10,
     telegram: { tokenFile: null, chat: null },
     messagesPerDay: 10,
     dashboard: null,
@@ -666,7 +669,13 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
     return routines;
   }
   for (const [key, v] of Object.entries(value)) {
-    if (key === "telegram") {
+    if (key === "share") {
+      if (typeof v === "number" && v >= 0 && v <= 100) routines.share = v;
+      else
+        problems.push(
+          `routines.share must be a percent from 0 to 100, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "telegram") {
       if (v === null) continue;
       if (typeof v !== "object" || Array.isArray(v)) {
         problems.push(

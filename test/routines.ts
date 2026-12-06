@@ -9,7 +9,14 @@
 // kills exactly the units that it started, also when it fails.
 
 import { afterAll, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
@@ -47,6 +54,15 @@ const env: Record<string, string> = {
   AMA_SESSION: session,
 };
 const paths = sessionPaths(session, env);
+// Without a quota snapshot from a dashboard, no run starts (limits.ts).
+await mkdir(env.AMA_RUNTIME_DIR as string, { recursive: true });
+await writeFile(
+  join(env.AMA_RUNTIME_DIR as string, "quota.json"),
+  JSON.stringify({
+    quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+    error: null,
+  }),
+);
 
 afterAll(async () => {
   let ids: string[] = [];
@@ -88,7 +104,7 @@ async function routine(name: string): Promise<void> {
   const folder = await createRoutine(repo, name, env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n---\nFile the thing.\n",
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
   );
   await writeFile(
     join(folder, "watch"),

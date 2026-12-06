@@ -89,6 +89,7 @@ import {
   sessionPaths,
   socketFile,
 } from "./paths.ts";
+import { withRoutineProfile } from "./profiles.ts";
 import { modelQuotaLine } from "./quota.ts";
 import {
   type AgentRecord,
@@ -148,7 +149,9 @@ export const USAGE = `Usage:
       characters after them, or two random words without a name. A start with the ID of an agent that exists
       starts nothing and prints that agent. --profile
       NAME takes a profile of this machine's config.yaml, or the default
-      profile of claude, codex, or pi, whose permission mode asks nothing;
+      profile of claude, codex, or pi, whose permission mode asks nothing,
+      or routine, the lean profile of a routine's runs: Claude Code with a
+      bare config folder in ama's state folder, in the mode that asks;
       --profile - reads the profile from stdin as JSON with harness, name,
       command, args, and env. With --json, the options come from stdin as
       one JSON object, keyed as the flags, and its profile can be such a
@@ -1737,7 +1740,8 @@ async function branchFrom(
 /**
  * A profile of this machine's config.yaml by its name, with its permission
  * mode, or the whole profile, as JSON on stdin for "-" or as the object of
- * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones.
+ * --json, which leaves the mode to the harness. config.yaml's profiles go over the default ones,
+ * and over the routine runs' lean profile, which needs no line there.
  */
 async function readProfile(
   value: unknown,
@@ -1748,7 +1752,7 @@ async function readProfile(
   permissionMode: string | null;
 }> {
   if (typeof value === "string" && value !== "-") {
-    const { profiles } = machineConfig(environment);
+    const profiles = withRoutineProfile(machineConfig(environment).profiles);
     const given = Object.hasOwn(profiles, value) ? profiles[value] : undefined;
     if (!given) {
       throw new UsageError(

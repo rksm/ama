@@ -310,7 +310,13 @@ clippy-profile: claude
 # - permission-mode: the mode of a new agent, or null for the program's own.
 # A profile here replaces the default of its name, and the others stay. A
 # key that a profile leaves out takes the value of the default profile of
-# its harness. For example, a second Claude account:
+# its harness. Every machine also has the profile routine, which no list
+# of profiles shows: the lean profile of a routine's runs, Claude Code in
+# the mode that asks, with a bare config folder in ama's state folder
+# unless its env names CLAUDE_CONFIG_DIR. A profile routine here replaces
+# it as any profile does: it names its harness, takes the left-out keys
+# from that harness's default, such as Claude's mode that asks nothing, and
+# shows in the lists. For example, a second Claude account:
 #   profiles:
 #     claude-work:
 #       harness: claude
@@ -454,8 +460,13 @@ app:
   # spellcheck off.
   spellcheck: [en-US, de-DE]
 
-# This machine's routines (ROUTINES.org).
+# This machine's routines (ROUTINES.org). The tick reads this section from
+# the machine's own config.yaml, where no run can change it.
 routines:
+  # The percent of each quota pool's week that the machine's routines may
+  # take together. Once they took it, no routine starts a run until the
+  # week's calls age out.
+  share: 10
   # The messages to Robert, which this machine sends itself through one
   # Telegram bot and one chat. Without a token file or a chat, a message
   # only goes into the log book, marked as not sent.
