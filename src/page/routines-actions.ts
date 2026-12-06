@@ -7,12 +7,12 @@
 import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
+import { routineKey } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { echo } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
-import { routineKey } from "./routines-text.ts";
 import { store } from "./store.ts";
 
 const HOUR = 3_600_000;

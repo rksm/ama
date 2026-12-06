@@ -19,6 +19,7 @@
 
 import type { Change } from "../server/state.ts";
 import type { LogEntry, RoutineView } from "../view/routines.ts";
+import { routineKey } from "../view/routines.ts";
 import {
   closedAddress,
   conversationAddress,
@@ -51,7 +52,6 @@ import {
   type LogLine,
   logBook,
   quietText,
-  routineKey,
   waits,
 } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";

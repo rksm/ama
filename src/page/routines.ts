@@ -13,9 +13,12 @@
 
 import type { Change } from "../server/state.ts";
 import {
+  logAddress,
   ROUTINE_STATES,
   type RoutineState,
   type RoutineView,
+  routineAddress,
+  routineKey,
 } from "../view/routines.ts";
 import {
   type BufferHandle,
@@ -41,11 +44,8 @@ import {
   clock,
   dollars,
   funnel,
-  logAddress,
   next,
   openRun,
-  routineAddress,
-  routineKey,
   sum,
   trigger,
   weekCost,

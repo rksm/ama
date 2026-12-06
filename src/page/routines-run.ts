@@ -9,17 +9,11 @@
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { RequestView } from "../runner/record.ts";
 import type { RoutineRun, RoutineView, Verdict } from "../view/routines.ts";
+import { logAddress, routineAddress, routineKey } from "../view/routines.ts";
 import { askText } from "../view/view.ts";
 import { esc } from "./html.ts";
 import { routineAction } from "./routines-actions.ts";
-import {
-  clock,
-  dollars,
-  logAddress,
-  routineAddress,
-  routineKey,
-  runOf,
-} from "./routines-text.ts";
+import { clock, dollars, runOf } from "./routines-text.ts";
 import { store } from "./store.ts";
 
 /** A verdict as the block at the end says it. */

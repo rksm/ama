@@ -1,5 +1,5 @@
 // What the Routines pages say about a routine, without DOM code
-// (ROUTINES.org, "The pages"): the addresses, the trigger, the week's funnel
+// (ROUTINES.org, "The pages"): the trigger, the week's funnel
 // and cost, the next check, the log book's days, and what waits for Robert
 // and what is new. The Ledger (routines.ts), the opened routine
 // (routines-open.ts), the log book (routines-log.ts), the overview, and a
@@ -13,6 +13,7 @@ import {
   quietDays,
   type RoutineRun,
   type RoutineView,
+  routineKey,
 } from "../view/routines.ts";
 
 const MIN = 60_000;
@@ -20,20 +21,6 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 /** The span of the Ledger's funnel and cost. */
 export const WEEK = 7 * DAY;
-
-/** A routine's name across the machines: <machine>/<name>. */
-export const routineKey = (r: { machine: string; name: string }) =>
-  `${r.machine}/${r.name}`;
-
-/** The opened routine's address. */
-export const routineAddress = (r: { machine: string; name: string }) =>
-  `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
-
-/** The log book's address: of one routine, or of all with null. */
-export const logAddress = (key: string | null) =>
-  key === null
-    ? "/routines/log"
-    : `/routines/log#routine=${encodeURIComponent(key)}`;
 
 /** A span, such as "5 min", "2 h", or "3 d". */
 export function span(ms: number): string {

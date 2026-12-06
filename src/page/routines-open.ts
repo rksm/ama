@@ -16,6 +16,7 @@ import type { MayKind } from "../server/routines.ts";
 import type { Change } from "../server/state.ts";
 import {
   type CheckLine,
+  logAddress,
   missingLimits,
   type RoutineView,
 } from "../view/routines.ts";
@@ -48,15 +49,7 @@ import {
   talkToKeeper,
   toggleTrial,
 } from "./routines-actions.ts";
-import {
-  clock,
-  dollars,
-  funnel,
-  logAddress,
-  next,
-  span,
-  sum,
-} from "./routines-text.ts";
+import { clock, dollars, funnel, next, span, sum } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 

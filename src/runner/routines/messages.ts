@@ -43,7 +43,9 @@ import {
   type Delivery,
   dayOf,
   type LogEntry,
+  logAddress,
   type RoutineRun,
+  routineAddress,
   runAgentId,
   type TellReason,
 } from "../../view/routines.ts";
@@ -303,7 +305,7 @@ export async function sendDigest(
     await addLines(dir, JOURNAL, [decision]);
     if (decision.to !== "chat" || !post.send) return;
     const link =
-      post.settings.dashboard && `${post.settings.dashboard}/routines/log`;
+      post.settings.dashboard && post.settings.dashboard + logAddress(null);
     const error = await post.send(withLink(decision.text, link)).then(
       () => null,
       (err) => errorMessage(err),
@@ -469,8 +471,7 @@ const countsToLimit = (d: Decision) =>
 /**
  * The page that a message links to on the dashboard (P23): a run's
  * conversation for its question, which keeps it open, else the routine's
- * page. The paths are the pages' (routineAddress in
- * src/page/routines-text.ts on the branch routines-pages). The dashboard
+ * page, by the pages' own paths (src/view/routines.ts). The dashboard
  * names this machine by its host name, as main.ts does, and the machines of
  * its config.yaml by their labels.
  * lessismore: takes the host's name as the machine's label, as Robert's
@@ -487,7 +488,7 @@ export function routineLink(
     return (
       dashboard + conversationAddress(machine, runAgentId(routine, message.run))
     );
-  return `${dashboard}/routines/${encodeURIComponent(machine)}/${encodeURIComponent(routine)}`;
+  return dashboard + routineAddress({ machine, name: routine });
 }
 
 function withLink(text: string, link: string | null): string {
