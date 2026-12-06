@@ -52,14 +52,14 @@ test("an agent link opens the agent's page in the dashboard, without a tab of it
 
 test("a note link shows the note on the notes page, and names no agent", () => {
   expect(reply("See [Relay plan](ama:note:relay-plan-wen8j).")).toBe(
-    '<p data-line="0">See <a href="/old-notes#note=relay-plan-wen8j" data-note="relay-plan-wen8j" title="Note relay-plan-wen8j">Relay plan</a>.</p>\n',
+    '<p data-line="0">See <a href="/notes#heading=id:relay-plan-wen8j" data-note="relay-plan-wen8j" title="Note relay-plan-wen8j">Relay plan</a>.</p>\n',
   );
   expect(reply("[a](ama:note:relay-plan-wen8j)", "storm")).not.toContain(
     "data-agent",
   );
-  // A note's file may have any name, which its link encodes.
+  // A note's ID may hold any character, which its link encodes.
   expect(reply("[a](ama:note:My%20plan)")).toContain(
-    'href="/old-notes#note=My%20plan" data-note="My plan"',
+    'href="/notes#heading=id:My%20plan" data-note="My plan"',
   );
   expect(links("[a](ama:note:relay-plan-wen8j)")).toEqual([
     { label: "a", url: "ama:note:relay-plan-wen8j" },
