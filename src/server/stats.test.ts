@@ -9,6 +9,7 @@ import {
   type Turn,
   type TurnLine,
 } from "../conversation/stats.ts";
+import type { Subagent } from "../conversation/subagents.ts";
 import { ClosedList } from "./closed.ts";
 import { Prices } from "./prices.ts";
 import type { RecordView } from "./records.ts";
@@ -605,4 +606,81 @@ test("a transcript that ends inside a line keeps a closed agent's old scan until
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a closed agent's earlier stint keeps reading a subagent whose read failed", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  const closed = new ClosedList([]);
+  closed.add({
+    closedAt: 10,
+    target: "local",
+    machine: "storm",
+    record: record(
+      "c",
+      {
+        ...claude("two"),
+        earlier: [
+          {
+            conversation: claude("one"),
+            marker: null,
+            start: 0,
+            end: 100,
+            profile: "claude",
+            model: null,
+            switchedAt: 5,
+          },
+        ],
+      },
+      "/p/ama",
+    ),
+    workspaceLabel: null,
+    labels: [],
+    summary: null,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+  });
+  const reads: string[] = [];
+  const stats = new Stats(
+    {},
+    () => {},
+    store,
+    closed,
+    [target],
+    new Prices(null),
+    async (agent) => {
+      const id = `${agent.conversation?.value}${agent.subagent ? `/${agent.subagent}` : ""}`;
+      reads.push(id);
+      // The subagent's first read fails, as when its machine went away.
+      if (id === "one/task" && reads.filter((r) => r === id).length === 1)
+        return null;
+      const at = { one: 0, two: 100, "one/task": 50 }[id] ?? 0;
+      return { lines: byLine(turn(at, id, 10)), reached: 100, end: 100 };
+    },
+    // An earlier stint in "one", then the agent's own in "two".
+    async (conversation) => [
+      { conversation: claude("one"), start: 0, end: 100, at: 0 },
+      { conversation, start: 0, end: 100, at: 0 },
+    ],
+    async ({ conversation }) =>
+      conversation?.value === "one"
+        ? [{ id: "task", lastWrite: 5 } as Subagent]
+        : [],
+  );
+  await stats.refresh();
+  await stats.refresh();
+  await stats.refresh();
+  expect(reads).toEqual(["one", "one/task", "two", "one/task"]);
+  expect(stats.json(PRICES).turns.map((r) => [r[4], r[17]])).toEqual([
+    [Date.parse(time(0)), 0],
+    [Date.parse(time(50)), 2],
+    [Date.parse(time(100)), 0],
+  ]);
 });
