@@ -432,9 +432,11 @@ test("Fetch prices gets the price list, and the models' turns then have a cost",
   expect(await text("#prices-note")).toContain("No price list yet");
   const [, , , , , from, , costBefore] = await row("claude-opus-5-5");
   expect([from, costBefore]).toEqual(["no price", "–"]);
-  // Pi counted its turns' cost itself.
+  // Pi counted its turns' cost itself, and the dedicated Pi cost row matches it.
   const pi = mine.find((t) => t.harness === "pi")?.model ?? "";
   expect((await row(pi))[5]).toBe("the harness's own cost");
+  const piCostBefore = await text('#rows .stat[data-key="piCost"] .value');
+  expect(piCostBefore).toBe((await row(pi))[7] ?? null);
   const before = await cost();
   await js(`document.getElementById("fetch-prices").click()`);
   await until(
@@ -449,6 +451,9 @@ test("Fetch prices gets the price list, and the models' turns then have a cost",
   ]);
   expect((await row("claude-opus-5-5"))[7]).not.toBe("–");
   expect(await cost()).not.toBe(before);
+  expect(await text('#rows .stat[data-key="piCost"] .value')).toBe(
+    piCostBefore,
+  );
   // The CLI's route answers the same prices.
   const prices = (await (
     await fetch(new URL("api/stats/prices", base))

@@ -136,6 +136,13 @@ const ENTRIES = [
         harness: "pi",
         profile: { name: "pi", command: "pi", args: [], env: {} },
         context: { tokens: 120_000, window: 1_000_000 },
+        cost: {
+          usd: 0.042,
+          input: 12_000,
+          cacheRead: 8_000,
+          cacheWrite: 0,
+          output: 500,
+        },
         conversation: {
           source: "ama:pi",
           agent: "pi",
@@ -651,6 +658,15 @@ test("RET opens the entry's conversation, read-only, and q there goes back to it
     false,
     "context12%120k of 1000k",
     "Context: 120k of 1000k. 120,000 of 1,000,000 tokens in the model's context window, after its newest call",
+  ]);
+  expect(
+    await js<[boolean, string, string]>(
+      `(() => { const c = document.getElementById("cost"); return [c.hidden, c.textContent, c.title]; })()`,
+    ),
+  ).toEqual([
+    false,
+    "cost$0.042",
+    "Session cost: $0.042\nTokens: 12.0k in, 8,000 cache read, 500 out",
   ]);
   // No panel: RET has nowhere to go.
   await press("RET");

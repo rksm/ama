@@ -15,7 +15,7 @@ The harnesses that run are those that `flake.lock` pins, through the input `llm-
 |-------------|----------|-------------------------------------------------------|------------|
 | Claude Code | `claude` | 2.1.327, through the Agent SDK 0.3.327, 2.1.329 for the streamed reply, 2.1.331 (SDK 0.3.331) for the harness switch, and 2.1.332 (SDK 0.3.332) with OmniSession 0.10.7 for Antigravity switches (`just live-harnesses`); 2.1.337 (SDK 0.3.337) for merges and for `canUseTool` in `bypassPermissions` | 2026-12-05 |
 | Codex       | `codex`  | 0.169.1, `codex app-server`, 0.170.0 for the streamed reply, 0.171.0 for the harness switch, and 0.172.0 (`just live-harnesses` + OmniSession 0.10.7 Antigravity switches), also for merges | 2026-12-05 |
-| Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply, 1.6.0 for choice questions and the harness switch, and 1.7.0 (`just live-harnesses`); 1.8.0 for merges only | 2026-12-05 |
+| Pi          | `pi`     | 1.5.2, `pi --mode rpc`, also for the streamed reply, 1.6.0 for choice questions and the harness switch, and 1.7.0 (`just live-harnesses`); 1.8.0 for merges, `get_session_stats` cost, and `entry_appended` | 2026-12-06 |
 | Grok        | `grok`   | 1.0, transcripts of closed agents from before the move from Herdr only | 2026-11-03 |
 | Antigravity | `antigravity` | 1.5.16, `agy acp` (ACP v1), and its `transcript_full.jsonl`; 1.5.17 through CLIProxyAPI's model gateway for the models, a turn, a permission, choice questions (`elicitation/create`), edits/images, rewind/fork/edit, `session/list`, streamed replies, session lookup by ID, and errors; 1.5.18 (`just live-harnesses` + scratch ACP check); 1.5.20 with OmniSession 0.10.7 for Claude Code and Codex switches in all four directions (`just live-harnesses`) | 2026-11-29 |
 
@@ -67,7 +67,8 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Switch the model                           | yes     | yes         | yes     | yes         | `set`: `setModel()`; the next `turn/start`; `set_model`; `session/set_config_option` |
 | Switch the effort                          | yes     | yes         | yes     | yes         | `set`: `applyFlagSettings`; the next `turn/start`; `set_thinking_level`; `session/set_config_option` |
 | Permission modes                           | yes     | yes         | n/a     | n/a         | `setPermissionMode()`; `CODEX_MODES`; Pi refuses one; agy runs with `--dangerously-skip-permissions` |
-| How full the context is                    | yes     | partial     | yes     | yes         | `getContextUsage()`; `thread/tokenUsage/updated`; `readContext` in `pi.ts`; `usage_update` |
+| How full the context is                    | yes     | partial     | yes     | yes         | `getContextUsage()`; `thread/tokenUsage/updated`; `readStats` in `pi.ts`; `usage_update` |
+| Session cost in the record                 | no      | no          | yes     | no          | `readStats` (`get_session_stats` + `entry_appended` `usage`) in `src/runner/pi.ts` |
 | Rewind to a prompt                         | yes     | yes         | yes     | yes         | `resumeSessionAt`; `thread/revert`; the extension `EXTENSION` in `pi.ts`; `cutAntigravityDb` + restart in `antigravity.ts` |
 | Restore files on a rewind                  | yes     | n/a         | n/a     | no          | `rewindFiles()` in `claude.ts`; the others refuse it                     |
 | Side question                              | yes     | yes         | yes     | yes         | `side` of each adapter: Claude's `askSideQuestion` (`/btw`); an ephemeral, read-only `thread/fork`; the extension's `/ama-side` in `pi.ts`, which a Pi from before it lacks; `askSide` in `antigravity.ts`, an agy of its own on a copy, in a mount namespace on Linux to keep the cache |
@@ -144,12 +145,13 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Transcript lookup from the conversation     | yes    | yes   | yes     | yes         | `configFolder`, `findTranscript` in `src/conversation/read.ts`        |
 | Last activity                               | yes    | yes   | yes     | yes         | `readTranscript` in `src/ai/transcript.ts`, `src/server/activity.ts`  |
 | How full the context is                     | yes    | yes   | yes     | yes         | the record's `context`                                                |
+| Session cost in the conversation mode line  | no     | no    | yes     | no          | the record's `cost`, `renderCost` in `src/page/conversation.ts`       |
 | AI summary of the agent                     | yes    | yes   | yes     | not checked | `summaryItems` in `read.ts`                                           |
 | Stats: a turn's times, prompt, and tool calls | yes | yes | yes | yes | `foldTurns` in `src/conversation/stats.ts`, over each parser's items |
 | Stats: a turn's tokens, with the cache's share | yes | yes | yes | partial | the `spent` of each parser's `usage` item |
 | Stats: a turn's model and effort            | yes    | yes   | partial | partial     | `spent`, and for Codex the `model` item of its turn context           |
 | Stats: API errors                           | yes    | no    | partial | no          | the dividers "API error" and "Error"                                  |
-| Stats: the harness's own cost               | n/a    | n/a   | yes     | n/a         | `spent.cost` in `src/conversation/pi.ts`                              |
+| Stats: the harness's own cost               | n/a    | n/a   | yes     | n/a         | `spent.cost` and `spend` items (`compaction`, `branch_summary`, `usage`, `toolResult.usage`, aborted/errored calls) in `src/conversation/pi.ts` |
 | Stats: a read takes only the new lines      | yes    | yes   | no      | no          | `readsOn`, `readTurnItems` in `src/conversation/stats.ts`             |
 | Clippy's group watch: `ama watch` in a background monitor, whose lines wake the idle agent | yes | not checked | not checked | not checked | `src/group-watch.ts`, the skill `clippy`, `docs/clippy/monitor-check.org` |
 | Task list and its progress                  | partial | no   | no      | yes         | `src/conversation/tasks.ts`, `readTasks` in `read.ts`                 |

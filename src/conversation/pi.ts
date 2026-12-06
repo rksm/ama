@@ -4,7 +4,7 @@
 // a tree through `id` and `parentId`. The page shows the lines in file order,
 // so an abandoned branch stays where Pi wrote it, inside a rewind fold.
 
-import { type Image, type Item, image } from "./entries.ts";
+import { type Image, type Item, image, type Spent } from "./entries.ts";
 import { markerDivider, PI_MARKER_TYPE, PI_MERGE_TYPE } from "./marker.ts";
 
 type Block = {
@@ -62,6 +62,8 @@ type PiLine = {
   message?: Message;
   // compaction, branch_summary
   summary?: string;
+  // usage entry, compaction, branch_summary
+  usage?: Message["usage"];
   // custom_message
   customType?: string;
   content?: Content;
@@ -73,25 +75,36 @@ export function piItems(line: unknown, _previous: unknown): Item[] {
   const time = l.timestamp ?? null;
   const items: Item[] = [];
   switch (l.type) {
-    case "branch_summary":
+    case "branch_summary": {
       items.push({
         kind: "divider",
         label: "Branch summary",
         text: l.summary ?? "",
         time,
       });
+      const spent = piSpent(l.usage);
+      if (spent) items.push({ kind: "spend", spent, time });
       break;
+    }
     case "message":
       if (l.message) items.push(...messageItems(l.message, l.id ?? "", time));
       break;
-    case "compaction":
+    case "compaction": {
       items.push({
         kind: "divider",
         label: "Compacted",
         text: l.summary ?? "",
         time,
       });
+      const spent = piSpent(l.usage);
+      if (spent) items.push({ kind: "spend", spent, time });
       break;
+    }
+    case "usage": {
+      const spent = piSpent(l.usage);
+      if (spent) items.push({ kind: "spend", spent, time });
+      break;
+    }
     // An extension's message to the model. Pi's own view hides it when
     // `display` is false, but the page hides all context unless asked, so
     // it shows each one as context.
@@ -189,6 +202,8 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
       }
       if (m.stopReason === "aborted") {
         items.push({ kind: "divider", label: "Interrupted", text: "", time });
+        const spent = piSpent(m.usage);
+        if (spent) items.push({ kind: "spend", spent, time });
       } else if (m.stopReason === "error") {
         items.push({
           kind: "divider",
@@ -196,6 +211,8 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
           text: m.errorMessage ?? "",
           time,
         });
+        const spent = piSpent(m.usage);
+        if (spent) items.push({ kind: "spend", spent, time });
       } else if (m.usage?.totalTokens && m.provider && m.model) {
         // Pi's own count leaves out interrupted and failed calls too.
         items.push({
@@ -218,8 +235,8 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
       }
       return items;
     }
-    case "toolResult":
-      return [
+    case "toolResult": {
+      const items: Item[] = [
         {
           kind: "result",
           id: m.toolCallId ?? "",
@@ -232,6 +249,11 @@ function messageItems(m: Message, id: string, time: string | null): Item[] {
           time,
         },
       ];
+      // Tool results can carry usage when the tool performed nested model work.
+      const spent = piSpent(m.usage);
+      if (spent) items.push({ kind: "spend", spent, time });
+      return items;
+    }
     // A shell command that the user ran with `!`. It has no call ID, so the
     // call and its result share the line's ID.
     case "bashExecution":
@@ -294,6 +316,30 @@ function context(
     label: customType ?? "custom",
     text: textOf(content),
     time,
+  };
+}
+
+/**
+ * Non-context spend from a Pi usage object (compaction, branch summary,
+ * `usage` entry, `toolResult.usage`, or aborted/errored assistant message).
+ * Carries no `model`, so nested/extension models never overwrite `turn.model`.
+ */
+function piSpent(usage: Message["usage"]): Spent | null {
+  if (!usage) return null;
+  const input = usage.input ?? 0;
+  const cacheRead = usage.cacheRead ?? 0;
+  const cacheWrite = usage.cacheWrite ?? 0;
+  const output = usage.output ?? 0;
+  const cost = usage.cost?.total;
+  if (!input && !cacheRead && !cacheWrite && !output && cost === undefined) {
+    return null;
+  }
+  return {
+    input,
+    cacheRead,
+    cacheWrite,
+    output,
+    ...(cost !== undefined && { cost }),
   };
 }
 

@@ -317,3 +317,59 @@ test("open agents without turns or a conversation still appear with their lifecy
   ]);
   expect(json.turns).toEqual([]);
 });
+
+test("a closed scan from before SCAN_VERSION rescans once and then stays cached", async () => {
+  const target = { id: "local", label: "storm", ssh: null };
+  const store = {
+    state: () => ({
+      targets: [{ id: "local", status: "online", agents: [] }],
+    }),
+    agentLabels: () => [],
+    subAgents: () => [],
+  } as unknown as Store;
+  const closed = new ClosedList([]);
+  closed.add({
+    closedAt: 10,
+    target: "local",
+    machine: "storm",
+    record: {
+      ...record(
+        "p",
+        { agent: "pi", kind: "path", value: "/p.jsonl" },
+        "/p/ama",
+      ),
+      harness: "pi",
+    } as unknown as RecordView,
+    workspaceLabel: null,
+    labels: [],
+    summary: null,
+    manualStatus: null,
+    lastActivity: null,
+    outdated: false,
+  });
+  const reads: string[] = [];
+  const stats = new Stats(
+    {
+      "local|pi|/p.jsonl": {
+        reached: 100,
+        fold: { turns: [], last: null, named: null },
+        closedAt: 10,
+        subagents: [],
+      },
+    },
+    () => {},
+    store,
+    closed,
+    [target],
+    new Prices(null),
+    async (agent) => {
+      reads.push(agent.conversation?.value ?? "");
+      return { items: turn(20, "pi", 100), reached: 100 };
+    },
+    async (conversation) => [{ conversation, start: 0, end: 100, at: 0 }],
+    async () => [],
+  );
+  await stats.refresh();
+  await stats.refresh();
+  expect(reads).toEqual(["/p.jsonl"]);
+});

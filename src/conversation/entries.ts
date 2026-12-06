@@ -155,6 +155,12 @@ export type Item = { time: string | null } & (
    */
   | ({ kind: "usage"; model: string | null; spent?: Spent } & ContextUse)
   /**
+   * Non-context model spend, such as Pi's idle cache warming, compaction,
+   * branch-summary, or nested tool-result usage. Stats folds it into the
+   * active turn without stretching `turn.took` or touching context fullness.
+   */
+  | { kind: "spend"; spent: Spent }
+  /**
    * The model and effort of the model calls that follow, where the harness
    * names them in a line of their own, as Codex does for each turn. The
    * stats read it (stats.ts). The page shows no such entry.
@@ -191,9 +197,11 @@ export type Merge = MergeMarker & { as: "history" | "prompt" };
 
 /** Whether the page shows the item: all but those that only the server reads. */
 export function isShown(item: Item): item is Shown {
-  return item.kind !== "usage" && item.kind !== "model";
+  return (
+    item.kind !== "usage" && item.kind !== "model" && item.kind !== "spend"
+  );
 }
-type Shown = Exclude<Item, { kind: "usage" | "model" }>;
+type Shown = Exclude<Item, { kind: "usage" | "model" | "spend" }>;
 
 /**
  * The images of a prompt or tool result that were too large to come with

@@ -219,3 +219,31 @@ test("a conversation's marker and earlier stints read back, and malformed ones s
     );
   }
 });
+
+test("a record reads with and without its session cost, and a malformed cost says so", async () => {
+  const withCost = {
+    ...newRecord(),
+    cost: {
+      usd: 0.042,
+      input: 1200,
+      cacheRead: 800,
+      cacheWrite: 0,
+      output: 150,
+    },
+  };
+  await writeRecord(dir, withCost);
+  expect(await readRecord(dir)).toEqual(withCost);
+
+  for (const bad of [
+    { usd: -1, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    { usd: 0.1, input: 1.5, cacheRead: 0, cacheWrite: 0, output: 0 },
+    { usd: "0.1", input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    null,
+  ]) {
+    await writeFile(
+      join(dir, "agent.json"),
+      JSON.stringify({ ...newRecord(), cost: bad }),
+    );
+    await expect(readRecord(dir)).rejects.toThrow("has bad fields: cost");
+  }
+});

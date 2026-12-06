@@ -79,6 +79,7 @@ import {
   windowLabel,
   windowShort,
 } from "../view/quota.ts";
+import { fmt } from "../view/stats.ts";
 import {
   age,
   buildView,
@@ -310,6 +311,7 @@ const MARKUP = `
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      <span class="segment" id="cost" hidden></span>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
@@ -393,10 +395,11 @@ const NOTICE_MS = 6_000;
 /**
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
- * counts, its word "context", the MCP issues' words (or the MCP button without issues), and its gauge go; the folder shows its last
- * part; the workspace goes; the model drops its effort, and then shows its
- * name short; the labels go; the status drops the agent's state, as on a
- * phone; and the agent's name ends in an ellipsis.
+ * counts, its word "context", the quota's and session cost's words, the MCP
+ * issues' words (or the MCP button without issues), and the gauges go; the
+ * folder shows its last part; the workspace goes; the model drops its effort,
+ * and then shows its name short; the labels go; the status drops the agent's
+ * state, as on a phone; and the agent's name ends in an ellipsis.
  */
 const FIT_STEPS = [
   "tokens",
@@ -1809,6 +1812,44 @@ export function openConversation(
     }
 
     /**
+     * The session cost of a Pi agent, in the quota's place while no pool
+     * serves its model (BRIEF.org, "Agent conversation page").
+     */
+    function renderCost(now: number): void {
+      const segment = byId("cost");
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const cost = agent
+        ? (agent.record.runner.cost ?? null)
+        : closed && subagentId === null
+          ? (closedEntry?.cost ?? null)
+          : null;
+      const model = agent
+        ? (agent.model?.model ?? agent.record.runner.model ?? null)
+        : closed && subagentId === null
+          ? (closedEntry?.model?.model ?? null)
+          : null;
+      const hasPool = Boolean(
+        model && store.quota && modelQuota(store.quota, model, now),
+      );
+      segment.hidden = !cost || !(cost.usd > 0) || hasPool;
+      if (segment.hidden || !cost) return;
+      segment.replaceChildren(
+        el("span", "cost-label wide", "cost"),
+        fmt.usd(cost.usd),
+      );
+      const exact = cost.usd.toFixed(6).replace(/(\.\d{2,}?)0+$/, "$1");
+      const tokens = [
+        cost.input ? `${fmt.num(cost.input)} in` : "",
+        cost.cacheRead ? `${fmt.num(cost.cacheRead)} cache read` : "",
+        cost.cacheWrite ? `${fmt.num(cost.cacheWrite)} cache write` : "",
+        cost.output ? `${fmt.num(cost.output)} out` : "",
+      ].filter(Boolean);
+      segment.title = tokens.length
+        ? `Session cost: $${exact}\nTokens: ${tokens.join(", ")}`
+        : `Session cost: $${exact}`;
+    }
+
+    /**
      * The quota of the agent's pool: the mode line's segment shows the
      * pool's week, or the window that Robert picked, and "out until" first
      * while no account serves the model. A window with less than 10% left
@@ -1823,6 +1864,7 @@ export function openConversation(
       const shown = found && shownWindow(found.quota, savedQuotaWindow());
       segment.hidden = !found || (!shown && !found.quota.out);
       warning.hidden = true;
+      renderCost(now);
       if (!found || segment.hidden) return;
       const { model, quota } = found;
       const name = poolName(quota.provider);
@@ -4503,6 +4545,7 @@ export function openConversation(
         byId("mcp"),
         byId("context"),
         byId("quota"),
+        byId("cost"),
         byId("subagents-button"),
       ];
       const line = byId("dock-line");

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { forPage, type Item } from "./entries.ts";
+import { forPage, type Item, isShown } from "./entries.ts";
 import { piItems } from "./pi.ts";
 
 // An invented session. Line n has the ID "a00000nn" and the time 09:nn.
@@ -19,7 +19,7 @@ const lines: unknown[] = readFileSync(
  */
 const itemsAt = (n: number) =>
   piItems(lines[n - 1], lines[n - 2])
-    .filter((i) => i.kind !== "usage")
+    .filter(isShown)
     .map(forPage);
 const time = (n: number) =>
   `2026-10-30T09:${String(n).padStart(2, "0")}:00.000Z`;
@@ -305,4 +305,71 @@ test("a command that the user ran says whether Pi kept it from the model", () =>
     )[0];
   expect(command()).toMatchObject({ byUser: "seen" });
   expect(command(true)).toMatchObject({ byUser: "hidden" });
+});
+
+test("non-assistant Pi usage entries emit hidden spend items without a model", () => {
+  const usage = {
+    input: 100,
+    output: 20,
+    cacheRead: 500,
+    cacheWrite: 10,
+    totalTokens: 630,
+    cost: { total: 0.0025 },
+  };
+  const expected: Item = {
+    kind: "spend",
+    spent: {
+      input: 100,
+      cacheRead: 500,
+      cacheWrite: 10,
+      output: 20,
+      cost: 0.0025,
+    },
+    time: time(30),
+  };
+  const cases = [
+    {
+      type: "usage",
+      kind: "cache_warm",
+      model: "other/model",
+      usage,
+      timestamp: time(30),
+    },
+    { type: "compaction", summary: "short", usage, timestamp: time(30) },
+    { type: "branch_summary", summary: "branch", usage, timestamp: time(30) },
+    {
+      type: "message",
+      timestamp: time(30),
+      message: { role: "toolResult", toolCallId: "t1", content: "ok", usage },
+    },
+    {
+      type: "message",
+      timestamp: time(30),
+      message: {
+        role: "assistant",
+        stopReason: "aborted",
+        content: [],
+        model: "other/model",
+        usage,
+      },
+    },
+    {
+      type: "message",
+      timestamp: time(30),
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "boom",
+        content: [],
+        usage,
+      },
+    },
+  ];
+  for (const line of cases) {
+    const items = piItems(line, undefined);
+    const spend = items.find((i) => i.kind === "spend");
+    expect(spend).toEqual(expected);
+    expect(isShown(expected)).toBe(false);
+    expect(items.some((i) => i.kind === "usage")).toBe(false);
+  }
 });
