@@ -322,17 +322,39 @@ test("the tick runs only the last commit's scripts, from a copy that a run's com
   expect(await routineCommand(["commit", "bike-watch"], m.env)).toBe(1);
 });
 
-/** What `work` prints on stdout. */
-async function captured(work: () => Promise<unknown>): Promise<string> {
-  const log = console.log;
+test("a problem that lasts prints when it starts and when it ends, not at each tick", async () => {
+  const folder = await routine(`every: 5m\n${LIMITS}`, "true");
+  const good = await Bun.file(join(folder, "ROUTINE.md")).text();
+  await writeFile(join(folder, "ROUTINE.md"), "no settings\n");
+  await git(m.repo, ["commit", "-qam", "break it"], m.env);
+  const ticks = async () =>
+    captured(() => tickRoutine(m, "bike-watch", seams), "error");
+  expect(await ticks()).toStartWith(
+    "bike-watch: the last commit's ROUTINE.md, line 1:",
+  );
+  expect(await ticks()).toBe("");
+  await writeFile(join(folder, "ROUTINE.md"), good);
+  await git(m.repo, ["commit", "-qam", "fix it"], m.env);
+  expect(await ticks()).toStartWith(
+    "bike-watch: ended: the last commit's ROUTINE.md, line 1:",
+  );
+  expect(await ticks()).toBe("");
+});
+
+/** What `work` prints on stdout, or with "error" on stderr. */
+async function captured(
+  work: () => Promise<unknown>,
+  stream: "log" | "error" = "log",
+): Promise<string> {
+  const print = console[stream];
   let out = "";
-  console.log = (text: string) => {
+  console[stream] = (text: string) => {
     out += `${text}\n`;
   };
   try {
     await work();
   } finally {
-    console.log = log;
+    console[stream] = print;
   }
   return out;
 }

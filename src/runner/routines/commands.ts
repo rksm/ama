@@ -92,6 +92,8 @@ export const USAGE = `Usage:
       commit, and runs watch and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
+      It prints a routine's problem when it starts and when it ends, and
+      exits with 1 only when one started.
   ama routine done quiet|done|needs-you|failed [LINE...]
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
@@ -361,9 +363,9 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async tick(m) {
-    const problems = await tick(m);
-    for (const problem of problems) console.error(problem);
-    return problems.length > 0 ? 1 : 0;
+    // The tick printed each problem that started; one that lasts is no new failure.
+    const started = await tick(m);
+    return started.length > 0 ? 1 : 0;
   },
 };
 

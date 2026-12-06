@@ -164,9 +164,7 @@ async function takeOutbox(
 ): Promise<(() => Promise<void>)[]> {
   const { requests, problems } = await readOutbox(outboxDir(ctx.state, run.n));
   for (const problem of problems) {
-    console.error(
-      `${ctx.name} run ${run.n}: a request that ama refused: ${problem}`,
-    );
+    ctx.problems.push(`run ${run.n}: a request that ama refused: ${problem}`);
   }
   const removes: (() => Promise<void>)[] = [];
   for (const { request, done } of requests) {
@@ -223,8 +221,10 @@ async function lookAt(
   if (ended) {
     if (agent && !agent.closed) {
       // The run closes itself at its turn's end; one that stays open, or
-      // works on past its minutes, closes now.
-      if (isIdle(agent) || overTime) await closeAgent(ctx, run.agent);
+      // works on past its minutes, closes now. Not in the tick that took
+      // its verdict: the agent was read before, and closes at once then.
+      if (run.endedAt !== now && (isIdle(agent) || overTime))
+        await closeAgent(ctx, run.agent);
       return false;
     }
     // The run stays open until its commit works, so a failed commit runs again at the next tick.
@@ -428,7 +428,7 @@ async function finishRun(
     await addLog(ctx.state, log);
     return true;
   } catch (err) {
-    console.error(`${ctx.name} run ${run.n}: no commit: ${errorMessage(err)}`);
+    ctx.problems.push(`run ${run.n}: no commit: ${errorMessage(err)}`);
     return false;
   }
 }
@@ -630,7 +630,8 @@ async function prompt(
  */
 async function closeAgent(ctx: RoutineContext, id: string): Promise<void> {
   await send(sessionPaths(ctx.session, ctx.env), id, { type: "close" }).catch(
-    (err) => console.error(`the close of ${id} failed: ${errorMessage(err)}`),
+    (err) =>
+      ctx.problems.push(`the close of ${id} failed: ${errorMessage(err)}`),
   );
 }
 
