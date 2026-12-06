@@ -27,17 +27,18 @@ import {
   weekOf,
 } from "../../view/routines.ts";
 import { send } from "../commands.ts";
-import { type Env, sessionPaths } from "../paths.ts";
+import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
-import { writeWhole } from "../record.ts";
 import { SELF, shownRecord } from "../units.ts";
-import { git } from "./git.ts";
+import { parseRoutine, ROUTINE_FILE } from "./files.ts";
+import { commitPaths, git, withRepo } from "./git.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
   addLog,
   crashPoint,
   readRun,
+  writeChange,
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
@@ -57,7 +58,18 @@ export async function startRun(
   seams: Seams,
   now: number,
 ): Promise<RoutineRecord> {
-  const n = record.runs + 1;
+  let n = record.runs + 1;
+  // A number whose agent exists without the run's file belongs to an older
+  // agent, such as one from before a lost state folder: the run skips it.
+  // The run's file comes first, so a start that a crash cut keeps its number.
+  while (
+    !(await readRun(ctx.state, n)) &&
+    existsSync(
+      agentDir(sessionPaths(ctx.session, ctx.env), runAgentId(ctx.name, n)),
+    )
+  ) {
+    n++;
+  }
   const events: RoutineEvent[] = record.waiting.map((e) => ({
     ...e,
     fate: {
@@ -71,11 +83,10 @@ export async function startRun(
     n,
     agent: runAgentId(ctx.name, n),
     events,
-    planned: first
-      ? ((first.line.planned as number | undefined) ?? first.at)
-      : now,
+    planned: first?.planned ?? now,
     checked: first?.at ?? now,
     startedAt: now,
+    workSince: now,
     endedAt: null,
     verdict: null,
     line: null,
@@ -124,12 +135,19 @@ export async function lookAtRun(
   if (record.openRun === null) return record;
   const run = await readRun(ctx.state, record.openRun);
   if (!run) return { ...record, openRun: null };
+  // The agent first, then the outbox: a verdict that the run wrote before
+  // its turn's end is then always seen with that end.
+  const agent = await shownRecord(ctx.session, run.agent, ctx.env);
   const taken = await takeOutbox(ctx, run, seams, now);
-  const done = await lookAt(ctx, run, settings, sandbox, seams, now);
-  await writeRun(ctx.state, run);
-  // Only now, with the run's file written, do the requests go.
-  for (const remove of taken) await remove();
-  return done ? { ...record, openRun: null } : record;
+  try {
+    const done = await lookAt(ctx, run, agent, settings, sandbox, seams, now);
+    return done ? { ...record, openRun: null } : record;
+  } finally {
+    // Also after a problem: the run's file keeps what the outbox gave.
+    await writeRun(ctx.state, run);
+    // Only now, with the run's file written, do the requests go.
+    for (const remove of taken) await remove();
+  }
 }
 
 /**
@@ -146,9 +164,7 @@ async function takeOutbox(
 ): Promise<(() => Promise<void>)[]> {
   const { requests, problems } = await readOutbox(outboxDir(ctx.state, run.n));
   for (const problem of problems) {
-    console.error(
-      `${ctx.name} run ${run.n}: a request that ama refused: ${problem}`,
-    );
+    ctx.problems.push(`run ${run.n}: a request that ama refused: ${problem}`);
   }
   const removes: (() => Promise<void>)[] = [];
   for (const { request, done } of requests) {
@@ -188,81 +204,95 @@ async function takeOutbox(
   return removes;
 }
 
-/** Changes `run` as its agent needs. Returns true once the run is over. */
+/**
+ * Changes `run` as its agent, read just before, needs. Returns true once
+ * the run is over and its changes are committed.
+ */
 async function lookAt(
   ctx: RoutineContext,
   run: RoutineRun,
+  agent: AgentRecord | null,
   settings: RoutineSettings | null,
   sandbox: SandboxEntry,
   seams: Seams,
   now: number,
 ): Promise<boolean> {
-  const agent = await shownRecord(ctx.session, run.agent, ctx.env);
   const ended = run.verdict !== null && run.verdict !== "needs-you";
   const fail = async (line: string) => {
     await setVerdict(ctx, run, "failed", line, seams, now);
     if (agent && !agent.closed) await closeAgent(ctx, run.agent);
   };
+  const maxMinutes = settings?.run.maxMinutes ?? null;
+  const overTime =
+    maxMinutes !== null && now - run.workSince > maxMinutes * 60_000;
 
   if (ended) {
     if (agent && !agent.closed) {
-      // The run closes itself at its turn's end; one that stays open closes now.
-      if (isIdle(agent)) await closeAgent(ctx, run.agent);
+      // The run closes itself at its turn's end; one that stays open, or
+      // works on past its minutes, closes now. Not in the tick that took
+      // its verdict: the agent was read before, and closes at once then.
+      if (run.endedAt !== now && (isIdle(agent) || overTime))
+        await closeAgent(ctx, run.agent);
       return false;
     }
-    await finishRun(ctx, run, now);
-    return true;
+    // The run stays open until its commit works, so a failed commit runs again at the next tick.
+    return finishRun(ctx, run, now);
   }
   if (!agent) {
     if (!settings) {
       await fail(
         "its routine's file does not parse, so its agent cannot start",
       );
-      await finishRun(ctx, run, now);
-      return true;
+      return finishRun(ctx, run, now);
     }
     try {
       await startAgent(ctx, run, settings, sandbox);
     } catch (err) {
+      await fail(`its agent did not start: ${errorMessage(err)}`);
+      return finishRun(ctx, run, now);
+    }
+    crashPoint(ctx.env, "start");
+    const started = await shownRecord(ctx.session, run.agent, ctx.env);
+    if (started?.routine?.name !== ctx.name || started.routine.run !== run.n) {
+      // A start with an ID that exists starts nothing (F1): an agent of
+      // that ID that is not this run stays as it is.
       await setVerdict(
         ctx,
         run,
         "failed",
-        `its agent did not start: ${errorMessage(err)}`,
+        `the agent ${run.agent} is not this run`,
         seams,
         now,
       );
-      await finishRun(ctx, run, now);
-      return true;
+      return finishRun(ctx, run, now);
     }
-    crashPoint(ctx.env, "start");
-    return lookAt(ctx, run, settings, sandbox, seams, now);
+    return lookAt(ctx, run, started, settings, sandbox, seams, now);
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
       await fail("its agent closed without a verdict");
     } else if (run.resumes === 0) {
+      // Written before the resume, so a crash in it resumes no second time.
       run.resumes = 1;
+      run.workSince = now;
+      await writeRun(ctx.state, run);
       try {
         await amaCommand(ctx, ["agent", "resume", run.agent]);
-        await prompt(ctx, run.agent, resumeNote(ctx.name, run.n));
+        await prompt(
+          ctx,
+          run.agent,
+          agent.turns === 0
+            ? firstPrompt(ctx, run)
+            : resumeNote(ctx.name, run.n),
+        );
       } catch (err) {
         await fail(`its agent did not resume: ${errorMessage(err)}`);
       }
-      return false;
     } else {
       await fail(
         `its agent ended twice without a verdict: ${agent.closed.reason}`,
       );
     }
-    return false;
-  }
-  const maxMinutes = settings?.run.maxMinutes ?? null;
-  if (maxMinutes !== null && now - run.startedAt > maxMinutes * 60_000) {
-    await send(sessionPaths(ctx.session, ctx.env), run.agent, {
-      type: "interrupt",
-    });
-    await fail(`it ran longer than its ${maxMinutes} minutes`);
     return false;
   }
   if (agent.requests.length > 0) {
@@ -292,6 +322,15 @@ async function lookAt(
     run.line = null;
     run.askedSeq = null;
     run.reminded = null;
+    run.workSince = now;
+    return false;
+  }
+  if (overTime) {
+    await send(sessionPaths(ctx.session, ctx.env), run.agent, {
+      type: "interrupt",
+    });
+    await fail(`it ran longer than its ${maxMinutes} minutes`);
+    return false;
   }
   if (!isIdle(agent)) return false;
   if (agent.turns === 0) {
@@ -388,19 +427,25 @@ async function startAgent(
 
 /**
  * Ends the run: ama commits what it changed in the routine's folder, and
- * undoes a change of a closed file, which becomes a request (P18).
+ * undoes a change of a closed file, which becomes a request (P18). Returns
+ * whether that worked.
  */
 async function finishRun(
   ctx: RoutineContext,
   run: RoutineRun,
   now: number,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    const { commit, log } = await commitRun(ctx, run, now);
-    run.commit = commit;
+    const repo = join(ctx.folder, "..");
+    const { commit, log } = await withRepo(repo, () =>
+      commitRun(ctx, run, now),
+    );
+    run.commit = commit ?? run.commit;
     await addLog(ctx.state, log);
+    return true;
   } catch (err) {
-    console.error(`${ctx.name} run ${run.n}: no commit: ${errorMessage(err)}`);
+    ctx.problems.push(`run ${run.n}: no commit: ${errorMessage(err)}`);
+    return false;
   }
 }
 
@@ -417,6 +462,11 @@ function writable(routine: string, path: string): boolean {
  * undoes its changes of every other file, each of which becomes a script
  * change that waits for Robert (D14, P25). Returns the commit, or null when
  * the run changed nothing that stays.
+ *
+ * lessismore: every change in the working folder counts as the run's, also
+ * one that Robert or the keeper left uncommitted (`ama routine commit`): a
+ * script change becomes a request with its diff, and a memory.md change
+ * goes into the run's commit. Revisit when the keeper edits while runs are open.
  */
 export async function commitRun(
   ctx: RoutineContext,
@@ -426,7 +476,8 @@ export async function commitRun(
   const repo = join(ctx.folder, "..");
   if (!existsSync(join(repo, ".git"))) return { commit: null, log: [] };
   const name = ctx.name;
-  await git(repo, ["add", "-A", "--", name], ctx.env);
+  // Also a file that a .gitignore of the run's would hide.
+  await git(repo, ["add", "-A", "-f", "--", name], ctx.env);
   const changed = (
     await git(
       repo,
@@ -436,18 +487,21 @@ export async function commitRun(
   )
     .split("\0")
     .filter(Boolean);
+  // A ROUTINE.md that no longer parses would stop the routine's checks: it
+  // goes back as a closed file does, and waits for Robert as a change.
+  const routineFile = join(name, ROUTINE_FILE);
+  const parses = await Bun.file(join(repo, routineFile))
+    .text()
+    .then((text) => {
+      parseRoutine(text);
+      return true;
+    })
+    .catch(() => false);
+  const stays = (path: string) =>
+    writable(name, path) && (path !== routineFile || parses);
   const log: LogEntry[] = [];
-  for (const path of changed.filter((p) => !writable(name, p))) {
+  for (const path of changed.filter((p) => !stays(p))) {
     const diff = await git(repo, ["diff", "--cached", "--", path], ctx.env);
-    await git(repo, ["reset", "--quiet", "--", path], ctx.env);
-    const tracked = await git(
-      repo,
-      ["ls-tree", "--name-only", "HEAD", "--", path],
-      ctx.env,
-    );
-    if (tracked.trim())
-      await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
-    else await rm(join(repo, path), { force: true, recursive: true });
     const file = relative(name, path);
     const change: ScriptChange = {
       id: `r${run.n}-${crypto.randomUUID().slice(0, 8)}`,
@@ -460,8 +514,17 @@ export async function commitRun(
       state: "asks",
       commit: null,
     };
-    await mkdir(join(ctx.state, "changes"), { recursive: true });
-    await writeWhole(join(ctx.state, "changes", `${change.id}.json`), change);
+    // The change's file first, so a crash before the undo loses no change.
+    await writeChange(ctx.state, change);
+    await git(repo, ["reset", "--quiet", "--", path], ctx.env);
+    const tracked = await git(
+      repo,
+      ["ls-tree", "--name-only", "HEAD", "--", path],
+      ctx.env,
+    );
+    if (tracked.trim())
+      await git(repo, ["checkout", "HEAD", "--", path], ctx.env);
+    else await rm(join(repo, path), { force: true, recursive: true });
     log.push(
       {
         at: now,
@@ -481,13 +544,11 @@ export async function commitRun(
       },
     );
   }
-  const kept = changed.filter((p) => writable(name, p));
+  const kept = changed.filter(stays);
   if (kept.length === 0) return { commit: null, log };
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
-  await git(repo, ["commit", "--quiet", "-m", message, "--", ...kept], ctx.env);
-  const commit = (
-    await git(repo, ["rev-parse", "--short", "HEAD"], ctx.env)
-  ).trim();
+  const { commit } = await commitPaths(repo, kept, message, ctx.env);
+  if (!commit) return { commit: null, log };
   log.push({
     at: now,
     routine: name,
@@ -578,8 +639,15 @@ async function prompt(
     );
 }
 
+/**
+ * Closes the agent. A close that fails, such as of an agent that closes
+ * at the same time, runs again at the next tick while the agent is open.
+ */
 async function closeAgent(ctx: RoutineContext, id: string): Promise<void> {
-  await send(sessionPaths(ctx.session, ctx.env), id, { type: "close" });
+  await send(sessionPaths(ctx.session, ctx.env), id, { type: "close" }).catch(
+    (err) =>
+      ctx.problems.push(`the close of ${id} failed: ${errorMessage(err)}`),
+  );
 }
 
 /**

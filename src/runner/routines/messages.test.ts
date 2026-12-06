@@ -16,6 +16,7 @@ import { DEFAULT_CONFIG } from "../../server/config.ts";
 import type { LogEntry, RoutineRun } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
+import { git } from "./git.ts";
 import { machinePost, type Post, sendDigest, tellRobert } from "./messages.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import { type RoutineContext, SEAMS } from "./seams.ts";
@@ -56,11 +57,18 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const setTell = (tell: string) =>
-  writeFile(
+/** Writes the routine's settings and commits the folder, which the tick reads as of its last commit (P27). */
+async function setTell(tell: string) {
+  await writeFile(
     join(ctx.folder, "ROUTINE.md"),
     `---\n${tell}\n${LIMITS}\n---\nWatch for the bike.\n`,
   );
+  await commit();
+}
+async function commit() {
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "--quiet", "-m", "settings"], m.env);
+}
 
 const told = async () =>
   (await readLines<LogEntry>(ctx.state, LOG)).flatMap((e) =>
@@ -194,6 +202,7 @@ test("the digest: once a day at its time, with what each routine did, what waits
     planned: at(9),
     checked: at(9),
     startedAt: at(9),
+    workSince: at(9),
     endedAt: verdict === "needs-you" ? null : at(10),
     verdict,
     line,
@@ -257,6 +266,7 @@ test("the tick tells an urgent event at once, before the triage, and once also w
     `#!/bin/sh\necho '{"id":"p1","title":"Proxy down","urgent":true}'\n`,
   );
   await chmod(join(ctx.folder, "watch"), 0o755);
+  await commit();
   const order: string[] = [];
   const seams = {
     ...SEAMS,
@@ -280,7 +290,7 @@ test("the tick tells an urgent event at once, before the triage, and once also w
   await tellRobert(ctx, { ...question, key: "needs-you r1 200" }, plain);
   expect(sent).toEqual(["bike-watch: Proxy down", "mine?", "mine?"]);
   // As after a crash before the seen-list took the event.
-  await rm(join(ctx.state, "seen"));
+  await rm(join(ctx.state, "seen"), { force: true });
   await rm(join(ctx.state, "routine.json"));
   expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
   await tickRoutine(m, "bike-watch", seams);

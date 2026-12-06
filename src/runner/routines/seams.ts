@@ -10,7 +10,8 @@
 //   its intent and its result, from its outbox (P8, P26)
 // - change (step 6, worker routines-sandbox): a run's `ama routine change`
 //   from its outbox (D14, P21, P26)
-// - ensureListener (steps 3 and 9, worker routines-timer): the listener's unit
+// - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
+//   the listener's unit
 //
 // The tick hands each outbox request over after a strict parse (outbox.ts),
 // and removes its file once the seam returns: a seam that throws gets the
@@ -22,6 +23,7 @@ import type {
   TellReason,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
+import { ensureListener } from "../units.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines, addLog } from "./store.ts";
@@ -35,6 +37,12 @@ export interface RoutineContext {
   /** The folder of ama's record of it. */
   state: string;
   env: Env;
+  /**
+   * The problems that this tick found, one line each, such as a failed
+   * commit. The tick prints a problem only when it starts and when it
+   * ends, not at each tick that it lasts.
+   */
+  problems: string[];
 }
 
 export interface Seams {
@@ -79,11 +87,21 @@ export interface Seams {
    * Starts the routine's listener (its program `listen`) when it does not
    * run, as ensureListener(session, routine, folder, record, env) of the
    * worker routines-timer does: whether it ran on, started now, or ended,
-   * with its last lines. An end counts as a failed check.
+   * with its last lines. An end counts as a failed check. Here the
+   * routine's folder is the copy of its scripts (scriptCopy, P27), and its
+   * env has AMA_ROUTINE_FOLDER, the working folder.
    */
   ensureListener(
     routine: RoutineContext,
   ): Promise<"runs" | "started" | { ended: string }>;
+  /**
+   * Ends the routine's listener, if one runs, as stopListener(session,
+   * routine, record, env) of the worker routines-timer does: the tick calls
+   * it at each look at a routine without `listen` in its last commit, such
+   * as one that Robert removed or renamed. It holds the routine's lock but
+   * not the inbox's, so the listener's last lines still reach the inbox.
+   */
+  stopListener(routine: RoutineContext): Promise<void>;
 }
 
 export const SEAMS: Seams = {
@@ -117,8 +135,14 @@ export const SEAMS: Seams = {
       key: `change r${run} ${request.at}`,
     });
   },
-  // Today no listener runs, and none ends.
-  async ensureListener() {
-    return "runs";
+  ensureListener(routine) {
+    return ensureListener(
+      routine.session,
+      routine.name,
+      routine.folder,
+      routine.state,
+      routine.env,
+    );
   },
+  async stopListener() {},
 };

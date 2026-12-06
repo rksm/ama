@@ -23,7 +23,25 @@ Robert asked for a brainstorm on 2026-12-06, with the meta agent ~ama-bold-owl-k
 
 On the same day he went through the open points of the plan's first version in rounds of questions. D9 to D27 hold his answers. Those answers opened five new points. He went through them in a second set of rounds, and through every proposal. D28 to D38 hold those answers.
 
-No code exists. Robert reviews this plan before anyone builds a part of it. Three points are open ([[*Open points]]), and one proposal (P25).
+On 2026-12-06 Robert asked the meta agent to implement the plan while he is away: to orchestrate, to delegate the work to workers (Claude Code, Opus, high effort) that run side by side, and to have each worker run a review-and-fix round on a finished chunk. He also allowed the changes of agent-1 through =/etc/nixos= without a further word: the timer, the bot's token, and the cluster's login.
+
+How the work runs since then:
+
+- The branch ~routines~ (worktree =all-my-agents.routines=) joins the workers' branches. Each worker has a worktree and a branch of its own, named after its ID.
+- A worker edits only its own step's block in this file. The meta agent writes everything else.
+- The pages stay on the branch until Robert has seen their screenshots. The machine's side may go live when its checks pass, since the timer on agent-1 needs it.
+- Treat P25 as accepted until Robert says otherwise.
+
+The workers of the first wave, started 2026-12-06 15:40:
+
+| Worker | Branch | Its part |
+|--------+--------+----------|
+| ~routines-core~ | ~routines-core~ | Steps 1 and 2: the shapes, the files, the gate, the tick, the runs, the commands. |
+| ~routines-sandbox~ | ~routines-sandbox~ | Step 0's sandbox, ~may~, and limits trials, then the sandbox in the Claude adapter (step 6, first part). |
+| ~routines-triage~ | ~routines-triage~ | Step 0's cost and triage trials, then the triage's call and the lean profile (step 5, first part). |
+| ~routines-timer~ | ~routines-timer~, then ~routines-keeper~ | Step 3, and step 9's listener and webhook listener. The launchd check on airy. Then the machine's side of step 8: a new routine with its keeper, the rehearsal, and corrections. |
+| ~routines-pages~ | ~routines-pages~ | Step 4 on fixtures, then the server's reader of the machines' routines and the page side of steps 6 and 8. |
+| ~routines-messages~ | ~routines-messages~ | Step 7: ~ama routine tell~, the kinds of message, the limit per day, the urgent message, and the digest. |
 
 * Goal
 
@@ -115,7 +133,7 @@ Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questi
 
 * Proposals
 
-The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 is new, and he has not decided it.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P27 are new, and he has not decided them.
 
 | ID  | Proposal |
 |-----+----------|
@@ -144,6 +162,8 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P23 | The links in Telegram messages name the dashboard's tailnet address, from the config. |
 | P24 | The tick asks the triage about one event at a time, and about 20 events per routine and tick at most. More events wait for the next tick. |
 | P25 | Without a named approver (D37), every request to change a script goes to Robert. |
+| P26 | A run talks to ama only through files. Each run has one outbox folder in ama's state folder, which the sandbox lets it write. ~ama routine done~, ~tell~, ~once~, and ~change~ write a request file there, and the tick acts on it outside the sandbox, within a minute. A sandboxed run gets no Unix socket: the sandbox refuses them on Linux, and to open them would also open the runner's own commands and D-Bus. A run outside the sandbox uses the same outbox, so there is one path. The meta agent decided this on 2026-12-06 from step 0's sandbox trial, while Robert was away. It replaces the Design's sentence that a command of ama inside the sandbox reaches the runner. A sandboxed run therefore cannot start a worker or show an artifact. |
+| P27 | The tick sees a routine only as of the repo's last commit. It copies the routine's subfolder as of that commit into ama's state folder, which no sandboxed run can write, and runs =watch= and =listen= there. The copy leaves out the files that a run may write, and its name comes from a hash of the rest. A run's commit then never moves the copy, and a listener starts again only when a script or a helper file changed. The tick reads =ROUTINE.md= as data from the last commit. The scripts' own notes, =state/=, move into ama's state folder and are linked into the copy. The reason: Claude Code's sandbox cannot keep a run from creating a new file in its working folder, and a planted file such as =json.py= would run outside the sandbox when the watch script next starts there. A check of the folder before each check could be raced by a run. The keeper's and Robert's changes take effect at their commit, for which ~ama routine commit~ exists. The meta agent decided this on 2026-12-06 from the sandbox worker's review, while Robert was away. It changes P1 (no =state/= in the subfolder) and D33's "ama commits each of its changes" into a commit that the keeper asks for. |
 
 * Design
 
@@ -282,7 +302,7 @@ infra-guard:
 - ~sandbox: off~ takes the routine out of the sandbox. Its runs then have all of Robert's rights, and may use any harness (D13).
 - Robert edits the file. The keeper proposes a routine's lines, and each of its writes is a permission question with the diff (D11). A run cannot write the file, since it is outside its subfolder.
 
-The sandbox is Claude Code's own (F19). ama passes the routine's entry at the run's start as the Agent SDK's sandbox settings (P19). That sandbox covers commands. For the tools that read and edit files, ama passes deny rules with it. A file in the routine's folder must not be able to loosen them. Step 0 tests this, and tests that a command of ama inside the sandbox still reaches the runner.
+The sandbox is Claude Code's own (F19). ama passes the routine's entry at the run's start as the Agent SDK's sandbox settings (P19). That sandbox covers commands. For the tools that read and edit files, ama passes deny rules with it. A file in the routine's folder must not be able to loosen them. Step 0 tests this. A command inside the sandbox cannot reach the runner, so a run talks to ama through its outbox (P26).
 
 The sandbox does not stop an injected run from leaving text in =ROUTINE.md= or =memory.md= for the next run (D10). The wall bounds what that text gains. Git keeps each change, and the log book shows it with an undo.
 
@@ -451,6 +471,7 @@ On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. 
 | F20 | On 2026-12-06 the forecast for the Claude pool's week was 72% at the week's rate and 92% at Robert's usual rate, from his own work. | ~ama quota~, 2026-12-06 |
 | F21 | ama's Antigravity adapter already starts a process in a mount namespace of its own, with ~unshare --user --map-current-user~. | =src/runner/antigravity.ts=, read 2026-12-06 |
 | F22 | agent-1 is a server without a graphical session, so no dashboard server runs there (F2). | The agent's notes on the machines, not checked on 2026-12-06 |
+| F23 | agent-1 has ~kubectl~, lingering, and Robert's kubeconfig at =~/configs/.kube/config=, which Syncthing brings. Its =~/.kube= is a folder of its own, not the link that storm has, so a script there sets ~KUBECONFIG~ to the synced file and needs no change of =/etc/nixos=. No context of that file logs in today, from agent-1 or from storm: ~podwriter~ answers "Unauthorized", ~cluster-1~ and ~cluster-2~ name minikube files that are not there, ~greenesy~ has no route, and ~proxmox~ does not answer. agent-1 has no timer of ama's and no routines repo yet. | ~kubectl get --raw /readyz~ per context on agent-1 and on storm, 2026-12-06 |
 
 * Open points
 
@@ -460,7 +481,7 @@ Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers 
 |-----+-------|
 | O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). |
 | O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
-| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. |
+| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. What the meta agent found on 2026-12-06 is F23: the cluster's login needs no deploy, but no login of the kubeconfig works today, so Robert must name the cluster and renew its login. |
 
 * Steps
 
@@ -472,11 +493,11 @@ How the work runs:
 - A step with a page shows Robert screenshots first, on made-up routines.
 - Steps 2 and 4 can run side by side, since step 4 starts on fixtures.
 
-** TODO 0: Trials [0/7]
+** TODO 0: Trials [1/7]
 - Needs: Robert's word on the plan
-- Who:
-- Result:
-- [ ] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
+- Who: routines-timer (the timer), 2026-12-06
+- Result: The timer: see step 3. Tested on storm with a scratch transient timer of the same shape (=OnCalendar=minutely=, a oneshot service), and on airy with a scratch job in =gui/501= (an empty =StartCalendarInterval=), each running a stand-in tick through the package's launcher and a scratch =code/current=. Both ticked each minute, and both ran the stand-in snapshot, not the package's build. A tick that ran 150 s started no second tick. systemd then started one tick at once, for the two minutes that it missed. launchd skipped those minutes and started at the next one. Only reasoned, from the docs, not run: the reboot, the logout, and the sleep. On Linux, lingering starts the user manager and =timers.target= at boot and keeps them across a logout, and a calendar timer that elapsed during a sleep elapses once at the wake (=systemd.timer(5)=). On macOS, launchd folds the intervals of a sleep into one start at the wake (=launchd.plist(5)=). home-manager loads every agent into =gui/<uid>=, so the Mac's tick runs only while Robert is logged in. After a reboot it starts at the login that FileVault asks for (FileVault is on, with no auto-login, on airy).
+- [X] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
 - [ ] The cost of one wake (D21). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
 - [ ] The triage (D16): one label for each of 20 made-up events, with each of the four candidates of O4. Compare the time, the cost, and the labels.
 - [ ] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
@@ -509,12 +530,12 @@ How the work runs:
 - [X] ~ama routine list~, ~show~, ~pause~, ~resume~, ~run~, and ~log~, also with ~--machine~.
 - [X] A check as =just smoke-machine= has it, on the fake harness: a crash of the tick at each step, a crash of the run, and a reboot between two ticks.
 
-** TODO 3: The timer on the machines [0/3]
+** DOING 3: The timer on the machines [2/3]
 - Needs: 0, 2
-- Who:
-- Result:
-- [ ] The unit in the Nix module, and the launchd job.
-- [ ] The state ~late~, from the time of the last check.
+- Who: routines-timer, 2026-12-06
+- Result: =services.all-my-agents.routines.enable= (9346e6d0) declares the timer, separate from ~enable~, so that agent-1 needs no dashboard unit. It is a systemd user timer with a oneshot service on Linux, and a launchd agent on macOS. Each runs =<package>/bin/ama routine tick [--session=…]=. The launcher runs =code/current=, so an apply changes the tick, and a deploy carries only the units. Either switch puts ~ama~ on =PATH= and gives the lingering warning. A tick times out after 15 minutes, since a hung oneshot would hold back every later tick. The service logs at ~notice~ and above, so the user manager's three lines per tick stay out of the journal (tested on storm). Turn the timer on only where the live commit already has ~ama routine tick~. Until then each tick exits 2 once a minute. The lines that turn it on: ~routines.enable = true;~ in ~services.all-my-agents~ of =shared/linux/all-my-agents.nix= (storm, tuxedo) and of =macos/all-my-agents.nix= (airy). For agent-1, =agent-fleet/nix/home.nix= also needs ~inputs~ in its arguments, the import ~inputs.all-my-agents.homeManagerModules.default~, and ~services.all-my-agents = { session = machine; routines.enable = true; };~. ~late~ is in ~routineState~ in =src/view/routines.ts= (routines-core, 500ca28e): ~now - nextCheck > LATE_GRACE~ (5 minutes). The checks of the timer are in step 0's line "Result". ~nix build~, ~nix flake check~, and ~just units~ pass on storm. Launcher not changed.
+- [X] The unit in the Nix module, and the launchd job.
+- [X] The state ~late~, from the time of the last check.
 - [ ] The deploy on storm, on Robert's word.
 
 ** TODO 4: The pages [0/7]
@@ -571,13 +592,13 @@ How the work runs:
 - [ ] A correction with its three targets, and the summary of the issue.
 - [ ] The log book's "Learned" entry, with the diff and the undo.
 
-** TODO 9: Pushed events [0/3]
+** TODO 9: Pushed events [2/3]
 - Needs: 2, 3
-- Who:
-- Result:
+- Who: routines-timer (the listener and the webhook), 2026-12-06
+- Result: ~ensureListener(session, routine, folder, recordDir, env)~ in =src/runner/units.ts= (80e6e152) is the seam that the tick calls, and ~SEAMS~ in =seams.ts= calls it since the merge of routines-core into this branch. It returns ~runs~, ~started~, or ~{ ended }~ with the last lines of the listener's log. The unit =ama-listen-<session>_<routine>= runs =./listen | ama routine event NAME --session S=. When either side ends, a SIGKILL of the unit's process group ends the other side, because a listener whose event command died would lose every line (found in review, a9d48968). It always ends as failed and stays so: systemd keeps a failed unit that started without ~--collect~, and launchd keeps a job that exited. So the tick learns of every end, also one with exit code 0, and a reboot, which removes the unit, counts as no end. The look that finds the end frees the name and starts nothing, so that the tick starts the listener again after the waits of P11. The tick counts ~{ ended }~ as a failed check of the kind ~listener~. A listener that runs from another folder than the one it gets, an older copy by P27, starts again from the new one and returns ~started~: =listen.folder= in the record names the folder of the last start (2956fb30). The unit gets the tick's ~PATH~, since on airy the PATH of a runner's job lacks the package's ~flock~, which ~ama routine event~ needs (c78da37c). ~stopListener~ ends a listener, but nothing calls it yet: the tick should stop the listener of a routine that is gone or has no =listen= any more (review, open). The listener's errors go to =listen.log= in the record folder, because journald drops the unit of a line whose process has already exited (seen on storm), and then ~journalctl -u~ misses the line. On airy, ~launchctl print~ shows ~state = xpcproxy~ for a moment after a bootstrap, which ~unitState~ read as failed. It now reads that state as starting while the job has never exited, as it reads ~spawn scheduled~ (bf7b9dc7, a9d48968). ~ama routine webhook --port PORT~ (=src/runner/routines/webhook.ts=) takes POSTs on 127.0.0.1 under =/<secret>= and prints each as ~{"id": <new UUID>, "body": …}~. It answers 202 only after a blocking write of the line, and exits when its reader is gone. The secret is =webhook-secret= (mode 600) in the record folder, which the listener's unit names in ~AMA_ROUTINE_DIR~. It goes in whole through a link, and the command refuses a short secret, since an empty one would open the path "/". Every other request gets a 404. A retry by the sender gets a new ID, so the seen-list does not catch it. Checks: the listener test in ~just units~ on storm and on airy (the inbox gets the listener's line, either side's end shows as an end, and a moved folder restarts it), =webhook.test.ts=, and one POST on port 4797 on storm.
 - [ ] ~ama routine event~, and the inbox in the tick.
-- [ ] The listener's unit, its start by the tick, and its end as a failed check.
-- [ ] ama's own listener for webhooks (D34).
+- [X] The listener's unit, its start by the tick, and its end as a failed check.
+- [X] ama's own listener for webhooks (D34).
 
 ** TODO 10: The first routine [0/4]
 - Needs: 3 to 9, and O20

@@ -3,7 +3,15 @@
 // ROUTINE.md and SANDBOX.yaml, whose errors name the line.
 
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -46,17 +54,111 @@ export const LISTEN = "listen";
 export const MEMORY = "memory.md";
 export const SANDBOX_FILE = "SANDBOX.yaml";
 
+/** The entries of a routine's folder that a run may write (D10, P18). */
+export const RUN_WRITABLE_ENTRIES = [ROUTINE_FILE, MEMORY, "notes"];
+
 /**
- * Makes the repo when it does not exist: a git repo whose .gitignore keeps
- * out each routine's state/ (the scripts' own notes).
+ * Makes the repo when it does not exist. The scripts' own notes are not in
+ * it: they are in ama's state folder (scriptCopy).
  */
 export async function ensureRepo(repo: string, env: Env): Promise<void> {
   if (existsSync(join(repo, ".git"))) return;
   await mkdir(repo, { recursive: true });
   await git(repo, ["init", "--quiet"], env);
-  await writeFile(join(repo, ".gitignore"), "*/state/\n");
-  await git(repo, ["add", ".gitignore"], env);
-  await git(repo, ["commit", "--quiet", "-m", "Start the routines"], env);
+  await git(
+    repo,
+    ["commit", "--quiet", "--allow-empty", "-m", "Start the routines"],
+    env,
+  );
+}
+
+/** A file of the repo as of its last commit, or null when that commit has none. */
+export async function atHead(
+  repo: string,
+  path: string,
+  env: Env,
+): Promise<string | null> {
+  try {
+    return await git(repo, ["show", `HEAD:${path}`], env);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The copy of a routine's scripts as of the repo's last commit (P27), in
+ * the routine's record folder, or null when that commit has no such
+ * routine. The tick runs `watch` and `listen` only from here: a file that
+ * a run plants in the working folder runs nowhere before Robert commits
+ * it. The copy leaves out what a run may write, so a run's commit does not
+ * move it; a change of a script or a helper file does. Its `state` is a
+ * link to the scripts' own notes in the record folder, which outlive the
+ * copies. Old copies go.
+ */
+export async function scriptCopy(
+  repo: string,
+  name: string,
+  record: string,
+  env: Env,
+): Promise<string | null> {
+  let listing: string;
+  try {
+    listing = await git(repo, ["ls-tree", "-z", `HEAD:${name}`], env);
+  } catch {
+    return null;
+  }
+  // Each entry is "<mode> <type> <hash>\t<name>".
+  const entries = listing
+    .split("\0")
+    .filter(Boolean)
+    .filter(
+      (e) => !RUN_WRITABLE_ENTRIES.includes(e.slice(e.indexOf("\t") + 1)),
+    );
+  const key = new Bun.CryptoHasher("sha256")
+    .update(entries.join("\0"))
+    .digest("hex")
+    .slice(0, 16);
+  const copies = join(record, "copy");
+  const copy = join(copies, key);
+  if (!existsSync(copy)) {
+    // The copy appears with one rename, so no script runs half of one.
+    const part = `${copy}.part`;
+    await rm(part, { recursive: true, force: true });
+    await mkdir(part, { recursive: true });
+    const paths = entries.map((e) => e.slice(e.indexOf("\t") + 1));
+    if (paths.length > 0) {
+      const tarball = `${copy}.tar`;
+      await git(
+        repo,
+        [
+          "archive",
+          "--format=tar",
+          "-o",
+          tarball,
+          `HEAD:${name}`,
+          "--",
+          ...paths,
+        ],
+        env,
+      );
+      const tar = Bun.spawnSync(["tar", "-x", "-f", tarball, "-C", part], {
+        stderr: "pipe",
+      });
+      await rm(tarball, { force: true });
+      if (tar.exitCode !== 0)
+        throw new Error(`tar: ${tar.stderr.toString().trim()}`);
+    }
+    const notes = join(record, "state");
+    await mkdir(notes, { recursive: true });
+    await rm(join(part, "state"), { recursive: true, force: true });
+    await symlink(notes, join(part, "state"));
+    await rename(part, copy);
+  }
+  for (const old of await readdir(copies)) {
+    if (old !== key)
+      await rm(join(copies, old), { recursive: true, force: true });
+  }
+  return copy;
 }
 
 /**
@@ -91,9 +193,12 @@ export async function listRoutines(repo: string): Promise<string[]> {
   } catch {
     return [];
   }
+  // lessismore: a subfolder whose name is no routine's name is left out
+  // without a word. Revisit when Robert makes routines' folders by hand.
   return entries
     .filter(
-      (e) => !e.startsWith(".") && existsSync(join(repo, e, ROUTINE_FILE)),
+      (e) =>
+        routineNameError(e) === null && existsSync(join(repo, e, ROUTINE_FILE)),
     )
     .sort();
 }
@@ -103,12 +208,30 @@ export type ReadRoutine =
   | { settings: RoutineSettings; instructions: string; error: null }
   | { settings: null; instructions: string; error: string };
 
+/** The ROUTINE.md of a routine's working folder, as Robert or a run left it. */
 export async function readRoutine(dir: string): Promise<ReadRoutine> {
-  let text: string;
-  try {
-    text = await readFile(join(dir, ROUTINE_FILE), "utf8");
-  } catch (err) {
-    return { settings: null, instructions: "", error: String(err) };
+  const text = await readFile(join(dir, ROUTINE_FILE), "utf8").catch(
+    () => null,
+  );
+  return routineOf(text);
+}
+
+/** The ROUTINE.md of the repo's last commit: the one in effect (P27). */
+export async function readRoutineAtHead(
+  repo: string,
+  name: string,
+  env: Env,
+): Promise<ReadRoutine> {
+  return routineOf(await atHead(repo, `${name}/${ROUTINE_FILE}`, env));
+}
+
+function routineOf(text: string | null): ReadRoutine {
+  if (text === null) {
+    return {
+      settings: null,
+      instructions: "",
+      error: `${ROUTINE_FILE} is missing`,
+    };
   }
   try {
     return { ...parseRoutine(text), error: null };
@@ -193,17 +316,17 @@ export function parseSandbox(text: string): Record<string, SandboxEntry> {
   return entries;
 }
 
-/** The routine's entry of the repo's SANDBOX.yaml, or why the file does not parse. */
+/**
+ * The routine's entry of the repo's SANDBOX.yaml as of its last commit
+ * (P27), or why the file does not parse.
+ */
 export async function readSandbox(
   repo: string,
   name: string,
+  env: Env,
 ): Promise<{ sandbox: SandboxEntry; error: string | null }> {
-  let text = "";
-  try {
-    text = await readFile(join(repo, SANDBOX_FILE), "utf8");
-  } catch {
-    return { sandbox: DEFAULT_SANDBOX, error: null };
-  }
+  const text = await atHead(repo, SANDBOX_FILE, env);
+  if (text === null) return { sandbox: DEFAULT_SANDBOX, error: null };
   try {
     return {
       sandbox: parseSandbox(text)[name] ?? DEFAULT_SANDBOX,
@@ -335,6 +458,12 @@ function readSettings(data: unknown, at: At): RoutineSettings {
       throw new LineError(
         line,
         "the triage needs wake-on: the labels that wake a run",
+      );
+    // The triage answers "none" for an event that fits no label (P24).
+    if (wakeOn.includes("none"))
+      throw new LineError(
+        at("gate", "triage", "wake-on"),
+        'wake-on cannot hold "none", the answer for an event that fits no label',
       );
     return { ask: t.ask.trim(), wakeOn };
   }

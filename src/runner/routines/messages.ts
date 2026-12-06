@@ -32,7 +32,7 @@
 
 import { readFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type Config,
   DEFAULT_CONFIG,
@@ -49,12 +49,13 @@ import {
 } from "../../view/routines.ts";
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
-import { listRoutines, readRoutine, routineDir } from "./files.ts";
+import { readRoutineAtHead } from "./files.ts";
 import type { RoutineContext } from "./seams.ts";
 import {
   addLines,
   addLog,
   LOG,
+  listRecords,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -147,7 +148,13 @@ export async function tellRobert(
   post: Post = machinePost(ctx.session, ctx.env),
   now = Date.now(),
 ): Promise<void> {
-  const { settings } = await readRoutine(ctx.folder);
+  // As the tick reads the settings: as of the repo's last commit (P27), so
+  // that a run cannot move its own tells out of the digest.
+  const { settings } = await readRoutineAtHead(
+    dirname(ctx.folder),
+    ctx.name,
+    ctx.env,
+  );
   const dir = journalDir(ctx.session, ctx.env);
   await withLock(dir, async () => {
     const lines = await readLines<JournalLine>(dir, JOURNAL);
@@ -237,11 +244,10 @@ export async function sendDigest(
 ): Promise<void> {
   const routines: { name: string; state: string }[] = [];
   let time = "";
-  for (const name of await listRoutines(m.repo)) {
-    const state = routineStateDir(m.session, name, m.env);
-    if (!(await readRoutineRecord(state))) continue;
-    routines.push({ name, state });
-    const { settings } = await readRoutine(routineDir(m.repo, name));
+  for (const name of await listRecords(m.session, m.env)) {
+    routines.push({ name, state: routineStateDir(m.session, name, m.env) });
+    // As the tick reads the settings: as of the repo's last commit (P27).
+    const { settings } = await readRoutineAtHead(m.repo, name, m.env);
     const named = settings?.tell.at === "digest" ? settings.tell.time : "";
     if (named && (!time || named < time)) time = named;
   }

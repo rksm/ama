@@ -99,6 +99,11 @@ test("an error in ROUTINE.md names the file's line", () => {
   expect(error("---\nevery: 30s\n---\n")).toBe(
     "line 2: every is a minute or longer",
   );
+  expect(
+    error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
+  ).toBe(
+    'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
+  );
 });
 
 test("SANDBOX.yaml's entries, and an error that names the line", () => {
