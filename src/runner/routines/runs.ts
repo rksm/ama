@@ -576,8 +576,20 @@ async function finishRun(
       const why = `its folder is ${info ? "a link or a file" : "gone"}, so ama commits nothing of it`;
       if (run.line !== why)
         await setVerdict(ctx, run, "failed", why, seams, now);
-      // Its requests wait for Robert, with no approver.
-      await decideChanges(ctx, run.n, () => null, seams.tell);
+      // Its requests wait for Robert, with no approver; a failed message
+      // keeps the run open, as below.
+      try {
+        await decideChanges(
+          ctx,
+          run.n,
+          () => null,
+          seams.tell,
+          "the routine's folder is a link or gone",
+        );
+      } catch (err) {
+        ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);
+        return false;
+      }
       return true;
     }
     const { commit, log } = await withRepo(repo, () =>

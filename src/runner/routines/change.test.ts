@@ -12,7 +12,13 @@ import {
 import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
-import { LOG, readChanges, readLines, writeRoutineRecord } from "./store.ts";
+import {
+  LOG,
+  readChanges,
+  readLines,
+  writeChange,
+  writeRoutineRecord,
+} from "./store.ts";
 import { type Machine, routineContext } from "./tick.ts";
 
 let dir = "";
@@ -199,6 +205,47 @@ test("disallow commits from HEAD, and refuses a folder's ROUTINE.md that cannot 
   expect((await log()).at(-1)).toMatchObject({ kind: "change", by: "you" });
 });
 
+test("an approved change commits the diff's text, not the folder's file, and an edit there stays", async () => {
+  const yes = approver({ yes: true, reason: "ok" });
+  await takeChange(ctx(), 1, request());
+  // As a process that a run left behind, or the keeper's open edit.
+  await writeFile(join(m.repo, "bike-watch", "watch"), "#!/bin/sh\nmine\n");
+  await decideChanges(ctx(), 1, () => yes, tell);
+  expect(await git(m.repo, ["show", "HEAD:bike-watch/watch"], m.env)).toBe(
+    "#!/bin/sh\necho new\n",
+  );
+  expect(await watch()).toBe("#!/bin/sh\nmine\n");
+});
+
+test("an approved deletion leaves the file neither in the commit nor in the folder", async () => {
+  const path = "bike-watch/watch";
+  await rm(join(m.repo, path));
+  await git(m.repo, ["add", "-A"], m.env);
+  const diff = await git(m.repo, ["diff", "--cached", "--", path], m.env);
+  await git(m.repo, ["reset", "--quiet"], m.env);
+  await git(m.repo, ["checkout", "HEAD", "--", path], m.env);
+  await writeChange(ctx().state, {
+    id: "r1-gone",
+    run: 1,
+    file: "watch",
+    reason: "run 1 changed watch",
+    diff,
+    at: 1,
+    approver: null,
+    state: "asks",
+    commit: null,
+  });
+  await decideChanges(
+    ctx(),
+    1,
+    () => approver({ yes: true, reason: "ok" }),
+    tell,
+  );
+  expect(told).toEqual([]);
+  expect(await Bun.file(join(m.repo, path)).exists()).toBe(false);
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+});
+
 test("past five changes of a run, the rest wait for Robert with one message", async () => {
   const no = approver({ yes: false, reason: "No." });
   for (let at = 1; at <= 7; at++)
@@ -209,6 +256,10 @@ test("past five changes of a run, the rest wait for Robert with one message", as
   expect(told[5]).toContain(
     "changes r1: bike-watch run 1 asks for 2 more script changes",
   );
+  // After a correction, the run goes on, and older dates get no new calls.
+  await takeChange(ctx(), 1, request(0, "lib/0.sh"));
+  await decideChanges(ctx(), 1, () => no, tell);
+  expect(no.prompts).toHaveLength(5);
 });
 
 test("a harness's file goes to Robert alone, and a ROUTINE.md that the tick would not take does not apply", async () => {

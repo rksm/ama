@@ -271,26 +271,30 @@ export async function takeChange(
  * Decides the changes of a run that wait, a run's requests and those that
  * its end undid (P18), once its agent closed: then nothing of the run
  * writes a file between the approver's yes and the commit. The approver
- * decides at most MOST_CHANGES of them; the rest wait for Robert with one
- * message. A tick that crashed decides again from the change files: a
- * change keeps the approver's answer, and each message goes once.
+ * answers at most MOST_CHANGES of a run; the rest wait for Robert with one
+ * message, and so does each change when `approver` gives none, for the
+ * reason `none`. A tick that crashed decides again from the change files:
+ * a change keeps the approver's answer, and each message goes once.
  */
 export async function decideChanges(
   ctx: RoutineContext,
   run: number,
   approver: () => Approver | null,
   tell: Seams["tell"],
+  none = "no approver is named in config.yaml",
 ): Promise<void> {
-  // The first changes of the run, oldest first, also those decided
-  // before, so that a second pass sends no more to the approver.
   const ofRun = (await readChanges(ctx.state)).filter((c) => c.run === run);
-  const asks = (changes: ScriptChange[]) =>
-    changes.filter((c) => c.state === "asks");
-  const first = asks(ofRun.slice(0, MOST_CHANGES));
-  const rest = asks(ofRun.slice(MOST_CHANGES)).length;
-  if (first.length === 0 && rest === 0) return;
+  const waiting = ofRun.filter((c) => c.state === "asks");
+  if (waiting.length === 0) return;
+  // The approver's answers of earlier passes count too, so a run that
+  // goes on after a correction gets no new five.
+  const left = MOST_CHANGES - ofRun.filter((c) => c.approver).length;
+  const unanswered = waiting.filter((c) => !c.approver).slice(0, left);
+  const decided = waiting.filter((c) => c.approver || unanswered.includes(c));
+  const rest = waiting.length - decided.length;
   const named = approver();
-  for (const change of first) await decideChange(ctx, change, named, tell);
+  for (const change of decided)
+    await decideChange(ctx, change, named, tell, none);
   if (rest > 0)
     await tell(ctx, {
       why: "change",
@@ -311,8 +315,9 @@ async function decideChange(
   change: ScriptChange,
   approver: Approver | null,
   tell: Seams["tell"],
+  none: string,
 ): Promise<void> {
-  let why = "no approver is named in config.yaml";
+  let why = none;
   if (loadedOrHiding(change.file)) {
     why =
       "an agent loads the file, or it hides files from git, which only you decide";
@@ -383,6 +388,19 @@ export async function applyChange(
     throw new Error(`${name}'s folder is a link or a file`);
   const message = `Change ${path} (${change.id}): ${log.text}`;
   const commit = await withRepo(repo, async () => {
+    const blob = (rev: string) =>
+      git(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], env)
+        .then((out) => out.trim())
+        .catch(() => null);
+    // The folder's file follows the commit only while it holds the last
+    // commit's text: an edit, such as the keeper's, stays.
+    const info = await lstat(join(repo, path)).catch(() => null);
+    const working = !info
+      ? null
+      : info.isFile()
+        ? (await git(repo, ["hash-object", "--", path], env)).trim()
+        : "no file";
+    const unchanged = working === (await blob("HEAD"));
     const made = await commitApart(
       repo,
       path,
@@ -408,8 +426,16 @@ export async function applyChange(
         if (error) throw new Error(`the change does not apply: ${error}`);
       },
     );
-    // Git's checkout writes through no link.
-    if (made) await git(repo, ["checkout", "HEAD", "--", path], env);
+    // Git writes and removes through no link. After a deletion, the path
+    // is no longer in the index, and clean removes it.
+    if (made && unchanged)
+      await git(
+        repo,
+        (await blob("HEAD"))
+          ? ["checkout", "HEAD", "--", path]
+          : ["clean", "--force", "--quiet", "-x", "--", path],
+        env,
+      );
     return made;
   });
   if (!commit) throw new Error("the change does not apply: it changes nothing");
