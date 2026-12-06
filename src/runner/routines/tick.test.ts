@@ -191,8 +191,9 @@ test("a routine that a limit stops waits, with the limit as its reason", async (
 });
 
 test("while a limit holds a routine, the tick asks no triage, and an urgent event still tells (P28)", async () => {
+  // The batch keeps the passed events from starting a run, a real unit.
   const folder = await routine(
-    `every: 5m\ngate:\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
+    `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
     `echo '{"id":"a","title":"Cube","urgent":true}'; echo '{"id":"b"}'`,
   );
   const asked: string[] = [];
@@ -215,6 +216,7 @@ test("while a limit holds a routine, the tick asks no triage, and an urgent even
   await writeSnapshot();
   await tickRoutine(m, "bike-watch", counting);
   expect(asked).toEqual(["a", "b"]);
+  expect((await record()).openRun).toBeNull();
 });
 
 test("a failed triage call ends the tick's triage, and its event goes last", async () => {
