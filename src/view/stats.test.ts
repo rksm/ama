@@ -29,6 +29,7 @@ import {
   statsQuery,
   type TurnRow,
   toggled,
+  toRow,
   unitFor,
   week,
   workingByDimension,
@@ -140,6 +141,7 @@ test("the measures count, take medians, and leave out what has no price", () => 
   expect(MEASURES.tokens.of(turns)).toBe(3100);
   expect(MEASURES.cache.of(turns)).toBe(0.9);
   expect(MEASURES.cost.of(turns)).toBe(3);
+  expect(MEASURES.piCost.of(turns)).toBe(0);
   expect(MEASURES.failed.of(turns)).toBe(0.5);
   expect(MEASURES.errors.of(turns)).toBe(1);
   expect(MEASURES.took.of([])).toBeNull();
@@ -328,7 +330,23 @@ test("the formats", () => {
     "59m 59s",
     "1.5d",
   ]);
-  expect([fmt.usd(3.456), fmt.usd(1234.5), fmt.usd(54_321)]).toEqual([
+  expect([
+    fmt.usd(null),
+    fmt.usd(0),
+    fmt.usd(0.0002),
+    fmt.usd(0.0042),
+    fmt.usd(0.099),
+    fmt.usd(0.1),
+    fmt.usd(3.456),
+    fmt.usd(1234.5),
+    fmt.usd(54_321),
+  ]).toEqual([
+    "–",
+    "$0.00",
+    "<$0.001",
+    "$0.004",
+    "$0.099",
+    "$0.10",
     "$3.46",
     "$1,235",
     "$54.3k",
@@ -547,4 +565,53 @@ test("agent age stats compute median, p90, oldest, buckets, and dimension splits
   expect(ageSer.groups.map((g) => g.key)).toEqual(["claude", "codex"]);
   expect(ageSer.groups[0]?.values).toEqual([29.5 * 3600, 48 * 3600]);
   expect(ageSer.groups[1]?.values).toEqual([null, 6 * 3600]);
+});
+
+test("piCost sums only Pi turns with micro-dollar precision and scopes series to Pi", () => {
+  const data = json();
+  const base = data.agents[0];
+  if (!base) throw new Error("missing base agent");
+  data.harnesses.push("pi");
+  data.models.push("z-ai/glm-5.3-flash");
+  data.agents.push({
+    ...base,
+    id: "storm:pi",
+    name: "pi",
+    harness: "pi",
+    model: "z-ai/glm-5.3-flash",
+  });
+  const piTurn = (time: number, cost: number) =>
+    toRow(
+      {
+        at: time,
+        took: 2,
+        first: 1,
+        chars: 10,
+        model: "z-ai/glm-5.3-flash",
+        effort: null,
+        input: 500,
+        cacheRead: 0,
+        cacheWrite: 0,
+        output: 50,
+        cost,
+        tools: {},
+        failed: 0,
+        errors: [],
+        interrupted: false,
+      },
+      cost,
+      2,
+      2,
+      2,
+      0,
+      0,
+    );
+  data.turns.push(piTurn(at(24, 15), 0.000234), piTurn(at(24, 16), 0.000416));
+  const turns = readTurns(data);
+  expect(MEASURES.piCost.of(turns)).toBeCloseTo(0.00065, 6);
+  expect(MEASURES.piCost.format(MEASURES.piCost.of(turns))).toBe("$0.001");
+  // Series split by harness keeps only Pi, without zero groups for Claude/Codex.
+  const s = series(turns, [at(23, 0), at(25, 0)], "day", "piCost", "harness");
+  expect(s.groups.map((g) => g.key)).toEqual(["pi"]);
+  expect(s.groups[0]?.values[1]).toBeCloseTo(0.00065, 6);
 });

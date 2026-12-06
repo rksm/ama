@@ -646,6 +646,7 @@ export async function startRunner(
           // window of its own, and it reports its own MCP servers.
           Object.assign(record, naming.setup, {
             context: null,
+            cost: undefined,
             background: [],
             mcpIssues: undefined,
           });
@@ -687,6 +688,12 @@ export async function startRunner(
       case "context":
         record.context = { tokens: event.tokens, window: event.window };
         break;
+      case "cost": {
+        const next = event.cost ?? undefined;
+        if (JSON.stringify(record.cost) === JSON.stringify(next)) return;
+        record.cost = next;
+        break;
+      }
       case "settings":
         Object.assign(record, event.settings);
         break;
@@ -1757,6 +1764,7 @@ export async function startRunner(
         adapter = null;
         generation += 1;
         record.conversation = to;
+        record.cost = undefined;
         // The harness that asked them is gone.
         record.requests = [];
         setActivity("starting");
@@ -1795,6 +1803,7 @@ export async function startRunner(
         // The new conversation starts empty, so how full the old one was no
         // longer holds. It has no chain, since naming stays null.
         record.context = null;
+        record.cost = undefined;
         await (adapter as Adapter).clear();
         return accept(r);
       },

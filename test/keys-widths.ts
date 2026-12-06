@@ -130,6 +130,13 @@ const CLOSED_RECORD = recordOf({
   model: "anthropic/claude-opus-5-5",
   effort: "high",
   context: { tokens: 120_000, window: 1_000_000 },
+  cost: {
+    usd: 0.142,
+    input: 42_000,
+    cacheRead: 18_000,
+    cacheWrite: 0,
+    output: 1_200,
+  },
   activity: "closed",
   closed: {
     at: CLOSED_AT,

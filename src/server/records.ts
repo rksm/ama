@@ -106,6 +106,8 @@ export interface RunnerFields {
   asks: boolean;
   /** How full the context is, from the harness's own count. */
   context: AgentRecord["context"];
+  /** The session's accumulated cost and tokens, when reported by the harness (Pi). */
+  cost?: AgentRecord["cost"];
   /** The newest runner, which a restart replaces. */
   run: AgentRecord["run"];
   /**
@@ -383,6 +385,7 @@ export function agentOf(record: AgentRecord): RecordView {
       permissionMode: record.permissionMode,
       asks: asksPermission(record.harness, record.permissionMode),
       context: record.context,
+      ...(record.cost && { cost: record.cost }),
       run: record.run,
       rewind: record.conversation?.rewind?.prompt ?? null,
       rewindBytes: record.conversation?.rewind?.bytes ?? null,

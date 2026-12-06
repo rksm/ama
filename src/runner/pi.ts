@@ -355,8 +355,8 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
     await write({ type: "extension_ui_response", id, ...response });
   }
 
-  /** Asks Pi how full the context is. */
-  async function readContext() {
+  /** Asks Pi how full the context is and what the session has cost so far. */
+  async function readStats() {
     try {
       const stats = await call("get_session_stats");
       const usage = stats.contextUsage as Line | undefined;
@@ -371,8 +371,28 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
           window: usage.contextWindow,
         });
       }
+      if (typeof stats.cost === "number" && Number.isFinite(stats.cost)) {
+        const tokens = stats.tokens as Line | undefined;
+        const count = (v: unknown) =>
+          typeof v === "number" && Number.isFinite(v) && v >= 0
+            ? Math.round(v)
+            : 0;
+        onEvent({
+          type: "cost",
+          cost:
+            stats.cost > 0
+              ? {
+                  usd: stats.cost,
+                  input: count(tokens?.input),
+                  cacheRead: count(tokens?.cacheRead),
+                  cacheWrite: count(tokens?.cacheWrite),
+                  output: count(tokens?.output),
+                }
+              : null,
+        });
+      }
     } catch (err) {
-      log(`cannot read Pi's context: ${errorMessage(err)}`);
+      log(`cannot read Pi's stats: ${errorMessage(err)}`);
     }
   }
 
@@ -410,7 +430,13 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
         running = false;
         dropDialogs();
         onEvent({ type: "turn-end" });
-        return void readContext();
+        return void readStats();
+      // Idle cache warming and extension pi.appendUsage() bill between turns.
+      case "entry_appended": {
+        const entry = line.entry as Line | undefined;
+        if (entry?.type === "usage") return void readStats();
+        return;
+      }
       case "extension_ui_request":
         return onDialog(line, at);
       case "thinking_level_changed":
@@ -533,7 +559,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
   } else {
     onEvent({ type: "activity", activity: "idle" });
   }
-  void readContext();
+  void readStats();
   // The exit comes after the last event.
   void ended.then(async () =>
     onEvent({ type: "exit", ...(await child.exited) }),
@@ -727,7 +753,7 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       },
     );
     await inTime(switching, MERGE_STEP_MS, "Pi did not load the merge");
-    void readContext();
+    void readStats();
   }
 
   return {
@@ -764,14 +790,14 @@ export async function startPi(options: AdapterOptions): Promise<Adapter> {
       if (result.disposition !== "handled") {
         throw new Error("Pi has no /ama-rewind: its extension did not load");
       }
-      await readContext();
+      await readStats();
     },
     // Pi's /new is its terminal's: RPC has new_session.
     clear: async () => {
       const { cancelled } = await call("new_session");
       if (cancelled) throw new Error("an extension of Pi kept the session");
       report(await call("get_state"));
-      await readContext();
+      await readStats();
     },
     // The extension's /ama-side, which runs at once, also during a turn,
     // and notifies its answer before the prompt's response (BRIEF.org, "Side question").

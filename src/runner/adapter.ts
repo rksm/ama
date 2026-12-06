@@ -167,6 +167,20 @@ export type AdapterEvent =
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
   /**
+   * The session's accumulated cost and tokens, as Pi's `get_session_stats`
+   * reports it, or null when zero.
+   */
+  | {
+      type: "cost";
+      cost: {
+        usd: number;
+        input: number;
+        cacheRead: number;
+        cacheWrite: number;
+        output: number;
+      } | null;
+    }
+  /**
    * What the harness runs in the background, all of it after each change:
    * the descriptions of the tasks whose end starts a turn of their own, such
    * as Claude's background shells and subagents.

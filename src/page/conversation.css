@@ -145,6 +145,7 @@
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
   .mode-line.fit-quota .quota-label,
+  .mode-line.fit-quota .cost-label,
   .mode-line.fit-mcp .mcp-detail,
   /* Without issues, the MCP button only opens the dialog, which M-x also reaches. */
   .mode-line.fit-mcp #mcp:not(.failed, .needs-auth),
