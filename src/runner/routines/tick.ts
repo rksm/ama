@@ -275,6 +275,7 @@ export async function tickRoutine(
     let pending = addNew(record.pending, sorted.fresh);
     const decided: RoutineEvent[] = [...sorted.dropped];
     const triaged: Record<string, number> = {};
+    const failed: RoutineEvent[] = [];
     const passed: RoutineEvent[] = [];
     if (!paused) {
       const triage = settings.gate.triage;
@@ -283,7 +284,19 @@ export async function tickRoutine(
       const asked = pending.slice(0, most);
       pending = pending.slice(most);
       for (const event of asked) {
-        const label = triage ? await seams.triage(ctx, triage, event) : null;
+        let label: string | null = null;
+        if (triage) {
+          try {
+            label = await seams.triage(ctx, triage, event);
+          } catch (err) {
+            // The event waits for the next tick's triage.
+            console.error(
+              `${name} triage of ${event.id}: ${errorMessage(err)}`,
+            );
+            failed.push(event);
+            continue;
+          }
+        }
         if (label === null || triage?.wakeOn.includes(label)) {
           passed.push({ ...event, fate: { kind: "waits", label } });
         } else {
@@ -303,7 +316,8 @@ export async function tickRoutine(
     }
     record = {
       ...record,
-      pending,
+      // A failed triage's events go first at the next tick, in their order.
+      pending: [...failed, ...pending],
       waiting: addNew(record.waiting, passed),
       unseen: sorted.newIds,
     };
@@ -342,6 +356,7 @@ export async function tickRoutine(
       check.seen = sorted.seen;
       check.dropped = sorted.drops;
       check.triaged = triaged;
+      check.triageFailed = failed.length;
       check.passed = passed.length;
       check.urgent = sorted.fresh.filter((e) => e.urgent).length;
       await addCheck(ctx.state, check);
@@ -383,6 +398,7 @@ function checkLine(planned: number, now: number, ms: number): CheckLine {
     seen: 0,
     dropped: {},
     triaged: {},
+    triageFailed: 0,
     passed: 0,
     urgent: 0,
     woke: null,

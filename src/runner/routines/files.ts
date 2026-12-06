@@ -456,6 +456,12 @@ function readSettings(data: unknown, at: At): RoutineSettings {
         line,
         "the triage needs wake-on: the labels that wake a run",
       );
+    // The triage answers "none" for an event that fits no label (P24).
+    if (wakeOn.includes("none"))
+      throw new LineError(
+        at("gate", "triage", "wake-on"),
+        'wake-on cannot hold "none", the answer for an event that fits no label',
+      );
     return { ask: t.ask.trim(), wakeOn };
   }
 }

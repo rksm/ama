@@ -145,6 +145,36 @@ test("a paused routine checks and keeps its events, but asks no triage", async (
   expect((await record()).pending).toEqual([]);
 });
 
+test("a failed triage keeps its event for the next tick, and the others go on", async () => {
+  await routine(
+    `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it a bike?\n    wake-on: [bike]\n${LIMITS}`,
+    `echo '{"id":"a"}'; echo '{"id":"b"}'; echo '{"id":"c"}'`,
+  );
+  let down = true;
+  const flaky: Seams = {
+    ...seams,
+    async triage(_ctx, _triage, event) {
+      if (event.id === "a" && down) throw new Error("the model is down");
+      return event.id === "c" ? "none" : "bike";
+    },
+  };
+  await tickRoutine(m, "bike-watch", flaky);
+  let r = await record();
+  expect(r.pending.map((e) => e.id)).toEqual(["a"]);
+  expect(r.waiting.map((e) => e.id)).toEqual(["b"]);
+  const [check] = await readLines<CheckLine>(state(), CHECKS);
+  expect([check?.triageFailed, check?.triaged, check?.passed]).toEqual([
+    1,
+    { none: 1 },
+    1,
+  ]);
+  down = false;
+  await tickRoutine(m, "bike-watch", flaky);
+  r = await record();
+  expect(r.pending).toEqual([]);
+  expect(r.waiting.map((e) => e.id)).toEqual(["b", "a"]);
+});
+
 test("ama commits a run's own files and undoes its change of a script (P18)", async () => {
   const folder = await routine(`every: 5m\n${LIMITS}`, "true");
   await writeFile(join(folder, "memory.md"), "Listing 2871 is not mine.\n");
