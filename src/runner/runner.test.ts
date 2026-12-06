@@ -458,7 +458,9 @@ test("each kind of request reaches the record and leaves it", async () => {
     const asking = await until(agent, (r) => r.requests.length === 1);
     const request = asking.requests[0];
     expect(request?.kind).toBe(kind as never);
-    expect(request?.question).toMatchObject({ agent: "fake", tool: kind });
+    // The fake's permission asks about a Bash call, as Claude's does.
+    const tool = kind === "permission" ? "Bash" : kind;
+    expect(request?.question).toMatchObject({ agent: "fake", tool });
     expect(request?.question.questions.length).toBeGreaterThan(0);
     // The fake takes the request back when its turn stops.
     await call(agent, { type: "interrupt" });
