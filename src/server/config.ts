@@ -275,6 +275,11 @@ export interface Config {
    * "Config and ama app").
    */
   app: AppSettings;
+  /**
+   * The machine's routines (ROUTINES.org): share is the percent of each
+   * quota pool's week that they may take together (D20, D35).
+   */
+  routines: { share: number };
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -360,6 +365,7 @@ export const DEFAULT_CONFIG: Config = {
     url: null,
     spellcheck: ["en-US", "de-DE"],
   },
+  routines: { share: 10 },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -477,6 +483,8 @@ export function parseConfig(text: string): Config {
       config.quota = parseQuota(value, problems);
     } else if (key === "app") {
       config.app = parseApp(value, problems);
+    } else if (key === "routines") {
+      config.routines = parseRoutines(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -634,6 +642,26 @@ function parseQuota(value: unknown, problems: string[]): Config["quota"] {
     } else problems.push(`unknown key "quota.${key}"`);
   }
   return quota;
+}
+
+/** The routines section. A missing key keeps its default. */
+function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
+  const routines = { ...DEFAULT_CONFIG.routines };
+  if (value === null) return routines;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("routines must hold keys, such as share: 10");
+    return routines;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "share") {
+      if (typeof v === "number" && v >= 0 && v <= 100) routines.share = v;
+      else
+        problems.push(
+          `routines.share must be a percent from 0 to 100, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else problems.push(`unknown key "routines.${key}"`);
+  }
+  return routines;
 }
 
 /** The max-width section: for each page, a whole number of pixels or none. A missing key keeps its default. */

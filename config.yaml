@@ -460,6 +460,14 @@ app:
   # spellcheck off.
   spellcheck: [en-US, de-DE]
 
+# The routines of this machine (ROUTINES.org). The tick reads this section
+# from the machine's own config.yaml, where no run can change it.
+routines:
+  # The percent of each quota pool's week that the machine's routines may
+  # take together. Once they took it, no routine starts a run until the
+  # week's calls age out.
+  share: 10
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
