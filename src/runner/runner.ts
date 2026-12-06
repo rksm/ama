@@ -57,6 +57,7 @@ import {
   type McpIssue,
 } from "../shared/mcp.ts";
 import { SIDE_MS, type SideExchange, sideError } from "../shared/side.ts";
+import type { SandboxEntry } from "../view/routines.ts";
 import type {
   Adapter,
   AdapterEvent,
@@ -108,6 +109,7 @@ import {
   type Profile,
   type QueuedMerge,
   type QueuedPrompt,
+  type RoutineLink,
   type RunnerInfo,
   readRecord,
   type Stint,
@@ -217,6 +219,14 @@ export interface StartParams {
   from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
   /** For a branch, where its conversation leaves its parent's. */
   branch?: BranchLink;
+  /** For a routine's run, its routine and its number. */
+  routine?: RoutineLink;
+  /**
+   * For a routine's run, the routine's entry of SANDBOX.yaml (D10, P19).
+   * lessismore: no adapter reads it yet; the sandbox's step 6 sets the
+   * harness's sandbox from it. Revisit with that step.
+   */
+  sandbox?: SandboxEntry;
 }
 
 /**
@@ -2399,6 +2409,7 @@ function newRecord(
     effort: params.effort,
     permissionMode: params.permissionMode,
     ...(params.branch && { branch: { ...params.branch, told: false } }),
+    ...(params.routine && { routine: params.routine }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",

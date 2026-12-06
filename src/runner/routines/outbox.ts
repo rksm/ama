@@ -1,0 +1,209 @@
+// A run's outbox (P26): the one folder outside the routine's subfolder that
+// a run may write, routines/<name>/runs/<n>/outbox/ in the session's state
+// folder. A sandboxed run reaches no Unix socket and cannot take the
+// routine's lock, so the commands of a run (`ama routine done`, `tell`,
+// `once`, `change`) only write a request file there, and the tick reads it
+// outside the sandbox and acts.
+//
+// A run finds its outbox from what its runner gives it: AMA_SESSION, and
+// AMA_AGENT, which is <routine>-r<n> (runAgentId), with AMA_STATE_DIR when a
+// test moves the state folder. Every file there is untrusted text from the
+// run: the tick parses it strictly, takes only the known kinds and fields,
+// and takes file names only inside the routine's subfolder.
+
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, normalize } from "node:path";
+import { VERDICTS, type Verdict } from "../../view/routines.ts";
+import { type Env, isName, sessionName } from "../paths.ts";
+import { writeWhole } from "../record.ts";
+import { routineStateDir } from "./store.ts";
+
+/** A request of a run, as the tick takes it from the outbox. */
+export type OutboxRequest =
+  | {
+      kind: "done";
+      at: number;
+      verdict: Exclude<Verdict, "unknown">;
+      line: string | null;
+    }
+  | { kind: "tell"; at: number; key: string; text: string }
+  /** `ama routine once`: the intent before the command runs, and its result after (P8). */
+  | { kind: "intent"; at: number; key: string; command: string[] }
+  | { kind: "result"; at: number; key: string; exit: number; output: string }
+  /** `ama routine change` (P21): `from` in notes/ holds the new version of `file`. */
+  | { kind: "change"; at: number; file: string; from: string; reason: string };
+
+/** The largest request file that the tick reads. */
+const MOST_BYTES = 64_000;
+const LINE = 2_000;
+
+export function outboxDir(stateDir: string, run: number): string {
+  return join(stateDir, "runs", String(run), "outbox");
+}
+
+/** The routine and the run of an agent's ID <routine>-r<n>, or null for another agent. */
+export function runOfAgent(id: string): { name: string; run: number } | null {
+  const m = /^(.+)-r(\d+)$/.exec(id);
+  if (!m?.[1] || !m[2] || !isName(m[1])) return null;
+  return { name: m[1], run: Number(m[2]) };
+}
+
+/** The outbox of the run that calls, from its environment. Throws outside a run. */
+export function ownOutbox(env: Env): string {
+  const run = runOfAgent(env.AMA_AGENT ?? "");
+  if (!run)
+    throw new Error(
+      "only a routine's run has an outbox: $AMA_AGENT names none",
+    );
+  const state = routineStateDir(sessionName(undefined, env), run.name, env);
+  return outboxDir(state, run.run);
+}
+
+/** Writes a request into the outbox, whole, under a name of its own. */
+export async function writeRequest(
+  outbox: string,
+  request: OutboxRequest,
+): Promise<void> {
+  await mkdir(outbox, { recursive: true });
+  const name = `${String(request.at).padStart(15, "0")}-${crypto.randomUUID().slice(0, 8)}.json`;
+  await writeWhole(join(outbox, name), request);
+}
+
+/**
+ * The requests in the outbox, oldest first, each with the function that
+ * removes its file once the tick acted on it. A file that does not parse
+ * is removed with a problem.
+ */
+export async function readOutbox(outbox: string): Promise<{
+  requests: { request: OutboxRequest; done: () => Promise<void> }[];
+  problems: string[];
+}> {
+  let names: string[] = [];
+  try {
+    names = (await readdir(outbox))
+      .filter((n) => /^\d{15}-[0-9a-f]{8}\.json$/.test(n))
+      .sort();
+  } catch {
+    return { requests: [], problems: [] };
+  }
+  const requests: { request: OutboxRequest; done: () => Promise<void> }[] = [];
+  const problems: string[] = [];
+  for (const name of names) {
+    const file = join(outbox, name);
+    const done = () => rm(file, { force: true });
+    try {
+      const info = await stat(file);
+      if (!info.isFile() || info.size > MOST_BYTES)
+        throw new Error("no file of 64 kB or less");
+      requests.push({
+        request: parseRequest(JSON.parse(await readFile(file, "utf8"))),
+        done,
+      });
+    } catch (err) {
+      problems.push(`${name}: ${(err as Error).message}`);
+      await done();
+    }
+  }
+  return { requests, problems };
+}
+
+/** A request from its JSON, or throws: only the known kinds, with exactly their fields. */
+export function parseRequest(value: unknown): OutboxRequest {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("a request is a JSON object");
+  const v = value as Record<string, unknown>;
+  const fields = (...names: string[]) => {
+    const extra = Object.keys(v).filter(
+      (k) => !["kind", "at", ...names].includes(k),
+    );
+    if (extra.length > 0)
+      throw new Error(`a ${v.kind} request has no field ${extra[0]}`);
+    if (!Number.isSafeInteger(v.at) || (v.at as number) < 0)
+      throw new Error("a request needs at, a time");
+  };
+  const at = v.at as number;
+  switch (v.kind) {
+    case "done": {
+      fields("verdict", "line");
+      if (!VERDICTS.includes(v.verdict as Verdict) || v.verdict === "unknown")
+        throw new Error(
+          "done needs the verdict quiet, done, needs-you, or failed",
+        );
+      const line = v.line === null ? null : text(v.line, "line");
+      return {
+        kind: "done",
+        at,
+        verdict: v.verdict as Exclude<Verdict, "unknown">,
+        line,
+      };
+    }
+    case "tell":
+      fields("key", "text");
+      return { kind: "tell", at, key: key(v.key), text: text(v.text, "text") };
+    case "intent": {
+      fields("key", "command");
+      const command = v.command;
+      if (
+        !Array.isArray(command) ||
+        command.length === 0 ||
+        !command.every((c) => typeof c === "string" && c.length <= LINE)
+      )
+        throw new Error("intent needs command, a list of words");
+      return { kind: "intent", at, key: key(v.key), command };
+    }
+    case "result":
+      fields("key", "exit", "output");
+      if (!Number.isSafeInteger(v.exit))
+        throw new Error("result needs exit, a number");
+      if (typeof v.output !== "string")
+        throw new Error("result needs output, a text");
+      return {
+        kind: "result",
+        at,
+        key: key(v.key),
+        exit: v.exit as number,
+        output: v.output.slice(-LINE),
+      };
+    case "change":
+      fields("file", "from", "reason");
+      return {
+        kind: "change",
+        at,
+        file: ownPath(v.file, "file"),
+        from: ownPath(v.from, "from"),
+        reason: text(v.reason, "reason"),
+      };
+    default:
+      throw new Error(
+        "a request's kind is done, tell, intent, result, or change",
+      );
+  }
+}
+
+function text(value: unknown, name: string): string {
+  if (typeof value !== "string" || !value.trim() || value.length > LINE)
+    throw new Error(`${name} must be a text of at most ${LINE} characters`);
+  return value.trim();
+}
+
+function key(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,100}$/.test(value))
+    throw new Error("key must be 1 to 100 letters, digits, and . _ : -");
+  return value;
+}
+
+/** A path inside the routine's subfolder, relative to it, or throws. */
+export function ownPath(value: unknown, name: string): string {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 300 ||
+    isAbsolute(value) ||
+    value.includes("\0")
+  )
+    throw new Error(`${name} must be a path in the routine's folder`);
+  const path = normalize(value);
+  if (path === "." || path.startsWith("..") || path.split("/").includes(".."))
+    throw new Error(`${name} must be a path in the routine's folder`);
+  return path;
+}

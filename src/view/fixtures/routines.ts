@@ -95,6 +95,7 @@ function run(
     dollars: 0.1,
     resumes: 0,
     reminded: null,
+    askedSeq: null,
     commit: null,
     forgotten: null,
     ...over,

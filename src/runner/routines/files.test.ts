@@ -9,6 +9,7 @@ import {
   parseRoutine,
   parseSandbox,
   readRoutine,
+  repoDir,
 } from "./files.ts";
 import { git } from "./git.ts";
 
@@ -139,5 +140,15 @@ test("the repo and a new routine's subfolder, committed", async () => {
   );
   await expect(createRoutine(repo, "Bad Name", process.env)).rejects.toThrow(
     "bad routine name",
+  );
+});
+
+test("a test's session never falls back to the repo that Syncthing carries", () => {
+  expect(() => repoDir("ama-test-1-1", { HOME: dir })).toThrow(
+    "needs AMA_ROUTINES_DIR",
+  );
+  expect(repoDir("ama-test-1-1", { AMA_ROUTINES_DIR: dir })).toBe(dir);
+  expect(repoDir("storm", { HOME: "/h" })).toBe(
+    "/h/projects/ai/routines/storm",
   );
 });

@@ -263,6 +263,12 @@ export interface RoutineRun {
   resumes: number;
   /** When the tick reminded an idle agent of its verdict, or null. */
   reminded: number | null;
+  /**
+   * The agent's seq (its record's count of turns and requests) when the
+   * tick saw it wait on Robert, or null. A change means that Robert
+   * answered, and the run goes on.
+   */
+  askedSeq: number | null;
   /** ama's commit of what the run changed (P18), or null when it changed nothing. */
   commit: string | null;
   /** When ama forgot the run's agent (D24), or null. */
@@ -430,6 +436,8 @@ export function routineState(
     record.use.runs >= settings.budget.runsPerDay
   )
     return "waiting";
+  if (record.waiting.length > 0 && missingLimits(settings).length > 0)
+    return "waiting";
   if (record.nextCheck !== null && now - record.nextCheck > LATE_GRACE)
     return "late";
   return "on";
@@ -443,6 +451,17 @@ export function missingLimits(settings: RoutineSettings): string[] {
     missing.push("budget.dollars-per-week");
   if (settings.run.maxMinutes === null) missing.push("run.max-minutes");
   return missing;
+}
+
+/**
+ * Why `name` is no routine name, or null. A routine's name is its folder's
+ * name, and its runs' agent IDs <name>-r<n> must fit the 32 characters of
+ * an agent's ID, so it holds at most 24.
+ */
+export function routineNameError(name: string): string | null {
+  return /^[a-z0-9][a-z0-9-]{0,23}$/.test(name)
+    ? null
+    : `bad routine name ${JSON.stringify(name)}: use 1 to 24 lowercase letters, digits, and "-", not "-" first`;
 }
 
 /** The ID of a routine's run's agent. */

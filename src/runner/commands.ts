@@ -83,6 +83,7 @@ import {
   checkName,
   configFile,
   type Env,
+  isName,
   type SessionPaths,
   sessionName,
   sessionPaths,
@@ -99,6 +100,7 @@ import {
   isConversation,
   isObject,
   isProfile,
+  isTextList,
   type Profile,
   type QueuedMerge,
   readRecord,
@@ -368,7 +370,7 @@ const FILES = "files";
 const FILE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 
 /** Bad arguments, which exit with 2. */
-class UsageError extends Error {}
+export class UsageError extends Error {}
 
 type Command = (args: string[], env: Env) => Promise<number>;
 
@@ -1473,7 +1475,7 @@ const WORKSPACE_COMMANDS: Record<string, Command> = {
  * profile, as --profile - takes it, and the whole conversation to continue
  * or to fork, as a record names it, so that its chain goes with it.
  */
-const OBJECTS = ["profile", "continue", "fork"];
+const OBJECTS = ["profile", "continue", "fork", "routine", "sandbox"];
 
 /**
  * The command's options: its flags, or with --json the object on stdin,
@@ -1501,7 +1503,9 @@ async function jsonOptions(
   }
   if (!isObject(data)) throw new UsageError("the options are no object");
   for (const [key, value] of Object.entries(data)) {
-    if (options[key]?.type !== "string") {
+    // routine and sandbox are options of the JSON only, which the tick of
+    // a routine gives (src/runner/routines/runs.ts).
+    if (options[key]?.type !== "string" && !OBJECTS.includes(key)) {
       throw new UsageError(`no option ${key}`);
     }
     if (typeof value === "string") values[key] = value;
@@ -1592,6 +1596,40 @@ async function startParams(
             ...(branched?.cut && { cut: branched.cut }),
           },
     ...(branched && { branch: branched.branch }),
+    ...routineOf(objects),
+  };
+}
+
+/** A routine's run and its sandbox entry, as the start's JSON gives them. */
+function routineOf(
+  objects: Record<string, unknown>,
+): Pick<StartParams, "routine" | "sandbox"> {
+  const { routine, sandbox } = objects;
+  if (routine === undefined && sandbox === undefined) return {};
+  if (
+    !isObject(routine) ||
+    typeof routine.name !== "string" ||
+    !isName(routine.name) ||
+    !Number.isSafeInteger(routine.run) ||
+    (routine.run as number) < 1
+  ) {
+    throw new UsageError("routine needs a name and a run number");
+  }
+  if (
+    !isObject(sandbox) ||
+    typeof sandbox.sandbox !== "boolean" ||
+    !isTextList(sandbox.write) ||
+    !isTextList(sandbox.domains)
+  ) {
+    throw new UsageError("sandbox needs sandbox, write, and domains");
+  }
+  return {
+    routine: { name: routine.name, run: routine.run as number },
+    sandbox: {
+      sandbox: sandbox.sandbox,
+      write: sandbox.write,
+      domains: sandbox.domains,
+    },
   };
 }
 
@@ -1950,7 +1988,7 @@ function printAnswer(answer: RunnerAnswer): number {
  * `--machine LABEL` among a command's arguments, before a "--", and the
  * arguments without it. The label is null without the flag.
  */
-function machineFlag(args: string[]): {
+export function machineFlag(args: string[]): {
   machine: string | null;
   args: string[];
 } {
@@ -1972,7 +2010,7 @@ function machineFlag(args: string[]): {
  * the SSH prefix of the dashboard, with this process's input and output.
  * The machine's session comes first, so a --session in `args` wins.
  */
-async function onMachine(
+export async function onMachine(
   label: string,
   args: string[],
   env: Env,

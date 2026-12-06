@@ -15,12 +15,13 @@
 
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type {
-  CheckLine,
-  LogEntry,
-  RoutineEvent,
-  RoutineRecord,
-  RoutineRun,
+import {
+  type CheckLine,
+  type LogEntry,
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineRun,
+  routineNameError,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -40,7 +41,8 @@ export function routineStateDir(
   env: Env,
 ): string {
   checkName("session name", session);
-  checkName("routine name", name);
+  const error = routineNameError(name);
+  if (error) throw new Error(error);
   return join(sessionsDir(env), session, "routines", name);
 }
 
@@ -195,4 +197,12 @@ async function readJson<T>(file: string): Promise<T | null> {
     if ((err as { code?: string }).code === "ENOENT") return null;
     throw new Error(`${file}: ${(err as Error).message}`);
   }
+}
+
+/**
+ * Ends the process at the named point of the tick when AMA_TICK_CRASH names
+ * it, so that the crash check (test/routines.ts) cuts the tick at each step.
+ */
+export function crashPoint(env: Env, point: string): void {
+  if (env.AMA_TICK_CRASH === point) process.exit(137);
 }
