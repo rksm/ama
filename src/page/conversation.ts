@@ -4599,6 +4599,7 @@ export function openConversation(
         byId("model"),
         byId("mcp"),
         byId("context"),
+        byId("cache"),
         byId("quota"),
         byId("cost"),
         byId("subagents-button"),
