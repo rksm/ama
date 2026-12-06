@@ -59,6 +59,9 @@ export async function linkToHolder(): Promise<HolderLink> {
   if (first.done) throw new Error("the holder sent no hello");
   const hello = JSON.parse(first.value);
   const link = makeLink(hello, 3, (message) => {
+    // After main.ts's exit ended stdout, a late write would keep the logic
+    // spinning (Bun).
+    if (process.stdout.writableEnded) return;
     try {
       process.stdout.write(`${JSON.stringify(message)}\n`);
     } catch {
