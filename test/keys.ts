@@ -1012,6 +1012,20 @@ test("w d and a click on the folder copy the working directory", async () => {
   await untilClipboard(realpathSync("/tmp"));
 });
 
+test("w n copies the agent's name, and on a workspace header w d and w n copy the workspace's folder and name", async () => {
+  await select(agentKey(pane.idle));
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w n");
+  await untilClipboard(pane.idle);
+  // u moves to the group's header.
+  await press("u");
+  expect((await selected())[0]).toStartWith("group ");
+  await press("w d");
+  await untilClipboard("/tmp");
+  await press("w n");
+  await untilClipboard("frontend");
+});
+
 test("w i copies the agent's ID of the row that holds the focus", async () => {
   // Each group holds two agents, so the second agent row follows the first.
   const [first, second] = await agentPanes();

@@ -466,6 +466,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "copy-agent": { mx: "copy-agent-link", section: "Copy" },
   "copy-session": { mx: "copy-session-id", section: "Copy" },
   "copy-folder": { mx: "copy-working-directory", section: "Copy" },
+  "copy-name": { mx: "copy-name", section: "Copy" },
   "copy-block": { mx: "copy-block", section: "Copy" },
   "copy-block-part": { mx: "copy-block-part", section: "Copy" },
   "copy-quote": { mx: "copy-quote", section: "Copy" },

@@ -134,6 +134,8 @@ export interface WorkspaceView {
   id: string;
   label: string;
   number: number;
+  /** The folder that the workspace starts its agents in. */
+  folder: string;
   /** The labels stored on the workspace. Each of its agents has them too. */
   labels: string[];
   /** The AI line about the workspace. */
@@ -1253,6 +1255,7 @@ export class Store {
           id: w.id,
           label: w.label,
           number: w.number,
+          folder: w.folder,
           labels: this.storedLabels.get(key) ?? [],
           line: this.lines.get(key) ?? null,
           progress: this.progress.get(key) ?? null,

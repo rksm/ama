@@ -1537,8 +1537,13 @@ export const OVERVIEW = [
       { name: "copy-session", label: "Copy session ID", keys: ["w s"] },
       {
         name: "copy-folder",
-        label: "Copy working directory",
+        label: "Copy working directory or workspace folder",
         keys: ["w d"],
+      },
+      {
+        name: "copy-name",
+        label: "Copy agent or workspace name",
+        keys: ["w n"],
       },
       {
         name: "open-link",
@@ -2192,6 +2197,7 @@ export const CONVERSATION = [
         label: "Copy working directory",
         keys: ["w d"],
       },
+      { name: "copy-name", label: "Copy agent name", keys: ["w n"] },
       {
         name: "view-block",
         label: "Open selected block in external viewer",

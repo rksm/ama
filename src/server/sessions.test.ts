@@ -193,7 +193,7 @@ function setup(
   })) as RecordView[];
   const store = new Store([local]);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: records,
   });
   const listed: string[] = [];
@@ -336,7 +336,7 @@ test("GET sessions asks an Antigravity agent's runner, filters own and other fol
     }) as RecordView;
   const store = new Store([local]);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: [agyAgent("a1", A), agyAgent("a2", B)],
   });
   const server = { timeout() {} };

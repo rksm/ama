@@ -52,7 +52,7 @@ async function setup(
   const store = new Store([local, remote]);
   for (const target of [local, remote]) {
     store.applySnapshot(target.id, {
-      workspaces: [{ id: "w1", label: "one", number: 1 }],
+      workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
       agents: agents.map((fields) => agentOf(record({ cwd, ...fields }))),
     });
   }

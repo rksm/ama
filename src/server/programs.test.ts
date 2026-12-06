@@ -548,7 +548,7 @@ function setup(
 ) {
   const store = new Store([local]);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: agents.map((patch, i) => ({
       id: `w1:p${i + 1}`,
       workspaceId: "w1",
