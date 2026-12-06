@@ -69,6 +69,7 @@ export interface SnapshotWorkspace {
   id: string;
   label: string;
   number: number;
+  folder: string;
 }
 
 /** A machine's open agents and their workspaces, as the store takes them. */
@@ -356,7 +357,12 @@ export function machineSnapshot(
   const shown: SnapshotWorkspace[] = [...workspaces.values()]
     .filter((w) => used.has(w.id))
     .sort((a, b) => a.order - b.order)
-    .map((w, i) => ({ id: w.id, label: w.name, number: i + 1 }));
+    .map((w, i) => ({
+      id: w.id,
+      label: w.name,
+      number: i + 1,
+      folder: w.folder,
+    }));
   return { workspaces: shown, agents };
 }
 

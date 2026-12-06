@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
-import { counts, logBook } from "./routines-text.ts";
+import type {
+  RoutineEvent,
+  RoutineRecord,
+  RoutineSettings,
+  RoutineView,
+} from "../view/routines.ts";
+import {
+  batchNote,
+  clock,
+  counts,
+  localTimes,
+  logBook,
+} from "./routines-text.ts";
 
 const now = Date.now();
 const json = (routines = fixtureRoutines(now)) => ({
@@ -37,4 +49,33 @@ test("the phone's log book shows what waits first, and a quiet run only on trial
   expect(quietRuns.length).toBeGreaterThan(0);
   expect(quietRuns.every((l) => l.view.record?.trial)).toBe(true);
   expect(logBook(routines)[0]?.day).not.toBe("waits");
+});
+
+test("a pause's end shows in local time, as the log book's other times", () => {
+  const until = now + 3_600_000;
+  expect(
+    localTimes(`Paused until ${new Date(until).toISOString()}.`, now),
+  ).toBe(`Paused until ${clock(until, now)}.`);
+  expect(localTimes("Paused for good.", now)).toBe("Paused for good.");
+});
+
+test("events that wait for the batch say until when", () => {
+  const view = structuredClone(
+    fixtureRoutines(now).find(
+      (r) => r.state === "on" && r.record?.openRun === null,
+    ),
+  ) as RoutineView;
+  const record = view.record as RoutineRecord;
+  view.settings = {
+    ...(view.settings as RoutineSettings),
+    gate: { triage: null, batch: 600_000 },
+  };
+  record.waiting = [];
+  expect(batchNote(view, now)).toBeNull();
+  record.waiting = [{ id: "a", at: now - 60_000 } as RoutineEvent];
+  expect(batchNote(view, now)).toBe(
+    `1 event waits for the batch until ${clock(now + 540_000, now)}`,
+  );
+  // Once the batch is over, the next tick wakes the run.
+  expect(batchNote(view, now + 600_000)).toBeNull();
 });

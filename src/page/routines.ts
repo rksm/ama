@@ -42,6 +42,7 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import {
+  batchNote,
   clock,
   dollars,
   funnel,
@@ -106,7 +107,7 @@ function note(view: RoutineView): string {
   }
   if (view.state === "waiting") return esc(waitNote(view) ?? "");
   if (view.state === "late") return "late: no check since its time";
-  return "";
+  return esc(batchNote(view, Date.now()) ?? "");
 }
 
 /** Opens the Ledger's buffer (frame.ts, Open). */

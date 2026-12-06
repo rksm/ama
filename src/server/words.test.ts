@@ -33,7 +33,7 @@ function agent(pane: string, session: string | null, cwd: string): RecordView {
 
 function snapshot(agents: RecordView[]): Snapshot {
   return {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents,
   };
 }

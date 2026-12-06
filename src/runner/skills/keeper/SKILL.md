@@ -14,10 +14,10 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 1. Ask Robert what you need (see "Ask Robert").
 2. Write `watch` or `listen`, and `ROUTINE.md` with its instructions.
 3. Write test events for both outcomes, in `test-events.jsonl`.
-4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result, and fix the scripts or the triage until he agrees with each wake.
+4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result in a few lines: the funnel, the events that would wake a run, and the cost. Fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
-6. Propose the limits from the rehearsal's numbers, and write them into `ROUTINE.md`.
-7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself.
+6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees. Before your first commit, he has seen the rehearsal's result and the limits.
+7. Commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him that on trial, a run asks him before each command outside its folder, a read too.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 
@@ -38,6 +38,7 @@ A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change ev
 
 ## The watch script
 
+- Start a script with `#!/usr/bin/env bash`, or `env` with another program such as `sh` or `python3`. NixOS has no `/bin/bash`, so `#!/bin/bash` fails on Robert's machines.
 - It prints one JSON object per line, one per event, and exits with 0. An exit with 0 and no line is a check that found nothing.
 - `id` is required: the same thing has the same ID at every check. ama drops an event whose ID it saw before, so print everything that is current; ama keeps the seen-list.
 - `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once. Every other field goes to the triage and to the run as it is.
@@ -83,6 +84,8 @@ keep:
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
 ```
 
+When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
+
 Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
 
 ## Test events
@@ -103,7 +106,7 @@ Propose them from the rehearsal's numbers, and say how you got each:
 - `dollars-per-week`: about one and a half times the rehearsal's cost per week.
 - `max-minutes` and `dollars-per-run`: from what one run has to do.
 
-When the rehearsal says that the price is unknown, do not make up a dollar value. Show Robert the tokens per run and per week (the runs a week times a run's tokens, plus the triage calls a week times a call's tokens), and ask him for `dollars-per-week` and `dollars-per-run`. Say whether the tokens are the routine's own average or ama's measurement, as the rehearsal does. A new routine has no weekly rate yet: then show him the tokens per run and per call, and the wakes he expects a week.
+When the rehearsal says that the price is unknown, do not make up a dollar value. Show Robert the tokens per run and per week (the runs a week times a run's tokens, plus the triage calls a week times a call's tokens), and ask him for `dollars-per-week` and `dollars-per-run` before your first commit, which needs them. Say whether the tokens are the routine's own average or ama's measurement, as the rehearsal does. A new routine has no weekly rate yet: then show him the tokens per run and per call, and the wakes he expects a week.
 
 ## SANDBOX.yaml
 
@@ -121,8 +124,8 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 ## Commit
 
-`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits. Commit each step that works after that, with a message that says what changed and why.
+`ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits that Robert agreed to. Commit each step that works after that, with a message that says what changed and why.
 
 ## A correction
 
-Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned".
+Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". Before you close, tell Robert in one or two lines what you changed.

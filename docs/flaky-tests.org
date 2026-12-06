@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper"
+
+- File :: =test/keys-routines-machine.ts=, in ~just keys~.
+- Seen :: [2026-12-06 Sun], once, on the branch ~routines-trial~ at a3d9cf83, at a load of about 3, right after ~just routines~ and while a test dashboard of a live trial ran beside it: ~ama agent prompt errand-r1 run echo 'tidy the desk' >> memory.md~ failed, and the next test timed out waiting for run 2 to open. The file passed alone right after, 3 of 3, and again at 7d16d748.
+
 ** "when Claude refuses the rewind, the agent goes on where it was"
 
 - File :: =src/runner/claude.test.ts=, in ~just test~.

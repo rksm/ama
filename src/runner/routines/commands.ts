@@ -268,7 +268,7 @@ export async function routineCommand(
     // A run's once passes the command's own flags on as they are.
     if (name === "once") return await onceCommand(given, env);
     const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-    if (!command && name !== "done" && name !== "change")
+    if (!command && !["done", "change", "tell"].includes(name))
       throw new UsageError(`no command routine ${name}`);
     let parsed: ReturnType<
       typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>
@@ -282,8 +282,9 @@ export async function routineCommand(
     } catch (err) {
       throw new UsageError(errorMessage(err));
     }
-    // A run's done and change need no repo: they find the outbox from
-    // their own agent.
+    // A run's done, change, and tell need no repo, which a sandboxed run's
+    // environment does not name: they find the outbox from their own agent.
+    if (name === "tell") return await tellRequest(parsed.positionals, env);
     if (name === "change")
       return await changeRequest(parsed.values, parsed.positionals, env);
     if (!command) return await done(parsed.positionals, env);
@@ -763,27 +764,28 @@ const COMMANDS: Record<string, Command> = {
     const started = await tick(m);
     return started.length > 0 ? 1 : 0;
   },
-
-  async tell(_m, _values, positionals, env) {
-    const [key, ...words] = positionals;
-    let request: ReturnType<typeof parseRequest>;
-    try {
-      request = parseRequest({
-        kind: "tell",
-        at: Date.now(),
-        key,
-        text: words.join(" "),
-      });
-    } catch (err) {
-      throw new UsageError(errorMessage(err));
-    }
-    await writeRequest(ownOutbox(env), request);
-    console.log(
-      "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
-    );
-    return 0;
-  },
 };
+
+/** `ama routine tell KEY TEXT...`: a run's message to Robert, into its outbox. */
+async function tellRequest(positionals: string[], env: Env): Promise<number> {
+  const [key, ...words] = positionals;
+  let request: ReturnType<typeof parseRequest>;
+  try {
+    request = parseRequest({
+      kind: "tell",
+      at: Date.now(),
+      key,
+      text: words.join(" "),
+    });
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+  await writeRequest(ownOutbox(env), request);
+  console.log(
+    "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
+  );
+  return 0;
+}
 
 /** `ama routine change FILE NEW-FILE --reason TEXT`: a run's request to change a script (P21). */
 async function changeRequest(

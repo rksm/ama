@@ -195,12 +195,17 @@ export async function readRunUse(
     }));
 }
 
+/** The token counts of a usage line. */
+const TOKENS = ["input", "cacheRead", "cacheWrite", "output"] as const;
+
 /**
  * Counts a run once it closed: each model's tokens go into usage.jsonl
  * once, and their dollars into the run's file as soon as the snapshot
  * prices every model. Until then the run's dollars stay null, and each
  * tick looks again: a crash between the two writes, or a model whose
- * line a crash cut, gets its line then.
+ * line a crash cut, gets its line then. A correction opens the run again
+ * and clears its dollars (corrections.ts): at its next close, each model
+ * gets a line with only the tokens that its stored lines lack.
  */
 export async function countRun(
   ctx: RoutineContext,
@@ -216,9 +221,16 @@ export async function countRun(
   const stored = (await readLines<UsageLine>(ctx.state, USAGE)).filter(
     (line) => line.run === run.n,
   );
-  const added = lines.filter(
-    (line) => !stored.some((s) => s.model === line.model),
-  );
+  const added = lines.flatMap((line) => {
+    const before = stored.filter((s) => s.model === line.model);
+    const more = { ...line };
+    for (const key of TOKENS)
+      more[key] = Math.max(
+        0,
+        line[key] - before.reduce((sum, s) => sum + s[key], 0),
+      );
+    return TOKENS.some((key) => more[key] > 0) ? [more] : [];
+  });
   await addLines(ctx.state, USAGE, added);
   // The stored lines price the run: a forgotten agent's transcripts are gone.
   const { dollars, unpriced } = dollarsOf([...stored, ...added], snapshot);

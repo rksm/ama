@@ -58,7 +58,7 @@ function setup(
     },
   });
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "first", number: 1 }],
+    workspaces: [{ id: "w1", label: "first", number: 1, folder: "/work" }],
     agents: [agent("w1:p1", "idle", 1), agent("w1:p2", "idle", 1)],
   });
   let seq = 1;

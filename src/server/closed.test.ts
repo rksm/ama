@@ -199,7 +199,7 @@ test("the store records a runner's close with its view, or else with its saved s
   const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [open],
   });
   store.changeLabels("local a1", ["mine"], []);
@@ -262,7 +262,7 @@ test("the store names a proxy session's open or closed agent, workers too", () =
   );
   const store = new Store([machine], undefined, new ClosedList([gone]));
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [worker],
   });
   expect(store.agentOfSession("open-1")).toEqual({
@@ -1025,7 +1025,7 @@ test("a runner's closed agent resumes under its ID, shows its log, and forget de
   await Bun.sleep(20);
   expect(answered).toBe(false);
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [agentOf(record({ seq: 5 }))],
   });
   expect(await (await resumed).json()).toEqual({

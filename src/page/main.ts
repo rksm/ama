@@ -4026,12 +4026,25 @@ export function openOverview(
           if (session) copy(session.value, copyButtonOf("copy-session"));
           else echo("This agent has no session");
         }),
-      "copy-folder": () =>
+      // On a workspace header, w d and w n copy the workspace's folder and name.
+      "copy-folder": () => {
+        if (selectedItem()?.header)
+          return withWorkspace((_, workspace) => copy(workspace.folder));
         withAgent((r) => {
           const { cwd } = r.agent.record;
           if (cwd) copy(cwd, copyButtonOf("copy-folder"));
           else echo("The agent names no working directory");
-        }),
+        });
+      },
+      "copy-name": () => {
+        if (selectedItem()?.header)
+          return withWorkspace((_, workspace) => copy(workspace.label));
+        withRow((r) => {
+          const { name } = r.agent.record;
+          if (name) copy(name);
+          else echo("This agent has no name");
+        });
+      },
       "open-link": () =>
         withAgent((r) => {
           const summary = r.agent.summary?.summary;

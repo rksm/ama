@@ -57,3 +57,14 @@ test("each kind of failed check", async () => {
     kind(await runCheck(join(dir, "missing"), dir, process.env, limits)),
   ).toBe("start");
 });
+
+test("a missing program of the #! line names that line", async () => {
+  const file = join(dir, "watch");
+  await writeFile(file, "#!/no/such/bash\necho hi\n");
+  await chmod(file, 0o755);
+  const r = await runCheck(file, dir, process.env, limits);
+  expect(r.ok ? null : r.failure).toEqual({
+    kind: "start",
+    detail: "the program of its first line #!/no/such/bash is missing",
+  });
+});
