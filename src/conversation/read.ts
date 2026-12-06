@@ -36,7 +36,7 @@ import {
 } from "./entries.ts";
 import { MESSAGE_LINES as GROK_LINES, grokItems } from "./grok.ts";
 import { promptBranch, promptMerge } from "./marker.ts";
-import { missDividers, noCalls } from "./misses.ts";
+import { type Calls, missDividers, noCalls } from "./misses.ts";
 import { piItems } from "./pi.ts";
 import {
   ANTIGRAVITY_TASK_LINES,
@@ -740,25 +740,90 @@ export async function olderPage(
   return readPage(agent, ssh, before, signal);
 }
 
-/**
- * For each format, the text of the lines that hold a model call's counts,
- * and of the lines that name the model of the calls after them (Codex's
- * turn context). They seed the fold of cache misses (misses.ts) from before
- * what a reader reads, whatever lies between.
- */
-const CALL_LINES: Record<string, string> = {
-  claude: '"usage":',
-  codex: '"type":"token_count"',
-  pi: '"usage":',
-  antigravity: '"input_tokens":',
-};
-const MODEL_LINES: Record<string, string> = { codex: '"type":"turn_context"' };
+/** How far back seedCalls reads at most. */
+const SEED_BYTES = PAGE_BYTES;
 
-/** Shell that prints the last line before byte `before` that names the model, or an empty line. */
-function modelLineBefore(file: Source, before: string): string {
-  const pattern = MODEL_LINES[file.format];
-  if (!pattern) return "echo";
-  return `printf '%s\\n' "$(bytes "$base" "$((${before} - base))" | LC_ALL=C grep -a -F ${shellQuote(pattern)} | tail -n 1 | LC_ALL=C cut -b 1-${LINE_BYTES})"`;
+/**
+ * The fold of cache misses (misses.ts) as it stands at byte `before`, a line
+ * start: the active calls before it, the cache's life that the conversation
+ * last named, and the model that a line of its own last named (Codex). It
+ * folds the complete lines before `before` through the branch reader, so a
+ * rewind goes back to its call, in windows that grow back until the last
+ * call is known with its life (Claude names one only when a call writes)
+ * and its model (Codex names one at each turn's start).
+ */
+// lessismore: the seed reads back at most SEED_BYTES. Past them, the first
+// call after `before` has no call to compare with, or lacks the life or the
+// model. Revisit when such a gap hides a miss in use.
+async function seedCalls(
+  file: Source,
+  before: number,
+  ssh: Ssh,
+  signal?: AbortSignal,
+): Promise<Calls> {
+  let lines: { at: number; text: string; bytes: number }[] = [];
+  let end = before;
+  let length = WINDOW_BYTES;
+  const floor = Math.max(file.base, before - SEED_BYTES);
+  for (;;) {
+    const start = Math.max(floor, end - length);
+    if (start >= end) break;
+    const output = await runScript(
+      `${sourceScript(file)}\nbytes ${start} ${end - start} | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
+      ssh,
+      signal,
+    );
+    if (output === null) return noCalls();
+    const window = output
+      .split("\n")
+      .slice(0, -1)
+      .map((row) => {
+        const colon = row.indexOf(":");
+        return {
+          at: start + Number(row.slice(0, colon)),
+          text: row.slice(colon + 1),
+        };
+      });
+    // The window cuts its first line, unless it starts at the conversation's start.
+    if (start > file.base) window.shift();
+    lines = [
+      ...window.map((line, i) => ({
+        ...line,
+        bytes: (window[i + 1]?.at ?? end) - line.at - 1,
+      })),
+      ...lines,
+    ];
+    const calls = noCalls();
+    for (const line of lines) {
+      const { items } = parseLine(
+        file.parse,
+        line.at,
+        line.text,
+        line.bytes,
+        undefined,
+      );
+      missDividers(calls, line.at, items);
+    }
+    const last = calls.kept.at(-1);
+    const known =
+      last !== undefined &&
+      (file.format !== "claude" || last.life !== null) &&
+      (file.format !== "codex" || calls.model !== null);
+    if (known || start === floor) break;
+    end = lines[0]?.at ?? end;
+    length *= 2;
+  }
+  // The lines again, through the branch reader, which looks up what it needs
+  // on the agent's machine once: a rewind goes back to its call.
+  const calls = noCalls();
+  const reader = await branchReader(file, lines[0]?.at ?? before, ssh, signal);
+  for (const line of lines)
+    missDividers(
+      calls,
+      line.at,
+      (await reader(line.at, line.text, line.bytes)).items,
+    );
+  return calls;
 }
 
 /**
@@ -776,38 +841,18 @@ async function readPage(
 ): Promise<Page | null> {
   const file = await source(agent, ssh, signal);
   if (!file) return null;
-  /** The page's lines, and whether each holds a model call's usage. */
-  let collected: { at: number; text: string; bytes: number; call: boolean }[] =
-    [];
+  let collected: { at: number; text: string; bytes: number }[] = [];
   let count = 0;
-  /** The last line before the earliest window that names the model, or "". */
-  let modelLine = "";
+  /** The newer page's first line, with which an older page ends. */
+  const newer = before;
   const finish = async (before: number | null, end: number): Promise<Page> => {
-    // A page that does not reach the conversation's start starts at its
-    // first model call, and the older page ends with that line again. So
-    // each page holds both calls of every miss that it shows, and the line
-    // before a page's first call shows only on the older page.
-    // lessismore: a page without a model call of its own loses the miss of
-    // the call that starts the newer page. Revisit when such a page holds
-    // a miss in use.
-    const first = before === null ? -1 : collected.findIndex((l) => l.call);
-    const calls = noCalls();
-    // The model that a line before the page named, as a Codex turn that the
-    // page starts in names it, prices its misses. The lines before the
-    // page's first call hold no call of their own.
-    const lead = first > 0 ? collected.slice(0, first) : [];
-    for (const line of [{ at: 0, text: modelLine, bytes: 0 }, ...lead])
-      if (line.text)
-        missDividers(
-          calls,
-          line.at,
-          parseLine(file.parse, line.at, line.text, line.bytes, undefined)
-            .items,
-        );
-    if (first > 0) {
-      collected = collected.slice(first);
-      before = collected[0]?.at ?? before;
-    }
+    // The fold of cache misses starts from the calls before the page. Each
+    // divider belongs to the page that holds its call's line, so it shows
+    // once, even where its call's output starts on the older page.
+    const calls =
+      before === null
+        ? noCalls()
+        : await seedCalls(file, collected[0]?.at ?? end, ssh, signal);
     const reader = await branchReader(
       file,
       collected[0]?.at ?? end,
@@ -824,7 +869,8 @@ async function readPage(
       parsed.push({ line: one.line, entries: clipped });
       // A divider goes before the blocks of the line where its call's output
       // starts, which may be an earlier line (missDividers).
-      for (const divider of missDividers(calls, line.at, one.items)) {
+      const dividers = missDividers(calls, line.at, one.items);
+      for (const divider of line.at === newer ? [] : dividers) {
         const i = entries.findIndex((e) => e.at >= divider.at);
         entries.splice(i === -1 ? entries.length : i, 0, divider);
       }
@@ -861,13 +907,7 @@ bytes ${before} ${LINE_BYTES + 1} | head -n 1`,
     );
     if (line?.endsWith("\n")) {
       const text = line.slice(0, -1);
-      // The newer page's first line: the older page ends with it again.
-      collected.push({
-        at: before,
-        text,
-        bytes: Buffer.byteLength(text),
-        call: false,
-      });
+      collected.push({ at: before, text, bytes: Buffer.byteLength(text) });
     }
   }
   for (;;) {
@@ -880,15 +920,13 @@ end=${end ?? "$size"}
 start=$((end - ${length} > base ? end - ${length} : base))
 ${startsLine("$end")} && complete=1 || complete=0
 echo "$size $start $complete $base"
-${modelLineBefore(file, "$start")}
 [ $start -gt $end ] || bytes "$start" "$((end - start))" | LC_ALL=C grep -a -b '' | LC_ALL=C cut -b 1-${LINE_BYTES + 32}`,
       ssh,
       signal,
     );
     if (output === null) return null;
-    const [head = "", seed = "", ...rows] = output.split("\n");
+    const [head = "", ...rows] = output.split("\n");
     rows.pop(); // the empty rest after the last newline
-    modelLine = seed;
     const [size = 0, start = 0, complete = 0, base = 0] = head
       .trim()
       .split(/\s+/)
@@ -918,16 +956,9 @@ ${modelLineBefore(file, "$start")}
 
     const windowLines = lines.map((line, i) => {
       const bytes = (lines[i + 1]?.at ?? linesEnd) - line.at - 1;
-      const parsed = parseLine(
-        file.parse,
-        line.at,
-        line.text,
-        bytes,
-        undefined,
-      );
-      count += parsed.entries.length;
-      const call = parsed.items.some((item) => item.kind === "usage");
-      return { ...line, bytes, call };
+      count += parseLine(file.parse, line.at, line.text, bytes, undefined)
+        .entries.length;
+      return { ...line, bytes };
     });
     collected = [...windowLines, ...collected];
 
@@ -1337,28 +1368,13 @@ while kill -0 "$tail_pid" 2>/dev/null; do
 done
 wait "$tail_pid"`
         : `exec ${tail}`;
-      // The stream starts at the last line before `from` that holds a model
-      // call, and the script sends the last line before that which names the
-      // model first. Both only seed the fold of cache misses (misses.ts), so
-      // that the first new call has the call before it, with its model.
-      // lessismore: a call more than ENTRY_BYTES before `from` is not found,
-      // and the first new call has none to compare with. Revisit when such
-      // a gap holds a miss in use.
-      const calls = CALL_LINES[file.format];
+      // The first new call compares with the active call before `from`.
+      const misses = await seedCalls(file, from, ssh, controller.signal);
+      if (controller.signal.aborted) return { reason: "stopped", fresh: false };
       const script = `${sourceScript(file)}
 ${startsLine(from)} || exit 2
-start=${from}
-${
-  calls
-    ? `lo=$((${from} - ${ENTRY_BYTES} > base ? ${from} - ${ENTRY_BYTES} : base))
-call=$(bytes "$lo" "$((${from} - lo))" | LC_ALL=C grep -a -b -F ${shellQuote(calls)} | LC_ALL=C cut -d: -f1 | tail -n 1)
-# A match at 0 after a cut start is a part of a line.
-[ -n "$call" ] && { [ "$call" -gt 0 ] || [ "$lo" -eq "$base" ]; } && start=$((lo + call))`
-    : ""
-}
-echo "$size $base $start"
-${modelLineBefore(file, "$start")}
-bytes "$start" "$((size - start))"
+echo "$size $base"
+bytes ${from} "$((size - ${from}))"
 ${watch}`;
       proc = Bun.spawn([...(ssh ?? []), "sh", "-s"], {
         stdin: new Blob([script]),
@@ -1369,11 +1385,6 @@ ${watch}`;
       const stderr = new Response(running.stderr).text();
       let offset = from;
       let reader: Awaited<ReturnType<typeof branchReader>> | undefined;
-      const misses = noCalls();
-      /** The line before the next one, while the stream is before `from`. */
-      let previous: unknown;
-      /** The line after the head names the model, before the stream. */
-      let seeded = false;
       let kept: Uint8Array[] = [];
       let bytes = 0;
       // lessismore: tail sends all bytes of a large line, though the server
@@ -1394,25 +1405,11 @@ ${watch}`;
           if (newline === -1) break;
           const text = Buffer.concat(kept).toString();
           if (!reader) {
-            [file.size, file.base, offset] = text.split(" ").map(Number) as [
-              number,
+            [file.size, file.base] = text.split(" ").map(Number) as [
               number,
               number,
             ];
             reader = await branchReader(file, from, ssh, controller.signal);
-          } else if (!seeded) {
-            seeded = true;
-            if (text)
-              missDividers(
-                misses,
-                0,
-                parseLine(file.parse, 0, text, bytes, undefined).items,
-              );
-          } else if (offset < from) {
-            const parsed = parseLine(file.parse, offset, text, bytes, previous);
-            previous = parsed.line;
-            missDividers(misses, offset, parsed.items);
-            offset += bytes + 1;
           } else {
             const parsed = await reader(offset, text, bytes);
             const clipped = parsed.entries.map(clip);

@@ -13,7 +13,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Entry, rewindRanges, viewPrefix } from "./entries.ts";
+import {
+  type CacheMiss,
+  type Entry,
+  rewindRanges,
+  viewPrefix,
+} from "./entries.ts";
 import { branchStartPrefix, branchStartText } from "./marker.ts";
 import {
   type Agent,
@@ -1378,7 +1383,8 @@ test("Codex detects a terminal rewind without another SSH call and keeps old off
     await until(
       () =>
         existsSync(calls) &&
-        readFileSync(calls, "utf8").split("\n").length === 3,
+        // The transcript's lookup, the seed of the cache's misses, and the stream.
+        readFileSync(calls, "utf8").split("\n").length === 4,
     );
     const reset = await transcript(
       join(dir, `rollout-2026-11-05T10-01-00-${id}_bbbbbbbb.jsonl`),
@@ -1387,7 +1393,7 @@ test("Codex detects a terminal rewind without another SSH call and keeps old off
     const rotated = await follower.ended;
     expect(rotated).toMatchObject({ restart: true, fresh: false });
     expect(arrived).toEqual([]);
-    expect(await Bun.file(calls).text()).toBe("call\ncall\n");
+    expect(await Bun.file(calls).text()).toBe("call\ncall\ncall\n");
     follower = follow(
       agent,
       ssh,
@@ -2277,6 +2283,27 @@ test("antigravity: rewinds fold where step_index goes back, including behind com
   expect(
     activeComp.filter((e) => e.kind === "prompt").map((e) => e.id),
   ).toEqual(["0", "2"]);
+  // Following from the rewind's line, or from the call after it, finds the
+  // same miss: the seed before `from` holds the call that the rewind went
+  // back to, not the last call in the file.
+  const compLines = readFileSync(comp.path, "utf8").split("\n");
+  const lineStart = (n: number) =>
+    compLines.slice(0, n).reduce((at, l) => at + Buffer.byteLength(l) + 1, 0);
+  for (const from of [lineStart(8), lineStart(10)]) {
+    const got: Entry[] = [];
+    const follower = follow(comp.agent, machine, from, (batch) =>
+      got.push(...batch),
+    );
+    try {
+      await until(() => got.some((e) => e.kind === "reply"));
+      expect(
+        got.flatMap((e) => (e.kind === "divider" && e.miss) || []),
+      ).toMatchObject([{ lost: 1_863, cause: "unexplained" }]);
+    } finally {
+      follower.stop();
+      await follower.ended;
+    }
+  }
 
   // 3. Live follow() when the rewound-to step lies before the follow offset,
   // including rewind to step 0 (after = -1).
@@ -2523,6 +2550,144 @@ test("after a Pi rewind, the stats and the page compare a call with the one the 
       e.kind === "divider" && e.miss ? [e.miss.lost] : [],
     ),
   ).toEqual([40_000]);
+});
+
+/** The cache misses of all the agent's pages, newest page first. */
+async function allMisses(agent: Agent) {
+  const misses: CacheMiss[] = [];
+  let page = await newestPage(agent, machine);
+  let pages = 0;
+  for (;;) {
+    pages++;
+    for (const e of page?.entries ?? [])
+      if (e.kind === "divider" && e.miss) misses.push(e.miss);
+    if (page?.before == null) return { misses, pages };
+    page = await olderPage(agent, machine, page.before);
+  }
+}
+
+test("a miss shows once though a whole page lies between its two calls", async () => {
+  const between = Array.from({ length: 300 }, (_, i) =>
+    piLine(i, `note ${i} ${"x".repeat(5000)}`).replace(
+      `"parentId":${i === 0 ? "null" : `"e${i - 1}"`}`,
+      `"parentId":"${i === 0 ? "a0" : `e${i - 1}`}"`,
+    ),
+  );
+  const [ask = "", answer = ""] = piCall(1);
+  const { path } = await transcript("miss-between.jsonl", [
+    ...piCall(0),
+    ...between,
+    ask.replace('"parentId":"a0"', '"parentId":"e299"'),
+    answer,
+  ]);
+  const { misses, pages } = await allMisses(pi(path));
+  expect(pages).toBe(2);
+  expect(misses).toMatchObject([{ lost: 10_000, cause: "pause" }]);
+});
+
+test("a page whose first calls only read keeps the cache's life that a call before it named", async () => {
+  const minute = (m: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, m)).toISOString();
+  const call = (i: number, m: number, usage: object) =>
+    json({
+      type: "assistant",
+      uuid: `c${i}`,
+      parentUuid: i === 0 ? "u0" : `c${i - 1}`,
+      timestamp: minute(m),
+      message: {
+        id: `m${i}`,
+        model: "claude-opus-5-5",
+        role: "assistant",
+        content: [{ type: "text", text: `${i} ${"x".repeat(10_000)}` }],
+        usage: { input_tokens: 10, output_tokens: 10, ...usage },
+      },
+    });
+  const lines = [
+    json({
+      type: "user",
+      uuid: "u0",
+      parentUuid: null,
+      timestamp: minute(0),
+      message: { content: "go" },
+    }),
+    // The first call writes the cache for an hour; the calls after it read it.
+    call(0, 0, {
+      cache_creation_input_tokens: 100_000,
+      cache_creation: { ephemeral_1h_input_tokens: 100_000 },
+    }),
+    ...Array.from({ length: 300 }, (_, i) =>
+      call(i + 1, 1, { cache_read_input_tokens: 100_000 }),
+    ),
+    // Ten minutes later, within the hour, a call reads nothing: no pause.
+    call(301, 11, { cache_creation_input_tokens: 100_000 }),
+  ];
+  const { path } = await transcript("claude-life.jsonl", lines);
+  const { misses, pages } = await allMisses({
+    conversation: { agent: "claude", kind: "path", value: path },
+  });
+  expect(pages).toBeGreaterThan(1);
+  expect(misses).toMatchObject([
+    { cause: "unexplained", life: 3600, gap: 600 },
+  ]);
+});
+
+test("a page whose window starts inside Codex's turn context still names the turn's model", async () => {
+  const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const dir = join(home, ".codex/sessions/2026/12/05");
+  await mkdir(dir, { recursive: true });
+  const time = (i: number) =>
+    new Date(Date.UTC(2026, 11, 5, 0, 10 * i)).toISOString();
+  let total = 0;
+  const lines = [
+    json({ type: "session_meta", payload: { id } }),
+    // The newest page's first window starts inside it.
+    json({
+      timestamp: time(0),
+      type: "turn_context",
+      payload: {
+        model: "gpt-6.2-sol",
+        effort: "high",
+        instructions: "y".repeat(600_000),
+      },
+    }),
+    json({
+      timestamp: time(0),
+      type: "event_msg",
+      payload: { type: "user_message", message: "go" },
+    }),
+    ...Array.from({ length: 150 }, (_, i) => {
+      const input = 10_000 * (i + 1);
+      total += input;
+      return [
+        json({
+          timestamp: time(i),
+          type: "event_msg",
+          payload: {
+            type: "agent_message",
+            message: `${i} ${"x".repeat(3000)}`,
+          },
+        }),
+        json({
+          timestamp: time(i),
+          type: "event_msg",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: { total_tokens: total },
+              last_token_usage: { input_tokens: input, total_tokens: input },
+            },
+          },
+        }),
+      ];
+    }).flat(),
+  ];
+  await transcript(join(dir, `rollout-2026-12-05T00-00-00-${id}.jsonl`), lines);
+  const { misses, pages } = await allMisses({
+    conversation: { agent: "codex", kind: "id", value: id },
+  });
+  expect(pages).toBe(2);
+  expect(misses).toHaveLength(149);
+  expect(new Set(misses.map((m) => m.model))).toEqual(new Set(["gpt-6.2-sol"]));
 });
 
 test("a page that starts inside a Codex turn prices its misses with the turn's model", async () => {
