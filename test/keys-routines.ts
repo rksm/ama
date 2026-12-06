@@ -306,10 +306,14 @@ test("a run that asks for a permission offers allow for this routine in its verd
   });
 });
 
-test("K on a routine without a keeper starts one and opens its conversation, and the Ledger names the limit that holds a routine", async () => {
+test("K on a routine without a keeper starts one, the Ledger and the opened routine name the limit that holds a routine, and the log book a message not sent", async () => {
   await routinesPage();
   expect(await text(`${LEDGER} #rows [data-key="local/rss-digest"]`)).toContain(
     "4 events wait: 2 of 2 runs today",
+  );
+  // The log book says when a message did not go out.
+  expect(await text(`${LOG} #rows`)).toContain(
+    "Not sent: Telegram answered 502 Bad Gateway.",
   );
   await js(
     `document.querySelector('${LEDGER} #rows [data-key="local/photo-sorter"]').click()`,
@@ -321,4 +325,11 @@ test("K on a routine without a keeper starts one and opens its conversation, and
     args: [],
   });
   await until(`location.pathname.endsWith("/photo-sorter-keeper")`);
+
+  // The opened routine says what it used of its limits, and what holds it.
+  await load(new URL("routines/local/rss-digest", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  const page = await text(OPENED);
+  expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
+  expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });

@@ -150,13 +150,15 @@ test("start, keeper, correct, undo, allow, and disallow check their bodies, and 
       to: { kind: "new" },
     }),
   ).toBe(400);
-  // A model goes to the machine as a word, so it holds no space.
-  expect(
-    await status("storm/mail-filer/correct", {
+  // A model goes to the machine as a word: no space, and no "-" first.
+  for (const model of ["opus; rm", "-x"]) {
+    const res = await act("storm/mail-filer/correct", {
       ...correction,
-      to: { kind: "new", profile: "claude", model: "opus; rm", effort: null },
-    }),
-  ).toBe(400);
+      to: { kind: "new", profile: "claude", model, effort: null },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("the model must be one word");
+  }
   const keeper = (await (
     await act("storm/photo-sorter/keeper", {})
   ).json()) as RoutinesJson & { keeper: string };

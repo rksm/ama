@@ -102,6 +102,13 @@ export interface Correction {
   to: CorrectionTarget;
 }
 
+/**
+ * How long a command that starts or resumes an agent may take: the keeper's
+ * or a run's program takes up to two minutes to start, after the routine's
+ * lock, which a tick may hold meanwhile.
+ */
+const AGENT_MS = 300_000;
+
 const notYet = (what: string) => async (): Promise<never> => {
   throw new Error(`the machine has no command for ${what} yet`);
 };
@@ -118,16 +125,21 @@ const notYet = (what: string) => async (): Promise<never> => {
 export function machineRoutines(
   machines: ReadonlyMap<string, MachineClient>,
 ): RoutinesBackend {
-  const routine = (target: Target, args: string[], stdin = "") => {
+  const routine = (
+    target: Target,
+    args: string[],
+    stdin = "",
+    timeoutMs?: number,
+  ) => {
     const machine = machines.get(target.id);
     if (!machine)
       throw new Error(`the machine ${target.label} is not followed`);
-    return machine.run(["routine", ...args], stdin);
+    return machine.run(["routine", ...args], stdin, timeoutMs);
   };
   /** The keeper that a command with --format json names. */
   const keeperOf = async (target: Target, args: string[]) => {
     const { keeper } = JSON.parse(
-      await routine(target, [...args, "--format", "json"]),
+      await routine(target, [...args, "--format", "json"], "", AGENT_MS),
     ) as { keeper: string };
     return { keeper };
   };
@@ -172,6 +184,7 @@ export function machineRoutines(
         target,
         ["correct", name, String(run), "--to", to.kind, ...agent, "-"],
         line,
+        AGENT_MS,
       );
     },
     undo: (target, name, commit) => action(target, ["undo", name, commit]),
@@ -213,33 +226,32 @@ const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 /**
  * A profile's, a model's, or an effort's name, which goes to the machine as
- * a word of a command: over SSH, its shell parses the words again.
+ * a word of a command: over SSH, its shell parses the words again, so it
+ * holds no space, quote, or glob, and starts with no "-" of a flag.
  */
 const isWord = (v: unknown): v is string =>
-  typeof v === "string" && /^[A-Za-z0-9._:/@+-]{1,100}$/.test(v);
-const wordOrNull = (v: unknown): v is string | null => v === null || isWord(v);
+  typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(v);
+const WORD = `one word of letters, digits, and . _ : / @ + -`;
 
-/** The correction in a request's body, or null when it is none. */
-function correctionOf(body: Record<string, unknown>): Correction | null {
+/** The correction in a request's body, or what is wrong with it. */
+function correctionOf(body: Record<string, unknown>): Correction | string {
   const to = body.to as Record<string, unknown> | null | undefined;
-  if (!isCount(body.run) || !isText(body.line, 2000) || !to) return null;
+  if (!isCount(body.run) || !isText(body.line, 2000) || !to)
+    return "a correction needs a run, a line, and a target: the run, the keeper, or a new agent";
   if (to.kind === "run" || to.kind === "keeper")
     return { run: body.run, line: body.line, to: { kind: to.kind } };
-  if (
-    to.kind !== "new" ||
-    !isWord(to.profile) ||
-    !wordOrNull(to.model) ||
-    !wordOrNull(to.effort)
-  )
-    return null;
+  if (to.kind !== "new") return "the target is the run, the keeper, or new";
+  for (const field of ["profile", "model", "effort"] as const)
+    if (!isWord(to[field]) && (field === "profile" || to[field] !== null))
+      return `the ${field} must be ${WORD}`;
   return {
     run: body.run,
     line: body.line,
     to: {
       kind: "new",
-      profile: to.profile,
-      model: to.model,
-      effort: to.effort,
+      profile: to.profile as string,
+      model: to.model as string | null,
+      effort: to.effort as string | null,
     },
   };
 }
@@ -421,8 +433,7 @@ export class Routines {
         return b.keeper(target, name);
       case "correct": {
         const correction = correctionOf(body);
-        if (!correction)
-          return "a correction needs a run, a line, and a target: the run, the keeper, or a new agent with a profile";
+        if (typeof correction === "string") return correction;
         return b.correct(target, name, correction);
       }
       case "undo":

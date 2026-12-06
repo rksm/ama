@@ -19,6 +19,7 @@ import {
   type RoutineView,
   routineAddress,
   routineKey,
+  waitNote,
 } from "../view/routines.ts";
 import {
   type BufferHandle,
@@ -97,8 +98,7 @@ function note(view: RoutineView): string {
     const run = openRun(view);
     return `<span class="asks">${run ? `run ${run.n} asks` : "a script change asks"}</span>`;
   }
-  if (view.state === "waiting")
-    return `${r.waiting.length} events wait${r.limit ? `: ${esc(r.limit)}` : ""}`;
+  if (view.state === "waiting") return esc(waitNote(view) ?? "");
   if (view.state === "late") return "late: no check since its time";
   return "";
 }

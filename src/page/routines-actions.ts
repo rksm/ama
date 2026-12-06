@@ -7,7 +7,7 @@
 import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
-import { routineKey } from "../view/routines.ts";
+import { keeperId, routineKey } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
@@ -123,6 +123,13 @@ export function runNow(view: RoutineView, signal: AbortSignal): void {
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
 }
 
+/** Whether the routine's keeper, by its fixed ID (D2), is open on its machine. */
+export function keeperOpen(view: RoutineView): boolean {
+  const infos = [...store.targets.values()].map((t) => t.info);
+  const target = store.targets.get(findMachine(infos, view.machine)?.id ?? "");
+  return target?.agents.has(keeperId(view.name)) ?? false;
+}
+
 /**
  * Shows the keeper's conversation. A closed keeper resumes first, and a
  * missing one starts, through the machine's `ama routine keeper`.
@@ -132,11 +139,8 @@ export async function talkToKeeper(
   view: RoutineView,
   signal: AbortSignal,
 ): Promise<void> {
-  const open = view.record?.keeper;
-  const infos = [...store.targets.values()].map((t) => t.info);
-  const target = store.targets.get(findMachine(infos, view.machine)?.id ?? "");
-  if (open && target?.agents.has(open)) {
-    go(root, conversationAddress(view.machine, open));
+  if (keeperOpen(view)) {
+    go(root, conversationAddress(view.machine, keeperId(view.name)));
     return;
   }
   echo(`Waking the keeper of ${view.name}…`, false, signal);
