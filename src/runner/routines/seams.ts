@@ -68,8 +68,15 @@ export interface Seams {
     run: number,
     request: Extract<OutboxRequest, { kind: "change" }>,
   ): Promise<void>;
-  /** Starts the routine's listener (its program `listen`) when it does not run. */
-  ensureListener(routine: RoutineContext): Promise<void>;
+  /**
+   * Starts the routine's listener (its program `listen`) when it does not
+   * run, as ensureListener(session, routine, folder, record, env) of the
+   * worker routines-timer does: whether it ran on, started now, or ended,
+   * with its last lines. An end counts as a failed check.
+   */
+  ensureListener(
+    routine: RoutineContext,
+  ): Promise<"runs" | "started" | { ended: string }>;
 }
 
 export const SEAMS: Seams = {
@@ -100,6 +107,8 @@ export const SEAMS: Seams = {
       },
     ]);
   },
-  // Today no listener runs.
-  async ensureListener() {},
+  // Today no listener runs, and none ends.
+  async ensureListener() {
+    return "runs";
+  },
 };

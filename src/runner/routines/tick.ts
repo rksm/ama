@@ -26,6 +26,7 @@ import {
   type CheckLine,
   dayOf,
   type EventLine,
+  failureWait,
   type LogEntry,
   missingLimits,
   type RoutineEvent,
@@ -132,17 +133,48 @@ export async function tickRoutine(
       return;
     }
 
-    // 2. The listener.
+    // 2. The listener. One that ended is a failed check of the kind
+    // listener, and starts again only after the failed check's wait (P11).
+    const log: LogEntry[] = [];
+    const tells: Tell[] = [];
     const hasWatch = existsSync(join(ctx.folder, WATCH));
     const hasListen = existsSync(join(ctx.folder, LISTEN));
-    if (hasListen) await seams.ensureListener(ctx);
+    const waited =
+      record.failures === 0 ||
+      now >= (record.lastCheck ?? 0) + failureWait(record.failures);
+    if (hasListen && waited) {
+      const listener = await seams.ensureListener(ctx);
+      let failure: string | null = null;
+      if (typeof listener === "object") {
+        failure = listener.ended.trim().slice(-500) || "it ended";
+        await addCheck(ctx.state, {
+          ...checkLine(now, now, 0),
+          outcome: "failed",
+          failure: { kind: "listener", detail: failure },
+        });
+      }
+      // A listener that runs on is the check that works of a routine without a watch script.
+      if (
+        failure !== null ||
+        (listener === "runs" && !hasWatch && record.failures > 0)
+      ) {
+        const after = afterCheck(
+          record,
+          null,
+          now,
+          failure === null ? null : `listener: ${failure}`,
+          now,
+        );
+        record = after.record;
+        log.push(...after.log);
+        tells.push(...after.tell);
+      }
+    }
 
     // 3. The check.
     const checks = settings.every !== null && (hasWatch || !hasListen);
     if (!checks) record.nextCheck = null;
     else if (record.nextCheck === null) record.nextCheck = now;
-    const log: LogEntry[] = [];
-    const tells: Tell[] = [];
     const items: { line: EventLine; source: "watch" | "inbox" | "schedule" }[] =
       [];
     let check: CheckLine | null = null;

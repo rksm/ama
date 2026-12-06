@@ -68,8 +68,9 @@ export const USAGE = `Usage:
   ama routine log NAME [--lines N]
       Prints the routine's log book, newest last.
   ama routine event NAME
-      Puts the JSON lines on stdin into the routine's inbox, as the watch
-      script prints them: one object per line, each with an id. The next
+      Puts the JSON lines on stdin into the routine's inbox, each as it
+      comes, as the watch script prints them: one object per line, each
+      with an id. It refuses another line, and exits with 1 then. The next
       tick takes them through the gate.
   ama routine tick
       Does what is due for each routine that is on, and ends. A timer runs
@@ -241,12 +242,37 @@ const COMMANDS: Record<string, Command> = {
 
   async event(m, _values, positionals) {
     const name = oneName(m, positionals);
-    const lines = parseLines(await Bun.stdin.text());
-    if (!Array.isArray(lines)) throw new UsageError(lines.detail);
     const ctx = routineContext(m, name);
-    await withLock(ctx.state, () => addLines(ctx.state, INBOX, lines));
-    console.log(`${name}: ${lines.length} events in the inbox`);
-    return 0;
+    // Each line goes into the inbox as it comes, since a listener's unit
+    // pipes its lines here for as long as it runs.
+    let taken = 0;
+    let refused = 0;
+    let rest = "";
+    const take = async (text: string) => {
+      if (!text.trim()) return;
+      const lines = parseLines(text);
+      if (!Array.isArray(lines)) {
+        refused++;
+        console.error(`ama routine event: ${lines.detail}`);
+        return;
+      }
+      await withLock(ctx.state, () => addLines(ctx.state, INBOX, lines));
+      taken += lines.length;
+    };
+    for await (const chunk of Bun.stdin
+      .stream()
+      .pipeThrough(new TextDecoderStream())) {
+      rest += chunk;
+      for (let end = rest.indexOf("\n"); end >= 0; end = rest.indexOf("\n")) {
+        await take(rest.slice(0, end));
+        rest = rest.slice(end + 1);
+      }
+    }
+    await take(rest);
+    console.log(
+      `${name}: ${taken} events in the inbox${refused ? `, ${refused} lines refused` : ""}`,
+    );
+    return refused > 0 ? 1 : 0;
   },
 
   async tick(m) {

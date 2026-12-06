@@ -179,3 +179,59 @@ test("ama commits a run's own files and undoes its change of a script (P18)", as
     "change",
   ]);
 });
+
+test("a listener that ends is a failed check, and starts again only after the wait", async () => {
+  const folder = await routine(`${LIMITS}`, "true");
+  await rm(join(folder, "watch"));
+  await writeFile(join(folder, "listen"), "#!/bin/sh\n");
+  let calls = 0;
+  const ending: Seams = {
+    ...seams,
+    async ensureListener() {
+      calls++;
+      return { ended: "journalctl: no such unit\n" };
+    },
+  };
+  await tickRoutine(m, "bike-watch", ending);
+  await tickRoutine(m, "bike-watch", ending);
+  expect(calls).toBe(1);
+  const r = await record();
+  expect(r.failures).toBe(1);
+  expect(r.nextCheck).toBeNull();
+  const checks = await readLines<CheckLine>(state(), CHECKS);
+  expect(checks.map((c) => c.failure)).toEqual([
+    { kind: "listener", detail: "journalctl: no such unit" },
+  ]);
+  // After the wait it runs again, which counts as a check that works.
+  await writeFile(
+    join(state(), "routine.json"),
+    JSON.stringify({ ...r, lastCheck: Date.now() - 3 * 60_000 }),
+  );
+  await tickRoutine(m, "bike-watch", seams);
+  expect((await record()).failures).toBe(0);
+});
+
+test("ama routine event puts each line into the inbox as it comes", async () => {
+  await routine(`every: 5m\n${LIMITS}`, "true");
+  const main = new URL("../../main.ts", import.meta.url).pathname;
+  const child = Bun.spawn(
+    [process.execPath, main, "routine", "event", "bike-watch"],
+    {
+      env: m.env as Record<string, string>,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  child.stdin.write('{"id":"a"}\n');
+  child.stdin.flush();
+  const inbox = join(state(), INBOX);
+  for (let i = 0; i < 100 && !(await Bun.file(inbox).exists()); i++)
+    await Bun.sleep(50);
+  expect(await readLines(state(), INBOX)).toEqual([{ id: "a" }]);
+  child.stdin.write("not json\n");
+  child.stdin.write('{"id":"b"}');
+  child.stdin.end();
+  expect(await child.exited).toBe(1);
+  expect(await readLines(state(), INBOX)).toEqual([{ id: "a" }, { id: "b" }]);
+});
