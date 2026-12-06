@@ -1109,6 +1109,11 @@ export async function routineView(
     readLines<ActionLine>(ctx.state, ACTIONS),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
+  // An unknown action waits for Robert's mark as a change does (P8); the
+  // open run's may still run.
+  const unknown = Object.values(foldActions(actions))
+    .filter((a) => isUnknown(a) && a.run !== record?.openRun)
+    .map((a) => a.key);
   return {
     name,
     machine: m.session,
@@ -1118,12 +1123,7 @@ export async function routineView(
       read.settings,
       now,
       open?.verdict ?? null,
-      // An unknown action waits for Robert's mark as a change does (P8);
-      // the open run's may still run.
-      changes.filter((c) => c.state === "asks").length +
-        Object.values(foldActions(actions)).filter(
-          (a) => isUnknown(a) && a.run !== record?.openRun,
-        ).length,
+      changes.filter((c) => c.state === "asks").length + unknown.length,
     ),
     settings: read.settings,
     // Each entry is "XY path".
@@ -1139,6 +1139,7 @@ export async function routineView(
     log,
     memory,
     changes,
+    unknown,
   };
 }
 

@@ -165,6 +165,7 @@ function view(
     log: [],
     memory: null,
     changes: [],
+    unknown: [],
     ...rest,
   };
 }
@@ -471,6 +472,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           command: ["systemctl", "--user", "restart", "cli-proxy-api"],
         },
       ],
+      unknown: ["restart-proxy"],
     },
   );
 
