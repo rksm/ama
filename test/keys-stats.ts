@@ -387,6 +387,43 @@ test("the hit rate names what was possible, and the misses' row opens into its c
   );
 });
 
+test("Most used tool expands into top tools, breaks down by any dimension, and filters from splits", async () => {
+  await js(`document.querySelector('#rows .stat[data-key="tools"]').click()`);
+  await until(
+    `document.querySelector('#rows .detail[data-detail="tools"] .tool-row') !== null`,
+  );
+  expect(await details()).toContain("tools");
+  expect(
+    await js<number>(
+      `document.querySelectorAll('#rows .detail[data-detail="tools"] .tool-row').length`,
+    ),
+  ).toBeGreaterThan(0);
+  // Break down by harness shows a color legend and updates the query.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="tools"] [data-tools-by="harness"]').click()`,
+  );
+  await until(
+    `new URLSearchParams(location.search).get("toolsBy") === "harness"`,
+  );
+  expect(
+    await js<number>(
+      `document.querySelectorAll('#rows .detail[data-detail="tools"] .legend .legend-pick').length`,
+    ),
+  ).toBeGreaterThan(0);
+  // Break down by model also works.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="tools"] [data-tools-by="model"]').click()`,
+  );
+  await until(
+    `new URLSearchParams(location.search).get("toolsBy") === "model"`,
+  );
+  // Clicking a dimension row in the splits filters the page by that dimension.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="tools"] .splits [data-dimension="harness"] [data-pick="pi"]').click()`,
+  );
+  await until(`new URLSearchParams(location.search).get("harness") === "pi"`);
+});
+
 test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {
   const click = (value: string, ctrlKey: boolean) =>
     js(
