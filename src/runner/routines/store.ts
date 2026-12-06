@@ -36,6 +36,7 @@ import {
   type RoutineRecord,
   type RoutineRun,
   routineNameError,
+  type ScriptChange,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -134,6 +135,19 @@ export async function writeRun(dir: string, run: RoutineRun): Promise<void> {
 }
 
 /** The newest `limit` runs, oldest first. */
+/** The script changes of a routine (changes/<id>.json, which runs.ts writes), oldest first. */
+export async function readChanges(dir: string): Promise<ScriptChange[]> {
+  const names = await readdir(join(dir, "changes")).catch(() => []);
+  const changes = await Promise.all(
+    names
+      .filter((n) => n.endsWith(".json"))
+      .map((n) => readJson<ScriptChange>(join(dir, "changes", n))),
+  );
+  return changes
+    .filter((c): c is ScriptChange => c !== null)
+    .sort((a, b) => a.at - b.at);
+}
+
 export async function readRuns(
   dir: string,
   limit: number,

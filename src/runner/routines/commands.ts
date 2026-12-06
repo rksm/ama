@@ -26,6 +26,7 @@ import {
   atHead,
   ensureRepo,
   listRoutines,
+  MEMORY,
   parseSandbox,
   readRoutine,
   readRoutineAtHead,
@@ -43,6 +44,7 @@ import {
   CHECKS,
   dropTaken,
   LOG,
+  readChanges,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -60,7 +62,8 @@ export const USAGE = `Usage:
       With --json, prints each routine as ama routine show does, one per line.
   ama routine show NAME
       Prints the routine as JSON: its settings, its sandbox entry, ama's
-      record, and its newest checks, runs, and log book entries.
+      record, its newest checks, runs, and log book entries, its memory.md,
+      and its script changes.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
       date. It still checks and keeps the events, but asks no model and
@@ -74,6 +77,12 @@ export const USAGE = `Usage:
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
       other: for that run's end, the batch, the limits, and a pause's end.
+  ama routine trial NAME on|off
+      Puts a routine that is on on trial, or takes it off (D26). On trial,
+      quiet runs show in the log book, and every outside action asks first.
+  ama routine read NAME [--until TIME]
+      Marks the routine's log book read up to TIME, or up to now: a newer
+      result is new on the pages.
   ama routine log NAME [--lines N]
       Prints the routine's log book, newest last.
   ama routine event NAME
@@ -258,6 +267,33 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async trial(m, _values, positionals) {
+    const [given, mode, ...extra] = positionals;
+    if (mode !== "on" && mode !== "off")
+      throw new UsageError("give on or off after the routine's name");
+    const name = oneName(m, [given ?? "", ...extra]);
+    return change(m, name, `trial-${mode}`, (record, now) => {
+      if (mode === "off") record.trial = null;
+      else record.trial ??= { since: now };
+      return mode === "on"
+        ? "On trial: quiet runs show in the log book, and every outside action asks first."
+        : "Off trial.";
+    });
+  },
+  async read(m, values, positionals) {
+    const name = oneName(m, positionals);
+    const until =
+      values.until === undefined ? Date.now() : timeOf(String(values.until));
+    const ctx = routineContext(m, name);
+    // Robert's reading is no action of the log book's: it adds no entry.
+    return withLock(ctx.state, async () => {
+      const record = await readRoutineRecord(ctx.state);
+      if (!record) throw new Error(`${name} is off`);
+      record.readUntil = Math.max(record.readUntil, until);
+      await writeRoutineRecord(ctx.state, record);
+      return 0;
+    });
+  },
   async log(m, values, positionals) {
     const name = oneName(m, positionals);
     const lines = values.lines === undefined ? 50 : Number(values.lines);
@@ -410,7 +446,7 @@ function oneName(m: Machine, positionals: string[]): string {
 async function change(
   m: Machine,
   name: string,
-  action: "pause" | "resume",
+  action: "pause" | "resume" | "trial-on" | "trial-off",
   edit: (record: RoutineRecord, now: number) => string | Promise<string>,
 ): Promise<number> {
   const ctx = routineContext(m, name);
@@ -470,6 +506,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       runs: runs.at(-1)?.n ?? 0,
       keeper: null,
       use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+      readUntil: now,
     };
     await writeRoutineRecord(ctx.state, record);
     const text = `Turned ${name} on, on trial.`;
@@ -488,8 +525,8 @@ export async function routineView(
   now: number,
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
-  const [read, sandbox, changed, record, checks, runs, log] = await Promise.all(
-    [
+  const [read, sandbox, changed, record, checks, runs, log, memory, changes] =
+    await Promise.all([
       readRoutineAtHead(m.repo, name, m.env),
       readSandbox(m.repo, name, m.env),
       git(
@@ -510,8 +547,10 @@ export async function routineView(
       readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
       readRuns(ctx.state, 20),
       readLines<LogEntry>(ctx.state, LOG, 200),
-    ],
-  );
+      // As of the last commit, as the tick and the runs see it (P27).
+      atHead(m.repo, join(name, MEMORY), m.env),
+      readChanges(ctx.state),
+    ]);
   const open = runs.find((r) => r.n === record?.openRun);
   return {
     name,
@@ -530,6 +569,8 @@ export async function routineView(
     checks,
     runs,
     log,
+    memory,
+    changes,
   };
 }
 

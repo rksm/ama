@@ -260,3 +260,21 @@ test("a reboot between two ticks resumes the run's agent", async () => {
   expect((await run("rebooted")).resumes).toBe(1);
   expect((await idle("rebooted-r1")).closed).toBeNull();
 }, 120_000);
+
+test("trial switches, read marks the log book, and show prints the memory and the script changes", async () => {
+  await routine("pages");
+  await ok(["routine", "trial", "pages", "off"]);
+  expect((await record("pages")).trial).toBeNull();
+  await ok(["routine", "trial", "pages", "on"]);
+  expect((await record("pages")).trial).not.toBeNull();
+  await ok(["routine", "read", "pages", "--until", "2000000000000"]);
+  expect((await record("pages")).readUntil).toBe(2_000_000_000_000);
+  const view = JSON.parse(await ok(["routine", "show", "pages"]));
+  expect(view.memory).toBe("");
+  expect(view.changes).toEqual([]);
+  expect(view.log.map((e: { action?: string }) => e.action)).toEqual([
+    "on",
+    "trial-off",
+    "trial-on",
+  ]);
+});

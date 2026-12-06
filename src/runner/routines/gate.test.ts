@@ -35,6 +35,7 @@ function record(over: Partial<RoutineRecord> = {}): RoutineRecord {
     runs: 0,
     keeper: null,
     use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    readUntil: now,
     ...over,
   };
 }
