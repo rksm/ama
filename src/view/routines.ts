@@ -1,0 +1,497 @@
+// Routines (ROUTINES.org): standing tasks that an agent does without a
+// prompt from Robert. This module holds what the machine's side
+// (src/runner/routines/), the server, the pages, and the CLI share: a
+// routine's parsed settings and sandbox entry, ama's record of it, the lines
+// of its checks, its events with what became of each, its runs, its outside
+// actions and script changes, the log book's entries, and the pure rules over
+// them. It imports nothing, so every side imports it.
+//
+// Times are ms since the epoch, and durations ms.
+
+/** How a run ended (ROUTINES.org, "A run"). */
+export const VERDICTS = [
+  "quiet",
+  "done",
+  "needs-you",
+  "failed",
+  "unknown",
+] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/**
+ * A routine's state (P14). `off` is a routine whose folder exists but that
+ * Robert has not turned on yet, such as one that its keeper still builds:
+ * it has no record, and the tick leaves it alone.
+ */
+export const ROUTINE_STATES = [
+  "on",
+  "asks",
+  "waiting",
+  "paused",
+  "late",
+  "broken",
+  "off",
+] as const;
+export type RoutineState = (typeof ROUTINE_STATES)[number];
+
+// ---------------------------------------------------------------------------
+// The files in the routine's folder
+
+/** The settings on top of a routine's ROUTINE.md (P1, "The repo and a routine's folder"). */
+export interface RoutineSettings {
+  /** How often the tick runs the watch script, or null for a routine that only has a listener or the inbox. */
+  every: number | null;
+  gate: {
+    /** The triage, or null when every event that the script keeps passes. */
+    triage: { ask: string; wakeOn: string[] } | null;
+    /** How long passed events wait for more after the first of them, 0 for no wait. */
+    batch: number;
+  };
+  run: {
+    /** The profile of the routine's runs (D21). */
+    profile: string;
+    model: string | null;
+    effort: string | null;
+    /** The longest a run may take (P12), or null when the file names none. */
+    maxMinutes: number | null;
+  };
+  /** What the routine does without a question (ROUTINES.org, "Outside actions"). */
+  may: {
+    /** Globs of the files that its runs write. */
+    write: string[];
+    /** The commands that its runs run. */
+    run: string[];
+    /** Kinds of action that always ask first, such as send-mail. */
+    askFirst: string[];
+  };
+  /** When Robert hears of a result: at once, or in the day's digest at a time such as "18:00". */
+  tell: { at: "now" } | { at: "digest"; time: string };
+  /** The routine's limits (D27, P12). Each is null when the file names none. */
+  budget: {
+    runsPerDay: number | null;
+    dollarsPerWeek: number | null;
+    dollarsPerRun: number | null;
+  };
+  /**
+   * How long ama keeps a closed run's agent, by its verdict (D24). A verdict
+   * that is missing keeps its agents for good.
+   */
+  keep: Partial<Record<Verdict, number>>;
+}
+
+/** A routine's entry in the machine's SANDBOX.yaml (D10, P20). */
+export interface SandboxEntry {
+  /** False for `sandbox: off`: the runs have all of Robert's rights and may use any harness (D13). */
+  sandbox: boolean;
+  /** The folders that the routine's commands may write, beside its own files. */
+  write: string[];
+  /** The domains that its commands may reach. */
+  domains: string[];
+}
+
+/** The entry of a routine without lines in SANDBOX.yaml (P20). */
+export const DEFAULT_SANDBOX: SandboxEntry = {
+  sandbox: true,
+  write: [],
+  domains: [],
+};
+
+/** The files of its folder that a run may change (D10, P18). Every other file is closed to it. */
+export const RUN_WRITABLE = ["ROUTINE.md", "memory.md", "notes/"] as const;
+
+// ---------------------------------------------------------------------------
+// Events and checks
+
+/** One event, as the watch script prints it or the inbox holds it (P3). */
+export interface EventLine {
+  /** Required. The same thing has the same ID at every check. */
+  id: string;
+  title?: string;
+  /** The script's reason to drop the event. */
+  drop?: string;
+  /** Tells Robert the title at once (D32). */
+  urgent?: boolean;
+  /** Every other field goes to the triage and the run as it is. */
+  [field: string]: unknown;
+}
+
+/** Where an event came from. */
+export type EventSource = "watch" | "inbox" | "schedule";
+
+/** What became of an event in the gate. */
+export type EventFate =
+  /** Its ID was in the seen-list. Only the check's counts keep it. */
+  | { kind: "seen" }
+  /** The script's rules dropped it, for this reason. */
+  | { kind: "dropped"; reason: string }
+  /** It waits for the triage at a later tick (P24). */
+  | { kind: "triage" }
+  /** The triage gave it a label that is not in wake-on. */
+  | { kind: "triaged"; label: string }
+  /** It passed and waits for the batch's end or for a run (P6). */
+  | { kind: "waits"; label: string | null }
+  /** It woke this run, alone or with others. */
+  | { kind: "woke"; run: number; label: string | null };
+
+/** An event that ama took, with what became of it. */
+export interface RoutineEvent {
+  id: string;
+  /** The title, or the ID when the line has none. */
+  title: string;
+  urgent: boolean;
+  source: EventSource;
+  /** When the tick or `ama routine event` took it. */
+  at: number;
+  /** The line as the script or the inbox gave it. */
+  line: EventLine;
+  fate: EventFate;
+}
+
+/** How a check failed (P3, "The watch script"). */
+export const CHECK_FAILURES = [
+  /** The script exited with another code than 0, or a signal ended it. */
+  "exit",
+  /** It could not start, such as a file that is not executable. */
+  "start",
+  /** A line that is no JSON object. */
+  "not-json",
+  /** A line without a text `id`. */
+  "no-id",
+  /** It ran longer than 60 s. */
+  "timeout",
+  /** It printed more than 1 MB. */
+  "too-big",
+  /** It printed more than 500 events. */
+  "too-many",
+  /** The listener ended. */
+  "listener",
+] as const;
+export type CheckFailure = (typeof CHECK_FAILURES)[number];
+
+/** One line per check, which the tick writes at its end. */
+export interface CheckLine {
+  /** When the check ran, or when the tick found it due and skipped it. */
+  at: number;
+  /** When the check was due. */
+  planned: number;
+  /** How long the script ran. */
+  ms: number;
+  /** ok: it ran and worked; failed: see failure; skipped: it did not run, see skipped. */
+  outcome: "ok" | "failed" | "skipped";
+  failure?: { kind: CheckFailure; detail: string };
+  /** Why the check did not run, such as "paused" or "the machine was off from … to …". */
+  skipped?: string;
+  /** Events that the script printed, and that came from the inbox. */
+  events: number;
+  /** Events whose ID was in the seen-list. */
+  seen: number;
+  /** Events that the script dropped, by reason. */
+  dropped: Record<string, number>;
+  /** Events that the triage dropped, by label. */
+  triaged: Record<string, number>;
+  /** Events that passed the gate at this tick. */
+  passed: number;
+  urgent: number;
+  /** The run that this tick started, or null. */
+  woke: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// ama's record of a routine
+
+/** ama's record of a routine, in the session's state folder (routines/<name>/routine.json). */
+export interface RoutineRecord {
+  /** The routine's name: its folder's name in the machine's repo. */
+  name: string;
+  /** When Robert turned it on first. */
+  createdAt: number;
+  /** The trial's switch (D26, P5): since when it is on, or null when off. A run cannot reach it. */
+  trial: { since: number } | null;
+  /** Robert's pause (P9): until a time, or for good with null. */
+  paused: { since: number; until: number | null } | null;
+  /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
+  nextCheck: number | null;
+  /** When the last check ran, or null before the first. */
+  lastCheck: number | null;
+  /** Failed checks in a row (P11). */
+  failures: number;
+  /** Since when the checks fail 3 times or more in a row (D25), and why. */
+  broken: { since: number; reason: string } | null;
+  /** Events that passed the gate and wait for a run, oldest first (P6). */
+  waiting: RoutineEvent[];
+  /** Events that wait for the triage (P24), oldest first. */
+  pending: RoutineEvent[];
+  /** The number of the open run, or null (P6). */
+  openRun: number | null;
+  /** The number of the newest run, 0 before the first. */
+  runs: number;
+  /** The agent ID of the routine's keeper, or null. */
+  keeper: string | null;
+  /** The limits' use so far (P12). */
+  use: RoutineUse;
+}
+
+/** What a routine used of its limits. */
+export interface RoutineUse {
+  /** The day of `runs`, as YYYY-MM-DD in the machine's time zone. */
+  day: string;
+  runs: number;
+  /** The Monday of `dollars`'s week, as YYYY-MM-DD. */
+  week: string;
+  dollars: number;
+}
+
+/** A run: one wake of a routine (runs/<n>.json). */
+export interface RoutineRun {
+  n: number;
+  /** The agent's ID: <routine>-r<n>. */
+  agent: string;
+  /** The events that woke it. */
+  events: RoutineEvent[];
+  /** When the check that passed the first event was due, and when it ran. */
+  planned: number;
+  checked: number;
+  startedAt: number;
+  /** When it got its verdict, or null while open. */
+  endedAt: number | null;
+  verdict: Verdict | null;
+  /** The run's one line: what it did, why it failed, or what it asks. */
+  line: string | null;
+  /** The run's cost in dollars, once ama read it, or null. */
+  dollars: number | null;
+  /** How often the tick resumed its agent after an end without a verdict (P7). */
+  resumes: number;
+  /** When the tick reminded an idle agent of its verdict, or null. */
+  reminded: number | null;
+  /** ama's commit of what the run changed (P18), or null when it changed nothing. */
+  commit: string | null;
+  /** When ama forgot the run's agent (D24), or null. */
+  forgotten: number | null;
+}
+
+/** An outside action of a run, through `ama routine once` (P8). */
+export interface OutsideAction {
+  key: string;
+  run: number;
+  command: string[];
+  /** When the run wrote its intent. */
+  at: number;
+  /** null while it runs, or when a crash cut it: then it is unknown. */
+  result: { endedAt: number; exit: number; output: string } | null;
+  /** What Robert marked an unknown action as, after he checked it. */
+  marked: "done" | "not-done" | null;
+}
+
+/** A request to change a script (D14, P21). */
+export interface ScriptChange {
+  id: string;
+  /** The run that asked, or null for an undo of a change after a run (P18). */
+  run: number | null;
+  /** The file in the routine's folder, such as "watch". */
+  file: string;
+  reason: string;
+  diff: string;
+  at: number;
+  /** The approver's answer, or null when none answered (P25). */
+  approver: { model: string; yes: boolean; reason: string } | null;
+  /** asks: waits for Robert; applied: in place; rejected: by Robert; undone: taken back later. */
+  state: "asks" | "applied" | "rejected" | "undone";
+  /** The commit that put it in place, or null. */
+  commit: string | null;
+}
+
+/**
+ * An entry of the log book (log.jsonl), newest last in the file. The pages
+ * also show a day's quiet work as one line, which they count from the
+ * checks (quietDay).
+ */
+export type LogEntry = {
+  at: number;
+  routine: string;
+} /** A run's verdict and line. A needs-you run is a question. */ & (
+  | {
+      kind: "run";
+      run: number;
+      verdict: Verdict;
+      line: string | null;
+      dollars: number | null;
+    }
+  /** Something that Robert did, such as turning the routine on or the trial off. */
+  | { kind: "you"; action: YouAction; text: string }
+  /** A message to Robert (D5): a run's `ama routine tell`, an urgent event's title, a question. */
+  | { kind: "told"; why: TellReason; text: string; run: number | null }
+  /** The checks failed 3 times in a row (D25), or work again. */
+  | { kind: "broken"; reason: string }
+  | { kind: "works"; failures: number }
+  /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
+  | {
+      kind: "change";
+      by: "run" | "keeper" | "approver" | "you" | "correction";
+      run: number | null;
+      files: string[];
+      commit: string;
+      /** "Learned" after a correction; the approver's or the run's reason. */
+      text: string | null;
+    }
+  /** ama undid a run's change of a closed file, and made it a request (P18). */
+  | { kind: "undone"; run: number; file: string; change: string }
+  /** A script change that waits for Robert (P21, P25). */
+  | { kind: "asks"; change: string; file: string; reason: string }
+  /** An outside action that a crash cut: Robert checks it and marks it (P8). */
+  | { kind: "unknown"; run: number; key: string; command: string[] }
+  /** Three quiet runs in a row: the gate is too loose ("Cost"). */
+  | { kind: "loose"; runs: number[] }
+  /** ama forgot the agents of closed runs (D24). */
+  | { kind: "forgot"; runs: number[] }
+);
+export type LogKind = LogEntry["kind"];
+
+export type YouAction =
+  | "on"
+  | "pause"
+  | "resume"
+  | "trial-on"
+  | "trial-off"
+  | "run"
+  | "event"
+  | "mark";
+
+export type TellReason =
+  | "tell"
+  | "urgent"
+  | "needs-you"
+  | "failed"
+  | "broken"
+  | "works";
+
+// ---------------------------------------------------------------------------
+// What a machine says about its routines
+
+/** One routine as `ama routine show --json` prints it, and as the pages get it. */
+export interface RoutineView {
+  name: string;
+  /** The machine's label or ID, as the dashboard knows it; the machine itself prints its session. */
+  machine: string;
+  /** The routine's folder. */
+  folder: string;
+  state: RoutineState;
+  /** The settings, or null when ROUTINE.md does not parse. */
+  settings: RoutineSettings | null;
+  /** Why ROUTINE.md or SANDBOX.yaml does not parse, with the line, or null. */
+  error: string | null;
+  sandbox: SandboxEntry;
+  /** Null while the routine is off. */
+  record: RoutineRecord | null;
+  /** The newest checks, newest last. */
+  checks: CheckLine[];
+  /** The newest runs, newest last. */
+  runs: RoutineRun[];
+  /** The newest entries of the log book, newest last. */
+  log: LogEntry[];
+}
+
+// ---------------------------------------------------------------------------
+// Pure rules
+
+/** The checks that may fail in a row before a routine is broken (D25). */
+export const BROKEN_AFTER = 3;
+/** The waits after the 1st, 2nd, and 3rd failed check in a row (P11). */
+export const FAILURE_WAITS = [2, 4, 8].map((m) => m * 60_000);
+/** The wait between the checks of a broken routine (D25). */
+export const BROKEN_WAIT = 60 * 60_000;
+/** How late a check may be before the routine is late (step 3). */
+export const LATE_GRACE = 5 * 60_000;
+
+/**
+ * The wait before the next check after `failures` failed checks in a row.
+ * The third failure makes the routine broken (D25) and still waits 8
+ * minutes (P11); from the fourth on it waits an hour.
+ */
+export function failureWait(failures: number): number {
+  return FAILURE_WAITS[failures - 1] ?? (failures > 0 ? BROKEN_WAIT : 0);
+}
+
+/** A routine's state, from its record, its settings, and the time. */
+export function routineState(
+  record: RoutineRecord | null,
+  settings: RoutineSettings | null,
+  now: number,
+  openVerdict: Verdict | null = null,
+): RoutineState {
+  if (!record) return "off";
+  if (record.paused && (record.paused.until ?? Infinity) > now) return "paused";
+  if (record.broken || !settings) return "broken";
+  if (openVerdict === "needs-you") return "asks";
+  if (
+    settings.budget.runsPerDay !== null &&
+    record.waiting.length > 0 &&
+    record.openRun === null &&
+    record.use.day === dayOf(now) &&
+    record.use.runs >= settings.budget.runsPerDay
+  )
+    return "waiting";
+  if (record.nextCheck !== null && now - record.nextCheck > LATE_GRACE)
+    return "late";
+  return "on";
+}
+
+/** What ROUTINE.md lacks of the limits that every routine names (D27), or an empty list. */
+export function missingLimits(settings: RoutineSettings): string[] {
+  const missing: string[] = [];
+  if (settings.budget.runsPerDay === null) missing.push("budget.runs-per-day");
+  if (settings.budget.dollarsPerWeek === null)
+    missing.push("budget.dollars-per-week");
+  if (settings.run.maxMinutes === null) missing.push("run.max-minutes");
+  return missing;
+}
+
+/** The ID of a routine's run's agent. */
+export function runAgentId(routine: string, n: number): string {
+  return `${routine}-r${n}`;
+}
+
+/** The day of a time, as YYYY-MM-DD in the local time zone. */
+export function dayOf(time: number): string {
+  const d = new Date(time);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The Monday of a time's week, as YYYY-MM-DD in the local time zone. */
+export function weekOf(time: number): string {
+  const d = new Date(time);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return dayOf(d.getTime());
+}
+
+/** A day's quiet work, as the log book's one grey line. */
+export interface QuietDay {
+  day: string;
+  checks: number;
+  events: number;
+  dropped: number;
+  failed: number;
+  woke: number[];
+}
+
+/** The quiet line of each day of `checks`, oldest first. */
+export function quietDays(checks: CheckLine[]): QuietDay[] {
+  const days = new Map<string, QuietDay>();
+  for (const check of checks) {
+    const day = dayOf(check.at);
+    let q = days.get(day);
+    if (!q) {
+      q = { day, checks: 0, events: 0, dropped: 0, failed: 0, woke: [] };
+      days.set(day, q);
+    }
+    if (check.outcome !== "skipped") q.checks++;
+    if (check.outcome === "failed") q.failed++;
+    q.events += check.events - check.seen;
+    q.dropped +=
+      sum(Object.values(check.dropped)) + sum(Object.values(check.triaged));
+    if (check.woke !== null) q.woke.push(check.woke);
+  }
+  return [...days.values()];
+}
+
+const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);

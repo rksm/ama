@@ -1,0 +1,59 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type CheckResult, runCheck } from "./check.ts";
+
+let dir = "";
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ama-routines-check-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const limits = { ms: 1_000, bytes: 2_000, events: 5 };
+
+async function check(script: string): Promise<CheckResult> {
+  const file = join(dir, "watch");
+  await writeFile(file, `#!/bin/sh\n${script}\n`);
+  await chmod(file, 0o755);
+  return runCheck(file, dir, process.env, limits);
+}
+
+const kind = (r: CheckResult) => (r.ok ? "ok" : r.failure.kind);
+
+test("a check that works prints events, or none", async () => {
+  const r = await check(
+    `pwd >&2; echo '{"id":"a","title":"A","price":3}'; echo; echo '{"id":"b","drop":"too dear"}'`,
+  );
+  expect(r.ok && r.lines).toEqual([
+    { id: "a", title: "A", price: 3 },
+    { id: "b", drop: "too dear" },
+  ]);
+  expect(kind(await check("true"))).toBe("ok");
+});
+
+test("each kind of failed check", async () => {
+  const exit = await check("echo 'no login' >&2; exit 3");
+  expect(exit.ok ? null : exit.failure).toEqual({
+    kind: "exit",
+    detail: "exit 3: no login",
+  });
+  expect(kind(await check("echo hello"))).toBe("not-json");
+  expect(kind(await check("echo '[1]'"))).toBe("not-json");
+  expect(kind(await check(`echo '{"title":"x"}'`))).toBe("no-id");
+  expect(kind(await check(`echo '{"id":7}'`))).toBe("no-id");
+  expect(kind(await check("exec sleep 5"))).toBe("timeout");
+  expect(kind(await check("head -c 5000 /dev/zero | tr '\\\\0' x"))).toBe(
+    "too-big",
+  );
+  expect(
+    kind(
+      await check(`for i in 1 2 3 4 5 6; do echo "{\\"id\\":\\"$i\\"}"; done`),
+    ),
+  ).toBe("too-many");
+  expect(
+    kind(await runCheck(join(dir, "missing"), dir, process.env, limits)),
+  ).toBe("start");
+});
