@@ -156,7 +156,8 @@ export const USAGE = `Usage:
       question with Allow. RULE is a rule of Claude Code, such as
       "git log *". It holds from the next run on (P27), and not on trial.
   ama routine disallow NAME RULE [--json]
-      Takes RULE out of may.run of NAME's ROUTINE.md, and commits it.
+      Takes RULE out of may.run of NAME's ROUTINE.md, and commits it. A RULE
+      of "-" reads the rule from stdin, as the dashboard sends it.
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
@@ -630,7 +631,12 @@ const COMMANDS: Record<string, Command> = {
       console.log(JSON.stringify({ ...result, rule, holds, answer }));
     else
       console.log(
-        `${name}: allowed ${JSON.stringify(rule)} in ${result.commit ?? "no new commit"}. ${holds}${answer.ok ? "" : ` The question got no answer: ${String(answer.message)}`}`,
+        `${name}: allowed ${JSON.stringify(rule)} in ${result.commit ?? "no new commit"}. ${holds}`,
+      );
+    // On stderr, which the dashboard shows of a command that failed.
+    if (!answer.ok)
+      console.error(
+        `ama: the rule holds, but the question got no answer: ${String(answer.message)}`,
       );
     return answer.ok ? 0 : 1;
   },
@@ -638,7 +644,9 @@ const COMMANDS: Record<string, Command> = {
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
     const name = oneName(m, given === undefined ? [] : [given]);
-    const rule = words.join(" ").trim();
+    const rule = (
+      words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
+    ).trim();
     if (!rule) throw new UsageError("give the rule to take out");
     const result = await changeMay(
       m,
@@ -1106,6 +1114,11 @@ export async function routineView(
     readLines<ActionLine>(ctx.state, ACTIONS),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
+  // An unknown action waits for Robert's mark as a change does (P8); the
+  // open run's may still run.
+  const unknown = Object.values(foldActions(actions))
+    .filter((a) => isUnknown(a) && a.run !== record?.openRun)
+    .map((a) => a.key);
   return {
     name,
     machine: m.session,
@@ -1115,12 +1128,7 @@ export async function routineView(
       read.settings,
       now,
       open?.verdict ?? null,
-      // An unknown action waits for Robert's mark as a change does (P8);
-      // the open run's may still run.
-      changes.filter((c) => c.state === "asks").length +
-        Object.values(foldActions(actions)).filter(
-          (a) => isUnknown(a) && a.run !== record?.openRun,
-        ).length,
+      changes.filter((c) => c.state === "asks").length + unknown.length,
     ),
     settings: read.settings,
     // Each entry is "XY path".
@@ -1136,6 +1144,7 @@ export async function routineView(
     log,
     memory,
     changes,
+    unknown,
   };
 }
 
