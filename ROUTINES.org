@@ -472,17 +472,27 @@ How the work runs:
 - A step with a page shows Robert screenshots first, on made-up routines.
 - Steps 2 and 4 can run side by side, since step 4 starts on fixtures.
 
-** TODO 0: Trials [0/7]
+** DOING 0: Trials [3/7]
 - Needs: Robert's word on the plan
-- Who:
+- Who: routines-sandbox (the sandbox, ~may~, and the limits), 2026-12-06
 - Result:
+  - The sandbox, ~may~, and the limits, by routines-sandbox on 2026-12-06: real Claude Code 2.1.337 with Haiku, started by ~ama agent start --guard~ through ama's Claude adapter, in a scratch folder inside the home folder with a bare config folder. The source of each point is the trial's transcripts, and =src/runner/routines/sandbox.ts= holds the guard that came of it.
+  - Commands: with ~denyRead: ["~/"]~, a command found no other file in the home folder, and saw it empty. A write there failed, or went into the sandbox's empty overlay and never reached the disk. Writes into the routine's folder and into an ~allowWrite~ folder reached the disk. ~denyWrite~ closed =watch= and =.claude/=, and also a =listen= that did not exist yet. An unlisted domain got a 403 from the sandbox's proxy, and a listed one answered 200. ~allowRead~ opens a narrower path inside the denied home folder again: the routine's folder and the agent's state folder were readable.
+  - The file tools obey ~blockReadsOutsideWorkingDirectories~, ~blockWritesOutsideWorkingDirectories~, and ~Edit~ deny rules for the closed files, which ama passes in Claude Code's flag settings. Everything held after a switch to ~bypassPermissions~ too. With ~allowUnsandboxedCommands: false~, a command with ~dangerouslyDisableSandbox~ still ran inside the sandbox.
+  - The folder cannot loosen this. Its =.claude/settings.json= asked for no sandbox, for reads and writes of the whole home folder, a domain, ~additionalDirectories: [~]~, and ~bypassPermissions~. In a direct ~claude -p~ that loaded the project's settings, the sandbox from ~--settings~ still held, but the folder's hooks ran outside the sandbox with all of Robert's rights: his uid and his groups, ~wheel~ and ~docker~ among them. So ama starts a sandboxed run with ~settingSources: ["user"]~. In each such run no hook ran, and neither the folder's CLAUDE.md nor =~/.claude/CLAUDE.md= loaded. Under the home folder, a run that loads the project's settings takes =~/.claude/CLAUDE.md= as a project file, which matters for the cost of a wake (D21). A hook that a keeper or Robert puts into the folder reaches only agents that load the project's settings, such as the keeper.
+  - No Unix socket (P26): on Linux the sandbox's seccomp filter refuses ~socket(AF_UNIX)~ with EPERM. A per-path ~allowUnixSockets~, for the folder or for the socket itself, changed nothing. Only ~allowAllUnixSockets: true~ let a command reach a socket, and that opens every socket that the sandbox can see: the runner's own, whose ~eval~ runs a module outside the sandbox and whose ~harness~ switch leaves it, D-Bus (~systemd-run --user~), and =/run/docker.sock=. So a sandboxed run reaches no runner and no dashboard. ~ama agent get "$AMA_AGENT"~ works, since it only reads the record, once the guard lets the run read the agent's folder. A write into the run's outbox in the state folder reached the disk.
+  - Sandboxed commands see the harness's environment, the proxy's ~ANTHROPIC_AUTH_TOKEN~ included. The sandbox's ~credentials.envVars~ could hide it; nobody tested that yet.
+  - ~ssh~ fails inside the sandbox, also to a listed host: Nix's =ssh_config.d= file has the wrong owner there, and with ~-F /dev/null~ the host's name does not resolve. ~infra-guard~ runs outside the sandbox (D30), so this is for the record only.
+  - ~may~: with ~autoAllowBashIfSandboxed: false~, the allow rule ~Bash(date *)~ ran ~date +%Y~ without a question, and every other command became a request in ama's form: Allow, Deny, and "Allow for this session" where Claude suggests a rule. ama gives every remembered rule the destination ~session~ (=claude.ts=, E2), so nothing goes into the folder's settings, and F7's ~localSettings~ does not happen under ama. "Allow for this routine" (P10) must write ~may~ itself. A folder of ~may~ needs both the sandbox's ~allowWrite~ and ~permissions.additionalDirectories~, since no allow rule lifts the block of writes outside the working folders.
+  - Limits: with ~maxTurns: 2~, Claude stopped before its third model call, and the count starts again with each prompt. With ~maxBudgetUsd: 0.002~, Claude stopped after the response that crossed it, without running that response's tool call, and each later prompt ended at once without a model call. The budget counts from the query's start (=sdk.d.ts=), so a resumed run starts again at 0, and ama's own limit per run (P12) must count the whole run. The runner saw a normal end of a turn in both cases, so the adapter now adds a note to the record.
+  - Not done: the sandbox on airy (D36), which needs the Mac.
 - [ ] The timer (P2): a systemd user timer from the Nix module that starts a short command each minute, with lingering, across a logout and a reboot, and after a time in which the machine slept. The same with a launchd job on airy.
 - [ ] The cost of one wake (D21). Start a fresh Claude Code agent with a one-line prompt, once with Robert's whole setup and once with a bare config folder. Write the tokens of each into [[*Facts]].
 - [ ] The triage (D16): one label for each of 20 made-up events, with each of the four candidates of O4. Compare the time, the cost, and the labels.
-- [ ] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
+- [X] The sandbox (D9, F19), from ama's Claude adapter in a scratch folder. A command cannot write outside the allowed files, cannot read a denied folder, and cannot reach an unlisted domain. The Read and Edit tools obey the deny rules. A settings file or a hook in the folder cannot loosen any of this. A command of ama inside the sandbox reaches the runner.
 - [ ] The sandbox on airy (D36).
-- [ ] ~may~ on Claude Code: a rule that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
-- [ ] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
+- [X] ~may~ on Claude Code: a rule that allows one command and one folder. A command outside it becomes a request in ama's form, and a remembered rule goes into the folder's settings (F7).
+- [X] The limits of the Agent SDK (F5): a run that crosses ~maxTurns~, and one that crosses ~maxBudgetUsd~. Write what the runner sees into [[*Facts]].
 
 ** TODO 1: The routine's files and the gate [0/6]
 - Needs: 0
@@ -538,11 +548,11 @@ How the work runs:
 - [ ] The cost of a run and of a triage call, for the pages.
 - [ ] The machine's share of a pool (D20, D35), and the wait on a low forecast (P13).
 
-** TODO 6: The sandbox and outside actions [0/6]
+** DOING 6: The sandbox and outside actions [1/6]
 - Needs: 0, 2
-- Who:
-- Result:
-- [ ] A routine's sandbox entry as the Agent SDK's settings at a run's start, with the default of P20, and the rule of D13 for the harness.
+- Who: routines-sandbox (the first box), 2026-12-06
+- Result: ~runStart~ in =src/runner/routines/sandbox.ts= turns a routine's =SANDBOX.yaml= entry, its folder, its run's outbox and agent's folder, and its ~dollarsPerRun~ into the agent's ~guard~ and the mode ~acceptEdits~; a routine with ~sandbox: off~ gets only the budget, and only on Claude Code. ~harnessRefusal~ says why a sandboxed routine's profile on another harness cannot start (D13, P19). ~ama agent start~ takes the guard (~--guard JSON~, or ~guard~ in ~--json~), the record keeps it, the Claude adapter passes it at each start, and the runner refuses a harness switch of a sandboxed agent away from Claude Code. =ROUTINE.md= names no limit of turns, so the guard's ~maxTurns~ stays null. The tick calls ~runStart~ and ~harnessRefusal~ at a run's start (step 2). The outbox must exist before the start, since on Linux an ~allowWrite~ path that does not exist has no effect.
+- [X] A routine's sandbox entry as the Agent SDK's settings at a run's start, with the default of P20, and the rule of D13 for the harness.
 - [ ] ~may~ in the file, as the harness's rules at a run's start.
 - [ ] "Allow for this routine", and the list on the routine's page.
 - [ ] ~ama routine once~, and the verdict ~unknown~.
