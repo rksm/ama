@@ -355,7 +355,8 @@ export interface Estimate {
 /** The rehearsal's cost: per run, per triage call, and per week when ama has recorded events and prices. */
 export interface Cost {
   perRun: Estimate;
-  perTriage: Estimate;
+  /** Null for a routine without a triage. */
+  perTriage: Estimate | null;
   /** Null while ama has no recorded events, as for a new routine, or no price. */
   perWeek: number | null;
   runsPerWeek: number | null;
@@ -433,12 +434,9 @@ export function estimateCost(
   };
   const triages = lines.filter((line) => line.run === null);
   const runs = lines.filter((line) => line.run !== null);
-  const perTriage = estimate(
-    triages,
-    triages.length,
-    TRIAGE_MODEL,
-    MEASURED_TRIAGE,
-  );
+  const perTriage = settings.gate.triage
+    ? estimate(triages, triages.length, TRIAGE_MODEL, MEASURED_TRIAGE)
+    : null;
   const perRun = estimate(
     runs,
     new Set(runs.map((line) => line.run)).size,
@@ -461,8 +459,12 @@ export function estimateCost(
   );
   const triagePerWeek = week(seen.triageCalls);
   // A week without runs or triage calls needs no price for them.
-  const times = (n: number, each: Estimate) =>
-    n === 0 ? 0 : each.dollars === null ? null : n * each.dollars;
+  const times = (n: number, each: Estimate | null) =>
+    n === 0 || each === null
+      ? 0
+      : each.dollars === null
+        ? null
+        : n * each.dollars;
   const forRuns = times(runsPerWeek, perRun);
   const forTriage = times(triagePerWeek, perTriage);
   return {
@@ -524,7 +526,7 @@ export function rehearsalText(r: Rehearsal): string {
   }
   const c = r.cost;
   const money = (d: number) => `$${d.toFixed(d < 0.1 ? 4 : 2)}`;
-  const rates = `${c.runsPerWeek?.toFixed(1)} runs and ${c.triagePerWeek?.toFixed(0)} triage calls`;
+  const rates = `${c.runsPerWeek?.toFixed(1)} runs${c.perTriage ? ` and ${c.triagePerWeek?.toFixed(0)} triage calls` : ""}`;
   lines.push(
     c.perWeek !== null
       ? `Cost: about ${money(c.perWeek)} a week: ${rates}.`
@@ -551,6 +553,7 @@ export function rehearsalText(r: Rehearsal): string {
         : "ama's measurement, as the routine has none of its own yet";
     return `  ${what}: ${price} (${from}; ${tokens}).`;
   };
-  lines.push(each("A run", c.perRun), each("A triage call", c.perTriage));
+  lines.push(each("A run", c.perRun));
+  if (c.perTriage) lines.push(each("A triage call", c.perTriage));
   return lines.join("\n");
 }

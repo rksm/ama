@@ -53,7 +53,15 @@ import {
   talkToKeeper,
   toggleTrial,
 } from "./routines-actions.ts";
-import { clock, dollars, funnel, next, span, sum } from "./routines-text.ts";
+import {
+  batchNote,
+  clock,
+  dollars,
+  funnel,
+  next,
+  span,
+  sum,
+} from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -185,7 +193,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         ),
       ];
       const missing = missingLimits(s);
-      const wait = waitNote(view);
+      const wait = waitNote(view) ?? batchNote(view, Date.now());
       return `<div class="segments">${segs.join("")}</div>${wait ? `<p class="notice">${esc(wait)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 

@@ -255,6 +255,7 @@ const SNAPSHOT: QuotaSnapshot = {
   },
 };
 const HAIKU = {
+  gate: { triage: { ask: "A bill?", wakeOn: ["bill"] }, batch: 0 },
   run: { model: "haiku", effort: null, maxMinutes: 5, profile: "routine" },
   budget: { runsPerDay: null },
 } as unknown as RoutineSettings;
@@ -315,7 +316,7 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
   expect(measured.perRun.dollars).toBeCloseTo(
     (10 + 78_500 * 0.1 + 10_100 * 1.25 + 1_000 * 5) / 1e6,
   );
-  expect(measured.perTriage.use[0]?.model).toBe("gpt-6-luna");
+  expect(measured.perTriage?.use[0]?.model).toBe("gpt-6-luna");
 
   // Without a snapshot the tokens stay, and no dollars.
   const unknown = estimateCost(HAIKU, seen, [], null);
@@ -346,6 +347,35 @@ test("the cost: the routine's own runs and triage calls on average, else ama's m
   expect(text).toContain(
     "A run: price unknown: no quota snapshot, or no price for the model (ama's measurement, as the routine has none of its own yet; haiku: 10 input, 78500 cache read, 10100 cache write, 1000 output tokens).",
   );
+
+  // A routine without a triage has no triage calls to price.
+  const alone = estimateCost(
+    { ...HAIKU, gate: { triage: null, batch: 0 } },
+    { ...seen, triageCalls: 0 },
+    [],
+    SNAPSHOT,
+  );
+  expect(alone.perTriage).toBeNull();
+  expect(alone.perWeek).toBeCloseTo(7 * (alone.perRun.dollars ?? 0));
+  const quiet = rehearsalText({
+    name: "file-notes",
+    check: null,
+    recorded: { events: 3, days: 7, unjudged: 0 },
+    funnel: {
+      events: 0,
+      seen: 0,
+      dropped: {},
+      triaged: {},
+      unasked: 0,
+      failed: 0,
+      wakes: 0,
+    },
+    wakes: [],
+    tests: [],
+    cost: alone,
+  });
+  expect(quiet).toContain(": 7.0 runs.");
+  expect(quiet).not.toContain("triage call");
 });
 
 test("a link in the routine's folder's place is refused, and its target stays as it was", async () => {
