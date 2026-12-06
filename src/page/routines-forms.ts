@@ -8,7 +8,7 @@
 //   the keeper, or a new agent with a profile, a model, and an effort that
 //   he picks (D19).
 //
-// ESC and C-g close a form (routineFormKey). This module adds both dialogs
+// ESC and C-g close a form, on any page. This module adds both dialogs
 // to the page once, so no buffer holds their markup.
 
 import { errorMessage } from "../shared/errors.ts";
@@ -25,6 +25,14 @@ function dialog(id: string, html: string): HTMLDialogElement {
   node.id = id;
   node.className = "modal confirm routine-form";
   node.innerHTML = `<form method="dialog">${html}</form>`;
+  // C-g closes the form as ESC does. The page's key handler on document
+  // leaves a key that a dialog took.
+  node.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "g") {
+      e.preventDefault();
+      node.close();
+    }
+  });
   document.body.append(node);
   return node;
 }
@@ -194,11 +202,3 @@ correctDialog.querySelector("form")?.addEventListener("submit", (e) => {
     ask.signal,
   );
 });
-
-/** The forms' key while one is open: C-g closes it, as ESC does. Returns whether it took the key. */
-export function routineFormKey(name: string): boolean {
-  const open = [startDialog, correctDialog].find((d) => d.open);
-  if (!open || name !== "C-g") return false;
-  open.close();
-  return true;
-}

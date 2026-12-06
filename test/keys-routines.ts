@@ -223,6 +223,11 @@ test("w on a result opens its correction, which goes to the run by default, and 
   );
   await press("w");
   await until(`document.getElementById("routine-correct-dialog").open`);
+  // C-g closes a form, as ESC does.
+  await press("C-g");
+  await until(`!document.getElementById("routine-correct-dialog").open`);
+  await press("w");
+  await until(`document.getElementById("routine-correct-dialog").open`);
   expect(
     await js<string>(
       `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,

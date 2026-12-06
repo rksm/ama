@@ -41,7 +41,7 @@ import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES_LOG } from "./keys.ts";
 import { openPalette } from "./palette.ts";
 import { reloadRoutines, routineAction } from "./routines-actions.ts";
-import { askCorrection, routineFormKey } from "./routines-forms.ts";
+import { askCorrection } from "./routines-forms.ts";
 import {
   clock,
   counts,
@@ -488,7 +488,7 @@ export function openRoutinesLog(
         place: start.place,
         run: RUN,
         items: "#rows .entry[data-key]",
-        dialogKey: (name) => routineFormKey(name) || confirmDialogKey(name),
+        dialogKey: confirmDialogKey,
       },
       signal,
     );
