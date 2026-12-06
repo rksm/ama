@@ -61,6 +61,12 @@ live: install
 live-harnesses: install
     bun test ./test/live-harnesses.ts
 
+# Run the live check of routines: real runs of a routine outside the sandbox on
+# Claude Code's lean profile and Haiku, with the triage on gpt-6-luna, ticked
+# by hand, as real units in folders of their own. It costs a few cents.
+routines-live: install
+    bun test ./test/routines-live.ts
+
 # Press the pages' keys in headless Chrome, against fake agents as real units
 # (test/fake-session.ts), each file in a session and folders of its own. It runs
 # every check in test/keys*.ts, or with ARGS what bun test picks from them. Name
