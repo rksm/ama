@@ -1,0 +1,133 @@
+// A routine's keeper (ROUTINES.org, "The keeper and the rehearsal"). The
+// keeper is an ordinary agent in the routine's working folder, with the fixed ID <routine>-keeper
+// (keeperId), so a second start starts nothing (F1) and the pages find it
+// without a record. It builds the routine with Robert (D2), as any agent of
+// his works (D33), and commits through `ama routine commit` (P27), whose
+// entries in the log book name the keeper.
+
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { keeperId } from "../../view/routines.ts";
+import { shownRecord } from "../units.ts";
+import {
+  createRoutine,
+  ensureRepo,
+  parseSandbox,
+  SANDBOX_FILE,
+} from "./files.ts";
+import { commitPaths, withRepo } from "./git.ts";
+import { amaCommand, ensureWorkspace, WORKSPACE } from "./runs.ts";
+import type { RoutineContext } from "./seams.ts";
+
+/** How an agent of a routine's starts: as `ama agent start` takes it. */
+export interface AgentChoice {
+  profile: string;
+  model: string | null;
+  effort: string | null;
+}
+
+/**
+ * Makes the routine's subfolder (createRoutine), and with `sandbox` false
+ * commits its `sandbox: off` entry in SANDBOX.yaml (D9). Then starts its
+ * keeper with its first prompt. Returns the keeper's ID.
+ */
+export async function createWithKeeper(
+  ctx: RoutineContext,
+  sandbox: boolean,
+  choice: AgentChoice,
+): Promise<string> {
+  const repo = join(ctx.folder, "..");
+  await ensureRepo(repo, ctx.env);
+  await withRepo(repo, async () => {
+    // The entry goes first: a routine whose create stops before its entry
+    // would run in the sandbox that Robert did not want.
+    if (!sandbox) await addSandboxOff(repo, ctx);
+    await createRoutine(repo, ctx.name, ctx.env);
+  });
+  return talkToKeeper(ctx, keeperPrompt(ctx, sandbox), choice);
+}
+
+/** Adds and commits `NAME: {sandbox: off}` to SANDBOX.yaml. Call it under withRepo. */
+async function addSandboxOff(repo: string, ctx: RoutineContext) {
+  const file = join(repo, SANDBOX_FILE);
+  const text = await Bun.file(file)
+    .text()
+    .catch(() => "");
+  if (Object.hasOwn(parseSandbox(text), ctx.name))
+    throw new Error(`${SANDBOX_FILE} has an entry for ${ctx.name} already`);
+  const gap = text === "" || text.endsWith("\n") ? "" : "\n";
+  await writeFile(file, `${text}${gap}${ctx.name}:\n  sandbox: off\n`);
+  await commitPaths(
+    repo,
+    [SANDBOX_FILE],
+    `Take ${ctx.name} out of the sandbox`,
+    ctx.env,
+  );
+}
+
+/**
+ * Prompts the routine's keeper: it starts when it does not exist, and
+ * resumes when it closed. Returns its ID.
+ */
+export async function talkToKeeper(
+  ctx: RoutineContext,
+  text: string,
+  choice: AgentChoice,
+): Promise<string> {
+  const id = keeperId(ctx.name);
+  const agent = await shownRecord(ctx.session, id, ctx.env);
+  if (!agent) await startAgent(ctx, id, `${ctx.name} keeper`, choice);
+  else if (agent.closed) await amaCommand(ctx, ["agent", "resume", id]);
+  await amaCommand(ctx, ["agent", "prompt", id], text);
+  return id;
+}
+
+/** Starts an agent in the routine's folder, in the routines' workspace. Returns its ID. */
+export async function startAgent(
+  ctx: RoutineContext,
+  id: string | null,
+  name: string,
+  choice: AgentChoice,
+): Promise<string> {
+  await ensureWorkspace(ctx);
+  const options = {
+    ...(id && { id }),
+    name,
+    folder: ctx.folder,
+    profile: choice.profile,
+    workspace: WORKSPACE,
+    ...(choice.model && { model: choice.model }),
+    ...(choice.effort && { effort: choice.effort }),
+  };
+  const out = await amaCommand(
+    ctx,
+    ["agent", "start", "--json"],
+    JSON.stringify(options),
+  );
+  return (JSON.parse(out) as { id: string }).id;
+}
+
+/** The keeper's first prompt. Its instructions are the skill `keeper`. */
+function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
+  return `You are the keeper of the new routine ${ctx.name}: you build it with Robert, rehearse it, and hand it to him to turn on. Your folder is the routine's folder, ${ctx.folder}, in the machine's repo of routines.
+
+Run \`ama skill keeper\` first, and read all of it: it says how a routine works, what you write, and in which order.
+
+Robert made the routine ${sandbox ? "in the sandbox: its runs write only their own files and reach no domain, unless SANDBOX.yaml adds some" : "outside the sandbox: its runs have all of his rights, and may use any harness"}. Start by asking him what the routine should watch for and do.`;
+}
+
+/**
+ * The rules of D11 for the keeper's start on Claude Code: each write to
+ * SANDBOX.yaml asks Robert, with the edit's diff, whatever the keeper's
+ * permission mode. Edit(…) covers every file tool that writes, and the Bash
+ * rule a command that names the file.
+ *
+ * Not wired yet: the keeper's start passes these as `guard.settings`
+ * ({permissions: {ask: …}}) once the worker routines-sandbox's guard is in
+ * this branch. lessismore: a command that writes the file without naming
+ * it, such as a script, asks nothing. Revisit when a keeper does that.
+ */
+export function keeperAskRules(repo: string): string[] {
+  const file = join(repo, SANDBOX_FILE);
+  return [`Edit(/${file})`, `Bash(*${SANDBOX_FILE}*)`];
+}

@@ -288,6 +288,11 @@ export interface RoutineRun {
   commit: string | null;
   /** When ama forgot the run's agent (D24), or null. */
   forgotten: number | null;
+  /**
+   * Robert's line of his last correction of this run (D6), which opened the
+   * run again: its commit then shows as "Learned". Absent before one.
+   */
+  correction?: string;
 }
 
 /** An outside action of a run, through `ama routine once` (P8). */
@@ -375,7 +380,8 @@ export type YouAction =
   | "trial-off"
   | "run"
   | "event"
-  | "mark";
+  | "mark"
+  | "correct";
 
 export type TellReason =
   | "tell"
@@ -488,6 +494,11 @@ export function routineNameError(name: string): string | null {
 /** The ID of a routine's run's agent. */
 export function runAgentId(routine: string, n: number): string {
   return `${routine}-r${n}`;
+}
+
+/** The ID of a routine's keeper (D2): fixed, so that one start starts one keeper (F1). */
+export function keeperId(routine: string): string {
+  return `${routine}-keeper`;
 }
 
 /** The day of a time, as YYYY-MM-DD in the local time zone. */

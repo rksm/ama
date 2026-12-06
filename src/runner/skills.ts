@@ -12,8 +12,10 @@
 // on its command line. `live` says how a meta agent changes the running app.
 // It stays out of the plugin, and only `ama skill live` prints it.
 // `reboot-recovery` also stays out of the plugin, reached by `ama skill
-// reboot-recovery` from Clippy and meta agents. `clippy`
-// holds Clippy's instructions, which the server writes into Clippy's folder
+// reboot-recovery` from Clippy and meta agents, and so does `keeper`, which
+// the first prompt of a routine's keeper has it read with `ama skill keeper`
+// (ROUTINES.org, "The keeper and the rehearsal"). `clippy` holds Clippy's
+// instructions, which the server writes into Clippy's folder
 // (src/server/clippy.ts).
 //
 // A skill of the same name among the user's own does not go away: Claude
@@ -27,6 +29,7 @@ import { startNotes } from "../notes/project.ts";
 import type { Env } from "./paths.ts";
 import clippy from "./skills/clippy/SKILL.md" with { type: "text" };
 import close from "./skills/close/SKILL.md" with { type: "text" };
+import keeper from "./skills/keeper/SKILL.md" with { type: "text" };
 import live from "./skills/live/SKILL.md" with { type: "text" };
 import logs from "./skills/logs/SKILL.md" with { type: "text" };
 import notes from "./skills/notes/SKILL.md" with { type: "text" };
@@ -47,6 +50,7 @@ export const SKILLS: Record<string, string> = {
   notes,
   logs,
   routine,
+  keeper,
   live,
   clippy,
   "reboot-recovery": rebootRecovery,

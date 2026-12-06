@@ -260,3 +260,141 @@ test("a reboot between two ticks resumes the run's agent", async () => {
   expect((await run("rebooted")).resumes).toBe(1);
   expect((await idle("rebooted-r1")).closed).toBeNull();
 }, 120_000);
+
+/** The prompts that the fake agent got, from its runner's log. */
+const prompts = async (id: string) =>
+  Bun.file(join(agentDir(paths, id), "runner.log"))
+    .text()
+    .catch(() => "");
+
+/** Ends the run with its verdict, and ticks until ama closed and committed it. */
+async function finish(name: string, n: number, script: string) {
+  const id = `${name}-r${n}`;
+  await ok([
+    "agent",
+    "prompt",
+    id,
+    `${script}\nrun ${AMA} routine done done ${name} did it`,
+  ]);
+  await idle(id);
+  await ok(["routine", "tick"]);
+  for (let i = 0; i < 50 && !(await agent(id)).closed; i++)
+    await Bun.sleep(100);
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBeNull();
+}
+const AMA = `${process.execPath} ${MAIN}`;
+
+test("a new routine's keeper, its commit, a correction to each target, and an undo", async () => {
+  const name = "fixer";
+  const made = JSON.parse(
+    await ok([
+      "routine",
+      "create",
+      name,
+      "--no-sandbox",
+      "--profile",
+      "routine-fake",
+      "--format",
+      "json",
+    ]),
+  );
+  expect(made).toEqual({
+    name,
+    folder: join(repo, name),
+    sandbox: false,
+    keeper: "fixer-keeper",
+  });
+  expect(await git(repo, ["show", "HEAD~1:SANDBOX.yaml"], env)).toBe(
+    "fixer:\n  sandbox: off\n",
+  );
+  const keeper = await idle("fixer-keeper");
+  expect(keeper).toMatchObject({ cwd: join(repo, name), turns: 1 });
+  expect(await prompts("fixer-keeper")).toContain("ama skill keeper");
+
+  // The keeper writes the routine and commits it, which the log book shows
+  // as its own; the routine then turns on with its keeper.
+  const folder = join(repo, name);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n---\nFix the thing.\n",
+  );
+  await writeFile(
+    join(folder, "watch"),
+    `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
+  );
+  await chmod(join(folder, "watch"), 0o755);
+  await ok([
+    "agent",
+    "prompt",
+    "fixer-keeper",
+    `run ${AMA} routine commit ${name} -m first`,
+  ]);
+  await idle("fixer-keeper");
+  expect(await ok(["routine", "log", name])).toContain(
+    "keeper changed ROUTINE.md, watch",
+  );
+  await ok(["routine", "resume", name]);
+  expect((await record(name)).keeper).toBe("fixer-keeper");
+
+  await ok(["routine", "tick"]);
+  await idle("fixer-r1");
+  await finish(name, 1, "");
+
+  // To the run: it opens again, and what it changes is "Learned".
+  await ok(["routine", "correct", name, "1", "the", "thing", "was", "fine"]);
+  expect((await record(name)).openRun).toBe(1);
+  await idle("fixer-r1");
+  expect(await prompts("fixer-r1")).toContain(
+    'Robert corrects this run: "the thing was fine"',
+  );
+  await finish(name, 1, "run echo 'things are fine' >> memory.md");
+  const learned = (await ok(["routine", "log", name]))
+    .split("\n")
+    .find((l) => l.includes("correction changed memory.md"));
+  expect(learned).toContain("the thing was fine");
+  const commit = /in ([0-9a-f]+)/.exec(learned ?? "")?.[1] ?? "";
+
+  // The undo takes that commit back in the routine's folder.
+  const undone = JSON.parse(
+    await ok(["routine", "undo", name, commit, "--format", "json"]),
+  );
+  expect(undone).toMatchObject({ name, undone: commit, files: ["memory.md"] });
+  expect(await Bun.file(join(folder, "memory.md")).text()).toBe("");
+
+  // To the keeper and to a new agent: the summary with the run's link.
+  await ok([
+    "routine",
+    "correct",
+    name,
+    "1",
+    "--to",
+    "keeper",
+    "wrong",
+    "again",
+  ]);
+  await idle("fixer-keeper");
+  expect(await prompts("fixer-keeper")).toContain("[run 1](ama:fixer-r1)");
+  const fresh = JSON.parse(
+    await ok([
+      "routine",
+      "correct",
+      name,
+      "1",
+      "--to",
+      "new",
+      "--profile",
+      "routine-fake",
+      "--format",
+      "json",
+      "still",
+      "wrong",
+    ]),
+  );
+  expect(fresh).toMatchObject({ name, run: 1, to: "new" });
+  await idle(fresh.agent);
+  expect(await prompts(fresh.agent)).toContain('"still wrong"');
+  expect(await ok(["routine", "log", name])).toContain(
+    `Corrected run 1 through ${fresh.agent}: still wrong`,
+  );
+}, 180_000);

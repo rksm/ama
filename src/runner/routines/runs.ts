@@ -384,17 +384,7 @@ async function startAgent(
   settings: RoutineSettings,
   sandbox: SandboxEntry,
 ): Promise<void> {
-  const repo = join(ctx.folder, "..");
-  await amaCommand(ctx, [
-    "workspace",
-    "create",
-    "--id",
-    WORKSPACE,
-    "--name",
-    WORKSPACE,
-    "--folder",
-    repo,
-  ]);
+  await ensureWorkspace(ctx);
   const options = {
     id: run.agent,
     name: `${ctx.name} run ${run.n}`,
@@ -407,6 +397,20 @@ async function startAgent(
     sandbox,
   };
   await amaCommand(ctx, ["agent", "start", "--json"], JSON.stringify(options));
+}
+
+/** Makes the workspace of the routines' agents, in the repo, when it is missing. */
+export async function ensureWorkspace(ctx: RoutineContext): Promise<void> {
+  await amaCommand(ctx, [
+    "workspace",
+    "create",
+    "--id",
+    WORKSPACE,
+    "--name",
+    WORKSPACE,
+    "--folder",
+    join(ctx.folder, ".."),
+  ]);
 }
 
 /**
@@ -534,15 +538,16 @@ export async function commitRun(
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
   const { commit } = await commitPaths(repo, kept, message, ctx.env);
   if (!commit) return { commit: null, log };
+  // After Robert's correction, what the run changed is what it learned.
   log.push({
     at: now,
     routine: name,
     kind: "change",
-    by: "run",
+    by: run.correction === undefined ? "run" : "correction",
     run: run.n,
     files: kept.map((p) => relative(name, p)),
     commit,
-    text: null,
+    text: run.correction ?? null,
   });
   return { commit, log };
 }
