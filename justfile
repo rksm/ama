@@ -36,6 +36,12 @@ units: install
 smoke-machine: install
     bun test ./test/smoke-machine.ts
 
+# Run the crash check of routines: ama routine tick with runs as fake agents in
+# real units, cut at each step, with a crashed run and a reboot. Like units, it
+# uses a session and folders of its own, and kills only its own units.
+routines: install
+    bun test ./test/routines.ts
+
 # Run a dashboard on a session of fake agents as real units, and read its state.
 # Like units, it uses a session and folders of its own, and kills only its own units.
 dashboard-units: install
