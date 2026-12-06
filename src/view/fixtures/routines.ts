@@ -155,6 +155,7 @@ function view(
     runs,
     log: [],
     memory: null,
+    changes: [],
     ...rest,
   };
 }
@@ -300,6 +301,24 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     {
       runs: bikeRuns,
+      changes: [
+        {
+          id: "c-3",
+          run: 7,
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+          diff: '--- a/watch\n+++ b/watch\n@@ -4,3 +4,4 @@ SOURCES = [\n   "kleinanzeigen.de",\n   "ebay.de",\n   "rebuy.de",\n+  "willhaben.at",\n ]\n',
+          at: now - 4 * HOUR,
+          approver: {
+            model: "opus",
+            yes: false,
+            reason:
+              "The new source sends the listings' text to a model it does not know.",
+          },
+          state: "asks",
+          commit: null,
+        },
+      ],
       memory:
         "# The bike\n\nCube Nuroad Pro, 58 cm, olive, frame number WCU 2871 4410.\nA brown Brooks saddle, a dent in the top tube.\n\n# Listings that are not it\n\n- Kleinanzeigen 2690: Leipzig, 520 €, another frame number.\n",
       checks: checks(now, 30 * MIN, 2 * DAY, 210, (i, c) =>
@@ -324,6 +343,14 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           text: "Turned bike-watch on, on trial, after the rehearsal with the keeper.",
         },
         ...bikeRuns.map((r) => logRun("bike-watch", r)),
+        {
+          at: now - 4 * HOUR,
+          routine: "bike-watch",
+          kind: "asks",
+          change: "c-3",
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+        },
         {
           at: now - 3 * DAY + MIN,
           routine: "bike-watch",

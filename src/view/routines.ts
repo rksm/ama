@@ -392,6 +392,8 @@ export interface RoutineView {
   log: LogEntry[];
   /** The text of memory.md, or null when the routine has none. */
   memory: string | null;
+  /** The script changes that wait for Robert, and the newest others, newest last. */
+  changes: ScriptChange[];
 }
 
 // ---------------------------------------------------------------------------
