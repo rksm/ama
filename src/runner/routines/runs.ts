@@ -43,8 +43,8 @@ import { commitStaged, git, withRepo } from "./git.ts";
 import { unknownOfRun, writeActionsView } from "./once.ts";
 import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
 import {
-  HARNESS_FILES,
   harnessRefusal,
+  loadedOrHiding,
   runStart,
   secretCache,
 } from "./sandbox.ts";
@@ -621,9 +621,7 @@ async function finishRun(
  */
 function writable(routine: string, path: string): boolean {
   const own = relative(routine, path);
-  if (own.split("/").some((part) => HARNESS_FILES.includes(part))) return false;
-  // A .gitignore would hide the files of later runs from the undo.
-  if (basename(own) === ".gitignore") return false;
+  if (loadedOrHiding(own)) return false;
   // A folder's entry, such as notes, covers the paths under it.
   return RUN_WRITABLE_ENTRIES.some(
     (entry) =>

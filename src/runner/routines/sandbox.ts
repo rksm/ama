@@ -43,9 +43,24 @@ export const HARNESS_FILES = [
 const CLOSED = ["watch", "listen", "state", ".git", ...HARNESS_FILES];
 
 /**
+ * Whether a path in a routine's folder is one that a harness loads, also
+ * deep in notes/, or a .gitignore, which would hide the files of later
+ * runs from the run's end. In any case, as macOS's file system ignores it.
+ */
+export function loadedOrHiding(own: string): boolean {
+  const parts = own.toLowerCase().split("/");
+  return (
+    parts.some((part) =>
+      HARNESS_FILES.some((name) => name.toLowerCase() === part),
+    ) || parts.at(-1) === ".gitignore"
+  );
+}
+
+/**
  * The routine skill's commands that a run gives without a question: each
  * only writes a request into its outbox. Not `once`, which runs the
- * command that it names: it goes without a question for may's commands.
+ * command that it names: a rule for it would hold a wildcard before the
+ * command, which matches any command, so it asks.
  */
 const OWN_COMMANDS = ["done", "tell", "change"];
 
@@ -81,16 +96,15 @@ export interface RunPlace {
   agentDir: string;
   /** Robert's home folder, for the entry's paths that start with ~. */
   home: string;
-  /** Where Robert caches secrets on this machine (secretCache). */
-  secretCache: string;
+  /** Where Robert caches secrets on this machine (secretCache), or null when it names no such folder. */
+  secretCache: string | null;
 }
 
 /** Where Robert caches secrets on this machine: $XDG_RUNTIME_DIR on Linux, $TMPDIR on macOS. */
-export function secretCache(env: Env): string {
-  const folder =
-    process.platform === "darwin" ? env.TMPDIR : env.XDG_RUNTIME_DIR;
-  if (!folder) throw new Error("the machine names no folder for its secrets");
-  return folder;
+export function secretCache(env: Env): string | null {
+  return (
+    (process.platform === "darwin" ? env.TMPDIR : env.XDG_RUNTIME_DIR) || null
+  );
 }
 
 /**
@@ -151,14 +165,13 @@ export function runStart(
     ...(trial
       ? []
       : [
-          ...routine.may.run.flatMap((command) => [
-            `Bash(${command})`,
-            `Bash(ama routine once * -- ${command})`,
-          ]),
+          ...routine.may.run.map((command) => `Bash(${command})`),
           ...may.map(({ full }) => `Edit(/${full})`),
         ]),
   ];
   const folders = [...new Set(may.map(({ dir }) => dir))];
+  // On trial no folder of may opens: in acceptEdits each edit there would go without a question.
+  const working = trial ? [] : folders;
   if (!entry.sandbox) {
     // Only Claude Code takes the rules and the dollars (F5).
     const guard =
@@ -166,7 +179,7 @@ export function runStart(
         ? {
             sandbox: null,
             settings: {
-              permissions: { allow: allowed, additionalDirectories: folders },
+              permissions: { allow: allowed, additionalDirectories: working },
             },
             maxTurns: null,
             maxBudgetUsd,
@@ -174,6 +187,8 @@ export function runStart(
         : null;
     return { guard, permissionMode: null };
   }
+  if (!place.secretCache)
+    throw new Error("the machine names no folder for its secrets");
   // The file tools run outside the sandbox: a folder of may beyond its
   // walls would open it to them.
   const outside = folders.find(
@@ -235,7 +250,7 @@ export function runStart(
             `Edit(/${path})`,
             `Edit(/${path}/**)`,
           ]),
-          additionalDirectories: folders,
+          additionalDirectories: working,
           blockReadsOutsideWorkingDirectories: true,
           blockWritesOutsideWorkingDirectories: true,
           // The allow rules keep WebFetch to the entry's domains only while

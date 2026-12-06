@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_SANDBOX, type RoutineSettings } from "../../view/routines.ts";
-import { harnessRefusal, runStart } from "./sandbox.ts";
+import { harnessRefusal, loadedOrHiding, runStart } from "./sandbox.ts";
 
 const folder = "/home/r/projects/ai/routines/storm/mail-filer";
 const place = {
@@ -156,9 +156,7 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
   expect(guard?.settings?.permissions?.allow).toEqual([
     ...ownFiles,
     "Bash(date)",
-    "Bash(ama routine once * -- date)",
     "Bash(git log *)",
-    "Bash(ama routine once * -- git log *)",
     "Edit(//home/r/Documents/bills/**)",
     "Edit(//home/r/Documents/todo.md)",
   ]);
@@ -169,6 +167,15 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
   ]);
   const onTrial = runStart(place, entry, may, true, "claude").guard;
   expect(onTrial?.settings?.permissions?.allow).toEqual(ownFiles);
+  expect(onTrial?.settings?.permissions?.additionalDirectories).toEqual([]);
+  // Without the folder of Robert's secrets, only a sandboxed run cannot start.
+  const noCache = { ...place, secretCache: null };
+  expect(() => runStart(noCache, entry, may, false, "claude")).toThrow(
+    "no folder for its secrets",
+  );
+  expect(
+    runStart(noCache, { ...entry, sandbox: false }, may, false, "claude").guard,
+  ).not.toBeNull();
   // A folder of may outside the entry's walls would open it to the file tools.
   expect(() =>
     runStart(place, entry, routine({ write: ["/srv/x/*"] }), false, "claude"),
@@ -183,11 +190,7 @@ test("a run outside the sandbox gets the same rules and its budget in its profil
       sandbox: null,
       settings: {
         permissions: {
-          allow: [
-            ...ownFiles,
-            "Bash(date)",
-            "Bash(ama routine once * -- date)",
-          ],
+          allow: [...ownFiles, "Bash(date)"],
           additionalDirectories: [],
         },
       },
@@ -201,6 +204,14 @@ test("a run outside the sandbox gets the same rules and its budget in its profil
       ?.allow,
   ).toEqual(ownFiles);
   expect(runStart(place, off, may, false, "pi").guard).toBeNull();
+});
+
+test("a harness's file or a .gitignore counts also deep in notes/ and in any case", () => {
+  expect(loadedOrHiding("notes/a/claude.md")).toBe(true);
+  expect(loadedOrHiding("notes/.Claude/settings.json")).toBe(true);
+  expect(loadedOrHiding("notes/.GITIGNORE")).toBe(true);
+  expect(loadedOrHiding("notes/claude.md.txt")).toBe(false);
+  expect(loadedOrHiding("watch")).toBe(false);
 });
 
 test("a sandboxed routine runs only on Claude Code", () => {
