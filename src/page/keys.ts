@@ -2819,6 +2819,11 @@ export const ROUTINES = [
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
       {
+        name: "show-log-book",
+        label: "Show log book beside the Ledger, and go to it",
+        keys: ["l"],
+      },
+      {
         name: "quit",
         label: "Go back: to the Ledger, or from it to the overview",
         keys: ["q"],

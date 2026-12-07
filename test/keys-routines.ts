@@ -127,6 +127,57 @@ test("the palette opens the Ledger beside the log book, which follows the cursor
   await until(`!document.getElementById("routine-start-dialog").open`);
 });
 
+/** The windows' count. */
+const windowCount = () =>
+  js<number>(`document.querySelectorAll(".windows > .window").length`);
+
+test("the buffer menu's Routines opens the Ledger beside the log book, as the command does", async () => {
+  await load(base);
+  await until(`document.querySelector(".overview #rows tr.agent")`);
+  expect(await windowCount()).toBe(1);
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  // The routines workspace's agents match "routines" too.
+  await type("routines ledger");
+  await press("RET");
+  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).not.toContain("routines-log");
+  expect(await active()).toContain("routines");
+});
+
+test("Log book brings a closed log book back beside the Ledger and the opened routine, and gives it the keys", async () => {
+  await routinesPage();
+  // The Ledger alone, as after C-x 1.
+  await press("C-x 1");
+  await until(`!document.querySelector("${LOG}")`);
+  expect(await windowCount()).toBe(1);
+  await press("l");
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+
+  // The opened routine's button, with the log book's window gone again.
+  await press("C-x o");
+  await press("M-<");
+  await press("RET");
+  await until(`document.querySelector(".routine-open #title")`);
+  await press("C-x 1");
+  await until(`!document.querySelector("${LOG}")`);
+  await js(
+    `document.querySelector('.routine-open [data-command="show-log-book"]').click()`,
+  );
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+  // A second press finds both windows, and leaves them as they are.
+  await press("C-x o");
+  await press("l");
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+});
+
 test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
   await routinesPage();
   const notice = `document.querySelector("${LEDGER} #notice")`;

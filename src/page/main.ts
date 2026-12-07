@@ -2126,7 +2126,7 @@ export function openOverview(
     /** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
-      routines: openRoutinesPage,
+      routines: () => openRoutinesPage(),
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
         added.delete("machine");
