@@ -65,9 +65,10 @@ interface Scan {
 /**
  * The version of the turns' data. Bumped when the turns gain new data, so
  * the server reads every transcript again once: v2 adds Pi's non-assistant
- * spend and abandoned branches, v3 the cache misses, and v4 shell commands.
+ * spend and abandoned branches, v3 the cache misses, v4 shell commands, and
+ * v5 inner commands of `rtk` and `direnv exec`.
  */
-const SCAN_VERSION = 4;
+const SCAN_VERSION = 5;
 
 /** The scan, unless an older version wrote it: then a read starts anew. */
 const current = (scan: Scan | undefined) =>
