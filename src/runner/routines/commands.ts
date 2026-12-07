@@ -38,7 +38,6 @@ import {
   routineApprover,
   routineNameError,
   routineState,
-  runAgentId,
   type ScriptChange,
   VERDICTS,
   type Verdict,
@@ -110,6 +109,7 @@ import {
   readChanges,
   readLines,
   readRoutineRecord,
+  readRun,
   readRuns,
   routineFiles,
   takeInbox,
@@ -1233,15 +1233,19 @@ function refuseRun(env: Env, what: string): void {
   if (env.AMA_ROUTINE_OUTBOX) throw new Error(`a run cannot ${what}`);
 }
 
-/** The routine whose run `n` has the agent `agent`, also from before a rename, or null. */
+/**
+ * The routine whose run `n` has the agent `agent`, also from before a
+ * rename, or null: its run's file names the agent, which a number that the
+ * run's start skipped does not.
+ */
 async function routineOfRun(
   m: Machine,
   agent: string,
   n: number,
 ): Promise<string | null> {
   for (const name of await listRecords(m.session, m.env)) {
-    const record = await readRoutineRecord(routineContext(m, name).state);
-    if (record && runAgentId({ ...record, name }, n) === agent) return name;
+    const run = await readRun(routineContext(m, name).state, n);
+    if (run?.agent === agent) return name;
   }
   return null;
 }
