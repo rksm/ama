@@ -273,7 +273,8 @@ export function openRoutine(
      * machine's config.yaml's, else none. A click picks its own.
      */
     function approver(view: RoutineView): string {
-      if (!view.record) return "";
+      // An older machine does not say, and "none" would be wrong there.
+      if (!view.record || view.approver === undefined) return "";
       const a = view.approver;
       const own = a?.own === true;
       const label = !a

@@ -225,7 +225,7 @@ test("the routine's own approver wins over config.yaml's, which holds for a rout
     ),
   ).toEqual([
     "Approver: opus · xhigh.",
-    "No approver of its own: the machine's config.yaml names it, or each script change asks you.",
+    "No approver of its own: the machine's config.yaml names the approver, or without one each script change asks you.",
   ]);
 });
 

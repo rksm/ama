@@ -627,9 +627,10 @@ export interface RoutineView {
   /**
    * The approver of its script changes (routineApprover), with the
    * fallback of its machine's config.yaml, which can differ from the
-   * dashboard's, or null when each change waits for Robert.
+   * dashboard's, or null when each change waits for Robert. A machine whose
+   * ama predates the field does not say, until its live sync brings it.
    */
-  approver: ChosenApprover | null;
+  approver?: ChosenApprover | null;
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**

@@ -545,7 +545,7 @@ const COMMANDS: Record<string, Command> = {
       record.approver = chosen;
       return chosen
         ? `Approver: ${chosen.model} · ${chosen.effort}.`
-        : "No approver of its own: the machine's config.yaml names it, or each script change asks you.";
+        : "No approver of its own: the machine's config.yaml names the approver, or without one each script change asks you.";
     });
   },
   async read(m, values, positionals) {

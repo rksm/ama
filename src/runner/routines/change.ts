@@ -396,6 +396,8 @@ export function machineApprover(
     return readConfig(configFile(ctx.env)).routines.approver;
   } catch (err) {
     // Then the change waits for Robert, as without an approver (P25).
+    // lessismore: the view drops the problem, so its page shows "none"
+    // without why. Revisit when a broken config.yaml hides an approver.
     ctx.problems.push(`config.yaml: ${errorMessage(err)}`);
     return null;
   }
