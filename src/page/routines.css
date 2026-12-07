@@ -291,6 +291,10 @@
     color: inherit;
     border-color: currentColor;
   }
+  /* A command without a key, such as the approver's pick until Robert binds one. */
+  .switch kbd:empty {
+    display: none;
+  }
   .section {
     display: flex;
     flex-wrap: wrap;

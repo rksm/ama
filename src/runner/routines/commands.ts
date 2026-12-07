@@ -9,6 +9,7 @@ import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  approverChoice,
   type Config,
   DEFAULT_CONFIG,
   readConfig,
@@ -25,6 +26,7 @@ import {
   type RoutineRecord,
   type RoutineView,
   recentEvents,
+  routineApprover,
   routineState,
   type ScriptChange,
   VERDICTS,
@@ -42,7 +44,7 @@ import {
 } from "../paths.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord } from "../units.ts";
-import { applyChange } from "./change.ts";
+import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
@@ -163,6 +165,12 @@ export const USAGE = `Usage:
       week of the dollars and of each share that it passed. A limit that
       ROUTINE.md lacks, or that cannot be checked, holds it either way, and
       the limits per run hold each run.
+  ama routine approver NAME MODEL EFFORT
+  ama routine approver NAME none
+      Sets the routine's own approver of its script changes, such as opus
+      high, or with none clears it. A routine without its own takes
+      routines.approver of the machine's config.yaml, and without that each
+      change waits for Robert (P25). A run cannot set it.
   ama routine read NAME [--until TIME]
       Marks the routine's log book read up to TIME, or up to now: a newer
       result is new on the pages.
@@ -241,7 +249,7 @@ export const USAGE = `Usage:
   ama routine change FILE NEW-FILE --reason TEXT
       For a run only: asks to change the script FILE of its folder, such as
       watch, to the text of NEW-FILE, at most about 60 kB. After the run's
-      end, the approver of config.yaml puts it in place, or it waits for
+      end, the routine's approver puts it in place, or it waits for
       Robert (P21, P25).
   ama routine apply NAME ID [--json]
   ama routine reject NAME ID [--json]
@@ -535,6 +543,34 @@ const COMMANDS: Record<string, Command> = {
       return mode === "soft"
         ? "Soft limits: past its runs per day, its dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest."
         : "Hard limits: its runs per day, its dollars per week, and the machine's share hold it.";
+    });
+  },
+
+  async approver(m, _values, positionals, env) {
+    const [given, ...words] = positionals;
+    const clear = words.join(" ") === "none";
+    const chosen =
+      words.length === 2 && words[0] !== "none"
+        ? approverChoice(words[0], words[1])
+        : null;
+    if (!clear && !chosen)
+      throw new UsageError(
+        "give a model and an effort, such as opus high, or none, after the routine's name",
+      );
+    const name = oneName(m, [given ?? ""]);
+    // A run must not pick who approves its own script changes. Its record
+    // is out of a sandboxed run's reach, as the trial's switch is; this
+    // stops a run outside the sandbox too.
+    // lessismore: a run that clears the variable, or goes through
+    // --machine, passes. Revisit when a run outside the sandbox gets a
+    // guard of its own commands.
+    if (env.AMA_ROUTINE_OUTBOX)
+      throw new Error("a run cannot set its routine's approver");
+    return change(m, name, "approver", (record) => {
+      record.approver = chosen;
+      return chosen
+        ? `Approver: ${chosen.model} · ${chosen.effort}.`
+        : "No approver of its own: the machine's config.yaml names the approver, or without one each script change asks you.";
     });
   },
   async read(m, values, positionals) {
@@ -1017,7 +1053,8 @@ async function change(
     | "trial-on"
     | "trial-off"
     | "limits-soft"
-    | "limits-hard",
+    | "limits-hard"
+    | "approver",
   edit: (record: RoutineRecord, now: number) => string | Promise<string>,
 ): Promise<number> {
   const ctx = routineContext(m, name);
@@ -1274,6 +1311,7 @@ export async function routineView(
     error: read.error ?? sandbox.error,
     sandbox: sandbox.sandbox,
     record,
+    approver: routineApprover(record?.approver, machineApprover(ctx)),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,

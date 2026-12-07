@@ -33,7 +33,7 @@ import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
 import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
-import { configuredApprover, decideChanges } from "./change.ts";
+import { approverOfRoutine, decideChanges } from "./change.ts";
 import {
   NOTES,
   ROUTINE_FILE,
@@ -595,7 +595,7 @@ async function finishRun(
         await decideChanges(
           ctx,
           run.n,
-          () => null,
+          async () => null,
           seams.tell,
           "the routine's folder is a link or gone",
         );
@@ -625,7 +625,7 @@ async function finishRun(
   // The run's requests and the scripts that it changed itself (P18) wait
   // for the approver or Robert, now that nothing of the run writes.
   try {
-    await decideChanges(ctx, run.n, () => configuredApprover(ctx), seams.tell);
+    await decideChanges(ctx, run.n, () => approverOfRoutine(ctx), seams.tell);
   } catch (err) {
     // The next tick decides again.
     ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);

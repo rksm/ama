@@ -2,7 +2,8 @@
 // (ROUTINES.org, "The pages"). RET on a row of the Ledger shows it in the
 // Ledger's window, and the log book, the page's other part
 // (routines-log.ts), shows this routine. It shows the
-// routine's settings as segments, the trial's switch, the funnel of the
+// routine's settings as segments, the trial's switch, the approver of its
+// script changes with its pick and clear (P25), the funnel of the
 // last 7 days by stage with the reasons of each drop, the last checks with
 // the reason of each that did not run, the script changes that wait for
 // Robert with the approver's verdict (P21), the outside actions of unknown
@@ -59,10 +60,12 @@ import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
+  clearApprover,
   keeperOpen,
   markAction,
   openRoutineFiles,
   pauseOrResume,
+  pickApprover,
   reloadRoutines,
   routineAction,
   routineOf,
@@ -191,6 +194,7 @@ export function openRoutine(
         settings(view),
         trial(view, now),
         limitsLine(view),
+        approver(view),
         funnelSection(view, now),
         changes(view),
         unknown(view),
@@ -275,6 +279,32 @@ export function openRoutine(
         return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-limits" aria-pressed="false">limits hard ${key}</button> Its runs per day, dollars per week, and the machine's share hold it once reached.</p>`;
       const over = overNote(r);
       return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-limits" aria-pressed="true">limits soft ${key}</button> Past its runs per day, dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest.</p>${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
+    }
+
+    /**
+     * The approver of its script changes (P25), as the machine names it:
+     * the routine's own, in the switch's amber, with its clear, else the
+     * machine's config.yaml's, else none. A click picks its own.
+     */
+    function approver(view: RoutineView): string {
+      // An older machine does not say, and "none" would be wrong there.
+      if (!view.record || view.approver === undefined) return "";
+      const a = view.approver;
+      const own = a?.own === true;
+      const label = !a
+        ? "approver: none"
+        : own
+          ? `approver: ${a.model} · ${a.effort}`
+          : `approver: the machine's (${a.model} · ${a.effort})`;
+      const note = own
+        ? "It approves the runs' script changes; a no asks you."
+        : a
+          ? "From the machine's config.yaml. Pick one for this routine alone."
+          : "Script changes ask you. Pick a model to approve them.";
+      const clear = own
+        ? `<button type="button" class="switch" data-command="clear-approver">clear <kbd data-key="clear-approver"></kbd></button>`
+        : "";
+      return `<p class="trial-line approver-line"><button type="button" class="switch${own ? " on" : ""}" data-command="pick-approver" title="Pick the routine's own approver">${esc(label)} <kbd data-key="pick-approver"></kbd></button>${clear} ${note}</p>`;
     }
 
     function funnelSection(view: RoutineView, now: number): string {
@@ -668,6 +698,8 @@ export function openRoutine(
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
+      "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
+      "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

@@ -3,7 +3,7 @@ import { DEFAULT_PROFILES, type ProfileConfig } from "../runner/profiles.ts";
 import { DEFAULT_CONFIG } from "./config.ts";
 import { record } from "./fixtures/record.ts";
 import type { Target } from "./machine.ts";
-import { answerModels, pickedProfile } from "./models.ts";
+import { answerApproverModels, answerModels, pickedProfile } from "./models.ts";
 import type { ModelChoice, ProgramAsker, ProgramRun } from "./programs.ts";
 import { agentOf, type RecordView } from "./records.ts";
 import { Store } from "./state.ts";
@@ -339,4 +339,81 @@ test("A harness switch stays on its side: a meta agent moves only onto a meta pr
   // No program was asked for a switch that cannot happen.
   expect(plain.runs).toHaveLength(1);
   expect(meta.runs).toHaveLength(2);
+});
+
+test("GET approver models lists the models of claude and codex that an approver can be, with their efforts, and leaves out a program that fails", async () => {
+  const asked: string[] = [];
+  const lists: Record<string, ModelChoice[]> = {
+    claude: [
+      {
+        id: "opus",
+        model: "claude-opus-5-5",
+        efforts: ["low", "x-high", "high"],
+        defaultEffort: "high",
+      },
+      {
+        id: "default",
+        model: "claude-sonnet-5-5",
+        efforts: ["high"],
+        defaultEffort: null,
+      },
+      {
+        id: "haiku",
+        model: "claude-haiku-5-5",
+        efforts: [],
+        defaultEffort: null,
+      },
+    ],
+    codex: [
+      {
+        id: "gpt-6-luna",
+        model: "gpt-6-luna",
+        efforts: ["medium"],
+        defaultEffort: "medium",
+      },
+    ],
+  };
+  let failing = "";
+  const ask: ProgramAsker = async (program, target, cwd, run) => {
+    asked.push(
+      `${target.id} ${program} ${cwd} ${run.command} ${run.args.length}`,
+    );
+    if (program === failing) throw new Error(`${program} is not installed`);
+    return { models: lists[program] ?? [], commands: [] };
+  };
+  const get = (machine = "storm") =>
+    answerApproverModels(
+      new Request("http://127.0.0.1/"),
+      { timeout() {} },
+      machine,
+      [local],
+      ask,
+    );
+  const res = await get();
+  // The program by its name and no folder, as the approver's call runs it.
+  expect(asked).toEqual([
+    "local claude undefined claude 0",
+    "local codex undefined codex 0",
+  ]);
+  expect(await res.json()).toEqual([
+    {
+      program: "claude",
+      models: [
+        {
+          id: "opus",
+          model: "claude-opus-5-5",
+          efforts: ["low", "high"],
+          defaultEffort: "high",
+        },
+      ],
+    },
+    { program: "codex", models: lists.codex },
+  ]);
+  failing = "codex";
+  expect(((await (await get()).json()) as unknown[]).length).toBe(1);
+  expect((await get("nowhere")).status).toBe(404);
+  lists.claude = [];
+  const none = await get();
+  expect(none.status).toBe(200);
+  expect(await none.json()).toEqual([{ program: "claude", models: [] }]);
 });

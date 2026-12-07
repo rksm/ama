@@ -2831,6 +2831,16 @@ export const ROUTINES = [
         label: "Toggle routine limits soft or hard",
         keys: ["t l"],
       },
+      {
+        name: "pick-approver",
+        label: "Pick routine's own approver of script changes",
+        keys: [],
+      },
+      {
+        name: "clear-approver",
+        label: "Clear routine's own approver",
+        keys: [],
+      },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "open-link",

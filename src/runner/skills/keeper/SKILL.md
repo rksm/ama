@@ -129,6 +129,8 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 `ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits that Robert agreed to. Commit each step that works after that, with a message that says what changed and why.
 
+A run cannot change a script itself: its request goes to the routine's approver, or to Robert without one. `ama routine approver NAME MODEL EFFORT` sets the routine's own approver, such as `opus high`, and `ama routine approver NAME none` clears it. Set or clear it only on Robert's word.
+
 ## A correction
 
 Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". When the fault taught you a lesson beyond this routine, save it. Before you close, tell Robert in one or two lines what you changed.

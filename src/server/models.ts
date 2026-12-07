@@ -10,6 +10,11 @@
 //   agent to a model and effort from that list, through the runner's set
 //   request (requests.ts)
 //
+// and the routine page's pick of an approver:
+//
+// - GET  /api/routines/<machine>/models: the models of claude and codex on
+//   the machine that can approve a routine's script changes (ApproverModels)
+//
 // The program lists its own models (programs.ts). No list names a model's
 // window: the store remembers it from the records (Store.modelWindow).
 
@@ -21,8 +26,11 @@ import {
 } from "../runner/profiles.ts";
 import type { Harness } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { approverProgram } from "../view/routines.ts";
+import { findMachine } from "../view/view.ts";
 import { findAgent } from "./actions.ts";
 import { errorResponse } from "./checks.ts";
+import { approverChoice } from "./config.ts";
 import type { Target } from "./machine.ts";
 import {
   type ModelChoice,
@@ -108,6 +116,62 @@ export async function answerModels(
   } catch (err) {
     return errorResponse(502, errorMessage(err));
   }
+}
+
+/** The answer of GET /api/routines/<machine>/models: the models of each program that answered. */
+export type ApproverModels = {
+  program: "claude" | "codex";
+  models: ModelChoice[];
+}[];
+
+/**
+ * Handles GET /api/routines/<machine>/models: the models that can approve
+ * a routine's script changes, for the routine page's pick. They are those
+ * that claude and codex list on the machine, run as the approver's call
+ * runs them (src/runner/routines/change.ts), with a name that
+ * approverProgram gives to that program and the efforts that config.yaml's
+ * rule takes. A program that fails leaves its models out. The caller has
+ * checked the request's Host.
+ */
+export async function answerApproverModels(
+  req: Request,
+  server: { timeout(req: Request, seconds: number): void },
+  machine: string,
+  targets: Target[],
+  ask: ProgramAsker,
+): Promise<Response> {
+  if (req.method !== "GET") return errorResponse(405, "use GET");
+  const target = findMachine(targets, machine);
+  if (!target) return errorResponse(404, `No machine ${machine}`);
+  // A first list over SSH can outlast Bun's 10 s limit for a request without traffic.
+  server.timeout(req, 0);
+  const lists = await Promise.allSettled(
+    (["claude", "codex"] as const).map(async (program) => {
+      const run = { command: program, args: [], env: {} };
+      const { models } = await ask(program, target, undefined, run);
+      return {
+        program,
+        models: models
+          .filter((m) => approverProgram(m.id) === program)
+          .map((m) => ({
+            ...m,
+            efforts: m.efforts.filter((e) => approverChoice(m.id, e)),
+          }))
+          .filter((m) => m.efforts.length > 0),
+      };
+    }),
+  );
+  const answer: ApproverModels = lists.flatMap((l) =>
+    l.status === "fulfilled" ? [l.value] : [],
+  );
+  if (!answer.length)
+    return errorResponse(
+      502,
+      lists
+        .map((l) => (l.status === "rejected" ? errorMessage(l.reason) : ""))
+        .join("; "),
+    );
+  return Response.json(answer);
 }
 
 /**
