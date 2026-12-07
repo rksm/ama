@@ -29,7 +29,6 @@ import {
   runnerJobLog,
   serviceLogFile,
   serviceStatus,
-  TICK_UNIT,
   tickStatus,
   unitName,
 } from "./units.ts";
@@ -466,6 +465,10 @@ export function journalEntryLevel(
   if (Number.isInteger(p) && p === 4) {
     return SYSTEMD_FAILURE_PATTERN.test(plain) ? "error" : "warn";
   }
+  // A line that its writer marked notice is a normal one, such as the
+  // routines' tick's (its unit's SyslogLevel; problems carry "<3>").
+  // Other units' lines have the default info and keep the guess below.
+  if (p === 5) return "info";
   if (transport === "journal") return "info";
   return inferLogLevel(plain);
 }
@@ -1734,22 +1737,40 @@ export async function probeMachineStatus(
   };
 }
 
-/** The routines' timer (tickStatus) with the errors of its log in the last 24 hours, or null where none is set up. */
+/** How often probeRoutines counts the tick's errors: as often as the server counts the runners' (UNIT_ERROR_POLL_MS in src/server/status.ts). */
+const TICK_ERRORS_MS = 30_000;
+/** The last count of the tick's errors. */
+let tickErrors: { unit: string; at: number; errors: number } | null = null;
+
+/**
+ * The routines' timer (tickStatus) with the errors of its log in the last
+ * 24 hours, or null where none is set up. It counts them every
+ * TICK_ERRORS_MS, not at each probe.
+ */
 async function probeRoutines(env: Env): Promise<RoutinesProbe | null> {
   const status = await tickStatus(env);
   if (!status) return null;
-  const since = Date.now() - RECENT_RUNNER_MS;
-  // lessismore: counts within the log's last lines only, which a quiet tick
-  // fills slowly. Revisit when a day's errors outnumber them.
-  const chunk = await readServiceLog(TICK_UNIT, env, {
-    lines: UNIT_ERROR_LINES,
-    ansi: false,
-  }).catch(() => null);
-  const errors =
-    chunk?.entries.filter(
-      (e) => e.level === "error" && e.ts !== null && e.ts >= since,
-    ).length ?? 0;
-  return { ...status, errors };
+  const now = Date.now();
+  if (
+    tickErrors?.unit !== status.unit ||
+    now - tickErrors.at >= TICK_ERRORS_MS
+  ) {
+    // lessismore: counts within the log's last lines only, which a quiet
+    // tick fills slowly. Revisit when a day's lines outnumber them.
+    const chunk = await readServiceLog(status.unit, env, {
+      lines: UNIT_ERROR_LINES,
+      ansi: false,
+    }).catch(() => null);
+    const errors =
+      chunk?.entries.filter(
+        (e) =>
+          e.level === "error" &&
+          e.ts !== null &&
+          e.ts >= now - RECENT_RUNNER_MS,
+      ).length ?? 0;
+    tickErrors = { unit: status.unit, at: now, errors };
+  }
+  return { ...status, errors: tickErrors.errors };
 }
 
 interface CachedRecordSummary {

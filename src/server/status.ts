@@ -2905,8 +2905,13 @@ export class StatusService {
   private async routinesProbe(
     target: Target,
   ): Promise<RoutinesProbe | null | undefined> {
-    const known = this.probes.get(target.id)?.probe?.routines;
+    const prev = this.probes.get(target.id);
+    const known = prev?.probe?.routines;
     if (known) return known;
+    // Respect a remote's error or older-ama backoff, as the poll does.
+    if (target.ssh !== null && prev && this.now() < prev.backoffUntil) {
+      return known;
+    }
     if (target.ssh === null) await this.probeLocalTarget(target);
     else await this.probeRemoteTarget(target);
     return this.probes.get(target.id)?.probe?.routines;

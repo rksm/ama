@@ -237,6 +237,10 @@ test("parseLogLine and journalEntryLevel handle timestamps, ANSI, and systemd li
   expect(journalEntryLevel("3", "journal", "Failed to start unit")).toBe(
     "error",
   );
+  // The routines' tick writes at notice: its words are no level.
+  expect(
+    journalEntryLevel("5", "stdout", "bike-watch: check failed: timeout"),
+  ).toBe("info");
 });
 
 test("readRunnerLog handles missing, empty, paginated, and >64 KiB UTF-8 files", async () => {

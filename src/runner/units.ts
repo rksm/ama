@@ -47,11 +47,14 @@ export const DEFAULT_SERVICE_UNIT = LAUNCHD
  * The routines' tick of nix/module.nix (ROUTINES.org, "The tick"): the
  * oneshot unit that its timer starts each minute on Linux, and the launchd
  * agent's label on macOS. ama reads its log as the dashboard service's.
+ * $AMA_TICK_UNIT names another, as $AMA_UNIT does the service: tests set
+ * one that does not exist (test/fake-session.ts).
  */
-export const TICK_UNIT = LAUNCHD
-  ? "org.nix-community.home.ama-routine-tick"
-  : "ama-routine-tick.service";
-const TICK_TIMER = "ama-routine-tick.timer";
+const tickUnit = (env: Env) =>
+  env.AMA_TICK_UNIT ??
+  (LAUNCHD
+    ? "org.nix-community.home.ama-routine-tick"
+    : "ama-routine-tick.service");
 
 /**
  * The agent's record as every reader shows it: an open record whose runner
@@ -1029,45 +1032,28 @@ export interface TickStatus {
 }
 
 /**
- * The routines' timer of this machine (TICK_UNIT), or null where none is
+ * The routines' timer of this machine (tickUnit), or null where none is
  * set up, as on a machine without services.all-my-agents.routines.
  */
 export async function tickStatus(env: Env): Promise<TickStatus | null> {
+  const unit = tickUnit(env);
+  if (!UNIT_NAME.test(unit)) return null;
   if (LAUNCHD) {
-    const info = await launchctl(["print", serviceJob(TICK_UNIT)], env, 5000);
-    if (info.code !== 0) return null;
-    const code = /^\tlast exit code = (\d+)/m.exec(info.stdout)?.[1];
-    // lessismore: launchd keeps no time of a job's last start, so lastAt
-    // stays null on macOS. Revisit when Robert misses it on airy.
-    return {
-      unit: TICK_UNIT,
-      active: true,
-      lastAt: null,
-      lastResult: /^\tstate = running$/m.test(info.stdout)
-        ? "running"
-        : code === undefined
-          ? null
-          : code === "0"
-            ? "ok"
-            : `exit ${code}`,
-    };
+    const info = await launchctl(["print", serviceJob(unit)], env, 5000);
+    return info.code === 0 ? tickOfLaunchd(unit, info.stdout) : null;
   }
   const command = Bun.which("systemctl", { PATH: env.PATH ?? "" });
   if (!command) return null;
   try {
-    // One block of properties per unit, in the order given, with a blank line between.
     const child = Bun.spawn(
       [
         command,
         "--user",
         "show",
         "--timestamp=unix",
-        ...["LoadState", "ActiveState", "Result", "ExecMainStatus"].flatMap(
-          (p) => ["-p", p],
-        ),
-        ...["-p", "ExecMainStartTimestamp"],
-        TICK_TIMER,
-        TICK_UNIT,
+        ...TICK_PROPERTIES.flatMap((p) => ["-p", p]),
+        unit.replace(/\.service$/, ".timer"),
+        unit,
       ],
       {
         env: env as Record<string, string>,
@@ -1080,40 +1066,75 @@ export async function tickStatus(env: Env): Promise<TickStatus | null> {
       new Response(child.stdout).text(),
       child.exited,
     ]);
-    if (code !== 0) return null;
-    const [timer, service] = stdout
-      .trim()
-      .split(/\n\s*\n/)
-      .map(
-        (block) =>
-          new Map(
-            block.split("\n").map((line) => {
-              const eq = line.indexOf("=");
-              return [line.slice(0, eq), line.slice(eq + 1).trim()] as const;
-            }),
-          ),
-      );
-    if (!timer || !service || timer.get("LoadState") !== "loaded") return null;
-    const lastAt = parseSystemdTimestamp(service.get("ExecMainStartTimestamp"));
-    const result = service.get("Result");
-    return {
-      unit: TICK_UNIT,
-      active: timer.get("ActiveState") === "active",
-      lastAt,
-      lastResult:
-        service.get("ActiveState") === "activating"
-          ? "running"
-          : lastAt === null
-            ? null
-            : result === "success"
-              ? "ok"
-              : result === "exit-code"
-                ? `exit ${service.get("ExecMainStatus")}`
-                : (result ?? null),
-    };
+    return code === 0 ? tickOfSystemd(unit, stdout) : null;
   } catch {
     return null;
   }
+}
+
+const TICK_PROPERTIES = [
+  "LoadState",
+  "ActiveState",
+  "Result",
+  "ExecMainStatus",
+  "ExecMainStartTimestamp",
+];
+
+/**
+ * The timer from `systemctl show` of the timer and the tick's unit: one
+ * block of properties per unit, in that order, with a blank line between.
+ * Null where the timer is not loaded.
+ */
+export function tickOfSystemd(unit: string, show: string): TickStatus | null {
+  const [timer, service] = show
+    .trim()
+    .split(/\n\s*\n/)
+    .map(
+      (block) =>
+        new Map(
+          block.split("\n").map((line) => {
+            const eq = line.indexOf("=");
+            return [line.slice(0, eq), line.slice(eq + 1).trim()] as const;
+          }),
+        ),
+    );
+  if (!timer || !service || timer.get("LoadState") !== "loaded") return null;
+  const lastAt = parseSystemdTimestamp(service.get("ExecMainStartTimestamp"));
+  const result = service.get("Result");
+  return {
+    unit,
+    active: timer.get("ActiveState") === "active",
+    lastAt,
+    lastResult:
+      service.get("ActiveState") === "activating"
+        ? "running"
+        : lastAt === null
+          ? null
+          : result === "success"
+            ? "ok"
+            : result === "exit-code"
+              ? `exit ${service.get("ExecMainStatus")}`
+              : (result ?? null),
+  };
+}
+
+/** The timer from `launchctl print` of the tick's agent, which launchd loaded. */
+export function tickOfLaunchd(unit: string, print: string): TickStatus {
+  const code = /^\tlast exit code = (\d+)/m.exec(print)?.[1];
+  // lessismore: launchd keeps no time of a job's last start, so lastAt
+  // stays null on macOS. Revisit when Robert misses it on airy.
+  return {
+    unit,
+    active: true,
+    lastAt: null,
+    lastResult: /^\tstate = running$/m.test(print)
+      ? "running"
+      : code === undefined
+        ? null
+        : code === "0"
+          ? "ok"
+          : `exit ${code}`,
+  };
 }
 
 /** Parses a systemd timestamp (`@1796468149` with --timestamp=unix, or a date string). */
