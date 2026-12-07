@@ -5,7 +5,7 @@
 @import "./style.css";
 
 /* A Routines page's two parts (routines-log.ts): the Ledger or an opened
-   routine, and the log book on its right while the window is 1000 px wide
+   routine, and the log book on its right while the window is 1100 px wide
    or more, else under it. Each part scrolls by itself, and is the
    container that its rows fit. The part without the keys looks as a window
    without them (style.css). */
@@ -20,13 +20,19 @@
   overflow-y: auto;
   container-type: inline-size;
 }
+.routines-page > .part:first-child {
+  min-width: 480px;
+}
 .routines-page > .routines-log {
   flex-grow: 3;
   border-left: 1px solid var(--edge);
 }
-@container (max-width: 999px) {
+@container (max-width: 1099px) {
   .routines-page {
     flex-direction: column;
+  }
+  .routines-page > .part:first-child {
+    min-width: 0;
   }
   .routines-page > .routines-log {
     border-left: 0;
@@ -127,6 +133,13 @@
     margin-left: 0.5ch;
     color: var(--progress);
     box-shadow: inset 0 0 0 1px var(--progress);
+  }
+  /* The states' counts wrap in a narrow part, as on a phone. */
+  #states {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 36px;
+    white-space: normal;
   }
   #states .st-broken {
     color: var(--blocked);
