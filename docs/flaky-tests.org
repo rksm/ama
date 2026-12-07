@@ -6,11 +6,6 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
-** "C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys move, edit, and kill"
-
-- File :: =test/keys.ts=, in ~just keys~.
-- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at e4aa984e (657 of 658 in ~just keys~), at a load of about 2.8: the test's first expectation failed, since the page took ~C-c~ although the footer's text was selected (line 1298). The check passed alone right after. The branch changes nothing in the prompt box.
-
 ** "a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper"
 
 - File :: =test/keys-routines-machine.ts=, in ~just keys~.
@@ -122,6 +117,13 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 These fail each time, so a rerun does not help. They are here so that nobody takes them for flakes. None at the moment.
 
 * Fixed
+
+** "C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send a prompt, C-j and S-RET start a new line and continue a list, C-b makes no bold, and the Emacs keys move, edit, and kill"
+
+- File :: =test/keys.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at e4aa984e (657 of 658 in ~just keys~), at a load of about 2.8: the test's first expectation failed, since the page took ~C-c~ although the footer's text was selected (line 1298). The check passed alone right after. The branch changes nothing in the prompt box.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on =live= at 545230af (658 of 662 in ~just keys~), at a load of about 2.5: the same expectation.
+- Fix :: [2026-12-07 Mon]: each render of the overview wrote the footer's and the notice's text anew, which replaces the text's node and ends a selection in it. A live update between the test's selection and its key did that, and so it did to Robert's own selection of a notice. The overview now writes the text only when it changed (~setText~ in =src/page/main.ts=), and the test causes a live update before the key: it fails without the fix.
 
 ** "when the store only hides a worker, its conversation stays and says so, and comes back when the store lists it again, or moves to its closed page when it closed meanwhile" (was "... or says that it closed meanwhile")
 

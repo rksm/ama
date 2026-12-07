@@ -1499,6 +1499,14 @@ export function openOverview(
           ?.focus();
     }
 
+    /**
+     * Shows `text` in `element`, if it changed. A write replaces the text's
+     * node, which would end Robert's selection in it at each live update.
+     */
+    function setText(element: HTMLElement, text: string): void {
+      if (element.textContent !== text) element.textContent = text;
+    }
+
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
     interface RowPlace {
@@ -1615,13 +1623,15 @@ export function openOverview(
       root.classList.toggle("compact", view.compact);
       showSavedMaxWidth(root, "overview");
       setHtml(byId("banners"), bannersHtml());
-      byId("notice").textContent = noticeText;
+      setText(byId("notice"), noticeText);
       // Each view has its own search box, which shows the buffer's search
       // while Robert does not type into it.
       const search = byId<HTMLInputElement>("q");
       if (document.activeElement !== search) search.value = view.search;
-      byId("footer").textContent =
-        `Showing ${table.shown.length} of ${table.rows.length} agents.`;
+      setText(
+        byId("footer"),
+        `Showing ${table.shown.length} of ${table.rows.length} agents.`,
+      );
       const rows = byId("rows");
       const html = bodyHtml(table.groups, [...table.rows, ...table.kin]);
       // A render that changes no row leaves the rows and their running
