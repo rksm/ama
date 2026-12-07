@@ -210,9 +210,12 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await js(
     `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
   );
+  // The record opens the run before its agent resumes and gets the line,
+  // so the page's word after the machine's answer is the sign.
   await slowly(
-    `fetch("/api/routines").then((r) => r.json()).then((j) => j.routines.find((v) => v.name === "errand")?.record?.openRun === 1)`,
+    `document.getElementById("echo").textContent.includes("Sent the correction of run 1")`,
   );
+  expect((await routineView())?.record?.openRun).toBe(1);
 
   // What the corrected run writes into memory.md is "Learned", and u undoes it.
   await finish(1, "run echo 'tidy the desk' >> memory.md");
