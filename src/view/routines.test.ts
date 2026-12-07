@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { fixtureEvents, fixtureRoutines } from "./fixtures/routines.ts";
 import {
+  CHECKS_LISTED,
   failureWait,
   quietDays,
   ROUTINE_STATES,
   recentEvents,
   routineState,
+  withShownStderr,
 } from "./routines.ts";
 
 test("the fixtures show every state once or more", () => {
@@ -42,6 +44,19 @@ test("a day's quiet line counts the new events and the drops", () => {
   const days = quietDays(bike?.checks ?? []);
   expect(days.length).toBeGreaterThan(0);
   expect(days.reduce((n, d) => n + d.dropped, 0)).toBe(2);
+});
+
+test("the view carries the stderr of only the newest checks that the page can list", () => {
+  const bike = fixtureRoutines(Date.now()).find((r) => r.name === "bike-watch");
+  const checks = (bike?.checks ?? []).map((c, i) => ({
+    ...c,
+    stderr: `warning ${i}`,
+  }));
+  const kept = withShownStderr(checks);
+  expect(kept).toHaveLength(checks.length);
+  expect(kept.filter((c) => c.stderr).map((c) => c.stderr)).toEqual(
+    checks.slice(-CHECKS_LISTED).map((c) => c.stderr),
+  );
 });
 
 test("the view's events: the newest first decided, the run that each woke, without those that wait", () => {

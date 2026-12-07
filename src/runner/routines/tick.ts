@@ -38,7 +38,7 @@ import {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
-import { runCheck } from "./check.ts";
+import { failureText, runCheck } from "./check.ts";
 import {
   dropOldCopies,
   LISTEN,
@@ -315,7 +315,7 @@ async function tickOn(
             planned,
           })),
         );
-      else failure = `${result.failure.kind}: ${result.failure.detail}`;
+      else failure = failureText(result);
       check = checkLine(planned, now, ms);
       if (result.stderr) check.stderr = result.stderr;
       if (!result.ok) {

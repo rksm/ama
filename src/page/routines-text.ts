@@ -75,25 +75,38 @@ export function batchNote(view: RoutineView, now: number): string | null {
 
 /**
  * What the events that wait wait for, as the opened routine's Events say
- * it: a limit, the batch, the pause, the open run, the triage, or the next
- * tick, which starts a run. Null when none waits.
+ * it, or null when none waits. A limit and the pause hold them all (tick.ts,
+ * steps 5 and 7). Else those that passed wait for the batch, the open run,
+ * the open keeper (`keeperOpen`), or the next tick, which starts a run, and
+ * those that wait for the triage get it at the next tick.
  */
-export function waitsFor(view: RoutineView, now: number): string | null {
+export function waitsFor(
+  view: RoutineView,
+  now: number,
+  keeperOpen: boolean,
+): string | null {
   const r = view.record;
   const n = (r?.waiting.length ?? 0) + (r?.pending.length ?? 0);
   if (!r || n === 0) return null;
-  const events = n === 1 ? "1 event waits" : `${n} events wait`;
-  return (
-    waitNote(view) ??
-    batchNote(view, now) ??
-    (r.paused
-      ? `${events} for the pause's end`
-      : r.openRun !== null
-        ? `${events} for the end of run ${r.openRun}`
-        : r.waiting.length === 0
-          ? `${events} for the triage at the next tick`
-          : `${events} for the next tick`)
-  );
+  const events = (n: number) =>
+    n === 1 ? "1 event waits" : `${n} events wait`;
+  const held =
+    waitNote(view) ?? (r.paused ? `${events(n)} for the pause's end` : null);
+  if (held) return held;
+  const passed = !r.waiting.length
+    ? ""
+    : (batchNote(view, now) ??
+      `${events(r.waiting.length)} for ${
+        r.openRun !== null
+          ? `the end of run ${r.openRun}`
+          : keeperOpen
+            ? "the keeper to close"
+            : "the next tick"
+      }`);
+  const triage = r.pending.length
+    ? `${events(r.pending.length)} for the triage at the next tick`
+    : "";
+  return [passed, triage].filter(Boolean).join("; ");
 }
 
 /** A day's heading in the log book, such as "Today, Sun 6 Dec". */

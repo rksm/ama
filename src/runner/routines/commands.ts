@@ -28,6 +28,7 @@ import {
   VERDICTS,
   type Verdict,
   weekOf,
+  withShownStderr,
 } from "../../view/routines.ts";
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
 import {
@@ -1174,6 +1175,8 @@ export async function routineView(
     readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
     // The newest lines, which hold the events of the view's rows and more:
     // an event can have several lines, and those that wait are left out.
+    // lessismore: 200 or more events that wait hide every decided one.
+    // Revisit when a routine holds that many.
     readLines<RoutineEvent>(ctx.state, EVENTS, 200),
     readRuns(ctx.state, 20),
     readLines<LogEntry>(ctx.state, LOG, 200),
@@ -1212,7 +1215,7 @@ export async function routineView(
     error: read.error ?? sandbox.error,
     sandbox: sandbox.sandbox,
     record,
-    checks,
+    checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,
     log,

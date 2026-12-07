@@ -206,6 +206,30 @@ export interface CheckLine {
 export const STDERR_KEPT = 500;
 
 /**
+ * How many lines of checks the opened routine lists by themselves; the
+ * rest is one line. A check with stderr is a line of its own, so the view
+ * carries the stderr of only this many checks (withShownStderr).
+ */
+export const CHECKS_LISTED = 12;
+
+/**
+ * The checks, newest last, with the stderr of only the newest
+ * CHECKS_LISTED that have one: the page cannot list the others', and each
+ * can be 500 characters of a noisy script.
+ */
+export function withShownStderr(checks: CheckLine[]): CheckLine[] {
+  let shown = 0;
+  return checks
+    .toReversed()
+    .map((c) => {
+      if (!c.stderr || ++shown <= CHECKS_LISTED) return c;
+      const { stderr: _, ...rest } = c;
+      return rest;
+    })
+    .reverse();
+}
+
+/**
  * An event as the opened routine's page lists it: without its line, which
  * can be several kB, and which the page fetches when Robert opens the event.
  */

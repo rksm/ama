@@ -625,9 +625,8 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
               outcome: "failed",
               failure: {
                 kind: "exit",
-                detail: "exit 1: kubectl: connection refused",
+                detail: "exit 1",
               },
-              // The detail holds it already: the page shows it once.
               stderr: "kubectl: connection refused",
               events: 0,
               seen: 0,

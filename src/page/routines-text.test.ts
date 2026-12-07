@@ -147,24 +147,38 @@ test("the events that wait say what they wait for", () => {
   const named = (name: string) =>
     structuredClone(routines.find((r) => r.name === name)) as RoutineView;
   // rss-digest's limit, and mail-filer's batch.
-  expect(waitsFor(named("rss-digest"), now)).toBe(
+  expect(waitsFor(named("rss-digest"), now, false)).toBe(
     "4 events wait: 2 of 2 runs today",
   );
   const mail = named("mail-filer");
-  expect(waitsFor(mail, now)).toMatch(/^1 event waits for the batch until /);
+  expect(waitsFor(mail, now, false)).toMatch(
+    /^1 event waits for the batch until .*; 1 event waits for the triage at the next tick$/,
+  );
   const record = mail.record as RoutineRecord;
+  const { pending } = record;
+  record.pending = [];
   record.openRun = 32;
-  expect(waitsFor(mail, now)).toBe("2 events wait for the end of run 32");
-  record.paused = { since: now, until: null };
-  expect(waitsFor(mail, now)).toBe("2 events wait for the pause's end");
-  record.paused = null;
+  expect(waitsFor(mail, now, false)).toBe(
+    "1 event waits for the end of run 32",
+  );
   record.openRun = null;
+  // Past the batch, the open keeper holds the run (tick.ts, keeperHolds).
+  expect(waitsFor(mail, now + 3_600_000, true)).toBe(
+    "1 event waits for the keeper to close",
+  );
+  expect(waitsFor(mail, now + 3_600_000, false)).toBe(
+    "1 event waits for the next tick",
+  );
+  record.paused = { since: now, until: null };
+  expect(waitsFor(mail, now, false)).toBe("1 event waits for the pause's end");
+  record.paused = null;
   record.waiting = [];
-  expect(waitsFor(mail, now)).toBe(
+  record.pending = pending;
+  expect(waitsFor(mail, now, false)).toBe(
     "1 event waits for the triage at the next tick",
   );
   record.pending = [];
-  expect(waitsFor(mail, now)).toBeNull();
+  expect(waitsFor(mail, now, false)).toBeNull();
 });
 
 test("a dismissed error stays away while its machine fails with the same text", () => {

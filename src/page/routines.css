@@ -291,10 +291,7 @@
   .event-run .t {
     color: var(--text);
   }
-  /* A check's stderr and an event's line: a longer one scrolls. */
-  .check :is(.stderr, .event-line) {
-    max-height: 24lh;
-    overflow: auto;
+  .event-line {
     cursor: auto;
   }
   .fact {

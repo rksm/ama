@@ -120,11 +120,8 @@ export async function runCheck(
     return fail("timeout", `it ran longer than ${limits.ms / 1000} s`);
   if (over === "too-big")
     return fail("too-big", `it printed more than ${limits.bytes} bytes`);
-  if (code !== 0) {
-    const tail = errTail.trim().split("\n").slice(-3).join("\n");
-    const why = code === null ? "a signal ended it" : `exit ${code}`;
-    return fail("exit", tail ? `${why}: ${tail.slice(-500)}` : why);
-  }
+  if (code !== 0)
+    return fail("exit", code === null ? "a signal ended it" : `exit ${code}`);
   const text = Buffer.concat(chunks).toString("utf8");
   const parsed = parseLines(text, limits.events);
   if ("kind" in parsed) return fail(parsed.kind, parsed.detail);
@@ -134,6 +131,17 @@ export async function runCheck(
     ms: Date.now() - started,
     stderr: stderr(),
   };
+}
+
+/**
+ * A failed check as one text, for the log book, the messages, and the
+ * rehearsal: its kind, its detail, and the last 3 lines of its stderr.
+ */
+export function failureText(
+  result: Extract<CheckResult, { ok: false }>,
+): string {
+  const tail = result.stderr.split("\n").slice(-3).join("\n");
+  return `${result.failure.kind}: ${result.failure.detail}${tail ? `: ${tail}` : ""}`;
 }
 
 /** The events of a script's or the inbox's text, or why they break the contract. */

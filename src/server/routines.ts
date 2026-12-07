@@ -396,7 +396,7 @@ export class Routines {
       return errorResponse(404, `No routine ${params.name} on ${target.label}`);
     // An ID of the watch script is one line (check.ts, parseLines).
     const id = new URL(req.url).searchParams.get("id") ?? "";
-    if (!isText(id, 1000) || /[\n\r]/.test(id))
+    if (!id || /[\n\r]/.test(id))
       return errorResponse(400, "id must be an event's ID");
     try {
       return Response.json({

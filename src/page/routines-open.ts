@@ -10,11 +10,12 @@
 // out (P10), its file, its memory, and its keeper.
 //
 // The events are those that wait, with what they wait for, and then the
-// newest that the gate decided on, with what it made of each. The view
-// carries no event's line, which can be several kB: RET on an event fetches
-// it and shows it under the event, and RET again folds it. An event that
-// woke a run then has a line of its own below, whose RET opens the run. A
-// check's row shows the end of its stderr.
+// newest that the gate decided on, with what it made of each. The view's
+// rows of those carry no line, which can be several kB: RET on any event
+// fetches its line, one way for all, and shows it under the event, and RET
+// again folds it. An event that woke a run then has a line of its own
+// below, whose RET opens the run. A check's row shows the end of its
+// stderr.
 //
 // It is a page module as frame.ts says. The buffer holds the routine's key
 // and the event lines that it fetched; the routine is the store's. Each
@@ -24,6 +25,7 @@
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  CHECKS_LISTED,
   type CheckLine,
   EVENTS_LISTED,
   type EventLine,
@@ -98,8 +100,6 @@ const MARKUP = `
 </header>
 <main id="body"></main>`;
 
-/** How many checks the page lists by themselves; the rest is one line. */
-const CHECKS = 12;
 /** After this long and this many runs on trial, the page suggests turning the trial off (D26). */
 const TRIAL_DAYS = 14;
 const TRIAL_RUNS = 10;
@@ -317,7 +317,7 @@ export function openRoutine(
         quiet = [];
       };
       for (const c of [...view.checks].reverse()) {
-        if (lines.length >= CHECKS) break;
+        if (lines.length >= CHECKS_LISTED) break;
         // A check that wrote to stderr is never quiet: its row shows it.
         if (
           c.outcome === "ok" &&
@@ -337,11 +337,9 @@ export function openRoutine(
     }
 
     function checkLine(c: CheckLine, now: number): string {
-      // A failed check's detail ends with a short stderr already (check.ts).
-      const stderr =
-        c.stderr && !c.failure?.detail.endsWith(c.stderr)
-          ? `<pre class="diff stderr" title="The end of what the watch script wrote to stderr"><span class="dim">stderr </span>${esc(c.stderr)}</pre>`
-          : "";
+      const stderr = c.stderr
+        ? `<pre class="diff stderr" title="The end of what the watch script wrote to stderr"><span class="dim">stderr </span>${esc(c.stderr)}</pre>`
+        : "";
       return `<div class="check line${c.outcome === "ok" ? "" : ` ${c.outcome}`}" data-key="check ${c.at}"${c.woke === null ? "" : ` data-run="${c.woke}"`}><span class="t">${esc(clock(c.at, now))}</span><span>${checkText(c)}${stderr}</span></div>`;
     }
 
@@ -354,7 +352,7 @@ export function openRoutine(
       if (!r) return "";
       const waiting: EventRow[] = [...r.waiting, ...r.pending];
       const decided = [...view.events].reverse();
-      const note = waitsFor(view, now);
+      const note = waitsFor(view, now, keeperOpen(view));
       const what = [
         waiting.length ? `${waiting.length} waiting` : "",
         // The machine lists only the newest EVENTS_LISTED.

@@ -176,6 +176,22 @@ echo 'the site answered slowly' >&2`,
   } finally {
     log.mockRestore();
   }
+  // The dashboard sends the ID on stdin, since it is the script's text.
+  const main = new URL("../../main.ts", import.meta.url).pathname;
+  const child = Bun.spawn(
+    [process.execPath, main, "routine", "show", "bike-watch", "--event", "-"],
+    {
+      env: m.env as Record<string, string>,
+      stdin: new Blob(["b"]),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(await child.exited).toBe(0);
+  expect(JSON.parse(await new Response(child.stdout).text())).toEqual({
+    id: "b",
+    drop: "over 900 €",
+  });
 });
 
 test("a failed check waits, and after the third the routine is broken and tells once", async () => {
