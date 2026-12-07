@@ -243,6 +243,14 @@ const isTime = (v: unknown): v is number =>
 /** How often the server reads the routines again while a page is open. */
 const READ_MS = 60_000;
 
+/**
+ * How long GET /api/routines/stats waits for a machine's rows before it
+ * answers with the machine's last ones. The stats page shows its rows only
+ * once these came, so an offline machine must not hold them up for ssh's
+ * 10 s.
+ */
+const STATS_WAIT_MS = 2_000;
+
 export const ROUTINE_ACTIONS = [
   "pause",
   "resume",
@@ -307,8 +315,13 @@ export class Routines {
    * machine never replaces a newer one, and the time of its last answer.
    */
   private readonly reads = new Map<string, { n: number; at: number | null }>();
-  /** Each machine's last rows for the stats page, by its label. */
-  private readonly statsRows = new Map<string, RoutineStatsJson[]>();
+  /** The number of the last stats read that started. */
+  private statsStarted = 0;
+  /** Each machine's last rows for the stats page, by its label, with the number of their read. */
+  private readonly statsRows = new Map<
+    string,
+    { n: number; rows: RoutineStatsJson[] }
+  >();
 
   /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
@@ -392,26 +405,36 @@ export class Routines {
   /**
    * GET /api/routines/stats: each machine's routines' rows for the stats
    * page, read anew at each request, as the page asks when it opens and at
-   * its reload. A machine that fails keeps the rows of its last read.
+   * its reload. A machine that fails, or that takes longer than
+   * STATS_WAIT_MS, keeps the rows of its last read; a late read still
+   * keeps its rows for the next request, unless a newer read ended first.
    */
-  async respondStats(req: Request): Promise<Response> {
+  async respondStats(req: Request, waitMs = STATS_WAIT_MS): Promise<Response> {
     if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const n = ++this.statsStarted;
     const errors: RoutinesStatsJson["errors"] = [];
     await Promise.all(
       this.targets.map(async (target) => {
-        try {
-          const rows = await this.backend.stats(target);
-          this.statsRows.set(
-            target.label,
-            rows.map((r) => ({ ...r, machine: target.label })),
-          );
-        } catch (err) {
-          errors.push({ machine: target.label, error: errorMessage(err) });
-        }
+        const read = this.backend.stats(target).then(
+          (rows) => {
+            if ((this.statsRows.get(target.label)?.n ?? 0) > n) return "";
+            const own = rows.map((r) => ({ ...r, machine: target.label }));
+            this.statsRows.set(target.label, { n, rows: own });
+            return "";
+          },
+          (err) => errorMessage(err),
+        );
+        const late = Bun.sleep(waitMs).then(
+          () => "still reading; a reload shows what it read",
+        );
+        const error = await Promise.race([read, late]);
+        if (error) errors.push({ machine: target.label, error });
       }),
     );
     const json: RoutinesStatsJson = {
-      routines: this.targets.flatMap((t) => this.statsRows.get(t.label) ?? []),
+      routines: this.targets.flatMap(
+        (t) => this.statsRows.get(t.label)?.rows ?? [],
+      ),
       errors,
     };
     return Response.json(json);

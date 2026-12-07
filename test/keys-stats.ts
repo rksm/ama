@@ -458,7 +458,7 @@ test("Routines counts the routines' own rows, opens its cost by routine and its 
   expect(await value("routineRuns")).toStartWith(
     fmt.num(ROUTINE_MEASURES.routineRuns.value(all)),
   );
-  expect(await text("#rows")).toContain("the model only to the cost");
+  expect(await text("#rows")).toContain("the model only to the calls' cost");
   // infra-guard's preview model has no price.
   expect(await text("#rows")).toContain("claude-opus-5-5-preview");
 

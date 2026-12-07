@@ -110,11 +110,18 @@ test("the facts: quiet runs, the funnel, the runs that waited for Robert, correc
     "5",
     "events found → 2 passed the gate → 4 runs",
   ]);
-  const [asked, note] = ROUTINE_FACTS.routineWaited.of(week, now);
+  const all = selectRoutineRows(rows, DEFAULT_FILTER, null);
+  const [asked, note] = ROUTINE_FACTS.routineWaited.of(week, now, all);
   expect(asked).toBe("2");
   expect(note).toBe(
-    "2 questions · your answer took 10 min 00 s in the median of 1 run · 1 waits now, the oldest for 30 min 00 s",
+    "2 questions · a run waited 10 min 00 s for your answers in the median of 1 run · 1 waits now, the oldest for 30 min 00 s",
   );
+  // The run that waits started before the last 10 minutes, and still shows.
+  const recent = selectRoutineRows(rows, DEFAULT_FILTER, [now - 10 * MIN, now]);
+  expect(ROUTINE_FACTS.routineWaited.of(recent, now, all)).toEqual([
+    "0",
+    "1 waits now, the oldest for 30 min 00 s",
+  ]);
   expect(ROUTINE_FACTS.routineCorrections.of(week, now)).toEqual([
     "2",
     "1 result marked wrong · 1 change undone",

@@ -321,7 +321,7 @@ const LEDGER: [string, RowId[]][] = [
 /** A section's note beside its title. */
 const SECTION_NOTES: Record<string, string> = {
   Routines:
-    "from the routines' own records, so their runs' turns above do not count twice here. The range and the machine apply, the model only to the cost.",
+    "from the routines' own records, so their runs' turns above do not count twice here. The range and the machine apply, the model only to the calls' cost (not to a run's).",
 };
 const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
 const isRoutineMeasure = (id: string): id is RoutineMeasureId =>
@@ -469,6 +469,8 @@ export function openStats(
   let fetching = false;
   /** Counts loads. An answer that arrives after a newer load is dropped. */
   let loads = 0;
+  /** Counts the routines' loads, as `loads` does the turns'. */
+  let routineLoads = 0;
   /** Debounces lightweight live reloads when agents open, close, or change status. */
   let liveTimer: ReturnType<typeof setTimeout> | null = null;
   signal.addEventListener("abort", () => {
@@ -520,10 +522,12 @@ export function openStats(
 
   /** Loads the routines' rows, which the machines read anew at each load. */
   async function loadRoutines(): Promise<void> {
+    const request = ++routineLoads;
     try {
       const res = await fetch("/api/routines/stats", { signal });
       const reply = await res.json();
       if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      if (request !== routineLoads) return;
       routinesJson = reply as RoutinesStatsJson;
       routineRows = readRoutineRows(routinesJson.routines);
       const cost = new Map<string, number>();
@@ -536,7 +540,7 @@ export function openStats(
         .map((e) => `${e.machine}: ${e.error}`)
         .join(". ");
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted || request !== routineLoads) return;
       routinesError = `Could not load the routines: ${errorMessage(err)}`;
       // The rows wait for this load to end, as it may: without routines.
       routinesJson ??= { routines: [], errors: [] };
@@ -586,8 +590,11 @@ export function openStats(
     update();
   }
 
-  /** The span that the filter names, anchored on the oldest turn or agent for all time. */
+  /** The span that the filter names, anchored on the oldest turn or agent, or routine row when that is older, for all time. */
   const span = (): Span => {
+    const firstRoutine = Math.min(
+      ...Object.values(routineRows).map((list) => list[0]?.at ?? Infinity),
+    );
     const firstTurn = turns[0]?.at;
     const firstAgent = (json?.agents ?? []).reduce<number | undefined>(
       (min, a) =>
@@ -596,7 +603,11 @@ export function openStats(
           : min,
       undefined,
     );
-    return spanOf(filter, now, firstTurn ?? firstAgent ?? now);
+    return spanOf(
+      filter,
+      now,
+      Math.min(firstTurn ?? firstAgent ?? now, firstRoutine),
+    );
   };
 
   /**
@@ -788,6 +799,9 @@ export function openStats(
     }
     const routineColor = (key: string) =>
       // The costliest routines keep the series colors, the rest is quiet.
+      // lessismore: a chart's sixth routine, or one past the fifth costliest
+      // of all time, is as grey as "other". Revisit when Robert runs more
+      // than five routines.
       SERIES_COLORS[routineOrder.indexOf(key)] ?? "var(--other)";
     /** A value of a routine's split: its name in a legend, and its color. */
     function splitValue(
@@ -895,6 +909,7 @@ export function openStats(
       const ageOver = agentAgeOver(filteredAgents, range, unit, now);
       const openAges = openAgentAgeStats(filteredAgents, now);
       const routinesNow = selectRoutineRows(routineRows, filter, range);
+      const routinesAll = selectRoutineRows(routineRows, filter, null);
       const routinesBefore = hasBefore
         ? selectRoutineRows(routineRows, filter, beforeRange)
         : null;
@@ -910,7 +925,7 @@ export function openStats(
           }
           if (isRoutineFact(id)) {
             const fact = ROUTINE_FACTS[id];
-            const [value, note] = fact.of(routinesNow, now);
+            const [value, note] = fact.of(routinesNow, now, routinesAll);
             html += `<div class="fact" data-fact="${id}"><span class="name">${esc(fact.label)}</span><span class="value">${esc(value)}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
             continue;
           }

@@ -5,7 +5,7 @@
 // the routines' own records (src/runner/routines/), never from their
 // agents' turns, so that no dollar counts twice in one number. Of the
 // page's filter, the range and the machine apply, and the model only to
-// the cost; the other dimensions do not.
+// the calls' cost; the other dimensions do not.
 
 import type { CallKind, RoutineState, Verdict } from "./routines.ts";
 import {
@@ -463,28 +463,33 @@ export const ROUTINE_FACTS = {
   },
   routineWaited: {
     label: "Runs that waited for you",
-    of: (rows: RoutineRows, now: number): [string, string] => {
+    // The runs that wait now come from `all`, so that a run that started
+    // before the range still shows.
+    of: (
+      rows: RoutineRows,
+      now: number,
+      all: RoutineRows,
+    ): [string, string] => {
       const asked = rows.runs.filter((r) => r.asked > 0);
       const waits = asked.flatMap((r) => r.waited ?? []);
-      const waiting = asked.flatMap((r) =>
+      const waiting = all.runs.flatMap((r) =>
         r.asking === null ? [] : [r.asking],
       );
       const parts = [
-        `${plural(
-          sum(asked, (r) => r.asked),
-          "question",
-        )}`,
+        asked.length
+          ? plural(
+              sum(asked, (r) => r.asked),
+              "question",
+            )
+          : "",
         waits.length
-          ? `your answer took ${fmt.span((quantile(waits, 0.5) ?? 0) / 1000)} in the median of ${plural(waits.length, "run")}`
+          ? `a run waited ${fmt.span((quantile(waits, 0.5) ?? 0) / 1000)} for your answers in the median of ${plural(waits.length, "run")}`
           : "",
         waiting.length
           ? `${fmt.num(waiting.length)} ${waiting.length === 1 ? "waits" : "wait"} now, the oldest for ${fmt.span((now - Math.min(...waiting)) / 1000)}`
           : "",
-      ];
-      return [
-        fmt.num(asked.length),
-        asked.length ? parts.filter(Boolean).join(" · ") : "none",
-      ];
+      ].filter(Boolean);
+      return [fmt.num(asked.length), parts.join(" · ") || "none"];
     },
   },
   routineCorrections: {
