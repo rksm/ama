@@ -79,6 +79,10 @@ Robert answered what waited for him. He accepted P25 and asked for an approver p
 
 On the same morning he asked for four changes of the log book (D44 to D46, and a scroll fault). Step 14 holds what two workers built, and all of it is live.
 
+The state on 2026-12-07, 15:00:
+
+Robert asked for a rename and a removal of a routine (D47, D48). Step 15 holds what one worker built. He also asked for a move of a routine to another machine, which a second worker builds on top of it.
+
 What waits for Robert now: airy's switch; his push of =/etc/nixos=; O21, which he left as it is for now; a line to the keeper of ~test-routine~ that runs now tell through a file; and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build. Step 11, the move into =BRIEF.org=, is the only step left.
 
 * Goal
@@ -176,6 +180,8 @@ Robert decided each row on 2026-12-06, and D39 to D46 on 2026-12-07. D1 to D8 co
 | D44  | Robert on a log book entry "Changed notes/recurring.md commit 90a8788": "Can we open a `diff` view when `RET`ing on this?" Of two shapes he picked "Unfolded in the log book": the diff opens under the entry, with red and green lines. ~TAB~ folds and unfolds it as on the events, ~S-TAB~ all of them, and ~RET~ does the same on such an entry. |
 | D45  | "Can we add a filter to the log view? So a prompt that gets selected on `/` e.g. that filters the items down?" The log book's head has a filter field, and ~/~ puts the cursor into it. |
 | D46  | "Is there a unified log view that shows the logs of all routines together? If not, please add." The log book could show all routines only while the list had no selection. Of three ways he picked "A switch in the log book": its head shows the scope as a button, and a click or ~t a~ switches between the selected routine and all routines. |
+| D47  | "Is it possible to rename a routine?" It was not: the folder's name is the routine's name, and ama's record, the listener's unit, the SANDBOX.yaml entry, and the agents' IDs carry it. Robert: "OK, please do this." ~ama routine rename OLD NEW~ and the tool "rename" of the opened routine move the folder, the entry, and the record in one commit. The record keeps its former names, so the past runs keep their agents, and keys that a message used before still count. |
+| D48  | A routine could be turned off but not removed. Of two ways Robert picked "Remove, keep its history": ~ama routine remove NAME~ and the tool "remove" delete the folder in one commit, which git can take back, and move ama's record aside. The name is free again, the routine is gone from the pages, and its cost still counts on the stats page, as "removed". |
 
 * Proposals
 
@@ -261,6 +267,8 @@ keep:
 #+END_SRC
 
 ama's own record of the routine is not in the repo. It is in the session's state folder on the machine, in =routines/<id>/=, next to =agents/=. It holds the routine's state, the trial's switch, the seen-list, the inbox, the events of the last weeks with what became of each, one line per check, one file per run, the outside actions, and the log book's entries. Several short processes write there: the tick, a run's commands, and Robert's actions. Each takes the routine's lock, and writes a file whole or adds a line.
+
+A routine's name is its folder's name. ~ama routine rename OLD NEW~ changes it, and ~ama routine remove NAME~ takes the routine out (D47, D48). Each is one commit of the folder and its SANDBOX.yaml entry, stops the listener, and moves the record: to the new name, or aside into =routines/.removed/<name>.<time>/=. Both refuse while a run or the keeper is open, while the folder has uncommitted changes, and for a run as the caller. A renamed record keeps its former names with the time and the runs of each, since the agents of its past runs and its old keeper keep their IDs. A mark in the record's folder makes both safe against a crash: a second call or the next tick finishes a cut one, and until then every other command refuses the names that it holds.
 
 ** The watch script
 
@@ -793,3 +801,15 @@ How the work runs:
 - [X] A selected entry is fully in view.
 - [X] The filter.
 - [X] The log book of all routines.
+
+** DONE 15: Rename and remove a routine [2/2]
+- Needs: 4, 8
+- Who: routines-rename, a worker of the meta agent, 2026-12-07
+- Result:
+  - The commands (D47, D48, 7fd7b133 to fb9719d0): =src/runner/routines/moves.ts= holds both. The order, under the routine's lock and the repo's lock: stop the listener by its unit's exact name, write the mark =move.json=, move the record's folder (a rename), commit the folder's move or deletion with the SANDBOX.yaml entry, write the record and the log book's line, move the record aside (a removal), remove the mark. Each step looks first whether it is done. After a rename the routine has no keeper, and the next tick starts its listener under the new name.
+  - The record's former names (~formerNames~, ~namedSince~): ~runAgentId~ finds the agent of a run from before a rename, and ~wasNamed~ keeps a used tell or once key counted. ~show --commit~ tries the former names for a commit from before a rename, newest first.
+  - The pages: the tools "rename" and "remove" of the opened routine and the palette commands ~routine-rename~ and ~routine-remove~, without keys. A removal asks first. An old address says "X is now Y" or that X was removed, with the commit. ~list --json --removed~ adds the removed routines, which the stats page reads.
+  - The review (opus, checked by a Codex validator) found no blocker, five medium and nine low points. All are fixed but those below.
+  - Left open: the agents of an old name block that name until Robert forgets them, also for a rename back to a former name. The undo of a commit from before a rename refuses. A program that calls ~ama routine event OLD~, and a path to the old folder in a routine's own script, are Robert's to change. "open run" covers the 20 newest runs. Not checked on macOS.
+- [X] Rename.
+- [X] Remove, with the history kept.
