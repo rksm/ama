@@ -1,6 +1,7 @@
 // Keyboard check of the Routines pages (ROUTINES.org, step 4), in headless
-// Chrome: the Ledger with the log book beside it, an opened routine, the
-// answers in the log book, and the overview's heading and segment.
+// Chrome: the Ledger with the log book as its other part, the steps between
+// the parts, an opened routine, the answers in the log book, and the
+// overview's heading and segment.
 //
 // The test dashboard serves the fixture routines (fixtureRoutinesBackend in
 // src/server/fixtures/routines.ts) on its one machine, "local". Two fake
@@ -17,6 +18,7 @@ import { join } from "node:path";
 import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
 import { WAITING_RUNS } from "../src/view/view.ts";
 import {
+  cdp,
   js,
   keysOf,
   load,
@@ -41,10 +43,24 @@ const backend = fixtureRoutinesBackend();
 const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
 const LOG = ".routines-log";
 const OPENED = ".routine-open";
+/** The classes of the active window's part that has the keys. */
 const active = () =>
   js<string>(
-    `[...document.querySelector(".window.active > .buffer").classList].join(" ")`,
+    `[...document.querySelector(".window.active .part:not(.inactive-part)").classList].join(" ")`,
   );
+
+/** Gives the page a window of this width, and waits until it rendered twice. */
+async function setWidth(width: number) {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+}
 
 /** Starts a fake agent whose record names its routine and run, as a routine's tick starts one. */
 async function run(routine: string, n: number): Promise<void> {
@@ -93,12 +109,10 @@ async function routinesPage(): Promise<void> {
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 }
 
-test("the palette opens the Ledger beside the log book, which follows the cursor, and its button opens the start form", async () => {
+test("the palette opens the Ledger with the log book, which follows the cursor, and its button opens the start form", async () => {
   await routinesPage();
-  expect(
-    await js<number>(`document.querySelectorAll(".windows > .window").length`),
-  ).toBe(2);
-  expect(await active()).toContain("routines");
+  expect(await windowCount()).toBe(1);
+  expect(await active()).not.toContain("routines-log");
   expect(await keysOf(`${LEDGER} #rows .routine`)).toEqual([
     "local/mail-filer",
     "local/bike-watch",
@@ -131,51 +145,111 @@ test("the palette opens the Ledger beside the log book, which follows the cursor
 const windowCount = () =>
   js<number>(`document.querySelectorAll(".windows > .window").length`);
 
-test("the buffer menu's Routines opens the Ledger beside the log book, as the command does", async () => {
+test("the buffer menu's Routines shows the Ledger with the log book in one window, and lists no log book of its own", async () => {
   await load(base);
   await until(`document.querySelector(".overview #rows tr.agent")`);
-  expect(await windowCount()).toBe(1);
   await press("C-x b");
   await until(`document.getElementById("palette").open`);
+  expect(await text("#palette")).not.toContain("Routines log");
   // The routines workspace's agents match "routines" too.
   await type("routines ledger");
   await press("RET");
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
-  await until(`document.querySelector("${LOG} #rows")`);
-  expect(await windowCount()).toBe(2);
+  await until(`document.querySelector("${LOG} #rows .entry")`);
+  expect(await windowCount()).toBe(1);
   expect(await active()).not.toContain("routines-log");
-  expect(await active()).toContain("routines");
 });
 
-test("Log book brings a closed log book back beside the Ledger and the opened routine, and gives it the keys", async () => {
-  await routinesPage();
-  // The Ledger alone, as after C-x 1.
-  await press("C-x 1");
-  await until(`!document.querySelector("${LOG}")`);
-  expect(await windowCount()).toBe(1);
-  await press("l");
-  await until(`document.querySelector("${LOG} #rows")`);
-  expect(await windowCount()).toBe(2);
-  expect(await active()).toContain("routines-log");
+test("s-f and s-b step between the parts side by side, s-n and s-p stacked, and a click gives a part the keys", async () => {
+  await setWidth(1400);
+  try {
+    await routinesPage();
+    const log = `document.querySelector("${LOG}")`;
+    const ledger = `document.querySelector("${LEDGER}")`;
+    // Side by side: the log book on the right.
+    expect(await js<boolean>(`${log}.offsetLeft > ${ledger}.offsetLeft`)).toBe(
+      true,
+    );
+    await press("s-f");
+    expect(await active()).toContain("routines-log");
+    // The log book's n moves its own selection, not the Ledger's.
+    await press("n");
+    expect(await keysOf(`${LOG} .selected`)).toHaveLength(1);
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual([]);
+    // At the page's right edge, the step goes on to the windows: none there.
+    await press("s-f");
+    await until(
+      `document.getElementById("echo").textContent.includes("No window on the right")`,
+    );
+    await press("s-b");
+    expect(await active()).not.toContain("routines-log");
+    // A click in the log book gives it the keys.
+    await js(`document.querySelector("${LOG} #rows .entry").click()`);
+    expect(await active()).toContain("routines-log");
 
-  // The opened routine's button, with the log book's window gone again.
-  await press("C-x o");
-  await press("M-<");
-  await press("RET");
-  await until(`document.querySelector(".routine-open #title")`);
-  await press("C-x 1");
-  await until(`!document.querySelector("${LOG}")`);
-  await js(
-    `document.querySelector('.routine-open [data-command="show-log-book"]').click()`,
+    // Stacked in a narrow window: the log book under the Ledger.
+    await setWidth(900);
+    expect(await js<boolean>(`${log}.offsetTop > ${ledger}.offsetTop`)).toBe(
+      true,
+    );
+    await press("s-p");
+    expect(await active()).not.toContain("routines-log");
+    await press("s-n");
+    expect(await active()).toContain("routines-log");
+
+    // A reload keeps the part that has the keys, and both selections.
+    await js(
+      `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
+    );
+    await press("s-n n");
+    const entry = await keysOf(`${LOG} .selected`);
+    await js("location.reload()");
+    await until(`document.querySelector("${LOG} #rows .entry.selected")`);
+    expect(await active()).toContain("routines-log");
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+    expect(await keysOf(`${LOG} .selected`)).toEqual(entry);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("/routines/log lands on the Routines page with the log book's keys, and #routine= puts the Ledger's cursor on its routine", async () => {
+  await load(new URL("routines/log#routine=local/bike-watch", base).href);
+  await until(`document.querySelector("${LEDGER} #rows .routine.selected")`);
+  expect(await js<string>("location.pathname + location.hash")).toBe(
+    "/routines",
   );
-  await until(`document.querySelector("${LOG} #rows")`);
-  expect(await windowCount()).toBe(2);
+  expect(await windowCount()).toBe(1);
   expect(await active()).toContain("routines-log");
-  // A second press finds both windows, and leaves them as they are.
-  await press("C-x o");
-  await press("l");
-  expect(await windowCount()).toBe(2);
-  expect(await active()).toContain("routines-log");
+  expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+  expect(await text(`${LOG} #scope`)).toBe("local/bike-watch");
+
+  // A saved layout with a window at /routines/log, beside the active
+  // overview, comes up with the Routines page there.
+  const window = (id: string, address: string) => ({
+    share: 0.5,
+    node: { id, address, back: [], forward: [] },
+  });
+  const layout = {
+    split: "row",
+    children: [window("1", "/"), window("2", "/routines/log")],
+  };
+  // The frame saves its own layout as its page goes, so the saved layout
+  // goes in while another page shows.
+  const detour = new URL("/not-a-page", base).href;
+  await cdp("Page.navigate", { url: detour });
+  await until(`location.href === ${JSON.stringify(detour)}`);
+  await js(`sessionStorage.setItem("ama-layout", ${JSON.stringify(JSON.stringify(layout))});
+    sessionStorage.setItem("ama-active-window", "1")`);
+  await cdp("Page.navigate", { url: base });
+  await until(
+    `document.querySelector('.window[data-window="2"] ${LOG} #rows .entry')`,
+  );
+  expect(
+    await js<string>(
+      `JSON.parse(sessionStorage.getItem("ama-layout")).children[1].node.address`,
+    ),
+  ).toBe("/routines");
 });
 
 test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
@@ -218,7 +292,7 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
     `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "true"`,
   );
   await press("q");
-  await until(`document.querySelector(".window.active > ${LEDGER}")`);
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
   // q on the Ledger goes to the overview.
   await press("q");
   await until(`document.querySelector(".window.active > .overview")`);
@@ -258,8 +332,8 @@ test("the overview heads the run that waits and hides the other, and its segment
 
 test("a in the log book answers a run's question in place, and RET opens the run", async () => {
   await routinesPage();
-  await press("C-x o");
-  await until(`document.querySelector(".window.active > ${LOG}")`);
+  await press("s-n");
+  expect(await active()).toContain("routines-log");
   // The run's question shows its answers in place.
   const run = `${LOG} #rows .entry.k-run.waits`;
   await until(`document.querySelectorAll("${run} [data-answer]").length === 2`);
@@ -320,8 +394,8 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
 
 test("w on a result opens its correction, which goes to the run by default, and u undoes a Learned change", async () => {
   await routinesPage();
-  await press("C-x o");
-  await until(`document.querySelector(".window.active > ${LOG}")`);
+  await press("s-n");
+  expect(await active()).toContain("routines-log");
   await js(
     `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
   );
@@ -377,7 +451,7 @@ test("an opened routine applies a script change and takes a rule out of may.run"
   await until(`!document.querySelector("${OPENED} [data-change]")`);
 
   await press("q");
-  await until(`document.querySelector(".window.active > ${LEDGER}")`);
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
   await press("p RET");
   await until(`document.querySelector("${OPENED} [data-may]")`);
   expect(await text(`${OPENED} #title`)).toBe("mail-filer");

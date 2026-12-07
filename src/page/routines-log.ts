@@ -515,8 +515,8 @@ function mountLogBook(
 
   /**
    * Tells the server that Robert read the shown routines' new entries,
-   * while the view shows: in a tab that shows, beside the Ledger, or on a
-   * narrow screen, where only the active window shows, in that window.
+   * while the view shows: in a tab that shows, and on a phone, where only
+   * the active window shows, in that window.
    */
   function markRead(shown: RoutineView[]): void {
     if (document.visibilityState !== "visible") return;
@@ -653,7 +653,8 @@ function mountLogBook(
       dialogKey: confirmDialogKey,
       hasKeys: part.hasKeys,
       stepPart: part.stepPart,
-      onSelect: () => part.keep(),
+      // onSelect runs before the selection changes.
+      onSelect: () => queueMicrotask(part.keep),
     },
     signal,
   );
