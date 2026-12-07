@@ -43,6 +43,7 @@ A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change ev
 - `id` is required: the same thing has the same ID at every check. ama drops an event whose ID it saw before, so print everything that is current; ama keeps the seen-list.
 - `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once. Every other field goes to the triage and to the run as it is.
 - Another exit code, a line that is no JSON object, more than 60 s, more than 1 MB, or more than 500 events is a failed check. After 3 failed checks in a row the routine is broken.
+- Write warnings for Robert to stderr, such as a login that expires soon: each check keeps the last 500 characters, and the routine's page shows them on the check's row.
 - It runs from a copy of the routine's last commit, not from your folder. `./state/` there is the scripts' own folder for notes, such as the time of the last check, and outlives the copy. `$AMA_ROUTINE_FOLDER` names the routine's working folder.
 
 ## The listener
