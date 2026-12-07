@@ -16,9 +16,13 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
 
 ## Tell Robert
 
+Write the text into a file in `notes/` with your Write tool, then name the file in one command:
+
 ```sh
-ama routine tell bike-ad-4711 "Maybe your bike: Cube Nuroad, 58 cm, 450 €, https://…"
+ama routine tell bike-ad-4711 --file notes/tell.md
 ```
+
+ama takes the file: it reads the text and removes the file. The text may hold up to 3,500 characters. Never put the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, or holds backticks or `$` in double quotes, and your run then waits for him. Words after the key are only for one short line without quotes, backticks, `$`, or a `#` at its start.
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
@@ -50,10 +54,12 @@ End every run with exactly one verdict and its one line, then end your turn:
 
 ```sh
 ama routine done quiet
-ama routine done done "Filed 2 documents: … → Documents/Haus/"
-ama routine done needs-you "Is this your bike? Cube Nuroad Pro, 58 cm, 450 €"
-ama routine done failed "The mail server refused the login"
+ama routine done done --file notes/done.md
+ama routine done needs-you --file notes/question.md
+ama routine done failed The mail server refused the login
 ```
+
+As with `tell`, write a line with quotes, backticks, `$`, or `#` into a file in `notes/` first; ama takes it and joins its lines into one. Words are only for one short plain line.
 
 - `quiet`: nothing worth telling. The events woke you for nothing.
 - `done`: you did the job. The line says what you did.

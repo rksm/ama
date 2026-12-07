@@ -33,7 +33,7 @@ import { agentDir, type Env, sessionPaths } from "../paths.ts";
 import type { AgentRecord } from "../record.ts";
 import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
-import { configuredApprover, decideChanges } from "./change.ts";
+import { approverOfRoutine, decideChanges } from "./change.ts";
 import {
   NOTES,
   ROUTINE_FILE,
@@ -595,7 +595,7 @@ async function finishRun(
         await decideChanges(
           ctx,
           run.n,
-          () => null,
+          async () => null,
           seams.tell,
           "the routine's folder is a link or gone",
         );
@@ -625,7 +625,7 @@ async function finishRun(
   // The run's requests and the scripts that it changed itself (P18) wait
   // for the approver or Robert, now that nothing of the run writes.
   try {
-    await decideChanges(ctx, run.n, () => configuredApprover(ctx), seams.tell);
+    await decideChanges(ctx, run.n, () => approverOfRoutine(ctx), seams.tell);
   } catch (err) {
     // The next tick decides again.
     ctx.problems.push(`run ${run.n}: its changes: ${errorMessage(err)}`);
@@ -880,14 +880,14 @@ ${jsonBlock(events)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-End the run with its verdict and one line: ama routine done quiet|done|needs-you|failed "LINE"`;
+End the run with its verdict and its one line, as "End the run" above says: ama routine done quiet|done|needs-you|failed, with the line as plain words or in a file of notes/ (--file).`;
 }
 
 const REMINDER =
-  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as `ama skill routine` says.';
+  "You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed and its line, as `ama skill routine` says.";
 
 function resumeNote(name: string, n: number): string {
-  return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed "LINE".`;
+  return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed and its line, as the skill routine says.`;
 }
 
 async function prompt(

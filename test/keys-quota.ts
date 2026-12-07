@@ -362,6 +362,25 @@ test("the Routing section below Windows shows the pace plane, toggles per-pool p
       `document.querySelectorAll("#routing .plane .acc").length`,
     ),
   ).toBeGreaterThanOrEqual(4);
+  // Single-account Antigravity shows its groups on the pace plane and in a pace-only console without a routing toggle, while xAI stays quiet.
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#routing .plane .acc.p-antigravity").length`,
+    ),
+  ).toBe(2);
+  expect(
+    await js<boolean>(
+      `Boolean(document.querySelector('#routing [data-filter="antigravity"]'))`,
+    ),
+  ).toBe(true);
+  expect(
+    await js<boolean>(
+      `Boolean(document.querySelector('#routing [data-toggle="antigravity"]'))`,
+    ),
+  ).toBe(false);
+  expect(await text("#routing .con.p-antigravity .state")).toBe("pace only");
+  expect(await text("#routing .quiet-pools")).toContain("xAI");
+  expect(await text("#routing .quiet-pools")).not.toContain("Antigravity");
   // What the stand-in proxy says of its routing, from its config.
   await until(
     `document.querySelector("#routing .proxy-line")?.textContent.includes("weighted-round-robin")`,

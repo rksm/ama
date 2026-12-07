@@ -415,7 +415,7 @@ test("C-v and M-v scroll the part that holds the cursor: the pin box, and not th
   const pinBox = `document.querySelector("#dock .pin-box")`;
   const scrolls = () =>
     js<[number, number]>(
-      `[${pinBox}.scrollTop, document.querySelector(".buffer.conversation").scrollTop]`,
+      `[${pinBox}.scrollTop, document.querySelector(".part.conversation").scrollTop]`,
     );
   await js(`${pinBox}.style.maxHeight = "160px"`);
   try {

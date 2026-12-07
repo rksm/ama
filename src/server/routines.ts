@@ -13,6 +13,8 @@
 import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
+  isCommitId,
+  type ModelEffort,
   type RoutineView,
   routineNameError,
   runAgentId,
@@ -23,6 +25,7 @@ import type {
 } from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
+import { approverChoice } from "./config.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
@@ -47,6 +50,8 @@ export interface RoutinesBackend {
   list(target: Target): Promise<RoutineView[]>;
   /** The line of one event as the script or the inbox gave it, which the list leaves out. */
   event(target: Target, name: string, id: string): Promise<EventLine>;
+  /** The diff of a commit in the routine's folder, for the log book's change entries. */
+  diff(target: Target, name: string, commit: string): Promise<string>;
   /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
   stats(target: Target): Promise<RoutineStatsJson[]>;
   /** Robert's pause (P9), until a time or for good with null. */
@@ -57,6 +62,14 @@ export interface RoutinesBackend {
   run(target: Target, name: string): Promise<void>;
   /** The trial's switch (D26). */
   trial(target: Target, name: string, on: boolean): Promise<void>;
+  /** The switch of the limits between runs: soft ones warn, hard ones hold (limits.ts). */
+  limits(target: Target, name: string, soft: boolean): Promise<void>;
+  /** The routine's own approver of its script changes, or null to clear it (P25). */
+  approver(
+    target: Target,
+    name: string,
+    approver: ModelEffort | null,
+  ): Promise<void>;
   /** Robert's answer to a script change that waits for him (P21, P25). */
   answer(
     target: Target,
@@ -185,6 +198,9 @@ export function machineRoutines(
       JSON.parse(
         await routine(target, ["show", name, "--event", "-"], id),
       ) as EventLine,
+    // The commit is checked hex, a word that the machine's shell keeps.
+    diff: (target, name, commit) =>
+      routine(target, ["show", name, "--commit", commit]),
     async stats(target) {
       let out: string;
       try {
@@ -210,6 +226,14 @@ export function machineRoutines(
     run: (target, name) => action(target, ["run", name]),
     trial: (target, name, on) =>
       action(target, ["trial", name, on ? "on" : "off"]),
+    limits: (target, name, soft) =>
+      action(target, ["limits", name, soft ? "soft" : "hard"]),
+    approver: (target, name, approver) =>
+      action(target, [
+        "approver",
+        name,
+        ...(approver ? [approver.model, approver.effort] : ["none"]),
+      ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
     start: (target, name, sandbox) =>
@@ -266,6 +290,8 @@ export const ROUTINE_ACTIONS = [
   "resume",
   "run",
   "trial",
+  "limits",
+  "approver",
   "answer",
   "read",
   "start",
@@ -487,6 +513,32 @@ export class Routines {
     }
   }
 
+  /** GET /api/routines/:machine/:name/diff?commit=ID: the diff of a commit in a routine's folder, as { diff }. */
+  async diff(
+    req: Request,
+    params: { machine: string; name: string },
+  ): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const target = findMachine(this.targets, params.machine);
+    if (!target) return errorResponse(404, `No machine ${params.machine}`);
+    if (
+      !this.json.routines.some(
+        (r) => r.machine === target.label && r.name === params.name,
+      )
+    )
+      return errorResponse(404, `No routine ${params.name} on ${target.label}`);
+    const commit = new URL(req.url).searchParams.get("commit") ?? "";
+    if (!isCommitId(commit))
+      return errorResponse(400, "commit must be 7 to 40 hex characters");
+    try {
+      return Response.json({
+        diff: await this.backend.diff(target, params.name, commit),
+      });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
+
   /** POST /api/routines/:machine/:name/:action, with the action's fields in the body, after checkAction. */
   async act(
     req: Request,
@@ -555,6 +607,16 @@ export class Routines {
       case "trial":
         if (typeof body.on !== "boolean") return "on must be true or false";
         return b.trial(target, name, body.on);
+      case "limits":
+        if (typeof body.soft !== "boolean") return "soft must be true or false";
+        return b.limits(target, name, body.soft);
+      case "approver": {
+        // config.yaml's rule keeps each a word for the machine's command line.
+        const chosen = approverChoice(body.model, body.effort);
+        if (!chosen && (body.model !== null || body.effort !== null))
+          return "model and effort must each be one word, such as opus and high, or both null";
+        return b.approver(target, name, chosen);
+      }
       case "answer":
         if (!isWord(body.change) || typeof body.apply !== "boolean")
           return `change must be ${WORD}, and apply true or false`;

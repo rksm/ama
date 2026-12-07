@@ -16,6 +16,7 @@ import {
 import { isAbsolute, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import {
+  approverChoice,
   type Config,
   DEFAULT_CONFIG,
   readConfig,
@@ -25,6 +26,7 @@ import {
   type CheckLine,
   dayOf,
   type EventLine,
+  isCommitId,
   keeperId,
   type LogEntry,
   logEntryText,
@@ -32,6 +34,7 @@ import {
   type RoutineRecord,
   type RoutineView,
   recentEvents,
+  routineApprover,
   routineState,
   type ScriptChange,
   VERDICTS,
@@ -49,7 +52,7 @@ import {
 } from "../paths.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord } from "../units.ts";
-import { applyChange } from "./change.ts";
+import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
@@ -68,7 +71,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
-import { commitStaged, commitText, git, withRepo } from "./git.ts";
+import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
   ACTIONS,
@@ -133,18 +136,21 @@ export const USAGE = `Usage:
       Robert so.
   ama routine list [--json]
       Lists the routines of this machine's repo, one line each: the state,
-      the trial, the next check, the open run, and the waiting events.
+      the trial, soft limits, the next check, the open run, and the waiting
+      events.
       With --json, prints each routine as ama routine show does, one per line.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
       events, corrections, and messages, as rows since its start.
-  ama routine show NAME [--event ID]
+  ama routine show NAME [--event ID | --commit ID]
       Prints the routine as JSON: its settings, its sandbox entry, ama's
       record, its newest checks, events, runs, and log book entries, its
       memory.md, and its script changes. With --event, prints only the line
       of the event ID as the script or the inbox gave it; ID - reads the ID
-      from stdin.
+      from stdin. With --commit, prints only the diff of the commit ID, of 7
+      to 40 hex characters, in the routine's folder, with paths from the
+      folder, at most about 64 kB.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
       date. It still checks and keeps the events, but asks no model and
@@ -161,6 +167,20 @@ export const USAGE = `Usage:
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
       quiet runs show in the log book, and every outside action asks first.
+  ama routine limits NAME soft|hard
+      Switches the limits between runs of a routine that is on. Hard, as a
+      new routine starts, holds it once it reached its runs per day, its
+      dollars per week, or the machine's share. Soft lets its runs go on
+      past those three, and tells Robert once a day of the runs and once a
+      week of the dollars and of each share that it passed. A limit that
+      ROUTINE.md lacks, or that cannot be checked, holds it either way, and
+      the limits per run hold each run. A run cannot switch them.
+  ama routine approver NAME MODEL EFFORT
+  ama routine approver NAME none
+      Sets the routine's own approver of its script changes, such as opus
+      high, or with none clears it. A routine without its own takes
+      routines.approver of the machine's config.yaml, and without that each
+      change waits for Robert (P25). A run cannot set it.
   ama routine read NAME [--until TIME]
       Marks the routine's log book read up to TIME, or up to now: a newer
       result is new on the pages.
@@ -240,7 +260,7 @@ export const USAGE = `Usage:
   ama routine change FILE NEW-FILE --reason TEXT
       For a run only: asks to change the script FILE of its folder, such as
       watch, to the text of NEW-FILE, at most about 60 kB. After the run's
-      end, the approver of config.yaml puts it in place, or it waits for
+      end, the routine's approver puts it in place, or it waits for
       Robert (P21, P25).
   ama routine apply NAME ID [--json]
   ama routine reject NAME ID [--json]
@@ -291,6 +311,7 @@ const OPTIONS = {
   model: { type: "string" },
   effort: { type: "string" },
   event: { type: "string" },
+  commit: { type: "string" },
   format: { type: "string" },
   file: { type: "string" },
 } as const;
@@ -411,6 +432,7 @@ const COMMANDS: Record<string, Command> = {
         view.name.padEnd(24),
         view.state.padEnd(8),
         r?.trial ? "trial" : "",
+        r?.soft ? "soft" : "",
         r?.nextCheck ? `next ${new Date(r.nextCheck).toLocaleString()}` : "",
         r?.openRun ? `run ${r.openRun} open` : "",
         r?.waiting.length ? `${r.waiting.length} waiting` : "",
@@ -444,6 +466,15 @@ const COMMANDS: Record<string, Command> = {
 
   async show(m, values, positionals) {
     const name = oneName(m, positionals);
+    if (typeof values.commit === "string") {
+      if (values.event !== undefined)
+        throw new UsageError("give --event or --commit, not both");
+      if (!isCommitId(values.commit))
+        throw new UsageError("give the commit as 7 to 40 hex characters");
+      const diff = await commitDiff(m.repo, name, values.commit, m.env);
+      console.log(diff.replace(/\n$/, ""));
+      return 0;
+    }
     if (typeof values.event === "string") {
       // An event's ID is the script's text, so the dashboard sends it on stdin.
       const id =
@@ -524,6 +555,45 @@ const COMMANDS: Record<string, Command> = {
       return mode === "on"
         ? "On trial: quiet runs show in the log book, and every outside action asks first."
         : "Off trial.";
+    });
+  },
+
+  async limits(m, _values, positionals, env) {
+    const [given, mode, ...extra] = positionals;
+    if (mode !== "soft" && mode !== "hard")
+      throw new UsageError("give soft or hard after the routine's name");
+    const name = oneName(m, [given ?? "", ...extra]);
+    // A run must not loosen the limits on its own routine.
+    refuseRun(env, "switch its routine's limits");
+    return change(m, name, `limits-${mode}`, (record) => {
+      record.soft = mode === "soft";
+      // The next tick holds a hard routine that passed a limit; until then it warns no more.
+      if (mode === "hard") record.over = [];
+      return mode === "soft"
+        ? "Soft limits: past its runs per day, its dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest."
+        : "Hard limits: its runs per day, its dollars per week, and the machine's share hold it.";
+    });
+  },
+
+  async approver(m, _values, positionals, env) {
+    const [given, ...words] = positionals;
+    const clear = words.join(" ") === "none";
+    const chosen =
+      words.length === 2 && words[0] !== "none"
+        ? approverChoice(words[0], words[1])
+        : null;
+    if (!clear && !chosen)
+      throw new UsageError(
+        "give a model and an effort, such as opus high, or none, after the routine's name",
+      );
+    const name = oneName(m, [given ?? ""]);
+    // A run must not pick who approves its own script changes.
+    refuseRun(env, "set its routine's approver");
+    return change(m, name, "approver", (record) => {
+      record.approver = chosen;
+      return chosen
+        ? `Approver: ${chosen.model} · ${chosen.effort}.`
+        : "No approver of its own: the machine's config.yaml names the approver, or without one each script change asks you.";
     });
   },
   async read(m, values, positionals) {
@@ -1034,6 +1104,18 @@ async function onceCommand(args: string[], env: Env): Promise<number> {
   return once(key as string, command, env);
 }
 
+/**
+ * Refuses a run's call of a switch that only Robert flips, such as its
+ * routine's approver or limits. The record is out of a sandboxed run's
+ * reach, as the trial's switch is; this stops a run outside the sandbox too.
+ * lessismore: a run that clears the variable, or goes through --machine,
+ * passes. Revisit when a run outside the sandbox gets a guard of its own
+ * commands.
+ */
+function refuseRun(env: Env, what: string): void {
+  if (env.AMA_ROUTINE_OUTBOX) throw new Error(`a run cannot ${what}`);
+}
+
 /** The one routine that the positionals name, which must have its folder. */
 function oneName(m: Machine, positionals: string[]): string {
   const [name, ...extra] = positionals;
@@ -1048,7 +1130,14 @@ function oneName(m: Machine, positionals: string[]): string {
 async function change(
   m: Machine,
   name: string,
-  action: "pause" | "resume" | "trial-on" | "trial-off",
+  action:
+    | "pause"
+    | "resume"
+    | "trial-on"
+    | "trial-off"
+    | "limits-soft"
+    | "limits-hard"
+    | "approver",
   edit: (record: RoutineRecord, now: number) => string | Promise<string>,
 ): Promise<number> {
   const ctx = routineContext(m, name);
@@ -1305,6 +1394,7 @@ export async function routineView(
     error: read.error ?? sandbox.error,
     sandbox: sandbox.sandbox,
     record,
+    approver: routineApprover(record?.approver, machineApprover(ctx)),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,

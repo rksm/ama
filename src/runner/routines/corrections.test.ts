@@ -1,14 +1,15 @@
-// What create, undo, and correct refuse, and the undo of a commit with
-// SANDBOX.yaml. No test here starts an agent: test/routines.ts starts the
+// What create, undo, and correct refuse, the undo of a commit with
+// SANDBOX.yaml, and the diff of a commit that the log book shows. No test here starts an agent: test/routines.ts starts the
 // keeper and the corrections' agents on the fake harness.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DIFF_MOST } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine, SANDBOX_FILE } from "./files.ts";
-import { git } from "./git.ts";
+import { commitStaged, git } from "./git.ts";
 import { readRoutineRecord, writeRoutineRecord, writeRun } from "./store.ts";
 import { type Machine, routineContext } from "./tick.ts";
 
@@ -167,5 +168,62 @@ test("undo refuses a commit that changed another routine's sandbox", async () =>
   expect(await routineCommand(["undo", "mail", commit], m.env)).toBe(1);
   expect(await sandbox()).toBe(
     "guard:\n  domains: [x.org]\nmail:\n  sandbox: off\n",
+  );
+});
+
+test("show --commit prints a commit's diff in the routine's folder only, with its paths, and cuts a long one", async () => {
+  await createRoutine(m.repo, "guard", m.env);
+  // A name that guard's is the start of, which a prefix would let through.
+  await createRoutine(m.repo, "guard-b", m.env);
+  const commitFile = async (path: string, text: string) => {
+    await writeFile(join(m.repo, path), text);
+    await git(m.repo, ["add", "--", path], m.env);
+    return (await commitStaged(m.repo, [path], `Change ${path}`, m.env)).commit;
+  };
+  const show = async (args: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((s) => out.push(s));
+    const error = spyOn(console, "error").mockImplementation((s) =>
+      err.push(s),
+    );
+    try {
+      const code = await routineCommand(["show", ...args], m.env);
+      return { code, out: out.join("\n"), err: err.join("\n") };
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+    }
+  };
+
+  const mine = await commitFile("guard/notes/recurring.md", "every Monday\n");
+  const theirs = await commitFile("guard-b/memory.md", "a rule\n");
+  const shown = await show(["guard", "--commit", mine ?? ""]);
+  expect(shown.code).toBe(0);
+  expect(shown.out).toContain("+++ b/notes/recurring.md\n");
+  expect(shown.out).toContain("+every Monday");
+  expect(shown.out).not.toContain("guard/");
+
+  const other = await show(["guard", "--commit", theirs ?? ""]);
+  expect(other.code).toBe(1);
+  expect(other.err).toContain(`commit ${theirs} changes nothing in guard`);
+  expect((await show(["guard", "--commit", "deadbeef1"])).err).toContain(
+    "no commit deadbeef1",
+  );
+  // An ID that is no hex of 7 to 40, such as an option of git's, is refused before git.
+  for (const bad of ["--all", "HEAD", "abc12", "DEADBEEF", "a".repeat(41)])
+    expect((await show(["guard", "--commit", bad])).code).toBe(2);
+
+  const long = await commitFile(
+    "guard/notes/long.md",
+    Array.from({ length: 4000 }, (_, i) => `line ${i} of the long note`).join(
+      "\n",
+    ),
+  );
+  const cut = await show(["guard", "--commit", long ?? ""]);
+  expect(cut.code).toBe(0);
+  expect(cut.out.length).toBeLessThan(DIFF_MOST + 200);
+  expect(cut.out).toMatch(
+    /\n\+line \d+ of the long note\n… ama cut the diff here, at 64 of its 1\d\d kB: git show \w+ -- guard shows all of it\.$/,
   );
 });

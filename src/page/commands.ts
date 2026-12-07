@@ -606,11 +606,18 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "pause-routine": { mx: "routine-pause-or-resume", section: "Routines" },
   "run-routine": { mx: "routine-run-now", section: "Routines" },
   "toggle-trial": { mx: "routine-toggle-trial", section: "Routines" },
+  "toggle-limits": { mx: "routine-toggle-limits", section: "Routines" },
+  "pick-approver": { mx: "routine-pick-approver", section: "Routines" },
+  "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
   "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
   "open-run": { mx: "routine-open-run", section: "Routines" },
   "answer-entry": { mx: "routine-answer", section: "Routines" },
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },
   "undo-change": { mx: "routine-undo-change", section: "Routines" },
+  "toggle-all-routines": {
+    mx: "routine-log-toggle-all",
+    section: "Routines",
+  },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
 

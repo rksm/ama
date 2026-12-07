@@ -286,12 +286,22 @@ export async function js<T>(expression: string, session = page): Promise<T> {
   return result.value;
 }
 
-/** The element that the page scrolls in, the root of the first window's buffer, in place of the document (src/page/frame.ts). */
-export const SCROLLER = `document.querySelector(".buffer")`;
+/**
+ * The element that the view in `buffer` scrolls in, as a JS expression: the
+ * buffer's root, or on a conversation's page its conversation part, which
+ * shares the root with the log of its branches (src/page/log.ts).
+ */
+const scrollerOf = (buffer: string) =>
+  `((b) => b?.querySelector(":scope > .part.conversation") ?? b)(${buffer})`;
 
-/** The root of the buffer's view in the window `id` (src/page/frame.ts), as a JS expression. */
+/** The element that the page scrolls in, in the first window, in place of the document (src/page/frame.ts). */
+export const SCROLLER = scrollerOf(`document.querySelector(".buffer")`);
+
+/** The element that the view in the window `id` scrolls in (src/page/frame.ts), as a JS expression. */
 export const rootIn = (id: string) =>
-  `document.querySelector('.window[data-window="${id}"] > .buffer')`;
+  scrollerOf(
+    `document.querySelector('.window[data-window="${id}"] > .buffer')`,
+  );
 
 /**
  * Splits the active window with C-x 3, or with `below` with C-x 2, and

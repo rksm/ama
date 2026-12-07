@@ -1132,7 +1132,8 @@
   .routing .s-live {
     color: var(--done);
   }
-  .routing .s-preview {
+  .routing .s-preview,
+  .routing .s-quiet {
     color: var(--dim);
   }
   .routing .s-pending {

@@ -10,7 +10,8 @@
 //    seen-list has and each that the script dropped, and tells Robert the
 //    title of each urgent one that is left
 // 5. checks the limits, and while none holds the routine, asks the triage
-//    about up to 20 of the events, one at a time
+//    about up to 20 of the events, one at a time; tells Robert once of each
+//    soft limit that the routine passed
 // 6. holds the passed events until the batch's time is over
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
@@ -447,6 +448,16 @@ async function tickOn(
     record.paused !== null && (record.paused.until ?? Infinity) > now;
   if (record.paused && !paused) record.paused = null;
   record = await checkLimits(ctx, record, settings, now);
+  // A soft routine that passed a limit goes on, and Robert hears of each
+  // limit once per period: the journal's key tells it once (messages.ts).
+  if (!paused)
+    for (const over of record.over ?? [])
+      await seams.tell(ctx, {
+        why: "over",
+        text: `${name} passed a limit: ${over.text}. Its limits are soft, so its runs go on.`,
+        run: null,
+        key: `over ${over.key}`,
+      });
   const triage = settings.gate.triage;
   let pending = addNew(record.pending, sorted.fresh);
   const decided: RoutineEvent[] = [...sorted.dropped];

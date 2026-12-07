@@ -85,11 +85,11 @@ keep:
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
 ```
 
-A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item.
+A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item. A run tells through a file: it writes the text into `notes/` and runs `ama routine tell KEY --file notes/FILE`, which takes the file. Write instructions that tell this way, and never with the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, and the run waits for him.
 
 When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
 
-Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
+Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Its limits between runs are hard: they hold the routine once reached. Soft limits only warn, and the runs go on. That switch is Robert's (`ama routine limits NAME soft|hard`): flip it only on his word. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
 
 ## Test events
 
@@ -128,6 +128,8 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 ## Commit
 
 `ama routine commit NAME -m "WHAT AND WHY"` commits the routine's folder. Add `--sandbox` to commit `SANDBOX.yaml` too. The log book shows each of your commits with its diff and an undo. It refuses while a run is open, and a `ROUTINE.md` that does not parse or lacks one of its four limits (`runs-per-day`, `dollars-per-week`, `dollars-per-run`, `max-minutes`), as a new routine's does. So your first commit comes with the limits that Robert agreed to. Commit each step that works after that, with a message that says what changed and why.
+
+A run cannot change a script itself: its request goes to the routine's approver, or to Robert without one. `ama routine approver NAME MODEL EFFORT` sets the routine's own approver, such as `opus high`, and `ama routine approver NAME none` clears it. Set or clear it only on Robert's word.
 
 ## A correction
 

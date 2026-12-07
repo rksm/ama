@@ -164,6 +164,8 @@ export interface CacheCall {
   read: number;
   /** How long the cache lives, in seconds, or null when unknown. */
   life: number | null;
+  /** True when `life` is an empirical model estimate rather than reported by the provider. */
+  estimated?: boolean;
 }
 
 /** A merge that went into an agent's conversation. */
@@ -648,6 +650,7 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       prompt: isCount,
       read: isCount,
       life: orNull(isCount),
+      estimated: (v) => isAbsent(v) || isFlag(v),
     })(v),
   cost: (v) =>
     isAbsent(v) ||

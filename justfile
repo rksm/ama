@@ -129,6 +129,11 @@ update-omnisession:
 deploy *hosts: install
     nix/deploy.sh {{ hosts }}
 
+# Measure empirical Antigravity prompt-cache ceilings from local transcripts
+# and print a suggested ANTIGRAVITY_CACHE_LIFE table for src/conversation/cache.ts.
+agy-cache-life *args: install
+    bun scripts/agy-cache-life.ts {{ args }}
+
 # Build, then run the executable.
 serve *args: build
     dist/ama serve {{ args }}

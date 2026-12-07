@@ -17,6 +17,7 @@ import {
   cutAntigravityDb,
   editAntigravityStepPayload,
   findAntigravitySession,
+  readAntigravityCacheCall,
   readAntigravityCwd,
   writeAntigravityEditedCopy,
 } from "./antigravity-store.ts";
@@ -657,5 +658,66 @@ describe("writeAntigravityEditedCopy", () => {
     expect(() => findAntigravitySession(gemini, noCwdId)).toThrow(
       "names no folder",
     );
+  });
+
+  test("readAntigravityCacheCall reads appended PLANNER_RESPONSE lines incrementally", async () => {
+    const id = "cache-session-1";
+    const tPath = transcriptPathOf(root, id);
+
+    // Absent transcript: no error, offset unchanged.
+    expect(readAntigravityCacheCall(root, id, 0)).toEqual({
+      offset: 0,
+      call: null,
+    });
+
+    await mkdir(join(root, "brain", id, ".system_generated", "logs"), {
+      recursive: true,
+    });
+    const user = `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "héllo 🌍" })}\n`;
+    const first = `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "café", model: "gemini-3.8-flash-low", input_tokens: 1200, cache_read_tokens: 0, output_tokens: 20 })}\n`;
+    const second = `${JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "done", model: "gemini-4-neon-xhigh", input_tokens: 400, cache_read_tokens: 1200, output_tokens: 15 })}\n`;
+    const partial = JSON.stringify({
+      step_index: 5,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      model: "gemini-3.8-flash-low",
+      input_tokens: 300,
+      cache_read_tokens: 1600,
+      output_tokens: 10,
+    });
+
+    // Multiple lines + trailing incomplete line without newline: newest complete
+    // PLANNER_RESPONSE wins, and offset stops before the incomplete tail.
+    await writeFile(tPath, `${user}${first}${second}${partial}`);
+    const r1 = readAntigravityCacheCall(root, id, 0);
+    expect(r1).toEqual({
+      offset: Buffer.byteLength(`${user}${first}${second}`),
+      call: { prompt: 1600, read: 1200, life: 3600 },
+    });
+
+    // No new newline yet: returns null and keeps offset at the incomplete line.
+    expect(readAntigravityCacheCall(root, id, r1.offset)).toEqual({
+      offset: r1.offset,
+      call: null,
+    });
+
+    // Completing the line + adding a CANCELED step (no token fields): still picks
+    // up the completed line and advances past both.
+    const canceled = `${JSON.stringify({ step_index: 7, source: "MODEL", type: "PLANNER_RESPONSE", status: "CANCELED" })}\n`;
+    await writeFile(tPath, `${user}${first}${second}${partial}\n${canceled}`);
+    const r2 = readAntigravityCacheCall(root, id, r1.offset);
+    expect(r2).toEqual({
+      offset: Buffer.byteLength(
+        `${user}${first}${second}${partial}\n${canceled}`,
+      ),
+      call: { prompt: 1900, read: 1600, life: null },
+    });
+
+    // At EOF: returns null without re-emitting.
+    expect(readAntigravityCacheCall(root, id, r2.offset)).toEqual({
+      offset: r2.offset,
+      call: null,
+    });
   });
 });

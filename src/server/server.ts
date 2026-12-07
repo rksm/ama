@@ -85,7 +85,7 @@ import { installConsoleCapture, StatusLogs } from "./log-buffer.ts";
 import { type MachineClient, machineTargets, type Target } from "./machine.ts";
 import { type McpBackend, McpManager } from "./mcp.ts";
 import { startMetaAgent } from "./meta.ts";
-import { answerModels } from "./models.ts";
+import { answerApproverModels, answerModels } from "./models.ts";
 import { notesFolder, OrgNotes, openNotesFile, orgRoute } from "./org.ts";
 import { PageStreams } from "./page-streams.ts";
 import { loadPrices, Prices, pricesFile } from "./prices.ts";
@@ -837,7 +837,6 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         new Response(null, { status: 302, headers: { location: "/closed" } }),
       "/closed/:machine/:pane": framePage,
-      "/branches/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
       "/routines": framePage,
@@ -1180,6 +1179,13 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.event(req, req.params) ??
         errorResponse(404, "Not found"),
+      "/api/routines/:machine/:name/diff": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.routines?.diff(req, req.params) ??
+        errorResponse(404, "Not found"),
+      "/api/routines/:machine/models": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        answerApproverModels(req, server, req.params.machine, targets, ask),
       "/api/routines/stats": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.routines?.respondStats(req) ??

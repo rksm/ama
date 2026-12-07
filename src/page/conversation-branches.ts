@@ -1,9 +1,10 @@
 // The conversation page's way into the log of its branches and between them
-// (BRIEF.org, "On the conversation page"): C-x g shows the log beside the
-// conversation, with its cursor on the row of the selected block; M-N and M-P
-// show the next and previous branch of the family in this window; ^ goes to
-// the branch point in the parent's conversation. M-n and M-p move from prompt
-// to prompt on this page, so the branches take M-N and M-P.
+// (BRIEF.org, "On the conversation page"): C-x g shows the log on the left
+// of the conversation (log.ts), with its cursor on the row of the selected
+// block; M-N and M-P show the next and previous branch of the family in this
+// window; ^ goes to the branch point in the parent's conversation. M-n and
+// M-p move from prompt to prompt on this page, so the branches take M-N and
+// M-P.
 //
 // A view watches its agent's family (family.ts) only from its first use of
 // these commands, since the answer reads transcripts.
@@ -12,29 +13,27 @@ import type { Entry } from "../conversation/entries.ts";
 import type { FamilyJson } from "../view/branches.ts";
 import type { FamilyState } from "./family.ts";
 import { watchFamily } from "./family.ts";
-import { go, showBeside } from "./frame.ts";
+import { go } from "./frame.ts";
 import type { Run } from "./keyboard.ts";
 import type { BRANCH_MOVES } from "./keys.ts";
 import { buildGraph, rowAddress, tipOrder } from "./log-graph.ts";
 
-/** The address of the log of `family`, which names its root. */
-export const logAddress = (family: FamilyJson): string =>
-  `/branches/${encodeURIComponent(family.machine)}/${encodeURIComponent(family.branches[0]?.id ?? family.asked)}`;
-
 /**
  * The commands of BRANCH_MOVES for the view in `root` of the conversation
  * of the agent `agent` on `machine`, whose selected block starts
- * with the entry that `selected` gives, until `signal` aborts.
+ * with the entry that `selected` gives, until `signal` aborts. `openLog`
+ * shows the log of its branches (log.ts, LogPart.open).
  */
 export function branchCommands(options: {
   root: HTMLElement;
   machine: string;
   agent: string;
   selected: () => Entry | undefined;
+  openLog: (block: { at: number; n: number } | null) => void;
   echo: (text: string) => void;
   signal: AbortSignal;
 }): Run<[typeof BRANCH_MOVES]> {
-  const { root, machine, agent, selected, echo, signal } = options;
+  const { root, machine, agent, selected, openLog, echo, signal } = options;
   let state: FamilyState | undefined;
   /** The command that waits for the family's first answer. */
   let waiting: ((family: FamilyJson) => void) | undefined;
@@ -75,13 +74,10 @@ export function branchCommands(options: {
   }
 
   return {
-    "branch-log": () =>
-      withFamily((family) => {
-        const entry = selected();
-        const hash = new URLSearchParams({ from: agent });
-        if (entry) hash.set("block", `${entry.at}.${entry.n}`);
-        showBeside(root, `${logAddress(family)}#${hash}`);
-      }),
+    "branch-log": () => {
+      const entry = selected();
+      openLog(entry ? { at: entry.at, n: entry.n } : null);
+    },
     "next-branch": () => step(1),
     "previous-branch": () => step(-1),
     "branch-point": () =>

@@ -56,7 +56,7 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 - *Evidence:* 2026-11-26 ACP probes E1 and E12 (git history).
 - *How to check again:*
   - Inspect ~agent_message_chunk~ lines in any scratch ~agy acp~ wire log (or check ~AgentMessageChunkSessionUpdate~ fields in the binary) for a message/step ID that matches a field written into =transcript_full.jsonl=.
-  - Re-verify in a scratch run that =transcript_full.jsonl= still receives prior steps before the first ~agent_message_chunk~, holds concurrent steers and background notices until ~PLANNER_RESPONSE~ lands, and emits ~usage_update~ at the end of every ~PLANNER_RESPONSE~.
+  - Re-verify in a scratch run that =transcript_full.jsonl= still receives prior steps before the first ~agent_message_chunk~, holds concurrent steers and background notices until ~PLANNER_RESPONSE~ lands, and emits ~usage_update~ at the end of every ~PLANNER_RESPONSE~ (in 1.5.25, ~usage_update~ fires right before ~PLANNER_RESPONSE~ flushes to disk, and the line is on disk by ~tool_call~ and the prompt answer; see item 14).
 
 * 6. Commands and skills announced only inside an ACP session
 
@@ -149,3 +149,18 @@ Every scratch check below uses an isolated copy of =~/.gemini= under =/tmp= pass
 - *How to check again:*
   - In a scratch run, start an agy agent, give it a first prompt of about 25,000 tokens of made-up text and a second short one, start a branch of it (~ama agent start --branch-of~), and give the branch a short prompt. Read ~cache_read_tokens~ of each ~PLANNER_RESPONSE~ step in both agents' =transcript_full.jsonl=.
   - When the branch's first call reads about as much from the cache as its parent's last call held, agy no longer names the folder or the ID in its system prompt, or the provider matches the cache otherwise: remove this item, and recheck whether the side question still needs its mount namespace (item 4).
+
+* 14. ~usage_update~ carries no cache tokens or TTL (transcript workaround)
+
+- *What agy 1.5.25 does:*
+  - Per-step ACP ~usage_update~ notifications carry only ~{ sessionUpdate: "usage_update", used, size }~ with no cache-read, cache-write, input-token breakdown, or cache TTL fields.
+  - ~session/prompt~ responses include ~result.usage~ (~inputTokens~, ~cachedReadTokens~, ~cachedWriteTokens~, ~outputTokens~, ~totalTokens~), but it arrives only at turn end, sums all calls in a multi-call turn, and is partial or omitted on steers and mid-reply cancels.
+  - Each completed ~PLANNER_RESPONSE~ line in =transcript_full.jsonl= carries per-call ~input_tokens~ (uncached), ~cache_read_tokens~, and ~output_tokens~ (no cache-write or TTL field), and a mid-reply cancel writes ~status: "CANCELED"~ without token fields. ~agy~ emits ~usage_update~ right *before* flushing the ~PLANNER_RESPONSE~ line to disk; the line is on disk by the step's ~tool_call~ and by the ~session/prompt~ answer.
+- *What it means for ama:*
+  - =src/runner/antigravity.ts= cannot read per-call cache hit rates or cache TTLs from ACP alone. Instead, ~syncCache~ calls ~readAntigravityCacheCall~ (=src/conversation/antigravity-store.ts=), which incrementally reads appended complete lines from a tracked byte offset in =transcript_full.jsonl= and extracts ~usage.spent~ via ~antigravityItems~ (=src/conversation/antigravity.ts=), triggered on ~tool_call~, ~usage_update~, and prompt answers.
+  - Because no native TTL is reported, ~antigravityLife~ (=src/conversation/cache.ts=, ~ANTIGRAVITY_CACHE_LIFE~) supplies empirical per-model ceilings (e.g. 60m for ~gemini-4-neon~, 10m for ~gemini-4-hydrogen~), marked with ~estimated: true~ on ~CacheCall~ so the UI prefixes ~~~ on countdowns. Re-measure from local transcripts anytime with ~just agy-cache-life~ (=scripts/agy-cache-life.ts=).
+  - ~antigravity.ts~ logs once per process if a newer ~agy~ adds native cache token fields (~usage_update carries cache fields (...)~) or native TTL/life fields (~usage_update~ or ~prompt result.usage carries cache life fields (...)~).
+- *Evidence:* isolated 1.5.25 ACP scratch probe on 2026-12-07 across single-reply, multi-call, mid-turn steer, and mid-reply cancel turns (5/5 completed steps had ~used === input_tokens + cache_read_tokens + output_tokens~ once flushed, with flush landing after ~usage_update~ and before ~tool_call~ / prompt answer), plus 2,046 same-model pauses measured across 245 transcripts on storm via ~just agy-cache-life~.
+- *How to check again:*
+  - ~just live-harnesses~ automatically checks ~runner.log~ (for both native ~usage_update~ cache fields and native cache ~life~/TTL fields on ~usage_update~ or ~result.usage~) and ~PLANNER_RESPONSE~ lines in =transcript_full.jsonl= (for any cache ~life~/TTL fields or new token/cache keys beyond ~input_tokens~, ~cache_read_tokens~, ~output_tokens~) on every ~just update-harnesses~ run, failing with an explicit list of what to update if any appear.
+  - If a newer ~agy~ adds per-call cache tokens to ~usage_update~, switch ~antigravity.ts~ to read them directly from ACP and drop the transcript-offset workaround; if it adds a real TTL, replace ~ANTIGRAVITY_CACHE_LIFE~ + ~estimated: true~ with the provider's TTL and remove this item.

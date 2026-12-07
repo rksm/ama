@@ -89,6 +89,7 @@ import {
   cacheClock,
   cacheState,
   canMarkUnread,
+  closedAddress,
   contextTitle,
   countLabels,
   DEFAULT_FILTERS,
@@ -237,6 +238,7 @@ import {
   type PrefixArg,
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
+import { type LogPart, logPart } from "./log.ts";
 import * as markdown from "./markdown.ts";
 import { mapMarkdown } from "./markdown-map.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
@@ -1417,13 +1419,20 @@ export function openConversation(
    * previous buffer, or else the overview. A cleanup can take minutes, and the
    * buffer shows it until then. The overview's hash names the agent's
    * workspace, so the overview selects it, unless the workspace closed with
-   * its last agent (selectClosedIn in main.ts).
+   * its last agent (selectClosedIn in main.ts). While a view shows the log
+   * of the branches, as after k in the log on its own branch, the closed
+   * agent's page takes the overview's place, and the log stays there.
    */
   function leaveClosed(): void {
     // A buffer of the same name may have opened since this one ended.
     if (signal.aborted) return;
     const workspace = `${machine}:${agentMessage?.agent?.record.workspaceId ?? ""}`;
-    killBufferOf(address.pathname, `/#${new URLSearchParams({ workspace })}`);
+    killBufferOf(
+      address.pathname,
+      [...views].some((view) => view.logShows())
+        ? closedAddress(machine, pane)
+        : `/#${new URLSearchParams({ workspace })}`,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1492,6 +1501,8 @@ export function openConversation(
     changed(change?: Change): void;
     /** The notes beside the blocks changed (tiedNotes). */
     notes(): void;
+    /** Whether the view shows the log of the branches (log.ts). */
+    logShows(): boolean;
   }>();
 
   /**
@@ -1709,11 +1720,18 @@ export function openConversation(
    * buffer's state, and changes it only through the buffer's functions.
    */
   function mountView(
-    root: HTMLElement,
+    page: HTMLElement,
     signal: AbortSignal,
     start: ViewStart,
   ): ViewHandle {
-    root.classList.add("conversation");
+    // The buffer's root holds the conversation's part and, on its left while
+    // it shows, the log of the conversation's branches (log.ts).
+    page.classList.add("conversation-page");
+    const root = document.createElement("div");
+    root.className = "part conversation";
+    page.append(root);
+    /** The log of the branches, once the view registered its own keys, which the frame keeps the place of. */
+    let log: LogPart | null = null;
     /** Whether the view is Clippy's box (see the markup's comment). */
     const boxed = start.address.searchParams.has("box");
     root.classList.toggle("box", boxed);
@@ -1901,8 +1919,9 @@ export function openConversation(
         segment.replaceChildren(label, gauge, `${percent}%`);
         segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
       } else if (state.kind === "warm") {
-        const left = `${Math.ceil((state.until - now) / 60_000)}m`;
-        const until = cacheClock(state.until);
+        const tilde = state.estimated ? "~" : "";
+        const left = `${tilde}${Math.ceil((state.until - now) / 60_000)}m`;
+        const until = `${tilde}${cacheClock(state.until)}`;
         // The text shortens with an ellipsis where the line has no room (.clip).
         const text = el("span", "clip");
         text.append(
@@ -1912,7 +1931,9 @@ export function openConversation(
           el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
         );
         segment.replaceChildren(label, text);
-        segment.title = `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
+        segment.title = state.estimated
+          ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.`
+          : `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
       } else {
         const model = agent.model?.model ?? agent.record.runner.model;
         const price = model ? snapshotPrice(model, store.prices) : null;
@@ -1924,7 +1945,7 @@ export function openConversation(
           el("span", "cache-cost", ` · ${k(state.tokens)}${cost}`),
         );
         segment.replaceChildren(label, text);
-        segment.title = `Prompt cache: cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
+        segment.title = `Prompt cache: ${state.estimated ? "estimated " : ""}cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
       }
     }
 
@@ -5403,9 +5424,9 @@ export function openConversation(
           block = first ? nodes.get(first)?.node : null;
         } else what = block.dataset.what;
       }
-      const page = block?.closest<HTMLElement>(".buffer");
-      const agent = page?.dataset.quoteAgent;
-      if (!block?.dataset.key || !page || !agent) {
+      const quoted = block?.closest<HTMLElement>("[data-quote-agent]");
+      const agent = quoted?.dataset.quoteAgent;
+      if (!block?.dataset.key || !quoted || !agent) {
         echo("The page does not know its agent yet");
         return null;
       }
@@ -5417,8 +5438,8 @@ export function openConversation(
       // page exists only while its agent is open, and a closed agent's
       // subagents have no page. So a subagent's quote links its agent,
       // without a block. Revisit when quotes from subagents need their block.
-      const subagent = page.dataset.quoteSubagent !== undefined;
-      const source = page.dataset.quoteSource || agent;
+      const subagent = quoted.dataset.quoteSubagent !== undefined;
+      const source = quoted.dataset.quoteSource || agent;
       // Last, since the load of a clipped text builds the block's node again.
       const text = selected || (whole ? await selectedText(from) : "");
       if (text === null) return null;
@@ -5886,8 +5907,9 @@ export function openConversation(
       const inField =
         focus instanceof HTMLElement && focus.matches("input, textarea");
       // s-f into the note beside the selected block, and s-b back to the
-      // block, also from the note's text field.
-      if (direction === "left") return cards.leave();
+      // block, also from the note's text field. s-b from the block goes on
+      // into the log of the branches on the left, while it shows.
+      if (direction === "left") return cards.leave() || !!log?.enter();
       if (direction === "right")
         return !inField && !cards.active() && cards.enter();
       // Another text field, as the block editor, keeps windmove's keys.
@@ -6012,6 +6034,8 @@ export function openConversation(
       } | null;
       /** A card's open edit (cards.ts). */
       card: SavedCardEdit | null;
+      /** The log of the branches, while it shows (log.ts). */
+      log?: unknown;
     }
 
     /** The view's part of the reload snapshot. The view after the reload gets it as `start.saved`. */
@@ -6038,6 +6062,7 @@ export function openConversation(
           scroll: blockEditor.text.scrollTop,
         },
         card: cards.snapshot(),
+        log: log?.snapshot(),
       };
     }
 
@@ -6764,6 +6789,8 @@ export function openConversation(
         machine,
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),
+        openLog: (block) =>
+          log ? log.open(block) : echo("A subagent's page shows no branches"),
         echo,
         signal,
       }),
@@ -7168,6 +7195,7 @@ export function openConversation(
         paletteEntries: () =>
           boxed ? [] : agentStartEntries(view, lastingNotice, signal),
         panel: byId("dock"),
+        hasKeys: () => !log?.hasKeys(),
         focusPanel: () => {
           if (byId("dock").hidden || readOnly) return false;
           agentPanel.focus();
@@ -7300,6 +7328,7 @@ export function openConversation(
     }
 
     const changed = (change?: Change) => {
+      log?.changed(change);
       if (change?.type === "routines") return renderRun();
       if (change?.type === "quota") {
         renderQuota();
@@ -7474,9 +7503,16 @@ export function openConversation(
       render,
       changed,
       notes: () => cards.render(),
+      logShows: () => log?.snapshot() !== undefined,
     };
     views.add(shows);
     signal.addEventListener("abort", () => views.delete(shows));
+    if (subagentId === null)
+      log = logPart(page, root, signal, {
+        machine,
+        agent: pane,
+        saved: (start.saved as ViewSaved | undefined)?.log,
+      });
     // A view that comes after the first page, as a split's new window does,
     // starts at its place as the first page does.
     render(transcript === undefined ? undefined : "page");

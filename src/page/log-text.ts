@@ -89,7 +89,7 @@ export function rowsText(box: HTMLElement, rows: Rows): CursorText {
       box.querySelectorAll(".log-row[data-key]").length === lines.length,
     focus: () => {},
     visible: () => {
-      const view = (box.closest(".buffer") ?? box).getBoundingClientRect();
+      const view = (box.closest(".log") ?? box).getBoundingClientRect();
       return lines.flatMap((line): Region[] => {
         const at = line.row.getBoundingClientRect();
         return at.bottom > view.top && at.top < view.bottom

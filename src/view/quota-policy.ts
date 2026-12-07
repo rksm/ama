@@ -230,6 +230,10 @@ export type QuotaPolicyRequest =
 
 export interface AccountPolicyDecision {
   id: string;
+  /** Underlying CLIProxyAPI account id when this entry represents one window group (e.g. Antigravity's gemini/claude). Omit when `id` is the account id. */
+  accountId?: string;
+  /** Window group name (e.g. "gemini", "claude") for group-scoped pools without an account-wide weekly window. */
+  group?: string;
   label: string;
   provider: string;
   disabled: boolean;
@@ -427,31 +431,19 @@ export function routingDrift(
 
 const POOL_ORDER = ["claude", "codex", "antigravity", "xai"];
 
-/**
- * Extracts the account-wide weekly and short windows for policy evaluation.
- * Model- or group-specific windows (with `before` or `after` in parseWindow)
- * stay out because CLIProxyAPI's priority is per-account, not per-model.
- */
-export function accountPolicyWindows(
-  account: QuotaAccount,
+function summarizeWindows(
+  entries: { w: QuotaWindow; span: number }[],
   now: number,
 ): { weekly: PolicyWindowSummary | null; short: ShortWindowSummary | null } {
-  const unqualified: { w: QuotaWindow; span: number }[] = [];
-  for (const w of account.windows) {
-    const parsed = parseWindow(w.name);
-    const span = windowSpan(w.name);
-    if (!parsed || parsed.before || parsed.after || !span) continue;
-    unqualified.push({ w, span });
-  }
-  if (!unqualified.length) return { weekly: null, short: null };
+  if (!entries.length) return { weekly: null, short: null };
 
   // Longest span >= 2 days is the weekly budget window.
-  const weeklyEntry = unqualified
+  const weeklyEntry = entries
     .filter((x) => x.span >= 2 * DAY)
     .sort((a, b) => b.span - a.span)[0];
 
-  // Shortest other unqualified window is the short rate-limit guard (e.g. 5h).
-  const shortEntry = unqualified
+  // Shortest other window is the short rate-limit guard (e.g. 5h).
+  const shortEntry = entries
     .filter((x) => x !== weeklyEntry && x.span < (weeklyEntry?.span ?? 2 * DAY))
     .sort((a, b) => a.span - b.span)[0];
 
@@ -503,6 +495,63 @@ export function accountPolicyWindows(
   }
 
   return { weekly, short };
+}
+
+/**
+ * Extracts the account-wide weekly and short windows for policy evaluation.
+ * Model- or group-specific windows (with `before` or `after` in parseWindow)
+ * stay out because CLIProxyAPI's priority is per-account, not per-model.
+ */
+export function accountPolicyWindows(
+  account: QuotaAccount,
+  now: number,
+): { weekly: PolicyWindowSummary | null; short: ShortWindowSummary | null } {
+  const unqualified: { w: QuotaWindow; span: number }[] = [];
+  for (const w of account.windows) {
+    const parsed = parseWindow(w.name);
+    const span = windowSpan(w.name);
+    if (!parsed || parsed.before || parsed.after || !span) continue;
+    unqualified.push({ w, span });
+  }
+  return summarizeWindows(unqualified, now);
+}
+
+/**
+ * Extracts per-group weekly and short windows for providers whose quotas are
+ * scoped to model groups (such as Antigravity's `gemini 7d`/`gemini 5h` and
+ * `claude 7d`/`claude 5h`). Ordered with Gemini first, matching the quota page.
+ */
+export function accountGroupWindows(
+  account: QuotaAccount,
+  now: number,
+): {
+  group: string;
+  weekly: PolicyWindowSummary;
+  short: ShortWindowSummary | null;
+}[] {
+  const byGroup = new Map<string, { w: QuotaWindow; span: number }[]>();
+  for (const w of account.windows) {
+    const parsed = parseWindow(w.name);
+    const span = windowSpan(w.name);
+    if (!parsed?.before || parsed.after || !span) continue;
+    const list = byGroup.get(parsed.before) ?? [];
+    list.push({ w, span });
+    byGroup.set(parsed.before, list);
+  }
+  const names = [...byGroup.keys()].sort(
+    (a, b) =>
+      Number(b === "gemini") - Number(a === "gemini") || a.localeCompare(b),
+  );
+  const out: {
+    group: string;
+    weekly: PolicyWindowSummary;
+    short: ShortWindowSummary | null;
+  }[] = [];
+  for (const group of names) {
+    const { weekly, short } = summarizeWindows(byGroup.get(group) ?? [], now);
+    if (weekly) out.push({ group, weekly, short });
+  }
+  return out;
 }
 
 function hasCredits(account: QuotaAccount): boolean {
@@ -690,11 +739,16 @@ export function evaluatePool(
   };
 }
 
-/** Evaluates one account's recommended tier and priority under the policy. */
+/** Evaluates one account's (or group's) recommended tier and priority under the policy. */
 export function evaluateAccountPolicy(
   account: QuotaAccount,
   now: number,
   poolCtx?: PoolPolicyContext,
+  groupEntry?: {
+    group: string;
+    weekly: PolicyWindowSummary;
+    short: ShortWindowSummary | null;
+  },
 ): BaseDecision {
   const currentPriority = account.priority ?? 0;
   const currentWeight = account.weight ?? null;
@@ -706,7 +760,9 @@ export function evaluateAccountPolicy(
     );
   }
 
-  const { weekly, short } = accountPolicyWindows(account, now);
+  const { weekly, short } = groupEntry
+    ? { weekly: groupEntry.weekly, short: groupEntry.short }
+    : accountPolicyWindows(account, now);
 
   // Fable's own week. Once it is used up while the shared week has room and
   // a peer still serves Fable, ama excludes Fable here, so its new sessions
@@ -738,8 +794,11 @@ export function evaluateAccountPolicy(
     tier: PolicyTier,
     reason: string,
   ): BaseDecision => ({
-    id: account.id,
-    label: account.label,
+    id: groupEntry ? `${account.id}#${groupEntry.group}` : account.id,
+    ...(groupEntry && { accountId: account.id, group: groupEntry.group }),
+    label: groupEntry
+      ? `${account.label} · ${groupEntry.group}`
+      : account.label,
     provider: account.provider,
     disabled: account.disabled,
     currentPriority,
@@ -1020,14 +1079,27 @@ export function evaluateQuotaPolicy(
       ? evaluatePool(poolAccounts, now)
       : {
           context: { minLive5h: null, declusterActive: false, fableRoom: 0 },
-          decisions: poolAccounts.map((a) => evaluateAccountPolicy(a, now)),
+          decisions: poolAccounts.flatMap((a) => {
+            if (!hasWeekly && !a.disabled) {
+              const groups = accountGroupWindows(a, now);
+              if (groups.length)
+                return groups.map((g) =>
+                  evaluateAccountPolicy(a, now, undefined, g),
+                );
+            }
+            return [evaluateAccountPolicy(a, now)];
+          }),
         };
 
     const decisions: AccountPolicyDecision[] = bases.map((base) => {
-      const lastError = rt.accountErrors?.[base.id] ?? null;
+      const lastError = base.group
+        ? null
+        : (rt.accountErrors?.[base.id] ?? null);
       const live = rt.enabled && eligible;
       // ama clears only the exclusion that it wrote.
-      const managedExcludedModels = rt.managedExclusions?.[base.id] ?? null;
+      const managedExcludedModels = base.group
+        ? null
+        : (rt.managedExclusions?.[base.id] ?? null);
       const wanted =
         live && base.tier === "hold"
           ? managedExcludedModels !== null
@@ -1037,7 +1109,9 @@ export function evaluateQuotaPolicy(
         : managedExcludedModels
           ? []
           : null;
-      const override = liveOverride(rt.overrides?.[base.id], now);
+      const override = base.group
+        ? null
+        : liveOverride(rt.overrides?.[base.id], now);
       const next = (
         targetPriority: number | null,
         action: PolicyAction,
@@ -1062,7 +1136,7 @@ export function evaluateQuotaPolicy(
         const target = base.recommendedPriority ?? 0;
         return next(target, target === base.currentPriority ? "keep" : "set");
       }
-      if (!rt.enabled && rt.resetPending) {
+      if (!rt.enabled && rt.resetPending && !base.group) {
         return next(0, base.currentPriority === 0 ? "keep" : "reset");
       }
       // Policy is off and neutral: show preview of what enabling would do.
@@ -1173,7 +1247,7 @@ export interface PolicySimulation {
   missingPacePools: string[];
 }
 
-/** Whether at least one eligible pool has rate data for `pace`. */
+/** Whether at least one pool with weekly windows has rate data for `pace`. */
 export function paceAvailable(
   json: QuotaJson,
   pace: PolicyLookaheadPace,
@@ -1185,16 +1259,15 @@ export function paceAvailable(
     const enabled = json.accounts.filter(
       (a) => a.provider === provider && !a.disabled,
     );
-    if (enabled.length < 2) continue;
-    const wName = poolWeeklyWindowName(enabled, now);
-    if (!wName) continue;
-    const h = json.history.find(
-      (x) => x.provider === provider && x.name === wName,
-    );
-    if (pace === "recent" && h?.recent !== null && h?.recent !== undefined)
-      return true;
-    if (pace === "usual" && h?.usual !== null && h?.usual !== undefined)
-      return true;
+    for (const { weeklyName } of poolWeeklyStreams(enabled, now)) {
+      const h = json.history.find(
+        (x) => x.provider === provider && x.name === weeklyName,
+      );
+      if (pace === "recent" && h?.recent !== null && h?.recent !== undefined)
+        return true;
+      if (pace === "usual" && h?.usual !== null && h?.usual !== undefined)
+        return true;
+    }
   }
   return false;
 }
@@ -1208,6 +1281,36 @@ function poolWeeklyWindowName(
     if (w) return w.name;
   }
   return null;
+}
+
+/**
+ * The weekly window streams that a pool's enabled accounts track for pace
+ * simulation: either its account-wide weekly window (routed when >= 2 accounts),
+ * or each group-scoped weekly window (e.g. Antigravity's `gemini 7d`, `claude 7d`).
+ */
+function poolWeeklyStreams(
+  enabled: QuotaAccount[],
+  now: number,
+): { weeklyName: string; group: string | null; routed: boolean }[] {
+  if (!enabled.length) return [];
+  const accountWide = poolWeeklyWindowName(enabled, now);
+  if (accountWide) {
+    return [
+      { weeklyName: accountWide, group: null, routed: enabled.length >= 2 },
+    ];
+  }
+  const seen = new Map<string, string>();
+  for (const a of enabled) {
+    for (const g of accountGroupWindows(a, now)) {
+      if (!seen.has(g.group)) seen.set(g.group, g.weekly.name);
+    }
+  }
+  return [...seen.entries()]
+    .sort(
+      ([a], [b]) =>
+        Number(b === "gemini") - Number(a === "gemini") || a.localeCompare(b),
+    )
+    .map(([group, weeklyName]) => ({ weeklyName, group, routed: false }));
 }
 
 function poolPaceRate(
@@ -1241,8 +1344,23 @@ function poolPaceRate(
   return usual ? (t: number) => usual[hourOfWeek(t)] ?? 0 : null;
 }
 
-function trailPoint(account: QuotaAccount, t: number): PolicyTrailPoint {
-  const w = accountPolicyWindows(account, t).weekly;
+function windowSummaryAt(
+  account: QuotaAccount,
+  weeklyName: string | null,
+  t: number,
+): PolicyWindowSummary | null {
+  if (weeklyName === null) return accountPolicyWindows(account, t).weekly;
+  const w = account.windows.find((x) => x.name === weeklyName);
+  const span = w ? windowSpan(w.name) : null;
+  return w && span ? summarizeWindows([{ w, span }], t).weekly : null;
+}
+
+function trailPoint(
+  account: QuotaAccount,
+  weeklyName: string | null,
+  t: number,
+): PolicyTrailPoint {
+  const w = windowSummaryAt(account, weeklyName, t);
   const cool = account.coolingUntil !== null && account.coolingUntil > t;
   if (!w || w.elapsed === null) return { elapsed: null, used: 0, out: cool };
   return {
@@ -1252,11 +1370,46 @@ function trailPoint(account: QuotaAccount, t: number): PolicyTrailPoint {
   };
 }
 
+interface TrailEntry {
+  key: string;
+  account: QuotaAccount;
+  /** Specific group weekly window name, or null for account-wide weekly windows. */
+  weeklyName: string | null;
+}
+
+function trailEntries(accounts: QuotaAccount[], now: number): TrailEntry[] {
+  const hasWideByProvider = new Set<string>();
+  for (const a of accounts) {
+    if (!a.disabled && accountPolicyWindows(a, now).weekly !== null) {
+      hasWideByProvider.add(a.provider);
+    }
+  }
+  const out: TrailEntry[] = [];
+  for (const a of accounts) {
+    if (a.disabled) continue;
+    if (!hasWideByProvider.has(a.provider)) {
+      const groups = accountGroupWindows(a, now);
+      if (groups.length) {
+        for (const g of groups) {
+          out.push({
+            key: `${a.id}#${g.group}`,
+            account: a,
+            weeklyName: g.weekly.name,
+          });
+        }
+        continue;
+      }
+    }
+    out.push({ key: a.id, account: a, weeklyName: null });
+  }
+  return out;
+}
+
 /**
  * Simulates where the routing policy takes each pool `aheadMs` into the future
  * under `pace` ("idle" = clock only; "recent" | "window" | "usual" = hourly
  * forecast spend routed to the highest priority tier first and shared evenly
- * across tied accounts in that tier).
+ * across tied accounts in that tier, or spread across accounts for pace-only pools).
  */
 export function simulateQuotaPolicy(
   json: QuotaJson,
@@ -1270,13 +1423,12 @@ export function simulateQuotaPolicy(
     const view = evaluateQuotaPolicy(json.accounts, runtimeByProvider, end);
     const trails: Record<string, PolicyTrailPoint[][]> = {};
     if (aheadMs > 0) {
-      for (const a of json.accounts) {
-        if (a.disabled) continue;
-        const p0 = trailPoint(a, now);
-        const p1 = trailPoint(a, end);
-        const w0 = accountPolicyWindows(a, now).weekly;
+      for (const entry of trailEntries(json.accounts, now)) {
+        const p0 = trailPoint(entry.account, entry.weeklyName, now);
+        const p1 = trailPoint(entry.account, entry.weeklyName, end);
+        const w0 = windowSummaryAt(entry.account, entry.weeklyName, now);
         const resetCrossed = Boolean(w0?.resetAt && w0.resetAt <= end);
-        trails[a.id] = resetCrossed ? [[p0], [p1]] : [[p0, p1]];
+        trails[entry.key] = resetCrossed ? [[p0], [p1]] : [[p0, p1]];
       }
     }
     return {
@@ -1296,29 +1448,39 @@ export function simulateQuotaPolicy(
   }));
 
   const providers = [...new Set(simAccounts.map((a) => a.provider))];
-  const poolRates = new Map<
-    string,
-    { weeklyName: string; span: number; rate: (t: number) => number }
-  >();
+  const activeStreams: {
+    provider: string;
+    weeklyName: string;
+    group: string | null;
+    routed: boolean;
+    span: number;
+    rate: (t: number) => number;
+  }[] = [];
   const missingPacePools: string[] = [];
 
   for (const provider of providers) {
     const enabled = simAccounts.filter(
       (a) => a.provider === provider && !a.disabled,
     );
-    if (enabled.length < 2) continue;
-    const weeklyName = poolWeeklyWindowName(enabled, now);
-    if (!weeklyName) continue;
-    const span = windowSpan(weeklyName);
-    if (!span) continue;
-    const rate = poolPaceRate(json, provider, weeklyName, pace, now);
-    if (rate) poolRates.set(provider, { weeklyName, span, rate });
-    else missingPacePools.push(provider);
+    const streams = poolWeeklyStreams(enabled, now);
+    if (!streams.length) continue;
+    let anyRate = false;
+    for (const s of streams) {
+      const span = windowSpan(s.weeklyName);
+      if (!span) continue;
+      const rate = poolPaceRate(json, provider, s.weeklyName, pace, now);
+      if (rate) {
+        activeStreams.push({ provider, ...s, span, rate });
+        anyRate = true;
+      }
+    }
+    if (!anyRate) missingPacePools.push(provider);
   }
 
+  const entries = trailEntries(simAccounts, now);
   const trails: Record<string, PolicyTrailPoint[][]> = {};
-  for (const a of simAccounts) {
-    if (!a.disabled) trails[a.id] = [[trailPoint(a, now)]];
+  for (const entry of entries) {
+    trails[entry.key] = [[trailPoint(entry.account, entry.weeklyName, now)]];
   }
 
   const findOrCreateWeekly = (
@@ -1338,32 +1500,44 @@ export function simulateQuotaPolicy(
     const dt = Math.min(HOUR, end - t);
     const next = t + dt;
 
-    for (const [provider, { weeklyName, span, rate }] of poolRates) {
+    // Clear expired windows and cooldowns at step start.
+    for (const a of simAccounts) {
+      if (a.disabled) continue;
+      if (a.coolingUntil !== null && a.coolingUntil <= t) {
+        a.coolingUntil = null;
+      }
+      for (const w of a.windows) {
+        if (w.resetAt !== null && w.resetAt <= t) {
+          w.used = 0;
+          w.resetAt = null;
+        }
+      }
+    }
+
+    for (const {
+      provider,
+      weeklyName,
+      group,
+      routed,
+      span,
+      rate,
+    } of activeStreams) {
       const enabled = simAccounts.filter(
         (a) => a.provider === provider && !a.disabled,
       );
 
-      // Clear expired windows and cooldowns at step start.
-      for (const a of enabled) {
-        if (a.coolingUntil !== null && a.coolingUntil <= t) {
-          a.coolingUntil = null;
-        }
-        for (const w of a.windows) {
-          if (w.resetAt !== null && w.resetAt <= t) {
-            w.used = 0;
-            w.resetAt = null;
-          }
-        }
+      // Apply the policy's recommended priority tiers at time t for routable pools.
+      const prio = routed
+        ? new Map(
+            evaluatePool(enabled, t).decisions.map((d) => [
+              d.id,
+              d.recommendedPriority ?? 0,
+            ]),
+          )
+        : null;
+      if (prio) {
+        for (const a of enabled) a.priority = prio.get(a.id) ?? 0;
       }
-
-      // Apply the policy's recommended priority tiers at time t (with hysteresis + pool context).
-      const prio = new Map(
-        evaluatePool(enabled, t).decisions.map((d) => [
-          d.id,
-          d.recommendedPriority ?? 0,
-        ]),
-      );
-      for (const a of enabled) a.priority = prio.get(a.id) ?? 0;
 
       // Route step spend to highest priority tier with room, shared evenly on ties.
       let use = (rate(t) * dt) / HOUR;
@@ -1374,12 +1548,16 @@ export function simulateQuotaPolicy(
           return !w || w.used < 1 - 1e-9;
         });
         if (!candidates.length) break;
-        const bestPrio = Math.max(
-          ...candidates.map((a) => prio.get(a.id) ?? 0),
-        );
-        const tier = candidates.filter(
-          (a) => (prio.get(a.id) ?? 0) === bestPrio,
-        );
+        const tier = prio
+          ? (() => {
+              const bestPrio = Math.max(
+                ...candidates.map((a) => prio.get(a.id) ?? 0),
+              );
+              return candidates.filter(
+                (a) => (prio.get(a.id) ?? 0) === bestPrio,
+              );
+            })()
+          : candidates;
         const share = use / tier.length;
         use = 0;
         for (const a of tier) {
@@ -1390,35 +1568,40 @@ export function simulateQuotaPolicy(
           w.observedAt = next;
           a.observedAt = next;
           use += share - take;
-          if (w.used >= 1 - 1e-9 && !hasCredits(a)) {
+          if (group === null && w.used >= 1 - 1e-9 && !hasCredits(a)) {
             a.coolingUntil = w.resetAt;
           }
         }
       }
     }
 
-    // Record step end positions; split polyline if an account crossed a reset.
+    // Record step end positions; split polyline if an entry crossed a reset.
+    const resets = entries.map((entry) => {
+      const wBefore = windowSummaryAt(entry.account, entry.weeklyName, t);
+      return Boolean(wBefore?.resetAt && wBefore.resetAt <= next);
+    });
     for (const a of simAccounts) {
       if (a.disabled) continue;
-      const segs = trails[a.id];
-      if (!segs) continue;
-      const wBefore = accountPolicyWindows(a, t).weekly;
-      const resetNow = Boolean(wBefore?.resetAt && wBefore.resetAt <= next);
-      if (resetNow) {
-        for (const w of a.windows) {
-          if (w.resetAt !== null && w.resetAt <= next) {
-            w.used = 0;
-            w.resetAt = null;
-          }
+      for (const w of a.windows) {
+        if (w.resetAt !== null && w.resetAt <= next) {
+          w.used = 0;
+          w.resetAt = null;
         }
-        if (a.coolingUntil !== null && a.coolingUntil <= next) {
-          a.coolingUntil = null;
-        }
-        segs.push([trailPoint(a, next)]);
-      } else {
-        segs[segs.length - 1]?.push(trailPoint(a, next));
+      }
+      if (a.coolingUntil !== null && a.coolingUntil <= next) {
+        a.coolingUntil = null;
       }
     }
+    entries.forEach((entry, i) => {
+      const segs = trails[entry.key];
+      if (!segs) return;
+      const pt = trailPoint(entry.account, entry.weeklyName, next);
+      if (resets[i]) {
+        segs.push([pt]);
+      } else {
+        segs[segs.length - 1]?.push(pt);
+      }
+    });
 
     t = next;
   }

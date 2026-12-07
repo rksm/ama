@@ -945,29 +945,34 @@ export interface Keys {
 }
 
 /**
- * The place of the page registered with `root`, or else of the first part
- * registered inside it (KeyPage.hasKeys): its selected item and the scroll
- * position of its root, or the place where it starts until its items show.
- * The frame keeps it for the buffer (frame.ts).
+ * The page registered with a buffer's `root`, or else, on a page of parts
+ * (KeyPage.hasKeys), the first part registered inside it: the Routines
+ * page's Ledger, or a conversation beside the log of its branches.
+ */
+const pageIn = (root: HTMLElement): Registered | undefined =>
+  pages.find((page) => page.root === root) ??
+  pages.find((page) => root.contains(page.root));
+
+/**
+ * The place of the page in the buffer's `root` (pageIn): its selected item
+ * and the scroll position of its root, or the place where it starts until
+ * its items show. The frame keeps it for the buffer (frame.ts).
  */
 export const placeOf = (root: HTMLElement): Place | undefined =>
-  (
-    pages.find((page) => page.root === root) ??
-    pages.find((page) => root.contains(page.root))
-  )?.place();
+  pageIn(root)?.place();
 
-/** Whether `target` is in the panel of the page registered with `root`. */
+/** Whether `target` is in the panel of the page in the buffer's `root` (pageIn). */
 export function inPanelOf(
   root: HTMLElement,
   target: EventTarget | null,
 ): boolean {
-  const panel = pages.find((page) => page.root === root)?.page.panel;
+  const panel = pageIn(root)?.page.panel;
   return target instanceof Node && panel?.contains(target) === true;
 }
 
-/** Takes the focus into the prompt box of the page registered with `root`, while its panel shows (KeyPage.focusPanel). */
+/** Takes the focus into the prompt box of the page in the buffer's `root` (pageIn), while its panel shows (KeyPage.focusPanel). */
 export function focusPanelOf(root: HTMLElement): void {
-  pages.find((page) => page.root === root)?.page.focusPanel?.();
+  pageIn(root)?.page.focusPanel?.();
 }
 
 /**

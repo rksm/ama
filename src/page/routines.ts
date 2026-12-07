@@ -16,6 +16,7 @@
 
 import type { Change } from "../server/state.ts";
 import {
+  overNote,
   ROUTINE_STATES,
   type RoutineState,
   type RoutineView,
@@ -36,13 +37,16 @@ import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
 import {
+  clearApprover,
   openRoutineFiles,
   pauseOrResume,
+  pickApprover,
   reloadRoutines,
   routineOf,
   runNow,
   showTimerLog,
   talkToKeeper,
+  toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
@@ -117,7 +121,10 @@ export function stateBadge(view: RoutineView): string {
   const trial = view.record?.trial
     ? `<span class="trial" title="On trial: quiet runs show in the log book, and every outside action asks">trial</span>`
     : "";
-  return `<span class="state st-${view.state}">${view.state}</span>${trial}`;
+  const soft = view.record?.soft
+    ? `<span class="soft" title="Soft limits: past its runs per day, dollars per week, or share, its runs go on, and you hear of it">soft</span>`
+    : "";
+  return `<span class="state st-${view.state}">${view.state}</span>${trial}${soft}`;
 }
 
 /** Why a routine does not run as it should, in a few words, or "". */
@@ -139,6 +146,8 @@ function note(view: RoutineView): string {
   }
   if (view.state === "waiting") return esc(waitNote(view) ?? "");
   if (view.state === "late") return "late: no check since its time";
+  const over = overNote(r);
+  if (over) return `<span class="over">${esc(over)}</span>`;
   return esc(batchNote(view, Date.now()) ?? "");
 }
 
@@ -273,6 +282,10 @@ export function openRoutines(
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
+      "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
+      "toggle-all-routines": () => log.switchAll(),
+      "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
+      "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

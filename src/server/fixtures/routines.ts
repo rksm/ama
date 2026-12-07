@@ -7,11 +7,13 @@
 import {
   fixtureEvents,
   fixtureRoutines,
+  MACHINE_APPROVER,
 } from "../../view/fixtures/routines.ts";
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
   type RoutineView,
+  routineApprover,
   routineState,
   type YouAction,
 } from "../../view/routines.ts";
@@ -85,6 +87,26 @@ export function fixtureRoutinesBackend(
       if (!found) throw new Error(`${name} has no event ${JSON.stringify(id)}`);
       return found.line;
     },
+    // As the machine: the diff of a change entry's commit, made up from its
+    // files, or the diff that the entry carries.
+    diff: async (target, name, commit) => {
+      if (fails) throw new Error(fails);
+      const view = find(target, name);
+      const entry = view.log.find(
+        (e) => e.kind === "change" && e.commit === commit,
+      );
+      if (entry?.kind !== "change")
+        throw new Error(`no commit ${commit} in the routines' repo`);
+      return (
+        entry.diff ??
+        entry.files
+          .map(
+            (f) =>
+              `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1,3 +1,3 @@\n # ${f}\n-- Run ${entry.run ?? 0} read the old rule.\n+- Run ${entry.run ?? 0} wrote the new rule.\n  The rest stays.\n`,
+          )
+          .join("")
+      );
+    },
     // A few weeks of made-up rows, with each routine's state of now.
     stats: async (target) => {
       if (fails) throw new Error(fails);
@@ -122,6 +144,31 @@ export function fixtureRoutinesBackend(
         view,
         on ? "trial-on" : "trial-off",
         on ? "Turned the trial on." : "Turned the trial off.",
+      );
+    },
+    limits: async (target, name, soft) => {
+      const view = find(target, name);
+      if (view.record) {
+        view.record.soft = soft;
+        if (!soft) view.record.over = [];
+      }
+      did(
+        view,
+        soft ? "limits-soft" : "limits-hard",
+        soft ? "Soft limits." : "Hard limits.",
+      );
+    },
+    approver: async (target, name, approver) => {
+      const view = find(target, name);
+      sent.push({ action: "approver", name, args: [approver] });
+      if (view.record) view.record.approver = approver;
+      view.approver = routineApprover(approver, MACHINE_APPROVER);
+      did(
+        view,
+        "approver",
+        approver
+          ? `Approver: ${approver.model} · ${approver.effort}.`
+          : "No approver of its own.",
       );
     },
     answer: async (target, name, change, apply) => {

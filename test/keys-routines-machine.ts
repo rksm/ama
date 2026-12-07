@@ -222,6 +222,12 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
     `document.querySelector("${learned}")?.textContent.includes("Learned")`,
   );
   await js(`document.querySelector("${learned}").click()`);
+  // The run's commit carries no diff: TAB fetches it from the machine's
+  // ama routine show --commit.
+  await press("TAB");
+  await slowly(
+    `document.querySelector("${learned} .diff")?.textContent.includes("+tidy the desk")`,
+  );
   await press("u");
   await until(`document.querySelector("dialog:has(#confirm-question)").open`);
   await press("y");

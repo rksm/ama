@@ -886,17 +886,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
         : from.fork && before
           ? await forkBefore(from.conversation.value, before)
           : from.fork
-            ? {
-                resume: from.conversation.value,
-                forkSession: true,
-                sessionId: current,
-                // lessismore: Claude forks the branch that the transcript's
-                // newest last-prompt line names, and a running Claude writes
-                // that line only with its next prompt or at its exit. So a fork
-                // right after a turn that followed a rewind copies the branch
-                // that the rewind dropped, and resumeSessionAt cannot pick
-                // another branch (S6.1). Revisit when that bites in use.
-              }
+            ? await forkWhole(from.conversation.value)
             : rewound
               ? await rewindAt(rewound.prompt)
               : // Claude writes the transcript only with the first prompt, and
@@ -1089,32 +1079,49 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   }
   let rewinding: Promise<void> = Promise.resolve();
 
+  // A fork goes on in a copy of its source's transcript that the adapter
+  // writes under the fork's ID (BRIEF.org, "Branches"). Claude's own fork,
+  // --fork-session, writes the fork's file only at its first prompt, so
+  // until then the fork's page had nothing of its own to show.
+
   /**
-   * A fork of the conversation `source` that ends before the prompt `next`
-   * (BRIEF.org, "Branches"): at the prompt's parent, as a rewind goes back,
-   * or for a prompt before a compaction, in a copy that ends there, which the
-   * fork then goes on in as its own.
+   * A fork of the whole conversation `source`.
+   * lessismore: Claude resumes the branch that the transcript's newest
+   * last-prompt line names, and a running Claude writes that line only with
+   * its next prompt or at its exit. So a fork right after a turn that
+   * followed a rewind copies the branch that the rewind dropped (S6.1).
+   * Revisit when that bites in use.
+   */
+  async function forkWhole(source: string): Promise<Partial<Options>> {
+    const file = await transcriptFile(configDir, source);
+    if (file === null) {
+      throw new Error(
+        `no transcript of the conversation ${source} in ${configDir}`,
+      );
+    }
+    const text = await readFile(file, "utf8");
+    // A working source may be writing its last line.
+    const whole = { file, text: text.slice(0, text.lastIndexOf("\n") + 1) };
+    await writeCut(configDir, source, whole, null, current);
+    return { resume: current };
+  }
+
+  /**
+   * A fork of the conversation `source` that ends before the prompt `next`:
+   * at the prompt's parent, as a rewind goes back.
    */
   async function forkBefore(
     source: string,
     next: string,
   ): Promise<Partial<Options>> {
-    const { at, cut } = await rewindPoint(configDir, source, next);
+    const { at, head } = await rewindPoint(configDir, source, next);
     if (at === null) {
       if (from?.cut)
         throw new Error(`the prompt ${next} starts the conversation`);
       // A rewind to the first prompt left nothing to keep.
       return { sessionId: current };
     }
-    if (cut === null) {
-      return {
-        resume: source,
-        forkSession: true,
-        sessionId: current,
-        resumeSessionAt: at,
-      };
-    }
-    current = await writeCut(configDir, source, cut, at);
+    await writeCut(configDir, source, head, at, current);
     return { resume: current };
   }
 
@@ -1416,9 +1423,9 @@ async function wentOn(file: string, bytes: number): Promise<boolean> {
  * first prompt after it. `guarded` says whether the resume can name the
  * turn that it drops (resumeDropsTurn): the prompt's turn is the last one,
  * which no prompt of Robert's follows, and the resume drops nothing else,
- * such as a <synthetic> line after the marker. When a compaction follows the
- * prompt, `cut` holds the transcript's file and its text before the
- * prompt's line.
+ * such as a <synthetic> line after the marker. `head` holds the
+ * transcript's file and its text before the prompt's line, and `cut` holds
+ * the same when a compaction follows the prompt.
  */
 async function rewindPoint(
   configDir: string,
@@ -1427,6 +1434,7 @@ async function rewindPoint(
 ): Promise<{
   at: string | null;
   guarded: boolean;
+  head: { file: string; text: string };
   cut: { file: string; text: string } | null;
 }> {
   const file = await transcriptFile(configDir, id);
@@ -1492,8 +1500,8 @@ async function rewindPoint(
       guarded = false;
     }
   }
-  const cut = compacted ? { file, text: text.slice(0, promptStart) } : null;
-  return { at, guarded, cut };
+  const head = { file, text: text.slice(0, promptStart) };
+  return { at, guarded, head, cut: compacted ? head : null };
 }
 
 /** The transcript's line whose uuid is `uuid`, or null. */
@@ -1520,10 +1528,11 @@ function lineOf(
 }
 
 /**
- * Writes the copy of a conversation that ends at the entry `at`, as a new
- * session next to the transcript, and returns its ID. `cut` is the
- * transcript before the prompt that the rewind goes back to. Claude resumes
- * the leaf that the newest last-prompt line names, and the cut's newest one
+ * Writes the copy of a conversation that ends at the entry `at`, as the
+ * session `copy` next to the transcript, and returns its ID. `cut` is the
+ * transcript before the prompt that the rewind goes back to, or for a fork
+ * of the whole conversation, with no `at`, all of it. Claude resumes the
+ * leaf that the newest last-prompt line names, and the cut's newest one
  * names an older leaf, so a last-prompt line that names `at` ends the copy
  * (checked live on 2026-11-24). The file history goes along, as for an
  * edit's copy, so a later rewind can restore files.
@@ -1532,15 +1541,13 @@ async function writeCut(
   configDir: string,
   id: string,
   cut: { file: string; text: string },
-  at: string,
+  at: string | null,
+  copy: string = crypto.randomUUID(),
 ): Promise<string> {
-  const copy = crypto.randomUUID();
-  const leaf = {
-    type: "last-prompt",
-    lastPrompt: "",
-    leafUuid: at,
-    sessionId: copy,
-  };
+  const leaf =
+    at === null
+      ? ""
+      : `${JSON.stringify({ type: "last-prompt", lastPrompt: "", leafUuid: at, sessionId: copy })}\n`;
   const history = join(configDir, "file-history", id);
   // A conversation in which Claude changed no file has no history.
   await cp(history, join(configDir, "file-history", copy), {
@@ -1549,7 +1556,7 @@ async function writeCut(
     if (err?.code !== "ENOENT") throw err;
   });
   const target = join(dirname(cut.file), `${copy}.jsonl`);
-  await writeFile(`${target}.part`, `${cut.text}${JSON.stringify(leaf)}\n`, {
+  await writeFile(`${target}.part`, `${cut.text}${leaf}`, {
     mode: 0o600,
   });
   await rename(`${target}.part`, target);

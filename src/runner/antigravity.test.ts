@@ -1756,3 +1756,211 @@ test("antigravityOwnDataDirs matches only the agent's own <gemini>/ama/<id> fold
     }),
   ).toEqual(["/home/u/.gemini/ama/agy-1"]);
 });
+
+test("prompt cache hit rate emits per model call from transcript_full.jsonl without breaking turns or re-emitting on resume/attach", async () => {
+  const gemini = join(root, "gemini-cache");
+  const dataDir = join(gemini, "ama", basename(root));
+  const sessionA = "cache-session-a";
+  const sessionB = "cache-session-b";
+  const transcriptOf = (id: string) =>
+    join(
+      dataDir,
+      "brain",
+      id,
+      ".system_generated",
+      "logs",
+      "transcript_full.jsonl",
+    );
+  await mkdir(join(dataDir, "brain", sessionA, ".system_generated", "logs"), {
+    recursive: true,
+  });
+  await mkdir(join(dataDir, "brain", sessionB, ".system_generated", "logs"), {
+    recursive: true,
+  });
+
+  const tA = transcriptOf(sessionA);
+  const tB = transcriptOf(sessionB);
+  // Pre-existing history before resume: must NOT be emitted on resume.
+  await writeFile(
+    tA,
+    `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 5000, cache_read_tokens: 0, output_tokens: 50 })}\n`,
+  );
+
+  let currentSession = sessionA;
+  const mock = makeMockAgy();
+  mock.setOnWrite((msg) => {
+    if (msg.method === "initialize") {
+      mock.emit({ id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === "session/resume") {
+      mock.emit({
+        id: msg.id,
+        result: { sessionId: sessionA, configOptions: [] },
+      });
+    } else if (msg.method === "session/new") {
+      currentSession = sessionB;
+      mock.emit({
+        id: msg.id,
+        result: { sessionId: sessionB, configOptions: [] },
+      });
+    } else if (msg.method === "session/close") {
+      mock.emit({ id: msg.id, result: {} });
+    }
+  });
+
+  const events: AdapterEvent[] = [];
+  const logs: string[] = [];
+  const adapter = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", gemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: { conversation: conversation(sessionA, dataDir), fork: false },
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => events.push(e),
+    log: (l) => logs.push(l),
+    spawn: () => mock.proc,
+    attach: null,
+  });
+
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const update = (u: Record<string, unknown>) =>
+    mock.emit({
+      method: "session/update",
+      params: { sessionId: currentSession, update: u },
+    });
+  const cacheEvents = () =>
+    events.filter(
+      (e): e is Extract<AdapterEvent, { type: "cache" }> => e.type === "cache",
+    );
+
+  // Idle usage_update on resume emits no cache event.
+  update({ sessionUpdate: "usage_update", used: 5050, size: 1048576 });
+  await tick();
+  expect(cacheEvents()).toEqual([]);
+
+  // Multi-call turn: agy emits usage_update before flushing PLANNER_RESPONSE,
+  // then tool_call after flush; final PLANNER_RESPONSE lands before prompt answer.
+  await adapter.prompt({ text: "Check file", images: [] });
+  const p1 = mock.written.at(-1)?.id;
+  update({ sessionUpdate: "usage_update", used: 6200, size: 1048576 });
+  await tick();
+  expect(cacheEvents()).toEqual([]);
+  await appendFile(
+    tA,
+    `${JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 1100, cache_read_tokens: 5000, output_tokens: 100 })}\n`,
+  );
+  update({
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-1",
+    name: "read_file",
+    status: "in_progress",
+  });
+  await tick();
+  expect(cacheEvents()).toEqual([
+    { type: "cache", call: { prompt: 6100, read: 5000, life: null } },
+  ]);
+
+  // Second call ends the turn: flushed after usage_update, picked up on prompt answer.
+  // A model with an empirical cache ceiling sets life + estimated: true.
+  update({ sessionUpdate: "usage_update", used: 7000, size: 1048576 });
+  await tick();
+  await appendFile(
+    tA,
+    `${JSON.stringify({ step_index: 5, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", model: "gemini-4-neon-xhigh", input_tokens: 850, cache_read_tokens: 6100, output_tokens: 50 })}\n`,
+  );
+  mock.emit({ id: p1, result: { stopReason: "end_turn" } });
+  await tick();
+  expect(cacheEvents()).toEqual([
+    { type: "cache", call: { prompt: 6100, read: 5000, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 6950, read: 6100, life: 3600, estimated: true },
+    },
+  ]);
+
+  // Mid-reply cancel writes a CANCELED step without token fields: no cache event.
+  await adapter.prompt({ text: "Long list", images: [] });
+  const p2 = mock.written.at(-1)?.id;
+  await appendFile(
+    tA,
+    `${JSON.stringify({ step_index: 7, source: "MODEL", type: "PLANNER_RESPONSE", status: "CANCELED" })}\n`,
+  );
+  mock.emit({ id: p2, result: { stopReason: "cancelled" } });
+  await tick();
+  expect(cacheEvents()).toHaveLength(2);
+
+  // clear() opens a new session and resets the offset to 0.
+  await adapter.clear();
+  await adapter.prompt({ text: "Fresh", images: [] });
+  const p3 = mock.written.at(-1)?.id;
+  await appendFile(
+    tB,
+    `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 2000, cache_read_tokens: 0, output_tokens: 10 })}\n`,
+  );
+  // Also verifies one-time logs when usage_update or prompt result.usage carry
+  // native cache token or TTL fields.
+  update({
+    sessionUpdate: "usage_update",
+    used: 2010,
+    size: 1048576,
+    cachedReadTokens: 0,
+  });
+  update({
+    sessionUpdate: "usage_update",
+    used: 2010,
+    size: 1048576,
+    cachedReadTokens: 0,
+  });
+  mock.emit({
+    id: p3,
+    result: { stopReason: "end_turn", usage: { cacheTtlSeconds: 3600 } },
+  });
+  await tick();
+  expect(cacheEvents()).toEqual([
+    { type: "cache", call: { prompt: 6100, read: 5000, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 6950, read: 6100, life: 3600, estimated: true },
+    },
+    { type: "cache", call: { prompt: 2000, read: 0, life: null } },
+  ]);
+  expect(
+    logs.filter((l) => l.includes("usage_update carries cache fields")),
+  ).toHaveLength(1);
+  expect(
+    logs.filter((l) => l.includes("carries cache life fields")),
+  ).toHaveLength(1);
+  await adapter.stop();
+
+  // Attach with an invalid session ID must log the read error and still end the turn.
+  const mockBad = makeMockAgy();
+  mockBad.setOnWrite((msg) => {
+    if (msg.method === "session/close")
+      mockBad.emit({ id: msg.id, result: {} });
+  });
+  const badEvents: AdapterEvent[] = [];
+  const badLogs: string[] = [];
+  const bad = await startAntigravity({
+    command: "agy",
+    args: ["--gemini-dir", gemini],
+    cwd: root,
+    dir: root,
+    env: {},
+    from: { conversation: conversation("../bad", dataDir), fork: false },
+    model: null,
+    effort: null,
+    permissionMode: null,
+    onEvent: (e) => badEvents.push(e),
+    log: (l) => badLogs.push(l),
+    spawn: () => mockBad.proc,
+    attach: { requests: [], working: true },
+  });
+  mockBad.emit({ id: "prompt-prev-1", result: { stopReason: "end_turn" } });
+  await tick();
+  expect(badEvents.some((e) => e.type === "turn-end")).toBe(true);
+  expect(badLogs.some((l) => l.includes("cannot read cache usage"))).toBe(true);
+  await bad.stop();
+});

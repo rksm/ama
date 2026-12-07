@@ -128,12 +128,24 @@ function overrideText(
  * sessions without an agent, such as a harness that an agent ran itself, as
  * a count whose title names their models.
  */
+function sessionMatchesGroup(model: string, group: string): boolean {
+  const m = model.toLowerCase();
+  if (group === "gemini") return m.startsWith("gemini-");
+  if (group === "claude") return !m.startsWith("gemini-");
+  return m.startsWith(`${group}-`);
+}
+
 function sessionsLine(
-  account: string,
+  d: AccountPolicyDecision,
   sessions: readonly QuotaSession[],
   now: number,
 ): string {
-  const served = sessions.filter((s) => s.account === account);
+  const account = d.accountId ?? d.id;
+  const served = sessions.filter(
+    (s) =>
+      s.account === account &&
+      (!d.group || sessionMatchesGroup(s.model, d.group)),
+  );
   if (!served.length) return "";
   const linked = (closed: boolean) =>
     served.flatMap(({ agent, model, at }) =>
@@ -206,24 +218,29 @@ function proxyReadout(
 }
 
 /** A pool's events of the last 7 days on one line, or "" without any while its routing is off. */
-function eventLine(e: PoolEventSummary | undefined, enabled: boolean): string {
+function eventLine(
+  e: PoolEventSummary | undefined,
+  enabled: boolean,
+  eligible = true,
+): string {
   const any =
     e &&
-    (e.patches ||
+    ((eligible && e.patches) ||
       e.credentialCooldowns ||
       e.modelCooldowns ||
       (e.creditsSpent ?? 0) > 0);
   if (!e || (!any && !enabled)) return "";
-  return [
-    `Last 7 d: ${plural(e.patches, "patch", "patches")}`,
-    plural(e.credentialCooldowns, "cooldown"),
+  const parts = [
+    eligible ? plural(e.patches, "patch", "patches") : "",
+    eligible || e.credentialCooldowns
+      ? plural(e.credentialCooldowns, "cooldown")
+      : "",
     e.modelCooldowns ? plural(e.modelCooldowns, "model cooldown") : "",
     e.creditsSpent !== null && e.creditsSpent > 0
       ? `${credits(e.creditsSpent)} credits spent`
       : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
+  return parts.length ? `Last 7 d: ${parts.join(" · ")}` : "";
 }
 
 /** What a routing event did, in a few words. */
@@ -275,11 +292,13 @@ function poolState(
   pool: PoolPolicyView,
   busy: string | null,
 ): PoolStateSummary {
-  const label = pool.enabled
-    ? "Live"
-    : pool.resetPending
-      ? "Turning off"
-      : "Preview";
+  const label = !pool.eligible
+    ? "Pace only"
+    : pool.enabled
+      ? "Live"
+      : pool.resetPending
+        ? "Turning off"
+        : "Preview";
   const r = poolStateOf(pool, busy);
   return {
     ...r,
@@ -933,12 +952,16 @@ export function mountRoutingSection(
     const view = sim.view;
     const byId = new Map(sim.accounts.map((a) => [a.id, a]));
     const eligible = view.pools.filter((p) => p.eligible);
-    const quiet = view.pools.filter((p) => !p.eligible);
+    const shownPools = view.pools.filter(
+      (p) =>
+        p.eligible || p.accounts.some((d) => !d.disabled && d.weekly !== null),
+    );
+    const quiet = view.pools.filter((p) => !shownPools.includes(p));
 
-    if (filter !== "all" && !eligible.some((p) => p.provider === filter)) {
+    if (filter !== "all" && !shownPools.some((p) => p.provider === filter)) {
       filter = "all";
     }
-    const decisions = eligible.flatMap((p) =>
+    const decisions = shownPools.flatMap((p) =>
       p.accounts.map((d) => ({ p, d })),
     );
     if (
@@ -980,7 +1003,7 @@ export function mountRoutingSection(
     applyEl.innerHTML = `<button type="button" class="tool" data-act="apply" data-focus="apply" ${busy || ahead || !hasActiveWork ? "disabled" : ""} title="${hasActiveWork ? "Fetch fresh quota and apply priorities to CLIProxyAPI now" : "Enable routing on at least one pool first"}">${busy === "all" ? `<span class="spin"></span> applying` : "Apply now"}</button>`;
     filterEl.innerHTML = `<span class="lab">show</span>${[
       "all",
-      ...eligible.map((p) => p.provider),
+      ...shownPools.map((p) => p.provider),
     ]
       .map(
         (k) =>
@@ -1019,7 +1042,13 @@ export function mountRoutingSection(
     lastPlaneW = Math.round(planeEl.clientWidth);
     planeEl.innerHTML = plane(decisions, sim.trails, byId, now);
     hintEl.hidden = Boolean(selectedId);
-    consolesEl.innerHTML = `${eligible.map((p) => consoleOf(p, byId, now, view.evaluatedAt)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${quiet.length === 1 ? esc(quiet[0]?.ineligibleReason ?? "Nothing to route.") : "Nothing to route (single account or no weekly window)."}</span></div>` : ""}`;
+    const quietReason =
+      quiet.length === 1
+        ? quiet[0]?.accounts.every((d) => d.disabled)
+          ? "No enabled accounts."
+          : "No weekly quota windows."
+        : "No weekly quota windows or no enabled accounts.";
+    consolesEl.innerHTML = `${shownPools.map((p) => consoleOf(p, byId, now, view.evaluatedAt)).join("")}${quiet.length ? `<div class="quiet-pools">${quiet.map((p) => `<span class="dot p-${esc(p.provider)}"></span><b>${esc(poolName(p.provider))}</b>`).join(" ")}<span>${esc(quietReason)}</span></div>` : ""}`;
 
     measure();
     if (activeFocus) {
@@ -1120,7 +1149,7 @@ export function mountRoutingSection(
       .filter(({ d }) => !d.disabled)
       .map((x) => ({
         ...x,
-        pos: position(x.d, byId.get(x.d.id), now + ahead),
+        pos: position(x.d, byId.get(x.d.accountId ?? x.d.id), now + ahead),
       }));
 
     const dotPad = 3.6 * ds;
@@ -1242,10 +1271,14 @@ export function mountRoutingSection(
     const isBusy = s.key === "busy";
     const cause = wakeCause(p, byId, at);
     const hidden = filter !== "all" && filter !== p.provider;
+    const accountCount = new Set(p.accounts.map((d) => d.accountId ?? d.id))
+      .size;
 
     let line: string;
     if (hidden) {
-      line = `${p.accounts.length} accounts hidden by the filter. <button type="button" class="linkish" data-filter="all" data-focus="all-${esc(p.provider)}">Show all pools</button>`;
+      line = `${plural(accountCount, "account")} hidden by the filter. <button type="button" class="linkish" data-filter="all" data-focus="all-${esc(p.provider)}">Show all pools</button>`;
+    } else if (!p.eligible) {
+      line = `${esc(p.ineligibleReason ?? "Not eligible for routing")}: shown for pace only, no priority routing.`;
     } else if (p.enabled) {
       line = `${s.key === "live" ? "Every account has its tier's priority." : s.key === "pending" ? esc(s.line) : ""} ${p.lastAppliedAt ? `Applied <b>${esc(ago(p.lastAppliedAt, now))}</b>.` : ""} ${p.nextWakeAt ? `Next check <b>${esc(quotaTime(p.nextWakeAt, now))}</b>${cause ? `, ${esc(cause)}` : ""}.` : ""}`;
     } else if (p.resetPending) {
@@ -1255,11 +1288,11 @@ export function mountRoutingSection(
     }
 
     const livePool = live.get(p.provider);
-    const events = eventLine(livePool?.events, p.enabled);
+    const events = eventLine(livePool?.events, p.enabled, p.eligible);
     // A stale pool's alarm leads its console; the others follow its line.
     let staleAlert = "";
     let alert = "";
-    if (!hidden) {
+    if (!hidden && p.eligible) {
       if (isBusy)
         alert = `<div class="con-alert busy"><span class="spin"></span> ${esc(s.line)}</div>`;
       else if (stale.has(p.provider)) {
@@ -1274,8 +1307,12 @@ export function mountRoutingSection(
 
     return `<div class="con p-${esc(p.provider)}">
       <div class="mode-line heading con-head">
-        <span class="segment"><span class="dot"></span><span class="title">${esc(poolName(p.provider))}</span><span class="what">${p.accounts.length} accounts</span></span>
-        <button type="button" class="segment toggle" data-toggle="${esc(p.provider)}" data-focus="t-${esc(p.provider)}" aria-pressed="${p.enabled}" ${isBusy ? "disabled" : ""} title="${p.enabled ? "Turn routing off: every account goes back to 0" : "Turn routing on: set each account's tier"}"><span class="square ${p.enabled ? "" : "off"}"></span>routing ${p.enabled ? "on" : "off"}</button>
+        <span class="segment"><span class="dot"></span><span class="title">${esc(poolName(p.provider))}</span><span class="what">${esc(plural(accountCount, "account"))}</span></span>
+        ${
+          p.eligible
+            ? `<button type="button" class="segment toggle" data-toggle="${esc(p.provider)}" data-focus="t-${esc(p.provider)}" aria-pressed="${p.enabled}" ${isBusy ? "disabled" : ""} title="${p.enabled ? "Turn routing off: every account goes back to 0" : "Turn routing on: set each account's tier"}"><span class="square ${p.enabled ? "" : "off"}"></span>routing ${p.enabled ? "on" : "off"}</button>`
+            : ""
+        }
         <span class="spacer"></span>
         <span class="segment"><span class="state s-${s.key}">${isBusy ? `<span class="spin"></span> ` : ""}${esc(s.label.toLowerCase())}</span>${s.key === "preview" || s.key === "pending" || s.key === "resetting" ? `<span class="what">${esc(s.word)}</span>` : ""}</span>
       </div>
@@ -1287,7 +1324,7 @@ export function mountRoutingSection(
         hidden
           ? ""
           : `<ol class="con-list">
-        <li class="crow head" aria-hidden="true"><span>tier</span><span>account</span><span>priority</span><span class="wk">used/gone</span><span class="sh">5 h</span><span class="rs">resets</span></li>
+        <li class="crow head" aria-hidden="true"><span>tier</span><span>account</span><span>${p.eligible ? "priority" : "pace"}</span><span class="wk">used/gone</span><span class="sh">5 h</span><span class="rs">resets</span></li>
         ${p.accounts.map((d) => crow(p, d, byId, now)).join("")}
       </ol>
       ${p.notes.map((n) => `<p class="con-line">${esc(n)}</p>`).join("")}`
@@ -1305,8 +1342,22 @@ export function mountRoutingSection(
     const t = d.tier === "hold" ? null : tierOf(d.recommendedPriority);
     const next = nextPriority(d);
     const failed = Boolean(d.lastError);
+    const w = d.weekly;
+    const s = d.short;
     let pv: string;
-    if (d.action === "hold") {
+    if (!p.eligible) {
+      if (d.tier === "hold") {
+        pv = `<span class="held">held</span>`;
+      } else if (d.tier === "disabled") {
+        pv = `<span class="was">—</span>`;
+      } else if (d.tier === "over") {
+        pv = `<span class="was">limit</span>`;
+      } else if (w && w.resetAt !== null && w.urgency !== null) {
+        pv = `<span title="Required drain rate to finish weekly quota before reset">${w.urgency.toFixed(2)}×</span>`;
+      } else {
+        pv = `<span class="was">idle</span>`;
+      }
+    } else if (d.action === "hold") {
       pv = `${sign(d.currentPriority)} <span class="held">held</span>`;
     } else if (next === null || next === d.currentPriority) {
       pv = `${sign(d.currentPriority)} ${p.enabled ? `<span class="ok">✓</span>` : ""}`;
@@ -1314,8 +1365,6 @@ export function mountRoutingSection(
       pv = `<span class="was">${sign(d.currentPriority)}</span> → <span class="to ${d.action === "would-set" ? "would" : ""}">${sign(next)}</span>${failed ? ` <span class="bad" title="${esc(d.lastError ?? "")}">!</span>` : ""}`;
     }
 
-    const w = d.weekly;
-    const s = d.short;
     const hot5h = Boolean(
       s?.resetAt &&
         (s.used >= POLICY_RULES.shortNear ||
@@ -1331,7 +1380,7 @@ export function mountRoutingSection(
           : ""
       : "";
     const sel = d.id === selectedId;
-    const acc = byId.get(d.id);
+    const acc = byId.get(d.accountId ?? d.id);
     const note = sel
       ? ""
       : d.override
@@ -1364,7 +1413,7 @@ export function mountRoutingSection(
       <p>${esc(d.reason)}.${d.weekly?.resetAt && d.weekly.timeLeftMs !== null ? ` <span class="dim">Week resets ${esc(quotaTime(d.weekly.resetAt, now + ahead))}, in ${esc(dur(d.weekly.timeLeftMs))}.</span>` : ""}</p>
       ${d.lastError ? `<p class="err">Last patch failed: ${esc(d.lastError)}</p>` : ""}
       ${d.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
-      ${sessionsLine(d.id, latest?.sessions ?? [], now)}
+      ${sessionsLine(d, latest?.sessions ?? [], now)}
       ${overrideLine(d, p, now)}
       <ol class="trace">${steps.map((s) => `<li class="${s.hit ? "hit" : ""}"><span class="mk"></span><span>${esc(s.text)}</span><span class="res">${esc(s.result ?? "")}</span></li>`).join("")}</ol>
     </li>`;

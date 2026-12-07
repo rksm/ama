@@ -18,6 +18,7 @@ import {
   waitNote,
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
+import { matchesWords } from "./keys.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -425,6 +426,23 @@ export function logBook(
   return waiting.length
     ? [{ day: "waits", lines: waiting }, ...sorted]
     : sorted;
+}
+
+/**
+ * The log book's days with only the lines that hold every word of
+ * `filter`, words apart by spaces, without regard to case, in what `text`
+ * reads of a line. A day without a match goes.
+ */
+export function filterLog(
+  days: readonly LogDay[],
+  filter: string,
+  text: (line: LogLine) => string,
+): LogDay[] {
+  if (!filter.trim()) return [...days];
+  const holds = (line: LogLine) => matchesWords(text(line), filter);
+  return days
+    .map((day) => ({ day: day.day, lines: day.lines.filter(holds) }))
+    .filter((day) => day.lines.length);
 }
 
 /** A day's quiet work in words, such as "48 checks, 9 new, 8 dropped, 1 woke run 7". */

@@ -111,8 +111,6 @@ const conversations: Record<string, Entry[]> = {
   deep: [prompt(10, "a"), prompt(20, "g", LATE)],
   // Kept three turns of the root, but its edit changed the second prompt.
   edited: [prompt(10, "a"), prompt(20, "B"), prompt(30, "c", LATE)],
-  // A Claude fork before its first prompt shows its parent's whole file.
-  fresh: [prompt(10, "a"), prompt(20, "b"), prompt(40, "c"), prompt(60, "d")],
   // A Claude fork after a compaction: a copy from the compaction on, which
   // lacks a and b.
   cut: [
@@ -148,7 +146,6 @@ function family(failing?: string) {
       agent("root"),
       agent("left", { parent: "root", turns: 2 }),
       agent("deep", { parent: "left", turns: 1 }),
-      agent("fresh", { parent: "root", turns: 2 }),
       agent("hangs", { parent: "root", turns: 3 }),
       agent("cut", { parent: "root", turns: 4 }),
       agent("copy", { parent: "root", turns: 4 }),
@@ -207,7 +204,6 @@ test("the family holds every branch, each after the line that owns its branch po
     ["cut", "root", 4, "5i"],
     ["deep", "root", 1, "2g"],
     ["edited", "root", 1, "2B 3c"],
-    ["fresh", "root", 2, ""],
     ["left", "root", 2, "3e 4f"],
   ]);
 
@@ -251,7 +247,6 @@ test("lineSplit says where the source's line leaves the target's", async () => {
   expect(lineSplit(found, "root", "left")).toEqual({ turn: 2, from: 40 });
   expect(lineSplit(found, "deep", "left")).toEqual({ turn: 1, from: 20 });
   expect(lineSplit(found, "left", "deep")).toEqual({ turn: 1, from: 20 });
-  expect(lineSplit(found, "fresh", "root")).toEqual({ turn: 2, from: 40 });
   // A source that starts late names its turns in its own short file.
   expect(lineSplit(found, "cut", "root")).toEqual({ turn: 4, from: 30 });
   expect(lineSplit(found, "root", "cut")).toEqual({ turn: 4, from: null });

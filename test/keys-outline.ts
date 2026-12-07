@@ -456,15 +456,15 @@ test("grouped by status, the rows stand flat, and a branch names its line of par
   ).toBe(0);
 });
 
-test("C-x g shows the selected agent's conversation with the log of its branches beside it", async () => {
+test("C-x g shows the selected agent's conversation with the log of its branches on its left", async () => {
   await overview();
   await select(header);
   await press("C-x g");
-  await until(`!!document.querySelector(".buffer.log .log-row")`);
-  await until(`!!document.querySelector(".buffer.conversation")`);
+  await until(`!!document.querySelector(".part.log .log-row")`);
+  await until(`!!document.querySelector(".part.conversation")`);
   expect(
     await js<string>(
-      `document.querySelector(".buffer.log .ref.current")?.textContent ?? ""`,
+      `document.querySelector(".part.log .ref.current")?.textContent ?? ""`,
     ),
   ).toContain("token in header");
 });

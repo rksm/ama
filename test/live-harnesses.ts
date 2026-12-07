@@ -39,6 +39,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript } from "../src/ai/transcript.ts";
+import { antigravityLife } from "../src/conversation/cache.ts";
 import { chainPage } from "../src/conversation/chain.ts";
 import { markMerged } from "../src/conversation/entries.ts";
 import { newestPage } from "../src/conversation/read.ts";
@@ -380,6 +381,14 @@ async function checkBranch(id: string, branchId: string) {
   const branched = await record(branchId);
   expect(branched.branch).toEqual({ parent: id, turns: 1, told: false });
   expect(branched.conversation?.value).not.toBe(parent.conversation?.value);
+  // Before its first prompt, the branch's page shows the kept turn only,
+  // not the parent's turns after it.
+  const kept = await readWhole((before) =>
+    chainPage(agentOf(branched), null, before),
+  );
+  expect(
+    (kept?.entries ?? []).filter((e) => e.kind === "prompt" && !e.absorbed),
+  ).toHaveLength(1);
   await ama(
     ["agent", "prompt", branchId],
     "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",
@@ -840,6 +849,14 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   let now = await settle(id);
   expect(now.activity).toBe("idle");
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+  const expectedAgyLife = antigravityLife(now.model);
+  expect(now.cache?.prompt).toBeGreaterThan(0);
+  expect(now.cache?.read).toBeGreaterThanOrEqual(0);
+  expect(now.cache?.life).toBe(expectedAgyLife);
+  expect(now.cache?.estimated).toBe(
+    expectedAgyLife !== null ? true : undefined,
+  );
+  const firstCacheAt = now.cache?.at ?? 0;
   const { excerpt } = await readTranscript(agentOf(now), null);
   expect(excerpt).toContain("Reply with exactly one word: pong");
   expect(excerpt?.toLowerCase()).toContain("pong");
@@ -1010,6 +1027,95 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
     AGY_TOOL_WORD,
   );
+  expect(now.cache?.prompt).toBeGreaterThan(0);
+  expect(now.cache?.life).toBe(expectedAgyLife);
+  expect(now.cache?.at).toBeGreaterThan(firstCacheAt);
+
+  // Detect if a newer agy adds native cache tokens or a proper cache TTL/life
+  // field over ACP or in transcript_full.jsonl (docs/antigravity/SHORTCOMINGS.org, item 14).
+  const agyLogLines = (
+    await readFile(
+      join(root, "state", "sessions", session, "agents", id, "runner.log"),
+      "utf8",
+    )
+  ).split("\n");
+  const nativeUsageHits = agyLogLines.filter((l) =>
+    l.includes("usage_update carries cache fields"),
+  );
+  if (nativeUsageHits.length > 0) {
+    throw new Error(
+      [
+        "Antigravity's ACP usage_update now reports cache token fields:",
+        ...nativeUsageHits.map((l) => `  ${l}`),
+        "What to do:",
+        '  1. Update src/runner/antigravity.ts (case "usage_update") to emit cache events directly from ACP instead of reading transcript_full.jsonl.',
+        "  2. Remove readAntigravityCacheCall from src/conversation/antigravity-store.ts if unused.",
+        "  3. Update docs/antigravity/SHORTCOMINGS.org (item 14), BRIEF.org, HARNESS-FEATURE-MATRIX.md, and this check in test/live-harnesses.ts.",
+      ].join("\n"),
+    );
+  }
+
+  const agyTranscriptPath = join(
+    now.conversation?.configDir ?? "",
+    "brain",
+    now.conversation?.value ?? "",
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+  const agyKnownTokenKeys = new Set([
+    "input_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+  ]);
+  const plannerLifeKeys = new Set<string>();
+  const unexpectedTokenKeys = new Set<string>();
+  for (const line of (await readFile(agyTranscriptPath, "utf8"))
+    .trim()
+    .split("\n")) {
+    if (!line) continue;
+    const step = JSON.parse(line) as Record<string, unknown>;
+    if (step.type !== "PLANNER_RESPONSE") continue;
+    for (const k of Object.keys(step)) {
+      if (/ttl|expir|life|ephemeral|cache_?creation/i.test(k)) {
+        plannerLifeKeys.add(k);
+      } else if (!agyKnownTokenKeys.has(k) && /cache|token/i.test(k)) {
+        unexpectedTokenKeys.add(k);
+      }
+    }
+  }
+
+  const nativeLifeLogHits = agyLogLines.filter((l) =>
+    l.includes("carries cache life fields"),
+  );
+  if (nativeLifeLogHits.length > 0 || plannerLifeKeys.size > 0) {
+    throw new Error(
+      [
+        "Antigravity now exposes a native prompt-cache TTL / life field:",
+        ...nativeLifeLogHits.map((l) => `  log: ${l}`),
+        ...(plannerLifeKeys.size > 0
+          ? [
+              `  transcript PLANNER_RESPONSE keys: ${[...plannerLifeKeys].join(", ")}`,
+            ]
+          : []),
+        "What to do:",
+        "  1. Read the provider's native cache TTL in src/conversation/antigravity.ts and/or src/runner/antigravity.ts instead of the empirical ANTIGRAVITY_CACHE_LIFE table in src/conversation/cache.ts.",
+        "  2. Drop `estimated: true` on Antigravity CacheCall events once the real TTL is used (and remove scripts/agy-cache-life.ts + `just agy-cache-life` if no longer needed).",
+        "  3. Update docs/antigravity/SHORTCOMINGS.org (item 14), BRIEF.org, HARNESS-FEATURE-MATRIX.md, and this check in test/live-harnesses.ts.",
+      ].join("\n"),
+    );
+  }
+
+  if (unexpectedTokenKeys.size > 0) {
+    throw new Error(
+      [
+        `Antigravity's transcript_full.jsonl PLANNER_RESPONSE now includes new token/cache fields: ${[...unexpectedTokenKeys].join(", ")}`,
+        "What to do:",
+        "  1. Wire the new field(s) into modelItems in src/conversation/antigravity.ts (e.g. spent.cacheWrite if cache_write_tokens was added).",
+        "  2. Update docs/antigravity/SHORTCOMINGS.org (item 14), BRIEF.org, HARNESS-FEATURE-MATRIX.md, and agyKnownTokenKeys in test/live-harnesses.ts.",
+      ].join("\n"),
+    );
+  }
 
   // Preview has no side effects.
   const beforePreview = await record(id);
