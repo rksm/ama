@@ -401,6 +401,19 @@ test("a rename cut after the record moved, and one cut after its commit, end at 
   await expectRenamed();
 });
 
+test("a tick whose finish of a cut rename fails after the record moved goes on", async () => {
+  await mail();
+  await writeFile(
+    join(state("mail"), MOVE),
+    JSON.stringify({ kind: "rename", from: "mail", to: "post" }),
+  );
+  // The commit of the move then overlaps the folder post.
+  await createRoutine(m.repo, "post", m.env);
+  const [problem] = await tick(m, seams);
+  expect(problem).toContain("the rename of mail to post is not done");
+  expect(existsSync(join(state("post"), MOVE))).toBe(true);
+});
+
 test("a rename cut after its commit, before the working folder moved, ends with the command", async () => {
   await mail();
   await writeFile(

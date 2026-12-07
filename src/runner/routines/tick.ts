@@ -172,6 +172,13 @@ export async function tick(
       await finishMove(m, dir);
     } catch (err) {
       ctx.problems.push(`${markText(move)}: ${errorMessage(err)}`);
+      // The move may have taken the record's folder, with the mark, before
+      // it failed: the problems go where the mark lies now.
+      const same = JSON.stringify(move);
+      ctx.state =
+        (await pendingMoves(m.session, m.env)).find(
+          (p) => JSON.stringify(p.move) === same,
+        )?.dir ?? dir;
     }
     started.push(...(await reportProblems(ctx)));
   }
