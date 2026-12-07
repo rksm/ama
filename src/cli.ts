@@ -263,7 +263,8 @@ Filters, as on the page and in GET /api/agents:
                                'herdr,!urgent' (quote it for the shell)
   --stale show|hide
   --unread all|only            "only": the unread agents
-  --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity
+  --cache all|warm             "warm": the idle agents whose prompt cache holds
+  --sort date-desc|date-asc|age-desc|age-asc|status|workspace|workspace-order|workspace-activity|cache
   --group workspace|status|machine|none
 
 --url defaults to $AMA_URL, else ${DEFAULT_URL}.
@@ -846,6 +847,7 @@ function parseFlags(args: string[]) {
       label: text,
       stale: text,
       unread: text,
+      cache: text,
       sort: text,
       group: text,
       format: text,

@@ -401,13 +401,14 @@ test("query parameters round-trip, and only the statuses always show", () => {
     search: "pr 12",
     hideStale: true,
     unreadOnly: true,
+    cacheOnly: true,
     labels: ["!urgent", "herdr"],
     sort: "status",
     group: "none",
   };
   const query = filtersQuery(filters);
   expect(query).toBe(
-    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&label=%21urgent%2Cherdr&sort=status&group=none",
+    "show=you&machine=storm&workspace=storm%3Aw1&search=pr+12&stale=hide&unread=only&cache=warm&label=%21urgent%2Cherdr&sort=status&group=none",
   );
   expect(parseFilters(new URLSearchParams(query))).toEqual({
     filters: { ...filters, statuses: ["blocked", "needs_you"] },
@@ -440,12 +441,12 @@ test("bad parameters give one error each and keep their defaults", () => {
     ),
   );
   expect(errors).toEqual([
-    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, label, sort, group',
+    'unknown parameter "color"; use show, status, machine, workspace, search, stale, unread, cache, label, sort, group',
     'give "machine" only once',
     'show must be one of all, open, done, you, turn, not "mine"',
     'stale must be one of show, hide, not "yes"',
     'unread must be one of all, only, not "yes"',
-    'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, not "new"',
+    'sort must be one of date-desc, date-asc, age-desc, age-asc, status, workspace, workspace-order, workspace-activity, cache, not "new"',
     'group must be one of workspace, status, machine, none, not "x"',
   ]);
   // "status" still applies, since "show" was invalid.
@@ -669,6 +670,50 @@ test("the cache's state: the share while working or without a life, else warm or
     kind: "cold",
     tokens: 243_000,
   });
+});
+
+test("the cache filter keeps idle agents with a warm cache, and the cache sort puts the soonest expiry first", () => {
+  const min = 60_000;
+  const runner = agent("x").record.runner;
+  const cached = (status: "idle" | "working", ago: number) => ({
+    status,
+    runner: {
+      ...runner,
+      cache: { at: NOW - ago, prompt: 100_000, read: 99_000, life: 3600 },
+    },
+  });
+  const s: State = {
+    ...state(),
+    targets: [
+      target("local", "storm", [
+        agent("w1:late", cached("idle", 10 * min), {
+          lastActivity: NOW - 10 * min,
+        }),
+        agent("w1:soon", cached("idle", 50 * min), {
+          lastActivity: NOW - 50 * min,
+        }),
+        agent("w1:working", cached("working", 55 * min), { lastActivity: NOW }),
+        agent("w2:cold", cached("idle", 70 * min), {
+          lastActivity: NOW - 70 * min,
+        }),
+        agent("w2:none", {}, { lastActivity: NOW - 5 * min }),
+      ]),
+    ],
+  };
+  const shown = (filters: Partial<Filters>) =>
+    buildView(
+      s,
+      { ...DEFAULT_FILTERS, group: "none", ...filters },
+      NOW,
+    ).shown.map((r) => r.agent.record.id);
+  expect(shown({ cacheOnly: true })).toEqual(["w1:late", "w1:soon"]);
+  expect(shown({ sort: "cache" })).toEqual([
+    "w1:soon",
+    "w1:late",
+    "w1:working",
+    "w2:none",
+    "w2:cold",
+  ]);
 });
 
 test("the JSON carries the session reference without its source", () => {

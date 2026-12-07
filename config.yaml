@@ -826,6 +826,8 @@ keys:
     hide-stale: [t s]
     compact: [t c]
     show-cache: [t C]
+    cache-only: [t k]
+    sort-cache: [t K]
     toggle-group: [G]
     sort-by: [t o]
     next-agent: [M-n]

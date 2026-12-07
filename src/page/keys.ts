@@ -1635,6 +1635,16 @@ export const OVERVIEW = [
       SUB_AGENTS,
       { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
       { name: "show-cache", label: "Show cache", keys: ["t C"] },
+      {
+        name: "cache-only",
+        label: "Toggle warm-cache-only filter",
+        keys: ["t k"],
+      },
+      {
+        name: "sort-cache",
+        label: "Toggle sort by cache expiry",
+        keys: ["t K"],
+      },
       { name: "filter-label", label: "Filter agents by label", keys: ["t l"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
       {
