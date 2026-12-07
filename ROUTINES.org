@@ -57,6 +57,24 @@ The state on 2026-12-06, 22:58:
 - Two fixes beyond routines went live the same evening: every ~ama~ command now hands a pipe its whole output before it ends (~ama agent list | jq~ got only the first 64 KiB), and the notes check of ~just units~ passes on macOS.
 - What waits for Robert: the proposals P25 to P29, the open points O20 and O21, the points "for Robert to decide" in the blocks of steps 5 to 8, the cluster's login (F23), airy's switch with its timer, and step 10's talk with the keeper.
 
+The state on 2026-12-07, 03:30:
+
+Robert built his first routines himself in the night, ~test-routine~ (a summary of Slack) and ~important-email~, and sent what he missed while he used them. Each point went to a worker and is live:
+
+- A routine's cost since its start on its page and in the Ledger, and a section "Routines" with a table on =/stats= (step 12).
+- ~o~ on the Ledger and on an opened routine offers the routine's files and folders.
+- A machine's error on the Ledger can be dismissed, until the error changes.
+- ~routines.keeper~ in =config.yaml= sets a new keeper's profile, model, and effort. Keepers learn through their harness's memory, and a run has that memory off ("Memory and corrections").
+- A routine's page lists its events, the waiting ones first, and shows a check's stderr. ~TAB~ folds an event, ~S-TAB~ all of them, and an opened event's JSON is highlighted.
+- A run's ~tell~ takes a small subset of Markdown, which Telegram and the log book show as rich text ("Messages").
+- The tick says what it did, and ~ama status~, the status page, and ~ama logs routines~ show each machine's timer and its log ("The tick's log").
+- The log book is a part of the Routines page, not a window of its own (D39), with a divider that Robert drags.
+- A run's first prompt holds its events in a fenced JSON block, and the run's skill tells it to read its own files with its file tools, since each shell command asks.
+
+All of it is in ~main~ but the last three changes (the fenced JSON, the divider, and the folding), which are live as 1907c98a.
+
+What waits for Robert now: his values for ~routines.keeper~; airy's switch; his push of =/etc/nixos=; the proposals P25 to P29; O21; the cluster's login (F23); and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build.
+
 * Goal
 
 Robert's words, on 2026-12-06:
