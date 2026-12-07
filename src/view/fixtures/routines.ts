@@ -384,6 +384,14 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     record("mail-filer", now, {
       runs: 31,
       use: { day: dayOf(now), runs: 1, week: weekOf(now), dollars: 0.2 },
+      // Soft limits: past the machine's share, its runs go on (limits.ts).
+      soft: true,
+      over: [
+        {
+          key: `share claude ${weekOf(now)}`,
+          text: "the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
+        },
+      ],
       waiting: [
         event(
           "msg-8820",

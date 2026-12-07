@@ -948,6 +948,7 @@ keys:
     pause-routine: [P]
     run-routine: [r]
     toggle-trial: [t t]
+    toggle-limits: [t l]
     talk-to-keeper: [K]
     show-timer-log: []
   # The routines' log book, the Routines page's other part.

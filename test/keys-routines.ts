@@ -458,6 +458,39 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   await until(`document.querySelector(".window.active > .overview")`);
 });
 
+test("the Ledger marks a soft routine and names the limit that it passed, and t l switches its limits", async () => {
+  await routinesPage();
+  const row = `${LEDGER} #rows [data-key="local/mail-filer"]`;
+  expect(await text(`${row} .soft`)).toBe("soft");
+  expect(await text(`${row} .over`)).toBe(
+    "over: the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
+  );
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  const limits = `${OPENED} [data-command="toggle-limits"]`;
+  expect(
+    await js<string>(`document.querySelector('${limits}').ariaPressed`),
+  ).toBe("true");
+  expect(await text(`${OPENED} .notice.over`)).toContain("over: the machine's");
+  await press("t l");
+  await until(
+    `document.querySelector('${limits}')?.ariaPressed === "false" && !document.querySelector("${OPENED} .notice.over")`,
+  );
+  expect(await text(`${OPENED} #state`)).not.toContain("soft");
+  await press("t l");
+  await until(`document.querySelector('${limits}')?.ariaPressed === "true"`);
+  // The stand-in's switch to hard dropped what the routine passed; the
+  // machine's next tick would name it again.
+  const mail = backend.views.find((v) => v.name === "mail-filer");
+  if (mail?.record)
+    mail.record.over = [
+      {
+        key: "share claude",
+        text: "the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
+      },
+    ];
+});
+
 test("an off routine says how to turn it on, and P turns it on", async () => {
   await load(new URL("routines/local/photo-sorter", base).href);
   await until(`document.querySelector("${OPENED} #title")`);

@@ -34,6 +34,7 @@ import {
   type EventRow,
   keeperId,
   missingLimits,
+  overNote,
   type RoutineView,
 } from "../view/routines.ts";
 import {
@@ -68,6 +69,7 @@ import {
   runNow,
   showTimerLog,
   talkToKeeper,
+  toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
 import { routinesPage } from "./routines-log.ts";
@@ -188,6 +190,7 @@ export function openRoutine(
       return [
         settings(view),
         trial(view, now),
+        limitsLine(view),
         funnelSection(view, now),
         changes(view),
         unknown(view),
@@ -261,6 +264,17 @@ export function openRoutine(
           ? ` <b>It ran ${runs} times in ${days} days: turn the trial off?</b>`
           : "";
       return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-trial" aria-pressed="true">trial on ${key}</button> On trial since ${esc(clock(r.trial.since, now))} (${days} d, ${runs} runs): quiet runs show in the log book, and every outside action asks first.${suggest}</p>`;
+    }
+
+    /** The switch of the limits between runs, and what a soft routine passed. */
+    function limitsLine(view: RoutineView): string {
+      const r = view.record;
+      if (!r) return "";
+      const key = `<kbd data-key="toggle-limits"></kbd>`;
+      if (!r.soft)
+        return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-limits" aria-pressed="false">limits hard ${key}</button> Its runs per day, dollars per week, and the machine's share hold it once reached.</p>`;
+      const over = overNote(r);
+      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-limits" aria-pressed="true">limits soft ${key}</button> Past its runs per day, dollars per week, or the machine's share, its runs go on, and you hear of each once.</p>${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
     }
 
     function funnelSection(view: RoutineView, now: number): string {
@@ -653,6 +667,7 @@ export function openRoutine(
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
+      "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

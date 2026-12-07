@@ -142,6 +142,21 @@
     color: var(--progress);
     box-shadow: inset 0 0 0 1px var(--progress);
   }
+  /* Soft limits, and the limits that a soft routine passed: amber, as a warning. */
+  .soft {
+    display: inline-block;
+    margin-left: 0.5ch;
+    padding: 0 0.6ch;
+    border-radius: 3px;
+    font: 600 12px / 18px var(--mono);
+    vertical-align: 1px;
+    color: var(--needs);
+    box-shadow: inset 0 0 0 1px var(--needs);
+  }
+  .over,
+  .notice.over {
+    color: var(--needs);
+  }
   /* The states' counts wrap in a narrow part, as on a phone. */
   #states {
     flex-wrap: wrap;

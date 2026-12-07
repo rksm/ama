@@ -2826,6 +2826,11 @@ export const ROUTINES = [
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
       { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
+      {
+        name: "toggle-limits",
+        label: "Toggle routine limits soft or hard",
+        keys: ["t l"],
+      },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "open-link",

@@ -189,6 +189,19 @@ export function toggleTrial(view: RoutineView, signal: AbortSignal): void {
   );
 }
 
+/** Switches a routine's limits between runs: soft ones warn, hard ones hold. */
+export function toggleLimits(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const soft = !view.record?.soft;
+  void routineAction(
+    view,
+    "limits",
+    { soft },
+    `${view.name}: ${soft ? "soft" : "hard"} limits`,
+    signal,
+  );
+}
+
 export function runNow(view: RoutineView, signal: AbortSignal): void {
   if (!isOn(view, signal)) return;
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
