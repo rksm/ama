@@ -308,6 +308,9 @@ function dragDivider(
     );
     divider.setAttribute("aria-valuenow", String(Math.round(share * 100)));
   }
+  // The frame mounts the view in its window, so the layout is known now,
+  // before the log book restores its scroll.
+  show(readShares());
   const observer = new ResizeObserver(() => show(readShares()));
   observer.observe(root);
   signal.addEventListener("abort", () => observer.disconnect(), { once: true });
