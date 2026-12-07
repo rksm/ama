@@ -3351,6 +3351,160 @@ test("e keeps the page in place: the block's text in its font, its line at the r
   await until(`${editor} === null`);
 });
 
+test("e keeps the rendered cursor's character and line height both ways, like notes (D19)", async () => {
+  const editor = `document.querySelector(".block-editor textarea")`;
+  /** Puts the rendered cursor `offset` characters into the first text node holding `needle` inside the selected block. */
+  const putInBlock = (needle: string, offset: number, blockAlign = "center") =>
+    js<number>(`(() => {
+      const md = document.querySelector("#entries .selected > .markdown");
+      const w = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const at = n.data.indexOf(${JSON.stringify(needle)});
+        if (at < 0) continue;
+        const off = at + ${offset};
+        const r = document.createRange();
+        r.setStart(n, off);
+        r.setEnd(n, Math.min(off + 1, n.data.length));
+        if (${JSON.stringify(blockAlign)} === "bottom") {
+          const dock = document.querySelector("#dock").getBoundingClientRect().top;
+          ${SCROLLER}.scrollTop += r.getClientRects()[0].top - (dock - 35);
+        } else {
+          n.parentElement.scrollIntoView({ block: ${JSON.stringify(blockAlign)} });
+        }
+        getSelection().collapse(n, off);
+        return r.getClientRects()[0].top;
+      }
+      throw new Error("missing text: " + ${JSON.stringify(needle)});
+    })()`);
+  const renderedCharTop = () =>
+    js<number>(`(() => {
+      const s = getSelection();
+      const r = document.createRange();
+      r.setStart(s.focusNode, s.focusOffset);
+      r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+      return r.getClientRects()[0].top;
+    })()`);
+  const renderedSuffix = (len: number) =>
+    js<string>(
+      `getSelection().focusNode.data.slice(getSelection().focusOffset, getSelection().focusOffset + ${len})`,
+    );
+  const editorCharRect = () =>
+    js<{
+      top: number;
+      bottom: number;
+      boxTop: number;
+      boxBottom: number;
+    }>(`(() => {
+      const f = ${editor};
+      const p = document.querySelector(".block-editor .overtype-preview");
+      const pos = f.selectionStart;
+      const before = f.value.slice(0, pos);
+      const lineIdx = before.split("\\n").length - 1;
+      const col = pos - (before.lastIndexOf("\\n") + 1);
+      const lines = [...p.children].flatMap((child) => {
+        if (child.matches("pre")) {
+          let start = 0;
+          return child.textContent.split("\\n").map((t) => {
+            const row = { el: child, start };
+            start += t.length + 1;
+            return row;
+          });
+        }
+        return (child.matches("ul, ol") ? [...child.children] : [child]).map((el) => ({ el, start: 0 }));
+      });
+      const row = lines[lineIdx];
+      let c = row.start + col;
+      const w = document.createTreeWalker(row.el, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (c < n.data.length) {
+          const r = document.createRange();
+          r.setStart(n, c);
+          r.setEnd(n, c + 1);
+          const rect = r.getClientRects()[0];
+          const box = f.getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, boxTop: box.top, boxBottom: box.bottom };
+        }
+        c -= n.data.length;
+      }
+      const rect = row.el.getBoundingClientRect();
+      const box = f.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, boxTop: box.top, boxBottom: box.bottom };
+    })()`);
+
+  // 1. Various Markdown constructs in the long reply: link label, bare URL after
+  //    link, fenced code block, and a line scrolled to the center or near the bottom.
+  await js(`document.fonts.ready`);
+  await selectBlock(REPLY);
+  const places: [string, number, string][] = [
+    ["PR #7", 3, "center"],
+    ["https://example.com/one", 8, "center"],
+    ["just check", 5, "center"],
+    ["Line 45.", 5, "center"],
+    ["Line 70.", 3, "bottom"],
+  ];
+  for (const [needle, offset, align] of places) {
+    await putInBlock(needle, offset, align);
+    await nextFrames();
+    const y = await renderedCharTop();
+    const expectedSuffix = needle.slice(offset);
+    await press("e");
+    await until(`document.activeElement === ${editor}`);
+    const val = await js<string>(`${editor}.value`);
+    const pos = await js<number>(`${editor}.selectionStart`);
+    expect(val.slice(pos)).toStartWith(expectedSuffix);
+    const rect = await editorCharRect();
+    expect(Math.abs(rect.top - y)).toBeLessThan(4);
+    // The cursor's character stays inside the textarea's visible box.
+    expect(rect.top).toBeGreaterThanOrEqual(rect.boxTop - 1);
+    expect(rect.bottom).toBeLessThanOrEqual(rect.boxBottom + 1);
+    await press("ESC");
+    await until(`${editor} === null`);
+    // Closing clears keys-elsewhere immediately so the rendered cursor shows,
+    // and keeps the cursor on the same character at the same height.
+    expect(
+      await js<boolean>(
+        `document.querySelector(".buffer").classList.contains("keys-elsewhere")`,
+      ),
+    ).toBe(false);
+    expect(await renderedSuffix(expectedSuffix.length)).toBe(expectedSuffix);
+    expect(Math.abs((await renderedCharTop()) - rect.top)).toBeLessThan(4);
+  }
+
+  // 2. Moving the cursor inside the block editor and closing with C-c C-k
+  //    lands the rendered cursor at the new place and height.
+  await putInBlock("Line 45.", 2, "center");
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  await press("C-n C-n C-n C-n C-a C-f C-f C-f C-f C-f");
+  const movedVal = await js<string>(`${editor}.value`);
+  const movedPos = await js<number>(`${editor}.selectionStart`);
+  expect(movedVal.slice(movedPos)).toStartWith("47.");
+  // Wait for Chrome's selectionchange task to scroll the moved cursor into view.
+  await waitFor(async () => {
+    const r = await editorCharRect();
+    return r.top >= r.boxTop - 1 && r.bottom <= r.boxBottom + 1;
+  }, "moved cursor scrolled into view");
+  const movedRect = await editorCharRect();
+  await press("C-c C-k");
+  await until(`${editor} === null`);
+  expect(await renderedSuffix(3)).toBe("47.");
+  expect(Math.abs((await renderedCharTop()) - movedRect.top)).toBeLessThan(4);
+
+  // 3. Short reply with inline code: cursor inside inline code round-trips.
+  await press("M->");
+  const codeY = await putInBlock("test-changes", 5, "center");
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  const codeVal = await js<string>(`${editor}.value`);
+  const codePos = await js<number>(`${editor}.selectionStart`);
+  expect(codeVal.slice(codePos)).toStartWith("changes`");
+  expect(Math.abs((await editorCharRect()).top - codeY)).toBeLessThan(4);
+  await press("C-c C-c");
+  await until(`${editor} === null`);
+  expect(await renderedSuffix(7)).toBe("changes");
+  expect(Math.abs((await renderedCharTop()) - codeY)).toBeLessThan(4);
+});
+
 test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
   const PROMPT_BLOCK = 3;
   const DIALOG = "rewind-dialog";

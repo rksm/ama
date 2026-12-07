@@ -17,6 +17,7 @@
 // ⋯ menu.
 
 import type { Org } from "../shared/org.ts";
+import { caretTop } from "./edit-place.ts";
 import { copyToClipboard, echo } from "./keyboard.ts";
 import { lineOf, movePlace } from "./notes-places.ts";
 import {
@@ -188,12 +189,8 @@ export function createDocument(options: {
   /** The top of the box of the source's place `pos`, from the document's top. */
   function heightOf(pos: number): number | null {
     const caret = rendered && caretOf(rendered, pos);
-    if (!caret) return null;
-    const range = document.createRange();
-    range.setStart(caret.node, caret.offset);
-    range.setEnd(caret.node, Math.min(caret.offset + 1, caret.node.length));
-    const box = range.getClientRects()[0] ?? range.getBoundingClientRect();
-    return box.top - docEl.getBoundingClientRect().top;
+    const top = caret && caretTop(caret.node, caret.offset);
+    return top === null ? null : top - docEl.getBoundingClientRect().top;
   }
 
   function anchor(): Anchor | null {
