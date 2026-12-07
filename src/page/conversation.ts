@@ -108,6 +108,7 @@ import {
   blockOfHash,
   blockPart,
   logBufferPath,
+  markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
@@ -5471,6 +5472,16 @@ export function openConversation(
       });
     }
 
+    /** w l: the Markdown link to the block that the point is in, as a quote names it. */
+    async function copyBlockLink(): Promise<void> {
+      const parts = await quoteParts(false);
+      if (parts)
+        await copyValue(
+          markdownLink(`${parts.source}, ${parts.what}`, parts.link),
+          "block's link",
+        );
+    }
+
     async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
       if (text !== null) await copyLong(text, "quote");
@@ -6851,6 +6862,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
+      "copy-block-link": () => void copyBlockLink(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {

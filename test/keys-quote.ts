@@ -271,6 +271,15 @@ test("w < copies the selected block as a quote, and the prompt box keeps its dra
   expect(await js<string>(`${box()}.value`)).toBe("My draft");
 });
 
+test("w l copies the Markdown link to the block that the point is in", async () => {
+  await open(source);
+  await press("ESC");
+  const [key] = await selected();
+  const link = await copied(() => press("w l"));
+  expect(link).toStartWith("[quote · source, reply at ");
+  expect(link).toEndWith(`]${await linkOf(source, key ?? "")}`);
+});
+
 test("w > puts the quote after the draft into this agent's prompt box, keeps the focus and the selection here, and a second w > adds its quote below", async () => {
   await open(source);
   await type("My draft");

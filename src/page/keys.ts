@@ -2185,6 +2185,7 @@ export const CONVERSATION = [
         label: "Copy linked quote of block or selection",
         keys: ["w <"],
       },
+      { name: "copy-block-link", label: "Copy block's link", keys: ["w l"] },
       { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {
         name: "copy-agent-link",
