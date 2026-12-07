@@ -119,6 +119,16 @@ afterAll(async () => {
   await session.stop();
 }, 30_000);
 
+/**
+ * Reloads the page and waits until the new page shows `ready`. The mark on
+ * the old page's window keeps its elements from counting, since
+ * location.reload() returns before the old page goes.
+ */
+async function reload(ready: string): Promise<void> {
+  await js("window.old = true; location.reload()");
+  await until(`!window.old && !!(${ready})`);
+}
+
 /** Opens the Routines page from the overview with the palette's command. */
 async function routinesPage(): Promise<void> {
   await load(base);
@@ -435,8 +445,7 @@ test("/ in the log book filters its entries by every word, the head counts them,
     expect(await focused()).not.toBe("filter");
     expect(await active()).toContain("routines-log");
 
-    await js("location.reload()");
-    await until(`document.querySelector("${entries}")`);
+    await reload(`document.querySelector("${entries}")`);
     expect(await filter()).toBe("MAIL 4c1d7b2");
     expect(await count()).toBe(1);
 
@@ -519,8 +528,7 @@ test("the log book's scope switches between the selected routine and all routine
     await until(
       `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
     );
-    await js("location.reload()");
-    await until(`document.querySelector("${LOG} #rows .entry")`);
+    await reload(`document.querySelector("${LOG} #rows .entry")`);
     expect(await scope()).toBe("all routines");
     await setWidth(420);
     expect(await named()).toBe(true);
@@ -1213,8 +1221,7 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
 
   // A new view fetches anew: a diff that fails to load says why, and the
   // next show fetches it again.
-  await js("location.reload()");
-  await until(`document.querySelector("${ran} .fold")`);
+  await reload(`document.querySelector("${ran} .fold")`);
   await js(`document.querySelector("${ran}").click()`);
   backend.fails = "ssh: no route to host";
   try {
