@@ -39,7 +39,7 @@ Steps 5 and 6 are built and joined on the branch since 2026-12-06. Four workers 
 
 Two changes followed on 2026-12-06, and both are live with the steps: links count in the notes folder (D55, 4c582bae), and a card's edit keeps its height while Copilot suggests (88a01196). Robert had seen a draft's box collapse while he typed: the measure of the box's height left the editor's frame at a height of 0, and Copilot asks for that measure each time it draws a suggestion.
 
-On 2026-12-07 Robert asked for the first part of step 7 alone: ~ama open LINK~ shows the page of an ama link in Ama, and a link type ~ama:~ for Emacs runs it ([[*Emacs]], F53). The command is live. The patch for his Emacs config waits for his word.
+On 2026-12-07 Robert asked for the first part of step 7 alone: ~ama open LINK~ shows the page of an ama link in Ama, and a link type ~ama:~ for Emacs runs it ([[*Emacs]], F53). The command is live, and the link type is in his Emacs config since the same day, on his word.
 
 * Goal
 
@@ -387,7 +387,7 @@ More rules of the routes:
 - =C-u C-c '= opens the file in Emacs at the cursor's line (D34), with =config.yaml='s ~file-opener~.
 - A link type ~ama:~ lets =C-c C-o= on a line ~AMA_SOURCE~, or on an ~ama:~ link in a note, open the conversation at its block in ama (D35, F4). It also follows a note link and a log link.
 - The link type only runs ~ama open LINK~ (=src/cli.ts=, BRIEF.org, "CLI"), which finds the link's page as a click on the link does and shows it in a new tab of Ama. So Emacs knows no address of the dashboard and no rule of a link. The command's message shows in Emacs's echo area when it fails, as for an agent that no machine has.
-- The patch for =~/.emacs.d/lisp/init-org.el= (F53). The function goes before ~(use-package org~, and the last line into that form's ~:config~. It is not in Robert's config yet: it goes in on his word.
+- The patch for =~/.emacs.d/lisp/init-org.el= (F53). The function stands before ~(use-package org~, and the last line in that form's ~:config~. It is in Robert's config since 2026-12-07, on his word (0154b8d there, not pushed). The file had changes of his own that were not committed: the commit holds only these lines, and his changes stay as they were.
 
 #+BEGIN_SRC emacs-lisp
 (defun rk/org-ama-open (path _arg)
@@ -660,7 +660,7 @@ How the work runs:
 - Needs: 5
 - Who:
 - Result:
-- [X] ~ama open LINK~, and the link type ~ama:~ for Emacs that runs it (F4, F53, [[*Emacs]]). Robert asked for this part alone on 2026-12-07. The command is live. The patch for =~/.emacs.d= is written and checked, and Robert applies it, or says so.
+- [X] ~ama open LINK~, and the link type ~ama:~ for Emacs that runs it (F4, F53, [[*Emacs]]). Robert asked for this part alone on 2026-12-07. The command is live, and the patch is in =~/.emacs.d= on his word (0154b8d there).
 - [ ] A patch for =~/.emacs.d=: the notes folder's files in ~org-id-extra-files~ (D35). Robert applies it, or says so.
 - [ ] ~POST /api/convert~ with pandoc and the options of F3, and its clear error without pandoc (D9, D43).
 - [ ] =C-c C-e= and the palette's two commands in every editor of ama (D43).
