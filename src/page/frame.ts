@@ -152,7 +152,6 @@ import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import { openRoutines } from "./routines.ts";
 import { askStartRoutine } from "./routines-forms.ts";
-import { openRoutinesLog } from "./routines-log.ts";
 import { openRoutine } from "./routines-open.ts";
 import { openSearch } from "./search.ts";
 import {
@@ -233,7 +232,6 @@ const OPENS: Record<BufferKind, Open> = {
   stats: openStats,
   quota: openQuota,
   routines: openRoutines,
-  "routines-log": openRoutinesLog,
   routine: openRoutine,
   search: openSearch,
   notes: openNotes,
@@ -1129,55 +1127,6 @@ export function followInOtherWindow(
   if (focus) enter(target);
 }
 
-/** Where only the active window shows (style.css). */
-export const ONE_WINDOW = "(max-width: 700px)";
-
-/**
- * Opens the Routines page (ROUTINES.org, D4): the Ledger and, in a window on
- * its right, the log book. The Ledger's window shows the Ledger or an opened
- * routine. When a window shows each already, the Ledger takes the keys.
- * Else the window of the one that shows, or the active window, shows the
- * log book, and a new window on its left the Ledger's page. With `toLog`,
- * the log book takes the keys instead, as the routines pages' "Log book"
- * asks, and as on a narrow screen, where only the active window shows: the
- * phone shows the log book.
- */
-export function openRoutinesPage(toLog = matchMedia(ONE_WINDOW).matches): void {
-  const find = (kinds: string[]) =>
-    windows(layout).find((window) =>
-      kinds.includes(bufferKind(bufferOf(window.address)) ?? ""),
-    );
-  const ledger = find(["routines", "routine"]);
-  const log = find(["routines-log"]);
-  if (ledger && log) {
-    enter(toLog ? log.id : ledger.id);
-    return;
-  }
-  const id = (ledger ?? log)?.id ?? active;
-  show(id, log?.address ?? "/routines/log");
-  const before = new Set(windows(layout).map((window) => window.id));
-  const next = splitBefore(layout, id, ledger?.address ?? "/routines", 0.5);
-  const made = windows(next).find((window) => !before.has(window.id));
-  setLayout(next);
-  enter(toLog || !made ? id : made.id);
-}
-
-/**
- * Shows `address` in place in each window that shows its buffer, without a
- * change of their lists, as the log book follows the Ledger's cursor
- * (routines.ts). A window that shows another buffer stays as it is.
- */
-export function followIn(address: string): void {
-  const url = addressOf(new URL(address, location.href));
-  const changed = windows(layout)
-    .filter(
-      (window) =>
-        bufferOf(window.address) === bufferOf(url) && window.address !== url,
-    )
-    .map((window) => replaceBuffer(window, url));
-  if (changed.length) setWindows(changed);
-}
-
 /**
  * The log's q: the window of `root` closes, unless it is the only window,
  * and the window after it in the order of C-x o takes the keys and, as the
@@ -1219,11 +1168,7 @@ function switchToBuffer(): void {
     "Switch to buffer",
     tab.recent,
     shownBuffers(),
-    // The page "Routines" opens as its command does, with its log book.
-    (name) =>
-      name === "/routines"
-        ? openRoutinesPage()
-        : show(active, pickedAddress(active, name)),
+    (name) => show(active, pickedAddress(active, name)),
     switchToBuffer,
   );
 }
@@ -1330,7 +1275,7 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
-  routines: () => openRoutinesPage(),
+  routines: () => show(active, "/routines"),
   "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),

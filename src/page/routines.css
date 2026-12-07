@@ -1,8 +1,41 @@
 /* The Routines pages: the Ledger (routines.ts), an opened routine
    (routines-open.ts), and the log book (routines-log.ts). style.css holds
    the colors, the themes, and the chrome. The import puts it first, and
-   @scope keeps the rules inside the pages' roots. */
+   @scope keeps the rules inside the pages' parts. */
 @import "./style.css";
+
+/* A Routines page's two parts (routines-log.ts): the Ledger or an opened
+   routine, and the log book on its right while the window is 1000 px wide
+   or more, else under it. Each part scrolls by itself, and is the
+   container that its rows fit. The part without the keys looks as a window
+   without them (style.css). */
+.routines-page {
+  display: flex;
+  overflow: hidden;
+}
+.routines-page > .part {
+  flex: 2 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.routines-page > .routines-log {
+  flex-grow: 3;
+  border-left: 1px solid var(--edge);
+}
+@container (max-width: 999px) {
+  .routines-page {
+    flex-direction: column;
+  }
+  .routines-page > .routines-log {
+    border-left: 0;
+    border-top: 1px solid var(--edge);
+  }
+}
+.routines-page > .inactive-part {
+  --selected-bar: var(--dim);
+}
 
 @scope (.routines) {
   /* An off routine has no pause: style.css's flex would show it. */
@@ -14,7 +47,7 @@
     top: 0;
     z-index: 3;
   }
-  .mode-line h1 {
+  .mode-line :is(h1, h2) {
     margin: 0;
   }
   main {
@@ -347,7 +380,7 @@
   }
 }
 
-/* The log book beside the Ledger is narrow: the time and the routine stack. */
+/* A narrow log book: the time and the routine stack. */
 @scope (.routines-log) {
   @container (max-width: 560px) {
     .entry {

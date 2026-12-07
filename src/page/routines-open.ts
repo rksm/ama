@@ -1,6 +1,7 @@
 // A routine, opened: the frame's buffer at /routines/<machine>/<name>
 // (ROUTINES.org, "The pages"). RET on a row of the Ledger shows it in the
-// Ledger's window, and the log book beside it follows it. It shows the
+// Ledger's window, and the log book, the page's other part
+// (routines-log.ts), shows this routine. It shows the
 // routine's settings as segments, the trial's switch, the funnel of the
 // last 7 days by stage with the reasons of each drop, the last checks with
 // the reason of each that did not run, the script changes that wait for
@@ -17,7 +18,6 @@ import type { Change } from "../server/state.ts";
 import {
   type CheckLine,
   keeperId,
-  logAddress,
   missingLimits,
   type RoutineView,
   waitNote,
@@ -30,11 +30,9 @@ import {
 import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
-  followIn,
   go,
   openAllNotes,
   openAllPins,
-  openRoutinesPage,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -55,6 +53,7 @@ import {
   talkToKeeper,
   toggleTrial,
 } from "./routines-actions.ts";
+import { routinesPage } from "./routines-log.ts";
 import {
   batchNote,
   clock,
@@ -82,7 +81,6 @@ const MARKUP = `
       <button type="button" class="segment" data-command="pause-routine" id="pause"></button>
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="talk-to-keeper">keeper <kbd data-key="talk-to-keeper"></kbd></button>
-      <button type="button" class="segment" data-command="show-log-book" title="Show the log book beside the routine, and go to it">log book <kbd data-key="show-log-book"></kbd></button>
     </span>
   </nav>
 </header>
@@ -101,23 +99,24 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     .split("/")
     .map(decodeURIComponent);
   const key = `${machine}/${name}`;
-  const views = new Set<{ changed(change?: Change): void }>();
+  const views = new Set<{
+    changed(change?: Change): void;
+    activated(): void;
+  }>();
 
   function view(
-    root: HTMLElement,
+    pageRoot: HTMLElement,
     signal: AbortSignal,
     start: ViewStart,
   ): ViewHandle {
-    root.classList.add("routines", "routine-open");
+    const parts = routinesPage(pageRoot, signal, start);
+    // The routine's part is the root of its markup and its keys.
+    const root = parts.main;
+    root.classList.add("routine-open");
     root.innerHTML = MARKUP;
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const body = find("body");
-    // The log book beside shows this routine (D4), once the frame mounted
-    // this view: a change of the windows now would mount it again.
-    queueMicrotask(() => {
-      if (!signal.aborted) followIn(logAddress(key));
-    });
 
     function render(): void {
       const view = routineOf(key);
@@ -477,7 +476,6 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       ),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
-      "show-log-book": () => openRoutinesPage(true),
       quit: () => go(root, "/routines"),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -498,10 +496,12 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         run: RUN,
         items: ".line[data-key]",
         dialogKey: confirmDialogKey,
+        ...parts.keys,
       },
       signal,
     );
     bindKeys(savedKeys("routines"), savedKeys("palette"));
+    const log = parts.logBook(key);
 
     body.addEventListener(
       "click",
@@ -531,12 +531,14 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         if (change?.type === "routines" || change?.type === "agents") render();
         if (change?.type === "config")
           bindKeys(change.config.keys.routines, change.config.keys.palette);
+        log.changed(change);
       },
+      activated: () => log.activated(),
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
     render();
-    return { snapshot: () => undefined, restored: Promise.resolve() };
+    return parts.handle;
   }
 
   return {
@@ -546,6 +548,9 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     snapshot: () => undefined,
     changed: (change) => {
       for (const view of views) view.changed(change);
+    },
+    activated: () => {
+      for (const view of views) view.activated();
     },
   };
 }

@@ -2819,11 +2819,6 @@ export const ROUTINES = [
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
       {
-        name: "show-log-book",
-        label: "Show log book beside the Ledger, and go to it",
-        keys: ["l"],
-      },
-      {
         name: "quit",
         label: "Go back: to the Ledger, or from it to the overview",
         keys: ["q"],
@@ -2838,8 +2833,8 @@ export const ROUTINES = [
 ] as const satisfies Table;
 
 /**
- * The bindings of the routines' log book (routines-log.ts). The selected
- * item is an entry or a day's quiet line.
+ * The bindings of the routines' log book, the Routines page's other part
+ * (routines-log.ts). The selected item is an entry or a day's quiet line.
  */
 export const ROUTINES_LOG = [
   {

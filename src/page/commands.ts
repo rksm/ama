@@ -609,7 +609,6 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },
   "undo-change": { mx: "routine-undo-change", section: "Routines" },
   "routine-start": { mx: "routine-start", section: "Routines" },
-  "show-log-book": { mx: "routine-log-book", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
