@@ -2853,6 +2853,12 @@ export const ROUTINES = [
         keys: [],
       },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      { name: "rename-routine", label: "Rename routine", keys: [] },
+      {
+        name: "remove-routine",
+        label: "Remove routine, after a confirm",
+        keys: [],
+      },
       {
         name: "open-link",
         label: "Open a file or folder of the routine",

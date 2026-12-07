@@ -1,7 +1,7 @@
 // What Robert does to a routine from the Routines pages (ROUTINES.org, "The
 // pages"): pause or resume it, run it now, switch its trial, pick or clear
-// its approver, answer a
-// script change, talk to its keeper, and read its machine's timer log. Each action goes to the server's
+// its approver, answer a script change, talk to its keeper, remove it, and
+// read its machine's timer log. Its rename is a form (routines-forms.ts). Each action goes to the server's
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
@@ -13,12 +13,13 @@ import { keeperId, routineKey } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { logHref } from "./agent-links.ts";
 import { getJson, postJson } from "./agent-panel.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import { followInOtherWindow, go } from "./frame.ts";
 import { echo, openLinks } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 import { routineFiles } from "./routines-text.ts";
 import { savedOpenFiles } from "./start.ts";
-import { store } from "./store.ts";
+import { apply, store } from "./store.ts";
 
 const HOUR = 3_600_000;
 
@@ -300,6 +301,43 @@ export function clearApprover(view: RoutineView, signal: AbortSignal): void {
 export function runNow(view: RoutineView, signal: AbortSignal): void {
   if (!isOn(view, signal)) return;
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
+}
+
+/**
+ * Removes the routine on its machine (`ama routine remove`) after Robert's
+ * yes to what goes and what stays. `after` runs once it is gone, such as
+ * the opened routine's way back to the Ledger.
+ */
+export async function removeRoutine(
+  view: RoutineView,
+  signal: AbortSignal,
+  after: () => void = () => {},
+): Promise<void> {
+  const yes = await askConfirm(
+    {
+      question: `Remove the routine ${view.name}?`,
+      title: `${view.name} on ${view.machine}`,
+      detail:
+        "Its folder goes in one commit, which git can take back, with what git does not track in it, such as state/, and its listener stops. ama keeps its record aside, so its cost still counts on the stats page. The conversations of its runs and its keeper stay until you forget them.",
+      yes: "Remove",
+    },
+    signal,
+  );
+  if (!yes) return;
+  echo(`Removing ${view.name}…`, false, signal);
+  try {
+    const json = await postJson<RoutinesJson>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/remove`,
+      {},
+      signal,
+    );
+    // The Ledger, and the address that said "removed", know it at once.
+    apply({ type: "routines", routines: json });
+    echo(`Removed ${view.name}`, false, signal);
+    after();
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+  }
 }
 
 /** Whether the routine's keeper, by its fixed ID (D2), is open on its machine. */

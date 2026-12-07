@@ -610,6 +610,8 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "pick-approver": { mx: "routine-pick-approver", section: "Routines" },
   "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
   "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
+  "rename-routine": { mx: "routine-rename", section: "Routines" },
+  "remove-routine": { mx: "routine-remove", section: "Routines" },
   "open-run": { mx: "routine-open-run", section: "Routines" },
   "answer-entry": { mx: "routine-answer", section: "Routines" },
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },

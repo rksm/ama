@@ -359,3 +359,41 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
     "#!/bin/sh\necho new\n",
   );
 }, 240_000);
+
+// Last, since it renames errand.
+test("a rename from the page moves the routine on the machine, and its runs from before still open", async () => {
+  await load(new URL("routines/local/errand", base).href);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "errand"`,
+  );
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-rename");
+  await press("RET");
+  await until(`document.getElementById("routine-rename-dialog").open`);
+  await type("errands");
+  await press("RET");
+  await slowly(`location.pathname === "/routines/local/errands"`);
+  const view = await routineView("errands");
+  expect(view?.record?.formerNames?.map((f) => f.name)).toEqual(["errand"]);
+  expect(view?.runs.map((r) => r.agent)).toContain("errand-r1");
+  expect(await routineView()).toBeUndefined();
+  const repo = process.env.AMA_ROUTINES_DIR ?? "";
+  expect(await Bun.$`git -C ${repo} ls-tree --name-only HEAD`.text()).toContain(
+    "errands\n",
+  );
+
+  // The log book's "open run" of a run from before the rename opens its
+  // agent, which keeps the old name.
+  await load(new URL("routines/log#routine=local/errands", base).href);
+  const ran = `${LOG} #rows .entry.k-run [data-act='open-run']`;
+  await until(`document.querySelector("${ran}")`);
+  await js(`document.querySelector("${ran}").click()`);
+  await until(`/\\/errand-r\\d+$/.test(location.pathname)`);
+
+  // The old address says where the routine went.
+  await load(new URL("routines/local/errand", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("errand is now errands")`,
+  );
+});

@@ -24,6 +24,7 @@ import {
   routineKey,
   waitNote,
 } from "../view/routines.ts";
+import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   go,
@@ -42,6 +43,7 @@ import {
   pauseOrResume,
   pickApprover,
   reloadRoutines,
+  removeRoutine,
   routineOf,
   runNow,
   showTimerLog,
@@ -49,6 +51,7 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
+import { renameRoutine } from "./routines-forms.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
 import {
   batchNote,
@@ -289,6 +292,10 @@ export function openRoutines(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "rename-routine": withRoutine((view) =>
+        renameRoutine(root, view, signal),
+      ),
+      "remove-routine": withRoutine((view) => void removeRoutine(view, signal)),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-timer-log": () => showTimerLog(root, selected()),
@@ -312,6 +319,8 @@ export function openRoutines(
         place,
         run: RUN,
         items: "#rows .routine[data-key]",
+        // y and n answer the confirm of remove-routine.
+        dialogKey: confirmDialogKey,
         // The log book follows the cursor.
         onSelect: (key) => log.follow(key ?? null),
         ...parts.keys,
