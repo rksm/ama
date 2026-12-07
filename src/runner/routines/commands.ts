@@ -171,7 +171,7 @@ export const USAGE = `Usage:
       past those three, and tells Robert once a day of the runs and once a
       week of the dollars and of each share that it passed. A limit that
       ROUTINE.md lacks, or that cannot be checked, holds it either way, and
-      the limits per run hold each run.
+      the limits per run hold each run. A run cannot switch them.
   ama routine approver NAME MODEL EFFORT
   ama routine approver NAME none
       Sets the routine's own approver of its script changes, such as opus
@@ -545,11 +545,13 @@ const COMMANDS: Record<string, Command> = {
     });
   },
 
-  async limits(m, _values, positionals) {
+  async limits(m, _values, positionals, env) {
     const [given, mode, ...extra] = positionals;
     if (mode !== "soft" && mode !== "hard")
       throw new UsageError("give soft or hard after the routine's name");
     const name = oneName(m, [given ?? "", ...extra]);
+    // A run must not loosen the limits on its own routine.
+    refuseRun(env, "switch its routine's limits");
     return change(m, name, `limits-${mode}`, (record) => {
       record.soft = mode === "soft";
       // The next tick holds a hard routine that passed a limit; until then it warns no more.
@@ -572,14 +574,8 @@ const COMMANDS: Record<string, Command> = {
         "give a model and an effort, such as opus high, or none, after the routine's name",
       );
     const name = oneName(m, [given ?? ""]);
-    // A run must not pick who approves its own script changes. Its record
-    // is out of a sandboxed run's reach, as the trial's switch is; this
-    // stops a run outside the sandbox too.
-    // lessismore: a run that clears the variable, or goes through
-    // --machine, passes. Revisit when a run outside the sandbox gets a
-    // guard of its own commands.
-    if (env.AMA_ROUTINE_OUTBOX)
-      throw new Error("a run cannot set its routine's approver");
+    // A run must not pick who approves its own script changes.
+    refuseRun(env, "set its routine's approver");
     return change(m, name, "approver", (record) => {
       record.approver = chosen;
       return chosen
@@ -1093,6 +1089,18 @@ async function onceCommand(args: string[], env: Env): Promise<number> {
     throw new UsageError(errorMessage(err));
   }
   return once(key as string, command, env);
+}
+
+/**
+ * Refuses a run's call of a switch that only Robert flips, such as its
+ * routine's approver or limits. The record is out of a sandboxed run's
+ * reach, as the trial's switch is; this stops a run outside the sandbox too.
+ * lessismore: a run that clears the variable, or goes through --machine,
+ * passes. Revisit when a run outside the sandbox gets a guard of its own
+ * commands.
+ */
+function refuseRun(env: Env, what: string): void {
+  if (env.AMA_ROUTINE_OUTBOX) throw new Error(`a run cannot ${what}`);
 }
 
 /** The one routine that the positionals name, which must have its folder. */

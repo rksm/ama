@@ -229,6 +229,17 @@ test("the routine's own approver wins over config.yaml's, which holds for a rout
   ]);
 });
 
+test("ama routine limits refuses a run, as approver does", async () => {
+  const limits = (env = m.env) =>
+    routineCommand(["limits", "bike-watch", "soft"], env);
+  const soft = async () => (await readRoutineRecord(ctx().state))?.soft;
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  expect(await limits({ ...m.env, AMA_ROUTINE_OUTBOX: "/outbox" })).toBe(1);
+  expect(await soft()).toBeUndefined();
+  expect(await limits()).toBe(0);
+  expect(await soft()).toBe(true);
+});
+
 test("disallow commits from HEAD, and refuses a folder's ROUTINE.md that cannot take the change", async () => {
   const file = join(m.repo, "bike-watch", "ROUTINE.md");
   const allowed = ROUTINE.replace(
