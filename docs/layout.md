@@ -76,7 +76,7 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 
 `src/runner/routines/`, one line per file:
 
-- `commands.ts`: `ama routine` and its usage text. A run's own commands (`done`, `tell`, `once`, `change`) only write a request into the run's outbox.
+- `commands.ts`: `ama routine` and its usage text. A run's own commands (`done`, `tell`, `once`, `change`) only write a request into the run's outbox. `tell --file` and `done --file` take their text from a file in the run's `notes/`, which `AMA_ROUTINE_FOLDER` names, and remove it.
 - `files.ts`: the repo, a new routine's subfolder, the readers of `ROUTINE.md` and `SANDBOX.yaml` (errors name the line), and the copy of the scripts of the last commit.
 - `git.ts`: git in the repo, with literal paths, ama's own identity, the repo's lock, and the commits from an index of ama's own.
 - `store.ts`: ama's record of a routine in the state folder (see below), with the lock, whole-file writes, and added lines.
