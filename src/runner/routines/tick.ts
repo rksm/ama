@@ -15,6 +15,14 @@
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
 //
+// The tick's log (ROUTINES.org, "The tick's log") says what it did for each
+// routine, one line each: the log book's entries that it wrote, such as a
+// run's end or a message, its check, why events wait, a run that started,
+// and each problem that started or ended. A tick that does nothing prints
+// nothing. The lines go to stderr, which the timer's unit sends to the
+// journal on Linux and to its log file on macOS (nix/module.nix); ama reads
+// them from there (ama logs routines/MACHINE).
+//
 // The tick sees a routine only as of the repo's last commit (P27): it reads
 // ROUTINE.md and SANDBOX.yaml from there, and runs watch and listen from a
 // copy of that commit's scripts (scriptCopy), so a file that a run planted
@@ -24,7 +32,8 @@
 // at any point leaves the seen-list to make a second look harmless, and the
 // run's fixed ID to keep its start from running twice.
 
-import { existsSync } from "node:fs";
+import { existsSync, fstatSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
@@ -32,8 +41,10 @@ import {
   type EventLine,
   failureWait,
   type LogEntry,
+  logEntryText,
   type RoutineEvent,
   type RoutineRecord,
+  type RoutineSettings,
   routineNameError,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
@@ -70,6 +81,7 @@ import {
   addSeen,
   crashPoint,
   dropTaken,
+  LOG,
   listRecords,
   readRoutineRecord,
   readRuns,
@@ -141,13 +153,13 @@ export async function tick(
     } catch (err) {
       // Such as a lock that flock cannot take.
       const line = `${name}: ${errorMessage(err)}`;
-      console.error(line);
+      say(m.env, line, true);
       started.push(line);
     }
   }
   await seams.digest(m).catch((err) => {
     const line = `digest: ${errorMessage(err)}`;
-    console.error(line);
+    say(m.env, line, true);
     started.push(line);
   });
   return started;
@@ -169,13 +181,64 @@ export async function tickRoutine(
   return withLock(ctx.state, async () => {
     const record = await readRoutineRecord(ctx.state);
     if (!record) return [];
+    const book = join(ctx.state, LOG);
+    const logged = await fileSize(book);
+    const said: string[] = [];
     try {
-      await tickOn(m, ctx, record, seams, run);
+      await tickOn(m, ctx, record, seams, run, said);
     } catch (err) {
       ctx.problems.push(errorMessage(err));
     }
+    // The log book's new entries came first, such as a run's end at step 1.
+    for (const entry of await entriesAfter(book, logged))
+      say(ctx.env, `${name}: ${logEntryText(entry)}`);
+    for (const line of said) say(ctx.env, `${name}: ${line}`);
     return reportProblems(ctx);
   });
+}
+
+/**
+ * Prints one line of the tick's log on stderr. The journal stamps each line
+ * and reads a problem's level from its "<3>" (sd-daemon(3)); launchd's log
+ * file and a terminal get the time and "ERROR" in the line, which ama's
+ * log reader takes in the same way (parseLogLine in src/runner/logs.ts).
+ */
+function say(env: Env, line: string, problem = false): void {
+  if (journaled(env)) console.error(problem ? `<3>${line}` : line);
+  else
+    console.error(
+      `${new Date().toISOString()} ${problem ? "ERROR " : ""}${line}`,
+    );
+}
+
+/** Whether stderr is the journal's stream, as systemd.exec(5) says to check. */
+function journaled(env: Env): boolean {
+  const [dev, ino] = (env.JOURNAL_STREAM ?? "").split(":");
+  if (!dev || !ino) return false;
+  try {
+    const s = fstatSync(2);
+    return String(s.dev) === dev && String(s.ino) === ino;
+  } catch {
+    return false;
+  }
+}
+
+const fileSize = (file: string) =>
+  stat(file).then(
+    (s) => s.size,
+    () => 0,
+  );
+
+/** The log book's entries after its first `bytes`, which the caller's lock kept from other writers. */
+async function entriesAfter(file: string, bytes: number): Promise<LogEntry[]> {
+  const text = await Bun.file(file)
+    .slice(bytes)
+    .text()
+    .catch(() => "");
+  return text
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as LogEntry);
 }
 
 /**
@@ -186,7 +249,7 @@ export async function tickRoutine(
  */
 // lessismore: a problem of a step that a tick skipped, such as the triage
 // of a paused routine, prints as ended, and again as started later.
-// Revisit when these lines go anywhere but stderr.
+// Revisit when Robert finds such pairs in the tick's log confusing.
 async function reportProblems(ctx: RoutineContext): Promise<string[]> {
   const file = join(ctx.state, "problems");
   const before: string[] = await Bun.file(file)
@@ -195,8 +258,8 @@ async function reportProblems(ctx: RoutineContext): Promise<string[]> {
   const now = [...new Set(ctx.problems)];
   const started = now.filter((p) => !before.includes(p));
   const ended = before.filter((p) => !now.includes(p));
-  for (const p of started) console.error(`${ctx.name}: ${p}`);
-  for (const p of ended) console.error(`${ctx.name}: ended: ${p}`);
+  for (const p of started) say(ctx.env, `${ctx.name}: ${p}`, true);
+  for (const p of ended) say(ctx.env, `${ctx.name}: ended: ${p}`);
   if (started.length > 0 || ended.length > 0) await writeWhole(file, now);
   return started.map((p) => `${ctx.name}: ${p}`);
 }
@@ -207,6 +270,8 @@ async function tickOn(
   first: RoutineRecord,
   seams: Seams,
   run: EventLine | null,
+  /** The tick's log lines of the routine, without its name. */
+  said: string[],
 ): Promise<void> {
   const name = ctx.name;
   let record = first;
@@ -256,11 +321,13 @@ async function tickOn(
     let failure: string | null = null;
     if (typeof listener === "object") {
       failure = listener.ended.trim().slice(-500) || "it ended";
-      await addCheck(ctx.state, {
+      const line: CheckLine = {
         ...checkLine(now, now, 0),
         outcome: "failed",
         failure: { kind: "listener", detail: failure },
-      });
+      };
+      await addCheck(ctx.state, line);
+      said.push(checkText(line));
     }
     // A listener that runs on is the check that works of a routine without a watch script.
     if (
@@ -297,7 +364,11 @@ async function tickOn(
   ) {
     const planned = record.nextCheck;
     const missed = missedChecks(planned, settings.every, now);
-    if (missed) await addCheck(ctx.state, skippedLine(planned, now, missed));
+    if (missed) {
+      const line = skippedLine(planned, now, missed);
+      await addCheck(ctx.state, line);
+      said.push(checkText(line));
+    }
     let failure: string | null = null;
     let ms = 0;
     if (hasWatch) {
@@ -426,36 +497,50 @@ async function tickOn(
   await addEvents(ctx.state, decided);
   if (inbox.length > 0) await dropTaken(ctx.state);
 
-  // 6 and 7. The batch, and the run within the limits of step 5. No run
-  // starts by itself while the keeper is open: it edits the folder, and ama
-  // counts each change in the folder at a run's end as the run's (commitRun).
-  if (
-    record.openRun === null &&
-    record.waiting.length > 0 &&
-    (run !== null ||
-      (!paused &&
-        batchOver(record, settings, now) &&
-        record.limit === null &&
-        !(await keeperHolds(ctx, record, seams))))
-  ) {
+  // 6 and 7. The batch, and the run within the limits of step 5 (whyWait).
+  // The line of the check goes before the run's line (step 8).
+  const checkAt = said.length;
+  const held = record.waiting.length + record.pending.length;
+  const holds =
+    held > 0
+      ? await whyWait(ctx, record, settings, paused, run, seams, now)
+      : null;
+  if (record.waiting.length > 0 && holds === null) {
     // The events stay waiting: the record above holds them.
     const refused = testHarnessRefusal(ctx.session, ctx.env, settings);
     if (refused) throw new Error(refused);
+    const events = record.waiting.length;
     record = await startRun(ctx, record, settings, sandbox, seams, now);
     if (check) check.woke = record.openRun;
+    said.push(`run ${record.openRun} started with ${events} events`);
+  } else if (holds !== null && (sorted.fresh.length > 0 || run !== null)) {
+    // Once when events come, not at each tick that they wait.
+    said.push(
+      `${held === 1 ? "1 event waits" : `${held} events wait`}: ${holds}`,
+    );
   }
   await writeRoutineRecord(ctx.state, record);
 
-  // 8. The line of the check.
+  // 8. The line of the check, and the inbox's events that came without one.
+  const counts = {
+    events: items.length,
+    seen: sorted.seen,
+    dropped: sorted.drops,
+    triaged,
+    triageFailed: failed.length,
+    passed: passed.length,
+    urgent: sorted.fresh.filter((e) => e.urgent).length,
+  };
   if (check) {
-    check.events = items.length;
-    check.seen = sorted.seen;
-    check.dropped = sorted.drops;
-    check.triaged = triaged;
-    check.triageFailed = failed.length;
-    check.passed = passed.length;
-    check.urgent = sorted.fresh.filter((e) => e.urgent).length;
+    Object.assign(check, counts);
     await addCheck(ctx.state, check);
+    said.splice(checkAt, 0, checkText(check));
+  } else if (inbox.length > 0) {
+    said.splice(
+      checkAt,
+      0,
+      checkText({ ...checkLine(now, now, 0), ...counts }, "inbox"),
+    );
   }
 
   // lessismore: reads every run's file at each tick of a routine with
@@ -468,6 +553,67 @@ async function tickOn(
       now,
     );
   }
+}
+
+/**
+ * Why the routine's events start no run at this tick, or null when a run
+ * may start: the same rules as the start's, and the words that the tick's
+ * log says. Robert's "run now" waits only for an open run.
+ */
+async function whyWait(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  settings: RoutineSettings,
+  paused: boolean,
+  run: EventLine | null,
+  seams: Seams,
+  now: number,
+): Promise<string | null> {
+  if (record.openRun !== null) return `run ${record.openRun} is open`;
+  if (run !== null) return null;
+  if (paused) return "the routine is paused";
+  if (record.limit !== null) return record.limit;
+  // Events that only wait for the triage's next tick need no reason.
+  const first = record.waiting[0];
+  if (!first) return null;
+  if (!batchOver(record, settings, now))
+    return `the batch until ${clockOf(first.at + settings.gate.batch)}`;
+  // No run starts by itself while the keeper is open: it edits the folder,
+  // and ama counts each change in the folder at a run's end as the run's
+  // (commitRun).
+  if (await keeperHolds(ctx, record, seams)) return "its keeper is open";
+  return null;
+}
+
+/** The local time of day as HH:MM. */
+function clockOf(time: number): string {
+  const d = new Date(time);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * A check as one line of the tick's log, in the words of the routine's
+ * page (checkText in src/page/routines-open.ts), with each count.
+ */
+function checkText(c: CheckLine, what = "check"): string {
+  if (c.outcome === "skipped") return `${what} skipped: ${c.skipped ?? ""}`;
+  if (c.outcome === "failed") {
+    const detail = (c.failure?.detail ?? "").replace(/\s+/g, " ").trim();
+    return `${what} failed: ${c.failure?.kind ?? ""}: ${detail.length > 300 ? `${detail.slice(0, 299)}…` : detail}`;
+  }
+  const reasons = (by: Record<string, number>) =>
+    Object.entries(by)
+      .map(([reason, n]) => `${reason} (${n})`)
+      .join(", ");
+  const parts = [`${what}: ${c.events} events`, `${c.events - c.seen} new`];
+  if (Object.keys(c.dropped).length)
+    parts.push(`dropped: ${reasons(c.dropped)}`);
+  if (Object.keys(c.triaged).length)
+    parts.push(`triaged: ${reasons(c.triaged)}`);
+  if (c.triageFailed) parts.push(`${c.triageFailed} wait for the triage`);
+  parts.push(`${c.passed} passed`);
+  if (c.woke !== null) parts.push(`woke run ${c.woke}`);
+  return parts.join(" · ");
 }
 
 function checkLine(planned: number, now: number, ms: number): CheckLine {
