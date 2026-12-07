@@ -108,6 +108,7 @@ import {
   blockOfHash,
   blockPart,
   logBufferPath,
+  markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
@@ -170,7 +171,6 @@ import {
 } from "./close-dialog.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
-import { copyLines } from "./copilot.ts";
 import {
   type DockManual,
   type DockPane,
@@ -180,6 +180,14 @@ import {
   planDock,
   type ResizablePane,
 } from "./dock-height.ts";
+import {
+  alignInlineEditor,
+  alignRendered,
+  blurEditor,
+  editorAnchor,
+  focusEditor,
+  renderedAnchor,
+} from "./edit-place.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFamilyOf, watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
@@ -230,10 +238,12 @@ import {
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
+import { mapMarkdown } from "./markdown-map.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import { managesMcp, openAgentMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
+import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
 import {
   createPinBox,
@@ -5462,6 +5472,16 @@ export function openConversation(
       });
     }
 
+    /** w l: the Markdown link to the block that the point is in, as a quote names it. */
+    async function copyBlockLink(): Promise<void> {
+      const parts = await quoteParts(false);
+      if (parts)
+        await copyValue(
+          markdownLink(`${parts.source}, ${parts.what}`, parts.link),
+          "block's link",
+        );
+    }
+
     async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
       if (text !== null) await copyLong(text, "quote");
@@ -5601,57 +5621,25 @@ export function openConversation(
       box.prepend(text.completion.node);
       text.editor.setValue(entry.text);
       text.box.readOnly = refusal !== null;
-      // The page keeps what it showed: the line of the text at the reading
-      // area's top stays in place. The anchor is the block that holds it, or
-      // the text's start, and the line where it starts (markdown.ts).
+      // Keep the rendered cursor's place and its line's viewport height across
+      // the switch into Markdown source (unified with notes, D19). When the
+      // cursor is scrolled out of view, anchor on the first visible text.
       const area = readingArea();
       const rendered = nodes
         .get(key)
         ?.node.querySelector<HTMLElement>(":scope > .markdown");
-      let anchor = rendered && {
-        line: 0,
-        y: rendered.getBoundingClientRect().top,
-      };
-      for (const part of rendered?.querySelectorAll<HTMLElement>(
-        "[data-line]",
-      ) ?? []) {
-        const y = part.getBoundingClientRect().top;
-        if (y > area.top) break;
-        anchor = { line: Number(part.dataset.line), y };
-      }
+      const before = rendered
+        ? renderedAnchor(mapMarkdown(rendered, entry.text), area)
+        : { cursor: null, anchor: null };
+      const caret = before.anchor?.pos ?? before.cursor ?? 0;
       blockEditor = { key, entry, box, text, refusal, busy: null };
-      let caret = 0;
       hold(() => {
         mountEditor();
-        if (!anchor) return;
-        // A text taller than the editor scrolls inside it, so that the
-        // editor starts at the area's top at the highest, as far as its
-        // height lets it. The page then moves the anchor's line back to
-        // where its block stood.
-        const lines = copyLines(text.editor.preview);
-        const top = text.box.getBoundingClientRect().top;
-        const line = lines[anchor.line]?.element.getBoundingClientRect().top;
-        const offset = (line ?? top) - top;
-        text.box.scrollTop = Math.max(top, area.top) + offset - anchor.y;
-        text.editor.preview.scrollTop = text.box.scrollTop;
-        view.scrollTop += top + offset - anchor.y - text.box.scrollTop;
-        // The cursor starts on the first line in view, so the first key does
-        // not scroll away.
-        const visible = Math.max(
-          area.top,
-          text.box.getBoundingClientRect().top,
-        );
-        const first = lines.findIndex(
-          (line) => line.element.getBoundingClientRect().top >= visible - 1,
-        );
-        for (const line of text.box.value
-          .split("\n")
-          .slice(0, Math.max(first, 0)))
-          caret += line.length + 1;
-      });
-      // A restore in a window that is not active takes no focus (frame.ts).
-      if (inActiveWindow(root)) text.box.focus({ preventScroll: true });
-      text.box.setSelectionRange(caret, caret);
+        // A restore in a window that is not active takes no focus (frame.ts).
+        if (inActiveWindow(root)) focusEditor(text.box);
+        text.box.setSelectionRange(caret, caret);
+        if (before.anchor) alignInlineEditor(text, before.anchor, view, area);
+      }, false);
     }
 
     /** Puts the open editor into its block's node, also after a render built the node again. */
@@ -5678,11 +5666,15 @@ export function openConversation(
         editorHadFocus = true;
     }
 
-    /** Closes the block editor. Its block shows its text again and keeps the selection. */
+    /** Closes the block editor. Its block shows its text again, with the cursor and its line in place (D19). */
     function closeEditor(): void {
       if (!blockEditor) return;
-      const { key, box, text } = blockEditor;
+      const { key, entry, box, text } = blockEditor;
+      const hadFocus = box.contains(document.activeElement);
+      const edited = text.box.value;
+      const from = editorAnchor(text, readingArea());
       blockEditor = null;
+      blurEditor(box);
       const shown =
         box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
       if (shown) shown.hidden = false;
@@ -5690,7 +5682,19 @@ export function openConversation(
       // Ends Copilot's pending request, and OverType's hold on the element.
       text.reset();
       text.destroy();
-      select(key);
+      const moved = movePlace(edited, entry.text);
+      hold(() => {
+        select(key);
+        if (!shown || !hadFocus) return;
+        const map = mapMarkdown(shown, entry.text);
+        alignRendered(
+          map,
+          view,
+          moved(from.cursor),
+          from.anchor && { pos: moved(from.anchor.pos), y: from.anchor.y },
+          (caret) => point.put([caret.node, caret.offset]),
+        );
+      }, false);
     }
     signal.addEventListener("abort", () => {
       blockEditor?.text.reset();
@@ -6000,7 +6004,12 @@ export function openConversation(
       selected: string | undefined;
       /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
       top: { key: string; y: number } | null;
-      editor: { key: string; text: string } | null;
+      editor: {
+        key: string;
+        text: string;
+        selection?: [number, number];
+        scroll?: number;
+      } | null;
       /** A card's open edit (cards.ts). */
       card: SavedCardEdit | null;
     }
@@ -6022,6 +6031,11 @@ export function openConversation(
         editor: blockEditor && {
           key: blockEditor.key,
           text: blockEditor.text.box.value,
+          selection: [
+            blockEditor.text.box.selectionStart,
+            blockEditor.text.box.selectionEnd,
+          ],
+          scroll: blockEditor.text.scrollTop,
         },
         card: cards.snapshot(),
       };
@@ -6848,6 +6862,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
+      "copy-block-link": () => void copyBlockLink(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
@@ -7240,7 +7255,14 @@ export function openConversation(
       if (last.editor) {
         select(last.editor.key);
         openEditor();
-        blockEditor?.text.editor.setValue(last.editor.text);
+        if (blockEditor) {
+          blockEditor.text.editor.setValue(last.editor.text);
+          blockEditor.text.fit();
+          if (last.editor.selection)
+            blockEditor.text.box.setSelectionRange(...last.editor.selection);
+          if (last.editor.scroll !== undefined)
+            blockEditor.text.scrollTop = last.editor.scroll;
+        }
       }
       if (last.selected) select(last.selected);
       await restoreDialog(root);

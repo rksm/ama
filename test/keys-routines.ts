@@ -233,6 +233,85 @@ test("s-f and s-b step between the parts side by side, s-n and s-p stacked, and 
   }
 });
 
+test("a drag of the divider between the parts resizes them, the part with the keys keeps them, a reload keeps the size, and a double click puts it back at 2:3", async () => {
+  await setWidth(1400);
+  try {
+    await routinesPage();
+    const DIVIDER = `document.querySelector(".window.active .part-divider")`;
+    const size = (part: string, side: "width" | "height") =>
+      js<number>(
+        `document.querySelector(".window.active ${part}").getBoundingClientRect().${side}`,
+      );
+    /** The Ledger's share of the two parts. */
+    const share = async (side: "width" | "height" = "width") => {
+      const ledger = await size(LEDGER, side);
+      return ledger / (ledger + (await size(LOG, side)));
+    };
+    const middle = () =>
+      js<{ x: number; y: number }>(
+        `(() => { const b = ${DIVIDER}.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+      );
+    const mouse = (
+      type: "mousePressed" | "mouseMoved" | "mouseReleased",
+      x: number,
+      y: number,
+      clickCount = 1,
+    ) =>
+      cdp("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount,
+      });
+    async function drag(dx: number) {
+      const { x, y } = await middle();
+      await mouse("mousePressed", x, y);
+      await mouse("mouseMoved", x + dx / 2, y);
+      await mouse("mouseMoved", x + dx, y);
+      await mouse("mouseReleased", x + dx, y);
+    }
+
+    expect(await share()).toBeCloseTo(0.4, 1);
+    const attribute = (name: string) =>
+      js<string>(`${DIVIDER}.getAttribute("${name}")`);
+    expect(await attribute("role")).toBe("separator");
+    expect(await attribute("aria-orientation")).toBe("vertical");
+    await press("s-f");
+    await drag(200);
+    const dragged = await share();
+    expect(dragged).toBeGreaterThan(0.5);
+    expect(await active()).toContain("routines-log");
+    // The Ledger keeps 480 px.
+    await drag(-500);
+    expect(await size(LEDGER, "width")).toBeGreaterThanOrEqual(480);
+    await drag(200);
+    const kept = await share();
+
+    await js("location.reload()");
+    await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+    await until(`${DIVIDER}?.classList.contains("row")`);
+    expect(await share()).toBeCloseTo(kept, 2);
+
+    // Stacked, the divider lies across, with a share of its own.
+    await setWidth(900);
+    expect(await attribute("aria-orientation")).toBe("horizontal");
+    expect(await share("height")).toBeCloseTo(0.4, 1);
+
+    await setWidth(1400);
+    const { x, y } = await middle();
+    await mouse("mousePressed", x, y);
+    await mouse("mouseReleased", x, y);
+    await mouse("mousePressed", x, y, 2);
+    await mouse("mouseReleased", x, y, 2);
+    expect(await share()).toBeCloseTo(0.4, 1);
+  } finally {
+    await js(`localStorage.removeItem("ama-routines-split")`);
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("the window keeps the log book's keys and place while it shows another buffer, and an opened routine's log book shows its routine, with q back to the Ledger", async () => {
   await setWidth(900);
   try {
@@ -677,7 +756,7 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
   expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });
 
-test("an opened routine lists the events that wait and the newest decided, RET shows an event's line and opens the run that it woke, and a check shows its stderr", async () => {
+test("an opened routine lists the events that wait and the newest decided, TAB and S-TAB show and fold events' lines with their marks, RET opens the run that an event woke, and a check shows its stderr", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   const events = `${OPENED} .event`;
   await until(`document.querySelectorAll("${events}").length === 7`);
@@ -717,7 +796,11 @@ test("an opened routine lists the events that wait and the newest decided, RET s
     "fastmail: token expires in 6 days",
   );
 
-  // RET fetches the event's line, and shows the run that it woke below.
+  // A click fetches the event's line, highlighted, and shows the run that
+  // it woke below; TAB folds and shows it, and the mark follows.
+  const mark = (id: string) =>
+    text(`${OPENED} .event[data-event="${id}"] .fold`);
+  expect(await mark("msg-8812")).toBe("▸");
   await js(
     `document.querySelector('${OPENED} [data-event="msg-8812"]').click()`,
   );
@@ -725,10 +808,17 @@ test("an opened routine lists the events that wait and the newest decided, RET s
   expect(await text(`${OPENED} .event-line`)).toContain(
     '"from": "rechnung@stadtwerke.example"',
   );
+  expect(
+    await js<boolean>(
+      `!!document.querySelector("${OPENED} .event-line .hljs-attr")`,
+    ),
+  ).toBe(true);
+  expect(await mark("msg-8812")).toBe("▾");
   expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
-  await press("RET");
+  await press("TAB");
   await until(`!document.querySelector("${OPENED} .event-line")`);
-  await press("RET");
+  expect(await mark("msg-8812")).toBe("▸");
+  await press("TAB");
   await until(`document.querySelector("${OPENED} .event-line")`);
   await press("n");
   expect(await keysOf(`${OPENED} .selected`)).toEqual(["event-run msg-8812"]);
@@ -736,6 +826,26 @@ test("an opened routine lists the events that wait and the newest decided, RET s
   expect(await text(`${OPENED} .event-run`)).toContain(
     "done: Filed 2 documents",
   );
+
+  // RET on an event that woke no run folds nothing and says what does.
+  await press("n");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8811"]);
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.includes("woke no run")`,
+  );
+  expect(await mark("msg-8811")).toBe("▸");
+
+  // S-TAB shows every event's line, then folds them all.
+  const open = `document.querySelectorAll('${OPENED} .event[aria-expanded="true"]').length`;
+  await press("S-TAB");
+  await until(`${open} === 7`);
+  await press("S-TAB");
+  await until(`${open} === 0`);
+
+  // RET on the event that woke a run opens the run.
+  await press("p");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
   await press("RET");
   await until(`location.pathname.endsWith("/mail-filer-r31")`);
 });

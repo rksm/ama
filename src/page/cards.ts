@@ -34,19 +34,14 @@ import {
   type SendEdit,
 } from "./card-edit.ts";
 import { boxPlace, offsetsIn, rangeIn, stackCards } from "./card-places.ts";
+import { alignRendered, orgSourceMap, renderedAnchor } from "./edit-place.ts";
 import { followLink } from "./frame.ts";
 import { esc } from "./html.ts";
 import { openLink } from "./keyboard.ts";
 import { hasPrefixArg, OUTLINE, type PrefixArg } from "./keys.ts";
 import { type Draft, draftText, orgQuote } from "./new-note.ts";
-import { addressOf } from "./notes-places.ts";
-import {
-  caretOf,
-  linkKind,
-  type Rendered,
-  renderNote,
-  sourceOf,
-} from "./org.ts";
+import { addressOf, movePlace } from "./notes-places.ts";
+import { linkKind, type Rendered, renderNote } from "./org.ts";
 import { type OutlineCommand, runOutline } from "./org-editor.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint, type Place, type Point } from "./point.ts";
@@ -645,7 +640,7 @@ export function createCards(options: {
   const todo = () => store.config?.notes.todoWords ?? DEFAULT_TODO;
 
   const edits = createCardEdit({
-    ended: (key, { pos, y, wrote }) => {
+    ended: (key, { text, cursor, anchor, wrote }) => {
       if (key === DRAFT) return endDraft();
       const known = shown.get(key);
       if (!known) return;
@@ -654,20 +649,23 @@ export function createCards(options: {
       if (wrote !== null) options.wrote(known.note, wrote);
       render();
       const card = shown.get(key);
-      const at = card && caretOf(card.rendered, pos);
-      if (!card || !at || !into(key)) return;
-      point.put([at.node, at.offset]);
-      const now = at.node.parentElement?.getBoundingClientRect().top;
-      if (y !== null && now !== undefined) view.scrollTop += now - y;
+      if (!card || !into(key)) return;
+      const moved = movePlace(text, card.note.text);
+      alignRendered(
+        orgSourceMap(card.rendered),
+        view,
+        moved(cursor),
+        anchor && { pos: moved(anchor.pos), y: anchor.y },
+        (caret) => point.put([caret.node, caret.offset]),
+      );
     },
     keep: options.keep,
     tallest: () => {
       const { top, bottom } = options.area();
       return Math.max(120, (bottom - top) * 0.7);
     },
-    scrollBy: (dy) => {
-      view.scrollTop += dy;
-    },
+    scroller: view,
+    area: options.area,
     todo,
     signal,
   });
@@ -817,19 +815,14 @@ export function createCards(options: {
       return echo(
         "Another note is in its edit: C-c C-c accepts it, C-c C-k drops it",
       );
-    const { focusNode, focusOffset } = document.getSelection() ?? {};
-    const inCard = !!focusNode && card.rendered.root.contains(focusNode);
-    const pos = inCard
-      ? sourceOf(card.rendered, focusNode, focusOffset ?? 0)
-      : 0;
-    const range = inCard ? document.getSelection()?.getRangeAt(0) : null;
-    const y = range?.getClientRects()[0]?.top ?? null;
+    const before = renderedAnchor(orgSourceMap(card.rendered), options.area());
+    const pos = before.anchor?.pos ?? before.cursor ?? 0;
     edits.open(
       key,
       card.el,
       { start: card.note.text, text: card.note.text, selection: [pos, pos] },
       editOf(key),
-      y,
+      before.anchor,
     );
   }
 

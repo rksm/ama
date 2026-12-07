@@ -848,6 +848,21 @@ export async function forgetOldRuns(
  */
 const SKILL_TEXT = skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
 
+/**
+ * `value` as JSON in a fenced Markdown block, which the conversation page
+ * indents and highlights. An event's text comes from outside and may hold
+ * backticks, so the fence is longer than its longest run of them.
+ */
+export function jsonBlock(value: unknown): string {
+  const json = JSON.stringify(value, null, 2);
+  const longest = Math.max(
+    0,
+    ...(json.match(/`+/g) ?? []).map((r) => r.length),
+  );
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}json\n${json}\n${fence}`;
+}
+
 /** The first prompt of a run (ROUTINES.org, "A run"). */
 export function firstPrompt(
   ctx: Pick<RoutineContext, "name" | "folder">,
@@ -861,7 +876,7 @@ ${SKILL_TEXT}
 
 # The events that woke you, as JSON
 
-${JSON.stringify(events, null, 1)}
+${jsonBlock(events)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 

@@ -8,14 +8,16 @@
    routine, and the log book on its right while the window is 1100 px wide
    or more, else under it. Each part scrolls by itself, and is the
    container that its rows fit. The part without the keys looks as a window
-   without them (style.css). */
+   without them (style.css). The divider between them is the frame's
+   (style.css), 1 px in the flow, and routines-log.ts sets the parts'
+   shares, 2:3 by default. */
 .routines-page {
   display: flex;
   overflow: hidden;
 }
 .routines-page > .part {
   flex: 2 1 0;
-  min-width: 0;
+  min-width: 120px;
   min-height: 0;
   overflow-y: auto;
   container-type: inline-size;
@@ -25,18 +27,24 @@
 }
 .routines-page > .routines-log {
   flex-grow: 3;
-  border-left: 1px solid var(--edge);
+}
+.routines-page > .part-divider {
+  position: relative;
+  flex: none;
+  margin-right: -3px;
 }
 @container (max-width: 1099px) {
   .routines-page {
     flex-direction: column;
   }
+  .routines-page > .part,
   .routines-page > .part:first-child {
     min-width: 0;
+    min-height: min(120px, 40%);
   }
-  .routines-page > .routines-log {
-    border-left: 0;
-    border-top: 1px solid var(--edge);
+  .routines-page > .part-divider {
+    margin-right: 0;
+    margin-bottom: -3px;
   }
 }
 .routines-page > .inactive-part {
@@ -331,10 +339,17 @@
     color: var(--dim);
     font-size: 13px;
   }
-  /* An event, which RET opens, and the line under an open one that names
+  /* An event, which TAB or a click opens, with the fold's mark as the
+     stats page's rows have it, and the line under an open one that names
      the run that it woke. */
   .event {
     cursor: pointer;
+  }
+  .event .fold {
+    display: inline-block;
+    width: 2ch;
+    color: var(--dim);
+    font-family: var(--mono);
   }
   .event .detail {
     display: block;

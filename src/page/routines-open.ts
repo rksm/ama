@@ -12,11 +12,12 @@
 //
 // The events are those that wait, with what they wait for, and then the
 // newest that the gate decided on, with what it made of each. The view's
-// rows of those carry no line, which can be several kB: RET on any event
-// fetches its line, one way for all, and shows it under the event, and RET
-// again folds it. An event that woke a run then has a line of its own
-// below, whose RET opens the run. A check's row shows the end of its
-// stderr.
+// rows of those carry no line, which can be several kB: TAB on any event,
+// or a click, fetches its line, one way for all, and shows it under the
+// event, highlighted, and TAB again folds it; S-TAB shows or folds them
+// all. Each event's row has the fold's mark, as the stats page's rows. RET
+// on an event that woke a run opens the run, and so does the line under
+// the event while it shows. A check's row shows the end of its stderr.
 //
 // It is a page module as frame.ts says. The buffer holds the routine's key
 // and the event lines that it fetched; the routine is the store's. Each
@@ -53,6 +54,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
+import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
@@ -131,9 +133,12 @@ export function openRoutine(
     if (lines.has(id) && !("error" in (lines.get(id) as Fetched))) return;
     lines.set(id, { reading: true });
     const url = `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/event?id=${encodeURIComponent(id)}`;
-    getJson<{ line: EventLine }>(url, bufferSignal)
+    // A read cut off after the page left gives no reply: no line, and the
+    // next open asks again.
+    getJson<{ line: EventLine } | undefined>(url, bufferSignal)
       .then(
-        ({ line }) => lines.set(id, { line }),
+        (reply) =>
+          reply ? lines.set(id, { line: reply.line }) : lines.delete(id),
         (err) => lines.set(id, { error: errorMessage(err) }),
       )
       .finally(() => {
@@ -422,11 +427,12 @@ export function openRoutine(
       const line = !fetched
         ? ""
         : "line" in fetched
-          ? `<pre class="diff event-line">${esc(JSON.stringify(fetched.line, null, 2))}</pre>`
+          ? `<pre class="diff event-line">${highlight(JSON.stringify(fetched.line, null, 2), "json")}</pre>`
           : "error" in fetched
             ? `<span class="detail bad">${esc(fetched.error)}</span>`
             : `<span class="detail dim">Reading the event…</span>`;
-      const row = `<div class="check event line${waits ? " waits" : ""}${open ? " open" : ""}" data-key="event ${esc(e.id)}" data-event="${esc(e.id)}"><span class="t">${esc(clock(e.at, now))}</span><span><span class="what">${word}</span> ${e.urgent ? `<b class="bad">urgent</b> ` : ""}${esc(e.title)}${extra ? ` <span class="dim">· ${extra}</span>` : ""}${line}</span></div>`;
+      const woke = e.fate.kind === "woke" ? ` data-run="${e.fate.run}"` : "";
+      const row = `<div class="check event line${waits ? " waits" : ""}${open ? " open" : ""}" data-key="event ${esc(e.id)}" data-event="${esc(e.id)}"${woke} aria-expanded="${open}"><span class="t">${esc(clock(e.at, now))}</span><span><span class="fold" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="what">${word}</span> ${e.urgent ? `<b class="bad">urgent</b> ` : ""}${esc(e.title)}${extra ? ` <span class="dim">· ${extra}</span>` : ""}${line}</span></div>`;
       if (!open || e.fate.kind !== "woke") return row;
       const n = e.fate.run;
       const run = view.runs.find((r) => r.n === n);
@@ -436,7 +442,7 @@ export function openRoutine(
       return `${row}<div class="check event-run line" data-key="event-run ${esc(e.id)}" data-run="${n}"><span class="t">↳ run ${n}</span><span>${said} <button type="button" class="seg" data-act="open-run">open run</button></span></div>`;
     }
 
-    /** RET on an event: shows its line, fetched once, or folds it. */
+    /** Shows an event's line, fetched once, or folds it. */
     function toggleEvent(id: string): void {
       if (opened.delete(id)) {
         render();
@@ -444,6 +450,20 @@ export function openRoutine(
       }
       opened.add(id);
       readLine(id);
+      render();
+    }
+
+    /** Shows every event's line, or folds them all when all show. */
+    function toggleEvents(): void {
+      const ids = [
+        ...body.querySelectorAll<HTMLElement>(".event[data-event]"),
+      ].map((e) => e.dataset.event ?? "");
+      if (ids.every((id) => opened.has(id))) opened.clear();
+      else
+        for (const id of ids) {
+          opened.add(id);
+          readLine(id);
+        }
       render();
     }
 
@@ -590,8 +610,9 @@ export function openRoutine(
           `.line[data-key="${CSS.escape(line)}"]`,
         );
         if (line === "keeper") void talkToKeeper(root, view, signal);
-        else if (el?.dataset.event !== undefined) toggleEvent(el.dataset.event);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
+        else if (el?.dataset.event !== undefined)
+          echo("This event woke no run: TAB shows its line", false, signal);
         else if (el?.dataset.may) void takeOut(view, el.dataset.may);
         else if (el?.dataset.unknown) {
           const key = el.dataset.unknown;
@@ -621,6 +642,14 @@ export function openRoutine(
           );
         } else echo("This line opens nothing", false, signal);
       }),
+      "toggle-fold": () => {
+        const id = root.querySelector<HTMLElement>(
+          `.line[data-key="${CSS.escape(selectedItem()?.key ?? "")}"]`,
+        )?.dataset.event;
+        if (id === undefined) echo("Only an event folds", false, signal);
+        else toggleEvent(id);
+      },
+      "toggle-fold-all": () => toggleEvents(),
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),

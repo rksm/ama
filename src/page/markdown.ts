@@ -51,6 +51,10 @@ for (const [name, language] of Object.entries({
   hljs.registerLanguage(name, language);
 }
 
+/** `code` as HTML, escaped and colored as `language`, one of those above. */
+export const highlight = (code: string, language: string): string =>
+  hljs.highlight(code, { language, ignoreIllegals: true }).value;
+
 /** The links to other sites, which open in a tab of their own. */
 const isWebLink = (url: string) => /^(https?|mailto):/i.test(url);
 /** The only links the page makes: web links, agent links, note links, and log links. */
@@ -67,9 +71,7 @@ function setUp(breaks: boolean) {
     breaks,
     // An empty string tells markdown-it to escape the code itself.
     highlight: (code, lang) =>
-      hljs.getLanguage(lang)
-        ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-        : "",
+      hljs.getLanguage(lang) ? highlight(code, lang) : "",
   });
   // markdown-it shows a link that validateLink refuses as raw Markdown. So
   // the parser takes every link, and the renderers below link only web

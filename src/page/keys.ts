@@ -2185,6 +2185,7 @@ export const CONVERSATION = [
         label: "Copy linked quote of block or selection",
         keys: ["w <"],
       },
+      { name: "copy-block-link", label: "Copy block's link", keys: ["w l"] },
       { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {
         name: "copy-agent-link",
@@ -2795,9 +2796,18 @@ export const ROUTINES = [
     commands: [
       {
         name: "open-routine",
-        label:
-          "Open routine, the run or keeper that the line names, or an event's line",
+        label: "Open routine, or the run or keeper that the line names",
         keys: ["RET"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Show or fold event's line",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Show all events' lines (or fold all if all shown)",
+        keys: ["S-TAB"],
       },
       {
         name: "pause-routine",

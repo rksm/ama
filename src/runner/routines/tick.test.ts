@@ -27,7 +27,7 @@ import { createRoutine, readRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import { takeAction } from "./once.ts";
 import { outboxDir } from "./outbox.ts";
-import { commitRun, firstPrompt, lookAtRun } from "./runs.ts";
+import { commitRun, firstPrompt, jsonBlock, lookAtRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
   CHECKS,
@@ -803,4 +803,18 @@ test("a run's first prompt holds the skill routine, without its front matter", (
   expect(text).toContain('ama routine tell bike-ad-4711 "Maybe your bike');
   expect(text).toContain('"title": "Cube"');
   expect(text).not.toContain("description:");
+});
+
+test("a run's events stand in a JSON block whose fence is longer than any backticks in them", () => {
+  const ctx = routineContext(m, "bike-watch");
+  const text = firstPrompt(ctx, {
+    n: 3,
+    events: [{ id: "a", line: { id: "a", title: "say ```hi```" } }],
+    planned: 0,
+    checked: 0,
+  } as unknown as RoutineRun);
+  expect(text).toContain(
+    '````json\n[\n  {\n    "id": "a",\n    "title": "say ```hi```"\n  }\n]\n````',
+  );
+  expect(jsonBlock({ a: 1 })).toBe('```json\n{\n  "a": 1\n}\n```');
 });

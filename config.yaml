@@ -862,6 +862,7 @@ keys:
     copy-block-part: [w b]
     quote-into-prompt: [w >]
     copy-quote: [w <]
+    copy-block-link: [w l]
     view-block: ["C-c '"]
     show-runner-log: []
     show-summary: [t s]

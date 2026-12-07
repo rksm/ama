@@ -268,6 +268,8 @@ export function openRoutines(
       },
       recenter: () => recenter(),
       "open-routine": withRoutine((view) => go(root, routineAddress(view))),
+      "toggle-fold": () => echo("Only an opened routine's events fold"),
+      "toggle-fold-all": () => echo("Only an opened routine's events fold"),
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
