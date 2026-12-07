@@ -27,6 +27,7 @@ import {
   go,
   openAllNotes,
   openAllPins,
+  openRoutinesPage,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -95,6 +96,7 @@ const MARKUP = `
   <search class="chip-line">
     <span class="tools">
       <button type="button" class="tool" data-command="routine-start" title="Make a routine, and build it with its keeper">Start routine</button>
+      <button type="button" class="tool" data-command="show-log-book" title="Show the log book beside the Ledger, and go to it">Log book <kbd data-key="show-log-book"></kbd></button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -246,6 +248,7 @@ export function openRoutines(
       ),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
+      "show-log-book": () => openRoutinesPage(true),
       quit: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,

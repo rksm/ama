@@ -262,6 +262,11 @@ test("allow for this routine commits its rule into may.run and answers the quest
   await idle(id);
   await ok(["agent", "prompt", id, "ask permission"]);
   expect((await idle(id)).requests).toHaveLength(1);
+  // The tick sees the question, and the run keeps when it asked.
+  await ok(["routine", "tick"]);
+  const asked = await run(name);
+  expect(asked.verdict).toBe("needs-you");
+  expect(asked.askedAt).toBeNumber();
   // The run's own change of ROUTINE.md stays in the folder, for its own commit.
   const file = join(repo, name, "ROUTINE.md");
   await appendFile(file, "A run's note.\n");
@@ -284,6 +289,20 @@ test("allow for this routine commits its rule into may.run and answers the quest
   expect(await Bun.file(file).text()).toContain("A run's note.");
   expect(await Bun.file(file).text()).toContain('- "git log *"');
   expect((await idle(id)).requests).toEqual([]);
+  // The run ends before a tick saw the answer: that tick still sums how
+  // long the run waited for it.
+  await ok([
+    "agent",
+    "prompt",
+    id,
+    `run ${process.execPath} ${MAIN} routine done done allowed`,
+  ]);
+  await idle(id);
+  await ok(["routine", "tick"]);
+  const answered = await run(name);
+  expect(answered.verdict).toBe("done");
+  expect(answered.askedAt).toBeUndefined();
+  expect(answered.waited).toBeGreaterThan(0);
   expect(await ok(["routine", "log", name])).toContain(
     "you changed ROUTINE.md in",
   );

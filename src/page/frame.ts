@@ -1137,12 +1137,12 @@ export const ONE_WINDOW = "(max-width: 700px)";
  * its right, the log book. The Ledger's window shows the Ledger or an opened
  * routine. When a window shows each already, the Ledger takes the keys.
  * Else the window of the one that shows, or the active window, shows the
- * log book, and a new window on its left the Ledger's page. On a narrow
- * screen, where only the active window shows, the log book takes the keys:
- * the phone shows the log book.
+ * log book, and a new window on its left the Ledger's page. With `toLog`,
+ * the log book takes the keys instead, as the routines pages' "Log book"
+ * asks, and as on a narrow screen, where only the active window shows: the
+ * phone shows the log book.
  */
-export function openRoutinesPage(): void {
-  const narrow = matchMedia(ONE_WINDOW).matches;
+export function openRoutinesPage(toLog = matchMedia(ONE_WINDOW).matches): void {
   const find = (kinds: string[]) =>
     windows(layout).find((window) =>
       kinds.includes(bufferKind(bufferOf(window.address)) ?? ""),
@@ -1150,7 +1150,7 @@ export function openRoutinesPage(): void {
   const ledger = find(["routines", "routine"]);
   const log = find(["routines-log"]);
   if (ledger && log) {
-    enter(narrow ? log.id : ledger.id);
+    enter(toLog ? log.id : ledger.id);
     return;
   }
   const id = (ledger ?? log)?.id ?? active;
@@ -1159,7 +1159,7 @@ export function openRoutinesPage(): void {
   const next = splitBefore(layout, id, ledger?.address ?? "/routines", 0.5);
   const made = windows(next).find((window) => !before.has(window.id));
   setLayout(next);
-  enter(narrow || !made ? id : made.id);
+  enter(toLog || !made ? id : made.id);
 }
 
 /**
@@ -1219,7 +1219,11 @@ function switchToBuffer(): void {
     "Switch to buffer",
     tab.recent,
     shownBuffers(),
-    (name) => show(active, pickedAddress(active, name)),
+    // The page "Routines" opens as its command does, with its log book.
+    (name) =>
+      name === "/routines"
+        ? openRoutinesPage()
+        : show(active, pickedAddress(active, name)),
     switchToBuffer,
   );
 }

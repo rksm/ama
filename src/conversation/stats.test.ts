@@ -474,3 +474,65 @@ test("a miss keeps its call's model, also where the turn changes model later", (
     { cause: "pause", lost: 50_001, wrote: true, model: "claude-opus-5-5" },
   ]);
 });
+
+test("foldTurns extracts shell commands from Bash, shell, run_command, and legacy exec", () => {
+  const fold = emptyFold();
+  foldTurns(
+    fold,
+    byLine([
+      {
+        kind: "prompt",
+        text: "check it",
+        absorbed: false,
+        images: [],
+        time: at(0),
+      },
+      {
+        kind: "call",
+        id: "1",
+        tool: "Bash",
+        title: "git status",
+        input: "cd /repo && git status --short && rg foo src/",
+        time: at(1),
+      },
+      {
+        kind: "call",
+        id: "2",
+        tool: "shell",
+        title: "git status",
+        input: "# in /repo\ngit status",
+        time: at(2),
+      },
+      {
+        kind: "call",
+        id: "3",
+        tool: "exec",
+        title: "repeated",
+        input: 'await tools.exec_command({cmd: "git status"})',
+        repeated: true,
+        time: at(3),
+      },
+      {
+        kind: "call",
+        id: "4",
+        tool: "exec",
+        title: "legacy",
+        input: 'await tools.exec_command({cmd: "ls src"})',
+        time: at(4),
+      },
+      {
+        kind: "call",
+        id: "5",
+        tool: "Read",
+        title: "src/a.ts",
+        input: "src/a.ts",
+        time: at(5),
+      },
+    ]),
+  );
+  expect(fold.turns[0]?.commands).toEqual({
+    "git status": 2,
+    rg: 1,
+    ls: 1,
+  });
+});

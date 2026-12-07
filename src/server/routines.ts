@@ -17,6 +17,10 @@ import {
   routineNameError,
   runAgentId,
 } from "../view/routines.ts";
+import type {
+  RoutineStatsJson,
+  RoutinesStatsJson,
+} from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { MachineClient, Target } from "./machine.ts";
@@ -43,6 +47,8 @@ export interface RoutinesBackend {
   list(target: Target): Promise<RoutineView[]>;
   /** The line of one event as the script or the inbox gave it, which the list leaves out. */
   event(target: Target, name: string, id: string): Promise<EventLine>;
+  /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
+  stats(target: Target): Promise<RoutineStatsJson[]>;
   /** Robert's pause (P9), until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
   /** The end of a pause, with or without a catch-up of the events that waited (P9). */
@@ -130,6 +136,9 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   },
 };
 
+/** What a machine whose ama predates `ama routine stats` says to it: it then has no rows. */
+const OLDER_STATS = "no command routine stats";
+
 /**
  * The machines' routines through their `ama routine` commands, which each
  * machine's client runs (machine.ts, run): `list --json` prints a
@@ -176,6 +185,20 @@ export function machineRoutines(
       JSON.parse(
         await routine(target, ["show", name, "--event", "-"], id),
       ) as EventLine,
+    async stats(target) {
+      let out: string;
+      try {
+        out = await routine(target, ["stats"]);
+      } catch (err) {
+        // A machine whose ama predates the command has no rows yet.
+        if (errorMessage(err).includes(OLDER_STATS)) return [];
+        throw err;
+      }
+      return out
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as RoutineStatsJson);
+    },
     pause: (target, name, until) =>
       action(target, [
         "pause",
@@ -229,6 +252,14 @@ const isTime = (v: unknown): v is number =>
 
 /** How often the server reads the routines again while a page is open. */
 const READ_MS = 60_000;
+
+/**
+ * How long GET /api/routines/stats waits for a machine's rows before it
+ * answers with the machine's last ones. The stats page shows its rows only
+ * once these came, so an offline machine must not hold them up for ssh's
+ * 10 s.
+ */
+const STATS_WAIT_MS = 2_000;
 
 export const ROUTINE_ACTIONS = [
   "pause",
@@ -294,6 +325,10 @@ export class Routines {
    * machine never replaces a newer one, and the time of its last answer.
    */
   private readonly reads = new Map<string, { n: number; at: number | null }>();
+  /** Each machine's last rows for the stats page, by its label. */
+  private readonly statsRows = new Map<string, RoutineStatsJson[]>();
+  /** Each machine's stats read that runs, by its label: its error, or empty. */
+  private readonly statsReads = new Map<string, Promise<string>>();
 
   /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
@@ -372,6 +407,51 @@ export class Routines {
     // as the week's funnel and "Today", move with it.
     this.store.routinesChanged(this.json);
     return this.json;
+  }
+
+  /**
+   * GET /api/routines/stats: each machine's routines' rows for the stats
+   * page, read anew at each request, as the page asks when it opens and at
+   * its reload. A machine that fails, or that takes longer than
+   * STATS_WAIT_MS, keeps the rows of its last read; a late read still
+   * keeps its rows for the next request. A request joins a machine's read
+   * that runs, so a machine that hangs gets one read at a time.
+   */
+  async respondStats(req: Request, waitMs = STATS_WAIT_MS): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const errors: RoutinesStatsJson["errors"] = [];
+    await Promise.all(
+      this.targets.map(async (target) => {
+        const { label } = target;
+        let read = this.statsReads.get(label);
+        if (!read) {
+          read = this.backend
+            .stats(target)
+            .then(
+              (rows) => {
+                this.statsRows.set(
+                  label,
+                  rows.map((r) => ({ ...r, machine: label })),
+                );
+                return "";
+              },
+              (err) => errorMessage(err),
+            )
+            .finally(() => this.statsReads.delete(label));
+          this.statsReads.set(label, read);
+        }
+        const late = Bun.sleep(waitMs).then(
+          () => "still reading; a reload shows what it read",
+        );
+        const error = await Promise.race([read, late]);
+        if (error) errors.push({ machine: target.label, error });
+      }),
+    );
+    const json: RoutinesStatsJson = {
+      routines: this.targets.flatMap((t) => this.statsRows.get(t.label) ?? []),
+      errors,
+    };
+    return Response.json(json);
   }
 
   /** GET /api/routines: reads anew. */
