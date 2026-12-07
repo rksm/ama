@@ -36,7 +36,7 @@ Ask with your harness's question tool, such as AskUserQuestion in Claude Code: a
 
 A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit.
 
-Only Robert renames or removes a routine, with `ama routine rename OLD NEW` or `ama routine remove NAME`, or on its page; never with `git mv` or `rm`. Both refuse while you are open, so when he asks, tell him how instead of trying it.
+Only Robert renames, removes, or moves a routine to another machine, with `ama routine rename OLD NEW`, `ama routine remove NAME`, or `ama routine move NAME --to MACHINE`, or on its page; never with `git mv`, `rm`, or a copy. All three refuse while you are open, so when he asks, tell him how instead of trying it.
 
 ## The watch script
 

@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import { routineMove } from "../../cli.ts";
 import {
   approverChoice,
   type Config,
@@ -75,6 +76,15 @@ import {
 } from "./files.ts";
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
+import {
+  CutMove,
+  MOST_BUNDLE,
+  moveIn,
+  moveOut,
+  moveOutDone,
+  moveOutUndo,
+  readBundle,
+} from "./machine-move.ts";
 import {
   listRemoved,
   markText,
@@ -171,6 +181,32 @@ export const USAGE = `Usage:
       still counts on the stats page, and the name is free again. Its runs'
       and its keeper's conversations stay until you forget them. It refuses
       as rename does. A run cannot remove its routine.
+  ama routine move NAME --to MACHINE [--from MACHINE] [--url URL]
+      Moves a routine to another machine of the dashboard's, which drives
+      the move with move-out and move-in: its folder, its SANDBOX.yaml
+      entry, ama's record of it, and its repo's history. The past runs'
+      conversations stay on the old machine, where the log book links them;
+      logins and tools do not move, and the keeper starts new. MACHINE is
+      the machine's label on the dashboard of --url, $AMA_URL, or
+      http://127.0.0.1:4781; --from names the routine's machine when more
+      than one has a routine NAME. The same command finishes a move that a
+      crash cut. A run cannot move its routine.
+  ama routine move-out NAME --to MACHINE [--done | --undo [--reason TEXT|-]]
+      The source's side of a move, which the dashboard runs: refuses as
+      remove does, holds the routine under a mark, stops its listener, and
+      prints the bundle for move-in, or nothing when the move is done. With
+      --done, once MACHINE has the routine, deletes its folder and its
+      SANDBOX.yaml entry in one commit, and keeps its record aside with
+      MACHINE's name. With --undo, drops the mark, and the routine runs
+      here again; the log book names the reason, which - reads from stdin.
+  ama routine move-in NAME --from MACHINE
+      The target's side of a move, which the dashboard runs, with the
+      bundle of move-out on stdin: refuses a name that is taken, and a
+      routine that this machine cannot run, such as a missing profile or
+      bot, or a watch script that fails here, which runs once on a copy.
+      Then commits the folder with its SANDBOX.yaml entry and writes ama's
+      record. Exits with 3 when it began and failed: the same move
+      finishes it.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
@@ -347,6 +383,9 @@ const OPTIONS = {
   commit: { type: "string" },
   format: { type: "string" },
   file: { type: "string" },
+  from: { type: "string" },
+  done: { type: "boolean" },
+  undo: { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -361,6 +400,14 @@ export async function routineCommand(
   }
   // It runs in the listener's unit, with flags of its own.
   if (name === "webhook") return webhookCommand(rest, env);
+  // It asks the dashboard, which reaches both machines.
+  if (name === "move") {
+    if (env.AMA_ROUTINE_OUTBOX) {
+      console.error("ama routine move: a run cannot move its routine");
+      return 1;
+    }
+    return routineMove(rest, env);
+  }
   try {
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null)
@@ -497,6 +544,59 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async "move-out"(m, values, positionals, env) {
+    const name = routineArgument(positionals);
+    const to = machineArgument(values.to, "--to");
+    // Only Robert moves a routine.
+    refuseRun(env, "move its routine");
+    if (values.done && values.undo)
+      throw new UsageError("give --done or --undo, not both");
+    if (values.done) {
+      const { commit, record } = await moveOutDone(m, name, to);
+      console.log(
+        `${name}: moved to ${to}${commit ? `, gone here in ${commit}` : ""}. ama keeps its record aside in ${record}.`,
+      );
+      return 0;
+    }
+    if (values.undo) {
+      // The dashboard sends the target's refusal on stdin.
+      const given =
+        values.reason === "-" ? await Bun.stdin.text() : values.reason;
+      const why =
+        typeof given === "string" && given.trim()
+          ? given.replace(/\s+/g, " ").trim().slice(0, 1000)
+          : null;
+      await moveOutUndo(m, name, to, why);
+      console.log(`${name}: stays here, and its next tick runs it.`);
+      return 0;
+    }
+    const bundle = await moveOut(m, name, to);
+    if (bundle !== null) await Bun.write(Bun.stdout, bundle);
+    return 0;
+  },
+
+  async "move-in"(m, values, positionals, env) {
+    const name = routineArgument(positionals);
+    const from = machineArgument(values.from, "--from");
+    refuseRun(env, "move a routine");
+    const bundle = readBundle(await stdinUpTo(MOST_BUNDLE), name);
+    try {
+      const { commit, already } = await moveIn(m, from, bundle);
+      console.log(
+        already
+          ? `${name}: moved in from ${from} already.`
+          : `${name}: moved in from ${from}${commit ? ` in ${commit}` : ""}. Its next tick runs it here.`,
+      );
+      return 0;
+    } catch (err) {
+      if (!(err instanceof CutMove)) throw err;
+      console.error(
+        `ama routine move-in: ${err.message}. ${name} is half in: the same move finishes it.`,
+      );
+      return 3;
+    }
+  },
+
   async list(m, values) {
     const now = Date.now();
     const { names, refused } = await routineNames(m);
@@ -525,11 +625,13 @@ const COMMANDS: Record<string, Command> = {
     // routine's.
     if (values.json && values.removed)
       for (const r of await listRemoved(m.session, m.env)) {
+        const to = r.record?.removed?.to;
         const removed: RemovedRoutine = {
           name: r.name,
           machine: m.session,
           at: r.at,
           commit: r.record?.removed?.commit ?? null,
+          ...(to && { to }),
         };
         console.log(JSON.stringify({ removed }));
       }
@@ -554,8 +656,10 @@ const COMMANDS: Record<string, Command> = {
       const files = { usage, runs, checks, events, log };
       console.log(JSON.stringify(statsRows(routine, files, snapshot)));
     }
-    // A removed routine's cost still counts (stats-routines.ts).
+    // A removed routine's cost still counts (stats-routines.ts). A moved
+    // one's counts where it is now, whose record holds all of it.
     for (const r of await listRemoved(m.session, m.env)) {
+      if (r.record?.removed?.to) continue;
       const [usage, runs, checks, events, log] = await Promise.all([
         readLines<UsageLine>(r.dir, USAGE_FILE),
         readRuns(r.dir, Infinity),
@@ -1260,6 +1364,43 @@ function agentsText(ids: string[]): string {
   const rest = ids.filter((id) => !runs.includes(id));
   const shown = runs.length > 3 ? [`${runs[0]} … ${runs.at(-1)}`] : runs;
   return [...shown, ...rest].join(", ");
+}
+
+/** The routine's name of a command that takes only it, checked. */
+function routineArgument(positionals: string[]): string {
+  const [name, ...extra] = positionals;
+  if (name === undefined) throw new UsageError("give the routine's name");
+  if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
+  const bad = routineNameError(name);
+  if (bad) throw new UsageError(bad);
+  return name;
+}
+
+/** A machine's label from a flag, as the dashboard names it: one word, which the target's shell keeps. */
+function machineArgument(value: unknown, flag: string): string {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)
+  )
+    throw new UsageError(
+      `give ${flag} MACHINE, the machine's label on the dashboard`,
+    );
+  return value;
+}
+
+/** Stdin's text, or a refusal when it holds more than `most` bytes. */
+async function stdinUpTo(most: number): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of Bun.stdin.stream()) {
+    size += chunk.length;
+    if (size > most)
+      throw new Error(
+        `stdin holds more than ${most} bytes, more than a move takes`,
+      );
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** The one routine that the positionals name, which must have its folder. */

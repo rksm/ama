@@ -50,15 +50,15 @@ import { writeWhole } from "../record.ts";
 export const RECORD = "routine.json";
 export const SEEN = "seen";
 export const INBOX = "inbox.jsonl";
-const TAKEN = "inbox.taken.jsonl";
+export const TAKEN = "inbox.taken.jsonl";
 const INBOX_LOCK = "inbox.lock";
 export const EVENTS = "events.jsonl";
 export const CHECKS = "checks.jsonl";
 export const LOG = "log.jsonl";
 /** What the routine's model calls used (usage.ts). */
 export const USAGE = "usage.jsonl";
-const RUNS = "runs";
-const CHANGES = "changes";
+export const RUNS = "runs";
+export const CHANGES = "changes";
 
 /** The files of the record that "o" on the pages offers, in its order. */
 const OFFERED = [LOG, EVENTS, CHECKS, USAGE, RECORD, RUNS];

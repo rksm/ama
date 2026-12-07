@@ -34,7 +34,7 @@
 // something to tell: what each routine did since the last digest, what
 // still waits for Robert, the runs' cost, and the messages that waited.
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { dirname, join as joinPath } from "node:path";
 import {
@@ -122,7 +122,7 @@ const DAY = 24 * 60 * 60_000;
 const MOST_DAYS = 7;
 
 /** One line of the journal: where a message goes, or the result of a send. */
-type JournalLine =
+export type JournalLine =
   | {
       id: string;
       at: number;
@@ -274,6 +274,80 @@ export async function tellRobert(
       error ?? undefined,
     );
   });
+}
+
+/**
+ * The routine's lines of the machine's journal, for its move to another
+ * machine (machine-move.ts): its messages under each of its names, and
+ * their results, so that its keys there tell nothing twice.
+ */
+export async function journalOf(
+  session: string,
+  env: Env,
+  own: Named,
+): Promise<JournalLine[]> {
+  const dir = journalDir(session, env);
+  return withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const ids = new Set(
+      lines
+        .filter(isDecision)
+        .filter((d) => d.routine !== null && wasNamed(own, d.routine, d.at))
+        .map((d) => d.id),
+    );
+    return lines.filter((l) => ids.has(l.id));
+  });
+}
+
+/**
+ * Puts a moved routine's journal lines (journalOf) into this machine's
+ * journal, each once, in the order of their times: the digest takes the
+ * held messages after its last one by their place in the journal, so a
+ * message that the source's digest took before the target's last digest
+ * goes into no digest again. Throws for a line that is no journal line,
+ * before it writes.
+ */
+export async function addJournal(
+  session: string,
+  env: Env,
+  moved: unknown[],
+): Promise<void> {
+  for (const line of moved)
+    if (!isJournalLine(line))
+      throw new Error(`no line of a journal: ${JSON.stringify(line)}`);
+  const dir = journalDir(session, env);
+  await withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const known = new Set(lines.map((l) => JSON.stringify(l)));
+    const added = (moved as JournalLine[]).filter(
+      (l) => !known.has(JSON.stringify(l)),
+    );
+    if (added.length === 0) return;
+    // A stable sort keeps a decision before its result at the same time.
+    const all = [...lines, ...added].sort((a, b) => a.at - b.at);
+    const text = all.map((l) => `${JSON.stringify(l)}\n`).join("");
+    await mkdir(dir, { recursive: true });
+    const temporary = joinPath(dir, `${JOURNAL}.${crypto.randomUUID()}.tmp`);
+    await writeFile(temporary, text);
+    await rename(temporary, joinPath(dir, JOURNAL));
+  });
+}
+
+/** Whether a moved line is a journal's line, as far as the journal's readers need. */
+export function isJournalLine(v: unknown): v is JournalLine {
+  if (typeof v !== "object" || v === null) return false;
+  const l = v as Record<string, unknown>;
+  if (typeof l.id !== "string" || !Number.isFinite(l.at)) return false;
+  if ("result" in l)
+    return ["sent", "failed", "unknown"].includes(l.result as string);
+  return (
+    ["chat", "digest", "none"].includes(l.to as string) &&
+    (l.routine === null || typeof l.routine === "string") &&
+    typeof l.why === "string" &&
+    typeof l.text === "string" &&
+    (l.key === null || typeof l.key === "string") &&
+    (l.run === null || Number.isSafeInteger(l.run))
+  );
 }
 
 /** The machine's place for the digest: its session, its repo, and its environment. */
