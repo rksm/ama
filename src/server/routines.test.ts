@@ -5,8 +5,18 @@ import type {
   RoutinesStatsJson,
 } from "../view/stats-routines.ts";
 import { fixtureRoutinesBackend } from "./fixtures/routines.ts";
-import type { MachineClient, Target } from "./machine.ts";
-import { machineRoutines, Routines, type RoutinesJson } from "./routines.ts";
+import {
+  CommandFailed,
+  type MachineClient,
+  type Target,
+  Unreachable,
+} from "./machine.ts";
+import {
+  machineRoutines,
+  moveRoutine,
+  Routines,
+  type RoutinesJson,
+} from "./routines.ts";
 import type { Store } from "./state.ts";
 
 const targets: Target[] = [
@@ -485,4 +495,52 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   // Since the machine's last answer, in the first read.
   const since = json.errors[0]?.since ?? 0;
   expect(since >= before && since <= first.at).toBe(true);
+});
+
+test("a move runs move-out, move-in, and move-out --done in turn, and undoes only a target's refusal", async () => {
+  const [storm, agent1] = targets as [Target, Target];
+  const calls: string[] = [];
+  /** A run whose step `fails` throws `err`. */
+  const runner =
+    (fails = "", err: Error = new Error("x")) =>
+    async (target: Target, args: string[], stdin = "") => {
+      const step = `${target.label} ${args.slice(2).join(" ")}`;
+      calls.push(stdin ? `${step} < ${stdin}` : step);
+      if (step === fails) throw err;
+      return args[0] === "move-out" && args.length === 4 ? "BUNDLE" : "";
+    };
+  const out = "storm --to agent-1";
+  await moveRoutine(runner(), storm, "mail", agent1);
+  expect(calls).toEqual([
+    out,
+    "agent-1 --from storm < BUNDLE",
+    `${out} --done`,
+  ]);
+
+  // The target refused before it wrote: the source keeps it, and says why.
+  calls.length = 0;
+  const refusal = new CommandFailed("no slackcli here", "", 1);
+  await expect(
+    moveRoutine(runner("agent-1 --from storm", refusal), storm, "mail", agent1),
+  ).rejects.toThrow(
+    "agent-1 refused mail, which stays on storm: no slackcli here",
+  );
+  expect(calls.at(-1)).toBe(`${out} --undo --reason - < no slackcli here`);
+
+  // A cut, an unreachable target, or a failed --done undoes nothing.
+  for (const err of [
+    new CommandFailed("half in", "", 3),
+    new Unreachable("ssh: no route"),
+  ]) {
+    calls.length = 0;
+    await expect(
+      moveRoutine(runner("agent-1 --from storm", err), storm, "mail", agent1),
+    ).rejects.toThrow("The same move finishes it.");
+    expect(calls).toHaveLength(2);
+  }
+  calls.length = 0;
+  await expect(
+    moveRoutine(runner(`${out} --done`), storm, "mail", agent1),
+  ).rejects.toThrow("agent-1 runs mail now");
+  expect(calls).toHaveLength(3);
 });
