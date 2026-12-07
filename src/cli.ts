@@ -18,6 +18,7 @@ import {
   WatchError,
   watchGroup,
 } from "./group-watch.ts";
+import { VISIT_PARAM } from "./shared/app.ts";
 import {
   type HealthIssue,
   type LogChunk,
@@ -180,14 +181,14 @@ export const USAGE = `Usage:
       agent's machine is online.
 
   ama open LINK [--url URL]
-      Shows what an ama link names in a new tab of Ama, the desktop app
-      ($AMA_APP), as a click on the link does on a page: the conversation
-      of an agent (ama:storm:quiet-otter-k7m2x), at the block that the link
-      names after a "#", or the agent's closed page, a note (ama:note:ID)
-      on the notes page, or a log (ama:log:...). It starts Ama when none
-      runs, and does not wait for it. Another program follows an ama link
-      with it, as Emacs does from an org file. A link whose agent no
-      machine has exits with 1.
+      Shows what an ama link names in Ama, the desktop app ($AMA_APP), in
+      the active window of its selected tab, as a click on the link does on
+      a page: the conversation of an agent (ama:storm:quiet-otter-k7m2x),
+      at the block that the link names after a "#", or the agent's closed
+      page, a note (ama:note:ID) on the notes page, or a log (ama:log:...).
+      It starts Ama when none runs, where the page gets a tab, and does not
+      wait for it. Another program follows an ama link with it, as Emacs
+      does from an org file. A link whose agent no machine has exits with 1.
 
   ama status [--machine LABEL] [--json] [--links] [--all-closed] [--url URL]
       Prints a summary of runtime status: live and last-good commits, active
@@ -904,10 +905,7 @@ export async function runCli(
       return 0;
     }
     if (command.open !== undefined) {
-      await openInApp(
-        new URL(await linkAddress(url, command.open), url).href,
-        env,
-      );
+      await openInApp(new URL(await linkAddress(url, command.open), url), env);
       return 0;
     }
     if (command.status) {
@@ -1069,13 +1067,14 @@ async function linkAddress(url: URL, link: string): Promise<string> {
 }
 
 /**
- * Hands the page to Ama, the desktop app, which shows it in a new tab
- * (BRIEF.org, A8). The app runs in a session of its own and nobody waits
- * for it: when it is the first Ama, it runs on after this command and after
- * the program that ran the command, such as Emacs.
+ * Hands the page to Ama, the desktop app, with the mark that asks for the
+ * active window of its selected tab (VISIT_PARAM, BRIEF.org, A8). The app
+ * runs in a session of its own and nobody waits for it: when it is the
+ * first Ama, it runs on after this command and after the program that ran
+ * the command, such as Emacs.
  */
 async function openInApp(
-  page: string,
+  page: URL,
   env: Record<string, string | undefined>,
 ): Promise<void> {
   const program = env.AMA_APP;
@@ -1084,7 +1083,9 @@ async function openInApp(
       `Ama, the desktop app, is not installed (AMA_APP is not set). The page is ${page}`,
       1,
     );
-  const child = spawn(program, [page], {
+  const marked = new URL(page);
+  marked.searchParams.set(VISIT_PARAM, "1");
+  const child = spawn(program, [marked.href], {
     env: env as Record<string, string>,
     stdio: "ignore",
     detached: true,
