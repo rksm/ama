@@ -224,6 +224,12 @@ export interface KeyPage<T extends Table> {
    * and back. Returns false where windmove goes on to the window beside.
    */
   stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
+  /**
+   * For a page of two parts with keys of their own in one buffer, as the
+   * Routines page's (routines-log.ts): whether this part has the keys now.
+   * Each part registers with its own root inside the buffer's root.
+   */
+  hasKeys?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /** The selector of the page's merge box (merge-box.ts). While the focus is in it, the "merge" bindings apply. */
@@ -802,9 +808,12 @@ interface Registered {
 
 /** The registered pages, oldest first. */
 const pages: Registered[] = [];
-/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts). */
+/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts), or of a page of parts the part that has them. */
 const active = (): Registered | undefined =>
-  pages.find((page) => page.root.closest(".window.active"));
+  pages.find(
+    (page) =>
+      page.root.closest(".window.active") && (page.page.hasKeys?.() ?? true),
+  );
 
 /**
  * Runs a page's command or a shared one, as its key does, and notes it for a
@@ -936,12 +945,16 @@ export interface Keys {
 }
 
 /**
- * The place of the page registered with `root`: its selected item and the
- * scroll position of its root, or the place where it starts until its items
- * show. The frame keeps it for the buffer (frame.ts).
+ * The place of the page registered with `root`, or else of the first part
+ * registered inside it (KeyPage.hasKeys): its selected item and the scroll
+ * position of its root, or the place where it starts until its items show.
+ * The frame keeps it for the buffer (frame.ts).
  */
 export const placeOf = (root: HTMLElement): Place | undefined =>
-  pages.find((page) => page.root === root)?.place();
+  (
+    pages.find((page) => page.root === root) ??
+    pages.find((page) => root.contains(page.root))
+  )?.place();
 
 /** Whether `target` is in the panel of the page registered with `root`. */
 export function inPanelOf(
@@ -4090,7 +4103,9 @@ export function runPageCommand(
   command: string,
   arg?: PrefixArg,
 ): boolean {
-  const page = pages.find((p) => p.root === root || root.contains(p.root));
+  const page =
+    pages.find((p) => p.root === root) ??
+    pages.find((p) => root.contains(p.root) && (p.page.hasKeys?.() ?? true));
   const act = page?.commands[command];
   if (!act) return false;
   act(arg);

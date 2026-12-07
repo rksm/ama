@@ -1,11 +1,14 @@
 // The routines' Ledger, the frame's buffer at /routines (ROUTINES.org, "The
-// pages", D4): one row per routine with its state, the trial's mark, its
+// pages", D39): one row per routine with its state, the trial's mark, its
 // name, its machine, its trigger, the week's funnel as "events → gate →
-// runs", the week's cost, and the next check. It shows in the left one of
-// two windows, and the log book (routines-log.ts) in the right one follows
-// the routine that the Ledger's cursor is on (frame.ts, openRoutinesPage
-// and followIn). RET opens the routine (routines-open.ts) in the Ledger's
-// window.
+// runs", the week's cost, and the next check. It is one part of the
+// Routines page, and the log book (routines-log.ts) in the other follows
+// the routine that the Ledger's cursor is on. RET opens the routine
+// (routines-open.ts) in the same window.
+//
+// The address's #routine=<machine>/<name> puts the cursor on that routine.
+// /routines/log, the log book's old address, goes on to /routines with the
+// log book's keys.
 //
 // It is a page module as frame.ts says. The buffer holds nothing of its
 // own: the routines are the store's (store.routines), which the server
@@ -13,7 +16,6 @@
 
 import type { Change } from "../server/state.ts";
 import {
-  logAddress,
   ROUTINE_STATES,
   type RoutineState,
   type RoutineView,
@@ -23,11 +25,10 @@ import {
 } from "../view/routines.ts";
 import {
   type BufferHandle,
-  followIn,
   go,
   openAllNotes,
   openAllPins,
-  openRoutinesPage,
+  replaceIn,
   type ViewHandle,
   type ViewStart,
 } from "./frame.ts";
@@ -40,9 +41,11 @@ import {
   reloadRoutines,
   routineOf,
   runNow,
+  showTimerLog,
   talkToKeeper,
   toggleTrial,
 } from "./routines-actions.ts";
+import { type LogBook, routinesPage } from "./routines-log.ts";
 import {
   batchNote,
   clock,
@@ -96,7 +99,7 @@ const MARKUP = `
   <search class="chip-line">
     <span class="tools">
       <button type="button" class="tool" data-command="routine-start" title="Make a routine, and build it with its keeper">Start routine</button>
-      <button type="button" class="tool" data-command="show-log-book" title="Show the log book beside the Ledger, and go to it">Log book <kbd data-key="show-log-book"></kbd></button>
+      <button type="button" class="tool" data-command="show-timer-log" title="The log of the routines' timer on the selected routine's machine: what each tick did">Timer log</button>
       <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
       <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
     </span>
@@ -106,7 +109,7 @@ const MARKUP = `
   <p id="notice" class="notice" role="status"><span id="notice-text"></span> <button type="button" class="dismiss" id="dismiss-errors" title="Hide these errors until one changes or its machine answered" aria-label="Dismiss these errors">×</button></p>
   <div id="rows" role="list"></div>
   <!-- Each sentence reads without its key: config.yaml's key-hints false hides every kbd of a window (style.css). -->
-  <p class="sub" id="lede">The log book beside the Ledger follows the routine that the cursor is on. Open a routine for its settings, its checks, and its runs <kbd data-key="open-routine"></kbd>. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
+  <p class="sub" id="lede">The log book follows the routine that the cursor is on. Open a routine for its settings, its checks, and its runs <kbd data-key="open-routine"></kbd>. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
 </main>`;
 
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
@@ -139,19 +142,44 @@ function note(view: RoutineView): string {
   return esc(batchNote(view, Date.now()) ?? "");
 }
 
-/** Opens the Ledger's buffer (frame.ts, Open). */
+/** Opens the Ledger's buffer (frame.ts, Open), also at /routines/log. */
 export function openRoutines(
   _address: URL,
   _signal: AbortSignal,
 ): BufferHandle {
-  const views = new Set<{ changed(change?: Change): void }>();
+  const views = new Set<{
+    changed(change?: Change): void;
+    activated(): void;
+  }>();
 
   function view(
-    root: HTMLElement,
+    pageRoot: HTMLElement,
     signal: AbortSignal,
     start: ViewStart,
   ): ViewHandle {
-    root.classList.add("routines");
+    const hash = new URLSearchParams(start.address.hash.slice(1));
+    // The log book's old address, /routines/log (logAddress), which
+    // messages, the run pages, the history, and saved layouts name, goes on
+    // in place to the Ledger with the log book's keys.
+    // The frame mounts its other windows first, with their reload snapshot.
+    if (start.address.pathname !== "/routines") {
+      hash.set("part", "log");
+      queueMicrotask(() => {
+        if (!signal.aborted) replaceIn(pageRoot, `/routines#${hash}`);
+      });
+      return { snapshot: () => undefined, restored: Promise.resolve() };
+    }
+    const parts = routinesPage(pageRoot, signal, start);
+    // A link starts the Ledger's cursor on its #routine=, or else on none,
+    // and the log book then shows every routine.
+    const routine = hash.get("routine");
+    const place = start.address.hash
+      ? routine
+        ? { selected: routine, scrollY: 0 }
+        : undefined
+      : start.place;
+    // The Ledger's part is the root of its markup and its keys.
+    const root = parts.main;
     root.innerHTML = MARKUP;
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
@@ -248,7 +276,7 @@ export function openRoutines(
       ),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
-      "show-log-book": () => openRoutinesPage(true),
+      "show-timer-log": () => showTimerLog(root, selected()),
       quit: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,
@@ -266,14 +294,16 @@ export function openRoutines(
       root,
       {
         table: ROUTINES,
-        place: start.place,
+        place,
         run: RUN,
         items: "#rows .routine[data-key]",
-        // The log book beside follows the cursor (D4).
-        onSelect: (key) => followIn(logAddress(key ?? null)),
+        // The log book follows the cursor.
+        onSelect: (key) => log.follow(key ?? null),
+        ...parts.keys,
       },
       signal,
     );
+    const log: LogBook = parts.logBook(place?.selected ?? null);
     bindKeys(savedKeys("routines"), savedKeys("palette"));
     showCommandKeys();
 
@@ -312,18 +342,15 @@ export function openRoutines(
         if (change?.type === "routines") render();
         if (change?.type === "config")
           bindKeys(change.config.keys.routines, change.config.keys.palette);
+        log.changed(change);
       },
+      activated: () => log.activated(),
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
     render();
-    // A cursor that the view restored moves the log book too, as onSelect
-    // does, once the frame mounted this view (routines-open.ts does so too).
-    queueMicrotask(() => {
-      const key = selectedItem()?.key;
-      if (key && !signal.aborted) followIn(logAddress(key));
-    });
-    return { snapshot: () => undefined, restored: Promise.resolve() };
+    if (routine) select(routine, true);
+    return parts.handle;
   }
 
   return {
@@ -333,6 +360,9 @@ export function openRoutines(
     snapshot: () => undefined,
     changed: (change) => {
       for (const view of views) view.changed(change);
+    },
+    activated: () => {
+      for (const view of views) view.activated();
     },
   };
 }

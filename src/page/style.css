@@ -463,8 +463,9 @@ kbd {
   color: var(--ml-text);
   font-weight: 500;
 }
-/* The other windows' mode lines go gray, as Emacs's mode-line-inactive. */
-.window:not(.active) .mode-line {
+/* The other windows' mode lines go gray, as Emacs's mode-line-inactive,
+   and so do those of a page's part without the keys (routines.css). */
+:is(.window:not(.active), .inactive-part) .mode-line {
   --ml: var(--hdr);
   --ml-text: var(--dim-raised);
   --ml-dim: var(--dim-raised);

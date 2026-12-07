@@ -946,8 +946,8 @@ keys:
     run-routine: [r]
     toggle-trial: [t t]
     talk-to-keeper: [K]
-    show-log-book: [l]
-  # The routines' log book at /routines/log.
+    show-timer-log: []
+  # The routines' log book, the Routines page's other part.
   routines-log:
     next-row: [n, C-n, ↓]
     previous-row: [p, C-p, ↑]

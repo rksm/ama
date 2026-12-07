@@ -17,16 +17,20 @@ import { errorMessage } from "../../shared/errors.ts";
 import {
   type CheckLine,
   dayOf,
+  type EventLine,
   keeperId,
   type LogEntry,
+  logEntryText,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineView,
+  recentEvents,
   routineState,
   type ScriptChange,
   VERDICTS,
   type Verdict,
   weekOf,
+  withShownStderr,
 } from "../../view/routines.ts";
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
 import {
@@ -128,10 +132,12 @@ export const USAGE = `Usage:
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
       events, corrections, and messages, as rows since its start.
-  ama routine show NAME
+  ama routine show NAME [--event ID]
       Prints the routine as JSON: its settings, its sandbox entry, ama's
-      record, its newest checks, runs, and log book entries, its memory.md,
-      and its script changes.
+      record, its newest checks, events, runs, and log book entries, its
+      memory.md, and its script changes. With --event, prints only the line
+      of the event ID as the script or the inbox gave it; ID - reads the ID
+      from stdin.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
       date. It still checks and keeps the events, but asks no model and
@@ -272,6 +278,7 @@ const OPTIONS = {
   profile: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
+  event: { type: "string" },
   format: { type: "string" },
 } as const;
 
@@ -421,8 +428,19 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async show(m, _values, positionals) {
+  async show(m, values, positionals) {
     const name = oneName(m, positionals);
+    if (typeof values.event === "string") {
+      // An event's ID is the script's text, so the dashboard sends it on stdin.
+      const id =
+        values.event === "-"
+          ? (await Bun.stdin.text()).replace(/\n$/, "")
+          : values.event;
+      const line = await eventLine(routineContext(m, name).state, id);
+      if (!line) throw new Error(`${name} has no event ${JSON.stringify(id)}`);
+      console.log(JSON.stringify(line));
+      return 0;
+    }
     console.log(
       JSON.stringify(await routineView(m, name, Date.now()), null, 1),
     );
@@ -1128,6 +1146,20 @@ async function commitChecked(
   });
 }
 
+/**
+ * The line of the event `id` as the script or the inbox gave it: of one
+ * that waits, from the record, or else from its newest line in
+ * events.jsonl. Null for an ID that the routine does not know.
+ */
+async function eventLine(state: string, id: string): Promise<EventLine | null> {
+  const record = await readRoutineRecord(state);
+  const waits = [...(record?.waiting ?? []), ...(record?.pending ?? [])];
+  const found =
+    waits.find((e) => e.id === id) ??
+    (await readLines<RoutineEvent>(state, EVENTS)).findLast((e) => e.id === id);
+  return found?.line ?? null;
+}
+
 /** A routine as a machine prints it, for the pages and `show`. */
 export async function routineView(
   m: Machine,
@@ -1141,6 +1173,7 @@ export async function routineView(
     changed,
     record,
     checks,
+    events,
     runs,
     log,
     memory,
@@ -1168,6 +1201,11 @@ export async function routineView(
     ).catch(() => ""),
     readRoutineRecord(ctx.state),
     readLines<RoutineView["checks"][number]>(ctx.state, CHECKS, 200),
+    // The newest lines, which hold the events of the view's rows and more:
+    // an event can have several lines, and those that wait are left out.
+    // lessismore: 200 or more events that wait hide every decided one.
+    // Revisit when a routine holds that many.
+    readLines<RoutineEvent>(ctx.state, EVENTS, 200),
     readRuns(ctx.state, 20),
     readLines<LogEntry>(ctx.state, LOG, 200),
     // As of the last commit, as the tick and the runs see it (P27).
@@ -1205,7 +1243,8 @@ export async function routineView(
     error: read.error ?? sandbox.error,
     sandbox: sandbox.sandbox,
     record,
-    checks,
+    checks: withShownStderr(checks),
+    events: recentEvents(events, runs, record),
     runs,
     log,
     memory,
@@ -1219,33 +1258,7 @@ export async function routineView(
 /** A log book entry as one line of text. */
 export function logText(entry: LogEntry): string {
   const at = new Date(entry.at).toISOString().slice(0, 16).replace("T", " ");
-  const what = (() => {
-    switch (entry.kind) {
-      case "run":
-        return `run ${entry.run} ${entry.verdict}${entry.line ? `: ${entry.line}` : ""}`;
-      case "you":
-        return `you: ${entry.text}`;
-      case "told":
-        return `told Robert (${entry.why}): ${entry.text}`;
-      case "broken":
-        return `broken: ${entry.reason}`;
-      case "works":
-        return `works again after ${entry.failures} failed checks`;
-      case "change":
-        return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
-      case "undone":
-        return `undid run ${entry.run}'s change of ${entry.file}, which waits as ${entry.change}`;
-      case "asks":
-        return `asks to change ${entry.file}: ${entry.reason}`;
-      case "unknown":
-        return `run ${entry.run}'s action ${entry.key} is unknown: ${entry.command.join(" ")}`;
-      case "loose":
-        return `runs ${entry.runs.join(", ")} ended quiet: the gate is too loose`;
-      case "forgot":
-        return `forgot the agents of runs ${entry.runs.join(", ")}`;
-    }
-  })();
-  return `${at}  ${what}`;
+  return `${at}  ${logEntryText(entry)}`;
 }
 
 /** Whether --format asks for JSON, for a page that reads the result. */

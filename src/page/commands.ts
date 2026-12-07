@@ -609,7 +609,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },
   "undo-change": { mx: "routine-undo-change", section: "Routines" },
   "routine-start": { mx: "routine-start", section: "Routines" },
-  "show-log-book": { mx: "routine-log-book", section: "Routines" },
+  "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
@@ -784,6 +784,9 @@ const PAGE_OVERRIDES: Partial<
     close: { mx: "branch-close", section: "Branching" },
   },
   routines: {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
+  "routines-log": {
     quit: { mx: "routine-quit", section: "Routines" },
   },
   notes: {

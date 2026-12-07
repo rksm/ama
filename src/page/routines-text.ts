@@ -6,6 +6,7 @@
 // run's conversation page (routines-run.ts) share them.
 
 import type { RoutinesJson } from "../server/routines.ts";
+import type { RichText, Span } from "../view/rich-text.ts";
 import {
   dayOf,
   type LogEntry,
@@ -14,7 +15,9 @@ import {
   type RoutineRun,
   type RoutineView,
   routineKey,
+  waitNote,
 } from "../view/routines.ts";
+import { esc } from "./html.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -70,6 +73,52 @@ export function batchNote(view: RoutineView, now: number): string | null {
   if (until <= now) return null;
   const n = r.waiting.length;
   return `${n === 1 ? "1 event waits" : `${n} events wait`} for the batch until ${clock(until, now)}`;
+}
+
+/**
+ * What the events that wait wait for, as the opened routine's Events say
+ * it, or null when none waits. A limit and the pause hold them all (tick.ts,
+ * steps 5 and 7). Else those that passed wait for the batch, the open run,
+ * the open keeper (`keeperOpen`), or the next tick, which starts a run, and
+ * those that wait for the triage get it at the next tick. `held` says that
+ * a limit, the open keeper, or a run's question holds them, which the
+ * pages mark as the Ledger marks a routine that waits or asks.
+ */
+export function waitsFor(
+  view: RoutineView,
+  now: number,
+  keeperOpen: boolean,
+): { text: string; held: boolean } | null {
+  const r = view.record;
+  const n = (r?.waiting.length ?? 0) + (r?.pending.length ?? 0);
+  if (!r || n === 0) return null;
+  const events = (n: number) =>
+    n === 1 ? "1 event waits" : `${n} events wait`;
+  const limit = waitNote(view);
+  if (limit) return { text: limit, held: true };
+  if (r.paused)
+    return { text: `${events(n)} for the pause's end`, held: false };
+  const asks =
+    view.runs.find((run) => run.n === r.openRun)?.verdict === "needs-you";
+  const keeper = r.openRun === null && keeperOpen;
+  const batch = batchNote(view, now);
+  const passed = !r.waiting.length
+    ? ""
+    : (batch ??
+      `${events(r.waiting.length)} for ${
+        r.openRun !== null
+          ? `the end of run ${r.openRun}${asks ? ", which asks you" : ""}`
+          : keeper
+            ? "the keeper to close"
+            : "the next tick"
+      }`);
+  const triage = r.pending.length
+    ? `${events(r.pending.length)} for the triage at the next tick`
+    : "";
+  return {
+    text: [passed, triage].filter(Boolean).join("; "),
+    held: r.waiting.length > 0 && !batch && (asks || keeper),
+  };
 }
 
 /** A day's heading in the log book, such as "Today, Sun 6 Dec". */
@@ -389,6 +438,45 @@ export function quietText(q: QuietDay): string {
       `woke ${q.woke.length === 1 ? "run" : "runs"} ${q.woke.join(", ")}`,
     );
   return parts.join(", ");
+}
+
+/**
+ * HTML for a message's rich text, as the phone shows it: its spans as
+ * tags, line breaks as <br>, and everything else escaped. A run's text is
+ * untrusted, so no HTML of it passes, and a link's address is the http or
+ * https one that markdown() took. The spans nest, and markdown() lists them
+ * by start, longest first, so the spans inside one follow it.
+ */
+export function richHtml({ text, spans }: RichText): string {
+  const lines = (from: number, to: number) =>
+    esc(text.slice(from, to)).replaceAll("\n", "<br>");
+  const render = (from: number, to: number, inside: Span[]): string => {
+    let html = "";
+    let at = from;
+    for (let k = 0; k < inside.length; ) {
+      const span = inside[k] as Span;
+      const end = span.offset + span.length;
+      let next = k + 1;
+      while (next < inside.length && (inside[next] as Span).offset < end)
+        next++;
+      const content = render(span.offset, end, inside.slice(k + 1, next));
+      html += lines(at, span.offset);
+      html +=
+        span.type === "bold"
+          ? `<b>${content}</b>`
+          : span.type === "italic"
+            ? `<i>${content}</i>`
+            : span.type === "code"
+              ? `<code>${esc(text.slice(span.offset, end))}</code>`
+              : span.type === "pre"
+                ? `<pre>${esc(text.slice(span.offset, end))}</pre>`
+                : `<a href="${esc(span.url)}" target="_blank" rel="noopener noreferrer">${content}</a>`;
+      at = end;
+      k = next;
+    }
+    return html + lines(at, to);
+  };
+  return render(0, text.length, spans);
 }
 
 /** The routine and run of an agent on `machine`, from its record's link (the record's routine). */

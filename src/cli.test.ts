@@ -1467,6 +1467,28 @@ const STATUS_SNAPSHOT: StatusSnapshot = {
       note: "no dashboard service",
     },
   ],
+  routines: [
+    {
+      machine: "storm",
+      local: true,
+      unit: "ama-routine-tick.service",
+      active: true,
+      lastAt: STATUS_NOW - 3 * 60_000,
+      lastResult: "ok",
+      errorCount: 2,
+      logLink: "ama:log:routines:storm",
+    },
+    {
+      machine: "agent-1",
+      local: false,
+      unit: null,
+      active: false,
+      lastAt: null,
+      lastResult: null,
+      errorCount: 0,
+      logLink: "ama:log:routines:agent-1",
+    },
+  ],
   machines: [
     {
       id: "local",
@@ -1724,6 +1746,18 @@ test("logs parses ama:log: links and shorthand targets, and rejects invalid argu
     machine: "agent-1",
   });
   expect(parseLogTarget("live")).toEqual({ kind: "live", machine: "local" });
+  expect(parseLogTarget("routines")).toEqual({
+    kind: "routines",
+    machine: "local",
+  });
+  expect(parseLogTarget("routines/agent-1")).toEqual({
+    kind: "routines",
+    machine: "agent-1",
+  });
+  expect(parseLogTarget("ama:log:routines:storm")).toEqual({
+    kind: "routines",
+    machine: "storm",
+  });
   expect(parseLogTarget("live", "storm")).toEqual({
     kind: "live",
     machine: "storm",
@@ -1835,6 +1869,11 @@ test("statusMarkdown and filterStatusByMachine render components, issues, and am
     "- **[warn, transient]** Unhandled rejection (3x): Failed to fetch — `ama:log:page:page-1a2b` · 1 min ago",
   );
   expect(md).toContain("`ama:log:server:storm`");
+  expect(md).toContain(
+    "| storm (local) | active | 3 min ago · ok | 2 | `ama:log:routines:storm` |",
+  );
+  expect(md).toContain("| agent-1 | not set up | — | — | — |");
+  expect(md).toContain("[routines' timer storm](ama:log:routines:storm)");
   expect(md).toContain("`ama:log:watch:agent-1` `ama:log:live:agent-1`");
   expect(md).toContain("diverged");
   expect(md).toContain("outdated bootstrap (needs 3)");

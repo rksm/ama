@@ -1,6 +1,6 @@
 // What Robert does to a routine from the Routines pages (ROUTINES.org, "The
 // pages"): pause or resume it, run it now, switch its trial, answer a
-// script change, and talk to its keeper. Each action goes to the server's
+// script change, talk to its keeper, and read its machine's timer log. Each action goes to the server's
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
@@ -9,8 +9,9 @@ import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
 import { keeperId, routineKey } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
+import { logHref } from "./agent-links.ts";
 import { getJson, postJson } from "./agent-panel.ts";
-import { go } from "./frame.ts";
+import { followInOtherWindow, go } from "./frame.ts";
 import { echo, openLinks } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
 import { routineFiles } from "./routines-text.ts";
@@ -34,6 +35,17 @@ export function openRoutineFiles(view: RoutineView, signal: AbortSignal): void {
     signal,
     "Opening files is off: config.yaml's open-files",
   );
+}
+
+/**
+ * The log of the routines' timer (ROUTINES.org, "The tick's log") of the
+ * routine's machine, else of the first machine with routines, in the other
+ * window: beside the Ledger, the log book's. "Log book" shows the log book again.
+ */
+export function showTimerLog(root: HTMLElement, view?: RoutineView): void {
+  const machine =
+    view?.machine ?? store.routines.routines[0]?.machine ?? "local";
+  followInOtherWindow(root, logHref({ kind: "routines", machine }), true);
 }
 
 /** Posts an action of a routine, and says how it went. */

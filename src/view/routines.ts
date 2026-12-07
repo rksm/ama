@@ -198,7 +198,50 @@ export interface CheckLine {
   urgent: number;
   /** The run that this tick started, or null. */
   woke: number | null;
+  /** The end of what the watch script wrote to stderr, when it wrote any (at most STDERR_KEPT characters). */
+  stderr?: string;
 }
+
+/** How much of the end of a check's stderr its line keeps. */
+export const STDERR_KEPT = 500;
+
+/**
+ * How many lines of checks the opened routine lists by themselves; the
+ * rest is one line. A check with stderr is a line of its own, so the view
+ * carries the stderr of only this many checks (withShownStderr).
+ */
+export const CHECKS_LISTED = 12;
+
+/**
+ * The checks, newest last, with the stderr of only the newest
+ * CHECKS_LISTED that have one: the page cannot list the others', and each
+ * can be 500 characters of a noisy script.
+ */
+export function withShownStderr(checks: CheckLine[]): CheckLine[] {
+  let shown = 0;
+  return checks
+    .toReversed()
+    .map((c) => {
+      if (!c.stderr || ++shown <= CHECKS_LISTED) return c;
+      const { stderr: _, ...rest } = c;
+      return rest;
+    })
+    .reverse();
+}
+
+/**
+ * An event as the opened routine's page lists it: without its line, which
+ * can be several kB, and which the page fetches when Robert opens the event.
+ */
+export type EventRow = Pick<
+  RoutineEvent,
+  "id" | "title" | "urgent" | "source" | "at" | "fate"
+>;
+
+/** How many of a routine's newest events its view lists (RoutineView.events). */
+export const EVENTS_LISTED = 20;
+/** How much of an event's title a listed row keeps. */
+const TITLE_KEPT = 200;
 
 // ---------------------------------------------------------------------------
 // ama's record of a routine
@@ -468,6 +511,53 @@ export type TellReason =
  */
 export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
 
+/**
+ * A log book entry as plain text, without its time: what ama routine log
+ * and the tick's log (tick.ts) print.
+ */
+export function logEntryText(entry: LogEntry): string {
+  switch (entry.kind) {
+    case "run":
+      return `run ${entry.run} ${entry.verdict}${entry.line ? `: ${entry.line}` : ""}`;
+    case "you":
+      return `you: ${entry.text}`;
+    case "told":
+      return `told Robert (${entry.why}): ${entry.text}${deliveryText(entry.delivery, entry.error)}`;
+    case "broken":
+      return `broken: ${entry.reason}`;
+    case "works":
+      return `works again after ${entry.failures} failed checks`;
+    case "change":
+      return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
+    case "undone":
+      return `undid run ${entry.run}'s change of ${entry.file}, which waits as ${entry.change}`;
+    case "asks":
+      return `asks to change ${entry.file}: ${entry.reason}`;
+    case "unknown":
+      return `run ${entry.run}'s action ${entry.key} is unknown: ${entry.command.join(" ")}`;
+    case "loose":
+      return `runs ${entry.runs.join(", ")} ended quiet: the gate is too loose`;
+    case "forgot":
+      return `forgot the agents of runs ${entry.runs.join(", ")}`;
+  }
+}
+
+/** What became of a message, in the log book's words: nothing for one that went out. */
+function deliveryText(d: Delivery | undefined, error: string | undefined) {
+  switch (d) {
+    case "failed":
+      return ` (not sent: ${error ?? "the send failed"})`;
+    case "not-sent":
+      return " (not sent: the machine has no bot)";
+    case "unknown":
+      return " (maybe not sent: a crash came during its send)";
+    case "digest":
+      return " (in the day's digest)";
+    default:
+      return "";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // What a machine says about its routines
 
@@ -494,6 +584,11 @@ export interface RoutineView {
   record: RoutineRecord | null;
   /** The newest checks, newest last. */
   checks: CheckLine[];
+  /**
+   * The newest events that the gate decided on, newest last, without the
+   * events that still wait, which the record holds (recentEvents).
+   */
+  events: EventRow[];
   /** The newest runs, newest last. */
   runs: RoutineRun[];
   /** The newest entries of the log book, newest last. */
@@ -594,7 +689,10 @@ export const routineKey = (r: { machine: string; name: string }) =>
 export const routineAddress = (r: { machine: string; name: string }) =>
   `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
 
-/** The log book's page: of one routine, or of all with null. */
+/**
+ * The log book of one routine, or of all with null: the Routines page with
+ * the log book's keys, at the log book's old address, which messages name.
+ */
 export const logAddress = (key: string | null) =>
   key === null
     ? "/routines/log"
@@ -610,6 +708,44 @@ export function waitNote(view: RoutineView): string | null {
   const r = view.record;
   if (view.state !== "waiting" || !r) return null;
   return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+}
+
+/**
+ * The rows of the newest `most` events of events.jsonl (`lines`, oldest
+ * first), newest last. An event's last line wins, as a resume with --skip
+ * drops an event that passed. An event that passed shows the run that it
+ * woke, which only the run's file names. The events that still wait are
+ * left out: the record lists them with their lines.
+ */
+export function recentEvents(
+  lines: RoutineEvent[],
+  runs: RoutineRun[],
+  record: RoutineRecord | null,
+  most = EVENTS_LISTED,
+): EventRow[] {
+  const woke = new Map<string, EventFate>();
+  for (const run of runs) for (const e of run.events) woke.set(e.id, e.fate);
+  const taken = new Set(
+    [...(record?.waiting ?? []), ...(record?.pending ?? [])].map((e) => e.id),
+  );
+  const rows: EventRow[] = [];
+  for (let i = lines.length - 1; i >= 0 && rows.length < most; i--) {
+    const e = lines[i];
+    if (!e || taken.has(e.id)) continue;
+    taken.add(e.id);
+    rows.push({
+      id: e.id,
+      title:
+        e.title.length > TITLE_KEPT
+          ? `${e.title.slice(0, TITLE_KEPT)}…`
+          : e.title,
+      urgent: e.urgent,
+      source: e.source,
+      at: e.at,
+      fate: (e.fate.kind === "waits" && woke.get(e.id)) || e.fate,
+    });
+  }
+  return rows.reverse();
 }
 
 /** The workspace of every routine's runs, keeper, and correction agents. */

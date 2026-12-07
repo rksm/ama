@@ -118,7 +118,6 @@ import {
   inActiveWindow,
   openAllNotes,
   openAllPins,
-  openRoutinesPage,
   remember,
   setAddress,
   type ViewHandle,
@@ -1225,7 +1224,7 @@ export function openOverview(
 
     /**
      * Whether an agent is a routine's run that waits for Robert or that the
-     * overview hides (ROUTINES.org, D4). A run waits on its question, or
+     * overview hides (ROUTINES.org, D39). A run waits on its question, or
      * after its verdict needs-you until it works again. A run is an agent
      * whose record names its routine. A run that the routines lack, as
      * before their first read, shows as any agent does.
@@ -2126,7 +2125,7 @@ export function openOverview(
     /** What the mode line's and the chip line's controls without a menu do, by their data-ctl. */
     const CONTROLS: Record<string, () => void> = {
       unread: () => setView({ unreadOnly: !view.unreadOnly }),
-      routines: () => openRoutinesPage(),
+      routines: () => go(root, "/routines"),
       "refresh-all": () => refreshShown(),
       "remove-machine": () => {
         added.delete("machine");

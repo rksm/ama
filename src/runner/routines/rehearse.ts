@@ -16,7 +16,7 @@ import type {
   RoutineEvent,
   RoutineSettings,
 } from "../../view/routines.ts";
-import { parseLines, runCheck } from "./check.ts";
+import { failureText, parseLines, runCheck } from "./check.ts";
 import { readRoutine, WATCH } from "./files.ts";
 import { sortEvents } from "./gate.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
@@ -317,7 +317,7 @@ async function checkNow(
       ? { lines: result.lines, failure: null }
       : {
           lines: [],
-          failure: `${result.failure.kind}: ${result.failure.detail}`,
+          failure: failureText(result),
         };
   } finally {
     await rm(scratch, { recursive: true, force: true });

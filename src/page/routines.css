@@ -1,8 +1,47 @@
 /* The Routines pages: the Ledger (routines.ts), an opened routine
    (routines-open.ts), and the log book (routines-log.ts). style.css holds
    the colors, the themes, and the chrome. The import puts it first, and
-   @scope keeps the rules inside the pages' roots. */
+   @scope keeps the rules inside the pages' parts. */
 @import "./style.css";
+
+/* A Routines page's two parts (routines-log.ts): the Ledger or an opened
+   routine, and the log book on its right while the window is 1100 px wide
+   or more, else under it. Each part scrolls by itself, and is the
+   container that its rows fit. The part without the keys looks as a window
+   without them (style.css). */
+.routines-page {
+  display: flex;
+  overflow: hidden;
+}
+.routines-page > .part {
+  flex: 2 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.routines-page > .part:first-child {
+  min-width: 480px;
+}
+.routines-page > .routines-log {
+  flex-grow: 3;
+  border-left: 1px solid var(--edge);
+}
+@container (max-width: 1099px) {
+  .routines-page {
+    flex-direction: column;
+  }
+  .routines-page > .part:first-child {
+    min-width: 0;
+  }
+  .routines-page > .routines-log {
+    border-left: 0;
+    border-top: 1px solid var(--edge);
+  }
+}
+.routines-page > .inactive-part {
+  --selected-bar: var(--dim);
+}
 
 @scope (.routines) {
   /* An off routine has no pause: style.css's flex would show it. */
@@ -14,7 +53,7 @@
     top: 0;
     z-index: 3;
   }
-  .mode-line h1 {
+  .mode-line :is(h1, h2) {
     margin: 0;
   }
   main {
@@ -94,6 +133,13 @@
     margin-left: 0.5ch;
     color: var(--progress);
     box-shadow: inset 0 0 0 1px var(--progress);
+  }
+  /* The states' counts wrap in a narrow part, as on a phone. */
+  #states {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 36px;
+    white-space: normal;
   }
   #states .st-broken {
     color: var(--blocked);
@@ -278,6 +324,29 @@
   .check.skipped {
     color: var(--dim);
   }
+  /* What the events wait for, in the colours of the Ledger's third line:
+     plain for the normal course, .asks for what holds them. */
+  .wait-note {
+    margin: 8px 2ch;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  /* An event, which RET opens, and the line under an open one that names
+     the run that it woke. */
+  .event {
+    cursor: pointer;
+  }
+  .event .detail {
+    display: block;
+    margin-top: 4px;
+  }
+  .event.waits .what,
+  .event-run .t {
+    color: var(--text);
+  }
+  .event-line {
+    cursor: auto;
+  }
   .fact {
     grid-template-columns: 11ch minmax(0, 1fr);
   }
@@ -288,7 +357,8 @@
     font-size: 12px;
   }
   .memory,
-  .diff {
+  .diff,
+  .entry pre {
     margin: 6px 0 2px;
     padding: 6px 1ch;
     font: 12px / 17px var(--mono);
@@ -347,7 +417,7 @@
   }
 }
 
-/* The log book beside the Ledger is narrow: the time and the routine stack. */
+/* A narrow log book: the time and the routine stack. */
 @scope (.routines-log) {
   @container (max-width: 560px) {
     .entry {

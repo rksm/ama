@@ -176,7 +176,7 @@ test("the view leaves Clippy out: no row, no count, and no group of its own", ()
   expect(buildView(state(), all, NOW).rows.length).toBe(view.rows.length + 1);
 });
 
-test("a routine's run that waits heads the overview, and another run does not show (D4)", () => {
+test("a routine's run that waits heads the overview, and another run does not show (D39)", () => {
   const all = { ...DEFAULT_FILTERS, statuses: ALL_STATUSES };
   const runOf = (t: { label: string }, a: AgentView) =>
     t.label !== "storm"

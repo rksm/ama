@@ -86,8 +86,8 @@ export interface Point {
    * goToBlock). Returns false where the text holds no match.
    */
   toMatch(regex: RegExp): boolean;
-  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. */
-  recenter(): void;
+  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. Returns false where there is no point. */
+  recenter(): boolean;
   /** Puts the point at a place in the selected block's text, and brings it into view. */
   put(place: Place): void;
   /** Puts the point, or its region, back where save() found it, as M-, after M-. does. */
@@ -451,11 +451,11 @@ export function createPoint(options: {
    * Scrolls the current match's or cursor's line to the center, top, or bottom
    * of its reading area in turn, as C-l does in Emacs.
    */
-  function recenter(): void {
+  function recenter(): boolean {
     const selection = inText();
     const box = matchBox();
     const block = blockOf(selection?.focusNode ?? null);
-    if (!selection || !box || !block) return;
+    if (!selection || !box || !block) return false;
     const { top, bottom, scroller } = options.area(block);
     const last = recentered;
     const same =
@@ -488,6 +488,7 @@ export function createPoint(options: {
       lineTop: matchBox()?.top ?? box.top - delta,
       step,
     };
+    return true;
   }
 
   /** Puts the cursor where the point is, or hides it, and keeps the point's place for the time after the selection left the blocks, as when the prompt box took it. */

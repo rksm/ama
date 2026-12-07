@@ -106,6 +106,8 @@ export function logTargetLabel(spec: LogLinkSpec): string {
             : "";
       return `${spec.machine} server${src}`;
     }
+    case "routines":
+      return `${spec.machine} routines' timer`;
     case "watch":
       return `${spec.machine} SSH watch`;
     case "live":

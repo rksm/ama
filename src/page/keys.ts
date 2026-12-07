@@ -2058,7 +2058,7 @@ export const CONVERSATION = [
       { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Recenter selected block (center, top, bottom)",
+        label: "Recenter cursor line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2795,7 +2795,8 @@ export const ROUTINES = [
     commands: [
       {
         name: "open-routine",
-        label: "Open routine, or the run or keeper that the line names",
+        label:
+          "Open routine, the run or keeper that the line names, or an event's line",
         keys: ["RET"],
       },
       {
@@ -2819,9 +2820,9 @@ export const ROUTINES = [
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
       {
-        name: "show-log-book",
-        label: "Show log book beside the Ledger, and go to it",
-        keys: ["l"],
+        name: "show-timer-log",
+        label: "Show the routines' timer log of the row's machine",
+        keys: [],
       },
       {
         name: "quit",
@@ -2838,8 +2839,8 @@ export const ROUTINES = [
 ] as const satisfies Table;
 
 /**
- * The bindings of the routines' log book (routines-log.ts). The selected
- * item is an entry or a day's quiet line.
+ * The bindings of the routines' log book, the Routines page's other part
+ * (routines-log.ts). The selected item is an entry or a day's quiet line.
  */
 export const ROUTINES_LOG = [
   {
@@ -2886,7 +2887,11 @@ export const ROUTINES_LOG = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
-      { name: "overview", label: "Open overview", keys: ["q"] },
+      {
+        name: "quit",
+        label: "Go back: to the Ledger, or from it to the overview",
+        keys: ["q"],
+      },
       HELP,
     ],
   },
