@@ -483,14 +483,18 @@
   }
 }
 
-/* A narrow log book: the time and the routine stack. */
+/* A narrow log book: the time and the routine stack. The time takes the
+   width it needs, as an older entry's "Tue 1 Dec 04:58", and a long "who"
+   ends in an ellipsis. */
 @scope (.routines-log) {
   @container (max-width: 560px) {
     .entry {
-      grid-template-columns: 7ch 2ch minmax(0, 1fr) auto;
+      grid-template-columns: max-content 2ch minmax(0, 1fr) auto;
     }
     .entry .who {
       grid-column: 3;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .entry .txt {
       grid-column: 1 / -1;

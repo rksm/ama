@@ -524,6 +524,12 @@ test("the log book's scope switches between the selected routine and all routine
     expect(await scope()).toBe("all routines");
     await setWidth(420);
     expect(await named()).toBe(true);
+    // An older entry's time, as "Tue 1 Dec 04:58", ends before its "who".
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll("${LOG} #rows .entry:not(.quiet)")].every((e) => e.querySelector(".t").getBoundingClientRect().right <= e.querySelector(".who").getBoundingClientRect().left)`,
+      ),
+    ).toBe(true);
     await setWidth(900);
 
     // An opened routine's log book switches to all and back to its routine.
