@@ -39,6 +39,12 @@ export type OutboxRequest =
 /** The largest request file that the tick reads. */
 const MOST_BYTES = 64_000;
 const LINE = 2_000;
+/**
+ * The longest text of a tell. A tell is one Telegram message of at most
+ * 4,096 characters, with the routine's name before it and the link after
+ * it; messages.ts cuts what is longer.
+ */
+const TELL_TEXT = 3_500;
 
 export function outboxDir(stateDir: string, run: number): string {
   return join(stateDir, "runs", String(run), "outbox");
@@ -204,7 +210,12 @@ export function parseRequest(value: unknown): OutboxRequest {
     }
     case "tell":
       fields("key", "text");
-      return { kind: "tell", at, key: key(v.key), text: text(v.text, "text") };
+      return {
+        kind: "tell",
+        at,
+        key: key(v.key),
+        text: text(v.text, "text", TELL_TEXT),
+      };
     case "intent": {
       fields("key", "command");
       const command = v.command;
@@ -247,9 +258,9 @@ export function parseRequest(value: unknown): OutboxRequest {
   }
 }
 
-function text(value: unknown, name: string): string {
-  if (typeof value !== "string" || !value.trim() || value.length > LINE)
-    throw new Error(`${name} must be a text of at most ${LINE} characters`);
+function text(value: unknown, name: string, most = LINE): string {
+  if (typeof value !== "string" || !value.trim() || value.length > most)
+    throw new Error(`${name} must be a text of at most ${most} characters`);
   return value.trim();
 }
 

@@ -120,7 +120,7 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 
 * Decisions
 
-Robert decided each row on 2026-12-06, and D39 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages. Where a row quotes him, he typed the answer himself.
+Robert decided each row on 2026-12-06, and D39 to D42 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages, and D40 to D42 from his answers on the points that waited for him. Where a row quotes him, he typed the answer himself.
 
 | ID   | Decision |
 |------+----------|
@@ -140,7 +140,7 @@ Robert decided each row on 2026-12-06, and D39 on 2026-12-07. D1 to D8 come from
 | D14  | "When a run wants to change a script, it needs to go through an approving agent. If the agent does not approve the request for change will be escalated to me." The approver is a fresh call of a strong model without tools, one per request. It sees the routine's instructions, the current script, and the diff. It sees neither the run's conversation nor its events. |
 | D15  | Runs and triage calls all use the subscription pools through the proxy. Routines use no paid key. |
 | D16  | Step 0 decides which program makes the triage's call, from its numbers. |
-| D17  | The first real routine is ~infra-guard~, read-only: it watches Robert's machines and reports. It fixes nothing at first. |
+| D17  | +The first real routine is ~infra-guard~, read-only: it watches Robert's machines and reports. It fixes nothing at first.+ |
 | D18  | =/etc/nixos= places the Telegram bot's token on each machine. |
 | D19  | "Another agent that Robert names" (D7) is always a new agent. A correction never goes into an agent that is open for other work. |
 | D20  | The routines together get 10% of each quota pool's week. |
@@ -151,10 +151,10 @@ Robert decided each row on 2026-12-06, and D39 on 2026-12-07. D1 to D8 come from
 | D25  | After 3 failed checks in a row a routine is ~broken~ and tells Robert once. It does not pause: it keeps checking once an hour, and says when it works again. |
 | D26  | The trial is a switch per routine. "I should be able to enable and disable trial (aka debug mode) any time." A new routine starts on trial, and the trial has no fixed length. After 14 days and 10 runs, the routine's page suggests turning it off. |
 | D27  | ama has no default limits. Every routine names its limits in its file. The keeper proposes them from the rehearsal's numbers, and a routine without limits does not start. |
-| D28  | ~infra-guard~ first watches three things: failed units and full disks, ama and the proxy, and the Kubernetes cluster. It does not watch for machines that stop answering. |
-| D29  | ~infra-guard~ runs on agent-1. |
-| D30  | The runs of ~infra-guard~ look at the machines themselves, with ~ssh~ and ~kubectl~, outside the sandbox. They have all of Robert's rights on agent-1. |
-| D31  | Only its instructions keep ~infra-guard~ read-only. Nothing enforces that, and it may run on any harness. |
+| D28  | +~infra-guard~ first watches three things: failed units and full disks, ama and the proxy, and the Kubernetes cluster. It does not watch for machines that stop answering.+ |
+| D29  | +~infra-guard~ runs on agent-1.+ |
+| D30  | +The runs of ~infra-guard~ look at the machines themselves, with ~ssh~ and ~kubectl~, outside the sandbox. They have all of Robert's rights on agent-1.+ |
+| D31  | +Only its instructions keep ~infra-guard~ read-only. Nothing enforces that, and it may run on any harness.+ |
 | D32  | A watch script may mark an event as urgent. ama then sends the event's title to Telegram at once, with no model in between. The run follows when one can start. |
 | D33  | The keeper works as any agent of Robert's: its profile's permission mode, no sandbox, and direct writes to the scripts. ama commits each of its changes, and the log book shows it with the diff and an undo. Only =SANDBOX.yaml= asks (D11). |
 | D34  | A webhook reaches a routine through a listener that is part of ama. It takes POSTs on a port of 127.0.0.1 on the routine's machine, under a secret path, and prints each as an event. ~tailscale serve~ on that machine opens it to the tailnet. The dashboard server gets no route for webhooks. The inbox command and the listeners of D23 stay. |
@@ -163,10 +163,13 @@ Robert decided each row on 2026-12-06, and D39 on 2026-12-07. D1 to D8 come from
 | D37  | The approver of D14 is one model and one effort for all approvals. Robert names them in ama's config on the machine. |
 | D38  | Robert accepted the proposals P1 to P24 as [[*Proposals]] states them. |
 | D39  | The two windows of D4 broke whenever one went its own way. Robert: "When I open the buffer list, go to "Routines", I see no log and no way to open it." And after a fix that added "Routines log" and "Log book": "Can we make the log book maybe an internal area of the routine window, not a full ama window? Still navigable with =s-n= and =s-p=." Asked where it should sit, he picked "beside, below when narrow". So routines live on a page of their own, one buffer in one window with two parts: the Ledger or an opened routine, and the log book, which follows the routine that the Ledger's cursor is on, or the opened routine. The log book stands on the right while the window is wide enough, and under the other part while the window is narrow. =s-f= and =s-b= step between the parts side by side, =s-n= and =s-p= stacked. A run shows on the overview only while it waits for Robert. |
+| D40  | Robert on P25: "That is a good default. I want to be able to set an approver model for a routine." A routine may name an approver of its own, a model and an effort. Robert sets it on the routine's page, and ~ama routine approver~ does the same, so that a keeper can set it on his word. ama keeps it in its record of the routine, where a run cannot reach it: a run may write =ROUTINE.md= and could pick its own approver there. A routine without one uses the machine's (D37), and without that P25 holds. |
+| D41  | Robert on P28: "On the routine overview page allow me to toggle between soft and hard limits. Soft limit warns, but agents are allowed to run. Hard limit blocks." Each routine has the switch, next to its trial switch and in ama's record, and starts hard. Soft covers the limits between runs: the runs per day, the dollars per week, and the machine's share (D35). The limits inside a run, its minutes and its dollars, still stop that run. A soft routine that passed a limit shows an amber note, and Robert gets one message the first time it passes each limit: once a day for the runs, once a week for the dollars and for the share. |
+| D42  | Robert dropped ~infra-guard~: "Forget about this." D17 and D28 to D31 no longer hold, and O20 with the cluster's login (F23) is closed. His first routines are his own on storm, ~test-routine~ and ~important-email~. The timer on agent-1 stays, with no routine. |
 
 * Proposals
 
-The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P29 are new, from the build on 2026-12-06, and he has not decided them. The build treats them as accepted until he does.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P29 are new, from the build on 2026-12-06. Robert heard them on 2026-12-07: he accepted P25 (D40) and changed P28 (D41). He did not speak of P26, P27, and P29, so the build treats them as accepted until he does.
 
 | ID  | Proposal |
 |-----+----------|
@@ -197,7 +200,7 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P25 | Without a named approver (D37), every request to change a script goes to Robert. |
 | P26 | A run talks to ama only through files. Each run has one outbox folder in ama's state folder, which the sandbox lets it write. ~ama routine done~, ~tell~, ~once~, and ~change~ write a request file there, and the tick acts on it outside the sandbox, within a minute. A sandboxed run gets no Unix socket: the sandbox refuses them on Linux, and to open them would also open the runner's own commands and D-Bus. A run outside the sandbox uses the same outbox, so there is one path. The meta agent decided this on 2026-12-06 from step 0's sandbox trial, while Robert was away. It replaces the Design's sentence that a command of ama inside the sandbox reaches the runner. A sandboxed run therefore cannot start a worker or show an artifact. |
 | P27 | The tick sees a routine only as of the repo's last commit. It copies the routine's subfolder as of that commit into ama's state folder, which no sandboxed run can write, and runs =watch= and =listen= there. The copy leaves out the files that a run may write, and its name comes from a hash of the rest. A run's commit then never moves the copy, and a listener starts again only when a script or a helper file changed. The tick reads =ROUTINE.md= as data from the last commit. The scripts' own notes, =state/=, move into ama's state folder and are linked into the copy. The reason: Claude Code's sandbox cannot keep a run from creating a new file in its working folder, and a planted file such as =json.py= would run outside the sandbox when the watch script next starts there. A check of the folder before each check could be raced by a run. The keeper's and Robert's changes take effect at their commit, for which ~ama routine commit~ exists. The meta agent decided this on 2026-12-06 from the sandbox worker's review, while Robert was away. It changes P1 (no =state/= in the subfolder) and D33's "ama commits each of its changes" into a commit that the keeper asks for. |
-| P28 | While a limit holds a routine (the state ~waiting~), the tick asks no model, as during a pause (P9). It still checks and keeps the events, and the triage waits until the limit lets go. An urgent event still tells Robert at once (D32). Without this rule the triage would go on calling a model, up to 20 times per tick (P24), after the share is used up. |
+| P28 | While a limit holds a routine (the state ~waiting~), the tick asks no model, as during a pause (P9). It still checks and keeps the events, and the triage waits until the limit lets go. An urgent event still tells Robert at once (D32). Without this rule the triage would go on calling a model, up to 20 times per tick (P24), after the share is used up. Changed by D41: a limit that a routine with soft limits passed does not hold it. |
 | P29 | Only the pools that a routine uses count for its share (D35): the pool of its run's model and the pool of its triage's model. A pool that serves neither leaves the routine alone. A machine that never got a quota snapshot from a dashboard starts no run, since it then knows no price and no pool. |
 
 * Design
@@ -361,9 +364,11 @@ The sandbox does not stop an injected run from leaving text in =ROUTINE.md= or =
 The tick starts =watch= and =listen= outside the sandbox, with Robert's rights. A run that could rewrite them would leave the sandbox at the next check. So a run cannot change a script by itself (D14):
 
 1. The run writes the new version into =notes/= and calls ~ama routine change~ with the file and a reason (P21).
-2. ama makes one call without tools to the model that Robert named for approvals (D37). The call holds the routine's instructions, the current script, and the diff. It holds neither the run's conversation nor its events.
+2. ama makes one call without tools to the routine's approver (D40), or else to the machine's (D37). The call holds the routine's instructions, the current script, and the diff. It holds neither the run's conversation nor its events.
 3. On a yes, ama puts the new file in place and commits it. The log book shows the diff, the approver's reason, and an undo.
-4. On a no, Robert gets the diff and the reason as a question: apply or reject. The same happens when the approver cannot answer, and when Robert named none (P25).
+4. On a no, Robert gets the diff and the reason as a question: apply or reject. The same happens when the approver cannot answer, and when neither the routine nor the machine names one (P25).
+
+A routine's approver is in ama's record of the routine, as the trial's switch is, and not in =ROUTINE.md=, which a run may write (D40). Robert sets it on the routine's page, and a keeper sets it with ~ama routine approver~ on his word.
 
 The approver reads a diff that a possibly injected run wrote. It has no tools, so a misled approver can do one wrong thing: say yes. The log book's entry and its undo are the check on that.
 
@@ -416,6 +421,7 @@ Runs and triage calls draw from Robert's subscription pools (D15). What keeps ea
 
 - The routine's own limits (D27, P12). A routine that reached one is ~waiting~, and says how many events wait. They are in =ROUTINE.md=, so a run can change them.
 - The share of the machine's routines in each pool's week (D20, D35), and the wait when a pool's forecast shows no quota left (P13). The share is in ama's config on the machine, where no run can change it. ama already knows each pool's forecast.
+- Each routine's limits are hard or soft (D41), by a switch in ama's record that a run cannot reach. Hard, as every routine starts, a reached limit holds the routine. Soft, a limit that the routine passed only warns: the routine goes on, shows an amber note, and tells Robert once per limit, once a day for the runs and once a week for the dollars and for the share. The limits inside a run stop that run either way. What is missing or cannot be checked also blocks either way: a limit that the file does not name (D27), no quota snapshot (P29), a model without a price, a config that does not read, and a share of 0%.
 - The limit on messages per day (P15).
 - A failed check's waits (P11).
 - A run that ends ~quiet~ shows that the gate is too loose. After three in a row, the routine proposes a stricter rule to Robert.
@@ -484,16 +490,7 @@ After that the keeper closes. "Talk to it" on the routine's page resumes it.
 
 ** The first routine
 
-~infra-guard~ is the first real routine (D17).
-
-- It runs on agent-1 (D29), which is always on and has no desktop session.
-- It watches failed units and full disks, ama and the proxy, and the Kubernetes cluster (D28).
-- It is read-only: it reports and fixes nothing. Only its instructions keep it so (D31).
-- Its runs are outside the sandbox (D30). They use ~ssh~ and ~kubectl~ with Robert's rights on agent-1. Its entry in =SANDBOX.yaml= is ~sandbox: off~, and its profile's permission mode asks for nothing.
-- Its page shows the warning of P17: it reads log lines, which others can influence, it reaches private data, and it can act outside.
-- Its watch script marks an event as urgent when a run may not be able to start, such as a proxy that is down (D32).
-
-On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. Each is a change of =/etc/nixos= and a deploy of agent-1, on Robert's word (O20).
+Robert dropped ~infra-guard~ on 2026-12-07 (D42), so D17 and D28 to D31 no longer hold. His first routines are his own, on storm: ~test-routine~, a summary of Slack, and ~important-email~. He built both with their keepers in the night of 2026-12-07.
 
 ** What this plan leaves out
 
@@ -534,14 +531,14 @@ On agent-1 it needs the timer, the bot's token, and a way to reach the cluster. 
 
 * Open points
 
-Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers are D9 to D37. O4 waits for step 0 (D16), and O9 for the screenshots of step 4. O20 and O21 are new.
+Robert answered O1 to O3, O5 to O8, and O10 to O19 on 2026-12-06. Their answers are D9 to D37. O4 waits for step 0 (D16), and O9 for the screenshots of step 4. O20 and O21 are new. D42 closed O20 on 2026-12-07, and Robert left O21 as it is for now.
 
 | ID  | Point |
 |-----+-------|
 | O4  | Which program the triage calls: ~claude -p~ with Haiku, ~codex exec~ with GPT-6 Luna, Pi, or one plain HTTP call to the proxy. Step 0 measures them (D16). |
 | O9  | The keys of the two pages. Robert's rule so far: a new page gets no key of its own by default. The pages' own keys come with the screenshots of step 4. |
-| O20 | What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. What the meta agent found on 2026-12-06 is F23: the cluster's login needs no deploy, but no login of the kubeconfig works today, so Robert must name the cluster and renew its login. |
-| O21 | The wait on a low forecast (P13) is not built. A machine knows only its own calls' tokens. Prices, pools, and the accounts' use come from the quota snapshot that a dashboard writes, and a dashboard fetches quota only while Robert looks, so the snapshot's forecast can be hours old. Two ways: the dashboard fetches quota on its timer while a routine is on, or the machine asks the proxy itself with the management key. Robert also says what an old snapshot means: wait, or go on. Until then only the share of D35 holds the routines back. |
+| O20 | +What ~infra-guard~ needs on agent-1 (D28 to D30): which machines it looks at for units and disks, how it reaches them and the cluster, and which logins it uses there. The keeper works this out with Robert in step 10. What the meta agent found on 2026-12-06 is F23: the cluster's login needs no deploy, but no login of the kubeconfig works today, so Robert must name the cluster and renew its login.+ Closed by D42. |
+| O21 | The wait on a low forecast (P13) is not built. A machine knows only its own calls' tokens. Prices, pools, and the accounts' use come from the quota snapshot that a dashboard writes, and a dashboard fetches quota only while Robert looks, so the snapshot's forecast can be hours old. Two ways: the dashboard fetches quota on its timer while a routine is on, or the machine asks the proxy itself with the management key. Robert also says what an old snapshot means: wait, or go on. Until then only the share of D35 holds the routines back. Robert on 2026-12-07: "leave as is for now." |
 
 * Steps
 
@@ -727,8 +724,9 @@ How the work runs:
 - [X] The listener's unit, its start by the tick, and its end as a failed check.
 - [X] ama's own listener for webhooks (D34).
 
-** DOING 10: The first routine [0/4]
+** DROPPED 10: The first routine [0/4]
 - Needs: 3 to 9, and O20
+- Dropped: Robert dropped ~infra-guard~ on 2026-12-07 (D42). The timer on agent-1 stays, with no routine. His own routines on storm, ~test-routine~ and ~important-email~, took its place as the first real ones.
 - Who: the meta agent ~ama-bold-owl-k7nkp~ (the timer on agent-1), 2026-12-06
 - Result: The timer runs on agent-1 since 2026-12-06 19:03 (=/etc/nixos= d54fadb, not pushed; all-my-agents 184c3c6 from ~main~). =agent-fleet/nix/home.nix= imports the home-manager module and sets ~services.all-my-agents = { session = machine; routines.enable = machine == "agent-1"; }~, so agent-2 gets no timer. Before the switch, the new system's closure differed from the running one only in the ama package and the two new units, and the proxy's unit did not restart. The first ticks exit 0 with no routine. A user unit there finds ~ama~, ~git~, ~flock~, ~systemd-run~, ~claude~, ~codex~, ~kubectl~, and ~ssh~ on its PATH. Not done: the bot's token and the chat, since no bot exists, and with them agent-1's own =config.yaml= (it has none; it needs the ~routines~ section with ~telegram~ and ~dashboard~). Not done: the cluster's login, since no context of the kubeconfig logs in (F23). The first box stays open for those two. On 2026-12-06 the worker routines-triage ran ~just routines-live~ on agent-1 in a scratch copy and a test session: 5 of 5 passed at 036574a7 (a normal run, a sandboxed run, a run without a verdict, a run with ~may~, and a limit), 8 s from the event to the commit. The first attempt there, before the run got its outbox as a path (step 2), failed in 3 of 5 cases, because agent-1's login shell exports ~AMA_SESSION~. agent-1 has a fresh quota snapshot from storm's dashboard, so a routine there can start runs (P29), and the lean profile resolves without a =config.yaml=. Not shown: that a sandboxed run on agent-1 gets its bubblewrap from the installed package, since the check took it from the dev shell. ~infra-guard~ runs outside the sandbox (D30), so this matters only for a later sandboxed routine there.
 - [ ] The timer, the bot's token, and the cluster's login on agent-1, each on Robert's word (O20).

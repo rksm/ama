@@ -242,6 +242,7 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
       LC_TIME: "C",
       AMA_SESSION: "s",
       AMA_ROUTINE_OUTBOX: "/state/routines/r/runs/1/outbox",
+      AMA_ROUTINE_FOLDER: "/repo/r",
       __HM_SESS_VARS_SOURCED: "1",
     },
   });
@@ -264,7 +265,7 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
     sandbox: { ...guard.sandbox, failIfUnavailable: true },
   });
   // Commands see no key of the environment, but a shell's own variables,
-  // ama's session, the run's outbox, and the mark that keeps the shell from
+  // ama's session, the run's outbox and folder, and the mark that keeps the shell from
   // setting another session.
   const hidden = credentials.envVars.map((v: { name: string }) => v.name);
   expect(hidden).toEqual(
@@ -274,6 +275,7 @@ test("a routine's guard reaches Claude: its sandbox and settings over every sett
     "LC_TIME",
     "AMA_SESSION",
     "AMA_ROUTINE_OUTBOX",
+    "AMA_ROUTINE_FOLDER",
     "__HM_SESS_VARS_SOURCED",
   ]) {
     expect(hidden).not.toContain(name);

@@ -5,8 +5,15 @@
 // each minute.
 
 import { constants, existsSync } from "node:fs";
-import { lstat, readFile, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import {
+  lstat,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import {
   approverChoice,
@@ -235,10 +242,11 @@ export const USAGE = `Usage:
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
       It prints a routine's problem when it starts and when it ends, and
       exits with 1 only when one started.
-  ama routine done quiet|done|needs-you|failed [LINE...]
+  ama routine done quiet|done|needs-you|failed [LINE...|--file FILE]
       For a run only: ends the run with its verdict and its one line, which
       done, needs-you, and failed need. The tick takes it within a minute,
       and closes the run's agent at its turn's end, except for needs-you.
+      With --file, the line is the text of FILE, as for tell.
   ama routine once KEY -- COMMAND...
       For a run only: runs COMMAND once per KEY and routine, an outside
       action such as a sent mail (P8). It writes the intent first and the
@@ -259,11 +267,15 @@ export const USAGE = `Usage:
   ama routine mark NAME KEY done|not-done [--json]
       Robert's word on an unknown action of NAME: done, so it never runs
       again, or not-done, so the next run that names KEY runs it.
-  ama routine tell KEY TEXT...
+  ama routine tell KEY TEXT...|--file FILE
       For a run only: tells Robert TEXT, once per KEY and routine: at once,
       or in the day's digest when ROUTINE.md says tell: digest HH:MM. KEY is
       1 to 100 letters, digits, and . _ : -, with a letter or digit first,
-      as once's KEY. The tick sends it within a minute.
+      as once's KEY. The tick sends it within a minute. With --file, the
+      text is that of FILE, a file in notes/ of the run's folder, which the
+      command removes once it took it. Words are for one short plain line:
+      Claude Code asks before a command whose quoted text has a line that
+      starts with #.
 
 Each command acts on the session of --session, or else of $AMA_SESSION, or
 else on the session "default", and on the machine's repo of routines,
@@ -297,6 +309,7 @@ const OPTIONS = {
   effort: { type: "string" },
   event: { type: "string" },
   format: { type: "string" },
+  file: { type: "string" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -334,10 +347,11 @@ export async function routineCommand(
     }
     // A run's done, change, and tell need no repo, which a sandboxed run's
     // environment does not name: they find the outbox from their own agent.
-    if (name === "tell") return await tellRequest(parsed.positionals, env);
+    if (name === "tell")
+      return await tellRequest(parsed.values, parsed.positionals, env);
     if (name === "change")
       return await changeRequest(parsed.values, parsed.positionals, env);
-    if (!command) return await done(parsed.positionals, env);
+    if (!command) return await done(parsed.values, parsed.positionals, env);
     const session = sessionName(parsed.values.session, env);
     const m: Machine = { session, repo: repoDir(session, env), env };
     return await command(m, parsed.values, parsed.positionals, env);
@@ -897,21 +911,27 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
-/** `ama routine tell KEY TEXT...`: a run's message to Robert, into its outbox. */
-async function tellRequest(positionals: string[], env: Env): Promise<number> {
+/** `ama routine tell KEY TEXT...|--file FILE`: a run's message to Robert, into its outbox. */
+async function tellRequest(
+  values: Values,
+  positionals: string[],
+  env: Env,
+): Promise<number> {
   const [key, ...words] = positionals;
+  const given = await givenText(values, words, env);
   let request: ReturnType<typeof parseRequest>;
   try {
     request = parseRequest({
       kind: "tell",
       at: Date.now(),
       key,
-      text: words.join(" "),
+      text: given.text,
     });
   } catch (err) {
     throw new UsageError(errorMessage(err));
   }
   await writeRequest(ownOutbox(env), request);
+  await given.take();
   console.log(
     "ama takes it within a minute, once for this key: to Robert at once, or into the day's digest under tell: digest.",
   );
@@ -951,25 +971,67 @@ async function changeRequest(
 }
 
 /** `ama routine done`: a run's verdict, as a request in its outbox (P26). */
-async function done(positionals: string[], env: Env): Promise<number> {
+async function done(
+  values: Values,
+  positionals: string[],
+  env: Env,
+): Promise<number> {
   const [verdict, ...words] = positionals;
   if (!VERDICTS.includes(verdict as Verdict) || verdict === "unknown")
     throw new UsageError("give the verdict quiet, done, needs-you, or failed");
-  const line = words.join(" ").trim() || null;
+  const given = await givenText(values, words, env);
+  // A verdict has one line, also from a file of several.
+  const line = given.text.replace(/\s+/g, " ").trim() || null;
   if (verdict !== "quiet" && line === null)
     throw new UsageError(`the verdict ${verdict} needs its one line`);
-  await writeRequest(ownOutbox(env), {
-    kind: "done",
-    at: Date.now(),
-    verdict: verdict as Exclude<Verdict, "unknown">,
-    line,
-  });
+  let request: ReturnType<typeof parseRequest>;
+  try {
+    request = parseRequest({ kind: "done", at: Date.now(), verdict, line });
+  } catch (err) {
+    throw new UsageError(errorMessage(err));
+  }
+  await writeRequest(ownOutbox(env), request);
+  await given.take();
   console.log(
     verdict === "needs-you"
       ? "ama takes the verdict within a minute and tells Robert. End your turn now, and wait for his answer."
       : "ama takes the verdict within a minute, and closes you at your turn's end. End your turn now.",
   );
   return 0;
+}
+
+/**
+ * The text of tell and done: their words, or with --file the text of a
+ * file that the run wrote, with `take`, which removes the file once its
+ * request is in the outbox, so that it leaves nothing for the run's commit
+ * (P18). A file keeps the command line one short line: Claude Code asks
+ * before a command whose quoted text has a line that starts with #, which
+ * no allow rule passes. The file must lie in notes/ of the run's folder,
+ * which the runner names in AMA_ROUTINE_FOLDER, also after .. and links:
+ * the command reads and removes nothing else.
+ */
+async function givenText(
+  values: Values,
+  words: string[],
+  env: Env,
+): Promise<{ text: string; take: () => Promise<void> }> {
+  const file = values.file;
+  if (typeof file !== "string")
+    return { text: words.join(" "), take: async () => {} };
+  if (words.length > 0)
+    throw new UsageError("give the text as words or with --file, not both");
+  const folder = env.AMA_ROUTINE_FOLDER;
+  if (!folder || !isAbsolute(folder))
+    throw new Error(
+      "only a routine's run has notes/: $AMA_ROUTINE_FOLDER names none",
+    );
+  const notes = await realpath(join(folder, "notes")).catch(() => null);
+  const real = await realpath(file).catch(() => null);
+  if (!notes || !real?.startsWith(`${notes}/`) || !(await stat(real)).isFile())
+    throw new Error(`${file} is no file in ${join(folder, "notes")}/`);
+  const text = await readFile(real, "utf8");
+  if (!text.trim()) throw new UsageError(`${file} is empty`);
+  return { text, take: () => rm(real, { force: true }) };
 }
 
 /**

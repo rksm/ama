@@ -880,14 +880,14 @@ ${jsonBlock(events)}
 
 The check that found the first of them was planned for ${time(run.planned)} and ran at ${time(run.checked)}.
 
-End the run with its verdict and one line: ama routine done quiet|done|needs-you|failed "LINE"`;
+End the run with its verdict and its one line, as "End the run" above says: ama routine done quiet|done|needs-you|failed, with the line as plain words or in a file of notes/ (--file).`;
 }
 
 const REMINDER =
-  'You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed "LINE", as `ama skill routine` says.';
+  "You ended your turn without a verdict. End the run with ama routine done quiet|done|needs-you|failed and its line, as `ama skill routine` says.";
 
 function resumeNote(name: string, n: number): string {
-  return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed "LINE".`;
+  return `Your agent ended before run ${n} of ${name} had its verdict, by a crash or a restart. Before you act again, check what this run already did outside its folder: an action of \`ama routine once\` has its result, or it is unknown and must not run again. Then finish the run and end it with ama routine done quiet|done|needs-you|failed and its line, as the skill routine says.`;
 }
 
 async function prompt(

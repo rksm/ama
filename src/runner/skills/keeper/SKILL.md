@@ -85,7 +85,7 @@ keep:
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
 ```
 
-A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item.
+A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item. A run tells through a file: it writes the text into `notes/` and runs `ama routine tell KEY --file notes/FILE`, which takes the file. Write instructions that tell this way, and never with the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, and the run waits for him.
 
 When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
 
