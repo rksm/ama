@@ -13,6 +13,7 @@ import {
   clock,
   counts,
   dismissalsHeld,
+  filterLog,
   localTimes,
   logBook,
   richHtml,
@@ -57,6 +58,23 @@ test("the phone's log book shows what waits first, and a quiet run only on trial
   expect(quietRuns.length).toBeGreaterThan(0);
   expect(quietRuns.every((l) => l.view.record?.trial)).toBe(true);
   expect(logBook(routines)[0]?.day).not.toBe("waits");
+});
+
+test("the log book's filter keeps the lines that hold every word, without regard to case, and drops a day without a match", () => {
+  const days = logBook(fixtureRoutines(now));
+  const text = (line: (typeof days)[number]["lines"][number]) =>
+    `${line.view.name} ${line.kind} ${line.key}`;
+  expect(filterLog(days, "  ", text)).toEqual(days);
+  const quiet = filterLog(days, "BIKE quiet", text);
+  const lines = quiet.flatMap((d) => d.lines);
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.every((l) => l.view.name === "bike-watch")).toBe(true);
+  expect(lines.every((l) => l.kind === "quiet")).toBe(true);
+  const newest = days[0]?.lines[0];
+  expect(filterLog(days, newest?.key ?? "", text)).toEqual([
+    { day: days[0]?.day ?? "", lines: newest ? [newest] : [] },
+  ]);
+  expect(filterLog(days, "bike nothing-holds-this", text)).toEqual([]);
 });
 
 test("a pause's end shows in local time, as the log book's other times", () => {

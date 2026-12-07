@@ -2918,6 +2918,18 @@ export const ROUTINES_LOG = [
     ],
   },
   {
+    title: "The log book",
+    context: "list",
+    commands: [
+      { name: "search", label: "Focus filter field", keys: ["/", "C-s"] },
+      {
+        name: "toggle-all-routines",
+        label: "Toggle log book between routine and all routines",
+        keys: ["t a"],
+      },
+    ],
+  },
+  {
     title: "The page",
     context: "list",
     commands: [

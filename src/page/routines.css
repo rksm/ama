@@ -452,6 +452,20 @@
   }
 }
 
+/* The log book's filter: how many entries match, and its clear button,
+   with targets a finger can hit on a phone. */
+@scope (.routines-log) {
+  #matches {
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  @container (max-width: 480px) {
+    .chip-line :is(.filter-text, .tool) {
+      height: 44px;
+    }
+  }
+}
+
 /* A narrow log book: the time and the routine stack. */
 @scope (.routines-log) {
   @container (max-width: 560px) {

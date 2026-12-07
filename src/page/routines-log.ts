@@ -77,6 +77,7 @@ import {
   counts,
   dayTitle,
   dollars,
+  filterLog,
   isNew,
   type LogLine,
   localTimes,
@@ -96,17 +97,33 @@ const MARKUP = `
   <nav class="mode-line" aria-label="Log book">
     <span class="zone">
       <h2 class="segment title">Log book</h2>
-      <span class="segment" id="scope"></span>
+      <button type="button" class="segment" id="scope"></button>
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
       <span class="segment" id="counts"></span>
     </span>
   </nav>
+  <search class="chip-line">
+    <input type="search" id="filter" class="filter-text" aria-label="Filter the log book"
+      placeholder="filter by words of the text, who, files, or routine"
+      spellcheck="false" autocomplete="off" />
+    <span class="tools">
+      <span id="matches"></span>
+      <button type="button" class="tool" id="clear-filter" title="Clear the filter" hidden>× clear</button>
+    </span>
+  </search>
 </header>
 <main>
   <div id="rows" role="list"></div>
 </main>`;
+
+/** The text that `html` shows. */
+function plainText(html: string): string {
+  const scratch = document.createElement("template");
+  scratch.innerHTML = html;
+  return scratch.content.textContent ?? "";
+}
 
 /** An option of a run's question, as one answer in place. */
 interface Choice {
@@ -141,12 +158,21 @@ type Part = "main" | "log";
 interface Kept {
   part: Part;
   log: Place | undefined;
+  /** Whether the log book shows all routines, whatever the page selects. */
+  all: boolean;
+  /** The log book's filter, as typed. */
+  filter: string;
 }
 
 /** What `value` keeps, from a snapshot or the untrusted sessionStorage. */
 function readKept(value: unknown): Kept {
-  const { part, log } = (value ?? {}) as Record<string, unknown>;
-  return { part: part === "log" ? "log" : "main", log: readPlace(log) };
+  const { part, log, all, filter } = (value ?? {}) as Record<string, unknown>;
+  return {
+    part: part === "log" ? "log" : "main",
+    log: readPlace(log),
+    all: all === true,
+    filter: typeof filter === "string" ? filter : "",
+  };
 }
 
 /** The log book, as the page that holds it sees it. */
@@ -198,7 +224,12 @@ export function routinesPage(
   const linked = start.address.hash !== "";
   const hash = new URLSearchParams(start.address.hash.slice(1));
   const kept: Kept = linked
-    ? { part: hash.get("part") === "log" ? "log" : "main", log: undefined }
+    ? {
+        part: hash.get("part") === "log" ? "log" : "main",
+        log: undefined,
+        all: false,
+        filter: "",
+      }
     : readKept(start.saved ?? start.memory);
   let part = kept.part;
   if (linked) {
@@ -206,7 +237,12 @@ export function routinesPage(
     remember(root, kept);
   }
 
-  const state = (): Kept => ({ part, log: placeOf(log) });
+  const state = (): Kept => ({
+    part,
+    log: placeOf(log),
+    all: kept.all,
+    filter: kept.filter,
+  });
   const keep = () => remember(root, state());
   function showPart(): void {
     main.classList.toggle("inactive-part", part !== "main");
@@ -239,7 +275,7 @@ export function routinesPage(
     main,
     keys: { hasKeys: () => part === "main", stepPart },
     logBook: (scope) => {
-      const book = mountLogBook(log, signal, scope, kept.log, {
+      const book = mountLogBook(log, signal, scope, kept, {
         hasKeys: () => part === "log",
         stepPart,
         keep,
@@ -381,16 +417,18 @@ function padUnderHead(part: HTMLElement, signal: AbortSignal): void {
 
 /**
  * Builds the log book in its part, `root`, of a Routines page's view, with
- * `first` as the routine that it shows first, or null for all, and
- * `place` as its place.
+ * `first` as the routine that it shows first, or null for all. `kept`
+ * holds its place, its switch to all routines, and its filter, which the
+ * log book changes.
  */
 function mountLogBook(
   root: HTMLElement,
   signal: AbortSignal,
   first: string | null,
-  place: Place | undefined,
+  kept: Kept,
   part: PartKeys & { keep(): void; main: HTMLElement },
 ): LogBook {
+  const place = kept.log;
   /**
    * The entries that were new when the log book showed them first. They
    * keep their dot while the view lives, though the log book tells the
@@ -403,7 +441,8 @@ function mountLogBook(
   bindReferences(root);
   const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
   const rows = find("rows");
-  let scope = first;
+  /** The routine that the page selects, which the log book follows, or null for none. */
+  let followed = first;
   /** The reads that this view sent, as "<routine> <until>", so a render sends each once. */
   const sent = new Set<string>();
   const narrow = matchMedia(ONE_WINDOW);
@@ -411,9 +450,11 @@ function mountLogBook(
   // A tab that shows again marks what it shows read (markRead).
   document.addEventListener("visibilitychange", () => render(), { signal });
 
+  /** The routine that the log book shows, or null for all: the followed one, unless the switch shows all. */
+  const shownScope = () => (kept.all ? null : followed);
   const scoped = () =>
     store.routines.routines.filter(
-      (r) => scope === null || routineKey(r) === scope,
+      (r) => shownScope() === null || routineKey(r) === shownScope(),
     );
 
   /** The agent of a run, while its machine lists it. */
@@ -489,8 +530,12 @@ function mountLogBook(
 
   function render(): void {
     const shown = scoped();
+    const scope = shownScope();
     const one = scope === null ? null : (shown[0] ?? null);
     find("scope").textContent = scope === null ? "all routines" : scope;
+    find("scope").title = kept.all
+      ? "Show the log of the selected routine only"
+      : "Show the log of all routines together";
     const days = logBook(shown, narrow.matches);
     const lines = days.flatMap((day) => day.lines);
     for (const line of lines)
@@ -509,16 +554,23 @@ function mountLogBook(
       .filter(Boolean)
       .join(" · ");
     const now = Date.now();
+    const found = filterLog(days, kept.filter, filterText);
+    const matching = found.flatMap((day) => day.lines).length;
+    find("matches").textContent = kept.filter.trim()
+      ? `${matching} of ${lines.length} match`
+      : "";
+    find("clear-filter").hidden = !kept.filter;
     let html = "";
-    for (const day of days) {
+    for (const day of found) {
       html += `<h2 class="day">${day.day === "waits" ? "Waits for you" : esc(dayTitle(day.day, now))}</h2>`;
       for (const line of day.lines) html += lineHtml(line, one, now);
     }
     rows.innerHTML =
       html ||
-      `<p class="empty">${scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
+      `<p class="empty">${lines.length && kept.filter.trim() ? `No entry matches “${esc(kept.filter.trim())}”.` : scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
     updateSelection();
-    markRead(shown);
+    // A filter hides entries, which stay unread until it goes.
+    if (!kept.filter.trim()) markRead(shown);
   }
 
   function lineHtml(
@@ -575,6 +627,15 @@ function mountLogBook(
     if (waiting && entry.kind === "run" && segs.length === 1)
       segs.unshift(`<span class="dim">answer in the run</span>`);
     return segs;
+  }
+
+  /** What the filter reads of a line: its routine's name, who made it, and its text. */
+  function filterText(line: LogLine): string {
+    const text =
+      line.kind === "quiet"
+        ? `quiet ${quietText(line.quiet)}`
+        : `${whoOf(line.entry)} ${plainText(textOf(line.entry, line.view))}`;
+    return `${line.view.name} ${text}`;
   }
 
   function whoOf(entry: LogEntry): string {
@@ -775,6 +836,25 @@ function mountLogBook(
     });
   }
 
+  /** Switches the log book between the followed routine and all routines. */
+  function switchAll(): void {
+    kept.all = !kept.all;
+    // The other scope starts at its top, as another routine's does (follow).
+    select(undefined);
+    root.scrollTop = 0;
+    show();
+    part.keep();
+  }
+
+  const filterBox = find("filter") as HTMLInputElement;
+  filterBox.value = kept.filter;
+  /** Narrows the entries to those that hold the filter's words, at once. */
+  function setFilter(text: string): void {
+    kept.filter = text;
+    render();
+    part.keep();
+  }
+
   const RUN: Run<typeof ROUTINES_LOG> = {
     "next-row": (arg) => {
       moveSelection("next-row", arg);
@@ -806,6 +886,8 @@ function mountLogBook(
     "answer-entry": () => answer(),
     "wrong-result": () => wrong(),
     "undo-change": () => void undo(),
+    search: () => filterBox.select(),
+    "toggle-all-routines": switchAll,
     reload: () => void reloadRoutines(signal),
     // As the page's own q: from an opened routine to the Ledger.
     quit: () => runPageCommand(part.main, "quit"),
@@ -859,6 +941,19 @@ function mountLogBook(
     { signal },
   );
 
+  filterBox.addEventListener("input", () => setFilter(filterBox.value), {
+    signal,
+  });
+  find("clear-filter").addEventListener(
+    "click",
+    () => {
+      filterBox.value = "";
+      setFilter("");
+    },
+    { signal },
+  );
+  find("scope").addEventListener("click", switchAll, { signal });
+
   // The frame keeps only the place of the page's own part, so the log book
   // keeps its scroll in the window's memory once a scroll ends.
   root.addEventListener("scrollend", () => part.keep(), { signal });
@@ -870,9 +965,11 @@ function mountLogBook(
   show();
   return {
     follow(key) {
-      if (key === scope) return;
+      if (key === followed) return;
       // Another routine's log book starts at its top.
-      scope = key;
+      followed = key;
+      // While it shows all routines, the log book only notes the routine.
+      if (kept.all) return;
       select(undefined);
       root.scrollTop = 0;
       show();

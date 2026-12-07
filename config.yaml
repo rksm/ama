@@ -965,6 +965,8 @@ keys:
     answer-entry: [a]
     wrong-result: [w]
     undo-change: [u]
+    search: [/, C-s]
+    toggle-all-routines: [t a]
   # The search of all sessions at /search.
   search:
     next-row: [n, C-n, ↓]

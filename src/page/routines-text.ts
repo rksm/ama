@@ -427,6 +427,27 @@ export function logBook(
     : sorted;
 }
 
+/**
+ * The log book's days with only the lines that hold every word of
+ * `filter`, words apart by spaces, without regard to case, in what `text`
+ * reads of a line. A day without a match goes.
+ */
+export function filterLog(
+  days: readonly LogDay[],
+  filter: string,
+  text: (line: LogLine) => string,
+): LogDay[] {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...days];
+  const holds = (line: LogLine) => {
+    const read = text(line).toLowerCase();
+    return words.every((word) => read.includes(word));
+  };
+  return days
+    .map((day) => ({ day: day.day, lines: day.lines.filter(holds) }))
+    .filter((day) => day.lines.length);
+}
+
 /** A day's quiet work in words, such as "48 checks, 9 new, 8 dropped, 1 woke run 7". */
 export function quietText(q: QuietDay): string {
   const parts = [`${q.checks} ${q.checks === 1 ? "check" : "checks"}`];

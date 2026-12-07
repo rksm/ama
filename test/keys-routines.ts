@@ -19,6 +19,7 @@ import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
 import { WAITING_RUNS } from "../src/view/view.ts";
 import {
   cdp,
+  focused,
   js,
   keysOf,
   load,
@@ -398,6 +399,129 @@ test("each move of the log book's selection shows the whole entry under its head
       entry.querySelector(".txt").click();
     })()`);
     expect(await shows()).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("/ in the log book filters its entries by every word, the head counts them, RET leaves the field, ESC empties it, × clears it, and a reload keeps it", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    const entries = `${LOG} #rows .entry`;
+    const count = () =>
+      js<number>(`document.querySelectorAll("${entries}").length`);
+    const all = await count();
+    const filter = () =>
+      js<string>(`document.querySelector("${LOG} #filter").value`);
+    await press("s-n /");
+    expect(await focused()).toBe("filter");
+    // Words apart by spaces, without regard to case, in the routine's name and the entry's text.
+    await type("MAIL 4c1d7b2");
+    await until(`document.querySelectorAll("${entries}").length === 1`);
+    expect(await text(entries)).toContain("Learned");
+    expect(
+      await js<number>(`document.querySelectorAll("${LOG} #rows .day").length`),
+    ).toBe(1);
+    expect(await text(`${LOG} #matches`)).toBe(`1 of ${all} match`);
+    await press("RET");
+    expect(await focused()).not.toBe("filter");
+    expect(await active()).toContain("routines-log");
+
+    await js("location.reload()");
+    await until(`document.querySelector("${entries}")`);
+    expect(await filter()).toBe("MAIL 4c1d7b2");
+    expect(await count()).toBe(1);
+
+    await press("/");
+    await type("nothing-holds-this");
+    await until(`!document.querySelector("${entries}")`);
+    expect(await text(`${LOG} #rows .empty`)).toBe(
+      "No entry matches “nothing-holds-this”.",
+    );
+    // ESC empties the field first, and then leaves it.
+    await press("ESC");
+    expect(await filter()).toBe("");
+    expect(await count()).toBe(all);
+    expect(await text(`${LOG} #matches`)).toBe("");
+    await press("ESC");
+    expect(await focused()).not.toBe("filter");
+
+    // The × clears it by a click.
+    await press("/");
+    await type("bike quiet");
+    await until(`document.querySelectorAll("${entries}").length < ${all}`);
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll("${entries}")].every((e) => /bike.*quiet/i.test(e.textContent))`,
+      ),
+    ).toBe(true);
+    await js(`document.querySelector("${LOG} #clear-filter").click()`);
+    expect(await filter()).toBe("");
+    expect(await count()).toBe(all);
+    expect(
+      await js<boolean>(
+        `document.querySelector("${LOG} #clear-filter").hidden`,
+      ),
+    ).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("the log book's scope switches between the selected routine and all routines by a click, t a, and the palette, names each entry's routine, and the window keeps it", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    const scope = () => text(`${LOG} #scope`);
+    /** Whether each entry names its routine. */
+    const named = () =>
+      js<boolean>(
+        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
+      );
+    await js(
+      `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
+    );
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
+    );
+    await js(`document.querySelector("${LOG} #scope").click()`);
+    expect(await scope()).toBe("all routines");
+    expect(await active()).toContain("routines-log");
+    expect(await text(`${LOG} #rows`)).toContain("mail-filer");
+    expect(await named()).toBe(true);
+    // The log book no longer follows the Ledger's cursor, but a switch back
+    // shows the routine that it is on now.
+    await press("s-p n");
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/infra-guard"]);
+    expect(await scope()).toBe("all routines");
+    await press("s-n t a");
+    expect(await scope()).toBe("local/infra-guard");
+
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type("routine-log-toggle-all");
+    await press("RET");
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
+    );
+    await js("location.reload()");
+    await until(`document.querySelector("${LOG} #rows .entry")`);
+    expect(await scope()).toBe("all routines");
+    await setWidth(420);
+    expect(await named()).toBe(true);
+    await setWidth(900);
+
+    // An opened routine's log book switches to all and back to its routine.
+    await load(new URL("routines/local/mail-filer", base).href);
+    await until(`document.querySelector("${OPENED} #title")`);
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/mail-filer"`,
+    );
+    await press("s-n t a");
+    expect(await scope()).toBe("all routines");
+    await press("t a");
+    expect(await scope()).toBe("local/mail-filer");
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
