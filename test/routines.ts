@@ -30,7 +30,13 @@ import {
   readRun,
   routineStateDir,
 } from "../src/runner/routines/store.ts";
-import { killUnit } from "../src/runner/units.ts";
+import {
+  killUnit,
+  LAUNCHD,
+  listenerName,
+  serviceRuns,
+  stopListener,
+} from "../src/runner/units.ts";
 import type { RoutineRecord, RoutineRun } from "../src/view/routines.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
@@ -572,3 +578,45 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     `Corrected run 1 through ${fresh.agent}: still wrong`,
   );
 }, 180_000);
+
+test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
+  const folder = await createRoutine(repo, "pings", env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nAnswer the ping.\n",
+  );
+  await writeFile(join(folder, "listen"), "#!/bin/sh\nexec sleep 600\n");
+  await chmod(join(folder, "listen"), 0o755);
+  await ok(["routine", "resume", "pings"]);
+  await appendFile(join(repo, "SANDBOX.yaml"), "pings:\n  sandbox: off\n");
+  await ok(["routine", "commit", "pings", "--sandbox"]);
+  const runs = (name: string) => serviceRuns(listenerName(session, name), env);
+  try {
+    await ok(["routine", "tick"]);
+    expect(await runs("pings")).toBe(true);
+    expect(await ok(["routine", "rename", "pings", "pongs"])).toContain(
+      "pongs: renamed from pings",
+    );
+    expect(await runs("pings")).toBe(false);
+    expect(await runs("pongs")).toBe(false);
+    await ok(["routine", "tick"]);
+    expect(await runs("pongs")).toBe(true);
+    expect((await record("pongs")).formerNames?.map((f) => f.name)).toEqual([
+      "pings",
+    ]);
+    // A removal stops it too, and the next tick starts none.
+    await ok(["routine", "remove", "pongs"]);
+    expect(await runs("pongs")).toBe(false);
+    await ok(["routine", "tick"]);
+    expect(await runs("pongs")).toBe(false);
+  } finally {
+    // The units of this test, by their exact names, also when a removal
+    // took the record's folder that stopListener looks at.
+    await stopListener(session, "pings", state("pings"), env);
+    await stopListener(session, "pongs", state("pongs"), env);
+    if (!LAUNCHD)
+      await Bun.$`systemctl --user stop ${listenerName(session, "pings")} ${listenerName(session, "pongs")}`
+        .quiet()
+        .nothrow();
+  }
+}, 60_000);

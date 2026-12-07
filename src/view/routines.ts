@@ -291,6 +291,25 @@ export interface RoutineRecord {
    * ROUTINE.md. A record from before the field has none.
    */
   approver?: ModelEffort | null;
+  /**
+   * The routine's former names, oldest first, from `ama routine rename`.
+   * Absent before its first rename. An agent's ID cannot change, so the
+   * runs and the messages from before a rename keep the name of their time
+   * (runAgentId, wasNamed).
+   */
+  formerNames?: FormerName[];
+  /**
+   * Since when the routine has its present name, when another routine had
+   * it before (nameFreedAt in src/runner/routines/store.ts), or since its
+   * last rename. Absent while the name was always its own (wasNamed).
+   */
+  namedSince?: number;
+  /**
+   * When Robert removed the routine with `ama routine remove`, and the
+   * commit that deleted its folder. Only a record that lies aside has it
+   * (REMOVED in src/runner/routines/store.ts).
+   */
+  removed?: { at: number; commit: string | null };
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -313,6 +332,17 @@ export interface RoutineRecord {
    * warn, or absent. A limit that holds the routine is `limit`, never here.
    */
   over?: OverLimit[];
+}
+
+/** A name that a routine had before a rename. */
+export interface FormerName {
+  name: string;
+  /** The newest run that started under it, 0 for none. */
+  runs: number;
+  /** Since when the routine had it: the record's namedSince then. */
+  since?: number;
+  /** When the rename ended it. */
+  until: number;
 }
 
 /** A counted limit that a soft routine passed (limits.ts). */
@@ -557,7 +587,9 @@ export type YouAction =
   | "event"
   | "mark"
   | "reject"
-  | "correct";
+  | "correct"
+  | "rename"
+  | "remove";
 
 export type TellReason =
   | "tell"
@@ -686,6 +718,19 @@ export interface RoutineView {
   files: string[];
 }
 
+/**
+ * A routine that Robert removed (`ama routine remove`), whose record lies
+ * aside: the pages show it nowhere, but its address says what became of it.
+ */
+export interface RemovedRoutine {
+  name: string;
+  /** The machine's label, as the dashboard knows it; the machine itself prints its session. */
+  machine: string;
+  at: number;
+  /** The commit that deleted its folder, which git can take back. */
+  commit: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Pure rules
 
@@ -784,9 +829,37 @@ export const logAddress = (key: string | null) =>
     ? "/routines/log"
     : `/routines/log#routine=${encodeURIComponent(key)}`;
 
-/** The ID of a routine's run's agent. */
-export function runAgentId(routine: string, n: number): string {
-  return `${routine}-r${n}`;
+/** A routine's names over time, from its record. */
+export type Named = Pick<RoutineRecord, "name" | "formerNames" | "namedSince">;
+
+/**
+ * The ID of a routine's run's agent: <name>-r<n>, with the name that the
+ * routine had when the run started, since an agent's ID never changes.
+ */
+export function runAgentId(routine: Named, n: number): string {
+  const name =
+    routine.formerNames?.find((f) => n <= f.runs)?.name ?? routine.name;
+  return `${name}-r${n}`;
+}
+
+/**
+ * Whether a line that names the routine `name` and was written at `at`,
+ * such as a message's in the machine's journal, is this routine's: under a
+ * name while the routine had it. Another routine's lines under the same
+ * name, from before a removal or a rename freed it, lie outside each
+ * window.
+ */
+export function wasNamed(routine: Named, name: string, at: number): boolean {
+  const windows = [
+    ...(routine.formerNames ?? []),
+    { name: routine.name, since: routine.namedSince, until: Infinity },
+  ];
+  return windows.some(
+    (w) =>
+      w.name === name &&
+      at >= (w.since ?? Number.NEGATIVE_INFINITY) &&
+      at < w.until,
+  );
 }
 
 /** What a waiting routine waits for, such as "4 events wait: 2 of 2 runs today", or null for another. */

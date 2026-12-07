@@ -107,6 +107,12 @@ async function reopen(
     throw new Error(`ama forgot the agent of run ${run.n}: ${elsewhere}`);
   // An agent of the run's ID that is not the run (runs.ts, lookAt).
   const agent = await shownRecord(ctx.session, run.agent, ctx.env);
+  // A run from before a rename works in a folder of the old name, and its
+  // commands reach its outbox under it, which are gone.
+  if (record.formerNames?.some((f) => run.n <= f.runs))
+    throw new Error(
+      `run ${run.n} ran before ${ctx.name} had its name: ${elsewhere}`,
+    );
   if (agent?.routine?.name !== ctx.name || agent.routine.run !== run.n)
     throw new Error(`the agent ${run.agent} is not run ${run.n}: ${elsewhere}`);
   const before = { ...run };
@@ -221,6 +227,18 @@ export async function undo(
             `no commit ${commit} with a parent: ${errorMessage(err)}`,
           );
         });
+      // A commit from before a rename names the folder by its name of then.
+      for (const { name: former } of record?.formerNames ?? []) {
+        const then = await git(
+          repo,
+          ["diff", "--name-only", `${commit}^`, commit, "--", former],
+          ctx.env,
+        );
+        if (then.trim())
+          throw new Error(
+            `${commit} changed ${former}, as ${name} was called before its rename: an undo takes back only a commit since then`,
+          );
+      }
       if (touched.length === 0)
         throw new Error(`${commit} changed nothing in ${name}`);
       // Only the paths that the commit changed, since git refuses to add a

@@ -37,6 +37,7 @@ import {
   missingLimits,
   overNote,
   type RoutineView,
+  routineAddress,
 } from "../view/routines.ts";
 import {
   closedAddress,
@@ -67,6 +68,7 @@ import {
   pauseOrResume,
   pickApprover,
   reloadRoutines,
+  removeRoutine,
   routineAction,
   routineOf,
   runNow,
@@ -75,6 +77,7 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
+import { renameRoutine } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
   clock,
@@ -103,6 +106,8 @@ const MARKUP = `
       <button type="button" class="segment" data-command="pause-routine" id="pause"></button>
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="talk-to-keeper">keeper <kbd data-key="talk-to-keeper"></kbd></button>
+      <button type="button" class="segment" data-command="rename-routine">rename <kbd data-key="rename-routine"></kbd></button>
+      <button type="button" class="segment" data-command="remove-routine">remove <kbd data-key="remove-routine"></kbd></button>
     </span>
   </nav>
 </header>
@@ -172,7 +177,7 @@ export function openRoutine(
       find("title").textContent = name;
       if (!view) {
         find("state").textContent = machine;
-        body.innerHTML = `<p class="empty">${store.routines.at ? `No routine ${esc(name)} on ${esc(machine)}.` : "Reading the routines…"}</p>`;
+        body.innerHTML = `<p class="empty">${store.routines.at ? goneText() : "Reading the routines…"}</p>`;
         updateSelection();
         return;
       }
@@ -187,6 +192,26 @@ export function openRoutine(
       body.innerHTML = page(view, Date.now());
       showCommandKeys();
       updateSelection();
+    }
+
+    /** What became of a routine that its machine lists no more, the newest first: a rename, a removal, or nothing known. */
+    function goneText(): string {
+      const renames = store.routines.routines.flatMap((r) =>
+        r.machine === machine
+          ? (r.record?.formerNames ?? [])
+              .filter((f) => f.name === name)
+              .map((f) => ({ view: r, at: f.until }))
+          : [],
+      );
+      const renamed = renames.sort((a, b) => b.at - a.at)[0];
+      const removed = store.routines.removed.findLast(
+        (r) => r.machine === machine && r.name === name,
+      );
+      if (renamed && renamed.at > (removed?.at ?? 0))
+        return `${esc(name)} is now <a href="${esc(routineAddress(renamed.view))}">${esc(renamed.view.name)}</a>.`;
+      if (removed)
+        return `${esc(name)} was removed ${esc(clock(removed.at, Date.now()))}${removed.commit ? ` in ${esc(removed.commit)}, which git can take back` : ""}. ama keeps its record aside on ${esc(machine)}, and its cost still counts on the stats page.`;
+      return `No routine ${esc(name)} on ${esc(machine)}.`;
     }
 
     function page(view: RoutineView, now: number): string {
@@ -703,6 +728,12 @@ export function openRoutine(
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
+      ),
+      "rename-routine": withRoutine((view) =>
+        renameRoutine(root, view, signal),
+      ),
+      "remove-routine": withRoutine(
+        (view) => void removeRoutine(view, signal, () => go(root, "/routines")),
       ),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),

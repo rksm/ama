@@ -9,7 +9,6 @@ import type {
   LogEntry,
   RoutineEvent,
   RoutineRun,
-  RoutineState,
 } from "../../view/routines.ts";
 import type {
   EventRow,
@@ -35,7 +34,7 @@ function markOf(entry: LogEntry): Mark | null {
 
 /** The stats page's rows of a routine's records. */
 export function statsRows(
-  routine: { name: string; machine: string; state: RoutineState },
+  routine: Pick<RoutineStatsJson, "name" | "machine" | "state" | "removed">,
   files: {
     usage: readonly UsageLine[];
     runs: readonly RoutineRun[];

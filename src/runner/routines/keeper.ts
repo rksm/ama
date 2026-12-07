@@ -21,8 +21,10 @@ import {
   SANDBOX_FILE,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
+import { refuseMoving } from "./moves.ts";
 import { amaCommand, ensureWorkspace, WORKSPACE } from "./runs.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
+import { noRecord } from "./store.ts";
 
 /** How an agent of a routine's starts: as `ama agent start` takes it. */
 export interface AgentChoice {
@@ -55,8 +57,11 @@ export async function createWithKeeper(
       throw new Error(
         `the agent ${keeperId(ctx.name)} of an old routine ${ctx.name} exists: forget it first with ama agent forget ${keeperId(ctx.name)}`,
       );
-    // A removed routine's record would turn the new one on at once.
-    if (existsSync(ctx.state))
+    // A cut rename or removal that names it holds the name until it ends.
+    await refuseMoving(ctx.session, ctx.env, ctx.name);
+    // An old routine's record would turn the new one on at once. A folder
+    // of lock files only holds none (noRecord).
+    if (!(await noRecord(ctx.state)))
       throw new Error(
         `ama keeps the state of an old routine ${ctx.name} in ${ctx.state}: remove it first`,
       );

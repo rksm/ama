@@ -30,11 +30,13 @@ import {
   keeperId,
   type LogEntry,
   logEntryText,
+  type RemovedRoutine,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineView,
   recentEvents,
   routineApprover,
+  routineNameError,
   routineState,
   type ScriptChange,
   VERDICTS,
@@ -74,6 +76,14 @@ import {
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
+  listRemoved,
+  markText,
+  readMove,
+  refuseMoving,
+  removeRoutine,
+  renameRoutine,
+} from "./moves.ts";
+import {
   ACTIONS,
   type ActionLine,
   foldActions,
@@ -94,9 +104,12 @@ import {
   dropTaken,
   EVENTS,
   LOG,
+  listRecords,
+  nameFreedAt,
   readChanges,
   readLines,
   readRoutineRecord,
+  readRun,
   readRuns,
   routineFiles,
   takeInbox,
@@ -134,11 +147,30 @@ export const USAGE = `Usage:
       prompt, as from create. It refuses while a run is open. While the
       keeper is open, the routine starts no run by itself, and tells
       Robert so.
-  ama routine list [--json]
+  ama routine list [--json [--removed]]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
       events.
-      With --json, prints each routine as ama routine show does, one per line.
+      With --json, prints each routine as ama routine show does, one per
+      line. --removed adds each removed routine as {"removed": {name,
+      machine, at, commit}}.
+  ama routine rename OLD NEW
+      Renames a routine: its folder and its SANDBOX.yaml entry in one
+      commit, ama's record of it, and its listener, whose old unit stops;
+      the next tick starts the new one. It refuses while a run or the
+      keeper is open, while the folder or SANDBOX.yaml has changes that are
+      not committed, and when NEW is taken: by a folder, a record, an entry
+      of SANDBOX.yaml, or an agent NEW-keeper or NEW-r<n>. The past runs'
+      and the old keeper's conversations keep their IDs. A rename that a
+      crash cut ends with the same command, or at the next tick. A run
+      cannot rename its routine.
+  ama routine remove NAME
+      Removes a routine: deletes its folder, with what git does not track
+      in it, and its SANDBOX.yaml entry in one commit, which git can take
+      back, and stops its listener. ama keeps its record aside, so its cost
+      still counts on the stats page, and the name is free again. Its runs'
+      and its keeper's conversations stay until you forget them. It refuses
+      as rename does. A run cannot remove its routine.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
@@ -297,6 +329,7 @@ type Command = (
 const OPTIONS = {
   session: { type: "string" },
   json: { type: "boolean" },
+  removed: { type: "boolean" },
   until: { type: "string" },
   skip: { type: "boolean" },
   lines: { type: "string" },
@@ -395,7 +428,7 @@ const COMMANDS: Record<string, Command> = {
 
   async keeper(m, values, positionals) {
     const [name = "", ...words] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
     const text = words.join(" ").trim() || null;
@@ -413,6 +446,53 @@ const COMMANDS: Record<string, Command> = {
     });
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,
+    );
+    return 0;
+  },
+
+  async rename(m, _values, positionals, env) {
+    const [from, to, ...extra] = positionals;
+    if (from === undefined || to === undefined)
+      throw new UsageError("give the routine's name and its new name");
+    if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
+    for (const name of [from, to]) {
+      const bad = routineNameError(name);
+      if (bad) throw new UsageError(bad);
+    }
+    // Only Robert renames a routine: its runs' walls name its folder.
+    refuseRun(env, "rename its routine");
+    const moved = await renameRoutine(m, from, to);
+    const kept = [...moved.runs, ...(moved.keeper ? [moved.keeper] : [])];
+    console.log(
+      [
+        `${to}: renamed from ${from}${moved.commit ? ` in ${moved.commit}` : ""}. Its record, its ${SANDBOX_FILE} entry, and its webhook's address moved with it, and the next tick starts its listener under the new name.`,
+        `${kept.length ? `The conversations of its past runs and of its old keeper keep their IDs (${agentsText(kept)}). ` : ""}Talking to its keeper starts ${keeperId(to)}${moved.keeper ? `, and ${moved.keeper} stays as it is` : ""}.`,
+        `Change by hand what names ${from} outside ama: a program that calls ama routine event ${from}, and a path to ${join(m.repo, from)}, also in the routine's own scripts.`,
+      ].join("\n"),
+    );
+    return 0;
+  },
+
+  async remove(m, _values, positionals, env) {
+    const name = positionals[0];
+    if (name === undefined) throw new UsageError("give the routine's name");
+    if (positionals.length > 1)
+      throw new UsageError(`unexpected "${positionals[1]}"`);
+    const bad = routineNameError(name);
+    if (bad) throw new UsageError(bad);
+    refuseRun(env, "remove its routine");
+    const moved = await removeRoutine(m, name);
+    console.log(
+      [
+        `${name}: removed${moved.commit ? ` in ${moved.commit}` : ""}, and its listener stopped. Its folder is gone, with what git does not track in it, such as state/.${moved.commit ? ` git -C ${m.repo} revert ${moved.commit} brings back what git tracked.` : ""}`,
+        `ama keeps its record aside in ${moved.record}: its cost still counts on the stats page, and the name ${name} is free.`,
+        ...(moved.runs.length || moved.keeper
+          ? [
+              `The conversations of its runs and of its keeper stay until you forget them with ama agent forget, since ama no longer forgets them by the routine's keep times: ${agentsText([...moved.runs, ...(moved.keeper ? [moved.keeper] : [])])}.${moved.keeper ? ` A new routine ${name} needs ${moved.keeper} forgotten first.` : ""}`,
+            ]
+          : []),
+        `A program that calls ama routine event ${name} now fails.`,
+      ].join("\n"),
     );
     return 0;
   },
@@ -440,6 +520,19 @@ const COMMANDS: Record<string, Command> = {
       ];
       console.log(parts.filter(Boolean).join("  "));
     }
+    // The pages say what became of a removed routine's address. Only on
+    // request: a dashboard from before removals would read its line as a
+    // routine's.
+    if (values.json && values.removed)
+      for (const r of await listRemoved(m.session, m.env)) {
+        const removed: RemovedRoutine = {
+          name: r.name,
+          machine: m.session,
+          at: r.at,
+          commit: r.record?.removed?.commit ?? null,
+        };
+        console.log(JSON.stringify({ removed }));
+      }
     return 0;
   },
 
@@ -461,17 +554,42 @@ const COMMANDS: Record<string, Command> = {
       const files = { usage, runs, checks, events, log };
       console.log(JSON.stringify(statsRows(routine, files, snapshot)));
     }
+    // A removed routine's cost still counts (stats-routines.ts).
+    for (const r of await listRemoved(m.session, m.env)) {
+      const [usage, runs, checks, events, log] = await Promise.all([
+        readLines<UsageLine>(r.dir, USAGE_FILE),
+        readRuns(r.dir, Infinity),
+        readLines<CheckLine>(r.dir, CHECKS),
+        readLines<RoutineEvent>(r.dir, EVENTS),
+        readLines<LogEntry>(r.dir, LOG),
+      ]);
+      const routine = {
+        name: r.name,
+        machine: m.session,
+        state: "removed" as const,
+        removed: r.at,
+      };
+      const files = { usage, runs, checks, events, log };
+      console.log(JSON.stringify(statsRows(routine, files, snapshot)));
+    }
     return 0;
   },
 
   async show(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     if (typeof values.commit === "string") {
       if (values.event !== undefined)
         throw new UsageError("give --event or --commit, not both");
       if (!isCommitId(values.commit))
         throw new UsageError("give the commit as 7 to 40 hex characters");
-      const diff = await commitDiff(m.repo, name, values.commit, m.env);
+      const record = await readRoutineRecord(routineContext(m, name).state);
+      const former = (record?.formerNames ?? []).map((f) => f.name).reverse();
+      const diff = await commitDiff(
+        m.repo,
+        [name, ...former],
+        values.commit,
+        m.env,
+      );
       console.log(diff.replace(/\n$/, ""));
       return 0;
     }
@@ -493,7 +611,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async pause(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "pause", (record, now) => {
@@ -503,7 +621,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async resume(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     const record = await readRoutineRecord(ctx.state);
     if (!record) return turnOn(m, name);
@@ -528,7 +646,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async run(m, _values, positionals, env) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     if (!(await readRoutineRecord(routineContext(m, name).state)))
       throw new Error(
         `${name} is off: turn it on with ama routine resume ${name}`,
@@ -548,7 +666,7 @@ const COMMANDS: Record<string, Command> = {
     const [given, mode, ...extra] = positionals;
     if (mode !== "on" && mode !== "off")
       throw new UsageError("give on or off after the routine's name");
-    const name = oneName(m, [given ?? "", ...extra]);
+    const name = await oneName(m, [given ?? "", ...extra]);
     return change(m, name, `trial-${mode}`, (record, now) => {
       if (mode === "off") record.trial = null;
       else record.trial ??= { since: now };
@@ -562,7 +680,7 @@ const COMMANDS: Record<string, Command> = {
     const [given, mode, ...extra] = positionals;
     if (mode !== "soft" && mode !== "hard")
       throw new UsageError("give soft or hard after the routine's name");
-    const name = oneName(m, [given ?? "", ...extra]);
+    const name = await oneName(m, [given ?? "", ...extra]);
     // A run must not loosen the limits on its own routine.
     refuseRun(env, "switch its routine's limits");
     return change(m, name, `limits-${mode}`, (record) => {
@@ -586,7 +704,7 @@ const COMMANDS: Record<string, Command> = {
       throw new UsageError(
         "give a model and an effort, such as opus high, or none, after the routine's name",
       );
-    const name = oneName(m, [given ?? ""]);
+    const name = await oneName(m, [given ?? ""]);
     // A run must not pick who approves its own script changes.
     refuseRun(env, "set its routine's approver");
     return change(m, name, "approver", (record) => {
@@ -597,7 +715,7 @@ const COMMANDS: Record<string, Command> = {
     });
   },
   async read(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const until =
       values.until === undefined ? Date.now() : timeOf(String(values.until));
     const ctx = routineContext(m, name);
@@ -612,7 +730,7 @@ const COMMANDS: Record<string, Command> = {
     });
   },
   async log(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const lines = values.lines === undefined ? 50 : Number(values.lines);
     if (!Number.isSafeInteger(lines) || lines < 1)
       throw new UsageError("--lines needs a number");
@@ -626,7 +744,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async event(m, _values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     // Each line goes into the inbox as it comes, since a listener's unit
     // pipes its lines here for as long as it runs.
@@ -661,7 +779,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async commit(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     return withLock(ctx.state, async () => {
       // A run's changes are its own until its end, when ama commits or undoes them (P18).
@@ -730,7 +848,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async may(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const text = await atHead(m.repo, join(name, ROUTINE_FILE), m.env);
     if (text === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = mayCommands(text);
@@ -745,7 +863,10 @@ const COMMANDS: Record<string, Command> = {
     const run = runOfAgent(agent ?? "");
     if (!agent || !run)
       throw new UsageError("give a run's agent, such as mail-filer-r3");
-    const name = oneName(m, [run.name]);
+    // A run from before a rename names the routine's former name.
+    const name = await oneName(m, [
+      (await routineOfRun(m, agent, run.run)) ?? run.name,
+    ]);
     const paths = sessionPaths(m.session, env);
     const asked = (await readRecord(agentDir(paths, agent)))?.requests.find(
       (r) => values.request === undefined || r.id === values.request,
@@ -795,7 +916,7 @@ const COMMANDS: Record<string, Command> = {
 
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
-    const name = oneName(m, given === undefined ? [] : [given]);
+    const name = await oneName(m, given === undefined ? [] : [given]);
     const rule = (
       words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
     ).trim();
@@ -828,7 +949,7 @@ const COMMANDS: Record<string, Command> = {
 
   async mark(m, values, positionals) {
     const [given, key, marked, ...extra] = positionals;
-    const name = oneName(m, given === undefined ? [] : [given]);
+    const name = await oneName(m, given === undefined ? [] : [given]);
     if (!key || (marked !== "done" && marked !== "not-done") || extra.length)
       throw new UsageError("give the routine, the key, and done or not-done");
     const ctx = routineContext(m, name);
@@ -852,7 +973,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async rehearse(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const json = jsonFormat(values);
     const result = await rehearse(routineContext(m, name), SEAMS);
     console.log(json ? JSON.stringify(result) : rehearsalText(result));
@@ -861,7 +982,7 @@ const COMMANDS: Record<string, Command> = {
 
   async correct(m, values, positionals) {
     const [name = "", runText = "", ...words] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     const n = Number(runText);
     if (!Number.isSafeInteger(n) || n < 1)
       throw new UsageError("give the run's number");
@@ -891,7 +1012,7 @@ const COMMANDS: Record<string, Command> = {
 
   async undo(m, values, positionals) {
     const [name = "", commit = "", ...extra] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     if (!/^[0-9a-f]{4,40}$/.test(commit))
       throw new UsageError("give the commit to undo");
     if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
@@ -1054,7 +1175,7 @@ async function decide(
   how: "apply" | "reject",
 ): Promise<number> {
   const [given, id, ...extra] = positionals;
-  const name = oneName(m, given === undefined ? [] : [given]);
+  const name = await oneName(m, given === undefined ? [] : [given]);
   if (!id || extra.length)
     throw new UsageError("give the routine and the change's ID");
   const ctx = routineContext(m, name);
@@ -1116,13 +1237,39 @@ function refuseRun(env: Env, what: string): void {
   if (env.AMA_ROUTINE_OUTBOX) throw new Error(`a run cannot ${what}`);
 }
 
+/**
+ * The routine whose run `n` has the agent `agent`, also from before a
+ * rename, or null: its run's file names the agent, which a number that the
+ * run's start skipped does not.
+ */
+async function routineOfRun(
+  m: Machine,
+  agent: string,
+  n: number,
+): Promise<string | null> {
+  for (const name of await listRecords(m.session, m.env)) {
+    const run = await readRun(routineContext(m, name).state, n);
+    if (run?.agent === agent) return name;
+  }
+  return null;
+}
+
+/** Agents' IDs in a line, with a long row of runs shortened to its ends. */
+function agentsText(ids: string[]): string {
+  const runs = ids.filter((id) => /-r\d+$/.test(id));
+  const rest = ids.filter((id) => !runs.includes(id));
+  const shown = runs.length > 3 ? [`${runs[0]} … ${runs.at(-1)}`] : runs;
+  return [...shown, ...rest].join(", ");
+}
+
 /** The one routine that the positionals name, which must have its folder. */
-function oneName(m: Machine, positionals: string[]): string {
+async function oneName(m: Machine, positionals: string[]): Promise<string> {
   const [name, ...extra] = positionals;
   if (name === undefined) throw new UsageError("give the routine's name");
   if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
   if (!existsSync(routineDir(m.repo, name)))
     throw new Error(`no routine ${name} in ${m.repo}`);
+  await refuseMoving(m.session, m.env, name);
   return name;
 }
 
@@ -1246,6 +1393,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
     const record: RoutineRecord = {
       name,
       createdAt: now,
+      namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
       trial: { since: now },
       paused: null,
       nextCheck: read.settings?.every === null ? null : now,
@@ -1333,6 +1481,7 @@ export async function routineView(
     usage,
     snapshot,
     files,
+    move,
   ] = await Promise.all([
     readRoutineAtHead(m.repo, name, m.env),
     readSandbox(m.repo, name, m.env),
@@ -1367,6 +1516,7 @@ export async function routineView(
     readLines<UsageLine>(ctx.state, USAGE_FILE),
     machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
+    readMove(ctx.state).catch(() => null),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
@@ -1391,7 +1541,8 @@ export async function routineView(
       .split("\0")
       .filter(Boolean)
       .map((e) => e.slice(3)),
-    error: read.error ?? sandbox.error,
+    // A move that a crash cut says what is left, before what it left broken.
+    error: move ? markText(move) : (read.error ?? sandbox.error),
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),

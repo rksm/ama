@@ -470,6 +470,48 @@ export function parseSandbox(text: string): Record<string, SandboxEntry> {
 }
 
 /**
+ * SANDBOX.yaml's text with the entry of `from` renamed to `to`, or removed
+ * with `to` null: its key's line, and for a removal the lines under it, up
+ * to the next line that starts at the margin. A text without the entry
+ * comes back as it is. Throws when the result would not hold the same
+ * entries under the new name, such as for an entry that YAML's flow style
+ * writes on one line with others: Robert then edits the file by hand.
+ */
+export function withSandboxEntry(
+  text: string,
+  from: string,
+  to: string | null,
+): string {
+  const before = parseSandbox(text);
+  if (!Object.hasOwn(before, from)) return text;
+  const lines = text.split("\n");
+  // A routine's name needs no escape in a pattern (routineNameError).
+  const key = new RegExp(`^${from}\\s*:`);
+  const at = lines.findIndex((l) => key.test(l));
+  const fail = () =>
+    new Error(
+      `ama cannot ${to === null ? "take out" : "rename"} the entry ${from} of ${SANDBOX_FILE}: change it by hand, and commit it with ama routine commit ${from} --sandbox`,
+    );
+  if (at < 0) throw fail();
+  if (to === null) {
+    let end = at + 1;
+    while (end < lines.length && /^(\s|#|$)/.test(lines[end] ?? "")) end++;
+    // The blank lines and comments before the next entry stay with it.
+    while (end > at + 1 && /^(#|\s*$)/.test(lines[end - 1] ?? "")) end--;
+    lines.splice(at, end - at);
+  } else lines[at] = to + (lines[at] ?? "").slice(from.length);
+  const result = lines.join("\n");
+  const after = parseSandbox(result);
+  const { [from]: entry, ...rest } = before;
+  const want = to === null ? rest : { ...rest, [to]: entry };
+  const same = (a: object, b: object) =>
+    JSON.stringify(Object.entries(a).sort()) ===
+    JSON.stringify(Object.entries(b).sort());
+  if (!same(after, want)) throw fail();
+  return result;
+}
+
+/**
  * The routine's entry of the repo's SANDBOX.yaml as of its last commit
  * (P27), or why the file does not parse.
  */

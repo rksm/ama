@@ -18,6 +18,7 @@ import {
   logBook,
   richHtml,
   routineFiles,
+  runOf,
   totalLine,
   waitsFor,
   weekCost,
@@ -27,6 +28,7 @@ const now = Date.now();
 const json = (routines = fixtureRoutines(now)) => ({
   routines,
   errors: [],
+  removed: [],
   at: now,
 });
 
@@ -248,4 +250,22 @@ test("a told text renders the phone's spans, and escapes everything else", () =>
   expect(richHtml(plain("<script> & **raw**"))).toBe(
     "&lt;script&gt; &amp; **raw**",
   );
+});
+
+test("runOf finds a run from before a rename by its agent, under the routine's new name", () => {
+  const routines = fixtureRoutines(now);
+  const mail = routines.find((r) => r.name === "mail-filer");
+  const run = mail?.runs[0];
+  if (!mail || !run) throw new Error("the fixture has no mail-filer run");
+  mail.name = "mail-sorter";
+  const found = runOf(json(routines), mail.machine, {
+    name: "mail-filer",
+    run: run.n,
+  });
+  expect(found?.view.name).toBe("mail-sorter");
+  expect(found?.run).toBe(run);
+  // A run of the new name with that number is another run.
+  expect(
+    runOf(json(routines), mail.machine, { name: "mail-sorter", run: run.n }),
+  ).toBeUndefined();
 });
