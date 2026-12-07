@@ -10,6 +10,8 @@
 // - a hidden tab's document is hidden;
 // - a page's `new-tab`, `select-tab`, `close-tab`, `reopen-tab` (with
 //   sessionStorage seed), and `tabs` bridge calls work;
+// - a second instance's URL with the mark of `ama open` shows in the selected
+//   tab's active window, and one without it opens a tab;
 // - a link to another site leaves the app (via xdg-open);
 // - a new logic from the stand-in server swaps in without a restart;
 // - a broken logic that throws in attach rolls back and shows an error notice;
@@ -28,7 +30,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { NEEDS } from "../src/app/needs.ts";
-import { RESTORED_KEY } from "../src/shared/app.ts";
+import { RESTORED_KEY, VISIT_PARAM } from "../src/shared/app.ts";
 import { startTestDashboard } from "./browser.ts";
 import {
   type AppServer,
@@ -63,6 +65,8 @@ describe("Ama desktop app", () => {
   let cdpPort = 0;
   let openedLinksFile = "";
   let baseLogicCode = "";
+  /** Starts a second instance of the app with the URL, which hands it to the one that runs and exits. */
+  let secondInstance: (url: string) => Promise<number> = async () => 0;
 
   const listTargets = () => targetsOn(cdpPort);
   const listTabTargets = () => tabTargets(cdpPort, appServer.origin);
@@ -107,20 +111,23 @@ describe("Ama desktop app", () => {
     const userDataDir = join(session.dir, "user-data");
     mkdirSync(userDataDir, { recursive: true });
 
+    const launch = [
+      electronBin,
+      appDir,
+      "--password-store=basic",
+      `--user-data-dir=${userDataDir}`,
+      "--no-sandbox",
+      "--disable-gpu",
+    ];
+    const launchEnv = {
+      PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+      AMA_BIN: fakeAma,
+    };
+    const desktop = gnome;
+    secondInstance = (url) => desktop.spawn([...launch, url], launchEnv);
     electronPid = await gnome.spawn(
-      [
-        electronBin,
-        appDir,
-        "--password-store=basic",
-        `--user-data-dir=${userDataDir}`,
-        `--remote-debugging-port=${cdpPort}`,
-        "--no-sandbox",
-        "--disable-gpu",
-      ],
-      {
-        PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
-        AMA_BIN: fakeAma,
-      },
+      [...launch, `--remote-debugging-port=${cdpPort}`],
+      launchEnv,
     );
 
     await waitForApp(cdpPort, appServer.origin);
@@ -336,6 +343,58 @@ describe("Ama desktop app", () => {
       await waitFor(
         async () => (await listTabTargets()).length === 1,
         "strip close button closed second tab",
+      );
+    },
+    CHECK_MS,
+  );
+
+  test(
+    "a second instance's URL with the mark of ama open shows in the selected tab's active window, and one without the mark opens a tab",
+    async () => {
+      const [tab] = await listTabTargets();
+      const ws = tab?.webSocketDebuggerUrl;
+      if (!ws) throw new Error("missing tab websocket");
+      const address = () =>
+        cdpEval<string>(ws, "location.pathname + location.search");
+      const start = await address();
+      expect(start).not.toBe("/closed");
+
+      // The mark: the selected tab's active window shows the address, and no
+      // tab opens. Back returns, as after a followed link.
+      await secondInstance(`${appServer.origin}/closed?${VISIT_PARAM}=1`);
+      await waitFor(
+        async () => (await address()) === "/closed",
+        "the active window to show the marked address",
+      );
+      expect((await listTabTargets()).length).toBe(1);
+      await cdpEval(ws, "history.back()");
+      await waitFor(
+        async () => (await address()) === start,
+        "Back to return to the page before",
+      );
+
+      // No mark: a new tab, as before (BRIEF.org, A8).
+      await secondInstance(`${appServer.origin}/closed`);
+      let tabs: CdpTarget[] = [];
+      await waitFor(async () => {
+        tabs = await listTabTargets();
+        return tabs.length === 2;
+      }, "the URL without the mark to open a tab");
+      expect(await address()).toBe(start);
+      const opened = tabs.find((t) => t.id !== tab.id)?.webSocketDebuggerUrl;
+      if (!opened) throw new Error("missing the opened tab");
+      await waitFor(
+        () =>
+          cdpEval<boolean>(
+            opened,
+            "Boolean(window.amaApp) && document.readyState === 'complete' && location.pathname === '/closed'",
+          ),
+        "the opened tab to load",
+      );
+      await cdpEval(opened, `window.amaApp.call("close-tab", {})`);
+      await waitFor(
+        async () => (await listTabTargets()).length === 1,
+        "the opened tab to close",
       );
     },
     CHECK_MS,

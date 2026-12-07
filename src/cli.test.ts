@@ -1027,8 +1027,9 @@ test("open hands the page of an agent, a note, or a log to the desktop app, and 
     // dashboard's own machine when it names none, and keeps its block.
     const agent = await open("ama:quiet-otter-k7m2x#81234.0.mif3k2l9");
     expect([agent.code, agent.stdout, agent.stderr]).toEqual([0, "", ""]);
+    // The mark asks the app for the active window of its selected tab.
     expect(agent.page).toBe(
-      `${fake.url}/closed/agent-1/quiet-otter-k7m2x#block=81234.0.mif3k2l9`,
+      `${fake.url}/closed/agent-1/quiet-otter-k7m2x?ama-visit=1#block=81234.0.mif3k2l9`,
     );
     expect(fake.seen.map((request) => request.path)).toEqual([
       "/api/agents/local/quiet-otter-k7m2x/address",
@@ -1040,11 +1041,13 @@ test("open hands the page of an agent, a note, or a log to the desktop app, and 
 
     // A note and a log name their page themselves.
     expect((await open("ama:note:relay-plan-wen8j")).page).toBe(
-      `${fake.url}/notes#heading=id:relay-plan-wen8j`,
+      `${fake.url}/notes?ama-visit=1#heading=id:relay-plan-wen8j`,
     );
     expect(
       (await open("ama:log:runner:storm:quiet-otter-k7m2x?source=unit")).page,
-    ).toBe(`${fake.url}/status/log/runner/storm/quiet-otter-k7m2x?source=unit`);
+    ).toBe(
+      `${fake.url}/status/log/runner/storm/quiet-otter-k7m2x?source=unit&ama-visit=1`,
+    );
     expect(fake.seen).toHaveLength(2);
 
     // Nothing opens for an agent that no machine has, for another text, and

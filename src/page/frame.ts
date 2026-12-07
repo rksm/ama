@@ -1678,6 +1678,17 @@ queueMicrotask(() => {
     ]).then(saveSnapshot),
   );
   bridge?.on("rename", runRenameTab);
+  // An address from outside the app, as `ama open` hands it over: the active
+  // window shows it, as it shows a followed link. The page also asks at its
+  // start, for an address that came while it loaded. An app with an older
+  // logic knows no such command.
+  const visit = async () => {
+    const addresses = await bridge?.call("visits", {}).catch(() => []);
+    for (const address of addresses ?? [])
+      show(active, addressOf(new URL(address, location.href)));
+  };
+  bridge?.on("visit", visit);
+  void visit();
 
   // Capture browser errors/warnings and upload batched entries to the server.
   installPageLogCapture({

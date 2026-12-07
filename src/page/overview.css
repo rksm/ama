@@ -118,6 +118,10 @@
     font: 11.5px / 17px var(--mono);
     white-space: nowrap;
   }
+  /* The compact line puts the age right after the pill. */
+  tr.compact .line .cache-pill {
+    margin-right: 1ch;
+  }
   .cache-pill.soon {
     border-color: var(--needs);
     color: var(--needs);
