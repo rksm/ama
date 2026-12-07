@@ -5,6 +5,7 @@
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DIFF_MOST, isCommitId } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { withLock } from "./store.ts";
 
@@ -163,6 +164,53 @@ export function commitText(
       own,
     );
   });
+}
+
+/**
+ * The diff of `commit` in the routine `name`'s folder, with paths from
+ * that folder, as the log book names its files: against its first parent,
+ * or of everything for a root commit. Past DIFF_MOST characters it is cut
+ * at a line's end, and its last line says so. Throws with a plain text for
+ * an ID that is no commit's, an unknown commit, and a commit that does not
+ * touch the folder.
+ */
+export async function commitDiff(
+  repo: string,
+  name: string,
+  commit: string,
+  env: Env,
+): Promise<string> {
+  if (!isCommitId(commit))
+    throw new Error(
+      `${JSON.stringify(commit)} is no commit: give 7 to 40 hex characters`,
+    );
+  const full = (
+    await git(
+      repo,
+      ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`],
+      env,
+    ).catch(() => "")
+  ).trim();
+  if (!full) throw new Error(`no commit ${commit} in the routines' repo`);
+  const diff = await git(
+    repo,
+    [
+      "show",
+      "--format=",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--diff-merges=first-parent",
+      `--relative=${name}/`,
+      full,
+    ],
+    env,
+  );
+  if (!diff.trim())
+    throw new Error(`commit ${commit} changes nothing in ${name}`);
+  if (diff.length <= DIFF_MOST) return diff;
+  const cut = diff.lastIndexOf("\n", DIFF_MOST) + 1;
+  return `${diff.slice(0, cut)}… ama cut the diff here, at ${Math.round(cut / 1000)} of its ${Math.round(diff.length / 1000)} kB: git show ${commit} -- ${name} shows all of it.\n`;
 }
 
 /**

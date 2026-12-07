@@ -26,6 +26,7 @@ import {
   type CheckLine,
   dayOf,
   type EventLine,
+  isCommitId,
   keeperId,
   type LogEntry,
   logEntryText,
@@ -70,7 +71,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
-import { commitStaged, commitText, git, withRepo } from "./git.ts";
+import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
   ACTIONS,
@@ -142,12 +143,14 @@ export const USAGE = `Usage:
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
       events, corrections, and messages, as rows since its start.
-  ama routine show NAME [--event ID]
+  ama routine show NAME [--event ID | --commit ID]
       Prints the routine as JSON: its settings, its sandbox entry, ama's
       record, its newest checks, events, runs, and log book entries, its
       memory.md, and its script changes. With --event, prints only the line
       of the event ID as the script or the inbox gave it; ID - reads the ID
-      from stdin.
+      from stdin. With --commit, prints only the diff of the commit ID, of 7
+      to 40 hex characters, in the routine's folder, with paths from the
+      folder, at most about 64 kB.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
       date. It still checks and keeps the events, but asks no model and
@@ -308,6 +311,7 @@ const OPTIONS = {
   model: { type: "string" },
   effort: { type: "string" },
   event: { type: "string" },
+  commit: { type: "string" },
   format: { type: "string" },
   file: { type: "string" },
 } as const;
@@ -462,6 +466,15 @@ const COMMANDS: Record<string, Command> = {
 
   async show(m, values, positionals) {
     const name = oneName(m, positionals);
+    if (typeof values.commit === "string") {
+      if (values.event !== undefined)
+        throw new UsageError("give --event or --commit, not both");
+      if (!isCommitId(values.commit))
+        throw new UsageError("give the commit as 7 to 40 hex characters");
+      const diff = await commitDiff(m.repo, name, values.commit, m.env);
+      console.log(diff.replace(/\n$/, ""));
+      return 0;
+    }
     if (typeof values.event === "string") {
       // An event's ID is the script's text, so the dashboard sends it on stdin.
       const id =

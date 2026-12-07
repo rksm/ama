@@ -1180,6 +1180,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.event(req, req.params) ??
         errorResponse(404, "Not found"),
+      "/api/routines/:machine/:name/diff": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.routines?.diff(req, req.params) ??
+        errorResponse(404, "Not found"),
       "/api/routines/:machine/models": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         answerApproverModels(req, server, req.params.machine, targets, ask),

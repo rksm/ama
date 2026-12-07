@@ -1121,3 +1121,76 @@ test("an opened routine lists the events that wait and the newest decided, TAB a
   await press("RET");
   await until(`location.pathname.endsWith("/mail-filer-r31")`);
 });
+
+test("the log book folds a change's diff: TAB and RET show a fetched diff in colour, S-TAB folds and shows all, and the folds hold across a re-render", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  const changes = `${LOG} #rows .entry.k-change`;
+  await until(`document.querySelectorAll("${changes}").length === 2`);
+  // Run 31's commit, whose diff the entry does not carry, and the Learned
+  // entry, which carries its diff.
+  const ran = `${changes}:not(:has(b))`;
+  const learned = `${changes}:has(b)`;
+  const mark = (row: string) => text(`${row} .fold`);
+  const shows = (row: string) =>
+    `!!document.querySelector("${row} .diff .hljs-addition")`;
+  expect(await text(ran)).toContain("commit 9e0f2a1");
+  expect(await mark(ran)).toBe("▸");
+  expect(await js<boolean>(`!!document.querySelector("${ran} .diff")`)).toBe(
+    false,
+  );
+  expect(await mark(learned)).toBe("▾");
+  await until(shows(learned));
+
+  // A click on the run's entry gives the log book the keys and selects it;
+  // TAB fetches the diff and shows it with red and green lines.
+  await js(`document.querySelector("${ran}").click()`);
+  expect(await active()).toContain("routines-log");
+  await press("TAB");
+  await until(shows(ran));
+  expect(
+    await js<boolean>(
+      `!!document.querySelector("${ran} .diff .hljs-deletion")`,
+    ),
+  ).toBe(true);
+  expect(await mark(ran)).toBe("▾");
+  expect(await text(`${ran} .diff`)).toContain("+++ b/memory.md");
+  await press("TAB");
+  await until(`!document.querySelector("${ran} .diff")`);
+  expect(await mark(ran)).toBe("▸");
+  // RET on an entry with a diff does what TAB does.
+  await press("RET");
+  await until(shows(ran));
+  expect(await js<string>("location.pathname")).toBe(
+    "/routines/local/mail-filer",
+  );
+
+  // S-TAB folds all, since all show, and then shows all.
+  const open = `document.querySelectorAll('${LOG} .entry .fold[aria-expanded="true"]').length`;
+  const all = await js<number>(
+    `document.querySelectorAll("${LOG} .entry .fold").length`,
+  );
+  await press("S-TAB");
+  await until(`${open} === 0`);
+  await press("S-TAB");
+  await until(`${open} === ${all}`);
+  await until(shows(ran));
+
+  // A change of the routines renders the log book anew, and the folds and
+  // the fetched diff stay: the run's shows, and the Learned one folded.
+  await js(`document.querySelector("${learned} .fold").click()`);
+  await until(`!document.querySelector("${learned} .diff")`);
+  await js(`document.querySelector("${ran}").dataset.probe = "old"`);
+  const view = backend.views.find((v) => v.name === "mail-filer");
+  view?.log.push({
+    at: Date.now(),
+    routine: "mail-filer",
+    kind: "you",
+    action: "run",
+    text: "Asked for a run now.",
+  });
+  await press("g");
+  await until(`!document.querySelector("${ran}[data-probe]")`);
+  expect(await text(`${LOG} #rows`)).toContain("Asked for a run now.");
+  expect(await js<boolean>(shows(ran))).toBe(true);
+  expect(await mark(learned)).toBe("▸");
+});
