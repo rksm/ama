@@ -234,8 +234,7 @@ test("s-f and s-b step between the parts side by side, s-n and s-p stacked, and 
     );
     await press("s-n n");
     const entry = await keysOf(`${LOG} .selected`);
-    await js("location.reload()");
-    await until(`document.querySelector("${LOG} #rows .entry.selected")`);
+    await reload(`document.querySelector("${LOG} #rows .entry.selected")`);
     expect(await active()).toContain("routines-log");
     expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
     expect(await keysOf(`${LOG} .selected`)).toEqual(entry);
@@ -300,8 +299,9 @@ test("a drag of the divider between the parts resizes them, the part with the ke
     await drag(200);
     const kept = await share();
 
-    await js("location.reload()");
-    await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+    await reload(
+      `document.querySelectorAll("${LEDGER} #rows .routine").length`,
+    );
     await until(`${DIVIDER}?.classList.contains("row")`);
     expect(await share()).toBeCloseTo(kept, 2);
 
