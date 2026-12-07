@@ -207,8 +207,9 @@ echo 'the site answered slowly' >&2`,
 
 test("a failed check waits, and after the third the routine is broken and tells once", async () => {
   await routine(`every: 5m\n${LIMITS}`, "echo 'no login' >&2; exit 1");
+  let said = "";
   for (let i = 0; i < 3; i++) {
-    await tickRoutine(m, "bike-watch", seams);
+    said = await captured(() => tickRoutine(m, "bike-watch", seams), "error");
     const r = await record();
     // Make the next check due at once.
     await writeFile(
@@ -221,6 +222,12 @@ test("a failed check waits, and after the third the routine is broken and tells 
   expect(r.broken?.reason).toBe("exit: exit 1: no login");
   expect(told.length).toBe(1);
   expect(told[0]).toStartWith("broken: bike-watch broke");
+  // The third tick's log: the log book's entry, then the check with its stderr.
+  expect(said.replace(/^\S+ /gm, "").split("\n")).toEqual([
+    "bike-watch: broken: exit: exit 1: no login",
+    "bike-watch: check failed: exit: exit 1: no login",
+    "",
+  ]);
 });
 
 test("a paused routine checks and keeps its events, but asks no triage", async () => {

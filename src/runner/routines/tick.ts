@@ -513,7 +513,7 @@ async function tickOn(
     const events = record.waiting.length;
     record = await startRun(ctx, record, settings, sandbox, seams, now);
     if (check) check.woke = record.openRun;
-    said.push(`run ${record.openRun} started with ${events} events`);
+    said.push(`run ${record.openRun} started with ${plural(events, "event")}`);
   } else if (holds !== null && (sorted.fresh.length > 0 || run !== null)) {
     // Once when events come, not at each tick that they wait.
     said.push(
@@ -586,6 +586,8 @@ async function whyWait(
   return null;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 /** The local time of day as HH:MM. */
 function clockOf(time: number): string {
   const d = new Date(time);
@@ -599,14 +601,22 @@ function clockOf(time: number): string {
 function checkText(c: CheckLine, what = "check"): string {
   if (c.outcome === "skipped") return `${what} skipped: ${c.skipped ?? ""}`;
   if (c.outcome === "failed") {
-    const detail = (c.failure?.detail ?? "").replace(/\s+/g, " ").trim();
+    // With the end of the script's stderr, which says why more often.
+    const detail = [c.failure?.detail, c.stderr]
+      .filter(Boolean)
+      .join(": ")
+      .replace(/\s+/g, " ")
+      .trim();
     return `${what} failed: ${c.failure?.kind ?? ""}: ${detail.length > 300 ? `${detail.slice(0, 299)}…` : detail}`;
   }
   const reasons = (by: Record<string, number>) =>
     Object.entries(by)
       .map(([reason, n]) => `${reason} (${n})`)
       .join(", ");
-  const parts = [`${what}: ${c.events} events`, `${c.events - c.seen} new`];
+  const parts = [
+    `${what}: ${plural(c.events, "event")}`,
+    `${c.events - c.seen} new`,
+  ];
   if (Object.keys(c.dropped).length)
     parts.push(`dropped: ${reasons(c.dropped)}`);
   if (Object.keys(c.triaged).length)
