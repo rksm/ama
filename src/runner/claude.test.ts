@@ -461,7 +461,12 @@ test("a conversation without a transcript yet starts again under its ID", async 
   });
 });
 
-test("a fork gets a new ID from the adapter, and names its parent's session to a proxy", async () => {
+test("a fork goes on in a copy of the whole conversation under a new ID, and names its parent's session to a proxy", async () => {
+  const folder = join(root, "config", "projects", "-tmp-project");
+  await mkdir(folder, { recursive: true });
+  // The source's last line is still being written.
+  const done = '{"type":"user","uuid":"u1"}\n';
+  await writeFile(join(folder, `${RECORDED}.jsonl`), `${done}{"type":"assis`);
   const from = { conversation: claudeConversation(RECORDED), fork: true };
   const specs: HarnessSpec[] = [];
   const link = holderHere().link();
@@ -475,12 +480,13 @@ test("a fork gets a new ID from the adapter, and names its parent's session to a
     JSON.stringify({ parent_session_id: RECORDED }),
   );
   const all = await args();
-  expect(all).toContain(`--resume=${RECORDED}`);
-  expect(all).toContain("--fork-session");
+  expect(all).not.toContain("--fork-session");
   const id = all
-    .find((a) => a.startsWith("--session-id="))
-    ?.slice("--session-id=".length);
+    .find((a) => a.startsWith("--resume="))
+    ?.slice("--resume=".length);
   expect(id).not.toBe(RECORDED);
+  // The copy is there before the first prompt, so the page shows it.
+  expect(await readFile(join(folder, `${id}.jsonl`), "utf8")).toBe(done);
   expect(events[0]).toEqual({
     type: "conversation",
     conversation: claudeConversation(id as string),
@@ -1470,29 +1476,42 @@ test("a resume after a rewind that no turn followed starts at the rewind", async
   });
 });
 
-test("a fork at a cut, or of a rewind that no turn followed, ends before that prompt", async () => {
+test("a fork at a cut, or of a rewind that no turn followed, goes on in a copy that ends before that prompt", async () => {
   await transcript(52);
-  const forkAt = async (from: object) => {
+  const folder = join(root, "config/projects/-tmp-project");
+  const source = await readFile(join(folder, `${REWOUND}.jsonl`), "utf8");
+  /** The leaf that the fork's copy ends at, after the source's lines before `next`. */
+  const forkAt = async (from: object, next: string) => {
     await start(await recorded("rewind", [[1, 1]]), {
       conversation: claudeConversation(REWOUND),
       fork: true,
       ...from,
     });
     const all = (await starts()).at(-1) ?? [];
-    expect(all).toEqual(
-      expect.arrayContaining([`--resume=${REWOUND}`, "--fork-session"]),
+    expect(all).not.toContain("--fork-session");
+    expect(all.some((a) => a.startsWith("--resume-session-at"))).toBe(false);
+    const copy = all
+      .find((a) => a.startsWith("--resume="))
+      ?.slice("--resume=".length);
+    expect(copy).not.toBe(REWOUND);
+    const lines = (await readFile(join(folder, `${copy}.jsonl`), "utf8")).split(
+      "\n",
     );
-    return all.find((a) => a.startsWith("--resume-session-at"));
+    const kept = source.split("\n").findIndex((l) => l.includes(next));
+    expect(lines.slice(0, kept)).toEqual(source.split("\n").slice(0, kept));
+    expect(lines.slice(kept + 1)).toEqual([""]);
+    return JSON.parse(lines[kept] ?? "").leafUuid;
   };
-  expect(await forkAt({ cut: { last: ALPHA, next: BRAVO } })).toBe(
-    `--resume-session-at=${ALPHA_END}`,
+  expect(await forkAt({ cut: { last: ALPHA, next: BRAVO } }, BRAVO)).toBe(
+    ALPHA_END,
   );
   const rewind = { prompt: CHARLIE, bytes: 1 };
   expect(
-    await forkAt({
-      conversation: { ...claudeConversation(REWOUND), rewind },
-    }),
-  ).toBe(`--resume-session-at=${BRAVO_END}`);
+    await forkAt(
+      { conversation: { ...claudeConversation(REWOUND), rewind } },
+      CHARLIE,
+    ),
+  ).toBe(BRAVO_END);
 });
 
 test("a resume after a rewind resumes at the end once the conversation went on elsewhere", async () => {

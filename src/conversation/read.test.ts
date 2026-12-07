@@ -358,49 +358,6 @@ test("a runner's agent reads its transcript in its profile's config folder", asy
   expect(await first(agent("claude", id, "it's"))).toBe("Quoted.");
 });
 
-test("a Claude fork reads the session it forked until it writes its own", async () => {
-  const parent = "77777777-7777-4777-8777-777777777777";
-  const fork = "88888888-7777-4777-8777-777777777777";
-  const dir = join(home, ".claude", "projects", "-tmp-fork");
-  await mkdir(dir, { recursive: true });
-  const prompt = (content: string) =>
-    `${json({ type: "user", message: { role: "user", content } })}\n`;
-  await writeFile(join(dir, `${parent}.jsonl`), prompt("Fix the build."));
-  // A process with the fork's arguments, and Claude's file of its session.
-  const proc = Bun.spawn([
-    "sh",
-    "-c",
-    "sleep 30; true",
-    "claude",
-    "--resume",
-    parent,
-    "--fork-session",
-  ]);
-  try {
-    await mkdir(join(home, ".claude", "sessions"), { recursive: true });
-    await writeFile(
-      join(home, ".claude", "sessions", `${proc.pid}.json`),
-      JSON.stringify({ pid: proc.pid, sessionId: fork }),
-    );
-    const agent: Agent = {
-      conversation: { agent: "claude", kind: "id", value: fork },
-    };
-    const prompts = async () =>
-      (await newestPage(agent, machine))?.entries.flatMap((e) =>
-        e.kind === "prompt" ? [e.text] : [],
-      );
-    expect(await prompts()).toEqual(["Fix the build."]);
-    // The fork's first prompt writes its file, with the copied conversation.
-    await writeFile(
-      join(dir, `${fork}.jsonl`),
-      prompt("Fix the build.") + prompt("Try another way."),
-    );
-    expect(await prompts()).toEqual(["Fix the build.", "Try another way."]);
-  } finally {
-    proc.kill();
-  }
-});
-
 test("follow picks up new lines, also a line written in two parts, until stopped", async () => {
   const { path, end } = await transcript("live.jsonl", [piLine(0, "first")]);
   const batches: [string | null, number, number][] = [];

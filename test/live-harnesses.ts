@@ -380,6 +380,14 @@ async function checkBranch(id: string, branchId: string) {
   const branched = await record(branchId);
   expect(branched.branch).toEqual({ parent: id, turns: 1, told: false });
   expect(branched.conversation?.value).not.toBe(parent.conversation?.value);
+  // Before its first prompt, the branch's page shows the kept turn only,
+  // not the parent's turns after it.
+  const kept = await readWhole((before) =>
+    chainPage(agentOf(branched), null, before),
+  );
+  expect(
+    (kept?.entries ?? []).filter((e) => e.kind === "prompt" && !e.absorbed),
+  ).toHaveLength(1);
   await ama(
     ["agent", "prompt", branchId],
     "Without running any tool: which made-up codeword did my first message ask you to remember? Reply with that word only.",

@@ -312,24 +312,11 @@ function ordered(lines: Map<string, Line>): Map<string, Line> {
   return out;
 }
 
-/**
- * The line's own turns: those after the shared ones. A Claude fork has no
- * transcript before its first prompt, and until then the reader shows its
- * parent's whole conversation, so a branch's turn from before its fork that
- * reads as its parent's turn of the same number is none of its own.
- */
+/** The line's own turns: those after the shared ones. */
 function ownTurns(line: Line): { turn: Turn; number: number }[] {
-  const since = line.member && line.link ? line.since : 0;
-  const { parent } = line;
   return line.turns
     .map((turn, i) => ({ turn, number: line.skipped + i + 1 }))
-    .slice(line.shared - line.skipped)
-    .filter(
-      ({ turn, number }) =>
-        !(Date.parse(turn.prompt.time ?? "") < since) ||
-        (parent && turnOf(parent, number))?.prompt.text.trim() !==
-          turn.prompt.text.trim(),
-    );
+    .slice(line.shared - line.skipped);
 }
 
 /** The family as GET /api/branches answers it. */
