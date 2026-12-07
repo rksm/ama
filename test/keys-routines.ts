@@ -172,6 +172,18 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
   await until(`!document.getElementById("routine-start-dialog").open`);
 });
 
+test("C-x C-j goes one step up as q does: from a routine that a link opened to the Ledger with the cursor on it, and from there to the overview", async () => {
+  // By its address, so the window never showed the Ledger with a cursor.
+  await load(new URL("routines/local/bike-watch", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  await press("C-x C-j");
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
+  await until(`document.querySelector("${LEDGER} #rows .routine.selected")`);
+  expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+  await press("C-x C-j");
+  await until(`document.querySelector(".window.active > .overview")`);
+});
+
 /** The windows' count. */
 const windowCount = () =>
   js<number>(`document.querySelectorAll(".windows > .window").length`);

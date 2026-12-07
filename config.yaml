@@ -619,7 +619,6 @@ keys:
     reset-filters: []
     reload: [g]
     overview: [q]
-    quit: [q]
     help: ["?"]
     prefix-argument: [C-u]
     digit-argument: [C-1, C-2, C-3, C-4, C-5, C-6, C-7, C-8, C-9]
@@ -959,6 +958,7 @@ keys:
     move-routine: []
     remove-routine: []
     show-timer-log: []
+    quit: [q, C-x C-j]
   # The routines' log book, the Routines page's other part.
   routines-log:
     next-row: [n, C-n, ↓]
@@ -970,6 +970,7 @@ keys:
     wrong-result: [w]
     undo-change: [u]
     search: [/, C-s]
+    quit: [q, C-x C-j]
   # The search of all sessions at /search.
   search:
     next-row: [n, C-n, ↓]
@@ -1045,6 +1046,7 @@ keys:
     level-1: ["1"]
     level-2: ["2"]
     level-3: ["3"]
+    quit: [q]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

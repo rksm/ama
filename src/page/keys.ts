@@ -964,6 +964,17 @@ const TOGGLE_ALL_ROUTINES = {
   keys: ["t a"],
 } as const;
 
+/**
+ * One step up on the Routines page, in both of its parts: from an opened
+ * routine to the Ledger, and from the Ledger to the overview. C-x C-j is
+ * Emacs's dired-jump, from a file to the list that holds it.
+ */
+const QUIT_ROUTINES = {
+  name: "quit",
+  label: "Go back: to the Ledger, or from it to the overview",
+  keys: ["q", "C-x C-j"],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -2882,11 +2893,7 @@ export const ROUTINES = [
         label: "Show the routines' timer log of the row's machine",
         keys: [],
       },
-      {
-        name: "quit",
-        label: "Go back: to the Ledger, or from it to the overview",
-        keys: ["q"],
-      },
+      QUIT_ROUTINES,
       HELP,
     ],
   },
@@ -2963,11 +2970,7 @@ export const ROUTINES_LOG = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
-      {
-        name: "quit",
-        label: "Go back: to the Ledger, or from it to the overview",
-        keys: ["q"],
-      },
+      QUIT_ROUTINES,
       HELP,
     ],
   },
