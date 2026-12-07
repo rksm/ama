@@ -32,6 +32,7 @@ import {
 } from "../src/runner/routines/store.ts";
 import {
   killUnit,
+  LAUNCHD,
   listenerName,
   serviceRuns,
   stopListener,
@@ -578,7 +579,7 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   );
 }, 180_000);
 
-test("a rename stops the listener's unit of the old name, and the next tick starts the new one's", async () => {
+test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
   const folder = await createRoutine(repo, "pings", env);
   await writeFile(
     join(folder, "ROUTINE.md"),
@@ -603,9 +604,19 @@ test("a rename stops the listener's unit of the old name, and the next tick star
     expect((await record("pongs")).formerNames?.map((f) => f.name)).toEqual([
       "pings",
     ]);
+    // A removal stops it too, and the next tick starts none.
+    await ok(["routine", "remove", "pongs"]);
+    expect(await runs("pongs")).toBe(false);
+    await ok(["routine", "tick"]);
+    expect(await runs("pongs")).toBe(false);
   } finally {
-    // The units of this test, by their exact names.
+    // The units of this test, by their exact names, also when a removal
+    // took the record's folder that stopListener looks at.
     await stopListener(session, "pings", state("pings"), env);
     await stopListener(session, "pongs", state("pongs"), env);
+    if (!LAUNCHD)
+      await Bun.$`systemctl --user stop ${listenerName(session, "pings")} ${listenerName(session, "pongs")}`
+        .quiet()
+        .nothrow();
   }
 }, 60_000);
