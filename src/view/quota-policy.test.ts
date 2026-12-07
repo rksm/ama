@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { QuotaAccount, QuotaJson, QuotaWindow } from "./quota.ts";
 import {
+  accountGroupWindows,
   accountPolicyWindows,
   evaluateAccountPolicy,
   evaluateQuotaPolicy,
@@ -81,6 +82,31 @@ describe("accountPolicyWindows", () => {
       { provider: "antigravity" },
     );
     expect(accountPolicyWindows(a, NOW)).toEqual({ weekly: null, short: null });
+    expect(accountGroupWindows(a, NOW)).toEqual([
+      {
+        group: "gemini",
+        weekly: expect.objectContaining({ name: "gemini 7d", used: 0.3 }),
+        short: expect.objectContaining({ name: "gemini 5h", used: 0.1 }),
+      },
+    ]);
+  });
+
+  test("extracts Antigravity groups ordered with gemini first", () => {
+    const a = acct(
+      "ag1",
+      [
+        win("claude 5h", 0, null),
+        win("claude 7d", 0, null),
+        win("gemini 5h", 0.03, 2 * HOUR),
+        win("gemini 7d", 0.25, 3 * DAY),
+      ],
+      { provider: "antigravity" },
+    );
+    const groups = accountGroupWindows(a, NOW);
+    expect(groups.map((g) => [g.group, g.weekly.name, g.short?.name])).toEqual([
+      ["gemini", "gemini 7d", "gemini 5h"],
+      ["claude", "claude 7d", "claude 5h"],
+    ]);
   });
 });
 
@@ -348,6 +374,18 @@ describe("evaluateQuotaPolicy", () => {
     const ag = preview.pools.find((p) => p.provider === "antigravity");
     expect(ag?.eligible).toBe(false);
     expect(ag?.ineligibleReason).toBe("Only 1 enabled account");
+    expect(ag?.accounts).toHaveLength(1);
+    expect(ag?.accounts[0]).toMatchObject({
+      id: "ag-1#gemini",
+      accountId: "ag-1",
+      group: "gemini",
+      label: "ag-1@example.com · gemini",
+      action: "skip",
+      targetPriority: null,
+      recommendedPriority: 1,
+      tier: "behind",
+    });
+    expect(ag?.accounts[0]?.weekly?.name).toBe("gemini 7d");
 
     // Enabled
     const live = evaluateQuotaPolicy(
@@ -868,6 +906,123 @@ describe("simulateQuotaPolicy", () => {
 
     const sim = simulateQuotaPolicy(q, {}, NOW, 8 * HOUR, "recent");
     expect(sim.trails.a?.length).toBe(2);
+  });
+
+  test("simulates single-account and group-scoped (Antigravity) pools for pace estimation", () => {
+    const solo = acct("codex-solo", [win("7d", 0.2, 3 * DAY)], {
+      provider: "codex",
+    });
+    const ag = acct(
+      "ag-1",
+      [
+        win("gemini 7d", 0.25, 4 * HOUR),
+        win("gemini 5h", 0.05, 2 * HOUR),
+        win("claude 7d", 0, null),
+        win("claude 5h", 0, null),
+      ],
+      { provider: "antigravity" },
+    );
+    const q: QuotaJson = {
+      fetchedAt: NOW,
+      accounts: [solo, ag],
+      pools: [],
+      history: [
+        {
+          provider: "antigravity",
+          name: "gemini 7d",
+          recent: 0.05,
+          usual: null,
+          past: [],
+          estimatedUntil: null,
+          weeks: [],
+          ends: [],
+        },
+        {
+          provider: "antigravity",
+          name: "claude 7d",
+          recent: 0,
+          usual: null,
+          past: [],
+          estimatedUntil: null,
+          weeks: [],
+          ends: [],
+        },
+      ],
+    };
+
+    expect(paceAvailable(q, "recent", NOW)).toBe(true);
+    expect(paceAvailable(q, "usual", NOW)).toBe(false);
+
+    // Recent pace: Antigravity gemini advances and resets across 8h; claude stays idle; solo codex lacks recent history.
+    const sim = simulateQuotaPolicy(q, {}, NOW, 8 * HOUR, "recent");
+    expect(sim.missingPacePools).toEqual(["codex"]);
+    expect(sim.trails["ag-1#gemini"]?.length).toBe(2);
+    expect(sim.trails["ag-1#claude"]?.length).toBe(1);
+    const agPool = sim.view.pools.find((p) => p.provider === "antigravity");
+    expect(agPool?.eligible).toBe(false);
+    const geminiAfter = agPool?.accounts.find((d) => d.id === "ag-1#gemini");
+    // 4h after reset at 0.05/h -> ~0.20 used in the new window
+    expect(geminiAfter?.weekly?.used).toBeCloseTo(0.2, 2);
+    const claudeAfter = agPool?.accounts.find((d) => d.id === "ag-1#claude");
+    expect(claudeAfter?.weekly?.used).toBe(0);
+    expect(claudeAfter?.weekly?.resetAt).toBeNull();
+
+    // Window pace also simulates single-account Codex without mutating input.
+    const winSim = simulateQuotaPolicy(q, {}, NOW, 10 * HOUR, "window");
+    expect(winSim.missingPacePools).toEqual([]);
+    const codexAfter = winSim.view.pools
+      .find((p) => p.provider === "codex")
+      ?.accounts.find((d) => d.id === "codex-solo");
+    expect(codexAfter?.weekly?.used).toBeGreaterThan(0.2);
+    expect(solo.windows[0]?.used).toBe(0.2);
+    expect(winSim.trails["codex-solo"]?.[0]?.length).toBeGreaterThan(2);
+
+    // Idle look-ahead also builds trails for Antigravity groups without cross-group leakage.
+    const idleSim = simulateQuotaPolicy(q, {}, NOW, 2 * HOUR, "idle");
+    expect(idleSim.trails["ag-1#gemini"]?.[0]?.length).toBe(2);
+  });
+
+  test("group-scoped pool reaching 100% does not put sibling group into cooldown", () => {
+    const ag = acct(
+      "ag-1",
+      [win("gemini 7d", 0.95, 2 * DAY), win("claude 7d", 0.1, 3 * DAY)],
+      { provider: "antigravity" },
+    );
+    const q: QuotaJson = {
+      fetchedAt: NOW,
+      accounts: [ag],
+      pools: [],
+      history: [
+        {
+          provider: "antigravity",
+          name: "gemini 7d",
+          recent: 0.05,
+          usual: null,
+          past: [],
+          estimatedUntil: null,
+          weeks: [],
+          ends: [],
+        },
+        {
+          provider: "antigravity",
+          name: "claude 7d",
+          recent: 0.01,
+          usual: null,
+          past: [],
+          estimatedUntil: null,
+          weeks: [],
+          ends: [],
+        },
+      ],
+    };
+
+    const sim = simulateQuotaPolicy(q, {}, NOW, 4 * HOUR, "recent");
+    const agPool = sim.view.pools.find((p) => p.provider === "antigravity");
+    const gemini = agPool?.accounts.find((d) => d.id === "ag-1#gemini");
+    const claude = agPool?.accounts.find((d) => d.id === "ag-1#claude");
+    expect(gemini?.tier).toBe("over");
+    expect(claude?.tier).not.toBe("over");
+    expect(claude?.weekly?.used).toBeCloseTo(0.14, 2);
   });
 });
 
