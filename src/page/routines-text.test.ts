@@ -27,6 +27,7 @@ const now = Date.now();
 const json = (routines = fixtureRoutines(now)) => ({
   routines,
   errors: [],
+  removed: [],
   at: now,
 });
 

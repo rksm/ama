@@ -105,13 +105,13 @@ export async function commitStaged(
  * gets the options that point git at that index, and a new folder in .git
  * for its files, out of every run's reach. Neither a working file nor the
  * repo's index goes into the commit, so a process that writes the file
- * meanwhile changes nothing of it. The repo's index then takes `path` from
+ * meanwhile changes nothing of it. The repo's index then takes `paths` from
  * the commit. Returns the short commit, or null when nothing changed.
  * Call it under withRepo.
  */
 export async function commitApart(
   repo: string,
-  path: string,
+  paths: string | string[],
   message: string,
   env: Env,
   stage: (own: { index: string }, folder: string) => Promise<void>,
@@ -130,7 +130,7 @@ export async function commitApart(
       await git(repo, ["commit-tree", tree, "-p", head, "-m", message], env)
     ).trim();
     await git(repo, ["update-ref", "HEAD", commit, head], env);
-    await git(repo, ["reset", "--quiet", "--", path], env);
+    await git(repo, ["reset", "--quiet", "--", ...[paths].flat()], env);
     return (await git(repo, ["rev-parse", "--short", commit], env)).trim();
   } finally {
     await rm(folder, { recursive: true, force: true });

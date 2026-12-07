@@ -12,6 +12,7 @@ import {
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
+  type RemovedRoutine,
   type RoutineView,
   routineApprover,
   routineState,
@@ -29,6 +30,7 @@ export function fixtureRoutinesBackend(
   fails: string | null;
 } {
   const views = fixtureRoutines(now);
+  const removed: RemovedRoutine[] = [];
   const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
   let fails: string | null = null;
@@ -75,7 +77,12 @@ export function fixtureRoutinesBackend(
     list: async (target) => {
       if (fails) throw new Error(fails);
       first ??= target.id;
-      return target.id === first ? structuredClone(views) : [];
+      return target.id === first
+        ? {
+            routines: structuredClone(views),
+            removed: structuredClone(removed),
+          }
+        : { routines: [], removed: [] };
     },
     // As the machine: an event that waits, or else its newest line.
     event: async (target, name, id) => {
@@ -216,8 +223,8 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "undo", name, args: [commit] });
       did(find(target, name), "mark", `Undid ${commit}.`);
     },
-    allow: async (target, name, run, request) => {
-      sent.push({ action: "allow", name, args: [run, request] });
+    allow: async (target, name, agent, request) => {
+      sent.push({ action: "allow", name, args: [agent, request] });
       find(target, name);
     },
     disallow: async (target, name, rule) => {
@@ -226,6 +233,32 @@ export function fixtureRoutinesBackend(
       if (!may?.run.includes(rule))
         throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
       may.run = may.run.filter((r) => r !== rule);
+    },
+    rename: async (target, name, to) => {
+      sent.push({ action: "rename", name, args: [to] });
+      const view = find(target, name, true);
+      if (views.some((v) => v.name === to))
+        throw new Error(`the repo has a folder ${to}`);
+      const runs = view.record?.runs ?? 0;
+      view.name = to;
+      view.folder = `${to}/`;
+      if (view.record)
+        view.record = {
+          ...view.record,
+          name: to,
+          formerNames: [
+            ...(view.record.formerNames ?? []),
+            { name, runs, until: Date.now() },
+          ],
+          keeper: null,
+        };
+      did(view, "rename", `Renamed from ${name} to ${to}.`);
+    },
+    remove: async (target, name) => {
+      sent.push({ action: "remove", name, args: [] });
+      const view = find(target, name, true);
+      views.splice(views.indexOf(view), 1);
+      removed.push({ name, machine: "", at: Date.now(), commit: "5e1f0a2" });
     },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });

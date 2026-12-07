@@ -53,7 +53,7 @@ export const store = {
   /** The problem of each snippet file that the server skipped, as the server words it. */
   snippetProblems: [] as string[],
   /** The machines' routines as the server read them last (ROUTINES.org, "The pages"). */
-  routines: { routines: [], errors: [], at: 0 } as RoutinesJson,
+  routines: { routines: [], errors: [], removed: [], at: 0 } as RoutinesJson,
   /** The model accounts' quota as the server fetched it last, or null (BRIEF.org, "Quota"). */
   quota: null as QuotaJson | null,
   /** Why the server's last fetch of the quota failed, or null. */

@@ -57,10 +57,12 @@ import {
   dayOf,
   type LogEntry,
   logAddress,
+  type Named,
   type RoutineRun,
   routineAddress,
   runAgentId,
   type TellReason,
+  wasNamed,
 } from "../../view/routines.ts";
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
@@ -71,9 +73,11 @@ import {
   addLog,
   LOG,
   listRecords,
+  nameFreedAt,
   readLines,
   readRoutineRecord,
   readRuns,
+  recordDirOf,
   routineStateDir,
   routinesStateDir,
   withLock,
@@ -183,6 +187,13 @@ export async function tellRobert(
     await settleUnknown(ctx.session, ctx.env, lines, now);
     const decisions = lines.filter(isDecision);
     const failed = failedSends(lines);
+    // The routine's names over time: a key that it used under a former
+    // name counts as used.
+    const own: Named = {
+      name: ctx.name,
+      formerNames: (await readRoutineRecord(ctx.state))?.formerNames,
+      since: await nameFreedAt(ctx.session, ctx.name, ctx.env),
+    };
     // A run fails once, also when the tick takes it again after a crash.
     // The callers key a question and a change by what caused it.
     const key =
@@ -192,7 +203,10 @@ export async function tellRobert(
         : null);
     if (
       key !== null &&
-      decisions.some((d) => d.routine === ctx.name && d.key === key)
+      decisions.some(
+        (d) =>
+          d.key === key && d.routine !== null && wasNamed(own, d.routine, d.at),
+      )
     )
       return;
     // As the tick reads the settings: as of the repo's last commit (P27), so
@@ -248,7 +262,7 @@ export async function tellRobert(
         : body;
     const error = await deliver(
       post.send,
-      withLink(named, routineLink(post.settings.dashboard, ctx.name, message)),
+      withLink(named, routineLink(post.settings.dashboard, own, message)),
     );
     await addLines(dir, JOURNAL, [
       error === null
@@ -277,10 +291,14 @@ export async function sendDigest(
   post: Post = machinePost(m.session, m.env),
   now = Date.now(),
 ): Promise<void> {
-  const routines: { name: string; state: string }[] = [];
+  const routines: { name: string; state: string; since: number }[] = [];
   let time = "";
   for (const name of await listRecords(m.session, m.env)) {
-    routines.push({ name, state: routineStateDir(m.session, name, m.env) });
+    routines.push({
+      name,
+      state: routineStateDir(m.session, name, m.env),
+      since: await nameFreedAt(m.session, name, m.env),
+    });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
     const named = settings?.tell.at === "digest" ? settings.tell.time : "";
@@ -312,11 +330,12 @@ export async function sendDigest(
       d.at < now - MOST_DAYS * DAY || d.why === "digest" || d.routine === null
         ? []
         : d.to === "digest"
-          ? [{ routine: d.routine, text: toldText(d.why, d.text) }]
+          ? [{ routine: d.routine, at: d.at, text: toldText(d.why, d.text) }]
           : failed.has(d.id)
             ? [
                 {
                   routine: d.routine,
+                  at: d.at,
                   text: join([
                     toldText(d.why, d.text),
                     plain(" (could not go out then)"),
@@ -359,8 +378,8 @@ export async function sendDigest(
  * ended, no message waited, and nothing waits for Robert.
  */
 async function digestText(
-  routines: { name: string; state: string }[],
-  held: { routine: string; text: RichText }[],
+  routines: { name: string; state: string; since: number }[],
+  held: { routine: string; at: number; text: RichText }[],
   from: number,
 ): Promise<RichText | null> {
   const lines: RichText[] = [];
@@ -368,7 +387,7 @@ async function digestText(
   let dollars = 0;
   let unpriced = 0;
   let any = false;
-  for (const { name, state } of routines) {
+  for (const { name, state, since } of routines) {
     const record = await readRoutineRecord(state);
     const recent = await readRuns(state, 200);
     const runs = recent.filter((r) => r.endedAt !== null && r.endedAt >= from);
@@ -380,7 +399,13 @@ async function digestText(
     const log = (await readLines<LogEntry>(state, LOG, 500)).filter(
       (e) => e.at >= from && (e.kind === "asks" || e.kind === "unknown"),
     );
-    const told = held.filter((h) => h.routine === name);
+    // A message held under a former name is the routine's too.
+    const named: Named = {
+      name,
+      formerNames: record?.formerNames,
+      since,
+    };
+    const told = held.filter((h) => wasNamed(named, h.routine, h.at));
     for (const r of open)
       waits.push(`- ${name} run ${r.n} asks: ${r.line ?? ""}`.trim());
     for (const e of log) {
@@ -459,8 +484,13 @@ async function settleUnknown(
     cut.map((d) => ({ id: d.id, at: now, result: "unknown" })),
   );
   for (const d of cut) {
-    if (d.routine !== null)
-      await logTold(routineStateDir(session, d.routine, env), d, "unknown");
+    // The routine may have a new name since, or be removed: then only the
+    // journal keeps the send.
+    const dir =
+      d.routine === null
+        ? null
+        : await recordDirOf(session, d.routine, d.at, env);
+    if (dir) await logTold(dir, d, "unknown");
   }
 }
 
@@ -507,7 +537,7 @@ const countsToLimit = (d: Decision) =>
  */
 export function routineLink(
   dashboard: string | null,
-  routine: string,
+  routine: Named,
   message: { why: TellReason; run: number | null },
 ): string | null {
   if (dashboard === null) return null;
@@ -516,7 +546,7 @@ export function routineLink(
     return (
       dashboard + conversationAddress(machine, runAgentId(routine, message.run))
     );
-  return dashboard + routineAddress({ machine, name: routine });
+  return dashboard + routineAddress({ machine, name: routine.name });
 }
 
 /** The message cut to Telegram's limit, with the link on a line of its own after it. */

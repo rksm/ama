@@ -73,6 +73,13 @@ import {
 } from "./gate.ts";
 import { keeperHolds } from "./keeper.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
+import {
+  finishMove,
+  hiddenByMoves,
+  markText,
+  pendingMoves,
+  readMove,
+} from "./moves.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
@@ -116,17 +123,21 @@ export function routineContext(m: Machine, name: string): RoutineContext {
 
 /**
  * The machine's routines: those of the repo's last commit, and those with
- * a record, such as one that Robert removed or renamed, whose record stays.
- * A folder whose name is no routine's name is left out, with the reason
- * in `refused`.
+ * a record, such as one whose folder Robert deleted by hand, whose record
+ * stays. A removed routine's record lies aside (moves.ts), and a move that
+ * is not done shows under one name, or none for a removal. A folder whose
+ * name is no routine's name is left out, with the reason in `refused`.
  */
 export async function routineNames(
   m: Machine,
 ): Promise<{ names: string[]; refused: string[] }> {
-  const all = new Set([
-    ...(await listRoutines(m.repo, m.env)),
-    ...(await listRecords(m.session, m.env)),
-  ]);
+  const hidden = hiddenByMoves(await pendingMoves(m.session, m.env));
+  const all = new Set(
+    [
+      ...(await listRoutines(m.repo, m.env)),
+      ...(await listRecords(m.session, m.env)),
+    ].filter((name) => !hidden.has(name)),
+  );
   const names: string[] = [];
   const refused: string[] = [];
   for (const name of [...all].sort()) {
@@ -146,6 +157,24 @@ export async function tick(
   seams: Seams = SEAMS,
 ): Promise<string[]> {
   const started: string[] = [];
+  // A rename or a removal that a crash cut ends first, so that the list
+  // below sees it done.
+  for (const { dir, move } of await pendingMoves(m.session, m.env)) {
+    const ctx: RoutineContext = {
+      name: move.kind === "rename" ? move.from : move.name,
+      session: m.session,
+      folder: "",
+      state: dir,
+      env: m.env,
+      problems: [],
+    };
+    try {
+      await finishMove(m, dir);
+    } catch (err) {
+      ctx.problems.push(`${markText(move)}: ${errorMessage(err)}`);
+    }
+    started.push(...(await reportProblems(ctx)));
+  }
   // lessismore: the tick says nothing of a folder with a bad name, which
   // ama routine list names. Revisit when Robert misses one.
   for (const name of (await routineNames(m)).names) {
@@ -181,7 +210,8 @@ export async function tickRoutine(
   const ctx = routineContext(m, name);
   return withLock(ctx.state, async () => {
     const record = await readRoutineRecord(ctx.state);
-    if (!record) return [];
+    // A move whose finish failed waits: tick() says why.
+    if (!record || (await readMove(ctx.state))) return [];
     const book = join(ctx.state, LOG);
     let read = await fileSize(book);
     const said: string[] = [];

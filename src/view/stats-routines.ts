@@ -7,7 +7,12 @@
 // page's filter, the range and the machine apply, and the model only to
 // the calls' cost; the other dimensions do not.
 
-import type { CallKind, RoutineState, Verdict } from "./routines.ts";
+import {
+  type CallKind,
+  dayOf,
+  type RoutineState,
+  type Verdict,
+} from "./routines.ts";
 import {
   type Bucket,
   buckets,
@@ -68,7 +73,10 @@ export interface RoutineStatsJson {
   name: string;
   /** The machine's label, as the dashboard knows it; the machine itself prints its session. */
   machine: string;
-  state: RoutineState;
+  /** Its state, or "removed" for a routine that Robert removed, whose record lies aside. */
+  state: RoutineState | "removed";
+  /** When Robert removed it, for a removed routine: a later routine may take its name. */
+  removed?: number;
   calls: CallRow[];
   runs: RunRow[];
   /** When a check failed. */
@@ -76,6 +84,16 @@ export interface RoutineStatsJson {
   events: EventRow[];
   marks: MarkRow[];
 }
+
+/**
+ * A routine's key in the rows: <machine>/<name> (routineKey), and for a
+ * removed routine with the day of its removal, so a later routine of its
+ * name counts apart.
+ */
+export const statsKey = (
+  r: Pick<RoutineStatsJson, "machine" | "name" | "removed">,
+) =>
+  `${r.machine}/${r.name}${r.removed === undefined ? "" : ` (removed ${dayOf(r.removed)})`}`;
 
 /** What GET /api/routines/stats answers: the routines of every machine, and the machines that failed. */
 export interface RoutinesStatsJson {
@@ -153,7 +171,7 @@ export function readRoutineRows(
     marks: [],
   };
   for (const r of routines) {
-    const of = { routine: `${r.machine}/${r.name}`, machine: r.machine };
+    const of = { routine: statsKey(r), machine: r.machine };
     for (const [at, kind, model, dollars] of r.calls)
       rows.calls.push({ ...of, at, kind, model, dollars });
     for (const [
@@ -529,7 +547,7 @@ export interface RoutineLine {
   key: string;
   machine: string;
   name: string;
-  state: RoutineState;
+  state: RoutineStatsJson["state"];
   /** Its runs in the span by how they ended, in the order of RUN_ENDS. */
   ends: { end: RunEnd; n: number }[];
   runs: number;
@@ -559,7 +577,7 @@ export function routineLines(
   return routines
     .filter((r) => !machines?.length || machines.includes(r.machine))
     .map((r) => {
-      const key = `${r.machine}/${r.name}`;
+      const key = statsKey(r);
       const runs = of(span.runs, key);
       const failedChecks = of(span.failedChecks, key);
       return {

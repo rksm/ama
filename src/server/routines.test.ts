@@ -57,8 +57,11 @@ test("an action reads only its machine again, so a machine that hangs does not h
       target.id !== "agent-1"
         ? fixture.list(target)
         : hang
-          ? new Promise<RoutineView[]>(() => {})
-          : Promise.resolve([{ name: "far" } as RoutineView]),
+          ? new Promise<never>(() => {})
+          : Promise.resolve({
+              routines: [{ name: "far" } as RoutineView],
+              removed: [],
+            }),
   };
   routines = new Routines(store, targets, backend);
   await routines.load();
@@ -81,9 +84,12 @@ test("an older read that ends last does not replace a newer one", async () => {
     list: (target: Target) =>
       target.id === "local"
         ? new Promise<string[]>((resolve) => reads.push(resolve)).then(
-            (names) => names.map((name) => ({ name }) as RoutineView),
+            (names) => ({
+              routines: names.map((name) => ({ name }) as RoutineView),
+              removed: [],
+            }),
           )
-        : Promise.resolve([]),
+        : Promise.resolve({ routines: [], removed: [] }),
   };
   routines = new Routines(store, targets, backend);
   const newer = routines.load();
@@ -303,7 +309,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       },
     ],
     ["undo", "mail-filer", "4c1d7b2"],
-    ["allow", "bike-watch", 7, "call-1"],
+    ["allow", "bike-watch", "bike-watch-r7", "call-1"],
     ["disallow", "mail-filer", "notmuch search *"],
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
@@ -367,7 +373,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   } as unknown as MachineClient;
   const backend = machineRoutines(new Map([["agent-1", client]]));
   const [, remote] = targets as [Target, Target];
-  const listed = await backend.list(remote);
+  const { routines: listed } = await backend.list(remote);
   expect(listed.map((r) => r.name)).toEqual(["a", "b"]);
   // A machine whose ama predates unknown has none waiting, and one whose
   // ama predates cost has no cost yet, which the pages show as none.
@@ -399,7 +405,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.undo(remote, "a", "4c1d7b2");
   await backend.answer(remote, "a", "r3-17", true);
   await backend.answer(remote, "a", "r3-17", false);
-  await backend.allow(remote, "a", 3, "call-1");
+  await backend.allow(remote, "a", "a-r3", "call-1");
   await backend.disallow(remote, "a", "git log *");
   await backend.mark(remote, "a", "mail-7", false);
   expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({

@@ -149,7 +149,9 @@ test("a correction waits for the end of an open run, whatever its target", async
 });
 
 test("create refuses a name whose old record ama keeps", async () => {
-  await mkdir(routineContext(m, "mail").state, { recursive: true });
+  const state = routineContext(m, "mail").state;
+  await mkdir(state, { recursive: true });
+  await writeFile(join(state, "log.jsonl"), "");
   expect(await routineCommand(["create", "mail"], m.env)).toBe(1);
   expect(await Bun.file(join(m.repo, "mail")).exists()).toBe(false);
 });

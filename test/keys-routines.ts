@@ -973,7 +973,7 @@ test("a run that asks for a permission offers allow for this routine in its verd
   expect(await sentNext("allow")).toEqual({
     action: "allow",
     name: "bike-watch",
-    args: [6, request],
+    args: ["bike-watch-r6", request],
   });
 });
 

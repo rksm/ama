@@ -30,12 +30,15 @@ import {
   keeperId,
   type LogEntry,
   logEntryText,
+  type RemovedRoutine,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineView,
   recentEvents,
   routineApprover,
+  routineNameError,
   routineState,
+  runAgentId,
   type ScriptChange,
   VERDICTS,
   type Verdict,
@@ -74,6 +77,13 @@ import {
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
+  listRemoved,
+  markText,
+  readMove,
+  removeRoutine,
+  renameRoutine,
+} from "./moves.ts";
+import {
   ACTIONS,
   type ActionLine,
   foldActions,
@@ -94,6 +104,7 @@ import {
   dropTaken,
   EVENTS,
   LOG,
+  listRecords,
   readChanges,
   readLines,
   readRoutineRecord,
@@ -138,7 +149,26 @@ export const USAGE = `Usage:
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
       events.
-      With --json, prints each routine as ama routine show does, one per line.
+      With --json, prints each routine as ama routine show does, one per
+      line, and then each removed routine as {"removed": {name, machine, at,
+      commit}}.
+  ama routine rename OLD NEW
+      Renames a routine: its folder and its SANDBOX.yaml entry in one
+      commit, ama's record of it, and its listener, whose old unit stops;
+      the next tick starts the new one. It refuses while a run or the
+      keeper is open, while the folder or SANDBOX.yaml has changes that are
+      not committed, and when NEW is taken: by a folder, a record, an entry
+      of SANDBOX.yaml, or an agent NEW-keeper or NEW-r<n>. The past runs'
+      and the old keeper's conversations keep their IDs. A rename that a
+      crash cut ends with the same command, or at the next tick. A run
+      cannot rename its routine.
+  ama routine remove NAME
+      Removes a routine: deletes its folder, with what git does not track
+      in it, and its SANDBOX.yaml entry in one commit, which git can take
+      back, and stops its listener. ama keeps its record aside, so its cost
+      still counts on the stats page, and the name is free again. Its runs'
+      and its keeper's conversations stay until you forget them. It refuses
+      as rename does. A run cannot remove its routine.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
@@ -417,6 +447,49 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
+  async rename(m, _values, positionals, env) {
+    const [from, to, ...extra] = positionals;
+    if (from === undefined || to === undefined)
+      throw new UsageError("give the routine's name and its new name");
+    if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
+    for (const name of [from, to]) {
+      const bad = routineNameError(name);
+      if (bad) throw new UsageError(bad);
+    }
+    // Only Robert renames a routine: its runs' walls name its folder.
+    refuseRun(env, "rename its routine");
+    const moved = await renameRoutine(m, from, to);
+    const keeper = moved.agents.at(-1);
+    console.log(
+      [
+        `${to}: renamed from ${from}${moved.commit ? ` in ${moved.commit}` : ""}. Its record, its ${SANDBOX_FILE} entry, and its webhook's address moved with it, and the next tick starts its listener under the new name.`,
+        `The conversations of its past runs and of its old keeper keep their IDs (${agentsText(moved.agents)}). Talking to its keeper starts ${keeperId(to)}${keeper ? `, and ${keeper} stays as it is` : ""}.`,
+        `Change by hand what names ${from} outside ama: a program that calls ama routine event ${from}, and a path to ${join(m.repo, from)}, also in the routine's own scripts.`,
+      ].join("\n"),
+    );
+    return 0;
+  },
+
+  async remove(m, _values, positionals, env) {
+    const name = positionals[0];
+    if (name === undefined) throw new UsageError("give the routine's name");
+    if (positionals.length > 1)
+      throw new UsageError(`unexpected "${positionals[1]}"`);
+    const bad = routineNameError(name);
+    if (bad) throw new UsageError(bad);
+    refuseRun(env, "remove its routine");
+    const moved = await removeRoutine(m, name);
+    console.log(
+      [
+        `${name}: removed${moved.commit ? ` in ${moved.commit}` : ""}, and its listener stopped. Its folder is gone, with what git does not track in it, such as state/.${moved.commit ? ` git -C ${m.repo} revert ${moved.commit} brings back what git tracked.` : ""}`,
+        `ama keeps its record aside in ${moved.record}: its cost still counts on the stats page, and the name ${name} is free.`,
+        `The conversations of its runs and of its keeper stay until you forget them with ama agent forget, since ama no longer forgets them by the routine's keep times: ${agentsText(moved.agents)}. A new routine ${name} needs ${keeperId(name)} forgotten first.`,
+        `A program that calls ama routine event ${name} now fails.`,
+      ].join("\n"),
+    );
+    return 0;
+  },
+
   async list(m, values) {
     const now = Date.now();
     const { names, refused } = await routineNames(m);
@@ -440,6 +513,17 @@ const COMMANDS: Record<string, Command> = {
       ];
       console.log(parts.filter(Boolean).join("  "));
     }
+    // The pages say what became of a removed routine's address.
+    if (values.json)
+      for (const r of await listRemoved(m.session, m.env)) {
+        const removed: RemovedRoutine = {
+          name: r.name,
+          machine: m.session,
+          at: r.at,
+          commit: r.record?.removed?.commit ?? null,
+        };
+        console.log(JSON.stringify({ removed }));
+      }
     return 0;
   },
 
@@ -458,6 +542,24 @@ const COMMANDS: Record<string, Command> = {
         readLines<LogEntry>(dir, LOG),
       ]);
       const routine = { name, machine: m.session, state };
+      const files = { usage, runs, checks, events, log };
+      console.log(JSON.stringify(statsRows(routine, files, snapshot)));
+    }
+    // A removed routine's cost still counts (stats-routines.ts).
+    for (const r of await listRemoved(m.session, m.env)) {
+      const [usage, runs, checks, events, log] = await Promise.all([
+        readLines<UsageLine>(r.dir, USAGE_FILE),
+        readRuns(r.dir, Infinity),
+        readLines<CheckLine>(r.dir, CHECKS),
+        readLines<RoutineEvent>(r.dir, EVENTS),
+        readLines<LogEntry>(r.dir, LOG),
+      ]);
+      const routine = {
+        name: r.name,
+        machine: m.session,
+        state: "removed" as const,
+        removed: r.at,
+      };
       const files = { usage, runs, checks, events, log };
       console.log(JSON.stringify(statsRows(routine, files, snapshot)));
     }
@@ -745,7 +847,10 @@ const COMMANDS: Record<string, Command> = {
     const run = runOfAgent(agent ?? "");
     if (!agent || !run)
       throw new UsageError("give a run's agent, such as mail-filer-r3");
-    const name = oneName(m, [run.name]);
+    // A run from before a rename names the routine's former name.
+    const name = oneName(m, [
+      (await routineOfRun(m, agent, run.run)) ?? run.name,
+    ]);
     const paths = sessionPaths(m.session, env);
     const asked = (await readRecord(agentDir(paths, agent)))?.requests.find(
       (r) => values.request === undefined || r.id === values.request,
@@ -1116,6 +1221,27 @@ function refuseRun(env: Env, what: string): void {
   if (env.AMA_ROUTINE_OUTBOX) throw new Error(`a run cannot ${what}`);
 }
 
+/** The routine whose run `n` has the agent `agent`, also from before a rename, or null. */
+async function routineOfRun(
+  m: Machine,
+  agent: string,
+  n: number,
+): Promise<string | null> {
+  for (const name of await listRecords(m.session, m.env)) {
+    const record = await readRoutineRecord(routineContext(m, name).state);
+    if (record && runAgentId({ ...record, name }, n) === agent) return name;
+  }
+  return null;
+}
+
+/** Agents' IDs in a line, with a long row of runs shortened to its ends. */
+function agentsText(ids: string[]): string {
+  const runs = ids.filter((id) => /-r\d+$/.test(id));
+  const rest = ids.filter((id) => !runs.includes(id));
+  const shown = runs.length > 3 ? [`${runs[0]} … ${runs.at(-1)}`] : runs;
+  return [...shown, ...rest].join(", ");
+}
+
 /** The one routine that the positionals name, which must have its folder. */
 function oneName(m: Machine, positionals: string[]): string {
   const [name, ...extra] = positionals;
@@ -1333,6 +1459,7 @@ export async function routineView(
     usage,
     snapshot,
     files,
+    move,
   ] = await Promise.all([
     readRoutineAtHead(m.repo, name, m.env),
     readSandbox(m.repo, name, m.env),
@@ -1367,6 +1494,7 @@ export async function routineView(
     readLines<UsageLine>(ctx.state, USAGE_FILE),
     machineSnapshot(m.session, m.env),
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
+    readMove(ctx.state).catch(() => null),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
@@ -1391,7 +1519,8 @@ export async function routineView(
       .split("\0")
       .filter(Boolean)
       .map((e) => e.slice(3)),
-    error: read.error ?? sandbox.error,
+    // A move that a crash cut says what is left, before what it left broken.
+    error: move ? markText(move) : (read.error ?? sandbox.error),
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),

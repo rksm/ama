@@ -107,6 +107,12 @@ async function reopen(
     throw new Error(`ama forgot the agent of run ${run.n}: ${elsewhere}`);
   // An agent of the run's ID that is not the run (runs.ts, lookAt).
   const agent = await shownRecord(ctx.session, run.agent, ctx.env);
+  // A run from before a rename works in a folder of the old name, and its
+  // commands reach its outbox under it, which are gone.
+  if (record.formerNames?.some((f) => run.n <= f.runs))
+    throw new Error(
+      `run ${run.n} ran before ${ctx.name} had its name: ${elsewhere}`,
+    );
   if (agent?.routine?.name !== ctx.name || agent.routine.run !== run.n)
     throw new Error(`the agent ${run.agent} is not run ${run.n}: ${elsewhere}`);
   const before = { ...run };

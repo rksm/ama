@@ -13,6 +13,9 @@
 // - log.jsonl: the log book's entries
 // - copy/<key>/: the copy of the scripts of the last commit (P27), and
 //   state/: the scripts' own notes, which the copy links as ./state
+// - move.json: the mark of a rename or a removal that is not done (moves.ts)
+//
+// A removed routine's record lies aside in routines/.removed/<name>.<time>/.
 //
 // Several short processes write here: the tick, a run's commands, and
 // Robert's. Each takes the routine's lock first (withLock), and writes a
@@ -38,6 +41,7 @@ import {
   type RoutineRun,
   routineNameError,
   type ScriptChange,
+  wasNamed,
 } from "../../view/routines.ts";
 import { checkName, type Env, sessionsDir } from "../paths.ts";
 import { writeWhole } from "../record.ts";
@@ -132,6 +136,74 @@ export async function withLock<T>(
   } finally {
     holder.stdin.end();
   }
+}
+
+/**
+ * The folder in the session's routines/ where the records of removed
+ * routines lie, each as <name>.<time of removal>. A routine's name holds
+ * no ".", so neither the folder nor one in it is any routine's record.
+ */
+export const REMOVED = ".removed";
+
+/** The lock files that withLock leaves in a record's folder. */
+const LOCKS = ["lock", INBOX_LOCK];
+
+/**
+ * Whether the folder holds no record: it is missing, or holds only the
+ * files of locks, such as a process that waited for the lock of a routine
+ * that a rename or a removal moved meanwhile leaves.
+ */
+export async function noRecord(dir: string): Promise<boolean> {
+  const names = await readdir(dir).catch(() => []);
+  return names.every((n) => LOCKS.includes(n));
+}
+
+/**
+ * When another routine last gave the name `name` up, by a removal or a
+ * rename, or -Infinity: lines under the name from before are that one's.
+ */
+export async function nameFreedAt(
+  session: string,
+  name: string,
+  env: Env,
+): Promise<number> {
+  const top = routinesStateDir(session, env);
+  const times = (await readdir(join(top, REMOVED)).catch(() => [])).flatMap(
+    (entry) => {
+      const at = entry.startsWith(`${name}.`)
+        ? Number(entry.slice(name.length + 1))
+        : NaN;
+      return Number.isSafeInteger(at) ? [at] : [];
+    },
+  );
+  for (const own of await listRecords(session, env)) {
+    if (own === name) continue;
+    const record = await readRoutineRecord(join(top, own)).catch(() => null);
+    for (const f of record?.formerNames ?? [])
+      if (f.name === name) times.push(f.until);
+  }
+  return Math.max(Number.NEGATIVE_INFINITY, ...times);
+}
+
+/**
+ * The record folder of the routine that had the name `name` at the time
+ * `at`, also under a former name (wasNamed), or null when no routine of
+ * the session had it then, such as a removed one.
+ */
+export async function recordDirOf(
+  session: string,
+  name: string,
+  at: number,
+  env: Env,
+): Promise<string | null> {
+  for (const own of await listRecords(session, env)) {
+    const dir = routineStateDir(session, own, env);
+    const record = await readRoutineRecord(dir).catch(() => null);
+    const since = await nameFreedAt(session, own, env);
+    if (record && wasNamed({ ...record, name: own, since }, name, at))
+      return dir;
+  }
+  return null;
 }
 
 /** The names of the session's routines that have a record. */
