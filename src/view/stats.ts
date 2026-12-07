@@ -4,6 +4,8 @@
 // all the counting, so a filter never asks the server. The page imports this
 // file, so it uses no Bun or DOM APIs.
 
+import { type Cause, lostCost } from "../conversation/cache.ts";
+import { programOf } from "../conversation/commands.ts";
 import type { Turn } from "../conversation/stats.ts";
 
 /** An agent whose turns or lifespan the stats count: an open one, or one of the closed list. */
@@ -14,8 +16,12 @@ export interface StatsAgentJson {
   name: string;
   /** Its folder's name, without a worktree's suffix (projectOf). */
   project: string;
-  /** "worker" is a sub-agent: an agent that another agent started. */
-  kind: "agent" | "meta" | "scratch" | "worker";
+  /**
+   * "worker" is a sub-agent: an agent that another agent started. "routine"
+   * is a routine's run, and "keeper" another agent of the routines'
+   * workspace: a routine's keeper, or a correction's new agent.
+   */
+  kind: "agent" | "meta" | "scratch" | "worker" | "routine" | "keeper";
   /** For a worker, its parent's ID (`<machine>:<agent ID>`), or null. */
   parent: string | null;
   /** The path of its page: the conversation of an open agent, or the closed agent's. Empty for a sub-agent that closed, which has none. */
@@ -37,8 +43,8 @@ export interface StatsAgentJson {
 /**
  * One turn, as a row: a year of turns stays small that way. The columns are
  * the agent's index, the indexes of its harness, model, and effort in the
- * lists of StatsJson, the fields of Turn in the order of `toRow`, and whose
- * turn it is (StatTurn.sub).
+ * lists of StatsJson, the fields of Turn in the order of `toRow`, whose
+ * turn it is (StatTurn.sub), and its cache misses (StatTurn.misses).
  */
 export type TurnRow = [
   agent: number,
@@ -59,6 +65,8 @@ export type TurnRow = [
   errors: number[],
   interrupted: 0 | 1,
   sub: 0 | 1 | 2,
+  misses: [cause: Cause, lost: number, cost: number | null][],
+  commands?: Record<string, number>,
 ];
 
 export interface StatsJson {
@@ -105,10 +113,19 @@ export interface PricesJson {
   unpriced: string[];
 }
 
-/** Puts a turn into its row. `cost` is the turn's price, by the harness or by the prices. */
+const usd = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/**
+ * Puts a turn into its row. `cost` is the turn's price, by the harness or by
+ * the prices, and `priceOf` gives a model's price, which prices each cache
+ * miss at its call's model, or else at the turn's.
+ */
 export function toRow(
   turn: Turn,
   cost: number | null,
+  priceOf: (
+    model: string,
+  ) => { input: number; cacheRead: number; cacheWrite: number } | null,
   agent: number,
   harness: number,
   model: number,
@@ -128,12 +145,21 @@ export function toRow(
     turn.cacheRead,
     turn.cacheWrite,
     turn.output,
-    cost === null ? null : Math.round(cost * 1e6) / 1e6,
+    cost === null ? null : usd(cost),
     turn.tools,
     turn.failed,
     turn.errors,
     turn.interrupted ? 1 : 0,
     sub,
+    turn.misses.map((m) => {
+      const price = priceOf(m.model ?? turn.model ?? "unknown");
+      return [
+        m.cause,
+        m.lost,
+        price ? usd(lostCost(m.lost, m.wrote, price)) : null,
+      ];
+    }),
+    turn.commands ?? {},
   ];
 }
 
@@ -153,6 +179,8 @@ export interface StatTurn {
   output: number;
   cost: number | null;
   tools: Record<string, number>;
+  /** Shell commands called via bash/shell/run_command/etc., by command. */
+  commands: Record<string, number>;
   /** All its tool calls. */
   calls: number;
   failed: number;
@@ -165,6 +193,8 @@ export interface StatTurn {
    * it. Another agent wrote the prompt of a turn of 1 or 2.
    */
   sub: 0 | 1 | 2;
+  /** Its model calls that missed the prompt cache, and what each lost, in tokens and in dollars without a price null. */
+  misses: { cause: Cause; lost: number; cost: number | null }[];
   /** How long the agent had been idle when the prompt came, in seconds. Null for an agent's first turn, and for a sub-agent's turn. */
   waited: number | null;
   /** The prompt's hour of the day and weekday, Monday first, in the reader's time zone. */
@@ -182,6 +212,12 @@ export function readTurns(json: StatsJson): StatTurn[] {
     const [, , , , , , , , , , , output, cost, tools, failed, errors, stopped] =
       row;
     const sub = row[17] ?? 0;
+    const misses = (row[18] ?? []).map(([cause, lost, cost]) => ({
+      cause,
+      lost,
+      cost,
+    }));
+    const commands = row[19] ?? {};
     const agent = json.agents[a];
     if (!agent) return [];
     const before = sub === 0 ? end.get(agent) : undefined;
@@ -203,11 +239,13 @@ export function readTurns(json: StatsJson): StatTurn[] {
         output,
         cost,
         tools,
+        commands,
         calls: Object.values(tools).reduce((sum, n) => sum + n, 0),
         failed,
         errors,
         interrupted: stopped === 1,
         sub,
+        misses,
         waited: before === undefined ? null : Math.max(0, (at - before) / 1000),
         hour: date.getHours(),
         weekday: (date.getDay() + 6) % 7,
@@ -356,6 +394,19 @@ const share =
     return all > 0 ? sum(turns, part) / all : null;
   };
 
+/** What the turns' cache misses of `cause`, or of all causes, cost in dollars. A miss without a price adds none. */
+export const lostOf = (turns: readonly StatTurn[], cause?: Cause) =>
+  sum(turns, (t) =>
+    sum(t.misses, (m) => (!cause || m.cause === cause ? (m.cost ?? 0) : 0)),
+  );
+
+/** How many cache misses the turns have, of `cause` or of all causes. */
+export const missesOf = (turns: readonly StatTurn[], cause?: Cause) =>
+  sum(turns, (t) => t.misses.filter((m) => !cause || m.cause === cause).length);
+
+/** The causes of a cache miss, in the order of the stats page's chart. */
+export const CAUSES: readonly Cause[] = ["pause", "branch", "unexplained"];
+
 export const MEASURES = {
   prompts: {
     label: "Prompts",
@@ -443,6 +494,22 @@ export const MEASURES = {
     ),
     format: fmt.pct,
     adds: false,
+  },
+  possible: {
+    label: "Cache hit rate possible",
+    of: share(
+      (t) => t.cacheRead + sum(t.misses, (m) => m.lost),
+      (t) => t.input + t.cacheRead + t.cacheWrite,
+    ),
+    format: fmt.pct,
+    adds: false,
+  },
+  lost: {
+    label: "Lost to cache misses",
+    of: (turns) => lostOf(turns),
+    format: fmt.usd,
+    adds: true,
+    less: true,
   },
   cost: {
     label: "Estimated cost",
@@ -742,16 +809,8 @@ export function series(
   const all = buckets(span, unit);
   const { of, adds, scope } = MEASURES[measure] as Measure;
   const scoped = scope ? turns.filter(scope) : turns;
-  const values = (rows: readonly StatTurn[]) => {
-    const per: StatTurn[][] = all.map(() => []);
-    let i = 0;
-    // The turns come oldest first, and so do the buckets.
-    for (const t of rows) {
-      while (i < all.length - 1 && t.at >= (all[i]?.to ?? 0)) i++;
-      if (t.at >= (all[i]?.from ?? 0)) per[i]?.push(t);
-    }
-    return per.map((x) => (x.length ? of(x) : adds ? 0 : null));
-  };
+  const values = (rows: readonly StatTurn[]) =>
+    perBucket(rows, all).map((x) => (x.length ? of(x) : adds ? 0 : null));
   if (!dimension) {
     return { buckets: all, groups: [{ key: measure, values: values(scoped) }] };
   }
@@ -765,6 +824,20 @@ export function series(
       ...(rest.length ? [{ key: OTHER, turns: rest }] : []),
     ].map((g) => ({ key: g.key, values: values(g.turns) })),
   };
+}
+
+/** The turns, or other rows with a time, of each bucket. The rows come oldest first, and so do the buckets. */
+export function perBucket<T extends { at: number }>(
+  rows: readonly T[],
+  all: readonly Bucket[],
+) {
+  const per: T[][] = all.map(() => []);
+  let i = 0;
+  for (const t of rows) {
+    while (i < all.length - 1 && t.at >= (all[i]?.to ?? 0)) i++;
+    if (t.at >= (all[i]?.from ?? 0)) per[i]?.push(t);
+  }
+  return per;
 }
 
 /** Robert's prompts of each hour of each weekday: 7 rows of 24, Monday first. */
@@ -1270,4 +1343,213 @@ export function agentAgeSeries(
       : []),
   ];
   return { buckets: all, groups: seriesGroups };
+}
+
+// ---- tools & shell commands ----
+
+export interface ToolCount {
+  tool: string;
+  total: number;
+  /** Counts per group key when broken down by a dimension, in `groups` order (non-zero only). */
+  by: { key: string; count: number }[];
+}
+
+export interface ToolBreakdown {
+  /** Total calls across all turns. */
+  totalCalls: number;
+  /** Number of distinct items called across all turns. */
+  totalTools: number;
+  /** Top `top` dimension values by calls, plus OTHER when more exist. Empty without a dimension. */
+  groups: string[];
+  /** Top `limit` items, most-called first. */
+  tools: ToolCount[];
+}
+
+/** How shell commands group in `commandBreakdown`: `"subcommand"` (`git status`) or `"program"` (`git`). */
+export type CommandGroup = "subcommand" | "program";
+
+function countBreakdown(
+  turns: readonly StatTurn[],
+  entriesOf: (t: StatTurn) => Iterable<[name: string, count: number]>,
+  dimension?: Dimension | null,
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  const totals = new Map<string, number>();
+  const dimTotals = new Map<string, number>();
+  const perItem = new Map<string, Map<string, number>>();
+  const ofDim = dimension ? DIMENSIONS[dimension].of : null;
+  let totalCalls = 0;
+
+  for (const t of turns) {
+    const dimKey = ofDim ? ofDim(t) : null;
+    for (const [name, n] of entriesOf(t)) {
+      if (!(n > 0)) continue;
+      totalCalls += n;
+      totals.set(name, (totals.get(name) ?? 0) + n);
+      if (dimKey !== null) {
+        dimTotals.set(dimKey, (dimTotals.get(dimKey) ?? 0) + n);
+        let by = perItem.get(name);
+        if (!by) {
+          by = new Map<string, number>();
+          perItem.set(name, by);
+        }
+        by.set(dimKey, (by.get(dimKey) ?? 0) + n);
+      }
+    }
+  }
+
+  let groups: string[] = [];
+  let topSet: Set<string> | null = null;
+  if (ofDim) {
+    const ranked = [...dimTotals].sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    );
+    const kept = ranked.slice(0, top).map(([k]) => k);
+    topSet = new Set(kept);
+    groups = ranked.length > top ? [...kept, OTHER] : kept;
+  }
+
+  const rankedItems = [...totals]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit);
+
+  const tools: ToolCount[] = rankedItems.map(([tool, total]) => {
+    if (!topSet) return { tool, total, by: [] };
+    const counts = perItem.get(tool);
+    if (!counts) return { tool, total, by: [] };
+    const by: { key: string; count: number }[] = [];
+    let other = 0;
+    for (const [k, n] of counts) {
+      if (!topSet.has(k)) other += n;
+    }
+    for (const g of groups) {
+      const count = g === OTHER ? other : (counts.get(g) ?? 0);
+      if (count > 0) by.push({ key: g, count });
+    }
+    return { tool, total, by };
+  });
+
+  return { totalCalls, totalTools: totals.size, groups, tools };
+}
+
+/**
+ * Counts tool calls across `turns`, returning the top `limit` tools (default 30),
+ * optionally broken down by `dimension` into its top `top` values (default 5) plus OTHER.
+ */
+export function toolBreakdown(
+  turns: readonly StatTurn[],
+  dimension?: Dimension | null,
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  return countBreakdown(
+    turns,
+    (t) => Object.entries(t.tools),
+    dimension,
+    limit,
+    top,
+  );
+}
+
+const commandEntries = (
+  t: StatTurn,
+  group: CommandGroup,
+): [string, number][] =>
+  group === "program"
+    ? Object.entries(t.commands).map(([cmd, n]) => [programOf(cmd), n])
+    : Object.entries(t.commands);
+
+/**
+ * Counts shell commands run across `turns` (from Bash/shell/run_command/bash/exec),
+ * returning the top `limit` commands (default 30), optionally broken down by `dimension`.
+ */
+export function commandBreakdown(
+  turns: readonly StatTurn[],
+  dimension?: Dimension | null,
+  group: CommandGroup = "subcommand",
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  return countBreakdown(
+    turns,
+    (t) => commandEntries(t, group),
+    dimension,
+    limit,
+    top,
+  );
+}
+
+export interface DimensionTopTools {
+  key: string;
+  /** Total calls for this dimension value. */
+  calls: number;
+  /** Top items for this dimension value, most-called first. */
+  top: { tool: string; count: number }[];
+}
+
+function topCountsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  entriesOf: (t: StatTurn) => Iterable<[name: string, count: number]>,
+  topItems = 5,
+): DimensionTopTools[] {
+  const pool = select(turns, filter, span, dimension);
+  const picked = new Set(filter.only[dimension] ?? []);
+  return groupBy(pool, DIMENSIONS[dimension].of)
+    .map((g) => {
+      const bd = countBreakdown(g.turns, entriesOf, null, topItems);
+      return {
+        key: g.key,
+        calls: bd.totalCalls,
+        top: bd.tools.map((t) => ({ tool: t.tool, count: t.total })),
+      };
+    })
+    .filter((g) => g.calls > 0 || picked.has(g.key))
+    .sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
+}
+
+/**
+ * Tool calls and top tools per value of `dimension`, under the other filters
+ * (so the dimension's own filter can widen again), largest total calls first.
+ */
+export function topToolsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  topTools = 5,
+): DimensionTopTools[] {
+  return topCountsByDimension(
+    turns,
+    filter,
+    span,
+    dimension,
+    (t) => Object.entries(t.tools),
+    topTools,
+  );
+}
+
+/**
+ * Shell command calls and top commands per value of `dimension`, under the other filters
+ * (so the dimension's own filter can widen again), largest total calls first.
+ */
+export function topCommandsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  group: CommandGroup = "subcommand",
+  topCommands = 5,
+): DimensionTopTools[] {
+  return topCountsByDimension(
+    turns,
+    filter,
+    span,
+    dimension,
+    (t) => commandEntries(t, group),
+    topCommands,
+  );
 }

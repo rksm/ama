@@ -96,6 +96,7 @@ import {
   type Closed,
   type Conversation,
   chainOf,
+  type Guard,
   HARNESSES,
   type Harness,
   isConversation,
@@ -108,6 +109,7 @@ import {
   type Profile,
   type QueuedMerge,
   type QueuedPrompt,
+  type RoutineLink,
   type RunnerInfo,
   readRecord,
   type Stint,
@@ -116,6 +118,8 @@ import {
   type WorkspaceRef,
   writeRecord,
 } from "./record.ts";
+import { outboxDir } from "./routines/outbox.ts";
+import { routineStateDir } from "./routines/store.ts";
 import { startInstructions, writeSkills } from "./skills.ts";
 import {
   accepts,
@@ -217,6 +221,10 @@ export interface StartParams {
   from: { conversation: Conversation; fork: boolean; cut?: ForkCut } | null;
   /** For a branch, where its conversation leaves its parent's. */
   branch?: BranchLink;
+  /** For a routine's run on Claude Code, its walls and limits. */
+  guard?: Guard;
+  /** For a routine's run, its routine and its number. */
+  routine?: RoutineLink;
 }
 
 /**
@@ -346,6 +354,22 @@ export async function startRunner(
   const attaching =
     goingOn && old.activity !== "starting" && old.conversation !== null;
   const params = old ? null : await readStart(dir);
+  // A branch that copied all of its parent's conversation starts on the
+  // parent's prompt cache, so it shows the parent's last call until its own:
+  // with the parent's model, and from the parent's conversation without a
+  // rewind that no turn followed yet, which cuts the copy before that call.
+  const parent =
+    params?.branch && params.from?.fork && !params.from.cut
+      ? await readRecord(agentDir(paths, params.branch.parent)).catch(
+          () => null,
+        )
+      : null;
+  const parentCache =
+    parent?.model === params?.model &&
+    parent?.conversation?.value === params?.from?.conversation.value &&
+    !parent?.conversation?.rewind
+      ? parent?.cache
+      : undefined;
   // A resume can bring the profile as the caller's config has it now.
   const resume = old && !goingOn ? await readResume(dir) : null;
   const run: RunnerInfo = {
@@ -388,7 +412,10 @@ export async function startRunner(
           mcpIssues: undefined,
           closed: null,
         }
-      : newRecord(id, session, params as StartParams, run);
+      : {
+          ...newRecord(id, session, params as StartParams, run),
+          ...(parentCache && { cache: parentCache }),
+        };
   const logFile = join(dir, LOG);
   const log = (line: string) =>
     appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`);
@@ -646,6 +673,7 @@ export async function startRunner(
           // window of its own, and it reports its own MCP servers.
           Object.assign(record, naming.setup, {
             context: null,
+            cache: undefined,
             cost: undefined,
             background: [],
             mcpIssues: undefined,
@@ -687,6 +715,9 @@ export async function startRunner(
       }
       case "context":
         record.context = { tokens: event.tokens, window: event.window };
+        break;
+      case "cache":
+        record.cache = { at: Date.now(), ...event.call };
         break;
       case "cost": {
         const next = event.cost ?? undefined;
@@ -1034,11 +1065,20 @@ export async function startRunner(
         : await harnessSetup({
             cwd: record.cwd,
             unitEnv: env,
+            harness: as.harness,
             profile: as.profile,
             agentEnv: {
               AMA_AGENT: record.id,
               AMA_SESSION: record.session,
               AMA_WORKSPACE: record.workspace.id,
+              // A run's commands find their outbox here alone: a login
+              // profile can set AMA_SESSION to another session (P26).
+              ...(record.routine && {
+                AMA_ROUTINE_OUTBOX: outboxDir(
+                  routineStateDir(record.session, record.routine.name, env),
+                  record.routine.run,
+                ),
+              }),
             },
             log,
           });
@@ -1117,6 +1157,7 @@ export async function startRunner(
       model: as.model,
       effort: as.effort,
       permissionMode: as.permissionMode,
+      guard: record.guard,
       onEvent: (event) => {
         // The exit of a failed attach is the adapter's own, made up above.
         // A harness that ended meanwhile reaches the next logic's hello.
@@ -1714,8 +1755,10 @@ export async function startRunner(
           await adapter.set(harness);
         }
         // The old model's window is not the new one's, until the next turn says.
+        // Nor does the old model's prompt cache serve the new one.
         if ("model" in harness && harness.model !== record.model) {
           record.context = null;
+          record.cache = undefined;
         }
         Object.assign(record, harness);
         if (typeof r.name === "string") record.name = r.name;
@@ -1765,6 +1808,7 @@ export async function startRunner(
         generation += 1;
         record.conversation = to;
         record.cost = undefined;
+        record.cache = undefined;
         // The harness that asked them is gone.
         record.requests = [];
         setActivity("starting");
@@ -1803,6 +1847,7 @@ export async function startRunner(
         // The new conversation starts empty, so how full the old one was no
         // longer holds. It has no chain, since naming stays null.
         record.context = null;
+        record.cache = undefined;
         record.cost = undefined;
         await (adapter as Adapter).clear();
         return accept(r);
@@ -1843,6 +1888,14 @@ export async function startRunner(
           return refuse(
             "bad_request",
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
+          );
+        }
+        // Only Claude Code knows the guard: a routine's sandbox (D13), and
+        // the keeper's question before a write to SANDBOX.yaml (D11).
+        if (record.guard && profile.harness !== "claude") {
+          return refuse(
+            "bad_request",
+            "an agent with a routine's guard stays on Claude Code",
           );
         }
         if (profile.name === record.profile.name) {
@@ -2371,6 +2424,8 @@ function newRecord(
     effort: params.effort,
     permissionMode: params.permissionMode,
     ...(params.branch && { branch: { ...params.branch, told: false } }),
+    ...(params.guard && { guard: params.guard }),
+    ...(params.routine && { routine: params.routine }),
     conversation:
       params.from && !params.from.fork ? params.from.conversation : null,
     activity: "starting",

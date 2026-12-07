@@ -423,6 +423,90 @@ test("--json takes the options of a start and a create from stdin, with any text
   }
 });
 
+test("a start takes a routine's guard only for Claude Code", async () => {
+  await ama([
+    "workspace",
+    "create",
+    "--id",
+    "w1",
+    "--name",
+    "w",
+    "--folder",
+    folder,
+  ]);
+  const guard = {
+    sandbox: { enabled: true },
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: 0.5,
+  };
+  const options = { id: "g1", folder, workspace: "w1", guard };
+  await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, profile: "claude" }),
+  );
+  const params: StartParams = JSON.parse(
+    await readFile(
+      join(agentDir(sessionPaths(env.AMA_SESSION as string, env), "g1"), START),
+      "utf8",
+    ),
+  );
+  expect(params.guard).toEqual(guard);
+  const fake = await ama(
+    ["agent", "start", "--json"],
+    JSON.stringify({ ...options, id: "g2", profile: JSON.parse(fakeProfile) }),
+  );
+  expect(fake.code).toBe(2);
+  expect(fake.stderr).toContain("a guard needs Claude Code");
+  const broken = await ama([
+    "agent",
+    "start",
+    "--id",
+    "g4",
+    "--profile",
+    "claude",
+    "--folder",
+    folder,
+    "--workspace",
+    "w1",
+    "--guard",
+    JSON.stringify({ ...guard, maxTurns: -1 }),
+  ]);
+  expect(broken.code).toBe(2);
+  expect(broken.stderr).toContain("--guard needs");
+});
+
+test("a sandboxed routine's run resumes only in its own folder", async () => {
+  const live = await startAgent("a1");
+  await ama(["agent", "close", "a1"]);
+  const paths = sessionPaths(env.AMA_SESSION as string, env);
+  const closed = {
+    at: Date.now(),
+    by: "request",
+    reason: "",
+    turn: false,
+    call: null,
+  };
+  const guard = {
+    sandbox: {},
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
+  await mkdir(agentDir(paths, "g5"), { recursive: true });
+  await writeWhole(join(agentDir(paths, "g5"), RECORD), {
+    ...live,
+    id: "g5",
+    closed,
+    guard,
+  });
+  const other = await mkdtemp(join(tmpdir(), "ama-other-"));
+  const moved = await ama(["agent", "resume", "g5", "--folder", other]);
+  expect(moved.code).toBe(2);
+  expect(moved.stderr).toContain("whose walls name its folder");
+  await rm(other, { recursive: true });
+});
+
 test("the short forms reach the runner", async () => {
   const id = "a1";
   await startAgent(id);
@@ -748,6 +832,40 @@ test("the watch prints a snapshot and each change, and ends with its input", asy
   child.stdin.end();
   expect(await child.exited).toBe(0);
 }, 15_000);
+
+test("a pipe gets all of a snapshot over 200 KiB before ama ends", async () => {
+  // Process.stdout.write to a pipe ran after process.exit, which cut the
+  // list at 64 KiB.
+  const dir = sessionPaths(env.AMA_SESSION as string, env).workspaces;
+  await mkdir(dir, { recursive: true });
+  const folder = `/${"f".repeat(1000)}`;
+  for (let i = 0; i < 250; i++) {
+    const workspace = { id: `w${i}`, name: `w${i}`, folder, order: i };
+    await writeFile(join(dir, `w${i}.json`), JSON.stringify(workspace));
+  }
+  const list = await ama(["agent", "list"]);
+  expect(list.code).toBe(0);
+  expect(list.stdout.length).toBeGreaterThan(200 * 1024);
+  expect(list.json().workspaces).toHaveLength(250);
+  // Through a shell's pipe to a reader that starts late, as `| jq`.
+  // The test's PATH holds only fake tools.
+  const tool = (name: string) => Bun.which(name) ?? name;
+  const piped = Bun.spawn(
+    [
+      tool("sh"),
+      "-c",
+      '"$0" "$1" agent list | ("$2" 0.5; "$3" -c)',
+      process.execPath,
+      MAIN,
+      tool("sleep"),
+      tool("wc"),
+    ],
+    { env: env as Record<string, string>, stdout: "pipe" },
+  );
+  const bytes = Number((await new Response(piped.stdout).text()).trim());
+  expect(await piped.exited).toBe(0);
+  expect(bytes).toBe(list.stdout.length);
+});
 
 test("the stream prints the running reply, ends with its input, and ends when the agent closes", async () => {
   await startAgent("a1");

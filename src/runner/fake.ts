@@ -105,6 +105,15 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
           tokens: Number(line.tokens),
           window: Number(line.window),
         });
+      case "cache":
+        return onEvent({
+          type: "cache",
+          call: {
+            prompt: Number(line.prompt),
+            read: Number(line.read),
+            life: 3600,
+          },
+        });
       case "call-start":
         // So that a test can wait until the runner knows the call.
         log(`fake: call ${id} starts`);
@@ -135,7 +144,8 @@ export async function startFake(options: AdapterOptions): Promise<Adapter> {
             harnessId: id,
             question: {
               agent: "fake",
-              tool: kind,
+              // A permission asks about a Bash call, as Claude's does.
+              tool: kind === "permission" ? "Bash" : kind,
               callId: id,
               questions: QUESTIONS[kind as HarnessRequest["kind"]],
             },
@@ -458,9 +468,10 @@ const CAKE: McpForm = {
 /** The questions of each kind of request, in the shapes that the real adapters make. */
 const QUESTIONS: Record<HarnessRequest["kind"], Question[]> = {
   choice: [question("Color", "Which color?", ["Red", "Blue"])],
-  // The free text is the reason of a deny.
+  // The free text is the reason of a deny. As Claude's, the question is
+  // the call's title and its command.
   permission: [
-    question("Bash", "Run `make test`?", [
+    question("Bash", "Run the tests\n\nmake test", [
       "Allow",
       "Allow and remember",
       "Deny",

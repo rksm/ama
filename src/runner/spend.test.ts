@@ -66,9 +66,11 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     output: 10_000,
     cost: null,
     tools: {},
+    commands: {},
     failed: 0,
     errors: [],
     interrupted: false,
+    misses: [],
     ...overrides,
   };
 }

@@ -24,6 +24,7 @@ import {
   TABLES,
   type Table,
   typedChar,
+  windowLineTarget,
   withKeys,
 } from "./keys.ts";
 
@@ -1227,6 +1228,69 @@ describe("STATUS and STATUS_LOG key tables", () => {
     });
     expect(feed(STATUS_LOG, ["q"], list)).toMatchObject({
       command: "back-to-status",
+    });
+  });
+});
+
+describe("windowLineTarget (C-M-, and C-M-.)", () => {
+  test("steps down through top, center, and bottom without overshooting", () => {
+    expect(windowLineTarget(null, 10, 20, "down")).toBe(10);
+    expect(windowLineTarget(5, 10, 20, "down")).toBe(10);
+    expect(windowLineTarget(10, 10, 20, "down")).toBe(15);
+    expect(windowLineTarget(12, 10, 20, "down")).toBe(15);
+    expect(windowLineTarget(15, 10, 20, "down")).toBe(20);
+    expect(windowLineTarget(18, 10, 20, "down")).toBe(20);
+    expect(windowLineTarget(20, 10, 20, "down")).toBe(20);
+    expect(windowLineTarget(25, 10, 20, "down")).toBe(20);
+  });
+
+  test("steps up through bottom, center, and top without overshooting", () => {
+    expect(windowLineTarget(null, 10, 20, "up")).toBe(20);
+    expect(windowLineTarget(25, 10, 20, "up")).toBe(20);
+    expect(windowLineTarget(20, 10, 20, "up")).toBe(15);
+    expect(windowLineTarget(17, 10, 20, "up")).toBe(15);
+    expect(windowLineTarget(15, 10, 20, "up")).toBe(10);
+    expect(windowLineTarget(12, 10, 20, "up")).toBe(10);
+    expect(windowLineTarget(10, 10, 20, "up")).toBe(10);
+    expect(windowLineTarget(5, 10, 20, "up")).toBe(10);
+  });
+
+  test("handles short visible spans of 1, 2, and 3 lines", () => {
+    expect(windowLineTarget(0, 0, 0, "up")).toBe(0);
+    expect(windowLineTarget(0, 0, 0, "down")).toBe(0);
+    expect(windowLineTarget(0, 0, 1, "down")).toBe(1);
+    expect(windowLineTarget(1, 0, 1, "up")).toBe(0);
+    expect(windowLineTarget(0, 0, 2, "down")).toBe(1);
+    expect(windowLineTarget(1, 0, 2, "down")).toBe(2);
+    expect(windowLineTarget(2, 0, 2, "up")).toBe(1);
+    expect(windowLineTarget(1, 0, 2, "up")).toBe(0);
+  });
+
+  test("C-M-, and C-M-. name and bind in text fields and selectable text lists", () => {
+    expect(keyName(press(",", { ctrlKey: true, altKey: true }))).toBe("C-M-,");
+    expect(keyName(press(".", { ctrlKey: true, altKey: true }))).toBe("C-M-.");
+    // macOS Option composes ≤ / ≥, resolved back via code.
+    expect(
+      keyName(press("≤", { ctrlKey: true, altKey: true, code: "Comma" })),
+    ).toBe("C-M-,");
+    expect(
+      keyName(press("≥", { ctrlKey: true, altKey: true, code: "Period" })),
+    ).toBe("C-M-.");
+    const list: Context[] = ["list", "everywhere"];
+    const text: Context[] = ["text", "everywhere"];
+    for (const table of [CONVERSATION, TABLES.notes, STATUS, STATUS_LOG]) {
+      expect(feed(table, ["C-M-,"], list)).toMatchObject({
+        command: "goto-window-top-center-up",
+      });
+      expect(feed(table, ["C-M-."], list)).toMatchObject({
+        command: "goto-window-top-center-down",
+      });
+    }
+    expect(feed(OVERVIEW, ["C-M-,"], text)).toMatchObject({
+      command: "goto-window-top-center-up",
+    });
+    expect(feed(OVERVIEW, ["C-M-."], text)).toMatchObject({
+      command: "goto-window-top-center-down",
     });
   });
 });

@@ -341,6 +341,16 @@ export const EVERYWHERE = {
       label: "Edit snippet in $EDITOR",
       keys: [],
     },
+    {
+      name: "set-stale-age",
+      label: "Set stale age (overrides config)",
+      keys: [],
+    },
+    {
+      name: "reset-stale-age",
+      label: "Reset stale age to config",
+      keys: [],
+    },
   ],
 } as const satisfies Section;
 
@@ -461,6 +471,16 @@ export const WINDOWS = {
     {
       name: "quota",
       label: "Open quota page",
+      keys: [],
+    },
+    {
+      name: "routines",
+      label: "Open routines page (Ledger and log book)",
+      keys: [],
+    },
+    {
+      name: "routine-start",
+      label: "Start routine with its keeper",
       keys: [],
     },
     {
@@ -1095,6 +1115,19 @@ export const LINES = {
   ],
 } as const satisfies Section;
 
+const WINDOW_LINE = [
+  {
+    name: "goto-window-top-center-up",
+    label: "Move cursor up to bottom, center, or top of view",
+    keys: ["C-M-,"],
+  },
+  {
+    name: "goto-window-top-center-down",
+    label: "Move cursor down to top, center, or bottom of view",
+    keys: ["C-M-."],
+  },
+] as const;
+
 export const EDITING = {
   title: "Editing text",
   context: "text",
@@ -1157,6 +1190,7 @@ export const EDITING = {
       label: "Move to end of text",
       keys: ["M->"],
     },
+    ...WINDOW_LINE,
     {
       name: "open-line",
       label: "Insert newline after cursor",
@@ -1503,8 +1537,13 @@ export const OVERVIEW = [
       { name: "copy-session", label: "Copy session ID", keys: ["w s"] },
       {
         name: "copy-folder",
-        label: "Copy working directory",
+        label: "Copy working directory or workspace folder",
         keys: ["w d"],
+      },
+      {
+        name: "copy-name",
+        label: "Copy agent or workspace name",
+        keys: ["w n"],
       },
       {
         name: "open-link",
@@ -1595,6 +1634,7 @@ export const OVERVIEW = [
       },
       SUB_AGENTS,
       { name: "compact", label: "Toggle compact rows", keys: ["t c"] },
+      { name: "show-cache", label: "Show cache", keys: ["t C"] },
       { name: "filter-label", label: "Filter agents by label", keys: ["t l"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
       {
@@ -1668,6 +1708,8 @@ const POINT: readonly string[] = [
   "backward-sentence",
   "forward-paragraph",
   "backward-paragraph",
+  "goto-window-top-center-up",
+  "goto-window-top-center-down",
   "kill-ring-save",
   "select-word",
   "select-line",
@@ -2016,7 +2058,7 @@ export const CONVERSATION = [
       { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Recenter selected block (center, top, bottom)",
+        label: "Recenter cursor line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],
@@ -2143,6 +2185,7 @@ export const CONVERSATION = [
         label: "Copy linked quote of block or selection",
         keys: ["w <"],
       },
+      { name: "copy-block-link", label: "Copy block's link", keys: ["w l"] },
       { name: "copy-agent-id", label: "Copy agent ID", keys: ["w i"] },
       {
         name: "copy-agent-link",
@@ -2155,6 +2198,7 @@ export const CONVERSATION = [
         label: "Copy working directory",
         keys: ["w d"],
       },
+      { name: "copy-name", label: "Copy agent name", keys: ["w n"] },
       {
         name: "view-block",
         label: "Open selected block in external viewer",
@@ -2716,6 +2760,158 @@ export const QUOTA = [
 ] as const satisfies Table;
 
 /**
+ * The bindings of the routines' Ledger and of an opened routine
+ * (routines.ts, routines-open.ts; ROUTINES.org, "The pages"). The selected
+ * item is a routine's row of the Ledger, or a line of the opened routine.
+ */
+export const ROUTINES = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Recenter selected row (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The routine",
+    context: "list",
+    commands: [
+      {
+        name: "open-routine",
+        label: "Open routine, or the run or keeper that the line names",
+        keys: ["RET"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Show or fold event's line",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Show all events' lines (or fold all if all shown)",
+        keys: ["S-TAB"],
+      },
+      {
+        name: "pause-routine",
+        label: "Turn on, pause, or resume routine",
+        keys: ["P"],
+      },
+      { name: "run-routine", label: "Run routine now", keys: ["r"] },
+      { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
+      { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      {
+        name: "open-link",
+        label: "Open a file or folder of the routine",
+        keys: ["o"],
+      },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
+      {
+        name: "show-timer-log",
+        label: "Show the routines' timer log of the row's machine",
+        keys: [],
+      },
+      {
+        name: "quit",
+        label: "Go back: to the Ledger, or from it to the overview",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The bindings of the routines' log book, the Routines page's other part
+ * (routines-log.ts). The selected item is an entry or a day's quiet line.
+ */
+export const ROUTINES_LOG = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      { name: "next-row", label: "Select next row", keys: ["n", "C-n", "↓"] },
+      {
+        name: "previous-row",
+        label: "Select previous row",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first row", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last row", keys: ["M->", "End"] },
+      {
+        name: "page-down",
+        label: "Scroll down one screen",
+        keys: ["C-v", "PgDn"],
+      },
+      { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label: "Recenter selected row (center, top, bottom)",
+        keys: ["C-l"],
+      },
+    ],
+  },
+  {
+    title: "The entry",
+    context: "list",
+    commands: [
+      { name: "open-run", label: "Open run conversation", keys: ["RET"] },
+      {
+        name: "answer-entry",
+        label: "Answer question or script change",
+        keys: ["a"],
+      },
+      { name: "wrong-result", label: "Correct wrong result", keys: ["w"] },
+      { name: "undo-change", label: "Undo change of routine", keys: ["u"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
+      {
+        name: "quit",
+        label: "Go back: to the Ledger, or from it to the overview",
+        keys: ["q"],
+      },
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
  * The search page's bindings (search.ts). See BRIEF.org, "Keyboard". The
  * moves take the overview's names, so they are Moves too. The selected item
  * is a line: a session's heading, a match, or an outside session's resume
@@ -3147,6 +3343,7 @@ export const STATUS = [
         label: "Recenter selected component or log line (center, top, bottom)",
         keys: ["C-l"],
       },
+      ...WINDOW_LINE,
     ],
   },
   {
@@ -3297,6 +3494,7 @@ export const STATUS_LOG = [
         label: "Recenter selected log line (center, top, bottom)",
         keys: ["C-l"],
       },
+      ...WINDOW_LINE,
       {
         name: "load-earlier",
         label: "Load earlier log lines",
@@ -3490,7 +3688,7 @@ export const LOG = [
       },
       {
         name: "quit",
-        label: "Close branch log and restore previous view",
+        label: "Close branch log",
         keys: ["q"],
       },
       HELP,
@@ -3676,6 +3874,8 @@ export const TABLES = {
   closed: CLOSED,
   stats: STATS,
   quota: QUOTA,
+  routines: ROUTINES,
+  "routines-log": ROUTINES_LOG,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,
@@ -4455,4 +4655,30 @@ export function filterHelp(
     sections,
     notes: notes.filter((note) => matchesWords(note, typed)),
   };
+}
+
+/**
+ * Target visible line index for C-M-, (up) and C-M-. (down), matching
+ * rk/goto-window-top-center-up and rk/goto-window-top-center-down in Emacs:
+ * steps through top, center, and bottom of the visible lines [start, end]
+ * without scrolling. When `current` is outside [start, end] (e.g. after a
+ * wheel scroll) or unknown (`null`), moves into the visible area at `start`
+ * or `end`.
+ */
+export function windowLineTarget(
+  current: number | null,
+  start: number,
+  end: number,
+  direction: "up" | "down",
+): number {
+  if (end <= start) return start;
+  const center = start + Math.floor((end - start) / 2);
+  if (direction === "down") {
+    if (current === null || current < start) return start;
+    if (current < center) return center;
+    return end;
+  }
+  if (current === null || current > end) return end;
+  if (current > center) return center;
+  return start;
 }

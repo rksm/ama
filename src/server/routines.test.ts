@@ -1,0 +1,392 @@
+import { afterEach, expect, test } from "bun:test";
+import type { RoutineView } from "../view/routines.ts";
+import type {
+  RoutineStatsJson,
+  RoutinesStatsJson,
+} from "../view/stats-routines.ts";
+import { fixtureRoutinesBackend } from "./fixtures/routines.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import { machineRoutines, Routines, type RoutinesJson } from "./routines.ts";
+import type { Store } from "./state.ts";
+
+const targets: Target[] = [
+  { id: "local", label: "storm", session: "s", ssh: null },
+  { id: "agent-1", label: "agent-1", session: "s", ssh: ["ssh", "agent-1"] },
+];
+const sent: RoutinesJson[] = [];
+const store = {
+  routinesChanged: (json: RoutinesJson) => sent.push(json),
+} as unknown as Store;
+let routines: Routines | undefined;
+afterEach(() => routines?.stop());
+
+const post = (path: string, body: object) =>
+  new Request(`http://127.0.0.1/api/routines/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+test("GET names each routine's machine by its label, and an action reads them again", async () => {
+  routines = new Routines(store, targets, fixtureRoutinesBackend());
+  const res = await routines.respond(new Request("http://127.0.0.1/"));
+  const json = (await res.json()) as RoutinesJson;
+  expect(json.routines.length).toBe(8);
+  expect(new Set(json.routines.map((r) => r.machine))).toEqual(
+    new Set(["storm"]),
+  );
+  expect(sent.at(-1)?.routines.length).toBe(8);
+
+  const params = { machine: "storm", name: "mail-filer", action: "trial" };
+  const after = (await (
+    await routines.act(post("storm/mail-filer/trial", { on: true }), params)
+  ).json()) as RoutinesJson;
+  const mail = after.routines.find((r) => r.name === "mail-filer");
+  expect(mail?.record?.trial).not.toBeNull();
+  expect(mail?.log.at(-1)).toMatchObject({ kind: "you", action: "trial-on" });
+  // The pages heard the change.
+  expect(sent.at(-1)).toEqual(after);
+});
+
+test("an action reads only its machine again, so a machine that hangs does not hold up its answer", async () => {
+  const fixture = fixtureRoutinesBackend();
+  let hang = false;
+  const backend = {
+    ...fixture,
+    list: (target: Target) =>
+      target.id !== "agent-1"
+        ? fixture.list(target)
+        : hang
+          ? new Promise<RoutineView[]>(() => {})
+          : Promise.resolve([{ name: "far" } as RoutineView]),
+  };
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  hang = true;
+  const params = { machine: "storm", name: "mail-filer", action: "run" };
+  const res = await routines.act(post("storm/mail-filer/run", {}), params);
+  const json = (await res.json()) as RoutinesJson;
+  // agent-1 hangs, and keeps the routine of its last read.
+  expect(json.routines.length).toBe(9);
+  expect(json.routines.find((r) => r.name === "far")?.machine).toBe("agent-1");
+  expect(
+    json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),
+  ).toMatchObject({ kind: "you", action: "run" });
+});
+
+test("an older read that ends last does not replace a newer one", async () => {
+  const reads: ((names: string[]) => void)[] = [];
+  const backend = {
+    ...fixtureRoutinesBackend(),
+    list: (target: Target) =>
+      target.id === "local"
+        ? new Promise<string[]>((resolve) => reads.push(resolve)).then(
+            (names) => names.map((name) => ({ name }) as RoutineView),
+          )
+        : Promise.resolve([]),
+  };
+  routines = new Routines(store, targets, backend);
+  const newer = routines.load();
+  reads[1]?.(["newer"]);
+  await newer;
+  reads[0]?.(["older"]);
+  await Bun.sleep(0);
+  expect(routines.change().routines.routines.map((r) => r.name)).toEqual([
+    "newer",
+  ]);
+});
+
+test("the stats wait a short time for each machine, a late read keeps its rows, and a request joins the read that runs", async () => {
+  // agent-1's reads end only when the test says so.
+  const reads: ((names: string[]) => void)[] = [];
+  const backend = {
+    ...fixtureRoutinesBackend(),
+    stats: (target: Target) =>
+      target.id === "local"
+        ? Promise.resolve([{ name: "near" } as RoutineStatsJson])
+        : new Promise<string[]>((resolve) => reads.push(resolve)).then(
+            (names) => names.map((name) => ({ name }) as RoutineStatsJson),
+          ),
+  };
+  routines = new Routines(store, targets, backend);
+  const ask = async () =>
+    (await (
+      await routines?.respondStats(new Request("http://127.0.0.1/"), 20)
+    )?.json()) as RoutinesStatsJson;
+  const names = (json: RoutinesStatsJson) =>
+    json.routines.map((r) => `${r.machine}/${r.name}`);
+
+  const first = await ask();
+  expect(names(first)).toEqual(["storm/near"]);
+  expect(first.errors).toEqual([
+    { machine: "agent-1", error: "still reading; a reload shows what it read" },
+  ]);
+  // The second request joins the read that runs, and gets its rows.
+  const second = ask();
+  reads[0]?.(["late"]);
+  expect(names(await second)).toEqual(["storm/near", "agent-1/late"]);
+  expect(reads).toHaveLength(1);
+  // The next request reads again, and keeps the rows of the read before.
+  const third = await ask();
+  expect(reads).toHaveLength(2);
+  expect(names(third)).toEqual(["storm/near", "agent-1/late"]);
+});
+
+test("an action checks the machine, the routine, the action, and its body", async () => {
+  routines = new Routines(store, targets, fixtureRoutinesBackend());
+  await routines.load();
+  const status = async (path: string, body: object) => {
+    const [machine = "", name = "", action = ""] = path.split("/");
+    return (await routines?.act(post(path, body), { machine, name, action }))
+      ?.status;
+  };
+  expect(await status("tuxedo/mail-filer/run", {})).toBe(404);
+  expect(await status("storm/no-such/run", {})).toBe(404);
+  expect(await status("storm/mail-filer/delete", {})).toBe(404);
+  expect(await status("storm/mail-filer/trial", { on: "yes" })).toBe(400);
+  expect(await status("storm/mail-filer/pause", { until: "soon" })).toBe(400);
+  // JSON reads 1e999 as Infinity, which is no time.
+  const infinite = new Request("http://127.0.0.1/", {
+    method: "POST",
+    body: '{"until": 1e999}',
+  });
+  const params = { machine: "storm", name: "mail-filer", action: "read" };
+  expect((await routines.act(infinite, params)).status).toBe(400);
+  // The off routine has no record, so the machine refuses it.
+  expect(await status("storm/photo-sorter/run", {})).toBe(502);
+  expect(await status("storm/mail-filer/run", {})).toBe(200);
+});
+
+test("GET event answers one event's line, which the list leaves out, and checks the routine and the ID", async () => {
+  routines = new Routines(store, targets, fixtureRoutinesBackend());
+  await routines.load();
+  const get = async (name: string, id: string | null) => {
+    const query = id === null ? "" : `?id=${encodeURIComponent(id)}`;
+    const res = await routines?.event(
+      new Request(`http://127.0.0.1/api/routines/storm/${name}/event${query}`),
+      { machine: "storm", name },
+    );
+    return { status: res?.status, json: await res?.json() };
+  };
+  // One that waits, and one that the gate dropped.
+  expect((await get("mail-filer", "msg-8820")).json.line.from).toBe(
+    "vertrag@versicherung.example",
+  );
+  expect((await get("mail-filer", "msg-8807")).json.line.title).toBe(
+    "Ihre Bestellung wurde versandt",
+  );
+  expect((await get("mail-filer", "msg-0")).status).toBe(502);
+  expect((await get("mail-filer", null)).status).toBe(400);
+  expect((await get("mail-filer", "a\nb")).status).toBe(400);
+  expect((await get("no-such", "msg-8807")).status).toBe(404);
+});
+
+test("start, keeper, correct, undo, answer, allow, disallow, and mark check their bodies, and reach the backend", async () => {
+  const backend = fixtureRoutinesBackend();
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  const act = (path: string, body: object) => {
+    const [machine = "", name = "", action = ""] = path.split("/");
+    return (routines as Routines).act(post(path, body), {
+      machine,
+      name,
+      action,
+    });
+  };
+  const status = async (path: string, body: object) =>
+    (await act(path, body)).status;
+
+  // A start takes a new name that createRoutine accepts, and answers the keeper.
+  expect(await status("storm/Mail_Filer/start", { sandbox: true })).toBe(400);
+  expect(await status("storm/mail-filer/start", { sandbox: true })).toBe(409);
+  expect(await status("storm/tax-papers/start", {})).toBe(400);
+  const started = (await (
+    await act("storm/tax-papers/start", { sandbox: false })
+  ).json()) as RoutinesJson & { keeper: string };
+  expect(started.keeper).toBe("tax-papers-keeper");
+  expect(started.routines.some((r) => r.name === "tax-papers")).toBe(true);
+
+  // A correction to a new agent needs its profile (D19).
+  const correction = { run: 30, line: "Kfz letters go to Auto/Versicherung" };
+  expect(
+    await status("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "new" },
+    }),
+  ).toBe(400);
+  // A model goes to the machine as a word: no space, and no "-" first.
+  for (const model of ["opus; rm", "-x"]) {
+    const res = await act("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "new", profile: "claude", model, effort: null },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("the model must be one word");
+  }
+  const keeper = (await (
+    await act("storm/photo-sorter/keeper", {})
+  ).json()) as RoutinesJson & { keeper: string };
+  expect(keeper.keeper).toBe("photo-sorter-keeper");
+  expect(
+    await status("storm/mail-filer/correct", {
+      ...correction,
+      to: { kind: "new", profile: "claude", model: null, effort: "high" },
+    }),
+  ).toBe(200);
+  expect(await status("storm/mail-filer/undo", { commit: "HEAD~1" })).toBe(400);
+  expect(await status("storm/mail-filer/undo", { commit: "4c1d7b2" })).toBe(
+    200,
+  );
+  // IDs and keys go to the machine as words, too.
+  expect(
+    await status("storm/bike-watch/answer", { change: "c 3", apply: true }),
+  ).toBe(400);
+  expect(
+    await status("storm/bike-watch/answer", { change: "c-3", apply: true }),
+  ).toBe(200);
+  expect(await status("storm/bike-watch/allow", { run: 7 })).toBe(400);
+  expect(
+    await status("storm/bike-watch/allow", { run: 7, request: "-x" }),
+  ).toBe(400);
+  expect(
+    await status("storm/bike-watch/allow", { run: 7, request: "call-1" }),
+  ).toBe(200);
+  expect(await status("storm/mail-filer/disallow", { rule: "a\nb" })).toBe(400);
+  const after = (await (
+    await act("storm/mail-filer/disallow", { rule: "notmuch search *" })
+  ).json()) as RoutinesJson;
+  expect(
+    after.routines.find((r) => r.name === "mail-filer")?.settings?.may.run,
+  ).toEqual([]);
+  expect(await status("storm/infra-guard/mark", { key: "restart-proxy" })).toBe(
+    400,
+  );
+  const marked = (await (
+    await act("storm/infra-guard/mark", { key: "restart-proxy", done: false })
+  ).json()) as RoutinesJson;
+  expect(
+    marked.routines.find((r) => r.name === "infra-guard")?.unknown,
+  ).toEqual([]);
+  expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
+    ["start", "tax-papers", false],
+    ["keeper", "photo-sorter"],
+    [
+      "correct",
+      "mail-filer",
+      {
+        ...correction,
+        to: { kind: "new", profile: "claude", model: null, effort: "high" },
+      },
+    ],
+    ["undo", "mail-filer", "4c1d7b2"],
+    ["allow", "bike-watch", 7, "call-1"],
+    ["disallow", "mail-filer", "notmuch search *"],
+    ["mark", "infra-guard", "restart-proxy", false],
+  ]);
+});
+test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
+  const calls: string[][] = [];
+  const stdins: string[] = [];
+  let down = false;
+  const client = {
+    run: async (args: string[], stdin = "") => {
+      calls.push(args);
+      if (stdin) stdins.push(stdin);
+      if (down) throw new Error("agent-1 does not answer");
+      if (args[1] === "list")
+        return `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`;
+      if (args[1] === "show") return JSON.stringify({ id: stdin, x: 1 });
+      return args.includes("json")
+        ? JSON.stringify({ keeper: "a-keeper" })
+        : "";
+    },
+  } as unknown as MachineClient;
+  const backend = machineRoutines(new Map([["agent-1", client]]));
+  const [, remote] = targets as [Target, Target];
+  const listed = await backend.list(remote);
+  expect(listed.map((r) => r.name)).toEqual(["a", "b"]);
+  // A machine whose ama predates unknown has none waiting, and one whose
+  // ama predates cost has no cost yet, which the pages show as none.
+  expect(listed[0]?.unknown).toEqual([]);
+  expect(listed[0]?.cost.since).toBeNull();
+  expect(listed[0]?.files).toEqual([]);
+  expect(listed[0]?.events).toEqual([]);
+  await backend.pause(remote, "a", 5);
+  await backend.pause(remote, "a", null);
+  await backend.resume(remote, "a", false);
+  await backend.trial(remote, "a", true);
+  await backend.read(remote, "a", 7);
+  expect(await backend.start(remote, "a", false)).toEqual({
+    keeper: "a-keeper",
+  });
+  expect(await backend.keeper(remote, "a")).toEqual({ keeper: "a-keeper" });
+  await backend.correct(remote, "a", {
+    run: 3,
+    line: "it is; wrong",
+    to: { kind: "run" },
+  });
+  await backend.correct(remote, "a", {
+    run: 3,
+    line: "again",
+    to: { kind: "new", profile: "codex", model: null, effort: "high" },
+  });
+  await backend.undo(remote, "a", "4c1d7b2");
+  await backend.answer(remote, "a", "r3-17", true);
+  await backend.answer(remote, "a", "r3-17", false);
+  await backend.allow(remote, "a", 3, "call-1");
+  await backend.disallow(remote, "a", "git log *");
+  await backend.mark(remote, "a", "mail-7", false);
+  expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
+    id: "msg 1; rm",
+    x: 1,
+  });
+  expect(calls.slice(1)).toEqual([
+    ["routine", "pause", "a", "--until", "5"],
+    ["routine", "pause", "a"],
+    ["routine", "resume", "a", "--skip"],
+    ["routine", "trial", "a", "on"],
+    ["routine", "read", "a", "--until", "7"],
+    ["routine", "create", "a", "--no-sandbox", "--format", "json"],
+    ["routine", "keeper", "a", "--format", "json"],
+    ["routine", "correct", "a", "3", "--to", "run", "-"],
+    [
+      "routine",
+      "correct",
+      "a",
+      "3",
+      "--to",
+      "new",
+      "--profile",
+      "codex",
+      "--effort",
+      "high",
+      "-",
+    ],
+    ["routine", "undo", "a", "4c1d7b2"],
+    ["routine", "apply", "a", "r3-17"],
+    ["routine", "reject", "a", "r3-17"],
+    ["routine", "allow", "a-r3", "--request", "call-1"],
+    ["routine", "disallow", "a", "-"],
+    ["routine", "mark", "a", "mail-7", "not-done"],
+    ["routine", "show", "a", "--event", "-"],
+  ]);
+  // Robert's text goes on stdin, never as words that a shell parses.
+  expect(stdins).toEqual(["it is; wrong", "again", "git log *", "msg 1; rm"]);
+
+  routines = new Routines(store, [remote], backend);
+  const before = Date.now();
+  const first = await routines.load();
+  down = true;
+  const json = await routines.load();
+  expect(json.routines.map((r) => r.name)).toEqual(["a", "b"]);
+  expect(json.errors).toEqual([
+    {
+      machine: "agent-1",
+      error: "agent-1 does not answer",
+      since: expect.any(Number),
+    },
+  ]);
+  // Since the machine's last answer, in the first read.
+  const since = json.errors[0]?.since ?? 0;
+  expect(since >= before && since <= first.at).toBe(true);
+});

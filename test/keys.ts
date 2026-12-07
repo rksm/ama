@@ -1012,6 +1012,20 @@ test("w d and a click on the folder copy the working directory", async () => {
   await untilClipboard(realpathSync("/tmp"));
 });
 
+test("w n copies the agent's name, and on a workspace header w d and w n copy the workspace's folder and name", async () => {
+  await select(agentKey(pane.idle));
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w n");
+  await untilClipboard(pane.idle);
+  // u moves to the group's header.
+  await press("u");
+  expect((await selected())[0]).toStartWith("group ");
+  await press("w d");
+  await untilClipboard("/tmp");
+  await press("w n");
+  await untilClipboard("frontend");
+});
+
 test("w i copies the agent's ID of the row that holds the focus", async () => {
   // Each group holds two agents, so the second agent row follows the first.
   const [first, second] = await agentPanes();
@@ -1953,6 +1967,86 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
   );
   await clickCtl("remove-workspace");
   await until(`!location.search.includes("workspace=")`);
+});
+
+test("view-set-stale-age dialog overrides config stale-days and resets back to config", async () => {
+  try {
+    // Open the Stale age dialog via M-x.
+    await press("M-x");
+    await type("view-set-stale-age");
+    await press("RET");
+    await until(`document.getElementById("stale-dialog")?.open === true`);
+    expect(await text("#stale-status")).toBe(
+      "Currently 7 days (from config.yaml).",
+    );
+    expect(
+      await js<boolean>(`document.getElementById("stale-reset").disabled`),
+    ).toBe(true);
+    expect(
+      await js<string>(`document.getElementById("stale-age-input").value`),
+    ).toBe("7d");
+
+    // Invalid input keeps the dialog open with an error.
+    await type("0h");
+    await press("RET");
+    expect(await isOpen("stale-dialog")).toBe(true);
+    expect(await text("#stale-error")).toContain("above 0");
+
+    // Valid input overrides the config value and updates the overview.
+    await press("C-x h");
+    await type("12h");
+    await press("RET");
+    await until(`document.getElementById("stale-dialog")?.open === false`);
+    await until(
+      `document.querySelector("#echo")?.textContent?.includes("Stale age set to 12 hours")`,
+    );
+
+    // + filter menu and stale chip reflect the override.
+    await openMenuOf("add-filter");
+    expect(await menuItems()).toContain(
+      "stale: hide the agents idle over 12 hours (overridden)",
+    );
+    await pick("stale");
+    await until(`location.search.includes("stale=hide")`);
+    expect(await text('[data-ctl="stale"]')).toBe("stale:hide > 12h ▾");
+
+    // Reopening the dialog shows the override and enables Reset to config.
+    await openMenuOf("stale");
+    await pick("Set stale age");
+    await until(`document.getElementById("stale-dialog")?.open === true`);
+    expect(await text("#stale-status")).toBe(
+      "Currently 12 hours (overriding config.yaml's 7 days).",
+    );
+    expect(
+      await js<boolean>(`document.getElementById("stale-reset").disabled`),
+    ).toBe(false);
+    // C-g closes the dialog without changing the override.
+    await press("C-g");
+    await until(`document.getElementById("stale-dialog")?.open === false`);
+
+    // M-x view-reset-stale-age resets back to config.yaml.
+    await press("M-x");
+    await type("view-reset-stale-age");
+    await press("RET");
+    await until(
+      `document.querySelector("#echo")?.textContent?.includes("Stale age reset to config (7 days)")`,
+    );
+    await until(
+      `document.querySelector('[data-ctl="stale"]')?.textContent === "stale:hide ▾"`,
+    );
+
+    await clickCtl("remove-stale");
+    await until(`!location.search.includes("stale=")`);
+  } finally {
+    await fetch(`${base}/api/settings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: base,
+      },
+      body: JSON.stringify({ staleDaysOverride: null }),
+    });
+  }
 });
 
 test("ama's menu switches the theme and compact rows, the chip line's buttons open the palette and the keys, and ⋯ opens the panel", async () => {
@@ -3893,6 +3987,85 @@ test("restart-all restarts the agents that offer Restart, and asks first when on
   } finally {
     await offer(pane.other, null);
     await session.reportAgent(pane.other, "omp", "idle");
+  }
+});
+
+test("config.yaml's overview.show-cache starts the prompt cache's pill on idle agents, t C switches it in the window, which keeps that across a reload, and M-x checks view-toggle-cache while it is on", async () => {
+  // A turn gives the record its last model call, from an hour's cache
+  // (src/runner/fake.ts).
+  await session.reportAgent(pane.other, "omp", "working");
+  await session.reportAgent(pane.other, "omp", "idle");
+  const pill = `document.querySelector('${rowOf(pane.other)} td.when .cache-pill')`;
+  const checked = async () => {
+    await press("M-x");
+    await type("view-toggle-cache");
+    const mark = await js<string | null>(
+      `[...document.querySelectorAll('#palette-list li[role="option"]')].find((li) => li.textContent.includes("view-toggle-cache"))?.getAttribute("aria-checked") ?? null`,
+    );
+    await press("C-g");
+    return mark;
+  };
+  /** Opens the overview again in this tab, after `script` runs on a page without it. */
+  const reopen = async (script = "") => {
+    const detour = new URL("/not-a-page", base).href;
+    await cdp("Page.navigate", { url: detour });
+    await until(`location.href === ${JSON.stringify(detour)}`);
+    await js(`${script};0`);
+    await cdp("Page.navigate", { url: base });
+    await until(
+      `document.querySelectorAll('#rows tr[data-key^="agent "]').length === 4`,
+    );
+  };
+  const saved = `JSON.parse(localStorage.getItem("herdr-dashboard-view") ?? "{}")`;
+
+  // On by default.
+  await until(`${pill}?.textContent === "cache 60m"`);
+  expect(await js<string>(`${pill}.title`)).toMatch(
+    /^Prompt cache warm until \d\d:\d\d$/,
+  );
+  // The blocked agent's turn made no call yet.
+  expect(
+    await js<boolean>(
+      `!document.querySelector('${rowOf(pane.blocked)} .cache-pill')`,
+    ),
+  ).toBe(true);
+  // The compact line keeps it before the age.
+  await press("t c");
+  await until(
+    `document.querySelector('${rowOf(pane.other)} .line .age .cache-pill')?.textContent === "cache 60m"`,
+  );
+  await press("t c");
+  expect(await checked()).toBe("true");
+  await press("t C");
+  await until(`!document.querySelector(".cache-pill")`);
+  expect(await checked()).toBe("false");
+  // localStorage keeps no switch: the window's memory does.
+  expect(await js<unknown>(`${saved}.showCache ?? null`)).toBe(null);
+  await reopen();
+  expect(await checked()).toBe("false");
+  expect(await js<boolean>(`!document.querySelector(".cache-pill")`)).toBe(
+    true,
+  );
+
+  // With show-cache: false, a new tab starts without the pill, also over a
+  // switch that an older page saved in localStorage.
+  await Bun.write(
+    CONFIG_FILE,
+    `${AGENT_COMMANDS}overview: {show-cache: false}\n`,
+  );
+  try {
+    await until(`${saved}.overview?.showCache === false`);
+    await reopen(
+      `sessionStorage.clear(); localStorage.setItem("herdr-dashboard-view", JSON.stringify({ ...${saved}, showCache: true }))`,
+    );
+    expect(await checked()).toBe("false");
+    expect(await js<boolean>(`!document.querySelector(".cache-pill")`)).toBe(
+      true,
+    );
+    await press("t C");
+    await until(`${pill}?.textContent === "cache 60m"`);
+  } finally {
+    await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
 });
 

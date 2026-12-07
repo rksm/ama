@@ -150,6 +150,9 @@ import { installPageLogCapture } from "./page-logs.ts";
 import { openPinList } from "./pin-list.ts";
 import { openQuota } from "./quota.ts";
 import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
+import { openRoutines } from "./routines.ts";
+import { askStartRoutine } from "./routines-forms.ts";
+import { openRoutine } from "./routines-open.ts";
 import { openSearch } from "./search.ts";
 import {
   refuseFrame,
@@ -228,6 +231,8 @@ const OPENS: Record<BufferKind, Open> = {
   "recently-closed": openClosed,
   stats: openStats,
   quota: openQuota,
+  routines: openRoutines,
+  routine: openRoutine,
   search: openSearch,
   notes: openNotes,
   status: openStatus,
@@ -1123,21 +1128,19 @@ export function followInOtherWindow(
 }
 
 /**
- * The log's q, as Emacs's quit-window: the window of `root` shows its
- * previous buffer, or else closes, unless it is the only window, and the
- * window after it in the order of C-x o takes the keys and, as the window
- * that showBeside split, the closed window's space.
+ * The log's q: the window of `root` closes, unless it is the only window,
+ * and the window after it in the order of C-x o takes the keys and, as the
+ * window that showBeside split, the closed window's space. The other
+ * windows keep what they show.
  */
 export function quitWindow(root: HTMLElement): void {
   const id = windowOf(root);
-  const window = id && windowById(id);
-  if (!id || !window) return;
+  if (!id || !windowById(id)) return;
   const next = otherWindow(layout, id);
   // The window after it, which the log was split off, gets its width back.
   const rest = deleteWindow(layout, id, next);
-  if (window.back.length || !rest) {
-    if (window.back.length) setWindows([previousBuffer(window)]);
-    else echo("This is the only window");
+  if (!rest) {
+    echo("This is the only window");
     return;
   }
   layout = rest;
@@ -1272,6 +1275,8 @@ const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
   "recently-closed": () => show(active, "/closed"),
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
+  routines: () => show(active, "/routines"),
+  "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),
   "switch-to-buffer-other-window": switchToBufferOtherWindow,

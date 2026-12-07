@@ -47,6 +47,8 @@ const KIND_SECTION: Record<BufferKind, string> = {
   "recently-closed": "Pages",
   stats: "Pages",
   quota: "Pages",
+  routines: "Pages",
+  routine: "Pages",
   search: "Pages",
   notes: "Pages",
   status: "Pages",
@@ -90,6 +92,14 @@ export function openBufferMenu(
       {
         label: "Quota",
         detail: "How much of the model accounts' limits is used",
+        chip: page,
+      },
+    ],
+    [
+      "/routines",
+      {
+        label: "Routines",
+        detail: "The routines' Ledger and their log book",
         chip: page,
       },
     ],

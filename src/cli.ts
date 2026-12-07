@@ -25,6 +25,7 @@ import {
   type ServerLogSource,
   type StatusClientInfo,
   type StatusMachineInfo,
+  type StatusRoutinesInfo,
   type StatusRunnerInfo,
   type StatusRunnersPage,
   type StatusServerInfo,
@@ -172,8 +173,9 @@ export const USAGE = `Usage:
 
   ama status [--machine LABEL] [--json] [--links] [--all-closed] [--url URL]
       Prints a summary of runtime status: live and last-good commits, active
-      issues, dashboard servers, remote machines, connected Ama desktop apps
-      and browser pages, internal subsystems, and agent runners, with each
+      issues, dashboard servers, remote machines, the routines' timers,
+      connected Ama desktop apps and browser pages, internal subsystems, and
+      agent runners, with each
       component's ama:log:... link. --machine filters to one machine (by
       label or ID), --all-closed also loads older closed runners, --links
       adds a copyable Markdown link list (including journal and unit
@@ -185,8 +187,8 @@ export const USAGE = `Usage:
       Reads a component's log from the dashboard. Pass any ama:log:... link
       directly (such as 'ama:log:runner:storm:quiet-otter-k7m2x?source=unit'),
       or a shorthand: server, server/MACHINE, runner/ID, runner/MACHINE/ID,
-      watch/MACHINE, live, live/MACHINE, app/ID, page/ID, subsystem/NAME, or
-      copilot|quota|auto|mcp. --source selects runner, unit, or merged for
+      routines, routines/MACHINE (the routines' tick), watch/MACHINE, live,
+      live/MACHINE, app/ID, page/ID, subsystem/NAME, or copilot|quota|auto|mcp. --source selects runner, unit, or merged for
       runners, or ring or journal for servers. --lines asks for N recent
       lines, --follow (-f) streams new entries over SSE, --json prints JSON
       (or NDJSON with --follow), and --raw keeps raw terminal escape codes
@@ -682,6 +684,8 @@ export function parseLogTarget(
     spec = { kind: "server", machine: machine ?? "local" };
   } else if (target === "live") {
     spec = { kind: "live", machine: machine ?? "local" };
+  } else if (target === "routines") {
+    spec = { kind: "routines", machine: machine ?? "local" };
   } else if (target === "watch") {
     if (!machine) {
       throw new Failure(
@@ -714,6 +718,9 @@ export function parseLogTarget(
     } else if (head === "live" && parts.length === 2 && parts[1]) {
       checkMachineConflict(parts[1], "live");
       spec = { kind: "live", machine: parts[1] };
+    } else if (head === "routines" && parts.length === 2 && parts[1]) {
+      checkMachineConflict(parts[1], "routines");
+      spec = { kind: "routines", machine: parts[1] };
     } else if (head === "app" && parts.length === 2 && parts[1]) {
       if (machine !== undefined)
         throw new Failure("--machine is not used for app logs", 2);
@@ -734,7 +741,7 @@ export function parseLogTarget(
       spec = { kind: "subsystem", name: parts[1] as StatusSubsystemName };
     } else {
       throw new Failure(
-        `unknown log target "${target}": pass an ama:log:... link or one of server, server/<machine>, runner/<id>, runner/<machine>/<id>, watch/<machine>, live, live/<machine>, app/<id>, page/<id>, subsystem/<name>, copilot, quota, auto, mcp`,
+        `unknown log target "${target}": pass an ama:log:... link or one of server, server/<machine>, runner/<id>, runner/<machine>/<id>, routines, routines/<machine>, watch/<machine>, live, live/<machine>, app/<id>, page/<id>, subsystem/<name>, copilot, quota, auto, mcp`,
         2,
       );
     }
@@ -1499,6 +1506,8 @@ export function filterStatusByMachine(
     issues,
     servers: matchedServers,
     machines: matchedMachines,
+    // A newer ama than the dashboard finds no routines in its snapshot.
+    routines: (snapshot.routines ?? []).filter((r) => ids.has(r.machine)),
     clients: isLocal ? snapshot.clients : [],
     subsystems: isLocal ? snapshot.subsystems : [],
     runners,
@@ -1568,6 +1577,20 @@ export function statusMarkdown(
     }
   }
 
+  const routines = snapshot.routines ?? [];
+  if (routines.length > 0) {
+    lines.push(
+      "",
+      "## Routines' timers",
+      "",
+      "| Machine | Timer | Last tick | Errors (24 h) | Log |",
+      "|---|---|---|---|---|",
+    );
+    for (const r of routines) {
+      lines.push(formatRoutinesRow(r, now));
+    }
+  }
+
   if (snapshot.clients.length > 0) {
     lines.push(
       "",
@@ -1629,6 +1652,11 @@ export function statusMarkdown(
       lines.push(`- ${markdownLink(`watch ${m.label}`, m.watchLogLink)}`);
       lines.push(`- ${markdownLink(`live ${m.label}`, m.liveLogLink)}`);
     }
+    for (const r of routines.filter((r) => r.unit !== null)) {
+      lines.push(
+        `- ${markdownLink(`routines' timer ${r.machine}`, r.logLink)}`,
+      );
+    }
     for (const c of snapshot.clients) {
       lines.push(`- ${markdownLink(`${c.kind} ${c.id}`, c.logLink)}`);
     }
@@ -1669,6 +1697,24 @@ function formatServerRow(s: StatusServerInfo): string {
     formatMetrics(s.metrics),
     String(s.errorCount),
     codeSpan(s.logLink),
+  ];
+  return `| ${row.map(cell).join(" | ")} |`;
+}
+
+function formatRoutinesRow(r: StatusRoutinesInfo, now: number): string {
+  const name = r.local ? `${r.machine} (local)` : r.machine;
+  if (r.unit === null) {
+    return `| ${[name, "not set up", "—", "—", "—"].map(cell).join(" | ")} |`;
+  }
+  const last = [r.lastAt !== null ? age(r.lastAt, now) : null, r.lastResult]
+    .filter(Boolean)
+    .join(" · ");
+  const row = [
+    name,
+    r.active ? "active" : "inactive",
+    last || "—",
+    String(r.errorCount),
+    codeSpan(r.logLink),
   ];
   return `| ${row.map(cell).join(" | ")} |`;
 }

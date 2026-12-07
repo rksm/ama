@@ -15,5 +15,6 @@ done
 echo "schema: $(cat "$schema")" >> "$log"
 echo "stdin: $(cat)" >> "$log"
 printf '%s' "$FAKE_CODEX_OUTPUT" > "$out"
+echo '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":5}}'
 echo "fake codex error" >&2
 exit "${FAKE_CODEX_EXIT:-0}"

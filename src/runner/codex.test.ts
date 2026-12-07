@@ -130,10 +130,16 @@ test("a new thread is named before the first prompt, and a turn ends", async () 
     "activity",
     "text",
     "context",
+    "cache",
     "turn-end",
   ]);
   expect(events[3]).toEqual({ type: "activity", activity: "working" });
   expect(events[5]).toMatchObject({ type: "text", text: "one" });
+  // Codex's input tokens hold the cached ones.
+  expect(events[7]).toEqual({
+    type: "cache",
+    call: { prompt: 13660, read: 8192, life: null },
+  });
 
   await adapter.stop();
   await until((e) => e.type === "exit");
@@ -149,14 +155,77 @@ test("a message that the adapter cannot read is logged and skipped", async () =>
   await adapter.stop();
 });
 
+test("a new thread from /clear reports its first call, though it bills less than the old thread", async () => {
+  // new-thread.jsonl, then Codex's /new and a turn of 5,000 input tokens in
+  // the new thread.
+  const lines = (
+    await readFile(
+      new URL("fixtures/codex/new-thread.jsonl", import.meta.url),
+      "utf8",
+    )
+  )
+    .trim()
+    .split("\n");
+  const renamed = (line: string) =>
+    line
+      .replaceAll(THREAD, "01a1eefd-0000-7000-8000-000000000002")
+      .replaceAll(
+        "01a1eefd-94dd-7ea0-90d4-ee9c07500f57",
+        "01a1eefd-0000-7000-8000-000000000003",
+      );
+  const turn = lines.slice(8).map((line) => {
+    const entry = JSON.parse(renamed(line));
+    const usage = entry.msg.params?.tokenUsage;
+    for (const part of usage ? [usage.total, usage.last] : []) {
+      part.inputTokens = 5000;
+      part.cachedInputTokens = 0;
+    }
+    return JSON.stringify(entry);
+  });
+  const dir = await mkdtemp(join(tmpdir(), "codex-clear-"));
+  const file = join(dir, "clear.jsonl");
+  await writeFile(
+    file,
+    [
+      ...lines,
+      JSON.stringify({ dir: "in", msg: { id: 2, method: "thread/start" } }),
+      ...lines.slice(6, 8).map(renamed),
+      JSON.stringify({
+        dir: "in",
+        msg: { id: 90, method: "thread/unsubscribe" },
+      }),
+      JSON.stringify({ dir: "out", msg: { id: 90, result: {} } }),
+      ...turn,
+    ].join("\n"),
+  );
+  try {
+    const { adapter, events, until } = await replay(file);
+    await adapter.prompt({ text: "Reply with the word one.", images: [] });
+    await until((e) => e.type === "turn-end");
+    await adapter.clear();
+    await adapter.prompt({ text: "Reply with the word one.", images: [] });
+    await until((e) => e.type === "turn-end", 2);
+    expect(events.filter((e) => e.type === "cache")).toEqual([
+      { type: "cache", call: { prompt: 13660, read: 8192, life: null } },
+      { type: "cache", call: { prompt: 5000, read: 0, life: null } },
+    ]);
+    await adapter.stop();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a resume continues the thread without loading its turns", async () => {
-  const { adapter, events, sent } = await replay("resume-thread", {
+  const { adapter, events, sent, until } = await replay("resume-thread", {
     from: from(false),
   });
   const resume = sent()[2];
   expect(resume.method).toBe("thread/resume");
   expect(resume.params).toMatchObject({ threadId: THREAD, excludeTurns: true });
   expect(events[0]).toMatchObject({ conversation: { value: THREAD } });
+  // The usage that the resume repeats is no new model call.
+  await until((e) => e.type === "context");
+  expect(events.some((e) => e.type === "cache")).toBe(false);
   await adapter.stop();
 });
 
@@ -761,6 +830,14 @@ test("/compact compacts, and its turn is no turn of the agent", async () => {
   await until((e) => e.type === "activity" && e.activity === "idle", 2);
   expect(sent().at(-1).method).toBe("thread/compact/start");
   expect(events.slice(before).map((e) => e.type)).not.toContain("turn-end");
+  // One event per billed call: a turn's start repeats the usage before it,
+  // and the compaction's last update bills nothing.
+  await until((e) => e.type === "context", 5);
+  expect(events.filter((e) => e.type === "cache")).toEqual([
+    { type: "cache", call: { prompt: 13695, read: 0, life: null } },
+    { type: "cache", call: { prompt: 13795, read: 0, life: null } },
+    { type: "cache", call: { prompt: 13896, read: 13568, life: null } },
+  ]);
   await adapter.stop();
 });
 

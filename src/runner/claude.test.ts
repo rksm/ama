@@ -227,6 +227,110 @@ test("a new conversation gets its ID from the adapter, before the first prompt",
   expect(events.at(-1)).toEqual({ type: "exit", code: 0, signal: null });
 });
 
+test("a routine's guard reaches Claude: its sandbox and settings over every settings file, and its limits", async () => {
+  const guard = {
+    sandbox: { enabled: true, network: { allowedDomains: ["a.com"] } },
+    settings: { permissions: { deny: ["Edit(//x/watch)"] } },
+    maxTurns: 3,
+    maxBudgetUsd: 0.5,
+  };
+  const { adapter } = await start(await lines([[1, 7]]), null, "acceptEdits", {
+    guard,
+    env: {
+      GEMINI_API_KEY: "k",
+      ANTHROPIC_AUTH_TOKEN: "t",
+      LC_TIME: "C",
+      AMA_SESSION: "s",
+      AMA_ROUTINE_OUTBOX: "/state/routines/r/runs/1/outbox",
+      __HM_SESS_VARS_SOURCED: "1",
+    },
+  });
+  const all = await args();
+  // No settings file and no MCP server, so no hook, rule, or server of the
+  // folder or of the profile's config folder.
+  expect(all).toEqual(
+    expect.arrayContaining([
+      "--setting-sources=",
+      "--strict-mcp-config",
+      "--max-turns=3",
+      "--max-budget-usd=0.5",
+    ]),
+  );
+  const settings = JSON.parse(all[all.indexOf("--settings") + 1] as string);
+  const { credentials, ...sandbox } = settings.sandbox;
+  expect({ ...settings, sandbox }).toEqual({
+    ...guard.settings,
+    // The SDK adds failIfUnavailable to an enabled sandbox.
+    sandbox: { ...guard.sandbox, failIfUnavailable: true },
+  });
+  // Commands see no key of the environment, but a shell's own variables,
+  // ama's session, the run's outbox, and the mark that keeps the shell from
+  // setting another session.
+  const hidden = credentials.envVars.map((v: { name: string }) => v.name);
+  expect(hidden).toEqual(
+    expect.arrayContaining(["GEMINI_API_KEY", "ANTHROPIC_AUTH_TOKEN"]),
+  );
+  for (const name of [
+    "LC_TIME",
+    "AMA_SESSION",
+    "AMA_ROUTINE_OUTBOX",
+    "__HM_SESS_VARS_SOURCED",
+  ]) {
+    expect(hidden).not.toContain(name);
+  }
+  await adapter.stop();
+});
+
+test("a guard outside the sandbox leaves the settings files and limits only the dollars", async () => {
+  const guard = {
+    sandbox: null,
+    settings: null,
+    maxTurns: null,
+    maxBudgetUsd: 2,
+  };
+  const { adapter } = await start(await lines([[1, 7]]), null, "acceptEdits", {
+    guard,
+  });
+  const all = await args();
+  expect(all).toEqual(
+    expect.arrayContaining([
+      "--setting-sources=user,project,local",
+      "--max-budget-usd=2",
+    ]),
+  );
+  expect(all).not.toContain("--strict-mcp-config");
+  expect(all.some((arg) => arg.startsWith("--max-turns"))).toBe(false);
+  await adapter.stop();
+});
+
+test("a turn that a limit ended leaves a note", async () => {
+  const all = (await readFile(join(FIXTURES, "turns.jsonl"), "utf8")).split(
+    "\n",
+  );
+  for (const { subtype, note } of [
+    {
+      subtype: "error_max_turns",
+      note: "Claude stopped the turn at its limit of turns",
+    },
+    {
+      subtype: "error_max_budget_usd",
+      note: "Claude stopped at its budget of dollars, and takes no more turns until it starts again",
+    },
+  ]) {
+    const result = {
+      ...JSON.parse(all[6] as string),
+      subtype,
+      is_error: true,
+      errors: ["the limit"],
+    };
+    const { adapter, events } = await start(await lines([[1, 6]], result));
+    await adapter.prompt(text("What color is this image? Answer in one word."));
+    await until(() => count(events, "turn-end") === 1);
+    expect(events).toContainEqual({ type: "note", text: note });
+    await adapter.stop();
+  }
+});
+
 test("a start in bypassPermissions keeps canUseTool, without the SDK's warning that it never runs", async () => {
   // Claude asks AskUserQuestion through canUseTool in that mode, and
   // permissions and ExitPlanMode after a switch of mode (E2).
@@ -442,14 +546,24 @@ test("each turn works from its init to its result, with the main thread's tool c
   const turns = events.filter((e) => e.type !== "mcp-issues");
   expect(turns.slice(2).map((e) => e.type)).toEqual([
     "activity",
+    "cache",
     "turn-end",
     "activity",
+    "cache",
     "call-start",
     "call-end",
+    "cache",
     "turn-end",
   ]);
-  expect(turns[4]).toEqual({ type: "activity", activity: "working" });
-  expect(turns[5]).toEqual({
+  // One per model call of the main thread, though Claude sends a message
+  // per content block. The recorded calls asked for the 5-minute cache.
+  expect(turns.filter((e) => e.type === "cache")).toEqual([
+    { type: "cache", call: { prompt: 19169, read: 0, life: 300 } },
+    { type: "cache", call: { prompt: 19230, read: 15866, life: 300 } },
+    { type: "cache", call: { prompt: 19448, read: 19228, life: 300 } },
+  ]);
+  expect(turns[5]).toEqual({ type: "activity", activity: "working" });
+  expect(turns[7]).toEqual({
     type: "call-start",
     call: {
       tool: "Bash",

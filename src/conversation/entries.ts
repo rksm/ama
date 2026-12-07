@@ -9,6 +9,7 @@
 //
 // The page imports this file, so it uses no Bun or DOM APIs.
 
+import type { Miss } from "./cache.ts";
 import type { MergeMarker } from "./marker.ts";
 
 /**
@@ -120,10 +121,11 @@ export type Item = { time: string | null } & (
   | { kind: "rewind"; after: number }
   /**
    * A mark in the conversation: a compaction (`text` holds the summary), an
-   * interruption, a new session, a harness switch, or a merge's markers
-   * (marker.ts). A merge's opening divider, "Merged from <name>", carries the
+   * interruption, a local command's output, a new session, a harness switch,
+   * or a merge's markers (marker.ts). A merge's opening divider, "Merged from <name>", carries the
    * merge, and its text is the body of a merge as a prompt. The end of a
    * merge of turns as history is a divider with `mergeEnd`, the merge's ID.
+   * No parser makes a cache miss's divider: the reader does (misses.ts).
    */
   | {
       kind: "divider";
@@ -131,12 +133,16 @@ export type Item = { time: string | null } & (
       text: string;
       merge?: Merge;
       mergeEnd?: string;
+      /** A model call that read less from the cache than it could (misses.ts). */
+      miss?: CacheMiss;
       /**
        * For a merge as a prompt, the prompt's ID and whether the agent took
        * it in during a turn, as a prompt's (a fork's cut names the ID).
        */
       id?: string;
       absorbed?: boolean;
+      /** The text is Markdown, as a local command's output, such as Claude Code's /context. */
+      markdown?: true;
     }
   /**
    * Context the agent's program injected: system reminders, hook output,
@@ -174,6 +180,8 @@ export type Item = { time: string | null } & (
  * tokens that it wrote. `id` names the call where several lines repeat its
  * counts, as Claude's lines of one message do: the last one counts. `cost`
  * is the harness's own price of the call in dollars, which only Pi records.
+ * `life` is how long the cache lives, in seconds, as the call's writes asked
+ * for it (claudeLife in cache.ts); only Claude's lines name it.
  */
 export type Spent = {
   id?: string;
@@ -184,7 +192,15 @@ export type Spent = {
   cacheWrite: number;
   output: number;
   cost?: number;
+  life?: number;
 };
+
+/**
+ * A cache miss as its divider carries it: the core rule's miss (cache.ts),
+ * the call's model when known, and whether the call wrote to the cache, so
+ * the page can price the lost tokens (lostCost).
+ */
+export type CacheMiss = Miss & { model: string | null; wrote: boolean };
 
 /**
  * A merge as its opening divider carries it (marker.ts). `as` says how the

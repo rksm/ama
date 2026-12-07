@@ -40,6 +40,7 @@ export interface LogChunk {
 export type LogKind =
   | "runner"
   | "server"
+  | "routines"
   | "watch"
   | "live"
   | "app"
@@ -53,6 +54,7 @@ export type LogSource =
   | "merged"
   | "ring"
   | "journal"
+  | "routines"
   | "watch"
   | "live"
   | "app"
@@ -83,6 +85,20 @@ export interface MachineServiceProbe {
   startedAt: number | null;
 }
 
+/** The routines' timer of a machine (ROUTINES.org, "The tick's log"), as its probe reports it. */
+export interface RoutinesProbe {
+  /** The tick's systemd unit or launchd label. */
+  unit: string;
+  /** Whether the timer starts the tick each minute. */
+  active: boolean;
+  /** When the last tick started, or null where the service manager does not say (macOS). */
+  lastAt: number | null;
+  /** How the last tick ended: "running", "ok", "exit N", or systemd's result, or null before the first. */
+  lastResult: string | null;
+  /** Error-level lines of the tick's log in the last 24 hours. */
+  errors: number;
+}
+
 /** Lightweight runtime snapshot gathered locally or via `ama machine-status` over SSH. */
 export interface MachineProbe {
   platform: string;
@@ -98,6 +114,8 @@ export interface MachineProbe {
   runnerUnitErrorAt?: Record<string, number>;
   /** Error-level entries counted in the machine's dashboard OS service log. */
   serviceErrors?: number;
+  /** The routines' timer, or null where none is set up. A machine with older ama leaves it out. */
+  routines?: RoutinesProbe | null;
 }
 
 /** Kinds of health issues surfaced in /status and the ambient health badge. */
@@ -140,6 +158,20 @@ export interface StatusServerInfo {
   errorCount: number;
   logLink: string;
   note?: string | null;
+}
+
+/** The routines' timer of one machine, on /status and in ama status. */
+export interface StatusRoutinesInfo {
+  machine: string;
+  local: boolean;
+  /** The tick's unit, or null where the machine has no routines' timer. */
+  unit: string | null;
+  active: boolean;
+  lastAt: number | null;
+  lastResult: string | null;
+  /** Error-level lines of the tick's log in the last 24 hours. */
+  errorCount: number;
+  logLink: string;
 }
 
 /** Machine runtime summary: SSH watch, live sync, and OS metrics. */
@@ -235,6 +267,8 @@ export interface StatusSnapshot {
   issues: HealthIssue[];
   servers: StatusServerInfo[];
   machines: StatusMachineInfo[];
+  /** The routines' timer of each machine whose probe knows it. */
+  routines: StatusRoutinesInfo[];
   clients: StatusClientInfo[];
   subsystems: StatusSubsystemInfo[];
   runners: StatusRunnerInfo[];

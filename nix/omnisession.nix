@@ -11,15 +11,15 @@ let
   sources = {
     x86_64-linux = {
       target = "linux-x86_64";
-      hash = "sha256-atCEmmRCLo4tmw6V3JmuUIlhEKC5Ze9dOCXMyTUOycE=";
+      hash = "sha256-x6fCdJVhddKimRg2B3YFaa/Z/Vo6vShNiDvHljsB0os=";
     };
     aarch64-linux = {
       target = "linux-aarch64";
-      hash = "sha256-Ufrb+xJ9RKvU9kZi1fTCVPa+GBpFTN1hs6JnpqZeJoM=";
+      hash = "sha256-EEBIvsHIg6q7M7lvmw1xAxTlW6dUBFmb6dSe5lHUghU=";
     };
     aarch64-darwin = {
       target = "darwin-aarch64";
-      hash = "sha256-l2cDonQZM70jnyD8DCObY28sjzZBGIU3chgzsrNJZGA=";
+      hash = "sha256-EHJuX/bHW/rWMImtUuN2j3nt8N2hUHqYlJfOeK6q1B0=";
     };
   };
   source =
@@ -28,7 +28,7 @@ let
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "omnisession";
-  version = "0.10.7";
+  version = "0.10.8";
 
   src = fetchurl {
     url = "https://github.com/bvolpato/omnisession/releases/download/v${finalAttrs.version}/omni-${source.target}.tar.gz";

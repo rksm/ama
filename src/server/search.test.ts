@@ -118,7 +118,7 @@ function setup() {
     status: "working" as const,
   };
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "alpha", number: 1 }],
+    workspaces: [{ id: "w1", label: "alpha", number: 1, folder: "/work" }],
     agents: [open],
   });
   store.setSummary(summaryKey("local", open), summary("Fixes the deploy."));

@@ -14,7 +14,9 @@ import type { HarnessProcess } from "./held.ts";
 import type { HarnessSpec } from "./holder.ts";
 import type {
   Activity,
+  CacheCall,
   Conversation,
+  Guard,
   Harness,
   RequestKind,
   RequestQuestion,
@@ -67,6 +69,8 @@ export interface AdapterOptions {
   model: string | null;
   effort: string | null;
   permissionMode: string | null;
+  /** A routine's walls and limits, which only the Claude adapter knows. */
+  guard?: Guard;
   /** Gets every event, in order. */
   onEvent: (event: AdapterEvent) => void;
   /** A line for the runner's log, such as the harness's stderr. */
@@ -166,6 +170,11 @@ export type AdapterEvent =
   | { type: "call-start"; call: ToolCall }
   | { type: "call-end"; harnessId: string }
   | { type: "context"; tokens: number; window: number }
+  /**
+   * A model call of the agent's own conversation, not of a sub-agent's, for
+   * the prompt cache's state. The runner stamps its time.
+   */
+  | { type: "cache"; call: Omit<CacheCall, "at"> }
   /**
    * The session's accumulated cost and tokens, as Pi's `get_session_stats`
    * reports it, or null when zero.

@@ -156,6 +156,11 @@ export interface Config {
     /** Whether a conversation opens with its thinking shown (t T switches it). */
     showThinking: boolean;
   };
+  /** The overview section. */
+  overview: {
+    /** Whether the overview starts with the prompt cache's pill on idle agents (t C switches it). */
+    showCache: boolean;
+  };
   /** The AI summaries: the provider, how Codex runs, and the instructions that lead an agent's summary prompt (see src/ai/summary.ts). */
   summaries: {
     provider: (typeof PROVIDERS)[number];
@@ -270,6 +275,31 @@ export interface Config {
    * "Config and ama app").
    */
   app: AppSettings;
+  /**
+   * This machine's routines (ROUTINES.org). share is the percent of each
+   * quota pool's week that they may take together (D20, D35). The messages to Robert go
+   * through one Telegram bot and one chat (D5, D18): the bot's token is in
+   * tokenFile, which /etc/nixos places, and no bot means no send. Beyond
+   * messagesPerDay a day, a message waits for the digest, but a question
+   * or an urgent event does not (P15). dashboard is the dashboard's tailnet
+   * address for the messages' links (P23), or null for none. approver is
+   * the model and the effort that approve a run's script change (D14,
+   * D37), or null, which sends each request to Robert (P25). keeper is
+   * how a new keeper starts where its command names no flag; a null key
+   * keeps the profile claude, or the profile's own model and effort.
+   */
+  routines: {
+    share: number;
+    telegram: { tokenFile: string | null; chat: string | null };
+    messagesPerDay: number;
+    dashboard: string | null;
+    approver: { model: string; effort: string } | null;
+    keeper: {
+      profile: string | null;
+      model: string | null;
+      effort: string | null;
+    };
+  };
 }
 
 /** A model's price in dollars per million tokens: read fresh, read from the cache, written to the cache, and written. */
@@ -293,6 +323,7 @@ export const DEFAULT_CONFIG: Config = {
     showTools: true,
     showThinking: true,
   },
+  overview: { showCache: true },
   summaries: {
     provider: "codex",
     ...DEFAULT_CODEX,
@@ -315,6 +346,8 @@ export const DEFAULT_CONFIG: Config = {
     closed: {},
     stats: {},
     quota: {},
+    routines: {},
+    "routines-log": {},
     search: {},
     notes: {},
     status: {},
@@ -354,6 +387,14 @@ export const DEFAULT_CONFIG: Config = {
     url: null,
     spellcheck: ["en-US", "de-DE"],
   },
+  routines: {
+    share: 10,
+    telegram: { tokenFile: null, chat: null },
+    messagesPerDay: 10,
+    dashboard: null,
+    approver: null,
+    keeper: { profile: null, model: null, effort: null },
+  },
 };
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
@@ -371,6 +412,8 @@ export function parseConfig(text: string): Config {
       config.maxWidth = parseMaxWidth(value, problems);
     } else if (key === "conversation") {
       config.conversation = parseConversation(value, problems);
+    } else if (key === "overview") {
+      config.overview = parseOverview(value, problems);
     } else if (key === "summaries") {
       config.summaries = parseSummaries(value, problems);
     } else if (key === "reply") {
@@ -469,6 +512,8 @@ export function parseConfig(text: string): Config {
       config.quota = parseQuota(value, problems);
     } else if (key === "app") {
       config.app = parseApp(value, problems);
+    } else if (key === "routines") {
+      config.routines = parseRoutines(value, problems);
     } else {
       problems.push(`unknown key ${JSON.stringify(key)}`);
     }
@@ -488,6 +533,11 @@ export function parseConfig(text: string): Config {
   )
     problems.push(
       `clippy-profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(config.clippyProfile)}`,
+    );
+  const keeperProfile = config.routines.keeper.profile;
+  if (keeperProfile !== null && !Object.hasOwn(config.profiles, keeperProfile))
+    problems.push(
+      `routines.keeper.profile must name a profile: ${Object.keys(config.profiles).join(", ")}, not ${JSON.stringify(keeperProfile)}`,
     );
   if (config.metaRepo !== null && !Object.hasOwn(config.profiles, "meta"))
     problems.push(
@@ -628,6 +678,117 @@ function parseQuota(value: unknown, problems: string[]): Config["quota"] {
   return quota;
 }
 
+/** The routines section. A missing key keeps its default. */
+function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
+  const defaults = DEFAULT_CONFIG.routines;
+  const routines = {
+    ...defaults,
+    telegram: { ...defaults.telegram },
+    keeper: { ...defaults.keeper },
+  };
+  if (value === null) return routines;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("routines must hold keys, such as messages-per-day: 10");
+    return routines;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "share") {
+      if (typeof v === "number" && v >= 0 && v <= 100) routines.share = v;
+      else
+        problems.push(
+          `routines.share must be a percent from 0 to 100, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "telegram") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          "routines.telegram must hold keys, such as token-file: /run/secrets/telegram",
+        );
+        continue;
+      }
+      for (const [k, w] of Object.entries(v)) {
+        if (k === "token-file") {
+          if (w === null || (typeof w === "string" && /^(\/|~\/)./.test(w)))
+            routines.telegram.tokenFile = w;
+          else
+            problems.push(
+              `routines.telegram.token-file must be an absolute path or one from ~/, or null, not ${JSON.stringify(w)}`,
+            );
+        } else if (k === "chat") {
+          // YAML reads a chat's ID as a number; Telegram takes it as text too.
+          if (w === null) routines.telegram.chat = null;
+          else if (Number.isSafeInteger(w)) routines.telegram.chat = String(w);
+          else if (typeof w === "string" && /^(-?\d+|@\w+)$/.test(w))
+            routines.telegram.chat = w;
+          else
+            problems.push(
+              `routines.telegram.chat must be a chat's ID, such as 123456789, or null, not ${JSON.stringify(w)}`,
+            );
+        } else problems.push(`unknown key "routines.telegram.${k}"`);
+      }
+    } else if (key === "messages-per-day") {
+      if (Number.isSafeInteger(v) && (v as number) >= 0)
+        routines.messagesPerDay = v as number;
+      else
+        problems.push(
+          `routines.messages-per-day must be a whole number from 0 on, such as 10, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "dashboard") {
+      if (
+        v === null ||
+        (typeof v === "string" && /^https:\/\/[^/\s]+$/.test(v))
+      )
+        routines.dashboard = v;
+      else
+        problems.push(
+          `routines.dashboard must be the dashboard's https address without a path, such as https://storm.example.ts.net:8443, or null, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "approver") {
+      const a = v as Record<string, unknown> | null;
+      if (a === null) routines.approver = null;
+      else if (
+        typeof a === "object" &&
+        !Array.isArray(a) &&
+        Object.keys(a).sort().join() === "effort,model" &&
+        typeof a.model === "string" &&
+        /^[\w.:/-]+$/.test(a.model) &&
+        typeof a.effort === "string" &&
+        /^\w+$/.test(a.effort)
+      )
+        routines.approver = { model: a.model, effort: a.effort };
+      else
+        problems.push(
+          `routines.approver must hold a model and an effort, such as model: opus and effort: high, or be null, not ${JSON.stringify(v)}`,
+        );
+    } else if (key === "keeper") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.keeper must hold keys, such as model: opus and effort: medium, or be null, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      // The profile must name one of the profiles, checked in parseConfig.
+      const patterns = {
+        profile: /^\S+$/,
+        model: /^[\w.:/-]+$/,
+        effort: /^\w+$/,
+      };
+      for (const [k, w] of Object.entries(v)) {
+        if (k !== "profile" && k !== "model" && k !== "effort")
+          problems.push(`unknown key "routines.keeper.${k}"`);
+        else if (w === null || (typeof w === "string" && patterns[k].test(w)))
+          routines.keeper[k] = w;
+        else
+          problems.push(
+            `routines.keeper.${k} must be one word or null, not ${JSON.stringify(w)}`,
+          );
+      }
+    } else problems.push(`unknown key "routines.${key}"`);
+  }
+  return routines;
+}
+
 /** The max-width section: for each page, a whole number of pixels or none. A missing key keeps its default. */
 function parseMaxWidth(value: unknown, problems: string[]): MaxWidth {
   const maxWidth = { ...DEFAULT_CONFIG.maxWidth };
@@ -762,6 +923,25 @@ function parseConversation(
     }
   }
   return conversation;
+}
+
+/** The overview section. A missing key keeps its default. */
+function parseOverview(value: unknown, problems: string[]): Config["overview"] {
+  const overview = { ...DEFAULT_CONFIG.overview };
+  if (value === null) return overview;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    problems.push("overview must hold keys, such as show-cache: false");
+    return overview;
+  }
+  for (const [key, v] of Object.entries(value)) {
+    if (key === "show-cache") {
+      if (typeof v === "boolean") overview.showCache = v;
+      else problems.push("overview.show-cache must be true or false");
+    } else {
+      problems.push(`unknown key "overview.${key}"`);
+    }
+  }
+  return overview;
 }
 
 /** The conversation section's column: whole numbers of pixels. A missing key keeps its default. */

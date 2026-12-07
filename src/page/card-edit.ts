@@ -16,7 +16,14 @@
 
 import type { TodoWords } from "../shared/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
-import { measureField } from "./avy-ui.ts";
+import {
+  alignInlineEditor,
+  blurEditor,
+  type EditAnchor,
+  editorAnchor,
+  focusEditor,
+  type ReadingArea,
+} from "./edit-place.ts";
 import { ACCEPT_BUTTON } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import type { Draft } from "./new-note.ts";
@@ -44,33 +51,20 @@ const PAUSE_MS = 300;
 /** The text's padding in the box. */
 const PADDING = "6px 8px";
 
-/** The window's top of the character at `pos` in the editor, or null where it does not show. */
-export function topOf(editor: TextEditor, pos: number): number | null {
-  const { rangeOf } = measureField(editor.box);
-  const range =
-    pos < editor.box.value.length
-      ? rangeOf([pos, pos + 1])
-      : pos > 0
-        ? rangeOf([pos - 1, pos])
-        : null;
-  return range?.getClientRects()[0]?.top ?? null;
-}
-
 export interface CardEdit {
   /** The key of the card with the edit, or null. */
   key(): string | null;
   /**
    * Opens the edit in the card `card`, whose note's text was `start` when
    * the edit began, with `text` and the selection in it, and `send` for its
-   * accept. With `y`, the cursor's line goes to that top in the window
-   * (D19).
+   * accept. With `anchor`, that place's line goes to its viewport height (D19).
    */
   open(
     key: string,
     card: HTMLElement,
     saved: Omit<SavedCardEdit, "key">,
     send: SendEdit,
-    y?: number | null,
+    anchor?: EditAnchor | null,
   ): void;
   /** C-c C-c: sends the edit, and ends it once the file has it. */
   accept(): Promise<void>;
@@ -86,19 +80,24 @@ export interface CardEdit {
 export function createCardEdit(options: {
   /**
    * The edit ended: the card shows its note again, with `wrote` as its text
-   * when the accept wrote it, and the cursor at `pos` of that text, whose
-   * line stood at `y` in the window.
+   * when the accept wrote it, and `cursor` and `anchor` as places in `text`.
    */
   ended: (
     key: string,
-    end: { pos: number; y: number | null; wrote: string | null },
+    end: {
+      text: string;
+      cursor: number;
+      anchor: EditAnchor | null;
+      wrote: string | null;
+    },
   ) => void;
   /** A pause after a change, and the end: the window keeps the edit, or with null nothing. */
   keep: (saved: SavedCardEdit | null) => void;
   /** The tallest that the box gets, in pixels. */
   tallest: () => number;
-  /** Scrolls the window's text by `dy` pixels. */
-  scrollBy: (dy: number) => void;
+  /** The element that scrolls around the cards, and its reading area. */
+  scroller: HTMLElement;
+  area: () => ReadingArea;
   /** The TODO words of a file without a #+TODO line. */
   todo: () => TodoWords;
   signal: AbortSignal;
@@ -140,20 +139,22 @@ export function createCardEdit(options: {
   function end(wrote: string | null, message: string): void {
     if (!edit) return;
     const { key, editor, host } = edit;
-    const box = editor.box;
-    const pos =
-      box.selectionDirection === "backward"
-        ? box.selectionStart
-        : box.selectionEnd;
-    const y = topOf(editor, pos);
+    const text = editor.box.value;
+    const from = editorAnchor(editor, options.area());
     clearTimeout(edit.pause);
     edit.drawn.disconnect();
     edit = null;
+    blurEditor(host);
     editor.reset();
     editor.destroy();
     host.remove();
     options.keep(null);
-    options.ended(key, { pos, y, wrote });
+    options.ended(key, {
+      text,
+      cursor: from.cursor,
+      anchor: from.anchor,
+      wrote,
+    });
     if (message) say(message);
   }
   signal.addEventListener("abort", () => {
@@ -166,11 +167,7 @@ export function createCardEdit(options: {
 
   function focus(): void {
     const box = edit?.editor.box;
-    if (!box) return;
-    // A modal dialog that gave the focus back from a key's handler leaves
-    // the field without typed text (AGENTS.md, "Lessons"): a blur mends it.
-    box.blur();
-    box.focus({ preventScroll: true });
+    if (box) focusEditor(box);
   }
 
   function snapshot(): SavedCardEdit | null {
@@ -187,7 +184,7 @@ export function createCardEdit(options: {
 
   return {
     key: () => edit?.key ?? null,
-    open(key, card, saved, send, y) {
+    open(key, card, saved, send, anchor) {
       if (edit) return;
       const host = document.createElement("div");
       host.className = "card-edit text-editor";
@@ -239,8 +236,8 @@ export function createCardEdit(options: {
       editor.fit();
       focus();
       editor.box.setSelectionRange(...saved.selection);
-      const at = y == null ? null : topOf(editor, saved.selection[1]);
-      if (y != null && at !== null) options.scrollBy(at - y);
+      if (anchor)
+        alignInlineEditor(editor, anchor, options.scroller, options.area());
       say(
         saved.draft
           ? "C-c C-c writes the note, ESC or C-c C-k drops it, C-c C-w picks its file"

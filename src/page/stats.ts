@@ -15,8 +15,10 @@
 // share of the agents that show. Each window on it builds a view with its
 // own DOM, selection, and scroll.
 
+import type { Cause } from "../conversation/cache.ts";
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { routineAddress } from "../view/routines.ts";
 import {
   agentAgeByDimension,
   agentAgeInSpan,
@@ -28,21 +30,28 @@ import {
   aliveIntervals,
   aliveNow,
   buckets,
+  CAUSES,
+  type CommandGroup,
+  commandBreakdown,
   concurrencyOver,
   DEFAULT_FILTER,
   DIMENSION_IDS,
   DIMENSIONS,
   type Dimension,
+  type DimensionTopTools,
   fmt,
   groupBy,
   intervalStats,
+  lostOf,
   MEASURES,
   type Measure,
   type MeasureId,
+  missesOf,
   OTHER,
   openAgentAgeStats,
   own,
   parseStatsQuery,
+  perBucket,
   RANGES,
   readTurns,
   type Span,
@@ -57,7 +66,11 @@ import {
   spanLabel,
   spanOf,
   statsQuery,
+  type ToolBreakdown,
   toggled,
+  toolBreakdown,
+  topCommandsByDimension,
+  topToolsByDimension,
   unitFor,
   week,
   weekdayName,
@@ -65,6 +78,23 @@ import {
   workingIntervals,
   workingSeries,
 } from "../view/stats.ts";
+import {
+  failedShare,
+  ROUTINE_FACTS,
+  ROUTINE_MEASURES,
+  type RoutineFactId,
+  type RoutineMeasure,
+  type RoutineMeasureId,
+  type RoutineRows,
+  type RoutinesStatsJson,
+  type RunEnd,
+  readRoutineRows,
+  routineLines,
+  type SplitId,
+  selectRoutineRows,
+  splitOf,
+  unpricedCalls,
+} from "../view/stats-routines.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import { commandSlug } from "./commands.ts";
 import {
@@ -84,6 +114,7 @@ import type { PaletteEntry } from "./palette.ts";
 import { savedKeys, showSavedMaxWidth } from "./start.ts";
 import {
   barsHtml,
+  type ChartGroup,
   spark,
   type TipRow,
   timeChart,
@@ -134,6 +165,11 @@ const MARKUP = `
     </h2>
     <div class="agent-row axis"><span></span><div id="axis"></div></div>
     <div id="agents"></div>
+  </section>
+  <section>
+    <h2 class="section">Routines in this span <span class="what" id="routines-note"></span></h2>
+    <div class="routine-line cols" aria-hidden="true"><span>Routine</span><span class="state">State</span><span>Runs</span><span class="n checks">Failed checks</span><span class="n events">Events</span><span class="n">Cost</span><span class="n total">Since start</span><span class="n per">Per run</span><span class="n last">Last run</span></div>
+    <div id="routine-lines"></div>
   </section>
 </main>`;
 
@@ -221,31 +257,12 @@ const FACTS = {
       ];
     },
   },
-  tools: {
-    label: "Most used tool",
-    of: (turns) => {
-      const by = new Map<string, number>();
-      for (const t of turns)
-        for (const [tool, n] of Object.entries(t.tools))
-          by.set(tool, (by.get(tool) ?? 0) + n);
-      const top = [...by].sort((a, b) => b[1] - a[1]);
-      return top[0]
-        ? [
-            top[0][0],
-            top
-              .slice(1, 6)
-              .map(([tool, n]) => `${tool} ${fmt.num(n)}`)
-              .join("   "),
-          ]
-        : ["–", ""];
-    },
-  },
 } satisfies Record<string, Fact>;
 
 type AgentStatId = "alive" | "working" | "agentAge";
-type StatId = MeasureId | AgentStatId;
+type StatId = MeasureId | AgentStatId | "tools" | "commands" | RoutineMeasureId;
 type AgentFactId = "aliveNow" | "peakConcurrent" | "openAge" | "longestLived";
-type RowId = StatId | keyof typeof FACTS | AgentFactId;
+type RowId = StatId | keyof typeof FACTS | AgentFactId | RoutineFactId;
 
 /** The ledger: each section's rows, a stat or a fact. */
 const LEDGER: [string, RowId[]][] = [
@@ -276,16 +293,68 @@ const LEDGER: [string, RowId[]][] = [
   ["Speed", ["took", "took90", "first", "longest"]],
   [
     "Tokens and cost",
-    ["tokens", "output", "subTokens", "cache", "cost", "piCost", "perPrompt"],
+    [
+      "tokens",
+      "output",
+      "subTokens",
+      "cache",
+      "lost",
+      "cost",
+      "piCost",
+      "perPrompt",
+    ],
   ],
   ["Errors", ["errors", "failed", "statuses"]],
-  ["Tools", ["calls", "callsPerPrompt", "tools"]],
+  ["Tools", ["calls", "callsPerPrompt", "tools", "commands"]],
+  [
+    "Routines",
+    [
+      "routineCost",
+      "routineRuns",
+      "routineFailed",
+      "routineQuiet",
+      "routineFunnel",
+      "routineChecks",
+      "routinePerRun",
+      "routineTime",
+      "routineWaited",
+      "routineCorrections",
+      "routineMessages",
+    ],
+  ],
 ];
+/** A section's note beside its title. */
+const SECTION_NOTES: Record<string, string> = {
+  Routines:
+    "from the routines' own records, so their runs' turns above do not count twice here. The range and the machine apply, the model only to the calls' cost (not to a run's).",
+};
 const isMeasure = (id: string): id is MeasureId => Object.hasOwn(MEASURES, id);
+const isRoutineMeasure = (id: string): id is RoutineMeasureId =>
+  Object.hasOwn(ROUTINE_MEASURES, id);
+const isRoutineFact = (id: string): id is RoutineFactId =>
+  Object.hasOwn(ROUTINE_FACTS, id);
 const isAgentStat = (id: string): id is AgentStatId =>
   id === "alive" || id === "working" || id === "agentAge";
-const isStat = (id: string): id is StatId => isMeasure(id) || isAgentStat(id);
+const isStat = (id: string): id is StatId =>
+  isMeasure(id) ||
+  isAgentStat(id) ||
+  id === "tools" ||
+  id === "commands" ||
+  isRoutineMeasure(id);
+const isCommandGroup = (
+  value: string | null | undefined,
+): value is CommandGroup => value === "subcommand" || value === "program";
+const isDimension = (value: string | null | undefined): value is Dimension =>
+  Boolean(value && (DIMENSION_IDS as readonly string[]).includes(value));
 const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isStat);
+
+const SERIES_COLORS = [
+  "var(--s1)",
+  "var(--s2)",
+  "var(--s3)",
+  "var(--s4)",
+  "var(--s5)",
+] as const;
 
 /** Each harness's name and the color of its marks, in a fixed order. */
 const HARNESSES: Record<string, [name: string, color: string]> = {
@@ -299,13 +368,63 @@ const harnessName = (id: string) => HARNESSES[id]?.[0] ?? id;
 const harnessColor = (id: string) => HARNESSES[id]?.[1] ?? "var(--other)";
 const valueName = (dimension: Dimension, value: string) =>
   dimension === "harness" ? harnessName(value) : value;
+const groupColor = (
+  dimension: Dimension,
+  key: string,
+  index: number,
+): string =>
+  key === OTHER
+    ? "var(--other)"
+    : dimension === "harness"
+      ? harnessColor(key)
+      : (SERIES_COLORS[index % SERIES_COLORS.length] ?? "var(--other)");
+
+/** Each cause of a cache miss: its name in the legend and its color. */
+const CAUSE_NAMES: Record<Cause, string> = {
+  pause: "pause longer than the cache's life",
+  branch: "branch start",
+  unexplained: "unexplained",
+};
+const CAUSE_COLORS: Record<Cause, string> = {
+  pause: "var(--pause)",
+  branch: "var(--branch)",
+  unexplained: "var(--blocked)",
+};
+/** How a routine's run ended: its name in a legend, and its color. */
+const RUN_END_NAMES: Partial<Record<RunEnd, string>> = { open: "still open" };
+const RUN_END_COLORS: Record<RunEnd, string> = {
+  done: "var(--s3)",
+  quiet: "var(--other)",
+  "needs-you": "var(--s4)",
+  failed: "var(--blocked)",
+  unknown: "var(--s5)",
+  open: "var(--s1)",
+};
+/** Each kind of a routine's call: the color of its marks. */
+const CALL_COLORS: Record<string, string> = {
+  run: "var(--s1)",
+  triage: "var(--s2)",
+  approver: "var(--s3)",
+};
+
+/**
+ * When Claude agents began to keep their prompt cache for an hour (commit
+ * 02641390), which the chart of the misses marks.
+ */
+const HOUR_CACHE = {
+  at: Date.parse("2026-12-05T21:13:53+01:00"),
+  label: "1h cache",
+};
 
 /** The stats whose chart shows when the page opens. */
 const OPEN_AT_FIRST: StatId[] = ["alive"];
 
-/** What a reload keeps of the buffer: the stats that are open. */
+/** What a reload keeps of the buffer: the stats that are open, and the tool/command breakdown state. */
 interface SavedBuffer {
   open: string[];
+  toolsBy?: Dimension | null;
+  commandsBy?: Dimension | null;
+  cmdGroup?: CommandGroup;
 }
 
 /** What a reload keeps of a view: its scroll position. */
@@ -334,6 +453,13 @@ export function openStats(
   );
   let json: StatsJson | null = null;
   let turns: StatTurn[] = [];
+  /** The routines' rows (GET /api/routines/stats), or null before their first load ended. */
+  let routinesJson: RoutinesStatsJson | null = null;
+  let routineRows: RoutineRows = readRoutineRows([]);
+  /** The routines' keys, the costliest of all time first, which picks their colors. */
+  let routineOrder: string[] = [];
+  /** Why the routines' rows did not come, or empty. */
+  let routinesError = "";
   /** When the turns loaded: the end of a range such as "last 30 days". */
   let now = Date.now();
   /** The stats whose chart shows. */
@@ -344,11 +470,37 @@ export function openStats(
       OPEN_AT_FIRST
     ).filter(isStat),
   );
+  const paramToolsBy = address.searchParams.get("toolsBy");
+  const savedToolsBy = (saved as SavedBuffer | undefined)?.toolsBy;
+  /** The dimension that "Most used tool" breaks its top 30 bars down by, or null for totals. */
+  let toolsBy: Dimension | null = isDimension(paramToolsBy)
+    ? paramToolsBy
+    : isDimension(savedToolsBy)
+      ? savedToolsBy
+      : null;
+  const paramCommandsBy = address.searchParams.get("commandsBy");
+  const savedCommandsBy = (saved as SavedBuffer | undefined)?.commandsBy;
+  /** The dimension that "Most used shell command" breaks its top 30 bars down by, or null for totals. */
+  let commandsBy: Dimension | null = isDimension(paramCommandsBy)
+    ? paramCommandsBy
+    : isDimension(savedCommandsBy)
+      ? savedCommandsBy
+      : null;
+  const paramCmdGroup = address.searchParams.get("cmdGroup");
+  const savedCmdGroup = (saved as SavedBuffer | undefined)?.cmdGroup;
+  /** Whether shell commands group by subcommand (`git status`) or program (`git`). */
+  let cmdGroup: CommandGroup = isCommandGroup(paramCmdGroup)
+    ? paramCmdGroup
+    : isCommandGroup(savedCmdGroup)
+      ? savedCmdGroup
+      : "subcommand";
   let notice = "";
   /** A fetch of the price list runs. */
   let fetching = false;
   /** Counts loads. An answer that arrives after a newer load is dropped. */
   let loads = 0;
+  /** Counts the routines' loads, as `loads` does the turns'. */
+  let routineLoads = 0;
   /** Debounces lightweight live reloads when agents open, close, or change status. */
   let liveTimer: ReturnType<typeof setTimeout> | null = null;
   signal.addEventListener("abort", () => {
@@ -398,6 +550,34 @@ export function openStats(
     signal.addEventListener("abort", () => clearTimeout(timer));
   }
 
+  /** Loads the routines' rows, which the machines read anew at each load. */
+  async function loadRoutines(): Promise<void> {
+    const request = ++routineLoads;
+    try {
+      const res = await fetch("/api/routines/stats", { signal });
+      const reply = await res.json();
+      if (!res.ok) throw new Error(reply.error ?? `HTTP ${res.status}`);
+      if (request !== routineLoads) return;
+      routinesJson = reply as RoutinesStatsJson;
+      routineRows = readRoutineRows(routinesJson.routines);
+      const cost = new Map<string, number>();
+      for (const c of routineRows.calls)
+        cost.set(c.routine, (cost.get(c.routine) ?? 0) + (c.dollars ?? 0));
+      routineOrder = routinesJson.routines
+        .map((r) => `${r.machine}/${r.name}`)
+        .sort((a, b) => (cost.get(b) ?? 0) - (cost.get(a) ?? 0));
+      routinesError = routinesJson.errors
+        .map((e) => `${e.machine}: ${e.error}`)
+        .join(". ");
+    } catch (err) {
+      if (signal.aborted || request !== routineLoads) return;
+      routinesError = `Could not load the routines: ${errorMessage(err)}`;
+      // The rows wait for this load to end, as it may: without routines.
+      routinesJson ??= { routines: [], errors: [] };
+    }
+    update();
+  }
+
   function setFilter(next: StatsFilter): void {
     filter = next;
     update();
@@ -434,8 +614,29 @@ export function openStats(
     update("agents");
   }
 
-  /** The span that the filter names, anchored on the oldest turn or agent for all time. */
+  function setToolsBy(next: Dimension | null): void {
+    if (toolsBy === next) return;
+    toolsBy = next;
+    update();
+  }
+
+  function setCommandsBy(next: Dimension | null): void {
+    if (commandsBy === next) return;
+    commandsBy = next;
+    update();
+  }
+
+  function setCmdGroup(next: CommandGroup): void {
+    if (cmdGroup === next) return;
+    cmdGroup = next;
+    update();
+  }
+
+  /** The span that the filter names, anchored on the oldest turn or agent, or routine row when that is older, for all time. */
   const span = (): Span => {
+    const firstRoutine = Math.min(
+      ...Object.values(routineRows).map((list) => list[0]?.at ?? Infinity),
+    );
     const firstTurn = turns[0]?.at;
     const firstAgent = (json?.agents ?? []).reduce<number | undefined>(
       (min, a) =>
@@ -444,7 +645,11 @@ export function openStats(
           : min,
       undefined,
     );
-    return spanOf(filter, now, firstTurn ?? firstAgent ?? now);
+    return spanOf(
+      filter,
+      now,
+      Math.min(firstTurn ?? firstAgent ?? now, firstRoutine),
+    );
   };
 
   /**
@@ -457,10 +662,14 @@ export function openStats(
     if (share !== 10) params.set("agents", String(share));
     if ([...open].join() !== OPEN_AT_FIRST.join())
       params.set("open", [...open].join(","));
+    if (toolsBy) params.set("toolsBy", toolsBy);
+    if (commandsBy) params.set("commandsBy", commandsBy);
+    if (cmdGroup !== "subcommand") params.set("cmdGroup", cmdGroup);
     return params.toString();
   }
 
   void load(true);
+  void loadRoutines();
 
   // -------------------------------------------------------------------------
   // A view of the buffer in a window's root.
@@ -495,13 +704,14 @@ export function openStats(
         drawn.abort();
         drawn = new AbortController();
         renderChrome(shown);
-        // The rows come with the turns, all at once: the selection and the
-        // scroll then go back to the place where the window left the page
-        // (keyboard.ts, updateSelection).
-        if (!json) return;
+        // The rows come with the turns and the routines, all at once: the
+        // selection and the scroll then go back to the place where the window
+        // left the page (keyboard.ts, updateSelection).
+        if (!json || !routinesJson) return;
         renderLedger(range, shown);
         renderPrices(shown);
         renderWeek(shown);
+        renderRoutines(range);
       }
       renderAgents(range, shown);
       const q = query();
@@ -609,11 +819,102 @@ export function openStats(
       tone: string,
       sparkHtml: string,
       byHtml: string,
+      second = "",
     ): string {
-      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      let html = `<div class="stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${esc(label)}</span><span class="value">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="change${tone}">${change === null ? "" : `${change > 0 ? "▲" : "▼"} ${fmt.pct(Math.abs(change))}`}</span><span class="over">${sparkHtml}</span><span class="by">${byHtml}</span></div>`;
+      // A routine's stat splits by its own keys, of which a dimension filters.
+      const splits = isRoutineMeasure(id)
+        ? ROUTINE_MEASURES[id].splits
+            .map((s) => {
+              const { label, dimension } = splitOf(s);
+              return `<div><h3>By ${label}</h3><div class="bars" data-split="${s}"${dimension ? ` data-dimension="${dimension}"` : ""}></div></div>`;
+            })
+            .join("")
+        : `${id === "lost" ? `<div><h3>By cause</h3><div class="bars" data-causes></div></div>` : ""}${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}`;
       if (open.has(id))
-        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+        html += `<div class="detail" data-detail="${id}"><div class="legend"></div><div class="time"></div><div class="splits">${splits}</div></div>`;
       return html;
+    }
+
+    /** A routine's name, with its machine when the routines are on more than one. */
+    function routineName(key: string): string {
+      const machines = new Set(routinesJson?.routines.map((r) => r.machine));
+      return machines.size > 1 ? key : key.slice(key.indexOf("/") + 1);
+    }
+    const routineColor = (key: string) =>
+      // The costliest routines keep the series colors, the rest is quiet.
+      // lessismore: a chart's sixth routine, or one past the fifth costliest
+      // of all time, is as grey as "other". Revisit when Robert runs more
+      // than five routines.
+      SERIES_COLORS[routineOrder.indexOf(key)] ?? "var(--other)";
+    /** A value of a routine's split: its name in a legend, and its color. */
+    function splitValue(
+      by: SplitId,
+      key: string,
+    ): { label: string; color?: string } {
+      if (key === OTHER) return { label: "other", color: "var(--other)" };
+      if (by === "routine")
+        return { label: routineName(key), color: routineColor(key) };
+      if (by === "verdict")
+        return {
+          label: RUN_END_NAMES[key as RunEnd] ?? key,
+          color: RUN_END_COLORS[key as RunEnd],
+        };
+      if (by === "kind")
+        return {
+          label: key,
+          ...(CALL_COLORS[key] && { color: CALL_COLORS[key] }),
+        };
+      return { label: key };
+    }
+
+    /** The color of a change: worse or better, when it is large enough and the stat says which way is better. */
+    const toneOf = (change: number | null, less: boolean | undefined) =>
+      change === null || Math.abs(change) < 0.05 || less === undefined
+        ? ""
+        : change > 0 === less
+          ? " worse"
+          : " better";
+
+    /** A routine's stat as a ledger row, its split by routine as its last cell. */
+    function routineStatHtml(
+      id: RoutineMeasureId,
+      rows: RoutineRows,
+      before: RoutineRows | null,
+      range: Span,
+    ): string {
+      const m: RoutineMeasure = ROUTINE_MEASURES[id];
+      const value = m.value(rows);
+      const was = before ? m.value(before) : null;
+      const change = value !== null && was ? (value - was) / was : null;
+      const by = m.split(rows, "routine");
+      const title = esc(
+        by.map((g) => `${routineName(g.key)} ${m.format(g.value)}`).join(", "),
+      );
+      const byHtml = m.adds
+        ? `<span class="parts" title="${title}">${by.map((g) => `<i style="--c:${routineColor(g.key)};flex:${Math.max(g.value ?? 0, 0)}"></i>`).join("")}</span>`
+        : `<span class="each" title="${title}">${by
+            .slice(0, 3)
+            .map(
+              (g) =>
+                `<span><i class="key" style="--c:${routineColor(g.key)}"></i>${esc(m.format === fmt.span ? fmt.short(g.value) : m.format(g.value))}</span>`,
+            )
+            .join("")}</span>`;
+      const share = failedShare(rows);
+      const second =
+        id === "routineFailed" && share !== null
+          ? `${fmt.pct(share)} of runs`
+          : "";
+      return statRowHtml(
+        id,
+        m.label,
+        m.format(value),
+        change,
+        toneOf(change, m.less),
+        spark(m.over(rows, range, unitFor(range)), !m.adds),
+        byHtml,
+        second,
+      );
     }
 
     function renderLedger(range: Span, shown: readonly StatTurn[]): void {
@@ -651,11 +952,27 @@ export function openStats(
         : null;
       const ageOver = agentAgeOver(filteredAgents, range, unit, now);
       const openAges = openAgentAgeStats(filteredAgents, now);
+      const routinesNow = selectRoutineRows(routineRows, filter, range);
+      const routinesAll = selectRoutineRows(routineRows, filter, null);
+      const routinesBefore = hasBefore
+        ? selectRoutineRows(routineRows, filter, beforeRange)
+        : null;
 
       let html = "";
       for (const [title, ids] of LEDGER) {
-        html += `<h2 class="section">${esc(title)}</h2>`;
+        const note = SECTION_NOTES[title];
+        html += `<h2 class="section">${esc(title)}${note ? ` <span class="what">${esc(note)}</span>` : ""}</h2>`;
         for (const id of ids) {
+          if (isRoutineMeasure(id)) {
+            html += routineStatHtml(id, routinesNow, routinesBefore, range);
+            continue;
+          }
+          if (isRoutineFact(id)) {
+            const fact = ROUTINE_FACTS[id];
+            const [value, note] = fact.of(routinesNow, now, routinesAll);
+            html += `<div class="fact" data-fact="${id}"><span class="name">${esc(fact.label)}</span><span class="value">${esc(value)}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            continue;
+          }
           if (id === "aliveNow") {
             const note = aliveNowNote(filteredAgents);
             html += `<div class="fact" data-fact="aliveNow"><span class="name">Agents alive now</span><span class="value">${esc(fmt.num(live.alive))}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
@@ -777,6 +1094,32 @@ export function openStats(
             );
             continue;
           }
+          if (id === "tools" || id === "commands") {
+            const isCommands = id === "commands";
+            const bd = isCommands
+              ? commandBreakdown(shown, null, cmdGroup, 6)
+              : toolBreakdown(shown, null, 6);
+            const first = bd.tools[0];
+            const value = first ? first.tool : "–";
+            const second = first ? `${fmt.num(first.total)} calls` : "";
+            const note = bd.tools
+              .slice(1, 6)
+              .map((t) => `${t.tool} ${fmt.num(t.total)}`)
+              .join("   ");
+            const label = isCommands
+              ? "Most used shell command"
+              : "Most used tool";
+            const byAttr = isCommands ? "data-commands-by" : "data-tools-by";
+            const activeDim = isCommands ? commandsBy : toolsBy;
+            const groupControl = isCommands
+              ? `<span class="tools-by" role="group" aria-label="Group commands by"><span class="label">Group</span><button type="button" class="seg" data-cmd-group="subcommand" aria-pressed="${cmdGroup === "subcommand"}">subcommands</button><button type="button" class="seg" data-cmd-group="program" aria-pressed="${cmdGroup === "program"}">programs</button></span>`
+              : "";
+            html += `<div class="stat fact-stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${label}</span><span class="value" title="${esc(value)}">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            if (open.has(id)) {
+              html += `<div class="detail tools-detail" data-detail="${id}"><div class="tools-head"><span class="what"></span><span class="tools-controls">${groupControl}<span class="tools-by" role="group" aria-label="Break down ${isCommands ? "shell commands" : "tools"} by"><span class="label">Break down by</span><button type="button" class="seg" ${byAttr}="" aria-pressed="${activeDim === null}">total</button>${DIMENSION_IDS.map((d) => `<button type="button" class="seg" ${byAttr}="${d}" aria-pressed="${activeDim === d}">${esc(DIMENSIONS[d].label)}</button>`).join("")}</span></span></div><div class="legend"></div><div class="tool-bars"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+            }
+            continue;
+          }
           if (!isMeasure(id)) {
             const fact: Fact = FACTS[id];
             const [value, note] = fact.of(shown);
@@ -787,28 +1130,51 @@ export function openStats(
           const value = measure.of(shown);
           const was = measure.of(before);
           const change = value !== null && was ? (value - was) / was : null;
-          const tone =
-            change === null ||
-            Math.abs(change) < 0.05 ||
-            measure.less === undefined
-              ? ""
-              : change > 0 === measure.less
-                ? " worse"
-                : " better";
+          const tone = toneOf(change, measure.less);
           const over = series(shown, range, unit, id).groups[0]?.values ?? [];
+          // The hit rate names what was possible, as a dashed line too, and
+          // the misses their count (cache.ts).
+          const possible =
+            id === "cache"
+              ? series(shown, range, unit, "possible").groups[0]?.values
+              : undefined;
+          let second = "";
+          if (id === "cache")
+            second = `of ${MEASURES.possible.format(MEASURES.possible.of(shown))} possible`;
+          if (id === "lost") {
+            const misses = missesOf(shown);
+            second = `${fmt.num(misses)} ${misses === 1 ? "miss" : "misses"}`;
+          }
           html += statRowHtml(
             id,
             measure.label,
             measure.format(value),
             change,
             tone,
-            spark(over, !measure.adds),
+            spark(
+              over,
+              !measure.adds,
+              id === "lost" ? CAUSE_COLORS.pause : undefined,
+              possible && {
+                values: possible,
+                color: "var(--mark)",
+                dash: true,
+              },
+            ),
             byHarness(measure, shown),
+            second,
           );
         }
+        // The models without a price close the turns' sections, and the routines' own.
+        const unpriced =
+          title === "Tools"
+            ? json.unpriced
+            : title === "Routines"
+              ? unpricedCalls(routinesNow)
+              : [];
+        if (unpriced.length)
+          html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${unpriced.length}</span><span class="note" title="${esc(unpriced.join(", "))}">${esc(unpriced.join(", "))}. ${title === "Tools" ? "Fetch prices, under Prices, gets a list." : "Their calls' dollars are unknown: the machine's quota snapshot has no price for them."}</span></div>`;
       }
-      if (json.unpriced.length)
-        html += `<div class="fact"><span class="name">Models without a price</span><span class="value">${json.unpriced.length}</span><span class="note" title="${esc(json.unpriced.join(", "))}">${esc(json.unpriced.join(", "))}. Fetch prices, under Prices, gets a list.</span></div>`;
       rows.innerHTML = html;
       for (const detail of rows.querySelectorAll<HTMLElement>("[data-detail]"))
         drawDetail(detail, range, shown, aliveOver, workingOver, ageOver);
@@ -830,6 +1196,65 @@ export function openStats(
       const chartBox = detail.querySelector(".time") as HTMLElement;
       const onBrush = (from: number, to: number) =>
         setFilter({ ...filter, span: [from, to] });
+
+      if (isRoutineMeasure(id)) {
+        const m: RoutineMeasure = ROUTINE_MEASURES[id];
+        const shownRows = selectRoutineRows(routineRows, filter, range);
+        const { buckets: all, groups } = m.series(
+          shownRows,
+          range,
+          unit,
+          m.stack,
+        );
+        const marks: ChartGroup[] = groups.map((g) => {
+          const { label, color } = splitValue(m.stack, g.key);
+          return { label, color: color ?? "var(--mark)", values: g.values };
+        });
+        const how = splitOf(m.stack).label;
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key${m.adds ? "" : " stroke"}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(m.label)} per ${unit}, by ${how}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          all,
+          marks,
+          {
+            format: m.format,
+            height: 170,
+            lines: !m.adds,
+            name: `${m.label} per ${unit}, by ${how}`,
+            tip,
+            onBrush,
+          },
+          drawn.signal,
+        );
+        for (const box of detail.querySelectorAll<HTMLElement>(
+          "[data-split]",
+        )) {
+          const by = box.dataset.split as SplitId;
+          const { dimension } = splitOf(by);
+          // A dimension's split shows what the other filters leave, so its own filter can widen again.
+          const pool = dimension
+            ? selectRoutineRows(routineRows, filter, range, dimension)
+            : shownRows;
+          const only = dimension ? (filter.only[dimension] ?? []) : [];
+          box.innerHTML = barsHtml(
+            m
+              .split(pool, by)
+              .slice(0, 6)
+              .map((g) => {
+                const { label, color } = splitValue(by, g.key);
+                return {
+                  key: g.key,
+                  label,
+                  value: g.value,
+                  off: only.length > 0 && !only.includes(g.key),
+                  ...(color && { color }),
+                };
+              }),
+            m.format,
+          );
+        }
+        return;
+      }
 
       if (id === "alive") {
         const marks = [
@@ -1053,34 +1478,82 @@ export function openStats(
         return;
       }
 
+      if (id === "tools") {
+        drawRankedBreakdown(
+          detail,
+          toolsBy,
+          toolBreakdown(shown, toolsBy, 30, 5),
+          (dimension) =>
+            topToolsByDimension(turns, filter, range, dimension, 5),
+          "tool",
+          "tools",
+          "No tool calls in this span.",
+        );
+        return;
+      }
+
+      if (id === "commands") {
+        drawRankedBreakdown(
+          detail,
+          commandsBy,
+          commandBreakdown(shown, commandsBy, cmdGroup, 30, 5),
+          (dimension) =>
+            topCommandsByDimension(
+              turns,
+              filter,
+              range,
+              dimension,
+              cmdGroup,
+              5,
+            ),
+          "command",
+          "commands",
+          "No shell commands in this span.",
+          "Extracted from Bash, shell, run_command, bash, run_terminal_command, !, and legacy Codex exec calls.",
+        );
+        return;
+      }
+
       const measure: Measure = MEASURES[id];
-      const { buckets: all, groups } = series(
-        shown,
-        range,
-        unit,
-        id,
-        "harness",
-      );
-      const marks = groups.map((g) => ({
-        label: g.key === OTHER ? "other" : harnessName(g.key),
-        color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
-        values: g.values,
-      }));
-      legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
-      timeChart(
-        chartBox,
-        all,
-        marks,
-        {
-          format: measure.format,
-          height: 170,
-          lines: !measure.adds,
-          name: `${measure.label} per ${unit}, by harness`,
-          tip,
-          onBrush,
-        },
-        drawn.signal,
-      );
+      if (id === "lost") {
+        drawLost(detail, legend, chartBox, range, shown, onBrush);
+      } else {
+        const { buckets: all, groups } = series(
+          shown,
+          range,
+          unit,
+          id,
+          "harness",
+        );
+        const marks: ChartGroup[] = groups.map((g) => ({
+          label: g.key === OTHER ? "other" : harnessName(g.key),
+          color: g.key === OTHER ? "var(--other)" : harnessColor(g.key),
+          values: g.values,
+        }));
+        if (id === "cache")
+          marks.push({
+            label: "possible",
+            color: "var(--mark)",
+            values:
+              series(shown, range, unit, "possible").groups[0]?.values ?? [],
+            dash: true,
+          });
+        legend.innerHTML = `${marks.map((g) => `<span><i class="key${measure.adds ? "" : " stroke"}${g.dash ? " dash" : ""}" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">${esc(measure.label)} per ${unit}. Drag over the chart to pick a span.</span>`;
+        timeChart(
+          chartBox,
+          all,
+          marks,
+          {
+            format: measure.format,
+            height: 170,
+            lines: !measure.adds,
+            name: `${measure.label} per ${unit}, by harness`,
+            tip,
+            onBrush,
+          },
+          drawn.signal,
+        );
+      }
       for (const box of detail.querySelectorAll<HTMLElement>(
         "[data-dimension]",
       )) {
@@ -1105,6 +1578,196 @@ export function openStats(
           })),
           measure.format,
         );
+      }
+    }
+
+    /**
+     * Draws the chart of "Lost to cache misses": the dollars per bucket in
+     * stacked columns by cause, with a mark where the 1-hour cache began, and
+     * the split by cause.
+     */
+    function drawLost(
+      detail: HTMLElement,
+      legend: HTMLElement,
+      chartBox: HTMLElement,
+      range: Span,
+      shown: readonly StatTurn[],
+      onBrush: (from: number, to: number) => void,
+    ): void {
+      const unit = unitFor(range);
+      const all = buckets(range, unit);
+      const per = perBucket(shown, all);
+      const marks = CAUSES.map((cause) => ({
+        label: CAUSE_NAMES[cause],
+        color: CAUSE_COLORS[cause],
+        values: per.map((x) => lostOf(x, cause)),
+      }));
+      legend.innerHTML = `${marks.map((g) => `<span><i class="key" style="--c:${g.color}"></i>${esc(g.label)}</span>`).join("")}<span class="what">Dollars lost to cache misses per ${unit}, by cause. Drag over the chart to pick a span.</span>`;
+      const each = (turns: readonly StatTurn[], cause: Cause) =>
+        `${fmt.num(missesOf(turns, cause))} × ${fmt.usd(lostOf(turns, cause))}`;
+      timeChart(
+        chartBox,
+        all,
+        marks,
+        {
+          format: fmt.usd,
+          height: 170,
+          name: `Dollars lost to cache misses per ${unit}, by cause`,
+          tip,
+          tipRows: (i): TipRow[] => {
+            const turns = per[i] ?? [];
+            return CAUSES.filter((cause) => missesOf(turns, cause) > 0).map(
+              (cause) => ({
+                name: CAUSE_NAMES[cause],
+                value: each(turns, cause),
+                color: CAUSE_COLORS[cause],
+              }),
+            );
+          },
+          marker: HOUR_CACHE,
+          onBrush,
+        },
+        drawn.signal,
+      );
+      const box = detail.querySelector("[data-causes]");
+      if (!box) return;
+      const max = Math.max(...CAUSES.map((c) => lostOf(shown, c)), 1e-9);
+      box.innerHTML = CAUSES.filter((c) => missesOf(shown, c) > 0)
+        .map(
+          (c) =>
+            `<div class="bar-row"><span class="name">${esc(c === "branch" ? "branch start" : c)}</span><span class="track"><i style="width:${((lostOf(shown, c) / max) * 100).toFixed(1)}%;--c:${CAUSE_COLORS[c]}"></i></span><span class="val">${esc(each(shown, c))}</span></div>`,
+        )
+        .join("");
+    }
+
+    /** Draws an expanded ranked breakdown ("Most used tool" or "Most used shell command"). */
+    function drawRankedBreakdown(
+      detail: HTMLElement,
+      dim: Dimension | null,
+      bd: ToolBreakdown,
+      byDimension: (dimension: Dimension) => DimensionTopTools[],
+      singular: string,
+      plural: string,
+      emptyText: string,
+      summaryTitle?: string,
+    ): void {
+      const what = detail.querySelector(".tools-head .what") as HTMLElement;
+      what.textContent =
+        bd.totalCalls === 0
+          ? emptyText
+          : bd.totalTools > bd.tools.length
+            ? `Top ${bd.tools.length} of ${fmt.num(bd.totalTools)} ${plural} · ${fmt.num(bd.totalCalls)} calls`
+            : `${fmt.num(bd.totalTools)} ${bd.totalTools === 1 ? singular : plural} · ${fmt.num(bd.totalCalls)} calls`;
+      if (summaryTitle) what.title = summaryTitle;
+
+      const legend = detail.querySelector(".legend") as HTMLElement;
+      const groupColors = new Map<string, string>();
+      if (dim && bd.groups.length > 0) {
+        const only = filter.only[dim] ?? [];
+        bd.groups.forEach((g, i) => {
+          groupColors.set(g, groupColor(dim, g, i));
+        });
+        legend.hidden = false;
+        legend.dataset.dimension = dim;
+        legend.innerHTML =
+          bd.groups
+            .map((g) => {
+              const color = groupColors.get(g) ?? "var(--other)";
+              if (g === OTHER)
+                return `<span><i class="key" style="--c:${color}"></i>other</span>`;
+              const off = only.length > 0 && !only.includes(g);
+              return `<button type="button" class="legend-pick${off ? " off" : ""}" data-pick="${esc(g)}" aria-pressed="${!off}"><i class="key" style="--c:${color}"></i>${esc(valueName(dim, g))}</button>`;
+            })
+            .join("") +
+          `<span class="what">Hover a bar for the split. Click a group to filter.</span>`;
+      } else {
+        legend.hidden = true;
+        delete legend.dataset.dimension;
+        legend.innerHTML = "";
+      }
+
+      const list = detail.querySelector(".tool-bars") as HTMLElement;
+      if (bd.tools.length === 0) {
+        list.innerHTML = "";
+      } else {
+        const max = Math.max(...bd.tools.map((t) => t.total), 1);
+        list.innerHTML = bd.tools
+          .map((t, i) => {
+            const width = ((t.total / max) * 100).toFixed(1);
+            const share =
+              bd.totalCalls > 0 ? fmt.pct(t.total / bd.totalCalls) : "";
+            const stack =
+              dim && t.by.length > 0
+                ? t.by
+                    .map(
+                      (s) =>
+                        `<i style="flex:${s.count};--c:${groupColors.get(s.key) ?? "var(--other)"}"></i>`,
+                    )
+                    .join("")
+                : `<i style="flex:1;--c:var(--mark)"></i>`;
+            return `<div class="bar-row tool-row" data-tool-index="${i}"><span class="rank">${i + 1}</span><span class="name" title="${esc(t.tool)}">${esc(t.tool)}</span><span class="track"><span class="stack" style="width:${width}%">${stack}</span></span><span class="val">${esc(fmt.num(t.total))}${share ? ` <span class="pct">${esc(share)}</span>` : ""}</span></div>`;
+          })
+          .join("");
+        list.addEventListener(
+          "pointermove",
+          (event) => {
+            const row = (event.target as Element).closest<HTMLElement>(
+              ".tool-row",
+            );
+            const idx = row ? Number(row.dataset.toolIndex) : -1;
+            const tool = bd.tools[idx];
+            if (!tool) return tip.hide();
+            const tipRows: TipRow[] =
+              dim && tool.by.length > 0
+                ? [
+                    ...tool.by.map((s) => ({
+                      name: s.key === OTHER ? "other" : valueName(dim, s.key),
+                      value: `${fmt.num(s.count)} (${fmt.pct(s.count / tool.total)})`,
+                      color: groupColors.get(s.key),
+                    })),
+                    {
+                      name: "total",
+                      value: `${fmt.num(tool.total)} (${fmt.pct(tool.total / bd.totalCalls)} of all calls)`,
+                    },
+                  ]
+                : [
+                    { name: "calls", value: fmt.num(tool.total) },
+                    {
+                      name: "share",
+                      value: fmt.pct(tool.total / bd.totalCalls),
+                    },
+                  ];
+            tip.show(event, tool.tool, tipRows);
+          },
+          { signal: drawn.signal },
+        );
+        list.addEventListener("pointerleave", () => tip.hide(), {
+          signal: drawn.signal,
+        });
+      }
+
+      for (const box of detail.querySelectorAll<HTMLElement>(
+        ".splits [data-dimension]",
+      )) {
+        const dimension = box.dataset.dimension as Dimension;
+        const only = filter.only[dimension] ?? [];
+        const by = byDimension(dimension);
+        const rows = by.slice(0, 6);
+        const max = Math.max(...rows.map((g) => g.calls), 1);
+        box.innerHTML = rows
+          .map((g) => {
+            const off = only.length > 0 && !only.includes(g.key);
+            const label = valueName(dimension, g.key);
+            const top = g.top[0];
+            const valText = top ? `${top.tool} ${fmt.num(top.count)}` : "0";
+            const summary = g.top.length
+              ? `${label} — ${fmt.num(g.calls)} calls: ${g.top.map((t) => `${t.tool} ${fmt.num(t.count)}`).join(", ")}`
+              : `${label} — 0 calls`;
+            const color =
+              dimension === "harness" ? `;--c:${harnessColor(g.key)}` : "";
+            return `<button type="button" class="bar-row${off ? " off" : ""}" data-pick="${esc(g.key)}" aria-pressed="${!off}" title="${esc(summary)}"><span class="name">${esc(label)}</span><span class="track"><i style="width:${((g.calls / max) * 100).toFixed(1)}%${color}"></i></span><span class="val tool-top">${esc(valText)}</span></button>`;
+          })
+          .join("");
       }
     }
 
@@ -1164,6 +1827,31 @@ export function openStats(
       find("week").innerHTML = html;
     }
 
+    /** The routines of the span, the costliest first, each a link to its page. */
+    function renderRoutines(range: Span): void {
+      const lines = routineLines(
+        routinesJson?.routines ?? [],
+        selectRoutineRows(routineRows, filter, range),
+        selectRoutineRows(routineRows, filter, null),
+        filter,
+      );
+      find("routines-note").textContent =
+        routinesError ||
+        (lines.length
+          ? `${spanLabel(filter)}, the costliest first. A bar splits the runs by how they ended.`
+          : "none");
+      find("routine-lines").innerHTML = lines
+        .map((r) => {
+          const page = routineAddress(r);
+          const ends = r.ends
+            .map((e) => `${e.n} ${RUN_END_NAMES[e.end] ?? e.end}`)
+            .join(", ");
+          const bar = `<span class="parts" title="${esc(ends)}">${r.ends.map((e) => `<i style="--c:${RUN_END_COLORS[e.end]};flex:${e.n}"></i>`).join("")}</span>`;
+          return `<div class="routine-line" data-key="routine:${esc(r.key)}" data-page="${esc(page)}"><span class="who" title="${esc(`${r.name} on ${r.machine}`)}"><i class="key" style="--c:${routineColor(r.key)}"></i><a href="${esc(page)}">${esc(r.name)}</a><span class="machine">${esc(r.machine)}</span></span><span class="state">${esc(r.state)}</span><span class="runs"><span class="n">${fmt.num(r.runs)}</span>${bar}</span><span class="n checks">${fmt.num(r.failedChecks)}</span><span class="n events">${fmt.num(r.found)}</span><span class="n">${esc(fmt.usd(r.cost))}</span><span class="n total">${esc(fmt.usd(r.total))}</span><span class="n per">${esc(fmt.usd(r.perRun))}</span><span class="n last">${r.lastRun === null ? "–" : esc(fmt.time(r.lastRun))}</span></div>`;
+        })
+        .join("");
+    }
+
     function renderAgents(range: Span, shown: readonly StatTurn[]): void {
       const all = agentsOf(shown);
       const count = Math.max(
@@ -1214,9 +1902,10 @@ export function openStats(
     // -----------------------------------------------------------------------
     // Controls
 
-    /** Reads the transcripts again, and says so, since the numbers may stay as they are. */
+    /** Reads the transcripts and the routines again, and says so, since the numbers may stay as they are. */
     function reload(): void {
       echo("Reading the transcripts…", true, signal);
+      void loadRoutines();
       void load(true, (error) =>
         echo(
           error ||
@@ -1320,6 +2009,24 @@ export function openStats(
       "click",
       (event) => {
         const target = event.target as Element;
+        const byButton = target.closest<HTMLElement>("[data-tools-by]");
+        if (byButton) {
+          const next = byButton.dataset.toolsBy ?? "";
+          setToolsBy(isDimension(next) ? next : null);
+          return;
+        }
+        const cmdByButton = target.closest<HTMLElement>("[data-commands-by]");
+        if (cmdByButton) {
+          const next = cmdByButton.dataset.commandsBy ?? "";
+          setCommandsBy(isDimension(next) ? next : null);
+          return;
+        }
+        const cmdGroupButton = target.closest<HTMLElement>("[data-cmd-group]");
+        if (cmdGroupButton) {
+          const next = cmdGroupButton.dataset.cmdGroup;
+          if (isCommandGroup(next)) setCmdGroup(next);
+          return;
+        }
         const pick = target.closest<HTMLElement>("[data-pick]");
         const dimension = pick?.closest<HTMLElement>("[data-dimension]")
           ?.dataset.dimension as Dimension | undefined;
@@ -1336,16 +2043,17 @@ export function openStats(
       },
       { signal },
     );
-    find("agents").addEventListener(
-      "click",
-      (event) => {
-        const row = (event.target as Element).closest<HTMLElement>(
-          ".agent-row",
-        );
-        if (row?.dataset.key) selectItem(row.dataset.key);
-      },
-      { signal },
-    );
+    for (const list of [find("agents"), find("routine-lines")])
+      list.addEventListener(
+        "click",
+        (event) => {
+          const row = (event.target as Element).closest<HTMLElement>(
+            ".agent-row, .routine-line",
+          );
+          if (row?.dataset.key) selectItem(row.dataset.key);
+        },
+        { signal },
+      );
     find("week").addEventListener(
       "pointermove",
       (event) => {
@@ -1373,13 +2081,13 @@ export function openStats(
     // -----------------------------------------------------------------------
     // Keys. keyboard.ts runs the shared ones and the selection.
 
-    /** The selected row's stat, or the page of its agent. */
+    /** The selected row's stat, or the page of its agent or routine. */
     function selected(): { stat?: StatId; page?: string } {
       const key = selectedItem()?.key ?? "";
       if (isStat(key)) return { stat: key };
-      const row = [...root.querySelectorAll<HTMLElement>(".agent-row")].find(
-        (r) => r.dataset.key === key,
-      );
+      const row = [
+        ...root.querySelectorAll<HTMLElement>(".agent-row, .routine-line"),
+      ].find((r) => r.dataset.key === key);
       return row?.dataset.page ? { page: row.dataset.page } : {};
     }
 
@@ -1467,7 +2175,8 @@ export function openStats(
         table: STATS,
         place: start.place,
         run: RUN,
-        items: "#rows .stat[data-key], #agents .agent-row[data-key]",
+        items:
+          "#rows .stat[data-key], #agents .agent-row[data-key], #routine-lines .routine-line[data-key]",
         paletteEntries,
         helpNote:
           "A click on a bar of a chart filters by it, and a drag over a chart picks its span.",
@@ -1501,7 +2210,12 @@ export function openStats(
     title: () => "Stats",
     view,
     live: () => ({ json, turns, filter, share }),
-    snapshot: (): SavedBuffer => ({ open: [...open] }),
+    snapshot: (): SavedBuffer => ({
+      open: [...open],
+      toolsBy,
+      commandsBy,
+      cmdGroup,
+    }),
     changed: (change) => {
       for (const view of views) view.changed(change);
       if (

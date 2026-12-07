@@ -11,6 +11,7 @@ import type {
   HealthIssue,
   StatusClientInfo,
   StatusMachineInfo,
+  StatusRoutinesInfo,
   StatusRunnerInfo,
   StatusRunnersPage,
   StatusServerInfo,
@@ -1041,6 +1042,76 @@ export function openStatus(
         </div>`;
     }
 
+    /** The routines' timer of a machine (ROUTINES.org, "The tick's log"): set up or not, its last tick, and its log. */
+    function renderRoutinesRow(r: StatusRoutinesInfo, now: number): string {
+      const spec = logOfLink(r.logLink) ?? {
+        kind: "routines" as const,
+        machine: r.machine,
+      };
+      const key = statusRowKey(spec);
+      const title = `${r.machine} routines' timer`;
+      rowTargets.set(key, {
+        key,
+        spec,
+        title,
+        running: r.active,
+        openTargets: [],
+      });
+      const ended =
+        r.lastResult === null ||
+        r.lastResult === "ok" ||
+        r.lastResult === "running";
+      const dotCls =
+        r.unit === null
+          ? "off"
+          : !r.active
+            ? "err"
+            : r.errorCount > 0 || !ended
+              ? "warn"
+              : "ok";
+      const state =
+        r.unit === null ? "not set up" : r.active ? "active" : "inactive";
+      const meta =
+        r.unit === null
+          ? "No routines' tick runs on this machine"
+          : [
+              r.unit,
+              r.lastAt !== null ? `last tick ${age(r.lastAt, now)}` : null,
+              r.lastResult,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+      const errBadge =
+        r.errorCount > 0
+          ? `<span class="stat-pill err" title="Error lines of the tick's log in the last 24 hours">${esc(r.errorCount)} ${r.errorCount === 1 ? "err" : "errs"}</span>`
+          : "";
+      const opened = openSpec();
+      const activeCls =
+        opened && statusRowKey(opened) === key ? " is-open" : "";
+      return `
+        <div class="comp-row${activeCls}" data-key="${esc(key)}" data-group="servers" data-log="${esc(r.logLink)}">
+          <div class="comp-main">
+            <span class="dot ${dotCls}" aria-hidden="true"></span>
+            <div class="comp-info">
+              <div class="comp-title">
+                <span class="comp-name">${esc(r.machine)}</span>
+                <span class="stat-pill${r.unit === null ? " dim" : ""}">routines' timer · ${esc(state)}</span>
+                ${errBadge}
+              </div>
+              <div class="comp-meta">${esc(meta)}</div>
+            </div>
+          </div>
+          <div class="comp-actions">
+            ${
+              r.unit === null
+                ? ""
+                : `<button type="button" class="status-btn" data-act="open-log" data-log="${esc(r.logLink)}">Log</button>
+            <button type="button" class="status-btn" data-act="copy-link" data-log="${esc(r.logLink)}" data-label="${esc(title)}">Link</button>`
+            }
+          </div>
+        </div>`;
+    }
+
     function renderClientRow(client: StatusClientInfo, now: number): string {
       const spec = logOfLink(client.logLink) ?? {
         kind: client.kind,
@@ -1497,9 +1568,18 @@ export function openStatus(
             search,
           ),
       );
+      const routines = snapshot.routines.filter(
+        (r) =>
+          matchMachine(r.machine) &&
+          matchesComponentFilter(
+            [r.machine, r.unit, r.lastResult, "routines", "timer", "tick"],
+            search,
+          ),
+      );
       const machineServerRows = [
         ...servers.map((s) => renderServerRow(s, now)),
         ...machines.map((m) => renderMachineRow(m)),
+        ...routines.map((r) => renderRoutinesRow(r, now)),
       ];
 
       // 2. Clients
@@ -1883,6 +1963,12 @@ export function openStatus(
             },
             "kill-ring-save": () => {
               if (viewer) void viewer.copyVisible();
+            },
+            "goto-window-top-center-up": () => {
+              if (logFocused()) viewer?.gotoWindowLine("up");
+            },
+            "goto-window-top-center-down": () => {
+              if (logFocused()) viewer?.gotoWindowLine("down");
             },
           },
           drop: () => (viewer ? viewer.clearSelection() : false),

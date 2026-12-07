@@ -312,31 +312,35 @@ html {
 }
 /* A divider between two windows, which a drag moves (frame.ts). Its line
    is 1 px, and the drag takes 3 px more on either side of it. It stays
-   under the frame's own overlays, such as the echo area. */
+   under the frame's own overlays, such as the echo area. The divider
+   between a Routines page's parts (.part-divider, routines-log.ts) looks
+   the same, and routines.css lays it out. */
 .window-divider {
   position: absolute;
+}
+:is(.window-divider, .part-divider) {
   z-index: 1;
   touch-action: none;
 }
-.window-divider.row {
+:is(.window-divider, .part-divider).row {
   width: 7px;
   margin-left: -3px;
   cursor: col-resize;
 }
-.window-divider.column {
+:is(.window-divider, .part-divider).column {
   height: 7px;
   margin-top: -3px;
   cursor: row-resize;
 }
-.window-divider::after {
+:is(.window-divider, .part-divider)::after {
   content: "";
   position: absolute;
   background: var(--edge);
 }
-.window-divider.row::after {
+:is(.window-divider, .part-divider).row::after {
   inset: 0 3px;
 }
-.window-divider.column::after {
+:is(.window-divider, .part-divider).column::after {
   inset: 3px 0;
 }
 .buffer {
@@ -463,8 +467,9 @@ kbd {
   color: var(--ml-text);
   font-weight: 500;
 }
-/* The other windows' mode lines go gray, as Emacs's mode-line-inactive. */
-.window:not(.active) .mode-line {
+/* The other windows' mode lines go gray, as Emacs's mode-line-inactive,
+   and so do those of a page's part without the keys (routines.css). */
+:is(.window:not(.active), .inactive-part) .mode-line {
   --ml: var(--hdr);
   --ml-text: var(--dim-raised);
   --ml-dim: var(--dim-raised);
@@ -1765,7 +1770,8 @@ a.work:focus-visible {
 }
 #start-dialog input,
 #start-dialog select,
-#fork-dialog input {
+#fork-dialog input,
+#stale-dialog input {
   display: block;
   width: 100%;
   margin: 4px 0 8px;
@@ -2486,4 +2492,44 @@ a.work:focus-visible {
       padding-bottom: calc(68px + env(safe-area-inset-bottom));
     }
   }
+}
+/* Code colors of highlight.js (markdown.ts), from the theme's status colors,
+   so they follow light and dark: a conversation's code and a routine's
+   event (routines-open.ts). */
+.hljs-keyword,
+.hljs-literal,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword {
+  color: var(--progress);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--done);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-type,
+.hljs-built_in {
+  color: var(--needs);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--working);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--dim);
+}
+.hljs-deletion {
+  color: var(--blocked);
 }

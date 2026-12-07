@@ -31,6 +31,8 @@ import {
   pointLine,
   popAvy,
   startAvy,
+  type VisibleFieldLine,
+  visibleFieldLines,
 } from "./avy-ui.ts";
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
@@ -81,6 +83,7 @@ import {
   typesText,
   WINDOWS,
   type WindowCommand,
+  windowLineTarget,
   withKeys,
 } from "./keys.ts";
 import {
@@ -106,6 +109,11 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
+import {
+  openStaleDialog,
+  resetStaleAge,
+  staleDialogKey,
+} from "./stale-dialog.ts";
 import {
   savedEmacsSelection,
   savedLinksOnDesktop,
@@ -216,6 +224,12 @@ export interface KeyPage<T extends Table> {
    * and back. Returns false where windmove goes on to the window beside.
    */
   stepPart?: (direction: "up" | "down" | "left" | "right") => boolean;
+  /**
+   * For a page of two parts with keys of their own in one buffer, as the
+   * Routines page's (routines-log.ts): whether this part has the keys now.
+   * Each part registers with its own root inside the buffer's root.
+   */
+  hasKeys?: () => boolean;
   /** The selector of the page's block editor. While the focus is in it, the "editor" bindings apply. */
   editor?: string;
   /** The selector of the page's merge box (merge-box.ts). While the focus is in it, the "merge" bindings apply. */
@@ -259,6 +273,8 @@ export interface KeyPage<T extends Table> {
   dialogKey?: (name: string) => boolean;
   /** Palette entries after the commands, such as the settings without keys of their own. */
   paletteEntries?: () => PaletteEntry[];
+  /** Whether a toggle command of the page is on, for its check mark in M-x, or undefined for a command that is no toggle. */
+  checked?: (command: string) => boolean | undefined;
   /** A note under the help's tables, such as the keys of the page's dialog. */
   helpNote?: string;
   /** Hears each change of the selected item, by its data-key. */
@@ -792,9 +808,12 @@ interface Registered {
 
 /** The registered pages, oldest first. */
 const pages: Registered[] = [];
-/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts). */
+/** The active page, which takes the keys: the one in the window that the frame marks active (frame.ts), or of a page of parts the part that has them. */
 const active = (): Registered | undefined =>
-  pages.find((page) => page.root.closest(".window.active"));
+  pages.find(
+    (page) =>
+      page.root.closest(".window.active") && (page.page.hasKeys?.() ?? true),
+  );
 
 /**
  * Runs a page's command or a shared one, as its key does, and notes it for a
@@ -926,12 +945,16 @@ export interface Keys {
 }
 
 /**
- * The place of the page registered with `root`: its selected item and the
- * scroll position of its root, or the place where it starts until its items
- * show. The frame keeps it for the buffer (frame.ts).
+ * The place of the page registered with `root`, or else of the first part
+ * registered inside it (KeyPage.hasKeys): its selected item and the scroll
+ * position of its root, or the place where it starts until its items show.
+ * The frame keeps it for the buffer (frame.ts).
  */
 export const placeOf = (root: HTMLElement): Place | undefined =>
-  pages.find((page) => page.root === root)?.place();
+  (
+    pages.find((page) => page.root === root) ??
+    pages.find((page) => root.contains(page.root))
+  )?.place();
 
 /** Whether `target` is in the panel of the page registered with `root`. */
 export function inPanelOf(
@@ -3172,6 +3195,12 @@ const editing: Record<
   ),
   "beginning-of-buffer": onMove(() => 0),
   "end-of-buffer": onMove((at) => at.value.length),
+  "goto-window-top-center-up": onCursor(({ field }) =>
+    gotoWindowLineField(field, "up"),
+  ),
+  "goto-window-top-center-down": onCursor(({ field }) =>
+    gotoWindowLineField(field, "down"),
+  ),
   "open-line": (arg) => {
     const field = document.activeElement;
     if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
@@ -3413,6 +3442,8 @@ const RUN_ONCE: ReadonlySet<string> = new Set([
   "er/contract-region",
   "pop-to-mark-command",
   "select-all",
+  "goto-window-top-center-up",
+  "goto-window-top-center-down",
 ]);
 
 /** Whether a command runs at each cursor: an editing command (except prefixed set-mark-command), and the writing aids' newline. */
@@ -3809,6 +3840,90 @@ function recenterField(field: TextField): void {
   textRecentered = { field, point, scrollTop: field.scrollTop, step };
 }
 
+/**
+ * C-M-, (up) and C-M-. (down) in a text field: moves the cursor between the
+ * top, center, and bottom lines currently visible in the field without
+ * scrolling, matching rk/goto-window-top-center-up / -down in Emacs.
+ */
+function gotoWindowLineField(field: TextField, direction: "up" | "down"): void {
+  textRecentered = undefined;
+  if (!(field instanceof HTMLTextAreaElement)) {
+    setPoint(field, 0);
+    return;
+  }
+  const scrollTop = field.scrollTop;
+  const vis = visibleFieldLines(field);
+  if (vis) {
+    if (!vis.length) return;
+    const lineHeight =
+      Number.parseFloat(getComputedStyle(field).lineHeight) || 20;
+    const cur = pointLine(field);
+    let current: number | null = null;
+    if (cur) {
+      const first = vis[0] as VisibleFieldLine;
+      const last = vis.at(-1) as VisibleFieldLine;
+      if (cur.top < first.top - lineHeight * 0.5) current = -1;
+      else if (cur.top > last.top + lineHeight * 0.5) current = vis.length;
+      else {
+        let best = 0;
+        let dist = Infinity;
+        for (let i = 0; i < vis.length; i++) {
+          const d = Math.abs((vis[i] as VisibleFieldLine).top - cur.top);
+          if (d < dist) {
+            dist = d;
+            best = i;
+          }
+        }
+        current = best;
+      }
+    }
+    const target = windowLineTarget(current, 0, vis.length - 1, direction);
+    setPoint(field, (vis[target] as VisibleFieldLine).index());
+    field.scrollTop = scrollTop;
+    return;
+  }
+  // Plain textarea without an OverType preview (e.g. merge box).
+  const starts = [0];
+  for (let i = 0; i < field.value.length; i++)
+    if (field.value[i] === "\n") starts.push(i + 1);
+  const style = getComputedStyle(field);
+  const lineHeight = Number.parseFloat(style.lineHeight) || 20;
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  const padBottom = Number.parseFloat(style.paddingBottom) || padTop;
+  const contentHeight = Math.max(
+    lineHeight,
+    field.clientHeight - padTop - padBottom,
+  );
+  const firstVisible = Math.min(
+    starts.length - 1,
+    Math.max(0, Math.ceil((scrollTop - 0.5) / lineHeight)),
+  );
+  const lastVisible = Math.min(
+    starts.length - 1,
+    Math.max(
+      firstVisible,
+      Math.floor((scrollTop + contentHeight + 0.5) / lineHeight) - 1,
+    ),
+  );
+  const point = pointOf(field);
+  let current = starts.length - 1;
+  for (let i = 0; i < starts.length; i++) {
+    const next = starts[i + 1];
+    if (next === undefined || point < next) {
+      current = i;
+      break;
+    }
+  }
+  const target = windowLineTarget(
+    current,
+    firstVisible,
+    lastVisible,
+    direction,
+  );
+  setPoint(field, starts[target] ?? 0);
+  field.scrollTop = scrollTop;
+}
+
 const lineCommands: Record<
   Commands<[typeof LINES]>,
   (arg?: PrefixArg) => unknown
@@ -3988,7 +4103,9 @@ export function runPageCommand(
   command: string,
   arg?: PrefixArg,
 ): boolean {
-  const page = pages.find((p) => p.root === root || root.contains(p.root));
+  const page =
+    pages.find((p) => p.root === root) ??
+    pages.find((p) => root.contains(p.root) && (p.page.hasKeys?.() ?? true));
   const act = page?.commands[command];
   if (!act) return false;
   act(arg);
@@ -4182,6 +4299,8 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
       "Opened config.yaml in the editor",
     ),
   "edit-snippet": () => void editSnippets(),
+  "set-stale-age": () => openStaleDialog(echo),
+  "reset-stale-age": () => void resetStaleAge(echo),
   "sub-agents": () => void toggleSubAgents(),
   ...(Object.fromEntries(
     WINDOWS.commands.map(({ name }) => [
@@ -4254,6 +4373,7 @@ function paletteEntries(arg?: PrefixArg): PaletteEntry[] {
     page: pageTableName(page.page.table),
     contexts: contexts(),
     run: (name) => () => run(page, name, arg),
+    checked: page.page.checked,
     extra: page.page.paletteEntries?.(),
   });
 }
@@ -4319,7 +4439,11 @@ function modalKey(dialog: Element, name: string): boolean {
   if (hasPendingKeys(modalKeyState)) return editingKey(name);
   if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
   if (dialog !== help)
-    return (active()?.page.dialogKey?.(name) ?? false) || editingKey(name);
+    return (
+      staleDialogKey(name) ||
+      (active()?.page.dialogKey?.(name) ?? false) ||
+      editingKey(name)
+    );
   return helpKey(name) || editingKey(name);
 }
 

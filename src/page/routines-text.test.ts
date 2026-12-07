@@ -1,0 +1,233 @@
+import { expect, test } from "bun:test";
+import { fixtureRoutines } from "../view/fixtures/routines.ts";
+import { markdown, plain } from "../view/rich-text.ts";
+import type {
+  RoutineEvent,
+  RoutineRecord,
+  RoutineRun,
+  RoutineSettings,
+  RoutineView,
+} from "../view/routines.ts";
+import {
+  batchNote,
+  clock,
+  counts,
+  dismissalsHeld,
+  localTimes,
+  logBook,
+  richHtml,
+  routineFiles,
+  totalLine,
+  waitsFor,
+  weekCost,
+} from "./routines-text.ts";
+
+const now = Date.now();
+const json = (routines = fixtureRoutines(now)) => ({
+  routines,
+  errors: [],
+  at: now,
+});
+
+test("what waits: bike-watch's open question and its script change, and infra-guard's unknown action; what is new: mail-filer's result", () => {
+  expect(counts(json())).toEqual({ waits: 3, new: 1 });
+  const routines = fixtureRoutines(now);
+  for (const c of routines.flatMap((r) => r.changes)) c.state = "applied";
+  expect(counts(json(routines)).waits).toBe(2);
+  // An unknown action counts also once its entry has left the log.
+  for (const r of routines) r.log = r.log.filter((e) => e.kind !== "unknown");
+  expect(counts(json(routines)).waits).toBe(2);
+  for (const r of routines) r.unknown = [];
+  expect(counts(json(routines)).waits).toBe(1);
+});
+
+test("the phone's log book shows what waits first, and a quiet run only on trial", () => {
+  const routines = fixtureRoutines(now);
+  const [first, ...days] = logBook(routines, true);
+  expect(first?.day).toBe("waits");
+  expect(first?.lines.map((l) => l.view.name)).toEqual([
+    "bike-watch",
+    "infra-guard",
+    "bike-watch",
+  ]);
+  const quietRuns = days
+    .flatMap((d) => d.lines)
+    .filter((l) => l.kind === "entry")
+    .filter((l) => l.entry.kind === "run" && l.entry.verdict === "quiet");
+  expect(quietRuns.length).toBeGreaterThan(0);
+  expect(quietRuns.every((l) => l.view.record?.trial)).toBe(true);
+  expect(logBook(routines)[0]?.day).not.toBe("waits");
+});
+
+test("a pause's end shows in local time, as the log book's other times", () => {
+  const until = now + 3_600_000;
+  expect(
+    localTimes(`Paused until ${new Date(until).toISOString()}.`, now),
+  ).toBe(`Paused until ${clock(until, now)}.`);
+  expect(localTimes("Paused for good.", now)).toBe("Paused for good.");
+});
+
+test("the cost since the start, and of the week, say which models have no price", () => {
+  const view = structuredClone(fixtureRoutines(now)[0]) as RoutineView;
+  const since = new Date(2026, 11, 6).getTime();
+  view.cost = {
+    since,
+    dollars: { run: 3.89, triage: 0.31, approver: 0 },
+    triageCalls: 120,
+    unpriced: [],
+    week: 1.5,
+    weekUnpriced: [],
+  };
+  (view.record as RoutineRecord).runs = 31;
+  expect(totalLine(view)).toBe(
+    "$4.20 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage",
+  );
+  expect(weekCost(view).text).toBe("$1.50");
+  view.cost.unpriced = ["gpt-x"];
+  view.cost.weekUnpriced = ["gpt-x"];
+  expect(totalLine(view)).toContain(
+    "; without the calls of gpt-x, which has no price, so their dollars are unknown",
+  );
+  expect(weekCost(view).text).toBe("$1.50?");
+  view.cost.since = null;
+  expect(totalLine(view)).toBeNull();
+});
+
+test("\"o\" offers the routine's own files first, then its folder's by name, SANDBOX.yaml, and its record", () => {
+  const view = structuredClone(fixtureRoutines(now)[0]) as RoutineView;
+  const f = view.folder;
+  const repo = f.slice(0, f.lastIndexOf("/"));
+  const state = "/state/routines/x";
+  view.files = [
+    `${state}/runs/`,
+    `${f}/zeta.txt`,
+    `${state}/routine.json`,
+    `${repo}/SANDBOX.yaml`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${state}/`,
+    `${f}/watch`,
+    `${state}/log.jsonl`,
+    `${f}/ROUTINE.md`,
+  ];
+  expect(routineFiles(view)).toEqual([
+    `${f}/ROUTINE.md`,
+    `${f}/watch`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${f}/zeta.txt`,
+    `${repo}/SANDBOX.yaml`,
+    `${state}/`,
+    `${state}/log.jsonl`,
+    `${state}/routine.json`,
+    `${state}/runs/`,
+  ]);
+});
+
+test("events that wait for the batch say until when", () => {
+  const view = structuredClone(
+    fixtureRoutines(now).find(
+      (r) => r.state === "on" && r.record?.openRun === null,
+    ),
+  ) as RoutineView;
+  const record = view.record as RoutineRecord;
+  view.settings = {
+    ...(view.settings as RoutineSettings),
+    gate: { triage: null, batch: 600_000 },
+  };
+  record.waiting = [];
+  expect(batchNote(view, now)).toBeNull();
+  record.waiting = [{ id: "a", at: now - 60_000 } as RoutineEvent];
+  expect(batchNote(view, now)).toBe(
+    `1 event waits for the batch until ${clock(now + 540_000, now)}`,
+  );
+  // Once the batch is over, the next tick wakes the run.
+  expect(batchNote(view, now + 600_000)).toBeNull();
+});
+
+test("the events that wait say what they wait for", () => {
+  const routines = fixtureRoutines(now);
+  const named = (name: string) =>
+    structuredClone(routines.find((r) => r.name === name)) as RoutineView;
+  // A limit, the open keeper, and a run's question hold them (held); the
+  // batch, the pause, a run, and the triage are the normal course.
+  const says = (text: string, held = false) => ({ text, held });
+  expect(waitsFor(named("rss-digest"), now, false)).toEqual(
+    says("4 events wait: 2 of 2 runs today", true),
+  );
+  const mail = named("mail-filer");
+  expect(waitsFor(mail, now, false)?.text).toMatch(
+    /^1 event waits for the batch until .*; 1 event waits for the triage at the next tick$/,
+  );
+  // The batch comes before the keeper.
+  expect(waitsFor(mail, now, true)?.held).toBe(false);
+  const record = mail.record as RoutineRecord;
+  const { pending } = record;
+  record.pending = [];
+  record.openRun = 32;
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the end of run 32"),
+  );
+  record.openRun = 31;
+  (mail.runs.find((r) => r.n === 31) as RoutineRun).verdict = "needs-you";
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the end of run 31, which asks you", true),
+  );
+  record.openRun = null;
+  // Past the batch, the open keeper holds the run (tick.ts, keeperHolds).
+  expect(waitsFor(mail, now + 3_600_000, true)).toEqual(
+    says("1 event waits for the keeper to close", true),
+  );
+  expect(waitsFor(mail, now + 3_600_000, false)).toEqual(
+    says("1 event waits for the next tick"),
+  );
+  record.paused = { since: now, until: null };
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the pause's end"),
+  );
+  record.paused = null;
+  record.waiting = [];
+  record.pending = pending;
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the triage at the next tick"),
+  );
+  record.pending = [];
+  expect(waitsFor(mail, now, false)).toBeNull();
+});
+
+test("a dismissed error stays away while its machine fails with the same text", () => {
+  const error = (machine: string, text: string) => ({
+    machine,
+    error: text,
+    since: null,
+  });
+  const dismissed = { tuxedo: "no route", "agent-2": "timed out" };
+  // tuxedo fails as before, agent-2 fails in another way, and agent-1 is new.
+  expect(
+    dismissalsHeld(
+      [
+        error("tuxedo", "no route"),
+        error("agent-2", "refused"),
+        error("agent-1", "timed out"),
+      ],
+      dismissed,
+    ),
+  ).toEqual({ tuxedo: "no route" });
+  // A machine that answered loses its dismissal, so its next failure shows.
+  expect(dismissalsHeld([], dismissed)).toEqual({});
+});
+
+test("a told text renders the phone's spans, and escapes everything else", () => {
+  expect(
+    richHtml(
+      markdown(
+        '# PRs <b>\n- [**Fix** "it"](https://x.org/?a=1&b=2) by **Zach `z` _now_**\n```\n<i>\n```',
+      ),
+    ),
+  ).toBe(
+    '<b>PRs &lt;b&gt;</b><br>- <a href="https://x.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">**Fix** &quot;it&quot;</a> by <b>Zach </b><code>z</code><b> <i>now</i></b><br><pre>&lt;i&gt;</pre>',
+  );
+  expect(richHtml(plain("<script> & **raw**"))).toBe(
+    "&lt;script&gt; &amp; **raw**",
+  );
+});

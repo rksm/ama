@@ -1,0 +1,757 @@
+// Made-up routines for the pages, their checks, and the tests
+// (ROUTINES.org, "The pages"): mail-filer, bike-watch, and infra-guard, as
+// in the mockups, and four more so that every state shows once. Nothing here
+// is real. fixtureRoutines(now) moves every time to `now`.
+
+import {
+  type CheckLine,
+  DEFAULT_SANDBOX,
+  dayOf,
+  type LogEntry,
+  type RoutineCost,
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineRun,
+  type RoutineSettings,
+  type RoutineView,
+  recentEvents,
+  routineState,
+  weekOf,
+} from "../routines.ts";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+function settings(over: Partial<RoutineSettings>): RoutineSettings {
+  return {
+    every: 30 * MIN,
+    gate: { triage: null, batch: 0 },
+    run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
+    may: { write: [], run: [], askFirst: [] },
+    tell: { at: "now" },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: 0.5 },
+    keep: {},
+    ...over,
+  };
+}
+
+function record(
+  name: string,
+  now: number,
+  over: Partial<RoutineRecord>,
+): RoutineRecord {
+  return {
+    name,
+    createdAt: now - 20 * DAY,
+    trial: null,
+    paused: null,
+    nextCheck: now + 3 * MIN,
+    lastCheck: now - 2 * MIN,
+    failures: 0,
+    broken: null,
+    waiting: [],
+    pending: [],
+    unseen: [],
+    openRun: null,
+    runs: 0,
+    keeper: `${name}-keeper`,
+    use: { day: dayOf(now), runs: 0, week: weekOf(now), dollars: 0 },
+    readUntil: now - 3 * HOUR,
+    keeperTold: null,
+    limit: null,
+    ...over,
+  };
+}
+
+function event(
+  id: string,
+  title: string,
+  at: number,
+  fate: RoutineEvent["fate"],
+  extra: Record<string, unknown> = {},
+): RoutineEvent {
+  return {
+    id,
+    title,
+    urgent: extra.urgent === true,
+    source: "watch",
+    at,
+    planned: at - 1_000,
+    line: { id, title, ...extra },
+    fate,
+  };
+}
+
+/** A mail's line, as mail-filer's watch script prints it: a few kB with the mail's text. */
+function mailLine(from: string, text: string): Record<string, unknown> {
+  return {
+    from,
+    to: "robert@example.org",
+    folder: "INBOX",
+    attachments: text.includes("PDF") ? ["document.pdf"] : [],
+    text,
+  };
+}
+
+/**
+ * Each routine's events.jsonl, oldest first: the lines that the tick
+ * wrote at the gate. The events that woke a run say "waits" here, as the
+ * tick writes them; only the run's file knows the run (recentEvents).
+ */
+export function fixtureEvents(now: number): Record<string, RoutineEvent[]> {
+  return {
+    "mail-filer": [
+      event(
+        "msg-8807",
+        "Ihre Bestellung wurde versandt",
+        now - 5 * HOUR,
+        { kind: "dropped", reason: "shipping notice" },
+        mailLine("versand@shop.example", "Ihre Bestellung 4471 ist unterwegs."),
+      ),
+      event(
+        "msg-8811",
+        "Sparkasse Newsletter Dezember",
+        now - 2 * HOUR - 5 * MIN,
+        { kind: "triaged", label: "none" },
+        mailLine("news@sparkasse.example", "Die Zinsen steigen. ".repeat(20)),
+      ),
+      event(
+        "msg-8812",
+        "Rechnung Stadtwerke November",
+        now - 2 * HOUR,
+        { kind: "waits", label: "invoice" },
+        mailLine(
+          "rechnung@stadtwerke.example",
+          "Guten Tag, anbei Ihre Rechnung für November als PDF. Betrag: 84,20 €, fällig am 15.12.",
+        ),
+      ),
+      event(
+        "msg-8813",
+        "Steuerbescheid 2025",
+        now - 2 * HOUR,
+        { kind: "waits", label: "tax" },
+        mailLine(
+          "poststelle@finanzamt.example",
+          "Ihr Bescheid für 2025 als PDF.",
+        ),
+      ),
+      event(
+        "msg-8818",
+        "50 % auf alles: nur heute",
+        now - 30 * MIN,
+        { kind: "dropped", reason: "advert" },
+        mailLine("deals@shop.example", "Nur heute!"),
+      ),
+      event("msg-8820", "Vertrag Hausrat 2027", now - 4 * MIN, {
+        kind: "waits",
+        label: "contract",
+      }),
+    ],
+    "bike-watch": [
+      event(
+        "kleinanzeigen-2702",
+        "Cube Nuroad Pro 58, olive, 520 €",
+        now - 5 * DAY,
+        { kind: "waits", label: "match" },
+        { price: 520, place: "Leipzig" },
+      ),
+      event(
+        "kleinanzeigen-2871",
+        "Cube Nuroad Pro, 58 cm, olive, 450 €",
+        now - 3 * DAY,
+        { kind: "waits", label: "match" },
+        { price: 450, place: "Neukölln" },
+      ),
+      event(
+        "kleinanzeigen-2901",
+        "Canyon Grail, 56 cm, 1200 €",
+        now - 25 * HOUR,
+        { kind: "dropped", reason: "over 900 €" },
+        { price: 1200, place: "Potsdam", drop: "over 900 €" },
+      ),
+      event(
+        "kleinanzeigen-2902",
+        "Cube Nuroad Race, 58 cm, 1900 €",
+        now - 25 * HOUR,
+        { kind: "dropped", reason: "over 900 €" },
+        { price: 1900, place: "Berlin", drop: "over 900 €" },
+      ),
+      event(
+        "kleinanzeigen-2950",
+        "Cube Nuroad, 54 cm, black, 380 €",
+        now - 6 * HOUR,
+        { kind: "triaged", label: "no" },
+        { price: 380, place: "Pankow" },
+      ),
+    ],
+    // Its runs are older than the run files that the view reads.
+    "rss-digest": [
+      event("post-9", "Older post 9", now - 30 * HOUR, {
+        kind: "waits",
+        label: null,
+      }),
+    ],
+  };
+}
+
+function run(
+  routine: string,
+  n: number,
+  startedAt: number,
+  over: Partial<RoutineRun>,
+): RoutineRun {
+  return {
+    n,
+    agent: `${routine}-r${n}`,
+    events: [],
+    planned: startedAt - MIN,
+    checked: startedAt - MIN + 2_000,
+    startedAt,
+    workSince: startedAt,
+    endedAt: startedAt + 3 * MIN,
+    commitError: null,
+    verdict: "done",
+    line: null,
+    dollars: 0.1,
+    resumes: 0,
+    reminded: null,
+    askedSeq: null,
+    commit: null,
+    forgotten: null,
+    ...over,
+  };
+}
+
+/** Quiet checks every `every` ms over the last `span` ms, newest last. */
+function checks(
+  now: number,
+  every: number,
+  span: number,
+  events: number,
+  over: (i: number, c: CheckLine) => CheckLine = (_, c) => c,
+): CheckLine[] {
+  const lines: CheckLine[] = [];
+  const count = Math.floor(span / every);
+  for (let i = count; i >= 1; i--) {
+    const at = now - i * every;
+    lines.push(
+      over(count - i, {
+        at,
+        planned: at - 1_000,
+        ms: 1_800,
+        outcome: "ok",
+        events,
+        seen: events,
+        dropped: {},
+        triaged: {},
+        triageFailed: 0,
+        passed: 0,
+        urgent: 0,
+        woke: null,
+      }),
+    );
+  }
+  return lines;
+}
+
+function view(
+  name: string,
+  now: number,
+  s: RoutineSettings | null,
+  r: RoutineRecord | null,
+  rest: Partial<RoutineView>,
+): RoutineView {
+  const runs = rest.runs ?? [];
+  const open = runs.find((x) => x.n === r?.openRun);
+  const repo = "/home/sample/projects/ai/routines/agent-1";
+  const folder = `${repo}/${name}`;
+  const state = `/home/sample/.local/state/all-my-agents/sessions/agent-1/routines/${name}`;
+  return {
+    name,
+    machine: "agent-1",
+    folder,
+    // As the machine lists them: its folder's top level, in no order.
+    files: [
+      `${folder}/notes/`,
+      `${folder}/memory.md`,
+      `${folder}/watch`,
+      `${folder}/ROUTINE.md`,
+      `${folder}/test-events.jsonl`,
+      `${repo}/SANDBOX.yaml`,
+      ...(r
+        ? [
+            `${state}/`,
+            `${state}/log.jsonl`,
+            `${state}/checks.jsonl`,
+            `${state}/routine.json`,
+            `${state}/runs/`,
+          ]
+        : []),
+    ],
+    state: routineState(r, s, now, open?.verdict ?? null),
+    settings: s,
+    changed: [],
+    error: null,
+    sandbox: DEFAULT_SANDBOX,
+    record: r,
+    checks: [],
+    events: recentEvents(fixtureEvents(now)[name] ?? [], runs, r),
+    runs,
+    log: [],
+    memory: null,
+    changes: [],
+    unknown: [],
+    cost: cost(now, s, r, runs),
+    ...rest,
+  };
+}
+
+/**
+ * A made-up cost since the routine's start: its shown runs' dollars, as
+ * many times as it has runs, and a triage call for every 3 cents of runs.
+ */
+function cost(
+  now: number,
+  s: RoutineSettings | null,
+  r: RoutineRecord | null,
+  runs: RoutineRun[],
+): RoutineCost {
+  const shown = runs.reduce((a, x) => a + (x.dollars ?? 0), 0);
+  const run = runs.length ? (shown * (r?.runs ?? 0)) / runs.length : 0;
+  const triageCalls = s?.gate.triage ? Math.round(run / 0.03) : 0;
+  const week = runs
+    .filter((x) => x.startedAt > now - 7 * DAY)
+    .reduce((a, x) => a + (x.dollars ?? 0), 0);
+  return {
+    since: r && r.runs > 0 ? r.createdAt : null,
+    dollars: { run, triage: triageCalls * 0.0013, approver: 0 },
+    triageCalls,
+    unpriced: [],
+    week: week * (s?.gate.triage ? 1.1 : 1),
+    weekUnpriced: [],
+  };
+}
+
+/** The made-up routines, one in each state, at `now`. */
+export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
+  // on: mail-filer files documents, with a triage and a batch.
+  const mailRuns = [
+    run("mail-filer", 30, now - 3 * DAY, {
+      line: "Filed 1 document: Kfz-Versicherung Beitragsrechnung 2027.pdf → Documents/Auto/Versicherung/",
+      dollars: 0.09,
+      commit: "4b1c0de",
+    }),
+    run("mail-filer", 31, now - 2 * HOUR, {
+      events: [
+        event("msg-8812", "Rechnung Stadtwerke November", now - 2 * HOUR, {
+          kind: "woke",
+          run: 31,
+          label: "invoice",
+        }),
+        event("msg-8813", "Steuerbescheid 2025", now - 2 * HOUR, {
+          kind: "woke",
+          run: 31,
+          label: "tax",
+        }),
+      ],
+      line: "Filed 2 documents: Rechnung Stadtwerke 2026-11.pdf → Documents/Haus/, Steuerbescheid 2025.pdf → Documents/Steuer/2025/",
+      dollars: 0.11,
+      commit: "9e0f2a1",
+    }),
+  ];
+  const mailSettings = settings({
+    every: 5 * MIN,
+    gate: {
+      triage: {
+        ask: "Does this mail carry a document worth keeping?",
+        wakeOn: ["invoice", "contract", "tax", "insurance", "official"],
+      },
+      batch: 15 * MIN,
+    },
+    may: {
+      write: ["~/Documents/**"],
+      run: ["notmuch search *"],
+      askFirst: ["delete", "send-mail"],
+    },
+    tell: { at: "digest", time: "18:00" },
+    keep: { quiet: 14 * DAY },
+  });
+  const mail = view(
+    "mail-filer",
+    now,
+    mailSettings,
+    record("mail-filer", now, {
+      runs: 31,
+      use: { day: dayOf(now), runs: 1, week: weekOf(now), dollars: 0.2 },
+      waiting: [
+        event(
+          "msg-8820",
+          "Vertrag Hausrat 2027",
+          now - 4 * MIN,
+          { kind: "waits", label: "contract" },
+          mailLine(
+            "vertrag@versicherung.example",
+            "Ihr neuer Vertrag für 2027 als PDF.",
+          ),
+        ),
+      ],
+      // The triage's failed call left it for the next tick (P24).
+      pending: [
+        event(
+          "msg-8821",
+          "Kontoauszug November",
+          now - 2 * MIN,
+          { kind: "triage" },
+          mailLine("konto@bank.example", "Ihr Kontoauszug liegt bereit."),
+        ),
+      ],
+    }),
+    {
+      sandbox: {
+        sandbox: true,
+        write: ["~/Documents"],
+        domains: ["api.fastmail.com"],
+      },
+      runs: mailRuns,
+      memory:
+        "# What mail-filer learned\n\n- Stadtwerke invoices go to Documents/Haus/Nebenkosten/.\n- Tax letters go to Documents/Steuer/<year>/, by the year that they name.\n- Newsletters from the bank carry no document.\n",
+      checks: checks(now, 5 * MIN, 6 * HOUR, 40, (i, c) =>
+        i === 50
+          ? {
+              ...c,
+              events: 43,
+              seen: 40,
+              triaged: { none: 1 },
+              passed: 2,
+              woke: 31,
+            }
+          : // A quiet check whose script warned on stderr.
+            i === 66
+            ? {
+                ...c,
+                stderr:
+                  "notmuch: Warning: 2 messages without a Message-ID header, skipped\nfastmail: token expires in 6 days",
+              }
+            : c,
+      ),
+      log: [
+        ...mailRuns.map((r) => logRun("mail-filer", r)),
+        {
+          at: now - 2 * HOUR + 4 * MIN,
+          routine: "mail-filer",
+          kind: "change",
+          by: "run",
+          run: 31,
+          files: ["memory.md"],
+          commit: "9e0f2a1",
+          text: null,
+        },
+        // After Robert's correction of run 30 (step 8).
+        {
+          at: now - 2 * HOUR + 30 * MIN,
+          routine: "mail-filer",
+          kind: "change",
+          by: "correction",
+          run: 30,
+          files: ["memory.md"],
+          commit: "4c1d7b2",
+          text: "Learned",
+          diff: "--- a/memory.md\n+++ b/memory.md\n@@ -4,0 +5 @@\n+- Letters of the car insurance go to Documents/Auto/Versicherung/, not Documents/Auto/.\n",
+        },
+      ],
+    },
+  );
+
+  // asks: bike-watch waits on Robert's answer, on trial.
+  const bikeRuns = [
+    run("bike-watch", 6, now - 5 * DAY, {
+      events: [
+        event(
+          "kleinanzeigen-2702",
+          "Cube Nuroad Pro 58, olive, 520 €",
+          now - 5 * DAY,
+          { kind: "woke", run: 6, label: "match" },
+          { price: 520, place: "Leipzig" },
+        ),
+      ],
+      verdict: "quiet",
+      line: '"Cube Nuroad Pro 58 olive", Leipzig, 520 €. Same model, but the photo shows another frame number. Added the listing to memory.md.',
+      dollars: 0.12,
+    }),
+    run("bike-watch", 7, now - 3 * DAY, {
+      events: [
+        event(
+          "kleinanzeigen-2871",
+          "Cube Nuroad Pro, 58 cm, olive, 450 €",
+          now - 3 * DAY,
+          { kind: "woke", run: 7, label: "match" },
+          { price: 450, place: "Neukölln" },
+        ),
+      ],
+      endedAt: null,
+      verdict: "needs-you",
+      line: 'Is this your bike? "Cube Nuroad Pro, 58 cm, olive", Kleinanzeigen, Neukölln, 450 €. Three of four marks match.',
+      dollars: 0.19,
+    }),
+  ];
+  const bike = view(
+    "bike-watch",
+    now,
+    settings({
+      gate: {
+        triage: { ask: "Could this be Robert's bike?", wakeOn: ["match"] },
+        batch: 0,
+      },
+      run: {
+        profile: "routine",
+        model: "sonnet",
+        effort: "low",
+        maxMinutes: 5,
+      },
+      budget: { runsPerDay: 3, dollarsPerWeek: 2, dollarsPerRun: 0.5 },
+    }),
+    record("bike-watch", now, {
+      trial: { since: now - 6 * DAY },
+      runs: 7,
+      openRun: 7,
+    }),
+    {
+      runs: bikeRuns,
+      changes: [
+        {
+          id: "c-3",
+          run: 7,
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+          diff: '--- a/watch\n+++ b/watch\n@@ -4,3 +4,4 @@ SOURCES = [\n   "kleinanzeigen.de",\n   "ebay.de",\n   "rebuy.de",\n+  "willhaben.at",\n ]\n',
+          at: now - 4 * HOUR,
+          approver: {
+            model: "opus",
+            yes: false,
+            reason:
+              "The new source sends the listings' text to a model it does not know.",
+          },
+          state: "asks",
+          commit: null,
+        },
+      ],
+      memory:
+        "# The bike\n\nCube Nuroad Pro, 58 cm, olive, frame number WCU 2871 4410.\nA brown Brooks saddle, a dent in the top tube.\n\n# Listings that are not it\n\n- Kleinanzeigen 2690: Leipzig, 520 €, another frame number.\n",
+      // 288 checks over 6 days, one each 30 minutes: the 48th and the 144th
+      // ran 5 and 3 days ago, and woke runs 6 and 7.
+      checks: checks(now, 30 * MIN, 6 * DAY, 210, (i, c) =>
+        i === 48 || i === 144
+          ? {
+              ...c,
+              events: 211,
+              seen: 210,
+              passed: 1,
+              woke: i === 48 ? 6 : 7,
+            }
+          : i === 202
+            ? { ...c, events: 212, seen: 210, dropped: { "over 900 €": 2 } }
+            : i === 212
+              ? {
+                  ...c,
+                  outcome: "skipped",
+                  skipped: "agent-1 was off from 00:31 to 01:09",
+                  events: 0,
+                  seen: 0,
+                }
+              : c,
+      ),
+      log: [
+        {
+          at: now - 6 * DAY,
+          routine: "bike-watch",
+          kind: "you",
+          action: "on",
+          text: "Turned bike-watch on, on trial, after the rehearsal with the keeper.",
+        },
+        ...bikeRuns.map((r) => logRun("bike-watch", r)),
+        {
+          at: now - 4 * HOUR,
+          routine: "bike-watch",
+          kind: "asks",
+          change: "c-3",
+          file: "watch",
+          reason: "Add willhaben.at as a fourth platform.",
+        },
+        {
+          at: now - 3 * DAY + MIN,
+          routine: "bike-watch",
+          kind: "told",
+          why: "needs-you",
+          text: "bike-watch asks: is this your bike?",
+          run: 7,
+          delivery: "sent",
+        },
+      ],
+    },
+  );
+
+  // broken: infra-guard's check failed 3 times in a row, outside the sandbox.
+  const infra = view(
+    "infra-guard",
+    now,
+    settings({
+      every: 5 * MIN,
+      run: {
+        profile: "routine-open",
+        model: "opus",
+        effort: "medium",
+        maxMinutes: 15,
+      },
+      budget: { runsPerDay: 6, dollarsPerWeek: 10, dollarsPerRun: 2 },
+    }),
+    record("infra-guard", now, {
+      trial: { since: now - 2 * DAY },
+      failures: 4,
+      broken: {
+        since: now - 3 * HOUR,
+        reason: "the script exited with 1: kubectl: connection refused",
+      },
+      nextCheck: now + 40 * MIN,
+      lastCheck: now - 20 * MIN,
+      runs: 12,
+    }),
+    {
+      sandbox: { sandbox: false, write: [], domains: [] },
+      checks: checks(now, 5 * MIN, 3 * HOUR, 3, (i, c) =>
+        i >= 33
+          ? {
+              ...c,
+              outcome: "failed",
+              failure: {
+                kind: "exit",
+                detail: "exit 1",
+              },
+              stderr: "kubectl: connection refused",
+              events: 0,
+              seen: 0,
+            }
+          : c,
+      ),
+      log: [
+        {
+          at: now - 3 * HOUR,
+          routine: "infra-guard",
+          kind: "broken",
+          reason: "the script exited with 1: kubectl: connection refused",
+        },
+        {
+          at: now - 3 * HOUR,
+          routine: "infra-guard",
+          kind: "told",
+          why: "urgent",
+          text: "cli-proxy-api on agent-1 does not answer",
+          run: null,
+          delivery: "failed",
+          error: "Telegram answered 502 Bad Gateway",
+        },
+        {
+          at: now - 5 * HOUR,
+          routine: "infra-guard",
+          kind: "unknown",
+          run: 11,
+          key: "restart-proxy",
+          command: ["systemctl", "--user", "restart", "cli-proxy-api"],
+        },
+      ],
+      unknown: [
+        {
+          key: "restart-proxy",
+          run: 11,
+          command: ["systemctl", "--user", "restart", "cli-proxy-api"],
+          at: now - 5 * HOUR - 4 * MIN,
+          result: null,
+          marked: null,
+        },
+      ],
+    },
+  );
+
+  // paused: morning-brief, until tomorrow.
+  const brief = view(
+    "morning-brief",
+    now,
+    settings({ every: 24 * HOUR }),
+    record("morning-brief", now, {
+      paused: { since: now - DAY, until: now + DAY },
+      nextCheck: now + 10 * HOUR,
+    }),
+    {
+      log: [
+        {
+          at: now - DAY,
+          routine: "morning-brief",
+          kind: "you",
+          action: "pause",
+          text: "Paused until tomorrow.",
+        },
+      ],
+    },
+  );
+
+  // waiting: rss-digest reached its runs of the day, with 4 events waiting.
+  const rss = view(
+    "rss-digest",
+    now,
+    settings({
+      every: 60 * MIN,
+      budget: { runsPerDay: 2, dollarsPerWeek: 1, dollarsPerRun: 0.25 },
+    }),
+    record("rss-digest", now, {
+      runs: 40,
+      use: { day: dayOf(now), runs: 2, week: weekOf(now), dollars: 0.4 },
+      limit: "2 of 2 runs today",
+      waiting: [1, 2, 3, 4].map((i) =>
+        event(`post-${i}`, `New post ${i}`, now - i * HOUR, {
+          kind: "waits",
+          label: null,
+        }),
+      ),
+    }),
+    {},
+  );
+
+  // late: backup-check's last check is long ago; the timer does not run.
+  const backup = view(
+    "backup-check",
+    now,
+    settings({ every: 15 * MIN }),
+    record("backup-check", now, {
+      nextCheck: now - 2 * HOUR,
+      lastCheck: now - 2 * HOUR - 15 * MIN,
+    }),
+    {},
+  );
+
+  // off: photo-sorter, which its keeper still builds; its file names no limits.
+  const photoSettings = settings({
+    budget: { runsPerDay: null, dollarsPerWeek: null, dollarsPerRun: null },
+  });
+  const photo = view("photo-sorter", now, photoSettings, null, {});
+
+  // broken by its file: a ROUTINE.md that does not parse.
+  const bad = view("feed-watch", now, null, record("feed-watch", now, {}), {
+    error:
+      'ROUTINE.md, line 3: every must be a duration such as 5m, not "often"',
+  });
+
+  return [mail, bike, infra, brief, rss, backup, photo, bad];
+}
+
+function logRun(routine: string, r: RoutineRun): LogEntry {
+  return {
+    at: r.endedAt ?? r.startedAt + MIN,
+    routine,
+    kind: "run",
+    run: r.n,
+    verdict: r.verdict ?? "unknown",
+    line: r.line,
+    // As the machine writes it: at the verdict, before the run's dollars.
+    dollars: null,
+  };
+}

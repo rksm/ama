@@ -36,6 +36,12 @@ units: install
 smoke-machine: install
     bun test ./test/smoke-machine.ts
 
+# Run the crash check of routines: ama routine tick with runs as fake agents in
+# real units, cut at each step, with a crashed run and a reboot. Like units, it
+# uses a session and folders of its own, and kills only its own units.
+routines: install
+    bun test ./test/routines.ts
+
 # Run a dashboard on a session of fake agents as real units, and read its state.
 # Like units, it uses a session and folders of its own, and kills only its own units.
 dashboard-units: install
@@ -54,6 +60,12 @@ live: install
 # its own. Its turns go to cheap models and cost a few cents.
 live-harnesses: install
     bun test ./test/live-harnesses.ts
+
+# Run the live check of routines: real runs of a routine outside the sandbox on
+# Claude Code's lean profile and Haiku, with the triage on gpt-6-luna, ticked
+# by hand, as real units in folders of their own. It costs a few cents.
+routines-live: install
+    bun test ./test/routines-live.ts
 
 # Press the pages' keys in headless Chrome, against fake agents as real units
 # (test/fake-session.ts), each file in a session and folders of its own. It runs

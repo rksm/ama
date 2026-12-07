@@ -1124,3 +1124,192 @@ test("C-l during isearch recenters the current match line through center, top, a
   });
   expect(Math.abs((await lineTop()) - beforeRet)).toBeLessThanOrEqual(2);
 });
+
+// Uses the long 80-paragraph reply added earlier, so it runs after it.
+test("C-M-, and C-M-. step cursor through top, center, and bottom of visible area without scrolling in blocks and text fields", async () => {
+  await load(page);
+  await until(`!!${blockWith("para 79")}`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  // Scroll into the middle of the long 80-paragraph reply so both above and
+  // below have plenty of off-screen content.
+  await js(`(() => {
+    const p = [...document.querySelectorAll(".entry p")].find((el) => el.textContent === "para 40");
+    const view = ${SCROLLER};
+    const top = Math.max(
+      view.getBoundingClientRect().top,
+      document.querySelector("header").getBoundingClientRect().bottom,
+    );
+    const bottom =
+      view.getBoundingClientRect().top +
+      view.clientHeight -
+      document.getElementById("dock").offsetHeight;
+    const box = p.getBoundingClientRect();
+    view.scrollTop += (box.top + box.bottom - top - bottom) / 2;
+  })()`);
+  const readBlockCursor = () =>
+    js<{
+      scrollTop: number;
+      lineTop: number;
+      lineBottom: number;
+      areaTop: number;
+      areaBottom: number;
+      text: string;
+      offset: number;
+      region: string;
+    }>(`(() => {
+      const view = ${SCROLLER};
+      const areaTop = Math.max(
+        view.getBoundingClientRect().top,
+        document.querySelector("header").getBoundingClientRect().bottom,
+      );
+      const areaBottom =
+        view.getBoundingClientRect().top +
+        view.clientHeight -
+        document.getElementById("dock").offsetHeight;
+      const cur = document.querySelector(".point");
+      const r = cur.getBoundingClientRect();
+      const s = getSelection();
+      return {
+        scrollTop: view.scrollTop,
+        lineTop: r.top,
+        lineBottom: r.bottom,
+        areaTop,
+        areaBottom,
+        text: s.focusNode?.nodeValue ?? "",
+        offset: s.focusOffset,
+        region: String(s),
+      };
+    })()`);
+
+  const startScroll = await js<number>(`${SCROLLER}.scrollTop`);
+  // Cursor is currently off-screen below (at the bottom of the conversation).
+  // C-M-, brings it to the bottom visible line without scrolling.
+  await press("C-M-,");
+  const bottom1 = await readBlockCursor();
+  expect(bottom1.scrollTop).toBe(startScroll);
+  expect(bottom1.lineTop).toBeGreaterThanOrEqual(bottom1.areaTop);
+  expect(bottom1.lineBottom).toBeLessThanOrEqual(bottom1.areaBottom + 1);
+  expect(bottom1.offset).toBe(0);
+
+  // C-M-, again moves to center, then to top, then stays at top — all without scrolling.
+  await press("C-M-,");
+  const center1 = await readBlockCursor();
+  expect(center1.scrollTop).toBe(startScroll);
+  expect(center1.lineTop).toBeLessThan(bottom1.lineTop - 20);
+
+  await press("C-M-,");
+  const top1 = await readBlockCursor();
+  expect(top1.scrollTop).toBe(startScroll);
+  expect(top1.lineTop).toBeLessThan(center1.lineTop - 20);
+  expect(top1.lineTop).toBeGreaterThanOrEqual(top1.areaTop);
+
+  // Pressing C-M-, at the top stays at the top without scrolling.
+  await press("C-M-,");
+  const topAgain = await readBlockCursor();
+  expect(topAgain.scrollTop).toBe(startScroll);
+  expect(topAgain.text).toBe(top1.text);
+
+  // C-M-. steps back down: top -> center -> bottom -> stays at bottom, without scrolling.
+  await press("C-M-.");
+  const center2 = await readBlockCursor();
+  expect(center2.scrollTop).toBe(startScroll);
+  expect(center2.text).toBe(center1.text);
+
+  await press("C-M-.");
+  const bottom2 = await readBlockCursor();
+  expect(bottom2.scrollTop).toBe(startScroll);
+  expect(bottom2.text).toBe(bottom1.text);
+
+  await press("C-M-.");
+  const bottomAgain = await readBlockCursor();
+  expect(bottomAgain.scrollTop).toBe(startScroll);
+  expect(bottomAgain.text).toBe(bottom1.text);
+
+  // With an active mark (C-SPC), C-M-, selects up to the center without scrolling.
+  await press("C-SPC");
+  const afterMarkScroll = await js<number>(`${SCROLLER}.scrollTop`);
+  await press("C-M-,");
+  const marked = await readBlockCursor();
+  expect(marked.scrollTop).toBe(afterMarkScroll);
+  expect(marked.lineTop).toBeLessThan(bottom1.lineTop - 20);
+  expect(marked.region.length).toBeGreaterThan(10);
+  await press("C-g");
+
+  // Now test inside the prompt box (OverType textarea), scrolled in the middle.
+  await press("RET");
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await js(`(() => {
+    const box = document.querySelector("#dock textarea");
+    box.value = Array.from({ length: 40 }, (_, i) => "line " + String(i).padStart(2, "0")).join("\\n");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await until(
+    `document.querySelector("#dock textarea").scrollHeight > document.querySelector("#dock textarea").clientHeight + 40`,
+  );
+  // Scroll the textarea to the middle and put the cursor near the top visible line.
+  await js(`(() => {
+    const box = document.querySelector("#dock textarea");
+    const preview = box.closest(".overtype-wrapper").querySelector(".overtype-preview");
+    box.scrollTop = Math.round((box.scrollHeight - box.clientHeight) / 2);
+    preview.scrollTop = box.scrollTop;
+    box.setSelectionRange(0, 0);
+  })()`);
+  // Wait a tick for any selectionchange/scroll sync, then restore mid-scroll without moving cursor.
+  const boxScroll = await js<number>(`(() => {
+    const box = document.querySelector("#dock textarea");
+    const preview = box.closest(".overtype-wrapper").querySelector(".overtype-preview");
+    const mid = Math.round((box.scrollHeight - box.clientHeight) / 2);
+    box.scrollTop = mid;
+    preview.scrollTop = mid;
+    return box.scrollTop;
+  })()`);
+  const boxState = () =>
+    js<{ scrollTop: number; line: number; col: number }>(`(() => {
+      const box = document.querySelector("#dock textarea");
+      const before = box.value.slice(0, box.selectionStart);
+      const lines = before.split("\\n");
+      return {
+        scrollTop: box.scrollTop,
+        line: lines.length - 1,
+        col: lines.at(-1).length,
+      };
+    })()`);
+
+  // Cursor is at line 0 (off-screen above). C-M-. moves to top visible line without scrolling.
+  await press("C-M-.");
+  // Give selectionchange handler a turn to fire so we verify it does not scroll.
+  await new Promise((r) => setTimeout(r, 30));
+  const fTop = await boxState();
+  expect(fTop.scrollTop).toBe(boxScroll);
+  expect(fTop.line).toBeGreaterThan(2);
+  expect(fTop.col).toBe(0);
+
+  // C-M-. -> center visible line, then -> bottom visible line, without scrolling.
+  await press("C-M-.");
+  await new Promise((r) => setTimeout(r, 30));
+  const fCenter = await boxState();
+  expect(fCenter.scrollTop).toBe(boxScroll);
+  expect(fCenter.line).toBeGreaterThan(fTop.line);
+  expect(fCenter.col).toBe(0);
+
+  await press("C-M-.");
+  await new Promise((r) => setTimeout(r, 30));
+  const fBottom = await boxState();
+  expect(fBottom.scrollTop).toBe(boxScroll);
+  expect(fBottom.line).toBeGreaterThan(fCenter.line);
+  expect(fBottom.col).toBe(0);
+
+  // C-M-, steps back up: bottom -> center -> top, without scrolling.
+  await press("C-M-,");
+  await new Promise((r) => setTimeout(r, 30));
+  const fCenterBack = await boxState();
+  expect(fCenterBack.scrollTop).toBe(boxScroll);
+  expect(fCenterBack.line).toBe(fCenter.line);
+
+  await press("C-M-,");
+  await new Promise((r) => setTimeout(r, 30));
+  const fTopBack = await boxState();
+  expect(fTopBack.scrollTop).toBe(boxScroll);
+  expect(fTopBack.line).toBe(fTop.line);
+});

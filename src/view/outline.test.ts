@@ -70,6 +70,7 @@ function stateOf(agents: Record<string, Made>): State {
     staleDays: 7,
     showSubAgents: true,
     autoSummaries: false,
+    staleDaysOverride: null,
     clippy: null,
     targets: [
       {
@@ -82,6 +83,7 @@ function stateOf(agents: Record<string, Made>): State {
           id,
           label: id,
           number: i + 1,
+          folder: "/work",
           labels: [],
           line: null,
           progress: null,

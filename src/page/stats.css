@@ -17,6 +17,8 @@
     --other: light-dark(#a3adb9, #5c6672);
     --mark: light-dark(#5d7187, #8195ab);
     --mark-soft: light-dark(#c9d2dc, #39424d);
+    /* A cache miss after a pause (cache.ts). */
+    --pause: light-dark(#d98a00, #f0b35c);
     /* The name column of the agents of the span. */
     --who: 46ch;
     --cols: minmax(20ch, 34ch) 13ch 10ch minmax(140px, 1fr) minmax(150px, 30ch);
@@ -103,6 +105,12 @@
     font-weight: 600;
     white-space: nowrap;
   }
+  /* A second line under a value, such as what was possible. */
+  .stat .value .second {
+    display: block;
+    font: 400 12px / 15px var(--mono);
+    color: var(--dim);
+  }
   :is(.cols, .stat) .change {
     color: var(--dim);
     white-space: nowrap;
@@ -113,7 +121,11 @@
   .stat .change.worse {
     color: var(--blocked);
   }
-  .fact .note {
+  .stat.fact-stat .value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  :is(.stat, .fact) .note {
     grid-column: 3 / -1;
     color: var(--dim);
     overflow: hidden;
@@ -163,6 +175,10 @@
     width: 12px;
     height: 2px;
     border-radius: 0;
+  }
+  .key.dash {
+    background: none;
+    border-top: 2px dashed var(--c);
   }
 
   /* An open stat: its chart and its splits. */
@@ -215,8 +231,18 @@
     max-width: 26ch;
     font-family: var(--mono);
   }
+  .tool-row .name {
+    max-width: 28ch;
+  }
   .bar-row:hover .name {
     text-decoration: underline;
+  }
+  /* The split by cause filters nothing. */
+  div.bar-row {
+    cursor: default;
+  }
+  div.bar-row:hover .name {
+    text-decoration: none;
   }
   .bar-row .track {
     position: relative;
@@ -236,6 +262,113 @@
   }
   .bar-row.off > * {
     opacity: 0.38;
+  }
+
+  /* Expanded "Most used tool": breakdown selector, top 30 stacked bars, and dimension splits. */
+  .tools-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .tools-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-left: auto;
+  }
+  .tools-by {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .tools-by .label {
+    margin-right: 4px;
+    color: var(--dim);
+  }
+  .tools-by .seg {
+    height: 22px;
+    padding: 0 0.8ch;
+    font: 400 12px var(--mono);
+    color: var(--dim);
+    background: var(--bg);
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .tools-by .seg:hover {
+    color: var(--text);
+  }
+  .tools-by .seg[aria-pressed="true"] {
+    color: var(--text);
+    background: var(--sel);
+    border-color: var(--focus);
+  }
+  .legend .legend-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7ch;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .legend .legend-pick:hover {
+    text-decoration: underline;
+  }
+  .legend .legend-pick.off {
+    opacity: 0.38;
+  }
+  .tool-bars {
+    display: grid;
+    grid-template-columns: 3ch minmax(10ch, 28ch) minmax(60px, 1fr) max-content;
+    gap: 3px 1.2ch;
+    margin-top: 6px;
+  }
+  .tool-row:hover {
+    background: color-mix(in oklab, var(--sel) 50%, transparent);
+  }
+  .tool-row .rank {
+    font-size: 12px;
+    color: var(--dim);
+    text-align: right;
+  }
+  .tool-row .stack {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    gap: 1px;
+    min-width: 1px;
+    border-radius: 0 4px 4px 0;
+    overflow: hidden;
+  }
+  .tool-row .stack i {
+    position: static;
+    inset: auto;
+    height: 100%;
+    min-width: 1px;
+    border-radius: 0;
+    background: var(--c, var(--mark));
+  }
+  .tool-row .val .pct {
+    display: inline-block;
+    min-width: 4ch;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--dim);
+  }
+  .tools-detail .splits .val.tool-top {
+    max-width: 18ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* A chart over time. */
@@ -273,6 +406,18 @@
     stroke-width: 2;
     stroke-linejoin: round;
     stroke-linecap: round;
+  }
+  .chart .line.dash {
+    stroke-width: 1.5;
+    stroke-dasharray: 4 3;
+  }
+  .chart .marker {
+    stroke: var(--text);
+    stroke-dasharray: 2 3;
+  }
+  .chart text.marker {
+    stroke: none;
+    fill: var(--text);
   }
   .chart .area {
     opacity: 0.16;
@@ -438,6 +583,57 @@
     height: 24px;
   }
 
+  /* The routines of the span: a row per routine, the costliest first. */
+  .routine-line {
+    display: grid;
+    grid-template-columns:
+      minmax(16ch, 1fr) 9ch minmax(12ch, 20ch) 13ch 7ch 9ch 11ch 9ch
+      14ch;
+    gap: 0 2ch;
+    align-items: center;
+    min-height: 28px;
+    padding: 0 2ch;
+    border-bottom: 1px solid var(--rule);
+  }
+  .routine-line.cols {
+    padding-block: 6px 4px;
+    border-bottom: 0;
+  }
+  .routine-line .n {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .routine-line .who,
+  .routine-line .runs {
+    display: flex;
+    align-items: center;
+    gap: 0.8ch;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .routine-line .who a {
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: inherit;
+    text-decoration: none;
+  }
+  .routine-line .who a:hover {
+    text-decoration: underline;
+  }
+  .routine-line :is(.machine, .state) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    color: var(--dim);
+  }
+  .routine-line .runs .n {
+    min-width: 3ch;
+  }
+  .routine-line .runs .parts {
+    flex: 1;
+  }
+
   /* A narrow window drops the change and the split by harness. */
   @container (max-width: 860px) {
     :scope {
@@ -446,11 +642,15 @@
     }
     :is(.cols, .stat) :is(.change, .by),
     .price :is(.cache, .from),
-    .agent-row :is(.project, .worked) {
+    .agent-row :is(.project, .worked),
+    .routine-line :is(.state, .checks, .total, .per) {
       display: none;
     }
     .price {
       grid-template-columns: minmax(10ch, 1fr) repeat(2, 7ch) 8ch 9ch;
+    }
+    .routine-line {
+      grid-template-columns: minmax(12ch, 1fr) minmax(10ch, 16ch) 7ch 8ch 13ch;
     }
   }
   /* A phone shows each model's tokens and cost, without its prices. */
@@ -461,8 +661,20 @@
     .price {
       grid-template-columns: minmax(8ch, 1fr) 8ch 9ch;
     }
-    .fact .note {
+    .routine-line :is(.events, .last, .machine) {
+      display: none;
+    }
+    .routine-line {
+      grid-template-columns: minmax(8ch, 1fr) minmax(8ch, 14ch) 8ch;
+    }
+    :is(.stat, .fact) .note {
       grid-column: 3;
+    }
+    .tools-controls {
+      margin-left: 0;
+    }
+    .tool-bars {
+      grid-template-columns: 2.5ch minmax(8ch, 16ch) minmax(40px, 1fr) max-content;
     }
     .detail {
       padding-left: 2ch;

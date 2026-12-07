@@ -14,6 +14,8 @@ import {
   NOTES,
   OVERVIEW,
   QUOTA,
+  ROUTINES,
+  ROUTINES_LOG,
   SEARCH,
   STATS,
   STATUS,
@@ -35,6 +37,7 @@ export type CommandSection =
   | "Closed"
   | "Stats"
   | "Quota"
+  | "Routines"
   | "Search"
   | "Status & Logs"
   | "Copy"
@@ -70,6 +73,7 @@ export const SECTION_ORDER: readonly CommandSection[] = [
   "Closed",
   "Stats",
   "Quota",
+  "Routines",
   "Search",
   "Status & Logs",
   "Navigation",
@@ -95,6 +99,8 @@ export type PageTableName =
   | "closed"
   | "stats"
   | "quota"
+  | "routines"
+  | "routines-log"
   | "search"
   | "notes"
   | "status"
@@ -117,6 +123,8 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   closed: "Closed",
   stats: "Stats",
   quota: "Quota",
+  routines: "Routines",
+  "routines-log": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -203,6 +211,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "recently-closed": { mx: "closed-open", section: "Pages" },
   stats: { mx: "stats-open", section: "Pages" },
   quota: { mx: "quota-open", section: "Pages" },
+  routines: { mx: "routines-open", section: "Pages" },
   status: { mx: "status-open", section: "Pages" },
   "search-sessions": { mx: "search-open", section: "Pages" },
 
@@ -457,9 +466,11 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "copy-agent": { mx: "copy-agent-link", section: "Copy" },
   "copy-session": { mx: "copy-session-id", section: "Copy" },
   "copy-folder": { mx: "copy-working-directory", section: "Copy" },
+  "copy-name": { mx: "copy-name", section: "Copy" },
   "copy-block": { mx: "copy-block", section: "Copy" },
   "copy-block-part": { mx: "copy-block-part", section: "Copy" },
   "copy-quote": { mx: "copy-quote", section: "Copy" },
+  "copy-block-link": { mx: "copy-block-link", section: "Copy" },
   "quote-into-prompt": { mx: "prompt-quote-block", section: "Prompt" },
   "copy-resume": { mx: "copy-resume-command", section: "Copy" },
   "copy-file": { mx: "copy-session-file", section: "Copy" },
@@ -554,8 +565,11 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "chip-silenced": { mx: "view-toggle-silenced", section: "View & Filters" },
   "unread-only": { mx: "view-toggle-unread-only", section: "View & Filters" },
   "hide-stale": { mx: "view-toggle-hide-stale", section: "View & Filters" },
+  "set-stale-age": { mx: "view-set-stale-age", section: "View & Filters" },
+  "reset-stale-age": { mx: "view-reset-stale-age", section: "View & Filters" },
   "sub-agents": { mx: "view-toggle-sub-agents", section: "View & Filters" },
   compact: { mx: "view-toggle-compact", section: "View & Filters" },
+  "show-cache": { mx: "view-toggle-cache", section: "View & Filters" },
   "group-by": { mx: "view-group-by", section: "View & Filters" },
   "toggle-group": {
     mx: "view-toggle-workspace-grouping",
@@ -584,6 +598,19 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "windows-earlier": { mx: "quota-pan-earlier", section: "Quota" },
   "windows-later": { mx: "quota-pan-later", section: "Quota" },
   "windows-now": { mx: "quota-pan-now", section: "Quota" },
+
+  // Routines
+  "open-routine": { mx: "routine-open", section: "Routines" },
+  "pause-routine": { mx: "routine-pause-or-resume", section: "Routines" },
+  "run-routine": { mx: "routine-run-now", section: "Routines" },
+  "toggle-trial": { mx: "routine-toggle-trial", section: "Routines" },
+  "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
+  "open-run": { mx: "routine-open-run", section: "Routines" },
+  "answer-entry": { mx: "routine-answer", section: "Routines" },
+  "wrong-result": { mx: "routine-correct-result", section: "Routines" },
+  "undo-change": { mx: "routine-undo-change", section: "Routines" },
+  "routine-start": { mx: "routine-start", section: "Routines" },
+  "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
@@ -697,6 +724,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "backward-paragraph": { mx: "backward-paragraph", section: "Text Editing" },
   "beginning-of-buffer": { mx: "beginning-of-buffer", section: "Text Editing" },
   "end-of-buffer": { mx: "end-of-buffer", section: "Text Editing" },
+  "goto-window-top-center-up": {
+    mx: "goto-window-top-center-up",
+    section: "Text Editing",
+  },
+  "goto-window-top-center-down": {
+    mx: "goto-window-top-center-down",
+    section: "Text Editing",
+  },
   "open-line": { mx: "open-line", section: "Text Editing" },
   "delete-char": { mx: "delete-char", section: "Text Editing" },
   "transpose-chars": { mx: "transpose-chars", section: "Text Editing" },
@@ -749,6 +784,12 @@ const PAGE_OVERRIDES: Partial<
   log: {
     close: { mx: "branch-close", section: "Branching" },
   },
+  routines: {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
+  "routines-log": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },
@@ -771,6 +812,8 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [CLOSED, "closed"],
   [STATS, "stats"],
   [QUOTA, "quota"],
+  [ROUTINES, "routines"],
+  [ROUTINES_LOG, "routines-log"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],
@@ -807,6 +850,8 @@ export interface MxItem<T> {
   keys?: string;
   section?: string;
   tag?: string;
+  /** For a toggle: whether it is on, which the list shows as a check mark. */
+  checked?: boolean | "excluded";
   run: T;
 }
 
@@ -824,9 +869,11 @@ export function buildMxEntries<T>(options: {
   page?: PageTableName;
   contexts: readonly Context[];
   run: (name: string) => T;
+  /** Whether a toggle command of the page is on, or undefined for a command that is no toggle. */
+  checked?: (name: string) => boolean | undefined;
   extra?: readonly MxItem<T>[];
 }): MxItem<T>[] {
-  const { table, page, contexts, run, extra = [] } = options;
+  const { table, page, contexts, run, checked, extra = [] } = options;
   const activeSections = [
     ...table.filter((s) => contexts.includes(s.context)),
     ...table.filter((s) => !contexts.includes(s.context)),
@@ -839,6 +886,7 @@ export function buildMxEntries<T>(options: {
     keys: string[];
     section?: string;
     tag?: string;
+    checked?: boolean | "excluded";
     run: T;
   }
   const byMx = new Map<string, Collected>();
@@ -858,10 +906,12 @@ export function buildMxEntries<T>(options: {
         }
         continue;
       }
+      const on = checked?.(name);
       const item: Collected = {
         label: spec ? spec.mx : label,
         ...(spec ? { doc: label, section: spec.section } : {}),
         ...(spec?.tag ? { tag: spec.tag } : {}),
+        ...(on !== undefined && { checked: on }),
         keys: [...keys],
         run: run(name),
       };
@@ -879,6 +929,7 @@ export function buildMxEntries<T>(options: {
       keys: entry.keys ? [entry.keys] : [],
       section: entry.section,
       tag: entry.tag,
+      checked: entry.checked,
       run: entry.run,
     });
   }
@@ -891,6 +942,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     }));
   }
@@ -933,6 +985,7 @@ export function buildMxEntries<T>(options: {
         ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
         section,
         ...(item.tag ? { tag: item.tag } : {}),
+        ...(item.checked !== undefined && { checked: item.checked }),
         run: item.run,
       });
     }
@@ -943,6 +996,7 @@ export function buildMxEntries<T>(options: {
       ...(item.doc ? { doc: item.doc } : {}),
       ...(item.keys.length ? { keys: item.keys.join(", ") } : {}),
       ...(item.tag ? { tag: item.tag } : {}),
+      ...(item.checked !== undefined && { checked: item.checked }),
       run: item.run,
     });
   }

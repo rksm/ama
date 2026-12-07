@@ -25,6 +25,7 @@ import {
   type EDITING,
   hasPrefixArg,
   type PrefixArg,
+  windowLineTarget,
 } from "./keys.ts";
 
 type Direction = "forward" | "backward";
@@ -85,8 +86,8 @@ export interface Point {
    * goToBlock). Returns false where the text holds no match.
    */
   toMatch(regex: RegExp): boolean;
-  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. */
-  recenter(): void;
+  /** C-l: scrolls the point's line to the center, top, or bottom of its reading area in turn. Returns false where there is no point. */
+  recenter(): boolean;
   /** Puts the point at a place in the selected block's text, and brings it into view. */
   put(place: Place): void;
   /** Puts the point, or its region, back where save() found it, as M-, after M-. does. */
@@ -450,11 +451,11 @@ export function createPoint(options: {
    * Scrolls the current match's or cursor's line to the center, top, or bottom
    * of its reading area in turn, as C-l does in Emacs.
    */
-  function recenter(): void {
+  function recenter(): boolean {
     const selection = inText();
     const box = matchBox();
     const block = blockOf(selection?.focusNode ?? null);
-    if (!selection || !box || !block) return;
+    if (!selection || !box || !block) return false;
     const { top, bottom, scroller } = options.area(block);
     const last = recentered;
     const same =
@@ -487,6 +488,7 @@ export function createPoint(options: {
       lineTop: matchBox()?.top ?? box.top - delta,
       step,
     };
+    return true;
   }
 
   /** Puts the cursor where the point is, or hides it, and keeps the point's place for the time after the selection left the blocks, as when the prompt box took it. */
@@ -997,6 +999,170 @@ export function createPoint(options: {
     return first && last ? { first, last } : null;
   }
 
+  /**
+   * Finds the start character offset in `node` of the visual line spanning
+   * `[lineTop, lineBottom]`. Uses binary search over `Range.getClientRects`
+   * so wrapped lines resolve in O(log N) without scanning every character.
+   */
+  function lineStartInNode(
+    node: Text,
+    lineTop: number,
+    lineBottom: number,
+  ): Place {
+    const len = node.length;
+    if (len === 0) return [node, 0];
+    const range = document.createRange();
+    const onOrAfter = (offset: number): boolean => {
+      range.setStart(node, offset);
+      range.setEnd(node, len);
+      const first = range.getClientRects()[0];
+      return !first || first.bottom > lineTop + 2;
+    };
+    let low = 0;
+    let high = len - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (onOrAfter(mid)) high = mid;
+      else low = mid + 1;
+    }
+    const pre = !!node.parentElement?.closest("pre");
+    let best = low;
+    while (low < len) {
+      range.setStart(node, low);
+      range.setEnd(node, low + 1);
+      const rect = range.getClientRects()[0];
+      if (rect && rect.height > 0) {
+        if (rect.top >= lineBottom - 2) break;
+        if ((pre || rect.width > 0) && rect.bottom > lineTop + 2) {
+          best = low;
+          break;
+        }
+      }
+      low++;
+    }
+    return [node, best];
+  }
+
+  /**
+   * The visual lines of `blocks` visible inside `[top, bottom]`, ordered top
+   * to bottom. Prefers lines fully inside `[top, bottom]` so placing point
+   * never triggers a scroll, falling back to partially visible lines only when
+   * no line fits whole.
+   */
+  function visibleLines(
+    blocks: HTMLElement[],
+    top: number,
+    bottom: number,
+  ): { top: number; bottom: number; left: number; node: Text }[] {
+    interface LineRow {
+      top: number;
+      bottom: number;
+      left: number;
+      node: Text;
+    }
+    const strict: LineRow[] = [];
+    const loose: LineRow[] = [];
+    const add = (bucket: LineRow[], rect: DOMRect, node: Text): void => {
+      const existing = bucket.find(
+        (line) => rect.top < line.bottom - 2 && rect.bottom > line.top + 2,
+      );
+      if (existing) {
+        existing.top = Math.min(existing.top, rect.top);
+        existing.bottom = Math.max(existing.bottom, rect.bottom);
+        if (rect.left < existing.left - 1) {
+          existing.left = rect.left;
+          existing.node = node;
+        }
+      } else {
+        bucket.push({
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          node,
+        });
+      }
+    };
+    const range = document.createRange();
+    for (const block of blocks) {
+      const box = block.getBoundingClientRect();
+      if (box.height <= 0 || box.bottom <= top || box.top >= bottom) continue;
+      for (const node of textsIn(textOf(block))) {
+        if (blockOf(node) !== block) continue;
+        range.selectNodeContents(node);
+        const nodeBox = range.getBoundingClientRect();
+        if (
+          nodeBox.height <= 0 ||
+          nodeBox.bottom <= top ||
+          nodeBox.top >= bottom
+        )
+          continue;
+        const pre = !!node.parentElement?.closest("pre");
+        for (const rect of range.getClientRects()) {
+          if (rect.height <= 0 || (!pre && rect.width <= 0)) continue;
+          if (rect.bottom <= top || rect.top >= bottom) continue;
+          if (rect.top >= top && rect.bottom <= bottom) add(strict, rect, node);
+          add(loose, rect, node);
+        }
+      }
+    }
+    const chosen = strict.length ? strict : loose;
+    chosen.sort((a, b) => a.top - b.top);
+    return chosen;
+  }
+
+  /**
+   * C-M-, (up) and C-M-. (down): moves the cursor between the top, center, and
+   * bottom lines currently visible in the active part's reading area without
+   * scrolling, matching rk/goto-window-top-center-up / -down in Emacs.
+   */
+  function gotoWindowLine(direction: "up" | "down"): void {
+    const selection = document.getSelection();
+    if (!selection) return;
+    const live = inText();
+    const curBlock = blockOf(live?.focusNode ?? null) ?? options.block();
+    const part = curBlock ? options.part(curBlock) : null;
+    const { top, bottom } = options.area(curBlock);
+    const blocks = part ? blocksOf(part) : allBlocks();
+    const lines = visibleLines(blocks, top, bottom);
+    if (!lines.length) return;
+    const box = live ? focusBox() : null;
+    let current: number | null = null;
+    if (box) {
+      const first = lines[0] as (typeof lines)[number];
+      const last = lines.at(-1) as (typeof lines)[number];
+      if (box.bottom <= first.top + 2) current = -1;
+      else if (box.top >= last.bottom - 2) current = lines.length;
+      else {
+        const mid = (box.top + box.bottom) / 2;
+        let best = 0;
+        let dist = Infinity;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i] as (typeof lines)[number];
+          const d = Math.abs((line.top + line.bottom) / 2 - mid);
+          if (d < dist) {
+            dist = d;
+            best = i;
+          }
+        }
+        current = best;
+      }
+    }
+    const target = lines[
+      windowLineTarget(current, 0, lines.length - 1, direction)
+    ] as (typeof lines)[number];
+    const to = lineStartInNode(target.node, target.top, target.bottom);
+    if (live && (marked || !selection.isCollapsed)) selection.extend(...to);
+    else {
+      selection.collapse(...to);
+      marked = false;
+    }
+    recentered = undefined;
+    resting = null;
+    const key = blockOf(to[0])?.dataset.key;
+    if (key !== undefined) options.select(key);
+    draw();
+  }
+
   // C-Home and C-End.
   const blockEdge = (direction: Direction) =>
     move((selection) => {
@@ -1238,6 +1404,8 @@ export function createPoint(options: {
       repeatMove(-1, arg, (d) => line(d) === EDGE, "next-line"),
     "beginning-of-buffer": () => blockEdge("backward"),
     "end-of-buffer": () => blockEdge("forward"),
+    "goto-window-top-center-up": () => gotoWindowLine("up"),
+    "goto-window-top-center-down": () => gotoWindowLine("down"),
     "forward-sentence": (arg?: PrefixArg) =>
       repeatMove(1, arg, (d) => sentence(d), "forward-sentence"),
     "backward-sentence": (arg?: PrefixArg) =>
@@ -1567,9 +1735,13 @@ export function createPoint(options: {
         (arg?: PrefixArg) => {
           pending = undefined;
           let result: unknown;
-          options.hold(() => {
-            result = run(arg);
-          });
+          options.hold(
+            () => {
+              result = run(arg);
+            },
+            name !== "goto-window-top-center-up" &&
+              name !== "goto-window-top-center-down",
+          );
           if (
             result === EDGE ||
             (typeof result === "object" &&

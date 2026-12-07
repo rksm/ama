@@ -93,6 +93,8 @@ async function runTurn(steps: string[]): Promise<void> {
   turn = null;
   turns += 1;
   send({ type: "context", tokens: 1000 * turns, window: 200000 });
+  // Each turn's call reads what the turn before sent, from an hour's cache.
+  send({ type: "cache", prompt: 1000 * turns, read: 1000 * (turns - 1) });
   send({ type: "turn-end" });
 }
 

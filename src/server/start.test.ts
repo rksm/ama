@@ -53,7 +53,7 @@ function setup(
     null,
   );
   store.applySnapshot("local", {
-    workspaces: [{ id: "w1", label: "one", number: 1 }],
+    workspaces: [{ id: "w1", label: "one", number: 1, folder: "/work" }],
     agents: [],
   });
   const runs: { args: string[]; stdin: unknown }[] = [];

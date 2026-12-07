@@ -9,6 +9,7 @@ import { loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { readPointer } from "../live/code.ts";
+import type { RoutinesProbe } from "../shared/status.ts";
 import { lines } from "./lines.ts";
 import {
   agentFolder,
@@ -28,6 +29,7 @@ import {
   runnerJobLog,
   serviceLogFile,
   serviceStatus,
+  tickStatus,
   unitName,
 } from "./units.ts";
 
@@ -74,6 +76,8 @@ export interface MachineProbe {
   runnerUnitErrorAt?: Record<string, number>;
   /** Error-level entries counted in the machine's dashboard OS service log. */
   serviceErrors?: number;
+  /** The routines' timer, or null where none is set up. A machine with older ama leaves it out. */
+  routines?: RoutinesProbe | null;
 }
 
 export interface ReadLogOptions {
@@ -440,8 +444,9 @@ function decodeJournalMessage(value: unknown): string {
 /**
  * Maps a journalctl entry's PRIORITY, _TRANSPORT, and plain text to a LogLevel.
  * Systemd's own lifecycle messages (`_TRANSPORT === "journal"`) at priority 5–7
- * stay "info", while unit stdout/stderr (`_TRANSPORT === "stdout"`) uses text
- * inference so stderr crashes at priority 6 show and count as errors.
+ * stay "info", while unit stdout/stderr (`_TRANSPORT === "stdout"`) at
+ * priority 6 and 7 uses text inference so stderr crashes show and count as
+ * errors. A line at notice (5), as the routines' tick writes them, is info.
  * Child-process `systemd-coredump` records stay "warn" so a crashing test
  * binary inside a runner's cgroup is visible without triggering a runner crash
  * alert (if the runner itself dumps core, systemd logs its own failure line).
@@ -461,6 +466,10 @@ export function journalEntryLevel(
   if (Number.isInteger(p) && p === 4) {
     return SYSTEMD_FAILURE_PATTERN.test(plain) ? "error" : "warn";
   }
+  // A line that its writer marked notice is a normal one, such as the
+  // routines' tick's (its unit's SyslogLevel; problems carry "<3>").
+  // Other units' lines have the default info and keep the guess below.
+  if (p === 5) return "info";
   if (transport === "journal") return "info";
   return inferLogLevel(plain);
 }
@@ -674,7 +683,7 @@ export async function readServiceLog(
 ): Promise<LogChunk> {
   checkUnitName(unit);
   if (LAUNCHD) {
-    return readFileLog(serviceLogFile(env), "journal", opts);
+    return readFileLog(serviceLogFile(env, unit), "journal", opts);
   }
   return toLogChunk(
     await readSystemdJournalIndexed(unit, "journal", env, opts),
@@ -1275,7 +1284,13 @@ export function followServiceLog(
 ): Promise<void> {
   checkUnitName(unit);
   if (LAUNCHD) {
-    return followFileLog(serviceLogFile(env), "journal", opts, onEntry, signal);
+    return followFileLog(
+      serviceLogFile(env, unit),
+      "journal",
+      opts,
+      onEntry,
+      signal,
+    );
   }
   return followSystemdJournal(unit, "journal", env, opts, onEntry, signal);
 }
@@ -1501,7 +1516,7 @@ export async function countServiceErrors(
   if (!service) return 0;
   checkUnitName(unit);
   if (LAUNCHD) {
-    const chunk = await readFileLog(serviceLogFile(env), "journal", {
+    const chunk = await readFileLog(serviceLogFile(env, unit), "journal", {
       lines: UNIT_ERROR_LINES,
       ansi: false,
     }).catch(() => null);
@@ -1696,12 +1711,13 @@ export async function probeMachineStatus(
     pids.push(pid);
   }
 
-  const [processes, unitErrors, serviceErrors] = await Promise.all([
+  const [processes, unitErrors, serviceErrors, routines] = await Promise.all([
     probeProcessMetrics(pids, env),
     countUnitErrorsWithTimeBatch(session, candidates.errorCheckIds, env),
     opts.skipServiceErrors
       ? Promise.resolve(0)
       : countServiceErrors(unit, service, env),
+    probeRoutines(env),
   ]);
 
   return {
@@ -1718,7 +1734,44 @@ export async function probeMachineStatus(
       ? { runnerUnitErrorAt: unitErrors.lastAt }
       : {}),
     ...(opts.skipServiceErrors ? {} : { serviceErrors }),
+    routines,
   };
+}
+
+/** How often probeRoutines counts the tick's errors: as often as the server counts the runners' (UNIT_ERROR_POLL_MS in src/server/status.ts). */
+const TICK_ERRORS_MS = 30_000;
+/** The last count of the tick's errors. */
+let tickErrors: { unit: string; at: number; errors: number } | null = null;
+
+/**
+ * The routines' timer (tickStatus) with the errors of its log in the last
+ * 24 hours, or null where none is set up. It counts them every
+ * TICK_ERRORS_MS, not at each probe.
+ */
+async function probeRoutines(env: Env): Promise<RoutinesProbe | null> {
+  const status = await tickStatus(env);
+  if (!status) return null;
+  const now = Date.now();
+  if (
+    tickErrors?.unit !== status.unit ||
+    now - tickErrors.at >= TICK_ERRORS_MS
+  ) {
+    // lessismore: counts within the log's last lines only, which a quiet
+    // tick fills slowly. Revisit when a day's lines outnumber them.
+    const chunk = await readServiceLog(status.unit, env, {
+      lines: UNIT_ERROR_LINES,
+      ansi: false,
+    }).catch(() => null);
+    const errors =
+      chunk?.entries.filter(
+        (e) =>
+          e.level === "error" &&
+          e.ts !== null &&
+          e.ts >= now - RECENT_RUNNER_MS,
+      ).length ?? 0;
+    tickErrors = { unit: status.unit, at: now, errors };
+  }
+  return { ...status, errors: tickErrors.errors };
 }
 
 interface CachedRecordSummary {

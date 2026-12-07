@@ -29,7 +29,9 @@
 // (see frame.ts and BRIEF.org, "Frame and buffers").
 
 import type { Link } from "../ai/summary.ts";
+import { lostCost } from "../conversation/cache.ts";
 import {
+  type CacheMiss,
   type Entry,
   type Image,
   imageFromUrl,
@@ -76,6 +78,7 @@ import {
   poolName,
   quotaTime,
   shownWindow,
+  snapshotPrice,
   windowLabel,
   windowShort,
 } from "../view/quota.ts";
@@ -83,6 +86,8 @@ import { fmt } from "../view/stats.ts";
 import {
   age,
   buildView,
+  cacheClock,
+  cacheState,
   canMarkUnread,
   contextTitle,
   countLabels,
@@ -103,6 +108,7 @@ import {
   blockOfHash,
   blockPart,
   logBufferPath,
+  markdownLink,
   noteLink,
   agentAddress as resolveAgentAddress,
 } from "./agent-links.ts";
@@ -153,6 +159,7 @@ import {
   turnWords,
 } from "./branch-page.ts";
 import { bufferOf, hasTextSelection } from "./buffers.ts";
+import { missText } from "./cache-miss.ts";
 import type { SavedCardEdit } from "./card-edit.ts";
 import { createCards } from "./cards.ts";
 import { minimizeClippy } from "./clippy.ts";
@@ -164,7 +171,6 @@ import {
 } from "./close-dialog.ts";
 import { confirmDialogKey } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
-import { copyLines } from "./copilot.ts";
 import {
   type DockManual,
   type DockPane,
@@ -174,6 +180,14 @@ import {
   planDock,
   type ResizablePane,
 } from "./dock-height.ts";
+import {
+  alignInlineEditor,
+  alignRendered,
+  blurEditor,
+  editorAnchor,
+  focusEditor,
+  renderedAnchor,
+} from "./edit-place.ts";
 import { envrcDialogKey } from "./envrc-dialog.ts";
 import { askFamilyOf, watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
@@ -224,10 +238,12 @@ import {
 } from "./keys.ts";
 import { editLabels } from "./labels.ts";
 import * as markdown from "./markdown.ts";
+import { mapMarkdown } from "./markdown-map.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import { managesMcp, openAgentMcpDialog } from "./mcp-dialog.ts";
 import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
+import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
 import {
   createPinBox,
@@ -245,6 +261,7 @@ import {
   resumeClosed,
   resumeCommand,
 } from "./resume.ts";
+import { allowForRoutine, runBlocks } from "./routines-run.ts";
 import {
   changeFolder,
   moveAgent,
@@ -311,6 +328,7 @@ const MARKUP = `
       <!-- The agent's notes (cards.ts): a click shows them beside their blocks, or hides them. -->
       <button type="button" class="segment toggle" id="notes" data-command="toggle-margin" title="Show the notes beside their blocks, or hide them (C-c n b)" hidden></button>
       <span class="segment" id="context" hidden></span>
+      <span class="segment" id="cache" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
@@ -330,6 +348,8 @@ const MARKUP = `
   <p id="notice" class="notice toast" role="status"></p>
 </header>
 <main>
+  <!-- A routine's run: what woke it (routines-run.ts). -->
+  <section id="run-woke" class="run-block" aria-label="What woke the run" hidden></section>
   <div id="top"></div>
   <!-- The notes on the whole conversation, as cards above its first block (cards.ts). -->
   <div id="conversation-notes" class="card-row" hidden></div>
@@ -337,6 +357,8 @@ const MARKUP = `
   <div id="streamed"></div>
   <div id="sent"></div>
   <div id="tasks" class="tasks-panel"></div>
+  <!-- A routine's run: its verdict (routines-run.ts). -->
+  <section id="run-verdict" class="run-block" aria-label="The run's verdict" hidden></section>
   <p id="end" class="end" role="status"></p>
   <!-- The selected block's commands, in the right margin beside it (conversation.css), or after its cards there (cards.ts). -->
   <nav class="block-commands" aria-label="The selected block">
@@ -396,11 +418,13 @@ const NOTICE_MS = 6_000;
 /**
  * The steps that shorten a conversation's mode line where it would take two
  * lines, in their order (fitBar, conversation.css): the context's token
- * counts, its word "context", the quota's and session cost's words, the MCP
- * issues' words (or the MCP button without issues), and the gauges go; the
- * folder shows its last part; the workspace goes; the model drops its effort,
- * and then shows its name short; the labels go; the status drops the agent's
- * state, as on a phone; and the agent's name ends in an ellipsis.
+ * counts and the cache's warm time, the words "context" and "cache", the
+ * quota's and session cost's words, the MCP issues' words (or the MCP button
+ * without issues), and the gauges and the cold cache's tokens and cost go;
+ * the folder shows its last part; the workspace goes; the model drops its
+ * effort, and then shows its name short; the labels go; the status drops the
+ * agent's state, as on a phone; the cache's segment goes; and the agent's
+ * name ends in an ellipsis.
  */
 const FIT_STEPS = [
   "tokens",
@@ -414,6 +438,7 @@ const FIT_STEPS = [
   "model",
   "labels",
   "status",
+  "cache",
   "name",
 ] as const;
 
@@ -1163,8 +1188,10 @@ export function openConversation(
       if (started !== epoch) return false;
       // Matched by `at` alone: a full load can number the line's items
       // differently, as it lacks the Pi branch divider at the start of a line.
+      // A cache miss's divider (n -1) is the reader's, not the line's, and stays.
       for (const [key, entry] of entries) {
-        if (entry.at === at || entry.at === previous) entries.delete(key);
+        if (entry.n >= 0 && (entry.at === at || entry.at === previous))
+          entries.delete(key);
       }
       for (const entry of line.entries) add(entry);
       update();
@@ -1851,6 +1878,57 @@ export function openConversation(
     }
 
     /**
+     * The prompt cache's state after the agent's last model call (BRIEF.org,
+     * "Agent conversation page"): while the agent works, or without a known
+     * life, the share that the call read from the cache; idle, until when the
+     * cache holds, or that it is cold and what writing the prompt again costs.
+     */
+    function renderCache(now: number): void {
+      const segment = byId("cache");
+      const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
+      const cache = agent?.record.runner.cache;
+      segment.hidden = !agent || !cache;
+      if (!agent || !cache) return;
+      const state = cacheState(cache, agent.record.status === "working", now);
+      const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+      const label = el("span", "cache-label wide", "cache");
+      segment.className = `segment${state.kind === "cold" ? " cache-cold" : ""}`;
+      if (state.kind === "share") {
+        const percent = Math.round(state.share * 100);
+        const gauge = el("span", "gauge");
+        gauge.append(el("span"));
+        (gauge.firstChild as HTMLElement).style.width = `${percent}%`;
+        segment.replaceChildren(label, gauge, `${percent}%`);
+        segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
+      } else if (state.kind === "warm") {
+        const left = `${Math.ceil((state.until - now) / 60_000)}m`;
+        const until = cacheClock(state.until);
+        // The text shortens with an ellipsis where the line has no room (.clip).
+        const text = el("span", "clip");
+        text.append(
+          "warm",
+          el("span", "muted tokens", " until"),
+          el("span", `tokens${state.soon ? " quota-near" : ""}`, ` ${until}`),
+          el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
+        );
+        segment.replaceChildren(label, text);
+        segment.title = `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
+      } else {
+        const model = agent.model?.model ?? agent.record.runner.model;
+        const price = model ? snapshotPrice(model, store.prices) : null;
+        const usd = price ? lostCost(state.tokens, true, price) : null;
+        const cost = usd === null ? "" : ` ≈ ${fmt.usd(usd)}`;
+        const text = el("span", "clip");
+        text.append(
+          "cold",
+          el("span", "cache-cost", ` · ${k(state.tokens)}${cost}`),
+        );
+        segment.replaceChildren(label, text);
+        segment.title = `Prompt cache: cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
+      }
+    }
+
+    /**
      * The quota of the agent's pool: the mode line's segment shows the
      * pool's week, or the window that Robert picked, and "out until" first
      * while no account serves the model. A window with less than 10% left
@@ -1866,6 +1944,7 @@ export function openConversation(
       segment.hidden = !found || (!shown && !found.quota.out);
       warning.hidden = true;
       renderCost(now);
+      renderCache(now);
       if (!found || segment.hidden) return;
       const { model, quota } = found;
       const name = poolName(quota.provider);
@@ -2172,6 +2251,7 @@ export function openConversation(
             ? "Working…"
             : "";
       end.classList.toggle("working", working);
+      renderRun();
       // An open menu shows the agent as it is now.
       if (menuAnchor() === status) showStatusMenu();
       else if (menuAnchor() === byId("name")) showDetails();
@@ -2251,6 +2331,16 @@ export function openConversation(
       toggleMenu("quota", showQuotaMenu),
     );
     byId("folder").addEventListener("click", copyFolder);
+    byId("run-verdict").addEventListener(
+      "click",
+      (e) =>
+        void allowForRoutine(
+          e,
+          shownAgent().machine,
+          agentMessage?.agent?.record.runner.routine,
+          signal,
+        ),
+    );
 
     /** Opens a segment's menu, or closes it when it is open. */
     function toggleMenu(id: string, open: () => void): void {
@@ -2301,6 +2391,7 @@ export function openConversation(
           command("copy-agent-link", "Copy the agent's link", false),
           command("copy-session", "Copy the session ID", !session),
           command("copy-folder", "Copy the folder", !agentCwd()),
+          command("copy-name", "Copy the name", false),
           command("show-runner-log", "View runner log", false),
           // A closed agent and a subagent have no refresh.
           ...(readOnly
@@ -3194,6 +3285,12 @@ export function openConversation(
           );
         case "divider": {
           if (entry.merge) return mergeNode(entry, entry.merge);
+          if (entry.miss) {
+            const node = el("div", "divider cache-miss");
+            // As in the mockup, without a clock: the call's reply shows it.
+            node.append(head(missLabel(entry.miss), null));
+            return node;
+          }
           const node = el("div", "divider");
           const top = head(entry.label, entry.time);
           // A harness switch's divider starts each later stint, and its text
@@ -3216,11 +3313,20 @@ export function openConversation(
                 "divider-text",
                 [key],
                 [to ? "What the next model got" : "Details"],
-                (body) =>
-                  body.append(
-                    el("div", "text", entry.text),
-                    ...showAll([entry]),
-                  ),
+                (body) => {
+                  let text: HTMLElement;
+                  if (entry.markdown) {
+                    text = html(
+                      "markdown",
+                      markdown.reply(entry.text, machine),
+                    );
+                  } else {
+                    // A command's output from a terminal has colors (claude.ts).
+                    text = el("div", "text");
+                    renderAnsi(text, entry.text);
+                  }
+                  body.append(text, ...showAll([entry]));
+                },
               ),
             );
           }
@@ -3236,6 +3342,25 @@ export function openConversation(
           );
           return node;
         }
+      }
+    }
+
+    /**
+     * A cache miss's text, with the dollars once the quota brought the
+     * prices (store.prices).
+     */
+    function missLabel(miss: CacheMiss): string {
+      const price = miss.model ? snapshotPrice(miss.model, store.prices) : null;
+      return missText(miss, price);
+    }
+
+    /** The prices came after the dividers: they name their dollars now. */
+    function renderMissLabels(): void {
+      for (const { block, node } of nodes.values()) {
+        const entry = block.kind === "entry" ? block.entry : null;
+        const who = node.querySelector(".who");
+        if (entry?.kind === "divider" && entry.miss && who)
+          who.textContent = missLabel(entry.miss);
       }
     }
 
@@ -4545,6 +4670,7 @@ export function openConversation(
         byId("model"),
         byId("mcp"),
         byId("context"),
+        byId("cache"),
         byId("quota"),
         byId("cost"),
         byId("subagents-button"),
@@ -5346,6 +5472,16 @@ export function openConversation(
       });
     }
 
+    /** w l: the Markdown link to the block that the point is in, as a quote names it. */
+    async function copyBlockLink(): Promise<void> {
+      const parts = await quoteParts(false);
+      if (parts)
+        await copyValue(
+          markdownLink(`${parts.source}, ${parts.what}`, parts.link),
+          "block's link",
+        );
+    }
+
     async function copyQuote(): Promise<void> {
       const text = await quoteFrom();
       if (text !== null) await copyLong(text, "quote");
@@ -5485,57 +5621,25 @@ export function openConversation(
       box.prepend(text.completion.node);
       text.editor.setValue(entry.text);
       text.box.readOnly = refusal !== null;
-      // The page keeps what it showed: the line of the text at the reading
-      // area's top stays in place. The anchor is the block that holds it, or
-      // the text's start, and the line where it starts (markdown.ts).
+      // Keep the rendered cursor's place and its line's viewport height across
+      // the switch into Markdown source (unified with notes, D19). When the
+      // cursor is scrolled out of view, anchor on the first visible text.
       const area = readingArea();
       const rendered = nodes
         .get(key)
         ?.node.querySelector<HTMLElement>(":scope > .markdown");
-      let anchor = rendered && {
-        line: 0,
-        y: rendered.getBoundingClientRect().top,
-      };
-      for (const part of rendered?.querySelectorAll<HTMLElement>(
-        "[data-line]",
-      ) ?? []) {
-        const y = part.getBoundingClientRect().top;
-        if (y > area.top) break;
-        anchor = { line: Number(part.dataset.line), y };
-      }
+      const before = rendered
+        ? renderedAnchor(mapMarkdown(rendered, entry.text), area)
+        : { cursor: null, anchor: null };
+      const caret = before.anchor?.pos ?? before.cursor ?? 0;
       blockEditor = { key, entry, box, text, refusal, busy: null };
-      let caret = 0;
       hold(() => {
         mountEditor();
-        if (!anchor) return;
-        // A text taller than the editor scrolls inside it, so that the
-        // editor starts at the area's top at the highest, as far as its
-        // height lets it. The page then moves the anchor's line back to
-        // where its block stood.
-        const lines = copyLines(text.editor.preview);
-        const top = text.box.getBoundingClientRect().top;
-        const line = lines[anchor.line]?.element.getBoundingClientRect().top;
-        const offset = (line ?? top) - top;
-        text.box.scrollTop = Math.max(top, area.top) + offset - anchor.y;
-        text.editor.preview.scrollTop = text.box.scrollTop;
-        view.scrollTop += top + offset - anchor.y - text.box.scrollTop;
-        // The cursor starts on the first line in view, so the first key does
-        // not scroll away.
-        const visible = Math.max(
-          area.top,
-          text.box.getBoundingClientRect().top,
-        );
-        const first = lines.findIndex(
-          (line) => line.element.getBoundingClientRect().top >= visible - 1,
-        );
-        for (const line of text.box.value
-          .split("\n")
-          .slice(0, Math.max(first, 0)))
-          caret += line.length + 1;
-      });
-      // A restore in a window that is not active takes no focus (frame.ts).
-      if (inActiveWindow(root)) text.box.focus({ preventScroll: true });
-      text.box.setSelectionRange(caret, caret);
+        // A restore in a window that is not active takes no focus (frame.ts).
+        if (inActiveWindow(root)) focusEditor(text.box);
+        text.box.setSelectionRange(caret, caret);
+        if (before.anchor) alignInlineEditor(text, before.anchor, view, area);
+      }, false);
     }
 
     /** Puts the open editor into its block's node, also after a render built the node again. */
@@ -5562,11 +5666,15 @@ export function openConversation(
         editorHadFocus = true;
     }
 
-    /** Closes the block editor. Its block shows its text again and keeps the selection. */
+    /** Closes the block editor. Its block shows its text again, with the cursor and its line in place (D19). */
     function closeEditor(): void {
       if (!blockEditor) return;
-      const { key, box, text } = blockEditor;
+      const { key, entry, box, text } = blockEditor;
+      const hadFocus = box.contains(document.activeElement);
+      const edited = text.box.value;
+      const from = editorAnchor(text, readingArea());
       blockEditor = null;
+      blurEditor(box);
       const shown =
         box.parentElement?.querySelector<HTMLElement>(":scope > .markdown");
       if (shown) shown.hidden = false;
@@ -5574,7 +5682,19 @@ export function openConversation(
       // Ends Copilot's pending request, and OverType's hold on the element.
       text.reset();
       text.destroy();
-      select(key);
+      const moved = movePlace(edited, entry.text);
+      hold(() => {
+        select(key);
+        if (!shown || !hadFocus) return;
+        const map = mapMarkdown(shown, entry.text);
+        alignRendered(
+          map,
+          view,
+          moved(from.cursor),
+          from.anchor && { pos: moved(from.anchor.pos), y: from.anchor.y },
+          (caret) => point.put([caret.node, caret.offset]),
+        );
+      }, false);
     }
     signal.addEventListener("abort", () => {
       blockEditor?.text.reset();
@@ -5884,7 +6004,12 @@ export function openConversation(
       selected: string | undefined;
       /** The first block in the reading area, and its distance from the window's top. Null while the page follows the bottom. */
       top: { key: string; y: number } | null;
-      editor: { key: string; text: string } | null;
+      editor: {
+        key: string;
+        text: string;
+        selection?: [number, number];
+        scroll?: number;
+      } | null;
       /** A card's open edit (cards.ts). */
       card: SavedCardEdit | null;
     }
@@ -5906,6 +6031,11 @@ export function openConversation(
         editor: blockEditor && {
           key: blockEditor.key,
           text: blockEditor.text.box.value,
+          selection: [
+            blockEditor.text.box.selectionStart,
+            blockEditor.text.box.selectionEnd,
+          ],
+          scroll: blockEditor.text.scrollTop,
         },
         card: cards.snapshot(),
       };
@@ -6631,7 +6761,6 @@ export function openConversation(
       ...cards.run,
       ...branchCommands({
         root,
-        page: start.address.pathname,
         machine,
         agent: pane,
         selected: () => entries.get(selectedItem()?.key ?? ""),
@@ -6687,9 +6816,12 @@ export function openConversation(
       },
       "page-down": (arg) => pageScroll(1, arg),
       "page-up": (arg) => pageScroll(-1, arg),
-      // In a note, its cursor's line, as Emacs's C-l; else the selected block.
-      recenter: () =>
-        cards.active() ? cards.point.recenter() : hold(recenter),
+      // The cursor's line, in a note or in the blocks, as Emacs's C-l. The
+      // block's own recenter would move the cursor out of view, and follow()
+      // would then put it at the block's start; it runs only without a cursor.
+      recenter: () => {
+        if (!(cards.active() ? cards.point : point).recenter()) hold(recenter);
+      },
       "scroll-down": (arg) => scrollFromPanel(1, arg),
       "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.
@@ -6730,6 +6862,7 @@ export function openConversation(
       "copy-block": () => void copyBlock(),
       "copy-block-part": () => void copyBlockPart(),
       "copy-quote": () => void copyQuote(),
+      "copy-block-link": () => void copyBlockLink(),
       "quote-into-prompt": () => void quoteIntoPrompt(),
       // A subagent's page copies its parent agent's ID; a closed agent copies its own.
       "copy-agent-id": () => {
@@ -6766,6 +6899,15 @@ export function openConversation(
         else echo("This agent has no session");
       },
       "copy-folder": copyFolder,
+      "copy-name": () => {
+        const name = closedEntry
+          ? closedEntry.name
+          : subagentId !== null
+            ? subagentList?.name
+            : agentMessage?.agent?.record.name || agentMessage?.name;
+        if (name) void copyValue(name, "agent's name");
+        else echo("This agent has no name");
+      },
       "view-block": () => void viewBlock(),
 
       "show-summary": (arg) => {
@@ -7113,7 +7255,14 @@ export function openConversation(
       if (last.editor) {
         select(last.editor.key);
         openEditor();
-        blockEditor?.text.editor.setValue(last.editor.text);
+        if (blockEditor) {
+          blockEditor.text.editor.setValue(last.editor.text);
+          blockEditor.text.fit();
+          if (last.editor.selection)
+            blockEditor.text.box.setSelectionRange(...last.editor.selection);
+          if (last.editor.scroll !== undefined)
+            blockEditor.text.scrollTop = last.editor.scroll;
+        }
       }
       if (last.selected) select(last.selected);
       await restoreDialog(root);
@@ -7133,9 +7282,28 @@ export function openConversation(
       requestAnimationFrame(() => requestAnimationFrame(place));
     }
 
+    /** The blocks of a routine's run: what woke it, on top, and its verdict, at the end. */
+    function renderRun(): void {
+      const blocks = runBlocks(
+        shownAgent().machine,
+        agentMessage?.agent?.record.runner.routine,
+        agentMessage?.agent?.question ?? null,
+      );
+      for (const [id, html] of [
+        ["run-woke", blocks.woke],
+        ["run-verdict", blocks.verdict],
+      ] as const) {
+        const block = byId(id);
+        if (block.innerHTML !== html) block.innerHTML = html;
+        block.hidden = !html;
+      }
+    }
+
     const changed = (change?: Change) => {
+      if (change?.type === "routines") return renderRun();
       if (change?.type === "quota") {
         renderQuota();
+        renderMissLabels();
         fitBar();
         return;
       }

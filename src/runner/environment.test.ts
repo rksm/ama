@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -24,14 +25,19 @@ afterEach(async () => {
   await rm(dir, { recursive: true });
 });
 
-async function setup(tools: Tools, unitEnv: Record<string, string> = {}) {
+async function setup(
+  tools: Tools,
+  unitEnv: Record<string, string> = {},
+  name = "fake",
+) {
   const bin = await fakeTools(dir, tools);
   const lines: string[] = [];
   const result = await harnessSetup({
     cwd: dir,
     unitEnv: { PATH: bin, ...unitEnv },
+    harness: name === "routine" ? "claude" : "fake",
     profile: {
-      name: "fake",
+      name,
       command: "direnv",
       args: [],
       env: { FROM: "profile" },
@@ -87,11 +93,19 @@ test("an .envrc that is not allowed fails with the reason", async () => {
   );
 });
 
+test("the routine runs' lean profile gets a bare config folder in ama's state folder", async () => {
+  const state = join(dir, "state");
+  const { env } = await setup({}, { AMA_STATE_DIR: state }, "routine");
+  expect(env.CLAUDE_CONFIG_DIR).toBe(join(state, "routine-claude"));
+  expect(await readdir(join(state, "routine-claude"))).toEqual([]);
+});
+
 test("a command that is not in the unit's PATH fails", async () => {
   await expect(
     harnessSetup({
       cwd: dir,
       unitEnv: { PATH: dir },
+      harness: "claude",
       profile: { name: "claude", command: "claude", args: [], env: {} },
       agentEnv: {},
       log: () => {},

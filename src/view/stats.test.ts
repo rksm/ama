@@ -10,12 +10,15 @@ import {
   aliveIntervals,
   aliveNow,
   buckets,
+  commandBreakdown,
   concurrencyOver,
   DEFAULT_FILTER,
   fmt,
   intervalStats,
+  lostOf,
   MEASURES,
   mergeIntervals,
+  missesOf,
   openAgentAgeStats,
   parseStatsQuery,
   projectOf,
@@ -29,6 +32,9 @@ import {
   statsQuery,
   type TurnRow,
   toggled,
+  toolBreakdown,
+  topCommandsByDimension,
+  topToolsByDimension,
   toRow,
   unitFor,
   week,
@@ -69,6 +75,7 @@ function json(): StatsJson {
     harness === 1 ? [429] : [],
     0,
     sub,
+    [],
   ];
   return {
     agents: [
@@ -595,11 +602,14 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
         output: 50,
         cost,
         tools: {},
+        commands: {},
         failed: 0,
         errors: [],
         interrupted: false,
+        misses: [],
       },
       cost,
+      () => null,
       2,
       2,
       2,
@@ -614,4 +624,225 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
   const s = series(turns, [at(23, 0), at(25, 0)], "day", "piCost", "harness");
   expect(s.groups.map((g) => g.key)).toEqual(["pi"]);
   expect(s.groups[0]?.values[1]).toBeCloseTo(0.00065, 6);
+});
+
+test("a turn's cache misses come priced from the row, and count to the hit rate possible", () => {
+  const data = json();
+  const turn = {
+    at: at(24, 12),
+    took: 2,
+    first: 1,
+    chars: 10,
+    model: "opus",
+    effort: null,
+    input: 100,
+    cacheRead: 600,
+    cacheWrite: 300,
+    output: 50,
+    cost: null,
+    tools: {},
+    commands: {},
+    failed: 0,
+    errors: [],
+    interrupted: false,
+    misses: [
+      { cause: "pause" as const, lost: 200, wrote: true },
+      { cause: "unexplained" as const, lost: 100, wrote: false },
+      // The turn changed its model between calls: this call's model prices it.
+      { cause: "pause" as const, lost: 100, wrote: true, model: "haiku" },
+    ],
+  };
+  const prices: Record<
+    string,
+    { input: number; cacheRead: number; cacheWrite: number }
+  > = {
+    opus: { input: 10_000, cacheRead: 1_000, cacheWrite: 12_500 },
+    haiku: { input: 1_000, cacheRead: 100, cacheWrite: 1_250 },
+  };
+  data.turns = [toRow(turn, null, (m) => prices[m] ?? null, 0, 0, 0, 0, 0)];
+  // Without a price, a miss counts, but adds no dollars.
+  data.turns.push(
+    toRow({ ...turn, at: at(24, 13) }, null, () => null, 0, 0, 0, 0, 0),
+  );
+  const turns = readTurns(data);
+  expect(turns[0]?.misses).toEqual([
+    { cause: "pause", lost: 200, cost: 2.3 },
+    { cause: "unexplained", lost: 100, cost: 0.9 },
+    { cause: "pause", lost: 100, cost: 0.115 },
+  ]);
+  expect(MEASURES.lost.of(turns)).toBeCloseTo(3.315);
+  expect(lostOf(turns, "pause")).toBeCloseTo(2.415);
+  expect(missesOf(turns)).toBe(6);
+  expect(missesOf(turns, "branch")).toBe(0);
+  // Read 1,200 of 2,000 sent, and 2,000 were possible.
+  expect(MEASURES.cache.of(turns)).toBeCloseTo(0.6);
+  expect(MEASURES.possible.of(turns)).toBeCloseTo(1);
+});
+
+test("toolBreakdown ranks top 30 tools and breaks them down by dimension with OTHER", () => {
+  const data = json();
+  // Create 35 distinct tools across 7 models to exercise both top-30 and top-5+other caps.
+  const models = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+  data.models = models;
+  data.turns = [];
+  for (let m = 0; m < models.length; m++) {
+    const tools: Record<string, number> = {};
+    for (let i = 1; i <= 35; i++) {
+      // Tool t01 has highest counts; model m1 has the most calls overall.
+      tools[`t${String(i).padStart(2, "0")}`] = (36 - i) * (7 - m);
+    }
+    const row: TurnRow = [
+      m % 2,
+      m % 2,
+      m,
+      0,
+      at(24, 10 + m),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      tools,
+      0,
+      [],
+      0,
+      0,
+      [],
+    ];
+    data.turns.push(row);
+  }
+  const turns = readTurns(data);
+
+  const plain = toolBreakdown(turns);
+  expect(plain.totalTools).toBe(35);
+  expect(plain.tools).toHaveLength(30);
+  expect(plain.groups).toEqual([]);
+  expect(plain.tools[0]?.tool).toBe("t01");
+  expect(plain.tools[0]?.total).toBe(35 * (7 + 6 + 5 + 4 + 3 + 2 + 1));
+  expect(plain.tools[29]?.tool).toBe("t30");
+
+  const byModel = toolBreakdown(turns, "model");
+  expect(byModel.groups).toEqual(["m1", "m2", "m3", "m4", "m5", "other"]);
+  expect(byModel.tools[0]?.by).toEqual([
+    { key: "m1", count: 35 * 7 },
+    { key: "m2", count: 35 * 6 },
+    { key: "m3", count: 35 * 5 },
+    { key: "m4", count: 35 * 4 },
+    { key: "m5", count: 35 * 3 },
+    { key: "other", count: 35 * (2 + 1) },
+  ]);
+
+  // topToolsByDimension ignores its own dimension filter so the filter can widen again.
+  const span: [number, number] = [at(24, 0), at(25, 0)];
+  const filtered = toggled(DEFAULT_FILTER, "harness", "codex");
+  const byHarness = topToolsByDimension(turns, filtered, span, "harness", 3);
+  expect(byHarness.map((g) => g.key)).toEqual(["claude", "codex"]);
+  expect(byHarness[0]?.top).toHaveLength(3);
+  expect(byHarness[0]?.top[0]?.tool).toBe("t01");
+});
+
+test("commandBreakdown groups by subcommand or program and breaks down by dimension", () => {
+  const data = json();
+  data.turns = [
+    [
+      0,
+      0,
+      0,
+      0,
+      at(24, 10),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      { Bash: 4 },
+      0,
+      [],
+      0,
+      0,
+      [],
+      { "git status": 3, "git diff": 2, rg: 4 },
+    ],
+    [
+      1,
+      1,
+      1,
+      0,
+      at(24, 11),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      { shell: 3 },
+      0,
+      [],
+      0,
+      0,
+      [],
+      { "git status": 1, "git log": 2, rg: 2 },
+    ],
+  ];
+  const turns = readTurns(data);
+
+  const bySub = commandBreakdown(turns, "harness", "subcommand");
+  expect(bySub.totalCalls).toBe(14);
+  expect(bySub.groups).toEqual(["claude", "codex"]);
+  expect(bySub.tools.map((t) => [t.tool, t.total])).toEqual([
+    ["rg", 6],
+    ["git status", 4],
+    ["git diff", 2],
+    ["git log", 2],
+  ]);
+  expect(bySub.tools[1]?.by).toEqual([
+    { key: "claude", count: 3 },
+    { key: "codex", count: 1 },
+  ]);
+
+  const byProg = commandBreakdown(turns, "harness", "program");
+  expect(byProg.tools.map((t) => [t.tool, t.total])).toEqual([
+    ["git", 8],
+    ["rg", 6],
+  ]);
+  expect(byProg.tools[0]?.by).toEqual([
+    { key: "claude", count: 5 },
+    { key: "codex", count: 3 },
+  ]);
+
+  const span: [number, number] = [at(24, 0), at(25, 0)];
+  const topByHarness = topCommandsByDimension(
+    turns,
+    DEFAULT_FILTER,
+    span,
+    "harness",
+    "program",
+    2,
+  );
+  expect(topByHarness).toEqual([
+    {
+      key: "claude",
+      calls: 9,
+      top: [
+        { tool: "git", count: 5 },
+        { tool: "rg", count: 4 },
+      ],
+    },
+    {
+      key: "codex",
+      calls: 5,
+      top: [
+        { tool: "git", count: 3 },
+        { tool: "rg", count: 2 },
+      ],
+    },
+  ]);
 });

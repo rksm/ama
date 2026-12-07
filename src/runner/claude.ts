@@ -32,6 +32,7 @@ import type {
   SpawnedProcess,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
+import { claudeLife } from "../conversation/cache.ts";
 import {
   type ClaudeMessage,
   claudeLines,
@@ -62,7 +63,7 @@ import {
 import type { HarnessProcess } from "./held.ts";
 import { formQuestions } from "./mcp-form.ts";
 import { materializeWithOmni, usesOmniSession } from "./omnisession.ts";
-import type { Conversation, RequestQuestion } from "./record.ts";
+import type { Conversation, Guard, RequestQuestion } from "./record.ts";
 import { INSTRUCTIONS, pluginDir } from "./skills.ts";
 
 /** The permission modes of a Claude agent, which are the SDK's. */
@@ -114,7 +115,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
   // Loaded here, since loading it takes about 40 ms, and every ama command
   // imports this module, but only a Claude agent's runner needs the SDK.
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
-  const { log, attach } = options;
+  const { log, attach, guard } = options;
   const history =
     options.from && "history" in options.from ? options.from.history : null;
   const from =
@@ -156,6 +157,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     configDir,
     ...(rewound && { rewind: rewound }),
   });
+  /**
+   * The prompt cache's life in seconds that the newest call named by its
+   * writes, or at first the one that Claude was asked for.
+   */
+  let cacheLife: number | null =
+    { "1h": 3600, "5m": 300 }[env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? ""] ?? null;
+  /** The ID of the newest model call: Claude sends one message per content block, each with the call's usage. */
+  let lastCall = "";
   // At an attach the harness has started, and its first events count.
   let started = attach !== null;
   const onEvent = (event: AdapterEvent) => {
@@ -490,8 +499,10 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           spawnClaudeCodeProcess: spawnClaude,
           cwd: options.cwd,
           env,
-          // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers (E1).
+          // As a terminal has them: CLAUDE.md, skills, hooks, and MCP servers
+          // (E1). guardOptions takes them away from a sandboxed run.
           settingSources: ["user", "project", "local"],
+          ...guardOptions(guard, env),
           // The app's own skills, as ama:spawn (skills.ts).
           plugins: [{ type: "local", path: pluginDir(options.dir) }],
           // Claude Code's own prompt, and what every agent of ama gets.
@@ -613,7 +624,29 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           }
           return;
         }
-        case "assistant":
+        case "assistant": {
+          const usage = message.message.usage;
+          // A sub-agent's calls have a cache of their own.
+          if (
+            message.parent_tool_use_id === null &&
+            message.message.id !== lastCall &&
+            usage
+          ) {
+            lastCall = message.message.id;
+            const read = usage.cache_read_input_tokens ?? 0;
+            const prompt =
+              usage.input_tokens +
+              read +
+              (usage.cache_creation_input_tokens ?? 0);
+            cacheLife = claudeLife(usage) ?? cacheLife;
+            // A synthetic message, as for an API error, names no tokens.
+            if (prompt > 0) {
+              onEvent({
+                type: "cache",
+                call: { prompt, read, life: cacheLife },
+              });
+            }
+          }
           for (const block of message.message.content) {
             if (block.type !== "tool_use") continue;
             calls.add(block.id);
@@ -627,6 +660,7 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
             });
           }
           return;
+        }
         case "user": {
           const blocks = message.message.content;
           if (typeof blocks === "string") return;
@@ -654,6 +688,21 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
           // went nowhere.
           owed = 0;
           calls.clear();
+          // The SDK's limits of a routine's run (F5) end a turn as any end,
+          // so only this note tells why. The budget counts from Claude's
+          // start, so each later turn ends at once without a model call.
+          if (message.subtype === "error_max_turns") {
+            onEvent({
+              type: "note",
+              text: "Claude stopped the turn at its limit of turns",
+            });
+          }
+          if (message.subtype === "error_max_budget_usd") {
+            onEvent({
+              type: "note",
+              text: "Claude stopped at its budget of dollars, and takes no more turns until it starts again",
+            });
+          }
           if (reason !== null) {
             // The turn goes on with the reason, so the runner sends no
             // queued prompt before it.
@@ -1214,6 +1263,59 @@ interface SideQuery {
     question: string,
     options: { history: SideExchange[] },
   ): Promise<{ response: string | null; synthetic: boolean } | null>;
+}
+
+/**
+ * The variables that a sandboxed command sees: what a shell, its locale,
+ * its certificates, `ama agent get`, and a run's outbox need, and the marks such as
+ * __HM_SESS_VARS_SOURCED without which the shell runs Robert's profile
+ * again and sets its own AMA_SESSION (step 0's Result).
+ */
+const SHOWN =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TERMINFO_DIRS|LANG|LC_\w+|LOCALE_ARCHIVE\w*|TZ|TZDIR|TMPDIR|XDG_RUNTIME_DIR|NIX_PROFILES|NIX_SSL_CERT_FILE|SSL_CERT_FILE|AMA_AGENT|AMA_SESSION|AMA_WORKSPACE|AMA_STATE_DIR|AMA_ROUTINE_OUTBOX|__\w+)$/;
+
+/**
+ * Claude's login, which a wrapper as Robert's `claude` sets only after ama
+ * starts it, so that ama's environment does not hold it (step 0's Result).
+ */
+const LOGIN = [
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+/**
+ * The query's options for a routine's run (ROUTINES.org, "The sandbox"), or
+ * for an agent that edits a routine (D11): the
+ * sandbox, the settings in the flag layer, which no settings file can
+ * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
+ * and no MCP server: the profile's config folder can allow every command
+ * and WebFetch, which the sandbox's domains do not cover, and a hook or an
+ * MCP server of either runs outside the sandbox (step 0's Result). Its
+ * commands see, of the environment that ama gives Claude, only the variables
+ * of SHOWN, and never Claude's login; what a profile's wrapper adds after
+ * ama, such as ANTHROPIC_BASE_URL, they see too. A profile's command and
+ * args are Robert's config, and the guard trusts them.
+ */
+function guardOptions(
+  guard: Guard | undefined,
+  env: Record<string, string>,
+): Partial<Options> {
+  if (!guard) return {};
+  const names = new Set([...LOGIN, ...Object.keys(env)]);
+  const hidden = [...names]
+    .filter((name) => !SHOWN.test(name))
+    .map((name) => ({ name, mode: "deny" as const }));
+  return {
+    ...(guard.sandbox && {
+      sandbox: { ...guard.sandbox, credentials: { envVars: hidden } },
+      settingSources: [],
+      strictMcpConfig: true,
+    }),
+    ...(guard.settings && { settings: guard.settings }),
+    ...(guard.maxTurns !== null && { maxTurns: guard.maxTurns }),
+    ...(guard.maxBudgetUsd !== null && { maxBudgetUsd: guard.maxBudgetUsd }),
+  };
 }
 
 /**

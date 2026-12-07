@@ -58,6 +58,13 @@ conversation:
   # t T shows or hides it on the page.
   show-thinking: true
 
+# The overview. Each overview takes these settings at its next load.
+overview:
+  # Whether the overview starts with the prompt cache's pill on idle agents:
+  # true or false. t C shows or hides it in that window, and the window
+  # keeps that across a reload.
+  show-cache: true
+
 # The AI summaries, which a Refresh asks for. Each Codex call reads these
 # settings as they are right then.
 summaries:
@@ -303,7 +310,13 @@ clippy-profile: claude
 # - permission-mode: the mode of a new agent, or null for the program's own.
 # A profile here replaces the default of its name, and the others stay. A
 # key that a profile leaves out takes the value of the default profile of
-# its harness. For example, a second Claude account:
+# its harness. Every machine also has the profile routine, which no list
+# of profiles shows: the lean profile of a routine's runs, Claude Code in
+# the mode that asks, with a bare config folder in ama's state folder
+# unless its env names CLAUDE_CONFIG_DIR. A profile routine here replaces
+# it as any profile does: it names its harness, takes the left-out keys
+# from that harness's default, such as Claude's mode that asks nothing, and
+# shows in the lists. For example, a second Claude account:
 #   profiles:
 #     claude-work:
 #       harness: claude
@@ -447,6 +460,43 @@ app:
   # spellcheck off.
   spellcheck: [en-US, de-DE]
 
+# This machine's routines (ROUTINES.org). The tick reads this section from
+# the machine's own config.yaml, where no run can change it.
+routines:
+  # The percent of each quota pool's week that the machine's routines may
+  # take together. Once they took it, no routine starts a run until the
+  # week's calls age out.
+  share: 10
+  # The messages to Robert, which this machine sends itself through one
+  # Telegram bot and one chat. Without a token file or a chat, a message
+  # only goes into the log book, marked as not sent.
+  telegram:
+    # The file that holds the bot's token, which /etc/nixos places, or null.
+    token-file: null
+    # The chat's ID, such as 123456789, or null.
+    chat: null
+  # The messages per day. A message beyond them waits for the day's digest,
+  # but a question of a run and an urgent event always come through.
+  messages-per-day: 10
+  # The dashboard's tailnet address for the links in the messages, such as
+  # https://storm.example.ts.net:8443, or null for messages without links.
+  dashboard: null
+  # The approver of a run's request to change a script: one call without
+  # tools to a Claude model, through claude, or an OpenAI model, through
+  # codex, with its effort. A yes puts the change in place; a no, a failed
+  # call, and no approver send the request to Robert. For example:
+  #   approver:
+  #     model: opus
+  #     effort: high
+  approver: null
+  # How a new keeper starts, for "Start routine" and the commands that start
+  # one: its profile, model, and effort. A flag of the command wins; a null
+  # key keeps the profile claude, or the profile's own model and effort.
+  keeper:
+    profile: null
+    model: null
+    effort: null
+
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
 # and --effort, codex's -m and model_reasoning_effort, pi's --model and
@@ -536,12 +586,15 @@ keys:
     copy-agent-link: [w I]
     copy-session: [w s]
     copy-folder: [w d]
+    copy-name: [w n]
     open-link: [o]
     copy-resume: [w r]
     group-by: [t g]
     recently-closed: []
     stats: []
     quota: []
+    routines: []
+    routine-start: []
     status: []
     toggle-follow: [f]
     toggle-wrap: [t w, W]
@@ -563,6 +616,7 @@ keys:
     reset-filters: []
     reload: [g]
     overview: [q]
+    quit: [q]
     help: ["?"]
     prefix-argument: [C-u]
     digit-argument: [C-1, C-2, C-3, C-4, C-5, C-6, C-7, C-8, C-9]
@@ -593,6 +647,8 @@ keys:
     history-forward: [M-→]
     edit-config: []
     edit-snippet: []
+    set-stale-age: []
+    reset-stale-age: []
     split-window-right: [C-x 3]
     split-window-below: [C-x 2]
     delete-window: [C-x 0]
@@ -680,6 +736,8 @@ keys:
     backward-paragraph: [C-↑]
     beginning-of-buffer: [M-<]
     end-of-buffer: [M->]
+    goto-window-top-center-up: ["C-M-,"]
+    goto-window-top-center-down: [C-M-.]
     open-line: [C-o]
     delete-char: [C-d]
     transpose-chars: [C-t]
@@ -767,6 +825,7 @@ keys:
     unread-only: [t r]
     hide-stale: [t s]
     compact: [t c]
+    show-cache: [t C]
     toggle-group: [G]
     sort-by: [t o]
     next-agent: [M-n]
@@ -803,6 +862,7 @@ keys:
     copy-block-part: [w b]
     quote-into-prompt: [w >]
     copy-quote: [w <]
+    copy-block-link: [w l]
     view-block: ["C-c '"]
     show-runner-log: []
     show-summary: [t s]
@@ -875,6 +935,29 @@ keys:
     windows-later: ["]"]
     windows-now: [.]
     fetch-quota: [g]
+  # The routines' Ledger at /routines and an opened routine at
+  # /routines/<machine>/<name>.
+  routines:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-routine: [RET]
+    pause-routine: [P]
+    run-routine: [r]
+    toggle-trial: [t t]
+    talk-to-keeper: [K]
+    show-timer-log: []
+  # The routines' log book, the Routines page's other part.
+  routines-log:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    open-run: [RET]
+    answer-entry: [a]
+    wrong-result: [w]
+    undo-change: [u]
   # The search of all sessions at /search.
   search:
     next-row: [n, C-n, ↓]
@@ -950,7 +1033,6 @@ keys:
     level-1: ["1"]
     level-2: ["2"]
     level-3: ["3"]
-    quit: [q]
   # The palette of M-x, o, m, and the prompt box's M-r, on every page. No
   # key may type a character, since the palette's field has the focus.
   palette:

@@ -105,6 +105,9 @@ export function fakeSession(recipe: string) {
     AMA_WATCH_MS: WATCH_MS,
     // A wait's settle: no check waits for a background task's turn.
     AMA_SETTLE_MS: "200",
+    // A routines' tick that does not exist, so that no check reads Robert's
+    // timer or its journal (tickStatus in src/runner/units.ts).
+    AMA_TICK_UNIT: `${name}-tick.service`,
   };
   const paths = sessionPaths(name, env);
 

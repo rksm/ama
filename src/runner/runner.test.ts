@@ -43,6 +43,7 @@ import {
   PROTO,
   type QueuedPrompt,
   readRecord,
+  writeRecord,
 } from "./record.ts";
 import {
   LOG,
@@ -371,6 +372,12 @@ test("a fake agent starts, takes a prompt, and ends its turn", async () => {
   const done = await until(agent, (r) => r.turns === 1);
   expect(done.activity).toBe("idle");
   expect(done.context).toEqual({ tokens: 1000, window: 200000 });
+  expect(done.cache).toEqual({
+    at: expect.any(Number),
+    prompt: 1000,
+    read: 0,
+    life: 3600,
+  });
   // starting → idle → working → idle, each a change of the activity.
   expect(done.seq).toBe(record.seq + 2);
   expect(await call(agent, { type: "nope" })).toMatchObject({
@@ -451,7 +458,9 @@ test("each kind of request reaches the record and leaves it", async () => {
     const asking = await until(agent, (r) => r.requests.length === 1);
     const request = asking.requests[0];
     expect(request?.kind).toBe(kind as never);
-    expect(request?.question).toMatchObject({ agent: "fake", tool: kind });
+    // The fake's permission asks about a Bash call, as Claude's does.
+    const tool = kind === "permission" ? "Bash" : kind;
+    expect(request?.question).toMatchObject({ agent: "fake", tool });
     expect(request?.question.questions.length).toBeGreaterThan(0);
     // The fake takes the request back when its turn stops.
     await call(agent, { type: "interrupt" });
@@ -780,6 +789,45 @@ test("a fork starts a new conversation, also while the old one runs", async () =
   expect((await (await run(twin)).done).reason).toContain(
     "holds the conversation",
   );
+});
+
+test("a branch of its parent's whole conversation starts with the parent's last model call", async () => {
+  const { agent: parent, record } = await idleAgent();
+  const conversation = record.conversation;
+  if (!conversation) throw new Error("no conversation");
+  await call(parent, { type: "prompt", text: "hi" });
+  const done = await until(parent, (r) => r.turns === 1);
+  const branch = async (
+    cut?: { last: string; next: string },
+    model = "fake-1",
+    parent: AgentRecord = done,
+  ) => {
+    const agent = await newAgent({
+      model,
+      from: { conversation, fork: true, ...(cut && { cut }) },
+      branch: { parent: "p1", turns: 1 },
+    });
+    // Each test agent has a session of its own, so the parent moves into
+    // the branch's.
+    await mkdir(agentDir(agent.paths, "p1"), { recursive: true });
+    await writeRecord(agentDir(agent.paths, "p1"), { ...parent, id: "p1" });
+    await run(agent);
+    return until(agent, (r) => r.activity === "idle");
+  };
+  expect((await branch()).cache).toEqual(done.cache);
+  // A branch at an earlier turn has no call of its own yet.
+  expect((await branch({ last: "x", next: "y" })).cache).toBeUndefined();
+  // Another model has no cache of the parent's.
+  expect((await branch(undefined, "fake-2")).cache).toBeUndefined();
+  // A rewind that no turn followed yet cuts the copy before the parent's last call.
+  const rewound = {
+    ...done,
+    conversation: done.conversation && {
+      ...done.conversation,
+      rewind: { prompt: "hi", bytes: 10 },
+    },
+  };
+  expect((await branch(undefined, "fake-1", rewound)).cache).toBeUndefined();
 });
 
 /** The texts of the queue's prompts. */
@@ -1910,6 +1958,29 @@ test("a harness switch refuses what it cannot switch", async () => {
   await call(agent, { type: "interrupt" });
 });
 
+test("an agent with a guard, even without a sandbox, does not switch away from Claude Code", async () => {
+  const conversation = claudeConversation("fake-a", crypto.randomUUID());
+  await claudeTranscript(root, "fake-a", conversation.value);
+  // As the keeper's guard of D11: rules only.
+  const guard = {
+    sandbox: null,
+    settings: { permissions: { ask: ["Edit(//r/SANDBOX.yaml)"] } },
+    maxTurns: null,
+    maxBudgetUsd: null,
+  };
+  const { agent, record } = await idleAgent({
+    profile: claudeFake("fake-a"),
+    from: { conversation, fork: false },
+    guard,
+  });
+  expect(record.guard).toEqual(guard);
+  expect(await call(agent, toProfile(record, "fake-b"))).toMatchObject({
+    ok: false,
+    error: "bad_request",
+    message: "an agent with a routine's guard stays on Claude Code",
+  });
+});
+
 test("a meta agent switches onto another meta profile", async () => {
   const conversation = claudeConversation("meta", crypto.randomUUID());
   await claudeTranscript(root, "meta", conversation.value);
@@ -2250,14 +2321,16 @@ test("a copy of the conversation keeps its chain, and another conversation has n
   expect(forked.conversation).toMatchObject(chain);
 });
 
-test("set forgets the context when the model changes", async () => {
+test("set forgets the context and the cache when the model changes", async () => {
   const { agent } = await idleAgent();
   await call(agent, { type: "prompt", text: "hi" });
   await until(agent, (r) => r.turns === 1);
   await call(agent, { type: "set", model: "fake-1" });
   expect((await call(agent, { type: "get" })).record?.context).not.toBeNull();
   await call(agent, { type: "set", model: "fake-2" });
-  expect((await call(agent, { type: "get" })).record?.context).toBeNull();
+  const { record } = await call(agent, { type: "get" });
+  expect(record?.context).toBeNull();
+  expect(record?.cache).toBeUndefined();
 });
 
 test("commands answers the harness's newest session commands from memory, and clears on reload", async () => {

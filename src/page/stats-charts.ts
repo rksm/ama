@@ -12,6 +12,8 @@ export interface ChartGroup {
   values: (number | null)[];
   /** Fill the area under the line (for line charts). */
   area?: boolean;
+  /** A dashed line (for line charts), such as what was possible. */
+  dash?: boolean;
 }
 
 /** A row of a tooltip: a value, the name of what it counts, and the color of its mark. */
@@ -97,6 +99,8 @@ interface TimeChartOptions {
   tipRows?: (i: number) => TipRow[];
   /** A drag over the chart picked the span from the first bucket to the last. */
   onBrush?: (from: number, to: number) => void;
+  /** A dashed line at a moment, in ms, with its label, drawn when the buckets hold it. */
+  marker?: { at: number; label: string };
 }
 
 /**
@@ -183,7 +187,7 @@ export function timeChart(
           dots += `<circle class="dot" cx="${x}" cy="${at}" r="${n <= 20 ? 4 : 3}" fill="${g.color}"/>`;
       });
       flushArea();
-      svg += `${areas}<path class="line" d="${path}" stroke="${g.color}"/>${dots}`;
+      svg += `${areas}<path class="line${g.dash ? " dash" : ""}" d="${path}" stroke="${g.color}"/>${g.dash ? "" : dots}`;
     }
   } else {
     const w = Math.max(1, Math.min(24, band - (band > 6 ? 2 : 0.5)));
@@ -223,6 +227,18 @@ export function timeChart(
     )
       svg += `<text x="${x}" y="${H - 4}" text-anchor="middle">${esc(b.tick)}</text>`;
   });
+  const marked = options.marker;
+  const markIndex = marked
+    ? buckets.findIndex((b) => b.from <= marked.at && marked.at < b.to)
+    : -1;
+  const bucket = buckets[markIndex];
+  if (marked && bucket) {
+    const x = (
+      left +
+      (markIndex + (marked.at - bucket.from) / (bucket.to - bucket.from)) * band
+    ).toFixed(1);
+    svg += `<line class="marker" x1="${x}" x2="${x}" y1="${head}" y2="${H - bottom}"/><text class="marker" x="${Number(x) - 4}" y="${head + 10}" text-anchor="end">${esc(marked.label)}</text>`;
+  }
   svg += `<rect class="brush" y="0" height="${H - bottom}" width="0"/>`;
   el.innerHTML = `<svg class="chart" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(options.name)}">${svg}</svg>`;
 
@@ -349,7 +365,11 @@ export function spark(
   values: readonly (number | null)[],
   line: boolean,
   color = "var(--mark)",
-  overlay?: { values: readonly (number | null)[]; color: string },
+  overlay?: {
+    values: readonly (number | null)[];
+    color: string;
+    dash?: boolean;
+  },
 ): string {
   const w = 300;
   const h = 20;
@@ -376,7 +396,7 @@ export function spark(
   if (line) {
     body = `<path d="${linePath(values)}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
     if (overlay) {
-      body += `<path d="${linePath(overlay.values)}" fill="none" stroke="${overlay.color}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+      body += `<path d="${linePath(overlay.values)}" fill="none" stroke="${overlay.color}" stroke-width="${overlay.dash ? 1 : 1.5}"${overlay.dash ? ' stroke-dasharray="3 2"' : ""} stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
     }
   } else {
     body = values

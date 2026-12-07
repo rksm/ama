@@ -1,5 +1,7 @@
 {
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["**", "!docs/org-notes/mockups"] },
+  "files": {
+    "includes": ["**", "!docs/org-notes/mockups", "!docs/routines/mockups"]
+  },
   "formatter": { "indentStyle": "space" }
 }

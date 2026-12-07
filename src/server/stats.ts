@@ -23,6 +23,7 @@ import {
 import { listSubagents } from "../conversation/subagents.ts";
 import { isMetaProfile } from "../runner/profiles.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { ROUTINES_WORKSPACE } from "../view/routines.ts";
 import {
   type PricesJson,
   projectOf,
@@ -48,16 +49,30 @@ interface Scan {
   fold: TurnFold;
   /** When its agent closed, once a read saw all of it: such a transcript needs no further read. */
   closedAt?: number;
-  /** Bumped when transcript parsing gains new cost/turn data so closed scans refresh once. */
+  /** The SCAN_VERSION that wrote it. */
   version?: number;
   /** The IDs of the harness's own subagents that the transcript's agent started. Each has a scan of its own. */
   subagents?: string[];
-  /** For a subagent's transcript: when it last changed, as the read found it. An unchanged one needs no read. */
+  /**
+   * For a subagent's transcript: when it last changed and its size, as the
+   * listing found them before the last whole read. One whose size and time
+   * are unchanged needs no read; the time alone counts in whole seconds.
+   */
   written?: number | null;
+  bytes?: number;
 }
 
-/** Current scan format version: v2 adds Pi non-assistant spend and abandoned branches. */
-const SCAN_VERSION = 2;
+/**
+ * The version of the turns' data. Bumped when the turns gain new data, so
+ * the server reads every transcript again once: v2 adds Pi's non-assistant
+ * spend and abandoned branches, v3 the cache misses, v4 shell commands, and
+ * v5 inner commands of `rtk` and `direnv exec`.
+ */
+const SCAN_VERSION = 5;
+
+/** The scan, unless an older version wrote it: then a read starts anew. */
+const current = (scan: Scan | undefined) =>
+  scan?.version === SCAN_VERSION ? scan : undefined;
 
 /** An agent to read: its machine, its record, and what the dashboard knows about it. */
 interface Job {
@@ -105,8 +120,13 @@ const keyOf = (target: Target, conversation: Stint["conversation"]) =>
   `${target.id}|${conversation.agent}|${conversation.value}`;
 
 /** What the turn cost, in dollars: the harness's own count, or else its tokens at the model's price. */
-export function costOf(turn: Turn, price: Price | null): number | null {
-  if (turn.cost !== null) return turn.cost;
+export function costOf(
+  turn: Pick<Turn, "input" | "cacheRead" | "cacheWrite" | "output"> & {
+    cost?: number | null;
+  },
+  price: Price | null,
+): number | null {
+  if (typeof turn.cost === "number") return turn.cost;
   if (!price) return null;
   return (
     (turn.input * price.input +
@@ -136,6 +156,15 @@ export class Stats {
     private readonly chain = readChain,
     private readonly subagents = listSubagents,
   ) {
+    // A scan of an older version counts as it is, without the data that
+    // it lacks, until a read of its transcript from the start replaces it:
+    // a machine that is offline, or a transcript that is gone, keeps its
+    // turns.
+    for (const scan of Object.values(saved))
+      for (const turn of scan.fold.turns) {
+        turn.misses ??= [];
+        turn.commands ??= {};
+      }
     this.scans = new Map(Object.entries(saved));
   }
 
@@ -245,10 +274,13 @@ export class Stats {
     )
       return;
     const parts = await this.chain(conversation, target.ssh);
+    // Whether every read reached its transcript's end: only then is a
+    // closed agent read for good.
+    let complete = true;
     for (const part of parts) {
       const key = keyOf(target, part.conversation);
       const on = readsOn(part.conversation.agent);
-      const had = on ? this.scans.get(key) : undefined;
+      const had = on ? current(this.scans.get(key)) : undefined;
       const from = Math.max(had?.reached ?? 0, part.start);
       if (!had || from < part.end) {
         const read = await this.read(
@@ -256,55 +288,86 @@ export class Stats {
           from,
           target.ssh,
         );
+        if (!read || read.reached < read.end) complete = false;
         if (!read) continue;
-        const scan = had ?? { reached: from, fold: emptyFold() };
-        foldTurns(scan.fold, read.items);
+        // A read from the start replaces a scan, such as one of an older
+        // version, only once it reached the end.
+        if (!had && this.scans.has(key) && read.reached < read.end) continue;
+        // A scan read anew keeps the subagents that the old one counted.
+        const subagents = this.scans.get(key)?.subagents;
+        const scan = had ?? {
+          reached: from,
+          fold: emptyFold(),
+          version: SCAN_VERSION,
+          ...(subagents && { subagents }),
+        };
+        foldTurns(scan.fold, read.lines);
         scan.reached = read.reached;
         this.scans.set(key, scan);
-      } else if (part !== parts.at(-1)) {
-        // An earlier stint's harness ended, and so did its subagents.
-        continue;
       }
-      await this.scanSubagents(target, part.conversation, key);
+      // Each stint's subagents, also an earlier stint's: a subagent can
+      // grow after its stint's last read. An unchanged one is not read.
+      if (!(await this.scanSubagents(target, part.conversation, key)))
+        complete = false;
     }
     const read = this.scans.get(keyOf(target, conversation));
-    if (read && job.closedAt !== undefined) {
+    if (read && complete && job.closedAt !== undefined)
       read.closedAt = job.closedAt;
-      read.version = SCAN_VERSION;
-    }
   }
 
   /**
    * Reads the transcripts of the harness's own subagents of a conversation,
    * each as far as it changed since the last read. A subagent can write
-   * while its agent's transcript stands still.
+   * while its agent's transcript stands still. Says whether every read
+   * reached its transcript's end.
    */
   private async scanSubagents(
     target: Target,
     conversation: Stint["conversation"],
     key: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const scan = this.scans.get(key);
-    if (!scan) return;
+    if (!scan) return false;
+    let complete = true;
     const subagents = await this.subagents({ conversation }, target.ssh);
-    scan.subagents = subagents.map((s) => s.id);
-    for (const { id, lastWrite } of subagents) {
+    // A subagent that the listing no longer finds, as when its transcript
+    // is gone, keeps its saved scan and its counted turns.
+    scan.subagents = [
+      ...new Set([...(scan.subagents ?? []), ...subagents.map((s) => s.id)]),
+    ];
+    for (const { id, lastWrite, bytes } of subagents) {
       const subKey = `${key}|${id}`;
       const had = this.scans.get(subKey);
-      if (had && had.written === lastWrite) continue;
-      const on = readsOn(conversation.agent) ? had : undefined;
+      if (
+        had?.version === SCAN_VERSION &&
+        had.written === lastWrite &&
+        had.bytes === bytes
+      )
+        continue;
+      const on = readsOn(conversation.agent) ? current(had) : undefined;
       const read = await this.read(
         { conversation, subagent: id },
         on?.reached ?? 0,
         target.ssh,
       );
-      if (!read) continue;
-      const next = on ?? { reached: 0, fold: emptyFold() };
-      foldTurns(next.fold, read.items, true);
+      const done = read !== null && read.reached >= read.end;
+      if (!done) complete = false;
+      if (!read || (!on && had && !done)) continue;
+      const next = on ?? {
+        reached: 0,
+        fold: emptyFold(),
+        version: SCAN_VERSION,
+      };
+      foldTurns(next.fold, read.lines, true);
       next.reached = read.reached;
-      next.written = lastWrite;
+      // A read that stopped before the end goes on at the next refresh.
+      if (done) {
+        next.written = lastWrite;
+        next.bytes = bytes;
+      }
       this.scans.set(subKey, next);
     }
+    return complete;
   }
 
   /** The turns that stats.json holds, of the agents that the dashboard lists now. */
@@ -365,6 +428,7 @@ export class Stats {
           toRow(
             turn,
             cost,
+            (model) => this.prices.of(model, own),
             agent,
             index(harnesses, harness),
             index(models, model),
@@ -398,11 +462,15 @@ export class Stats {
           : projectOf(record.cwd ?? "", folders),
         kind: job.sub
           ? "worker"
-          : isMetaProfile(record.runner.profile)
-            ? "meta"
-            : job.labels.includes("scratch")
-              ? "scratch"
-              : "agent",
+          : record.runner.routine
+            ? "routine"
+            : record.workspaceId === ROUTINES_WORKSPACE
+              ? "keeper"
+              : isMetaProfile(record.runner.profile)
+                ? "meta"
+                : job.labels.includes("scratch")
+                  ? "scratch"
+                  : "agent",
         parent:
           record.runner.parent !== null
             ? `${target.label}:${record.runner.parent}`

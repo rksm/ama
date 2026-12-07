@@ -122,6 +122,20 @@ test("the keys that the conversation section replaced are unknown keys", () => {
   );
 });
 
+test("overview.show-cache starts the overview with the prompt cache's pill, on by default", () => {
+  expect(DEFAULT_CONFIG.overview).toEqual({ showCache: true });
+  expect(parseConfig("overview: {show-cache: false}\n").overview).toEqual({
+    showCache: false,
+  });
+  expect(parseConfig("overview:\n").overview.showCache).toBe(true);
+  for (const [text, problem] of [
+    ["overview: 3", "overview must hold keys"],
+    ["overview: {show-cache: no}", "overview.show-cache must be true or false"],
+    ["overview: {cache: false}", 'unknown key "overview.cache"'],
+  ] as const)
+    expect(() => parseConfig(text)).toThrow(problem);
+});
+
 test("open-files turns the files of o on or off, on by default", () => {
   expect(DEFAULT_CONFIG.openFiles).toBe(true);
   expect(parseConfig("open-files: false\n").openFiles).toBe(false);
@@ -445,6 +459,8 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     closed: {},
     stats: {},
     quota: {},
+    routines: {},
+    "routines-log": {},
     search: {},
     notes: {},
     status: {},
@@ -475,6 +491,8 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     closed: { help: ["F2"], "next-row": ["j"] },
     stats: { help: ["F1"], "next-row": ["j"] },
     quota: { help: ["F1"], "next-row": ["j"] },
+    routines: { help: ["F1"], "next-row": ["j"] },
+    "routines-log": { help: ["F1"], "next-row": ["j"] },
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
     status: { help: ["F1"], "next-row": ["j"] },
@@ -1067,4 +1085,50 @@ test("edit-config makes a missing config file from the template, keeps one that 
   } finally {
     await rm(root, { recursive: true });
   }
+});
+
+test("the routines section names the Telegram bot's token file and chat, the messages per day, the dashboard's address, and the approver", () => {
+  expect(
+    parseConfig(
+      "routines:\n  telegram:\n    token-file: /run/secrets/telegram\n    chat: 123456789\n  messages-per-day: 5\n  dashboard: https://storm.example.ts.net:8443\n  approver:\n    model: opus\n    effort: high\n",
+    ).routines,
+  ).toEqual({
+    share: 10,
+    telegram: { tokenFile: "/run/secrets/telegram", chat: "123456789" },
+    messagesPerDay: 5,
+    dashboard: "https://storm.example.ts.net:8443",
+    approver: { model: "opus", effort: "high" },
+    keeper: { profile: null, model: null, effort: null },
+  });
+  expect(() =>
+    parseConfig(
+      "routines:\n  telegram:\n    token: abc\n    chat: hello\n  messages-per-day: -1\n  dashboard: http://storm/routines\n  approver: opus\n",
+    ),
+  ).toThrow(
+    /routines\.telegram\.token".*routines\.telegram\.chat.*routines\.messages-per-day.*routines\.dashboard.*routines\.approver/,
+  );
+});
+
+test("routines.keeper names how a new keeper starts, each key on its own", () => {
+  const keeper = (text: string) =>
+    parseConfig(`routines:\n  keeper:${text}\n`).routines.keeper;
+  expect(
+    keeper("\n    profile: codex\n    model: gpt-6\n    effort: medium"),
+  ).toEqual({ profile: "codex", model: "gpt-6", effort: "medium" });
+  expect(keeper("\n    model: opus")).toEqual({
+    profile: null,
+    model: "opus",
+    effort: null,
+  });
+  expect(keeper(" null")).toEqual(DEFAULT_CONFIG.routines.keeper);
+  expect(() =>
+    parseConfig(
+      "routines:\n  keeper:\n    profile: nobody\n    model: two words\n    effort: [high]\n    harness: claude\n",
+    ),
+  ).toThrow(
+    /routines\.keeper\.model must be one word.*routines\.keeper\.effort must be one word.*unknown key "routines\.keeper\.harness".*routines\.keeper\.profile must name a profile/,
+  );
+  expect(() => parseConfig("routines:\n  keeper: opus\n")).toThrow(
+    /routines\.keeper must hold keys/,
+  );
 });

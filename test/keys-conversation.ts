@@ -320,6 +320,27 @@ test("the mode line names the machine and the working directory, and a click or 
   await untilClipboard(cwd);
 });
 
+test("the mode line's cache segment says until when the cache holds while the agent is idle, and its last call's read while it works", async () => {
+  const segment = `document.getElementById("cache")`;
+  // A turn's end gives the record its last model call, from an hour's cache
+  // (src/runner/fake.ts).
+  await session.prompt(pane, "work 20000");
+  await session.reportAgent(pane, "claude", "idle");
+  await until(
+    `/^cachewarm until \\d\\d:\\d\\d \\(60m\\)$/.test(${segment}.textContent)`,
+  );
+  // It sits between the context and the quota's place.
+  expect(
+    await js<string | undefined>(`${segment}.previousElementSibling?.id`),
+  ).toBe("context");
+  expect(await js<string>(`${segment}.title`)).toContain("warm until");
+  await session.prompt(pane, "work 20000");
+  await until(`/^cache\\d+%$/.test(${segment}.textContent)`);
+  expect(await js<boolean>(`!!${segment}.querySelector(".gauge")`)).toBe(true);
+  await session.reportAgent(pane, "claude", "idle");
+  await until(`${segment}.textContent.includes("warm until")`);
+});
+
 test("w i copies the agent's ID, w I its Markdown ama link, and w s the session ID", async () => {
   await press("w i");
   await untilClipboard(pane);
@@ -343,6 +364,7 @@ test("the name's menu lists the agent's details and copies its IDs, with the key
     "Copy the agent's linkw I",
     "Copy the session IDw s",
     "Copy the folderw d",
+    "Copy the namew n",
     "View runner log",
     "Refresh the summaryg",
     "✓Show summaryt s",
@@ -3059,30 +3081,42 @@ test("after a key move, new entries keep the selected block in view", async () =
   expect(await selectedInView()).toBe(true);
 });
 
-test("C-l scrolls the selected block to the center, the top, and the bottom between the fade under the bar and the panel, and after a move to the center again", async () => {
-  // The long reply before the prompt, and the one that the check above
-  // added at the end, give the prompt room to reach each place.
-  await selectBlock(3);
-  /** Where the selected block is between the fade under the bar and the panel, or else its top edge. */
-  const place = () =>
-    js<string>(`(() => {
-      const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
-      const fade = parseFloat(getComputedStyle(${SCROLLER}).getPropertyValue("--fade"));
-      const barBottom = document.querySelector("header").getBoundingClientRect().bottom + fade;
-      const dockTop = document.getElementById("dock").getBoundingClientRect().top;
-      const near = (a, b) => Math.abs(a - b) <= 1;
-      if (near((top + bottom) / 2, (barBottom + dockTop) / 2)) return "center";
-      if (near(top, barBottom)) return "top";
-      if (near(bottom, dockTop)) return "bottom";
-      return \`top at \${top}\`;
+test("C-l scrolls the cursor's line to the center, the top, and the bottom between the bar and the panel, keeps the cursor there, and after a move centers again", async () => {
+  // The cursor on a line deep in the long reply, which is taller than the
+  // screen: a recenter of the whole block would move the cursor away.
+  await selectBlock(REPLY);
+  // The page shows the reply's end, below line 40.
+  await press("C-r");
+  await type("Line 40.");
+  await press("RET");
+  /** Where the cursor is, and where its line is in the reading area. */
+  const where = () =>
+    js<{ at: string; place: string }>(`(() => {
+      const s = getSelection();
+      const box = document.querySelector(".point").getBoundingClientRect();
+      const top = document.querySelector("header").getBoundingClientRect().bottom;
+      const bottom = document.getElementById("dock").getBoundingClientRect().top;
+      const near = (a, b) => Math.abs(a - b) <= 2;
+      const place = near((box.top + box.bottom) / 2, (top + bottom) / 2)
+        ? "center"
+        : near(box.top, top + 40)
+          ? "top"
+          : near(box.bottom, bottom - 40)
+            ? "bottom"
+            : \`at \${box.top}..\${box.bottom} in \${top}..\${bottom}\`;
+      const line = s.focusNode.nodeValue;
+      const at = line.slice(0, s.focusOffset) + "|" + line.slice(s.focusOffset);
+      return { at, place };
     })()`);
-  for (const want of ["center", "top", "bottom", "center"]) {
+  const at = (await where()).at;
+  expect(at).toBe("|Line 40.");
+  for (const place of ["center", "top", "bottom", "center"]) {
     await press("C-l");
-    expect(await place()).toBe(want);
+    expect(await where()).toEqual({ at, place });
   }
-  await press("n");
+  await press("C-n");
   await press("C-l");
-  expect(await place()).toBe("center");
+  expect((await where()).place).toBe("center");
 });
 
 test("w w copies the selected block's text, and loads a clipped text in full first", async () => {
@@ -3315,6 +3349,160 @@ test("e keeps the page in place: the block's text in its font, its line at the r
   );
   await press("ESC");
   await until(`${editor} === null`);
+});
+
+test("e keeps the rendered cursor's character and line height both ways, like notes (D19)", async () => {
+  const editor = `document.querySelector(".block-editor textarea")`;
+  /** Puts the rendered cursor `offset` characters into the first text node holding `needle` inside the selected block. */
+  const putInBlock = (needle: string, offset: number, blockAlign = "center") =>
+    js<number>(`(() => {
+      const md = document.querySelector("#entries .selected > .markdown");
+      const w = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const at = n.data.indexOf(${JSON.stringify(needle)});
+        if (at < 0) continue;
+        const off = at + ${offset};
+        const r = document.createRange();
+        r.setStart(n, off);
+        r.setEnd(n, Math.min(off + 1, n.data.length));
+        if (${JSON.stringify(blockAlign)} === "bottom") {
+          const dock = document.querySelector("#dock").getBoundingClientRect().top;
+          ${SCROLLER}.scrollTop += r.getClientRects()[0].top - (dock - 35);
+        } else {
+          n.parentElement.scrollIntoView({ block: ${JSON.stringify(blockAlign)} });
+        }
+        getSelection().collapse(n, off);
+        return r.getClientRects()[0].top;
+      }
+      throw new Error("missing text: " + ${JSON.stringify(needle)});
+    })()`);
+  const renderedCharTop = () =>
+    js<number>(`(() => {
+      const s = getSelection();
+      const r = document.createRange();
+      r.setStart(s.focusNode, s.focusOffset);
+      r.setEnd(s.focusNode, Math.min(s.focusOffset + 1, s.focusNode.length));
+      return r.getClientRects()[0].top;
+    })()`);
+  const renderedSuffix = (len: number) =>
+    js<string>(
+      `getSelection().focusNode.data.slice(getSelection().focusOffset, getSelection().focusOffset + ${len})`,
+    );
+  const editorCharRect = () =>
+    js<{
+      top: number;
+      bottom: number;
+      boxTop: number;
+      boxBottom: number;
+    }>(`(() => {
+      const f = ${editor};
+      const p = document.querySelector(".block-editor .overtype-preview");
+      const pos = f.selectionStart;
+      const before = f.value.slice(0, pos);
+      const lineIdx = before.split("\\n").length - 1;
+      const col = pos - (before.lastIndexOf("\\n") + 1);
+      const lines = [...p.children].flatMap((child) => {
+        if (child.matches("pre")) {
+          let start = 0;
+          return child.textContent.split("\\n").map((t) => {
+            const row = { el: child, start };
+            start += t.length + 1;
+            return row;
+          });
+        }
+        return (child.matches("ul, ol") ? [...child.children] : [child]).map((el) => ({ el, start: 0 }));
+      });
+      const row = lines[lineIdx];
+      let c = row.start + col;
+      const w = document.createTreeWalker(row.el, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (c < n.data.length) {
+          const r = document.createRange();
+          r.setStart(n, c);
+          r.setEnd(n, c + 1);
+          const rect = r.getClientRects()[0];
+          const box = f.getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, boxTop: box.top, boxBottom: box.bottom };
+        }
+        c -= n.data.length;
+      }
+      const rect = row.el.getBoundingClientRect();
+      const box = f.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, boxTop: box.top, boxBottom: box.bottom };
+    })()`);
+
+  // 1. Various Markdown constructs in the long reply: link label, bare URL after
+  //    link, fenced code block, and a line scrolled to the center or near the bottom.
+  await js(`document.fonts.ready`);
+  await selectBlock(REPLY);
+  const places: [string, number, string][] = [
+    ["PR #7", 3, "center"],
+    ["https://example.com/one", 8, "center"],
+    ["just check", 5, "center"],
+    ["Line 45.", 5, "center"],
+    ["Line 70.", 3, "bottom"],
+  ];
+  for (const [needle, offset, align] of places) {
+    await putInBlock(needle, offset, align);
+    await nextFrames();
+    const y = await renderedCharTop();
+    const expectedSuffix = needle.slice(offset);
+    await press("e");
+    await until(`document.activeElement === ${editor}`);
+    const val = await js<string>(`${editor}.value`);
+    const pos = await js<number>(`${editor}.selectionStart`);
+    expect(val.slice(pos)).toStartWith(expectedSuffix);
+    const rect = await editorCharRect();
+    expect(Math.abs(rect.top - y)).toBeLessThan(4);
+    // The cursor's character stays inside the textarea's visible box.
+    expect(rect.top).toBeGreaterThanOrEqual(rect.boxTop - 1);
+    expect(rect.bottom).toBeLessThanOrEqual(rect.boxBottom + 1);
+    await press("ESC");
+    await until(`${editor} === null`);
+    // Closing clears keys-elsewhere immediately so the rendered cursor shows,
+    // and keeps the cursor on the same character at the same height.
+    expect(
+      await js<boolean>(
+        `document.querySelector(".buffer").classList.contains("keys-elsewhere")`,
+      ),
+    ).toBe(false);
+    expect(await renderedSuffix(expectedSuffix.length)).toBe(expectedSuffix);
+    expect(Math.abs((await renderedCharTop()) - rect.top)).toBeLessThan(4);
+  }
+
+  // 2. Moving the cursor inside the block editor and closing with C-c C-k
+  //    lands the rendered cursor at the new place and height.
+  await putInBlock("Line 45.", 2, "center");
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  await press("C-n C-n C-n C-n C-a C-f C-f C-f C-f C-f");
+  const movedVal = await js<string>(`${editor}.value`);
+  const movedPos = await js<number>(`${editor}.selectionStart`);
+  expect(movedVal.slice(movedPos)).toStartWith("47.");
+  // Wait for Chrome's selectionchange task to scroll the moved cursor into view.
+  await waitFor(async () => {
+    const r = await editorCharRect();
+    return r.top >= r.boxTop - 1 && r.bottom <= r.boxBottom + 1;
+  }, "moved cursor scrolled into view");
+  const movedRect = await editorCharRect();
+  await press("C-c C-k");
+  await until(`${editor} === null`);
+  expect(await renderedSuffix(3)).toBe("47.");
+  expect(Math.abs((await renderedCharTop()) - movedRect.top)).toBeLessThan(4);
+
+  // 3. Short reply with inline code: cursor inside inline code round-trips.
+  for (let i = REPLY; i < LAST; i++) await press("n");
+  const codeY = await putInBlock("test-changes", 5, "center");
+  await press("e");
+  await until(`document.activeElement === ${editor}`);
+  const codeVal = await js<string>(`${editor}.value`);
+  const codePos = await js<number>(`${editor}.selectionStart`);
+  expect(codeVal.slice(codePos)).toStartWith("changes`");
+  expect(Math.abs((await editorCharRect()).top - codeY)).toBeLessThan(4);
+  await press("C-c C-c");
+  await until(`${editor} === null`);
+  expect(await renderedSuffix(7)).toBe("changes");
+  expect(Math.abs((await renderedCharTop()) - codeY)).toBeLessThan(4);
 });
 
 test("r asks before it rewinds to the selected prompt: ESC, C-g, and n cancel, y confirms, a failed rewind shows the server's error, and a rewind fills the prompt box and folds", async () => {
@@ -4905,6 +5093,56 @@ test("↓, ↑, C-n, and C-p move the focus over the list of subagents, and the 
   expect(await js<number>(`${SCROLLER}.scrollTop`)).toBe(scrollY);
   expect(await listOpen()).toBe(true);
   await press("ESC");
+});
+
+test("loading a clipped call in full keeps the divider of its cache miss", async () => {
+  // A subagent without a meta file: its page opens, and no list names it.
+  const sidechain = { isSidechain: true, agentId: "miss" };
+  const file = join(SUBAGENTS, "agent-miss.jsonl");
+  const assistant = (minute: number, id: string, content: unknown[]) =>
+    line({
+      ...sidechain,
+      timestamp: new Date(Date.UTC(2026, 11, 5, 19, minute)).toISOString(),
+      type: "assistant",
+      message: {
+        id,
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content,
+        stop_reason: "end_turn",
+        // Each call writes its prompt again: the second, after a pause, misses.
+        usage: {
+          input_tokens: 10,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 50_000 + minute,
+          output_tokens: 5,
+          cache_creation: { ephemeral_5m_input_tokens: 50_000 + minute },
+        },
+      },
+    });
+  const command = `echo ${"x".repeat(5000)}`;
+  await Bun.write(
+    file,
+    user("The task of miss.", sidechain) +
+      assistant(0, "m1", [{ type: "text", text: "First." }]) +
+      assistant(48, "m2", [
+        { type: "tool_use", id: "long", name: "Bash", input: { command } },
+      ]),
+  );
+  try {
+    await load(new URL(`${new URL(page).pathname}/subagents/miss`, base).href);
+    const misses = () =>
+      js<number>(`document.querySelectorAll("#entries .cache-miss").length`);
+    await waitFor(async () => (await misses()) === 1, "the divider");
+    // The call is the last block. w w loads its line in full first.
+    const keys = await blocks();
+    await selectBlock(keys.length - 1);
+    await press("w w");
+    await untilClipboard(`Bash: ${command}`);
+    expect(await misses()).toBe(1);
+  } finally {
+    rmSync(file, { force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

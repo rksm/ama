@@ -1,0 +1,546 @@
+// The crash check of routines (ROUTINES.org, step 2): `ama routine tick`
+// runs routines whose runs are fake agents as real units, as
+// test/smoke-machine.ts runs agents. It cuts the tick at each step
+// (AMA_TICK_CRASH), kills a run's runner, and fakes a reboot between two
+// ticks (AMA_BOOT_ID), and checks that each ends in one run with one agent,
+// one first prompt, and its verdict. Run it with `just routines`.
+//
+// The session is ama-test-<pid>-<n>, with folders of its own, and the check
+// kills exactly the units that it started, also when it fails.
+
+import { afterAll, expect, test } from "bun:test";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_HARNESS } from "../src/runner/fake.ts";
+import { agentDir, sessionPaths } from "../src/runner/paths.ts";
+import { type AgentRecord, readRecord } from "../src/runner/record.ts";
+import { createRoutine } from "../src/runner/routines/files.ts";
+import { git } from "../src/runner/routines/git.ts";
+import {
+  readRoutineRecord,
+  readRun,
+  routineStateDir,
+} from "../src/runner/routines/store.ts";
+import { killUnit } from "../src/runner/units.ts";
+import type { RoutineRecord, RoutineRun } from "../src/view/routines.ts";
+
+const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
+const root = await mkdtemp(join(tmpdir(), "ama-routines-"));
+const session = `ama-test-${process.pid}-1`;
+const repo = join(root, "repo");
+const config = join(root, "config.yaml");
+await writeFile(
+  config,
+  `profiles:\n  routine-fake:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\n`,
+);
+// The caller's own agent variables would make a parent or pick a session.
+const env: Record<string, string> = {
+  ...(Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(AMA_|HERDR_)/.test(key)),
+  ) as Record<string, string>),
+  HOME: root,
+  AMA_STATE_DIR: join(root, "state"),
+  AMA_RUNTIME_DIR: join(root, "run"),
+  AMA_CONFIG: config,
+  AMA_ROUTINES_DIR: repo,
+  AMA_SESSION: session,
+};
+const paths = sessionPaths(session, env);
+// Without a quota snapshot from a dashboard, no run starts (limits.ts).
+await mkdir(env.AMA_RUNTIME_DIR as string, { recursive: true });
+await writeFile(
+  join(env.AMA_RUNTIME_DIR as string, "quota.json"),
+  JSON.stringify({
+    quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+    error: null,
+  }),
+);
+
+afterAll(async () => {
+  let ids: string[] = [];
+  try {
+    ids = await readdir(paths.agents);
+  } catch {}
+  for (const id of ids) await killUnit(session, id, env);
+  await rm(root, { recursive: true });
+});
+
+async function ama(
+  args: string[],
+  extra: Record<string, string> = {},
+  stdin = "",
+) {
+  const child = Bun.spawn([process.execPath, MAIN, ...args], {
+    env: { ...env, ...extra },
+    stdin: new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
+async function ok(args: string[], extra: Record<string, string> = {}) {
+  const r = await ama(args, extra);
+  if (r.code !== 0)
+    throw new Error(`ama ${args.join(" ")} failed (${r.code}): ${r.stderr}`);
+  return r.stdout;
+}
+
+/**
+ * A routine that runs on the fake harness, with a watch script that prints
+ * one event, turned on. Only Claude Code keeps a sandbox (P19), so it runs
+ * outside it unless `sandboxed`.
+ */
+async function routine(name: string, sandboxed = false): Promise<void> {
+  const folder = await createRoutine(repo, name, env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
+  );
+  await writeFile(
+    join(folder, "watch"),
+    `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
+  );
+  await chmod(join(folder, "watch"), 0o755);
+  await ok(["routine", "resume", name]);
+  if (!sandboxed) {
+    await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
+    await ok(["routine", "commit", name, "--sandbox"]);
+  }
+}
+
+const state = (name: string) => routineStateDir(session, name, env);
+async function record(name: string): Promise<RoutineRecord> {
+  const r = await readRoutineRecord(state(name));
+  if (!r) throw new Error(`no record of ${name}`);
+  return r;
+}
+async function run(name: string, n = 1): Promise<RoutineRun> {
+  const r = await readRun(state(name), n);
+  if (!r) throw new Error(`no run ${n} of ${name}`);
+  return r;
+}
+async function agent(id: string): Promise<AgentRecord> {
+  const r = await readRecord(agentDir(paths, id));
+  if (!r) throw new Error(`no agent ${id}`);
+  return r;
+}
+/** Waits until the agent is idle with an empty queue, and returns its record. */
+async function idle(id: string): Promise<AgentRecord> {
+  await ok(["agent", "wait", id, "--timeout", "30"]);
+  return agent(id);
+}
+const runFiles = async (name: string) =>
+  (await readdir(join(state(name), "runs"))).filter((f) => f.endsWith(".json"));
+
+test("a run from its check to its commit, with a reminder and the verdict through the outbox", async () => {
+  await routine("filer");
+  await ok(["routine", "tick"]);
+  expect((await record("filer")).openRun).toBe(1);
+  const first = await idle("filer-r1");
+  expect(first).toMatchObject({
+    routine: { name: "filer", run: 1 },
+    turns: 1,
+    parent: null,
+  });
+  expect(first.cwd).toBe(join(repo, "filer"));
+
+  // An idle run without a verdict gets one reminder.
+  await ok(["routine", "tick"]);
+  expect((await run("filer")).reminded).not.toBeNull();
+  await idle("filer-r1");
+
+  // The run learns a rule, changes a script, and ends with its verdict,
+  // from a shell whose login profile names another session, as agent-1's.
+  await ok([
+    "agent",
+    "prompt",
+    "filer-r1",
+    `run echo learned >> memory.md\nrun echo 'exit 1' >> watch\nrun AMA_SESSION=agent-1 ${process.execPath} ${MAIN} routine done done filed the thing`,
+  ]);
+  await idle("filer-r1");
+  await ok(["routine", "tick"]);
+  expect(await run("filer")).toMatchObject({
+    verdict: "done",
+    line: "filed the thing",
+  });
+  for (let i = 0; i < 50 && !(await agent("filer-r1")).closed; i++)
+    await Bun.sleep(100);
+  await ok(["routine", "tick"]);
+  const done = await run("filer");
+  expect((await record("filer")).openRun).toBeNull();
+  expect(done.commit).not.toBeNull();
+  expect(
+    await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
+  ).toBe("filer run 1: done: filed the thing\n\nfiler/memory.md\n");
+  expect(await Bun.file(join(repo, "filer", "watch")).text()).not.toContain(
+    "exit 1",
+  );
+  const log = await ok(["routine", "log", "filer"]);
+  expect(log).toContain("run 1 done: filed the thing");
+  expect(log).toContain("undid run 1's change of watch");
+  // The seen-list keeps the event from waking a second run.
+  await ok(["routine", "run", "filer"]);
+  expect((await run("filer", 2)).events.map((e) => e.id)).toEqual([
+    expect.stringMatching(/^run-/),
+  ]);
+}, 120_000);
+
+for (const point of ["triage", "record", "run-file", "start"]) {
+  test(`a tick that crashes at ${point} ends in one run with one first prompt`, async () => {
+    const name = `cut-${point}`;
+    await routine(name);
+    const crashed = await ama(["routine", "tick"], { AMA_TICK_CRASH: point });
+    expect(crashed.code).toBe(137);
+    await ok(["routine", "tick"]);
+    await ok(["routine", "tick"]);
+    expect(await runFiles(name)).toEqual(["1.json"]);
+    expect((await record(name)).openRun).toBe(1);
+    expect((await record(name)).waiting).toEqual([]);
+    const a = await idle(`${name}-r1`);
+    // The first prompt and, a tick later, the one reminder.
+    expect(a.turns).toBeLessThanOrEqual(2);
+    expect((await run(name)).events.map((e) => e.id)).toEqual(["e1"]);
+    // The next check prints the same event, which the seen-list drops.
+    await writeFile(
+      join(state(name), "routine.json"),
+      JSON.stringify({ ...(await record(name)), nextCheck: Date.now() - 1 }),
+    );
+    await ok(["routine", "tick"]);
+    const after = await record(name);
+    expect([...after.pending, ...after.waiting]).toEqual([]);
+  }, 60_000);
+}
+
+test("a run over its minutes fails, and its agent closes", async () => {
+  const name = "slow";
+  await routine(name);
+  await ok(["routine", "tick"]);
+  await idle(`${name}-r1`);
+  const r = await run(name);
+  await writeFile(
+    join(state(name), "runs", "1.json"),
+    JSON.stringify({ ...r, workSince: r.workSince - 11 * 60_000 }),
+  );
+  await ok(["routine", "tick"]);
+  expect(await run(name)).toMatchObject({
+    verdict: "failed",
+    line: "it ran longer than its 10 minutes",
+  });
+}, 60_000);
+
+test("a sandboxed routine whose profile names another harness than Claude Code fails its run (P19)", async () => {
+  const name = "walled";
+  await routine(name, true);
+  await ok(["routine", "tick"]);
+  expect(await run(name)).toMatchObject({
+    verdict: "failed",
+    line: "its agent did not start: a sandboxed routine runs on Claude Code, but its profile names fake",
+  });
+  expect((await record(name)).openRun).toBeNull();
+}, 60_000);
+
+test("allow for this routine commits its rule into may.run and answers the question, and disallow takes it out (P10)", async () => {
+  const name = "allower";
+  const id = `${name}-r1`;
+  await routine(name);
+  await ok(["routine", "tick"]);
+  await idle(id);
+  await ok(["agent", "prompt", id, "ask permission"]);
+  expect((await idle(id)).requests).toHaveLength(1);
+  // The tick sees the question, and the run keeps when it asked.
+  await ok(["routine", "tick"]);
+  const asked = await run(name);
+  expect(asked.verdict).toBe("needs-you");
+  expect(asked.askedAt).toBeNumber();
+  // The run's own change of ROUTINE.md stays in the folder, for its own commit.
+  const file = join(repo, name, "ROUTINE.md");
+  await appendFile(file, "A run's note.\n");
+  const day = new Date().toISOString().slice(0, 10);
+  const allowed = JSON.parse(
+    await ok(["routine", "allow", id, "git log *", "--json"]),
+  );
+  expect(allowed).toMatchObject({
+    routine: name,
+    rule: "git log *",
+    may: [{ rule: "git log *", date: day }],
+    answer: { ok: true },
+  });
+  expect(allowed.holds).toContain("once its trial ends");
+  const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
+  expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
+  expect(head).not.toContain("A run's note.");
+  // The repo's index holds the commit, and the run's note waits unstaged.
+  expect(await git(repo, ["diff", "--cached", "--name-only"], env)).toBe("");
+  expect(await Bun.file(file).text()).toContain("A run's note.");
+  expect(await Bun.file(file).text()).toContain('- "git log *"');
+  expect((await idle(id)).requests).toEqual([]);
+  // The run ends before a tick saw the answer: that tick still sums how
+  // long the run waited for it.
+  await ok([
+    "agent",
+    "prompt",
+    id,
+    `run ${process.execPath} ${MAIN} routine done done allowed`,
+  ]);
+  await idle(id);
+  await ok(["routine", "tick"]);
+  const answered = await run(name);
+  expect(answered.verdict).toBe("done");
+  expect(answered.askedAt).toBeUndefined();
+  expect(answered.waited).toBeGreaterThan(0);
+  expect(await ok(["routine", "log", name])).toContain(
+    "you changed ROUTINE.md in",
+  );
+  expect(await ok(["routine", "may", name])).toBe(
+    `git log *  (allowed ${day})\n`,
+  );
+  // The dashboard sends the rule on stdin, as "-".
+  expect(
+    (await ama(["routine", "disallow", name, "-"], {}, "git log *\n")).code,
+  ).toBe(0);
+  expect(JSON.parse(await ok(["routine", "may", name, "--json"]))).toEqual({
+    routine: name,
+    may: [],
+  });
+  // No question waits now.
+  expect((await ama(["routine", "allow", id, "date"])).stderr).toContain(
+    "asks for no permission",
+  );
+}, 60_000);
+
+/** Kills the agent's holder, as a crash of the runner would. */
+async function crash(id: string): Promise<void> {
+  const pid = (await agent(id)).run?.holder?.pid;
+  if (!pid) throw new Error(`${id} has no holder`);
+  process.kill(pid, "SIGKILL");
+  for (let i = 0; i < 100; i++) {
+    const r = await ama(["agent", "get", id]);
+    if (JSON.parse(r.stdout).closed) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`${id} did not show as closed`);
+}
+
+test("a run whose runner crashes resumes once, and fails at the second crash", async () => {
+  await routine("crashy");
+  await ok(["routine", "tick"]);
+  await idle("crashy-r1");
+  await crash("crashy-r1");
+  await ok(["routine", "tick"]);
+  expect((await run("crashy")).resumes).toBe(1);
+  const resumed = await idle("crashy-r1");
+  expect(resumed.closed).toBeNull();
+  await crash("crashy-r1");
+  await ok(["routine", "tick"]);
+  expect(await run("crashy")).toMatchObject({ verdict: "failed" });
+  await ok(["routine", "tick"]);
+  expect((await record("crashy")).openRun).toBeNull();
+}, 120_000);
+
+test("a reboot between two ticks resumes the run's agent", async () => {
+  await routine("rebooted");
+  await ok(["routine", "tick"]);
+  await idle("rebooted-r1");
+  await crash("rebooted-r1");
+  const boot = { AMA_BOOT_ID: "a-later-boot" };
+  const shown = JSON.parse(
+    (await ama(["agent", "get", "rebooted-r1"], boot)).stdout,
+  );
+  expect(shown.closed.by).toBe("shutdown");
+  await ok(["routine", "tick"], boot);
+  expect((await run("rebooted")).resumes).toBe(1);
+  expect((await idle("rebooted-r1")).closed).toBeNull();
+}, 120_000);
+
+test("trial switches, read marks the log book, and show prints the memory and the script changes", async () => {
+  await routine("pages");
+  await ok(["routine", "trial", "pages", "off"]);
+  expect((await record("pages")).trial).toBeNull();
+  await ok(["routine", "trial", "pages", "on"]);
+  expect((await record("pages")).trial).not.toBeNull();
+  await ok(["routine", "read", "pages", "--until", "2000000000000"]);
+  expect((await record("pages")).readUntil).toBe(2_000_000_000_000);
+  const view = JSON.parse(await ok(["routine", "show", "pages"]));
+  expect(view.memory).toBe("");
+  expect(view.changes).toEqual([]);
+  // Robert's own entries, among those that the turn-on writes too.
+  const yours = view.log.filter((e: { kind: string }) => e.kind === "you");
+  expect(yours.map((e: { action: string }) => e.action)).toEqual([
+    "on",
+    "trial-off",
+    "trial-on",
+  ]);
+});
+
+/** The prompts that the fake agent got, from its runner's log. */
+const prompts = async (id: string) =>
+  Bun.file(join(agentDir(paths, id), "runner.log"))
+    .text()
+    .catch(() => "");
+
+/** Ends the run with its verdict, and ticks until ama closed and committed it. */
+async function finish(name: string, n: number, script: string) {
+  const id = `${name}-r${n}`;
+  await ok([
+    "agent",
+    "prompt",
+    id,
+    `${script}\nrun ${AMA} routine done done ${name} did it`,
+  ]);
+  await idle(id);
+  await ok(["routine", "tick"]);
+  for (let i = 0; i < 50 && !(await agent(id)).closed; i++)
+    await Bun.sleep(100);
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBeNull();
+}
+const AMA = `${process.execPath} ${MAIN}`;
+
+test("a new routine's keeper, its commit, a correction to each target, and an undo", async () => {
+  const name = "fixer";
+  const made = JSON.parse(
+    await ok([
+      "routine",
+      "create",
+      name,
+      "--no-sandbox",
+      "--profile",
+      "routine-fake",
+      "--format",
+      "json",
+    ]),
+  );
+  expect(made).toEqual({
+    name,
+    folder: join(repo, name),
+    sandbox: false,
+    keeper: "fixer-keeper",
+  });
+  // The other routines of this check are outside the sandbox too.
+  expect(await git(repo, ["show", "HEAD~1:SANDBOX.yaml"], env)).toEndWith(
+    "\nfixer:\n  sandbox: off\n",
+  );
+  const keeper = await idle("fixer-keeper");
+  expect(keeper).toMatchObject({ cwd: join(repo, name), turns: 1 });
+  expect(await prompts("fixer-keeper")).toContain("ama skill keeper");
+
+  // The keeper writes the routine and commits it, which the log book shows
+  // as its own; the routine then turns on with its keeper.
+  const folder = join(repo, name);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFix the thing.\n",
+  );
+  await writeFile(
+    join(folder, "watch"),
+    `#!/bin/sh\necho '{"id":"e1","title":"a thing"}'\n`,
+  );
+  await chmod(join(folder, "watch"), 0o755);
+  await ok([
+    "agent",
+    "prompt",
+    "fixer-keeper",
+    `run ${AMA} routine commit ${name} -m first`,
+  ]);
+  await idle("fixer-keeper");
+  expect(await ok(["routine", "log", name])).toContain(
+    "keeper changed ROUTINE.md, watch",
+  );
+  await ok(["routine", "resume", name]);
+  expect((await record(name)).keeper).toBe("fixer-keeper");
+
+  // No run starts while the keeper is open; "Talk to it" without a line
+  // only resumes the closed keeper.
+  // Robert hears of it once per wait, also when more events come.
+  await ok(["routine", "tick"]);
+  expect(
+    (await ama(["routine", "event", name], {}, '{"id":"e2","title":"Two"}\n'))
+      .code,
+  ).toBe(0);
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBeNull();
+  expect((await record(name)).waiting.map((e) => e.id)).toEqual(["e1", "e2"]);
+  expect(
+    (await ok(["routine", "log", name])).split("keeper fixer-keeper is open")
+      .length,
+  ).toBe(2);
+  await ok(["agent", "close", "fixer-keeper"]);
+  await ok(["routine", "keeper", name]);
+  const resumed = await idle("fixer-keeper");
+  expect(resumed).toMatchObject({ closed: null, turns: 2 });
+  await ok(["agent", "close", "fixer-keeper"]);
+
+  await ok(["routine", "tick"]);
+  await idle("fixer-r1");
+  await finish(name, 1, "");
+
+  // To the run: it opens again, and what it changes is "Learned".
+  await ok(["routine", "correct", name, "1", "the", "thing", "was", "fine"]);
+  expect((await record(name)).openRun).toBe(1);
+  await idle("fixer-r1");
+  expect(await prompts("fixer-r1")).toContain(
+    'Robert corrects this run: "the thing was fine"',
+  );
+  await finish(name, 1, "run echo 'things are fine' >> memory.md");
+  const learned = (await ok(["routine", "log", name]))
+    .split("\n")
+    .find((l) => l.includes("correction changed memory.md"));
+  expect(learned).toContain("the thing was fine");
+  const commit = /in ([0-9a-f]+)/.exec(learned ?? "")?.[1] ?? "";
+
+  // The undo takes that commit back in the routine's folder.
+  const undone = JSON.parse(
+    await ok(["routine", "undo", name, commit, "--format", "json"]),
+  );
+  expect(undone).toMatchObject({ name, undone: commit, files: ["memory.md"] });
+  expect(await Bun.file(join(folder, "memory.md")).text()).toBe("");
+
+  // To the keeper and to a new agent: the summary with the run's link.
+  // The dashboard sends the line on stdin, as "-".
+  const toKeeper = await ama(
+    ["routine", "correct", name, "1", "--to", "keeper", "-"],
+    {},
+    "wrong again\n",
+  );
+  expect(toKeeper.code).toBe(0);
+  await idle("fixer-keeper");
+  expect(await prompts("fixer-keeper")).toContain("[run 1](ama:fixer-r1)");
+  expect(await prompts("fixer-keeper")).toContain("wrong again");
+  const fresh = JSON.parse(
+    await ok([
+      "routine",
+      "correct",
+      name,
+      "1",
+      "--to",
+      "new",
+      "--profile",
+      "routine-fake",
+      "--format",
+      "json",
+      "still",
+      "wrong",
+    ]),
+  );
+  expect(fresh).toMatchObject({ name, run: 1, to: "new" });
+  await idle(fresh.agent);
+  expect(await prompts(fresh.agent)).toContain('"still wrong"');
+  expect(await ok(["routine", "log", name])).toContain(
+    `Corrected run 1 through ${fresh.agent}: still wrong`,
+  );
+}, 180_000);

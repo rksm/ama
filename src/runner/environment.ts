@@ -3,10 +3,11 @@
 // agent's own AMA_ variables. Later ones win. See BRIEF.org, "The runner"
 // (step 4) and "direnv".
 
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Env } from "./paths.ts";
-import type { Profile } from "./record.ts";
+import { routineConfigDir } from "./profiles.ts";
+import type { Harness, Profile } from "./record.ts";
 
 export interface HarnessSetup {
   command: string;
@@ -22,12 +23,13 @@ export async function harnessSetup(options: {
   cwd: string;
   /** The runner's own environment, which is the unit's. */
   unitEnv: Env;
+  harness: Harness;
   profile: Profile;
-  /** AMA_AGENT, AMA_SESSION, and AMA_WORKSPACE. */
+  /** AMA_AGENT, AMA_SESSION, and AMA_WORKSPACE, and for a routine's run AMA_ROUTINE_OUTBOX. */
   agentEnv: Record<string, string>;
   log: (line: string) => void;
 }): Promise<HarnessSetup> {
-  const { cwd, unitEnv, profile, agentEnv, log } = options;
+  const { cwd, unitEnv, harness, profile, agentEnv, log } = options;
   const PATH = unitEnv.PATH ?? "";
   // Before direnv: a dev shell puts its folders first on PATH, and could put
   // another claude or node in the profile's place.
@@ -57,6 +59,12 @@ export async function harnessSetup(options: {
   }
   // After direnv, since an .envrc overwrites what was set before it runs.
   Object.assign(env, profile.env, agentEnv);
+  // Here, where every start, resume, and switch of the harness meets.
+  const lean = routineConfigDir(harness, profile, unitEnv);
+  if (lean) {
+    await mkdir(lean, { recursive: true });
+    env.CLAUDE_CONFIG_DIR = lean;
+  }
   return { command, env };
 }
 

@@ -142,8 +142,8 @@ test("the snapshot orders agents by workspace and start, and lists the workspace
   expect(snapshot.agents.map((a) => a.id)).toEqual(["first", "early", "late"]);
   // w3 has no open agent.
   expect(snapshot.workspaces).toEqual([
-    { id: "w2", label: "space w2", number: 1 },
-    { id: "w1", label: "space w1", number: 2 },
+    { id: "w2", label: "space w2", number: 1, folder: "/work" },
+    { id: "w1", label: "space w1", number: 2, folder: "/work" },
   ]);
 });
 

@@ -138,18 +138,25 @@
     background: color-mix(in oklab, var(--blocked) 12%, var(--bg));
     border-left-color: var(--blocked);
   }
+  /* The prompt cache's segment (renderCache): cold in red, since the next prompt writes the whole conversation again. */
+  .mode-line .cache-cold {
+    color: var(--blocked);
+    font-weight: 600;
+  }
   .mode-line .connection {
     color: var(--needs);
   }
   /* The steps of a mode line that would take two lines, each a class that fitBar sets (FIT_STEPS in conversation.ts). Each part's title holds its full text. */
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
+  .mode-line.fit-context .cache-label,
   .mode-line.fit-quota .quota-label,
   .mode-line.fit-quota .cost-label,
   .mode-line.fit-mcp .mcp-detail,
   /* Without issues, the MCP button only opens the dialog, which M-x also reaches. */
   .mode-line.fit-mcp #mcp:not(.failed, .needs-auth),
   .mode-line.fit-gauge .gauge,
+  .mode-line.fit-gauge .cache-cost,
   .mode-line.fit-folder #folder-path,
   .mode-line:not(.fit-folder) #folder-short,
   .mode-line.fit-workspace .workspace,
@@ -157,7 +164,8 @@
   .mode-line.fit-model .model-name,
   .mode-line:not(.fit-model) .model-short,
   .mode-line.fit-labels .labels,
-  .mode-line.fit-status .agent-state {
+  .mode-line.fit-status .agent-state,
+  .mode-line.fit-cache #cache {
     display: none;
   }
   /* The last step: the name's zone takes the room that the facts leave, and the name ends in an ellipsis, down to a few letters. */
@@ -907,6 +915,19 @@
     content: "";
     flex: 1;
     border-top: 1px solid var(--rule);
+  }
+  /* A cache miss's divider (entryNode): the dim mono style, tinted amber, between dashed amber rules. */
+  .cache-miss > .head,
+  .cache-miss .who {
+    font: 12px / 18px var(--mono);
+    color: light-dark(#7a4600, #f0b35c);
+    text-align: center;
+  }
+  /* A text too long for one line wraps between short rules. */
+  .cache-miss > .head::before,
+  .cache-miss > .head::after {
+    min-width: 2ch;
+    border-top: 1px dashed light-dark(#d98a00, #f0b35c);
   }
   /* A harness switch's divider names both sides, and on a phone only the side that it went to (entryNode). */
   .divider .short {
@@ -1791,45 +1812,6 @@
     border-color: var(--focus);
   }
 
-  /* Code colors from the theme's status colors, so they follow light and dark. */
-  .hljs-keyword,
-  .hljs-literal,
-  .hljs-selector-tag,
-  .hljs-meta .hljs-keyword {
-    color: var(--progress);
-  }
-  .hljs-string,
-  .hljs-regexp,
-  .hljs-addition {
-    color: var(--done);
-  }
-  .hljs-number,
-  .hljs-symbol,
-  .hljs-variable,
-  .hljs-template-variable,
-  .hljs-type,
-  .hljs-built_in {
-    color: var(--needs);
-  }
-  .hljs-title,
-  .hljs-section,
-  .hljs-name,
-  .hljs-attr,
-  .hljs-attribute,
-  .hljs-property,
-  .hljs-selector-class,
-  .hljs-selector-id {
-    color: var(--working);
-  }
-  .hljs-comment,
-  .hljs-quote,
-  .hljs-meta {
-    color: var(--dim);
-  }
-  .hljs-deletion {
-    color: var(--blocked);
-  }
-
   /* ---------------------------------------------------------------------------
      The list of subagents (conversation.ts). It opens under its segment, within the window. conversation.ts sets top and left. */
   .subagents {
@@ -2062,5 +2044,67 @@
 @keyframes pulse {
   50% {
     opacity: 0.25;
+  }
+}
+
+/* A routine's run (routines-run.ts): what woke it, above its conversation,
+   and its verdict, at its end. */
+@scope (.conversation) {
+  .run-block {
+    margin: 0 var(--end, 0) 12px var(--gutter, 0);
+    padding: 8px 1.5ch;
+    font: 14px / 21px var(--prose);
+    background: var(--hdr);
+    border: 1px solid var(--hdr-sep);
+    border-left: 3px solid var(--progress);
+    border-radius: 3px;
+  }
+  #run-verdict {
+    margin-top: 12px;
+  }
+  .run-block header {
+    font: 13px / 20px var(--mono);
+  }
+  .run-block header b {
+    font-family: var(--prose);
+    font-size: 14px;
+  }
+  .run-block ul {
+    margin: 4px 0 0;
+    padding-left: 2.5ch;
+  }
+  .run-block p {
+    margin: 4px 0 0;
+  }
+  .run-block .label {
+    font: 12px var(--mono);
+    color: var(--progress);
+  }
+  .run-block .dim {
+    color: var(--dim);
+  }
+  .run-block .urgent,
+  .run-block .v-failed,
+  .run-block .v-unknown {
+    color: var(--blocked);
+  }
+  .run-block .v-needs-you {
+    color: var(--needs);
+  }
+  .run-block .v-done {
+    color: var(--done);
+  }
+}
+/* "Allow for this routine" in the verdict block (routines-run.ts, P10). */
+@scope (.conversation) {
+  .run-block .allow button {
+    margin-left: 0.5ch;
+    font: 13px / 20px var(--mono);
+    color: var(--done);
+    background: var(--bg);
+    border: 1px solid color-mix(in oklab, var(--done) 50%, transparent);
+    border-radius: 3px;
+    padding: 0 1ch;
+    cursor: pointer;
   }
 }
