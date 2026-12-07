@@ -6802,9 +6802,12 @@ export function openConversation(
       },
       "page-down": (arg) => pageScroll(1, arg),
       "page-up": (arg) => pageScroll(-1, arg),
-      // In a note, its cursor's line, as Emacs's C-l; else the selected block.
-      recenter: () =>
-        cards.active() ? cards.point.recenter() : hold(recenter),
+      // The cursor's line, in a note or in the blocks, as Emacs's C-l. The
+      // block's own recenter would move the cursor out of view, and follow()
+      // would then put it at the block's start; it runs only without a cursor.
+      recenter: () => {
+        if (!(cards.active() ? cards.point : point).recenter()) hold(recenter);
+      },
       "scroll-down": (arg) => scrollFromPanel(1, arg),
       "scroll-up": (arg) => scrollFromPanel(-1, arg),
       // As the wheel does, wherever the focus is: it and the selection stay.
