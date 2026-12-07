@@ -284,7 +284,8 @@ export interface Config {
    * or an urgent event does not (P15). dashboard is the dashboard's tailnet
    * address for the messages' links (P23), or null for none. approver is
    * the model and the effort that approve a run's script change (D14,
-   * D37), or null, which sends each request to Robert (P25). keeper is
+   * D37) for each routine without its own (routineApprover), or null,
+   * which sends their requests to Robert (P25). keeper is
    * how a new keeper starts where its command names no flag; a null key
    * keeps the profile claude, or the profile's own model and effort.
    */
@@ -396,6 +397,23 @@ export const DEFAULT_CONFIG: Config = {
     keeper: { profile: null, model: null, effort: null },
   },
 };
+
+/**
+ * An approver's model and effort, as routines.approver and a routine's own
+ * approver (`ama routine approver`) take them, or null when they do not
+ * fit: each one word, which a command line takes as it is.
+ */
+export function approverChoice(
+  model: unknown,
+  effort: unknown,
+): { model: string; effort: string } | null {
+  return typeof model === "string" &&
+    /^[\w.:/-]+$/.test(model) &&
+    typeof effort === "string" &&
+    /^\w+$/.test(effort)
+    ? { model, effort }
+    : null;
+}
 
 /** Reads the text of config.yaml over the defaults. Throws an error that names each problem. */
 export function parseConfig(text: string): Config {
@@ -745,17 +763,14 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
         );
     } else if (key === "approver") {
       const a = v as Record<string, unknown> | null;
-      if (a === null) routines.approver = null;
-      else if (
+      const chosen =
+        a !== null &&
         typeof a === "object" &&
         !Array.isArray(a) &&
         Object.keys(a).sort().join() === "effort,model" &&
-        typeof a.model === "string" &&
-        /^[\w.:/-]+$/.test(a.model) &&
-        typeof a.effort === "string" &&
-        /^\w+$/.test(a.effort)
-      )
-        routines.approver = { model: a.model, effort: a.effort };
+        approverChoice(a.model, a.effort);
+      if (a === null) routines.approver = null;
+      else if (chosen) routines.approver = chosen;
       else
         problems.push(
           `routines.approver must hold a model and an effort, such as model: opus and effort: high, or be null, not ${JSON.stringify(v)}`,

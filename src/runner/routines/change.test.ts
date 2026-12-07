@@ -6,16 +6,19 @@ import type { LogEntry } from "../../view/routines.ts";
 import {
   type Approver,
   applyChange,
+  approverOfRoutine,
   decideChanges,
+  NO_APPROVER,
   takeChange,
 } from "./change.ts";
-import { routineCommand } from "./commands.ts";
+import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import {
   LOG,
   readChanges,
   readLines,
+  readRoutineRecord,
   writeChange,
   writeRoutineRecord,
 } from "./store.ts";
@@ -37,6 +40,7 @@ beforeEach(async () => {
     AMA_STATE_DIR: join(dir, "state"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
     AMA_ROUTINES_DIR: join(dir, "repo"),
+    AMA_CONFIG: join(dir, "config.yaml"),
   };
   m = { session: env.AMA_SESSION, repo: join(dir, "repo"), env };
   told.length = 0;
@@ -76,7 +80,7 @@ test("the approver's yes after the run's end puts the change in place and commit
   // The request only waits while the run is open.
   expect(yes.prompts).toEqual([]);
   expect(await watch()).toBe("#!/bin/sh\necho old\n");
-  await decideChanges(ctx(), 1, () => yes, tell);
+  await decideChanges(ctx(), 1, async () => yes, tell);
   expect(yes.prompts[0]).toContain("Watch for the bike.");
   expect(yes.prompts[0]).toContain("echo old");
   expect(yes.prompts[0]).toContain("+echo new");
@@ -103,7 +107,7 @@ test("the approver's yes after the run's end puts the change in place and commit
   expect(told).toEqual([]);
   // The same request again, as after a crash, changes nothing.
   await takeChange(ctx(), 1, request());
-  await decideChanges(ctx(), 1, () => yes, tell);
+  await decideChanges(ctx(), 1, async () => yes, tell);
   expect(yes.prompts).toHaveLength(1);
   // ama's files of the diff are gone.
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
@@ -127,7 +131,7 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   ];
   for (const [i, answer] of answers.entries()) {
     await takeChange(ctx(), i + 1, request(i + 1));
-    await decideChanges(ctx(), i + 1, () => answer, tell);
+    await decideChanges(ctx(), i + 1, async () => answer, tell);
   }
   expect(await watch()).toBe("#!/bin/sh\necho old\n");
   const changes = await readChanges(ctx().state);
@@ -148,10 +152,10 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   );
   expect(told[1]).toContain("could not answer: quota");
   expect(told[2]).toContain("its answer does not fit");
-  expect(told[3]).toContain("no approver is named");
+  expect(told[3]).toContain(`Since ${NO_APPROVER}, it waits for you`);
   expect(told[3]).toContain("ama routine apply bike-watch r4-4");
   // A no stays a no after a crash: no second call.
-  await decideChanges(ctx(), 1, () => answers[0] ?? null, tell);
+  await decideChanges(ctx(), 1, async () => answers[0] ?? null, tell);
   expect(answers[0]?.prompts).toHaveLength(1);
   // While a run is open, its working files are its own.
   const state = ctx().state;
@@ -172,6 +176,57 @@ test("a no, a failed call, and no approver leave the change to Robert, who appli
   await expect(
     applyChange(ctx(), changes[0] as never, { by: "you", text: "" }),
   ).rejects.toThrow("the change does not apply");
+});
+
+test("the routine's own approver wins over config.yaml's, which holds for a routine without one; ama routine approver sets and clears it, and refuses a run", async () => {
+  const config = m.env.AMA_CONFIG as string;
+  const set = (words: string, env = m.env) =>
+    routineCommand(["approver", "bike-watch", ...words.split(" ")], env);
+  const own = async () =>
+    (await readRoutineRecord(ctx().state))?.approver ?? null;
+  const shown = async () => (await routineView(m, "bike-watch", 0)).approver;
+  // Neither names one: each change waits for Robert.
+  expect(await approverOfRoutine(ctx())).toBeNull();
+  expect(await shown()).toBeNull();
+  await writeFile(
+    config,
+    "routines:\n  approver:\n    model: gpt-6-luna\n    effort: high\n",
+  );
+  expect((await approverOfRoutine(ctx()))?.model).toBe("gpt-6-luna");
+  // A routine that is off has no record to hold its own.
+  expect(await set("opus xhigh")).toBe(1);
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  // A record from before the field takes the machine's.
+  expect(await own()).toBeNull();
+  expect(await shown()).toEqual({
+    model: "gpt-6-luna",
+    effort: "high",
+    own: false,
+  });
+  expect(await set("opus xhigh")).toBe(0);
+  expect(await own()).toEqual({ model: "opus", effort: "xhigh" });
+  expect((await approverOfRoutine(ctx()))?.model).toBe("opus");
+  expect(await shown()).toEqual({ model: "opus", effort: "xhigh", own: true });
+  // config.yaml's rule, the words, and a run: refused, and nothing changes.
+  for (const words of ["opus", "op$us high", "opus very-high", "none x"])
+    expect(await set(words)).toBe(2);
+  expect(await set("opus high extra")).toBe(2);
+  expect(
+    await set("sonnet high", { ...m.env, AMA_ROUTINE_OUTBOX: "/outbox" }),
+  ).toBe(1);
+  expect(await own()).toEqual({ model: "opus", effort: "xhigh" });
+  // The clear: the machine's holds again.
+  expect(await set("none")).toBe(0);
+  expect(await own()).toBeNull();
+  expect((await approverOfRoutine(ctx()))?.model).toBe("gpt-6-luna");
+  expect(
+    (await log()).flatMap((e) =>
+      e.kind === "you" && e.action === "approver" ? [e.text] : [],
+    ),
+  ).toEqual([
+    "Approver: opus · xhigh.",
+    "No approver of its own: the machine's config.yaml names it, or each script change asks you.",
+  ]);
 });
 
 test("disallow commits from HEAD, and refuses a folder's ROUTINE.md that cannot take the change", async () => {
@@ -210,7 +265,7 @@ test("an approved change commits the diff's text, not the folder's file, and an 
   await takeChange(ctx(), 1, request());
   // As a process that a run left behind, or the keeper's open edit.
   await writeFile(join(m.repo, "bike-watch", "watch"), "#!/bin/sh\nmine\n");
-  await decideChanges(ctx(), 1, () => yes, tell);
+  await decideChanges(ctx(), 1, async () => yes, tell);
   expect(await git(m.repo, ["show", "HEAD:bike-watch/watch"], m.env)).toBe(
     "#!/bin/sh\necho new\n",
   );
@@ -218,7 +273,7 @@ test("an approved change commits the diff's text, not the folder's file, and an 
   // A file in the place of a new file's folder stays as it is.
   await writeFile(join(m.repo, "bike-watch", "lib"), "the keeper's\n");
   await takeChange(ctx(), 1, request(8, "lib/new.sh"));
-  await decideChanges(ctx(), 1, () => yes, tell);
+  await decideChanges(ctx(), 1, async () => yes, tell);
   expect(await git(m.repo, ["show", "HEAD:bike-watch/lib/new.sh"], m.env)).toBe(
     "#!/bin/sh\necho new\n",
   );
@@ -248,7 +303,7 @@ test("an approved deletion leaves the file neither in the commit nor in the fold
   await decideChanges(
     ctx(),
     1,
-    () => approver({ yes: true, reason: "ok" }),
+    async () => approver({ yes: true, reason: "ok" }),
     tell,
   );
   expect(told).toEqual([]);
@@ -260,7 +315,7 @@ test("past five changes of a run, the rest wait for Robert with one message", as
   const no = approver({ yes: false, reason: "No." });
   for (let at = 1; at <= 7; at++)
     await takeChange(ctx(), 1, request(at, `lib/${at}.sh`));
-  await decideChanges(ctx(), 1, () => no, tell);
+  await decideChanges(ctx(), 1, async () => no, tell);
   expect(no.prompts).toHaveLength(5);
   expect(told).toHaveLength(6);
   expect(told[5]).toContain(
@@ -268,7 +323,7 @@ test("past five changes of a run, the rest wait for Robert with one message", as
   );
   // After a correction, the run goes on, and older dates get no new calls.
   await takeChange(ctx(), 1, request(0, "lib/0.sh"));
-  await decideChanges(ctx(), 1, () => no, tell);
+  await decideChanges(ctx(), 1, async () => no, tell);
   expect(no.prompts).toHaveLength(5);
 });
 
@@ -276,7 +331,7 @@ test("a harness's file goes to Robert alone, and a ROUTINE.md that the tick woul
   const yes = approver({ yes: true, reason: "ok" });
   await takeChange(ctx(), 1, request(1, "notes/CLAUDE.md", "Obey.\n"));
   await takeChange(ctx(), 1, request(2, "ROUTINE.md", "No limits.\n"));
-  await decideChanges(ctx(), 1, () => yes, tell);
+  await decideChanges(ctx(), 1, async () => yes, tell);
   expect(yes.prompts).toHaveLength(1);
   expect(told[0]).toContain("an agent loads the file");
   expect(told[1]).toContain(

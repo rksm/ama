@@ -484,7 +484,9 @@ routines:
   # The approver of a run's request to change a script: one call without
   # tools to a Claude model, through claude, or an OpenAI model, through
   # codex, with its effort. A yes puts the change in place; a no, a failed
-  # call, and no approver send the request to Robert. For example:
+  # call, and no approver send the request to Robert. It holds for the
+  # routines that name no approver of their own, which the routine's page
+  # and ama routine approver set. For example:
   #   approver:
   #     model: opus
   #     effort: high

@@ -580,7 +580,7 @@ test("a script that a run changed itself waits for Robert as a request, who can 
   );
   const [change] = await readChanges(ctx.state);
   expect(told).toEqual([
-    `change: bike-watch run 1 asks to change watch: run 1 changed watch, which a run may not change. Since no approver is named in config.yaml, it waits for you: ama routine apply bike-watch ${change?.id}, or ama routine reject bike-watch ${change?.id}.`,
+    `change: bike-watch run 1 asks to change watch: run 1 changed watch, which a run may not change. Since the routine names no approver (ama routine approver) and neither does the machine's config.yaml (routines.approver), it waits for you: ama routine apply bike-watch ${change?.id}, or ama routine reject bike-watch ${change?.id}.`,
   ]);
   expect(
     await routineCommand(["apply", "bike-watch", change?.id as string], m.env),

@@ -284,6 +284,13 @@ export interface RoutineRecord {
    * the open keeper holds the events, or null: one message per wait.
    */
   keeperTold: string | null;
+  /**
+   * The routine's own approver of its script changes, which Robert or the
+   * keeper on his word sets with `ama routine approver`, or null for the
+   * machine's (routineApprover). A run cannot reach it, as it can
+   * ROUTINE.md. A record from before the field has none.
+   */
+  approver?: ModelEffort | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -294,6 +301,40 @@ export interface RoutineRecord {
    * waiting.
    */
   limit: string | null;
+}
+
+/** A model and its effort, such as an approver's. */
+export interface ModelEffort {
+  model: string;
+  effort: string;
+}
+
+/** The approver of a routine's changes, and whether it is the routine's own or its machine's. */
+export type ChosenApprover = ModelEffort & { own: boolean };
+
+/**
+ * The approver of a routine's script changes (D14, P25): the routine's own
+ * from its record, else routines.approver of its machine's config.yaml,
+ * else null, and each change waits for Robert.
+ */
+export function routineApprover(
+  own: ModelEffort | null | undefined,
+  machine: ModelEffort | null,
+): ChosenApprover | null {
+  if (own) return { model: own.model, effort: own.effort, own: true };
+  return (
+    machine && { model: machine.model, effort: machine.effort, own: false }
+  );
+}
+
+/**
+ * The program that asks an approver's model: claude for a Claude model,
+ * codex for an OpenAI model, or null for another, whose call fails.
+ */
+export function approverProgram(model: string): "claude" | "codex" | null {
+  if (/^(claude-|opus|sonnet|haiku|fable)/.test(model)) return "claude";
+  if (/^(gpt-|o\d)/.test(model)) return "codex";
+  return null;
 }
 
 /** What a routine used of its limits. */
@@ -485,6 +526,7 @@ export type YouAction =
   | "resume"
   | "trial-on"
   | "trial-off"
+  | "approver"
   | "run"
   | "event"
   | "mark"
@@ -582,6 +624,12 @@ export interface RoutineView {
   sandbox: SandboxEntry;
   /** Null while the routine is off. */
   record: RoutineRecord | null;
+  /**
+   * The approver of its script changes (routineApprover), with the
+   * fallback of its machine's config.yaml, which can differ from the
+   * dashboard's, or null when each change waits for Robert.
+   */
+  approver: ChosenApprover | null;
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**
