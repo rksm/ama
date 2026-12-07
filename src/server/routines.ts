@@ -199,7 +199,7 @@ export function machineRoutines(
   };
   return {
     async list(target) {
-      const out = await routine(target, ["list", "--json"]);
+      const out = await routine(target, ["list", "--json", "--removed"]);
       const routines: RoutineView[] = [];
       const removed: RemovedRoutine[] = [];
       for (const line of out.split("\n").filter((l) => l.trim())) {

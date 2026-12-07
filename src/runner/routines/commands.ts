@@ -147,13 +147,13 @@ export const USAGE = `Usage:
       prompt, as from create. It refuses while a run is open. While the
       keeper is open, the routine starts no run by itself, and tells
       Robert so.
-  ama routine list [--json]
+  ama routine list [--json [--removed]]
       Lists the routines of this machine's repo, one line each: the state,
       the trial, soft limits, the next check, the open run, and the waiting
       events.
       With --json, prints each routine as ama routine show does, one per
-      line, and then each removed routine as {"removed": {name, machine, at,
-      commit}}.
+      line. --removed adds each removed routine as {"removed": {name,
+      machine, at, commit}}.
   ama routine rename OLD NEW
       Renames a routine: its folder and its SANDBOX.yaml entry in one
       commit, ama's record of it, and its listener, whose old unit stops;
@@ -329,6 +329,7 @@ type Command = (
 const OPTIONS = {
   session: { type: "string" },
   json: { type: "boolean" },
+  removed: { type: "boolean" },
   until: { type: "string" },
   skip: { type: "boolean" },
   lines: { type: "string" },
@@ -515,8 +516,10 @@ const COMMANDS: Record<string, Command> = {
       ];
       console.log(parts.filter(Boolean).join("  "));
     }
-    // The pages say what became of a removed routine's address.
-    if (values.json)
+    // The pages say what became of a removed routine's address. Only on
+    // request: a dashboard from before removals would read its line as a
+    // routine's.
+    if (values.json && values.removed)
       for (const r of await listRemoved(m.session, m.env)) {
         const removed: RemovedRoutine = {
           name: r.name,

@@ -486,7 +486,10 @@ test("a removal deletes the folder in one commit, keeps the record aside, and fr
   });
   expect(row.calls).toHaveLength(1);
   out.length = 0;
+  // A dashboard from before removals asks without --removed.
   expect(await routineCommand(["list", "--json"], m.env)).toBe(0);
+  expect(out).toEqual([]);
+  expect(await routineCommand(["list", "--json", "--removed"], m.env)).toBe(0);
   expect(out.map((l) => JSON.parse(l))).toEqual([
     {
       removed: { name: "mail", machine: m.session, at: removed.at, commit },
