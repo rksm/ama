@@ -130,7 +130,9 @@ export async function removeRoutine(m: Machine, name: string): Promise<Moved> {
   );
   if (cut?.move.kind === "rename") throw new Error(markText(cut.move));
   const dir = cut?.dir ?? routineStateDir(m.session, name, m.env);
-  if (!cut) await refuseMissing(m, name);
+  // A routine whose folder Robert deleted by hand keeps its record, which
+  // the removal moves aside.
+  if (!cut && (await noRecord(dir))) await refuseMissing(m, name);
   return withLock(dir, () =>
     withRepo(m.repo, async () => {
       let mark = await readMove(dir);
@@ -290,7 +292,10 @@ async function refuseMove(
     throw new Error(
       `its keeper ${keeperId(name)} is open: ${what} it once the keeper is closed`,
     );
-  if (!(await inHead(m, name)))
+  // A folder that Robert deleted by hand holds nothing to lose: its
+  // removal commits the deletion, if the last commit still has it.
+  const gone = to === null && !existsSync(join(m.repo, name));
+  if (!gone && !(await inHead(m, name)))
     throw new Error(
       `${name} has no committed folder: commit it first with ama routine commit ${name}`,
     );
@@ -302,7 +307,7 @@ async function refuseMove(
       "-z",
       "--untracked-files=all",
       "--",
-      name,
+      ...(gone ? [] : [name]),
       SANDBOX_FILE,
     ],
     m.env,
@@ -475,8 +480,10 @@ async function commitMove(
   from: string,
   to: string | null,
 ): Promise<string | null> {
-  if (!(await inHead(m, from))) return null;
+  const tracked = await inHead(m, from);
   const sandbox = await atHead(m.repo, SANDBOX_FILE, m.env);
+  const text = sandbox === null ? null : withSandboxEntry(sandbox, from, to);
+  if (!tracked && text === sandbox) return null;
   const message =
     to === null
       ? `Remove the routine ${from}`
@@ -494,15 +501,15 @@ async function commitMove(
           m.env,
           own,
         );
-      await git(
-        m.repo,
-        ["rm", "-r", "--cached", "--quiet", "--", from],
-        m.env,
-        own,
-      );
-      if (sandbox === null) return;
-      const text = withSandboxEntry(sandbox, from, to);
-      if (text === sandbox) return;
+      // A removed folder that a commit deleted before leaves its entry.
+      if (tracked)
+        await git(
+          m.repo,
+          ["rm", "-r", "--cached", "--quiet", "--", from],
+          m.env,
+          own,
+        );
+      if (text === null || text === sandbox) return;
       const blob = await git(m.repo, ["hash-object", "-w", "--stdin"], m.env, {
         input: text,
       });

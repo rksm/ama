@@ -557,6 +557,25 @@ test("each name keeps its own window: a rename onto a freed name keeps the routi
   expect(await greet("mail")).toBe(2);
 });
 
+test("a removal takes a routine whose folder Robert deleted by hand, committed or not", async () => {
+  await mail();
+  await rm(join(m.repo, "mail"), { recursive: true });
+  expect(await routineCommand(["remove", "mail"], m.env)).toBe(0);
+  expect(await atHead("mail/ROUTINE.md")).toBeNull();
+  expect(await atHead(SANDBOX_FILE)).toBe("other:\n  sandbox: off\n");
+  expect(await status()).toBe("");
+  expect((await routineNames(m)).names).toEqual([]);
+  // Once the deletion is committed, only the record and the entry go.
+  await mail();
+  await git(m.repo, ["rm", "-rq", "mail"], m.env);
+  await git(m.repo, ["commit", "-q", "-m", "No mail"], m.env);
+  await rm(join(m.repo, "mail"), { recursive: true });
+  expect(await routineCommand(["remove", "mail"], m.env)).toBe(0);
+  expect(await atHead(SANDBOX_FILE)).toBe("other:\n  sandbox: off\n");
+  expect((await routineNames(m)).names).toEqual([]);
+  expect((await listRemoved(m.session, m.env)).length).toBe(2);
+});
+
 test("a removal refuses an open run, changes that are not committed, and a run", async () => {
   await mail();
   const before = await head();
