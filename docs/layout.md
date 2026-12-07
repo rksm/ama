@@ -95,6 +95,7 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 - `keeper.ts`: a routine's keeper, the agent `<routine>-keeper` that builds the routine with Robert.
 - `rehearse.ts`: `ama routine rehearse`, the gate on real and test events without a run.
 - `corrections.ts`: Robert's corrections of a run, and the undo of a commit.
+- `moves.ts`: `ama routine rename` and `ama routine remove`: one commit each, the record's move, the mark that lets a second call or the next tick finish a move that a crash cut, and the refusal of a name that a standing mark names.
 - `webhook.ts`: `ama routine webhook`, ama's own listener for webhooks, which a routine's `listen` runs.
 - `seams.ts`: what the tick hands to the other parts (see below).
 
@@ -122,8 +123,9 @@ The record folder of a routine is `<state dir>/sessions/<session>/routines/<name
 - `copy/<key>/`: the scripts of the last commit, which the tick runs
 - `state/`: the scripts' own notes, which each copy links as `./state`
 - `listen.log`, `webhook-secret`, and on macOS the listener job's definition and `launchd.log`
+- `move.json`: the mark of a rename or a removal that is not done
 
-`routines/.messages/` holds the journal of messages of the whole machine.
+A renamed routine's record keeps its former names (`formerNames`, `namedSince`), since its old runs' agents keep their IDs and the journal names the routine as it was called then (`runAgentId`, `wasNamed`). A removed routine's record lies in `routines/.removed/<name>.<time>/`, which frees the name. `routines/.messages/` holds the journal of messages of the whole machine.
 
 ## Test stand-ins
 

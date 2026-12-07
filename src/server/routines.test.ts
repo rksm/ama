@@ -313,6 +313,26 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     ["disallow", "mail-filer", "notmuch search *"],
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
+
+  // A rename takes a new name that createRoutine accepts and no routine
+  // has; a remove takes no body.
+  backend.sent.length = 0;
+  for (const to of [undefined, 7, "Mail", "-x", "bike-watch"])
+    expect(await status("storm/mail-filer/rename", { to })).toBe(400);
+  expect(await status("storm/no-such/rename", { to: "post" })).toBe(404);
+  const renamed = (await (
+    await act("storm/mail-filer/rename", { to: "mail-sorter" })
+  ).json()) as RoutinesJson;
+  expect(renamed.routines.some((r) => r.name === "mail-sorter")).toBe(true);
+  const removed = (await (
+    await act("storm/mail-sorter/remove", {})
+  ).json()) as RoutinesJson;
+  expect(removed.routines.some((r) => r.name === "mail-sorter")).toBe(false);
+  expect(removed.removed.map((r) => r.name)).toEqual(["mail-sorter"]);
+  expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
+    ["rename", "mail-filer", "mail-sorter"],
+    ["remove", "mail-sorter"],
+  ]);
 });
 test("approver takes config.yaml's rule or both null, and the view shows the routine's own, else the machine's", async () => {
   const backend = fixtureRoutinesBackend();
