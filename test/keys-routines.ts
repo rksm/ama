@@ -458,6 +458,63 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   await until(`document.querySelector(".window.active > .overview")`);
 });
 
+test("the approver's line picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
+  await load(new URL("routines/local/bike-watch", base).href);
+  await until(`document.querySelector("${OPENED} .approver-line")`);
+  const line = () => text(`${OPENED} .approver-line`);
+  expect(await line()).toContain("approver: the machine's (opus · high)");
+  await js(
+    `document.querySelector('${OPENED} [data-command="pick-approver"]').click()`,
+  );
+  // The stand-in program lists opus, and haiku without an effort, which
+  // cannot approve.
+  await until(`document.getElementById("palette").open`);
+  const listed = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  expect((await listed()).join(" ")).toContain("opus (claude-opus-5-5)");
+  expect((await listed()).join(" ")).not.toContain("haiku");
+  await press("RET");
+  // The efforts start on the one that holds now, the machine's.
+  await until(
+    `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("low")`,
+  );
+  expect((await listed()).join(" ")).toContain("high · default · current");
+  await type("low");
+  await press("RET");
+  expect(await sentNext("approver")).toEqual({
+    action: "approver",
+    name: "bike-watch",
+    args: [{ model: "opus", effort: "low" }],
+  });
+  await until(
+    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("approver: opus · low")`,
+  );
+  expect(
+    await js<boolean>(
+      `document.querySelector('${OPENED} [data-command="pick-approver"]').classList.contains("on")`,
+    ),
+  ).toBe(true);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-clear-approver");
+  await press("RET");
+  await until(
+    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("the machine's")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "approver",
+    name: "bike-watch",
+    args: [null],
+  });
+  expect(
+    await js<number>(
+      `document.querySelectorAll('${OPENED} [data-command="clear-approver"]').length`,
+    ),
+  ).toBe(0);
+});
+
 test("an off routine says how to turn it on, and P turns it on", async () => {
   await load(new URL("routines/local/photo-sorter", base).href);
   await until(`document.querySelector("${OPENED} #title")`);

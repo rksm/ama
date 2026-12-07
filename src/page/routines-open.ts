@@ -2,7 +2,8 @@
 // (ROUTINES.org, "The pages"). RET on a row of the Ledger shows it in the
 // Ledger's window, and the log book, the page's other part
 // (routines-log.ts), shows this routine. It shows the
-// routine's settings as segments, the trial's switch, the funnel of the
+// routine's settings as segments, the trial's switch, the approver of its
+// script changes with its pick and clear (P25), the funnel of the
 // last 7 days by stage with the reasons of each drop, the last checks with
 // the reason of each that did not run, the script changes that wait for
 // Robert with the approver's verdict (P21), the outside actions of unknown
@@ -58,10 +59,12 @@ import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
+  clearApprover,
   keeperOpen,
   markAction,
   openRoutineFiles,
   pauseOrResume,
+  pickApprover,
   reloadRoutines,
   routineAction,
   routineOf,
@@ -188,6 +191,7 @@ export function openRoutine(
       return [
         settings(view),
         trial(view, now),
+        approver(view),
         funnelSection(view, now),
         changes(view),
         unknown(view),
@@ -261,6 +265,31 @@ export function openRoutine(
           ? ` <b>It ran ${runs} times in ${days} days: turn the trial off?</b>`
           : "";
       return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-trial" aria-pressed="true">trial on ${key}</button> On trial since ${esc(clock(r.trial.since, now))} (${days} d, ${runs} runs): quiet runs show in the log book, and every outside action asks first.${suggest}</p>`;
+    }
+
+    /**
+     * The approver of its script changes (P25), as the machine names it:
+     * the routine's own, in the switch's amber, with its clear, else the
+     * machine's config.yaml's, else none. A click picks its own.
+     */
+    function approver(view: RoutineView): string {
+      if (!view.record) return "";
+      const a = view.approver;
+      const own = a?.own === true;
+      const label = !a
+        ? "approver: none"
+        : own
+          ? `approver: ${a.model} · ${a.effort}`
+          : `approver: the machine's (${a.model} · ${a.effort})`;
+      const note = own
+        ? "It approves the runs' script changes; a no asks you."
+        : a
+          ? "From the machine's config.yaml. Pick one for this routine alone."
+          : "Script changes ask you. Pick a model to approve them.";
+      const clear = own
+        ? `<button type="button" class="switch" data-command="clear-approver">clear <kbd data-key="clear-approver"></kbd></button>`
+        : "";
+      return `<p class="trial-line approver-line"><button type="button" class="switch${own ? " on" : ""}" data-command="pick-approver" title="Pick the routine's own approver">${esc(label)} <kbd data-key="pick-approver"></kbd></button>${clear} ${note}</p>`;
     }
 
     function funnelSection(view: RoutineView, now: number): string {
@@ -653,6 +682,8 @@ export function openRoutine(
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
+      "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
+      "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

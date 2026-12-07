@@ -401,14 +401,14 @@ export const DEFAULT_CONFIG: Config = {
 /**
  * An approver's model and effort, as routines.approver and a routine's own
  * approver (`ama routine approver`) take them, or null when they do not
- * fit: each one word, which a command line takes as it is.
+ * fit: each one word, and none a flag, which a command line takes as it is.
  */
 export function approverChoice(
   model: unknown,
   effort: unknown,
 ): { model: string; effort: string } | null {
   return typeof model === "string" &&
-    /^[\w.:/-]+$/.test(model) &&
+    /^\w[\w.:/-]*$/.test(model) &&
     typeof effort === "string" &&
     /^\w+$/.test(effort)
     ? { model, effort }

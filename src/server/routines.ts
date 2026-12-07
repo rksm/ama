@@ -13,6 +13,7 @@
 import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
+  type ModelEffort,
   type RoutineView,
   routineNameError,
   runAgentId,
@@ -23,6 +24,7 @@ import type {
 } from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
+import { approverChoice } from "./config.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import type { Store } from "./state.ts";
 
@@ -57,6 +59,12 @@ export interface RoutinesBackend {
   run(target: Target, name: string): Promise<void>;
   /** The trial's switch (D26). */
   trial(target: Target, name: string, on: boolean): Promise<void>;
+  /** The routine's own approver of its script changes, or null to clear it (P25). */
+  approver(
+    target: Target,
+    name: string,
+    approver: ModelEffort | null,
+  ): Promise<void>;
   /** Robert's answer to a script change that waits for him (P21, P25). */
   answer(
     target: Target,
@@ -210,6 +218,12 @@ export function machineRoutines(
     run: (target, name) => action(target, ["run", name]),
     trial: (target, name, on) =>
       action(target, ["trial", name, on ? "on" : "off"]),
+    approver: (target, name, approver) =>
+      action(target, [
+        "approver",
+        name,
+        ...(approver ? [approver.model, approver.effort] : ["none"]),
+      ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
     start: (target, name, sandbox) =>
@@ -266,6 +280,7 @@ export const ROUTINE_ACTIONS = [
   "resume",
   "run",
   "trial",
+  "approver",
   "answer",
   "read",
   "start",
@@ -555,6 +570,13 @@ export class Routines {
       case "trial":
         if (typeof body.on !== "boolean") return "on must be true or false";
         return b.trial(target, name, body.on);
+      case "approver": {
+        // config.yaml's rule keeps each a word for the machine's command line.
+        const chosen = approverChoice(body.model, body.effort);
+        if (!chosen && (body.model !== null || body.effort !== null))
+          return "model and effort must each be one word, such as opus and high, or both null";
+        return b.approver(target, name, chosen);
+      }
       case "answer":
         if (!isWord(body.change) || typeof body.apply !== "boolean")
           return `change must be ${WORD}, and apply true or false`;
