@@ -670,6 +670,21 @@ test("the cache's state: the share while working or without a life, else warm or
     kind: "cold",
     tokens: 243_000,
   });
+  expect(
+    cacheState({ ...cache, estimated: true }, false, at + 19 * min),
+  ).toEqual({
+    kind: "warm",
+    until: at + 60 * min,
+    soon: false,
+    estimated: true,
+  });
+  expect(
+    cacheState({ ...cache, estimated: true }, false, at + 60 * min),
+  ).toEqual({
+    kind: "cold",
+    tokens: 243_000,
+    estimated: true,
+  });
 });
 
 test("the cache filter keeps idle agents with a warm cache, and the cache sort puts the soonest expiry first", () => {

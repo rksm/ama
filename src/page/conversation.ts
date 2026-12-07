@@ -1919,8 +1919,9 @@ export function openConversation(
         segment.replaceChildren(label, gauge, `${percent}%`);
         segment.title = `Prompt cache: the last model call read ${percent}% of its ${k(cache.prompt)} tokens from the cache.`;
       } else if (state.kind === "warm") {
-        const left = `${Math.ceil((state.until - now) / 60_000)}m`;
-        const until = cacheClock(state.until);
+        const tilde = state.estimated ? "~" : "";
+        const left = `${tilde}${Math.ceil((state.until - now) / 60_000)}m`;
+        const until = `${tilde}${cacheClock(state.until)}`;
         // The text shortens with an ellipsis where the line has no room (.clip).
         const text = el("span", "clip");
         text.append(
@@ -1930,7 +1931,9 @@ export function openConversation(
           el("span", `muted${state.soon ? " quota-near" : ""}`, ` (${left})`),
         );
         segment.replaceChildren(label, text);
-        segment.title = `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
+        segment.title = state.estimated
+          ? `Prompt cache: estimated warm until ${until}, ${left} from now (empirical ceiling for this model). A prompt before then usually reads the conversation from the cache.`
+          : `Prompt cache: warm until ${until}, ${left} from now. A prompt before then reads the conversation from the cache.`;
       } else {
         const model = agent.model?.model ?? agent.record.runner.model;
         const price = model ? snapshotPrice(model, store.prices) : null;
@@ -1942,7 +1945,7 @@ export function openConversation(
           el("span", "cache-cost", ` · ${k(state.tokens)}${cost}`),
         );
         segment.replaceChildren(label, text);
-        segment.title = `Prompt cache: cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
+        segment.title = `Prompt cache: ${state.estimated ? "estimated " : ""}cold. The next prompt writes the conversation's ${state.tokens.toLocaleString("en-US")} tokens to the cache again${usd === null ? "" : `, about ${fmt.usd(usd)} at API prices`}.`;
       }
     }
 

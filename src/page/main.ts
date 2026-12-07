@@ -952,8 +952,9 @@ export function openOverview(
       );
       if (state.kind === "share") return "";
       if (state.kind === "cold")
-        return `<span class="cache-pill cold" title="Prompt cache cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
-      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache warm until ${esc(cacheClock(state.until))}">cache ${Math.ceil((state.until - now) / 60_000)}m</span>`;
+        return `<span class="cache-pill cold" title="Prompt cache${state.estimated ? " (estimated)" : ""} cold: the next prompt writes ${state.tokens.toLocaleString("en-US")} tokens to the cache again">cold · ${Math.round(state.tokens / 1000)}k</span>`;
+      const tilde = state.estimated ? "~" : "";
+      return `<span class="cache-pill${state.soon ? " soon" : ""}" title="Prompt cache${state.estimated ? " (estimated)" : ""} warm until ${tilde}${esc(cacheClock(state.until))}">cache ${tilde}${Math.ceil((state.until - now) / 60_000)}m</span>`;
     }
 
     /**

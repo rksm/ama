@@ -674,13 +674,14 @@ describe("writeAntigravityEditedCopy", () => {
       recursive: true,
     });
     const user = `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "héllo 🌍" })}\n`;
-    const first = `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "café", input_tokens: 1200, cache_read_tokens: 0, output_tokens: 20 })}\n`;
-    const second = `${JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "done", input_tokens: 400, cache_read_tokens: 1200, output_tokens: 15 })}\n`;
+    const first = `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "café", model: "gemini-3.8-flash-low", input_tokens: 1200, cache_read_tokens: 0, output_tokens: 20 })}\n`;
+    const second = `${JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "done", model: "gemini-4-neon-xhigh", input_tokens: 400, cache_read_tokens: 1200, output_tokens: 15 })}\n`;
     const partial = JSON.stringify({
       step_index: 5,
       source: "MODEL",
       type: "PLANNER_RESPONSE",
       status: "DONE",
+      model: "gemini-3.8-flash-low",
       input_tokens: 300,
       cache_read_tokens: 1600,
       output_tokens: 10,
@@ -692,7 +693,7 @@ describe("writeAntigravityEditedCopy", () => {
     const r1 = readAntigravityCacheCall(root, id, 0);
     expect(r1).toEqual({
       offset: Buffer.byteLength(`${user}${first}${second}`),
-      call: { prompt: 1600, read: 1200 },
+      call: { prompt: 1600, read: 1200, life: 3600 },
     });
 
     // No new newline yet: returns null and keeps offset at the incomplete line.
@@ -710,7 +711,7 @@ describe("writeAntigravityEditedCopy", () => {
       offset: Buffer.byteLength(
         `${user}${first}${second}${partial}\n${canceled}`,
       ),
-      call: { prompt: 1900, read: 1600 },
+      call: { prompt: 1900, read: 1600, life: null },
     });
 
     // At EOF: returns null without re-emitting.

@@ -6,6 +6,7 @@
 // the tool calls, which name no ID. Each call's result is a step of its own,
 // right after the model step and in the calls' order.
 
+import { antigravityLife } from "./cache.ts";
 import type { Item } from "./entries.ts";
 import { markerDivider } from "./marker.ts";
 
@@ -401,6 +402,7 @@ function modelItems(
     });
   }
   if (typeof step.input_tokens === "number") {
+    const life = antigravityLife(step.model);
     items.push({
       kind: "usage",
       model: step.model ?? null,
@@ -415,6 +417,7 @@ function modelItems(
         cacheRead: step.cache_read_tokens ?? 0,
         cacheWrite: 0,
         output: step.output_tokens ?? 0,
+        ...(life !== null && { life }),
       },
       time,
     });

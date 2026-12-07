@@ -1025,8 +1025,8 @@ export function contextTitle({ tokens, window }: ContextUse): string {
  */
 export type CacheState =
   | { kind: "share"; share: number }
-  | { kind: "warm"; until: number; soon: boolean }
-  | { kind: "cold"; tokens: number };
+  | { kind: "warm"; until: number; soon: boolean; estimated?: true }
+  | { kind: "cold"; tokens: number; estimated?: true };
 
 /** The clock time when a cache expires, such as "00:30": it lives an hour at most, so the time names no day, also past midnight. */
 export function cacheClock(ms: number): string {
@@ -1048,9 +1048,10 @@ export function cacheState(
     };
   }
   const until = cache.at + cache.life * 1000;
+  const est = cache.estimated ? ({ estimated: true } as const) : {};
   return until > now
-    ? { kind: "warm", until, soon: until - now < 10 * 60_000 }
-    : { kind: "cold", tokens: cache.prompt };
+    ? { kind: "warm", until, soon: until - now < 10 * 60_000, ...est }
+    : { kind: "cold", tokens: cache.prompt, ...est };
 }
 
 /**

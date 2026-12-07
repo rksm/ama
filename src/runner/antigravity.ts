@@ -199,6 +199,8 @@ export async function startAntigravity(
   let transcriptOffset = 0;
   /** Logged once if a newer agy adds cache/token fields directly to `usage_update`. */
   let loggedCacheUsage = false;
+  /** Logged once if a newer agy adds a native cache TTL / life field to ACP usage. */
+  let loggedCacheLife = false;
 
   type AgyProcess = {
     child: HarnessProcess;
@@ -366,7 +368,13 @@ export async function startAntigravity(
       );
       transcriptOffset = next.offset;
       if (next.call) {
-        onEvent({ type: "cache", call: { ...next.call, life: null } });
+        onEvent({
+          type: "cache",
+          call: {
+            ...next.call,
+            ...(next.call.life !== null && { estimated: true }),
+          },
+        });
       }
     } catch (err) {
       log(`agy: cannot read cache usage: ${errorMessage(err)}`);
@@ -389,6 +397,17 @@ export async function startAntigravity(
         type: "note",
         text: `Antigravity refused a prompt: ${line.error.message}`,
       });
+    }
+    if (!loggedCacheLife && isObject(line.result?.usage)) {
+      const lifeKeys = Object.keys(line.result.usage).filter((k) =>
+        /ttl|expir|life|ephemeral|cache_?creation/i.test(k),
+      );
+      if (lifeKeys.length > 0) {
+        loggedCacheLife = true;
+        log(
+          `agy: prompt result.usage carries cache life fields (${lifeKeys.join(", ")}); recheck docs/antigravity/SHORTCOMINGS.org`,
+        );
+      }
     }
     // agy flushes the final PLANNER_RESPONSE to transcript_full.jsonl after
     // usage_update and before the prompt answer, so sync here too (including
@@ -517,19 +536,31 @@ export async function startAntigravity(
             window: update.size,
           });
         }
-        if (!loggedCacheUsage) {
-          const cacheKeys = Object.keys(update).filter(
-            (k) =>
-              k !== "sessionUpdate" &&
-              k !== "used" &&
-              k !== "size" &&
-              /cache|token|ttl|life|usage/i.test(k),
+        if (!loggedCacheUsage || !loggedCacheLife) {
+          const extraKeys = Object.keys(update).filter(
+            (k) => k !== "sessionUpdate" && k !== "used" && k !== "size",
           );
-          if (cacheKeys.length > 0) {
-            loggedCacheUsage = true;
-            log(
-              `agy: usage_update carries cache fields (${cacheKeys.join(", ")}); recheck docs/antigravity/SHORTCOMINGS.org`,
+          if (!loggedCacheUsage) {
+            const cacheKeys = extraKeys.filter((k) =>
+              /cache|token|usage/i.test(k),
             );
+            if (cacheKeys.length > 0) {
+              loggedCacheUsage = true;
+              log(
+                `agy: usage_update carries cache fields (${cacheKeys.join(", ")}); recheck docs/antigravity/SHORTCOMINGS.org`,
+              );
+            }
+          }
+          if (!loggedCacheLife) {
+            const lifeKeys = extraKeys.filter((k) =>
+              /ttl|expir|life|ephemeral|cache_?creation/i.test(k),
+            );
+            if (lifeKeys.length > 0) {
+              loggedCacheLife = true;
+              log(
+                `agy: usage_update carries cache life fields (${lifeKeys.join(", ")}); recheck docs/antigravity/SHORTCOMINGS.org`,
+              );
+            }
           }
         }
         syncCache();
