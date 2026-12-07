@@ -3491,7 +3491,7 @@ test("e keeps the rendered cursor's character and line height both ways, like no
   expect(Math.abs((await renderedCharTop()) - movedRect.top)).toBeLessThan(4);
 
   // 3. Short reply with inline code: cursor inside inline code round-trips.
-  await press("M->");
+  for (let i = REPLY; i < LAST; i++) await press("n");
   const codeY = await putInBlock("test-changes", 5, "center");
   await press("e");
   await until(`document.activeElement === ${editor}`);
