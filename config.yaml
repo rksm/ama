@@ -955,6 +955,8 @@ keys:
     pick-approver: []
     clear-approver: []
     talk-to-keeper: [K]
+    rename-routine: []
+    remove-routine: []
     show-timer-log: []
   # The routines' log book, the Routines page's other part.
   routines-log:
