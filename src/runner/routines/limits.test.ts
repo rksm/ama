@@ -58,12 +58,17 @@ test("a routine's share counts the pools of its run's model and of its triage (P
 });
 
 test("a run starts within every limit", () => {
-  expect(runLimit(settings, use, known, 10)).toBeNull();
+  expect(runLimit(settings, use, known, 10)).toEqual({ limit: null, over: [] });
 });
 
 test("the first limit that a routine reached is the reason it waits", () => {
+  const holds = (...args: Parameters<typeof runLimit>) => {
+    const { limit, over } = runLimit(...args);
+    expect(over).toEqual([]);
+    return limit;
+  };
   expect(
-    runLimit(
+    holds(
       { ...settings, budget: { ...settings.budget, runsPerDay: null } },
       use,
       known,
@@ -72,35 +77,84 @@ test("the first limit that a routine reached is the reason it waits", () => {
   ).toBe("ROUTINE.md names no budget.runs-per-day");
   // All four limits of P12.
   expect(
-    runLimit(
+    holds(
       { ...settings, budget: { ...settings.budget, dollarsPerRun: null } },
       use,
       known,
       10,
     ),
   ).toBe("ROUTINE.md names no budget.dollars-per-run");
-  expect(runLimit(settings, { ...use, runs: 3 }, known, 10)).toBe(
+  expect(holds(settings, { ...use, runs: 3 }, known, 10)).toBe(
     "3 of 3 runs today",
   );
-  expect(runLimit(settings, use, null, 10)).toBe(
+  expect(holds(settings, use, null, 10)).toBe(
     "no quota snapshot yet: no dashboard sent this machine its prices and rates",
   );
-  expect(
-    runLimit(settings, use, { ...known, unpriced: ["gpt-6-luna"] }, 10),
-  ).toBe("no price for gpt-6-luna, so the week's dollars are unknown");
-  expect(runLimit(settings, { ...use, dollars: 2.001 }, known, 10)).toBe(
+  expect(holds(settings, use, { ...known, unpriced: ["gpt-6-luna"] }, 10)).toBe(
+    "no price for gpt-6-luna, so the week's dollars are unknown",
+  );
+  expect(holds(settings, { ...use, dollars: 2.001 }, known, 10)).toBe(
     "$2.00 of $2.00 this week",
   );
   const codex = { provider: "codex", name: "Codex, 7 days", share: 0.1 };
   expect(
-    runLimit(settings, use, { ...known, shares: [...known.shares, codex] }, 10),
+    holds(settings, use, { ...known, shares: [...known.shares, codex] }, 10),
   ).toBe(
     "the machine's routines took 10.0% of Codex, 7 days, their share is 10%",
   );
   // A share of 0 lets no run start, also without a pool's rate.
-  expect(runLimit(settings, use, { ...known, shares: [] }, 0)).toBe(
+  expect(holds(settings, use, { ...known, shares: [] }, 0)).toBe(
     "the machine's share for routines is 0%",
   );
+});
+
+test("soft limits warn of each counted limit that a routine passed, and let it run", () => {
+  const codex = { provider: "codex", name: "Codex, 7 days", share: 0.12 };
+  const passed = { ...use, runs: 4, dollars: 2.5 };
+  const shares = { ...known, shares: [...known.shares, codex] };
+  expect(runLimit(settings, passed, shares, 10, true)).toEqual({
+    limit: null,
+    over: [
+      { key: "runs 2026-12-06", text: "4 of 3 runs today" },
+      { key: "dollars 2026-11-30", text: "$2.50 of $2.00 this week" },
+      {
+        key: "share codex 2026-11-30",
+        text: "the machine's routines took 12.0% of Codex, 7 days, their share is 10%",
+      },
+    ],
+  });
+  // A soft limit warns once a run passed it: at 3 of 3 the next run starts, with no warning yet.
+  expect(runLimit(settings, { ...use, runs: 3 }, known, 10, true)).toEqual({
+    limit: null,
+    over: [],
+  });
+});
+
+test("with soft limits, what is missing or cannot be checked still holds the routine", () => {
+  const passed = { ...use, runs: 4 };
+  const soft = (...args: Parameters<typeof runLimit>) =>
+    runLimit(args[0], args[1], args[2], args[3], true);
+  expect(
+    soft(
+      { ...settings, budget: { ...settings.budget, dollarsPerWeek: null } },
+      passed,
+      known,
+      10,
+    ),
+  ).toEqual({ limit: "ROUTINE.md names no budget.dollars-per-week", over: [] });
+  expect(soft(settings, passed, null, 10).limit).toStartWith(
+    "no quota snapshot yet",
+  );
+  expect(
+    soft(settings, passed, { ...known, unpriced: ["gpt-6-luna"] }, 10),
+  ).toEqual({
+    limit: "no price for gpt-6-luna, so the week's dollars are unknown",
+    over: [],
+  });
+  expect(soft(settings, passed, known, 0)).toEqual({
+    limit: "the machine's share for routines is 0%",
+    over: [],
+  });
 });
 
 let dir = "";

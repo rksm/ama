@@ -7,6 +7,13 @@
 // uses count for it (P29). An urgent event's message does not
 // wait for the limits (D32): the tick sends it before.
 //
+// Robert switches a routine's limits between hard and soft (`ama routine
+// limits`). A soft routine passes its three counted limits, the runs per
+// day, the dollars per week, and the share, and each that it passed warns:
+// the record's `over`, and one message per limit and period (tick.ts). What
+// cannot be checked still holds it. So `limit` means "holds" for every
+// reader, soft or not.
+//
 // The limits per run go to the run's start: run.max-minutes, which the tick
 // counts (runs.ts), and budget.dollars-per-run, the Agent SDK's
 // maxBudgetUsd (runStart of the sandbox).
@@ -17,6 +24,7 @@ import { modelPool } from "../../view/quota.ts";
 import {
   dayOf,
   missingLimits,
+  type OverLimit,
   type RoutineRecord,
   type RoutineSettings,
   type RoutineUse,
@@ -48,33 +56,59 @@ export interface Known {
 }
 
 /**
- * The limit that keeps a run from starting now, or null. `use` holds
- * today's runs and this week's dollars. `known` is null while the machine
- * has no quota snapshot. A limit that cannot be checked stops the run, as
- * a missing one does. `share` is the machine's share in percent.
+ * The limit that keeps a run from starting now, or null, and the counted
+ * limits that a soft routine passed. `use` holds today's runs and this
+ * week's dollars. `known` is null while the machine has no quota snapshot.
+ * `share` is the machine's share in percent.
+ *
+ * What cannot be checked holds the routine, as a missing limit does, soft
+ * or not: so those come first. The three counted limits, the runs per day,
+ * the dollars per week, and each pool's share, hold a hard routine once it
+ * reached one; a soft routine passes them, and each that it passed warns.
  */
 export function runLimit(
   settings: RoutineSettings,
   use: RoutineUse,
   known: Known | null,
   share: number,
-): string | null {
+  soft = false,
+): { limit: string | null; over: OverLimit[] } {
+  const holds = (limit: string) => ({ limit, over: [] });
   const missing = missingLimits(settings);
-  if (missing.length > 0) return `ROUTINE.md names no ${missing.join(", ")}`;
-  const { runsPerDay, dollarsPerWeek } = settings.budget;
-  if (runsPerDay !== null && use.runs >= runsPerDay)
-    return `${use.runs} of ${runsPerDay} runs today`;
+  if (missing.length > 0)
+    return holds(`ROUTINE.md names no ${missing.join(", ")}`);
   if (known === null)
-    return "no quota snapshot yet: no dashboard sent this machine its prices and rates";
+    return holds(
+      "no quota snapshot yet: no dashboard sent this machine its prices and rates",
+    );
   if (known.unpriced.length > 0)
-    return `no price for ${known.unpriced.join(", ")}, so the week's dollars are unknown`;
-  if (dollarsPerWeek !== null && use.dollars >= dollarsPerWeek)
-    return `$${use.dollars.toFixed(2)} of $${dollarsPerWeek.toFixed(2)} this week`;
-  if (share <= 0) return "the machine's share for routines is 0%";
+    return holds(
+      `no price for ${known.unpriced.join(", ")}, so the week's dollars are unknown`,
+    );
+  if (share <= 0) return holds("the machine's share for routines is 0%");
+  const { runsPerDay, dollarsPerWeek } = settings.budget;
+  // A hard limit holds the run that would pass it; a soft one warns once a run passed it.
+  const counted = (used: number, most: number) =>
+    soft ? used > most : used >= most;
+  const over: OverLimit[] = [];
+  if (runsPerDay !== null && counted(use.runs, runsPerDay))
+    over.push({
+      key: `runs ${use.day}`,
+      text: `${use.runs} of ${runsPerDay} runs today`,
+    });
+  if (dollarsPerWeek !== null && counted(use.dollars, dollarsPerWeek))
+    over.push({
+      key: `dollars ${use.week}`,
+      text: `$${use.dollars.toFixed(2)} of $${dollarsPerWeek.toFixed(2)} this week`,
+    });
   for (const pool of known.shares)
-    if (pool.share * 100 >= share)
-      return `the machine's routines took ${(pool.share * 100).toFixed(1)}% of ${pool.name}, their share is ${share}%`;
-  return null;
+    if (counted(pool.share * 100, share))
+      over.push({
+        key: `share ${pool.provider} ${use.week}`,
+        text: `the machine's routines took ${(pool.share * 100).toFixed(1)}% of ${pool.name}, their share is ${share}%`,
+      });
+  if (!soft) return { limit: over[0]?.text ?? null, over: [] };
+  return { limit: null, over };
 }
 
 /**
@@ -110,7 +144,12 @@ export async function checkLimits(
     config = readConfig(configFile(ctx.env));
   } catch (err) {
     // Not the default share, which may be more than Robert meant.
-    return { ...record, use, limit: `config.yaml: ${errorMessage(err)}` };
+    return {
+      ...record,
+      use,
+      limit: `config.yaml: ${errorMessage(err)}`,
+      over: [],
+    };
   }
   const harness =
     withRoutineProfile(config.profiles)[settings.run.profile]?.harness ?? null;
@@ -124,7 +163,11 @@ export async function checkLimits(
     ).filter((pool) => pools.includes(pool.provider)),
   };
   const { share } = config.routines;
-  return { ...record, use, limit: runLimit(settings, use, known, share) };
+  return {
+    ...record,
+    use,
+    ...runLimit(settings, use, known, share, record.soft === true),
+  };
 }
 
 /**

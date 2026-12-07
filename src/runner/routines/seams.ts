@@ -63,7 +63,8 @@ export interface Seams {
   ): Promise<string | null>;
   /**
    * Tells Robert a message. A message with a key tells once per routine: a
-   * run's `ama routine tell`, and an urgent event's title.
+   * run's `ama routine tell`, an urgent event's title, and a soft limit
+   * that the routine passed, once per period.
    */
   tell(
     routine: RoutineContext,

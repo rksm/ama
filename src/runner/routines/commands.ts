@@ -126,7 +126,8 @@ export const USAGE = `Usage:
       Robert so.
   ama routine list [--json]
       Lists the routines of this machine's repo, one line each: the state,
-      the trial, the next check, the open run, and the waiting events.
+      the trial, soft limits, the next check, the open run, and the waiting
+      events.
       With --json, prints each routine as ama routine show does, one per line.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
@@ -154,6 +155,14 @@ export const USAGE = `Usage:
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
       quiet runs show in the log book, and every outside action asks first.
+  ama routine limits NAME soft|hard
+      Switches the limits between runs of a routine that is on. Hard, as a
+      new routine starts, holds it once it reached its runs per day, its
+      dollars per week, or the machine's share. Soft lets its runs go on
+      past those three, and tells Robert once a day of the runs and once a
+      week of the dollars and of each share that it passed. A limit that
+      ROUTINE.md lacks, or that cannot be checked, holds it either way, and
+      the limits per run hold each run.
   ama routine read NAME [--until TIME]
       Marks the routine's log book read up to TIME, or up to now: a newer
       result is new on the pages.
@@ -397,6 +406,7 @@ const COMMANDS: Record<string, Command> = {
         view.name.padEnd(24),
         view.state.padEnd(8),
         r?.trial ? "trial" : "",
+        r?.soft ? "soft" : "",
         r?.nextCheck ? `next ${new Date(r.nextCheck).toLocaleString()}` : "",
         r?.openRun ? `run ${r.openRun} open` : "",
         r?.waiting.length ? `${r.waiting.length} waiting` : "",
@@ -510,6 +520,21 @@ const COMMANDS: Record<string, Command> = {
       return mode === "on"
         ? "On trial: quiet runs show in the log book, and every outside action asks first."
         : "Off trial.";
+    });
+  },
+
+  async limits(m, _values, positionals) {
+    const [given, mode, ...extra] = positionals;
+    if (mode !== "soft" && mode !== "hard")
+      throw new UsageError("give soft or hard after the routine's name");
+    const name = oneName(m, [given ?? "", ...extra]);
+    return change(m, name, `limits-${mode}`, (record) => {
+      record.soft = mode === "soft";
+      // The next tick holds a hard routine that passed a limit; until then it warns no more.
+      if (mode === "hard") record.over = [];
+      return mode === "soft"
+        ? "Soft limits: past its runs per day, its dollars per week, or the machine's share, its runs go on, and you hear of it once."
+        : "Hard limits: its runs per day, its dollars per week, and the machine's share hold it.";
     });
   },
   async read(m, values, positionals) {
@@ -986,7 +1011,13 @@ function oneName(m: Machine, positionals: string[]): string {
 async function change(
   m: Machine,
   name: string,
-  action: "pause" | "resume" | "trial-on" | "trial-off",
+  action:
+    | "pause"
+    | "resume"
+    | "trial-on"
+    | "trial-off"
+    | "limits-soft"
+    | "limits-hard",
   edit: (record: RoutineRecord, now: number) => string | Promise<string>,
 ): Promise<number> {
   const ctx = routineContext(m, name);

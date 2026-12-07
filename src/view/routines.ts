@@ -294,6 +294,30 @@ export interface RoutineRecord {
    * waiting.
    */
   limit: string | null;
+  /**
+   * Robert's switch of the limits between runs: true for soft limits,
+   * which warn and let the runs go on; absent or false for hard ones, which
+   * hold the routine (limits.ts). A run cannot reach it. A new routine
+   * starts hard.
+   */
+  soft?: boolean;
+  /**
+   * The counted limits that a soft routine passed at the last tick, which
+   * warn, or absent. A limit that holds the routine is `limit`, never here.
+   */
+  over?: OverLimit[];
+}
+
+/** A counted limit that a soft routine passed (limits.ts). */
+export interface OverLimit {
+  /**
+   * The limit and its period, such as "runs 2026-12-07": the tick tells
+   * Robert once per key, so once a day for the runs, once a week for the
+   * dollars and each pool's share.
+   */
+  key: string;
+  /** Such as "3 of 2 runs today". */
+  text: string;
 }
 
 /** What a routine used of its limits. */
@@ -485,6 +509,8 @@ export type YouAction =
   | "resume"
   | "trial-on"
   | "trial-off"
+  | "limits-soft"
+  | "limits-hard"
   | "run"
   | "event"
   | "mark"
@@ -501,7 +527,9 @@ export type TellReason =
   /** A script change that waits for Robert (D14, P25). */
   | "change"
   /** A run's outside action that may have run, which Robert checks (P8). */
-  | "unknown";
+  | "unknown"
+  /** A soft routine passed one of its limits, and goes on (limits.ts). */
+  | "over";
 
 /**
  * What became of a message: sent to the chat; held for the day's digest;
@@ -708,6 +736,12 @@ export function waitNote(view: RoutineView): string | null {
   const r = view.record;
   if (view.state !== "waiting" || !r) return null;
   return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+}
+
+/** The limits that a soft routine passed, such as "over: 3 of 2 runs today", or null. */
+export function overNote(record: RoutineRecord | null): string | null {
+  const over = record?.over ?? [];
+  return over.length ? `over: ${over.map((o) => o.text).join("; ")}` : null;
 }
 
 /**

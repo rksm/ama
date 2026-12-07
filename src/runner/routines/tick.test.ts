@@ -1,7 +1,14 @@
 // The tick's gate on a made-up routine, and ama's commit after a run. No
 // test here starts an agent: test/routines.ts runs the runs as real units.
 
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -19,6 +26,8 @@ import { dirname, join } from "node:path";
 import {
   type CheckLine,
   DEFAULT_SANDBOX,
+  dayOf,
+  type LogEntry,
   type RoutineRun,
   routineState,
 } from "../../view/routines.ts";
@@ -32,6 +41,7 @@ import { SEAMS, type Seams } from "./seams.ts";
 import {
   CHECKS,
   INBOX,
+  LOG,
   readChanges,
   readLines,
   readRoutineRecord,
@@ -292,6 +302,76 @@ test("while a limit holds a routine, the tick asks no triage, and an urgent even
   await tickRoutine(m, "bike-watch", counting);
   expect(asked).toEqual(["a", "b"]);
   expect((await record()).openRun).toBeNull();
+});
+
+test("a soft routine past its runs of the day goes on and tells once a day; a hard one waits", async () => {
+  await writeSnapshot();
+  const folder = await routine(
+    `every: 5m\n${LIMITS}`,
+    `echo "{\\"id\\":\\"e$(date +%s%N)\\"}"`,
+  );
+  const { settings } = await readRoutine(folder);
+  expect(await routineCommand(["limits", "bike-watch", "soft"], m.env)).toBe(0);
+  expect((await record()).soft).toBe(true);
+  // The real tell, which a test session's machine sends nowhere: its
+  // journal tells each key once (messages.ts).
+  const telling: Seams = { ...seams, tell: SEAMS.tell };
+  const overs = async () =>
+    (await readLines<LogEntry>(state(), LOG)).filter(
+      (e) => e.kind === "told" && e.why === "over",
+    );
+  const pastRuns = async (day: string) =>
+    writeRoutineRecord(state(), {
+      ...(await record()),
+      nextCheck: Date.now(),
+      use: { ...(await record()).use, day, runs: 4 },
+    });
+  const today = Date.now();
+  await pastRuns(dayOf(today));
+  // The tick goes on to the run's start, which a test session refuses on a
+  // real harness: no limit holds the routine.
+  const [problem] = await tickRoutine(m, "bike-watch", telling);
+  expect(problem).toContain("starts runs only on the fake harness");
+  let r = await record();
+  expect(r.limit).toBeNull();
+  expect(r.over).toEqual([
+    { key: `runs ${dayOf(today)}`, text: "4 of 3 runs today" },
+  ]);
+  expect(routineState(r, settings, Date.now())).toBe("on");
+  const [told] = await overs();
+  expect(told).toMatchObject({
+    text: "bike-watch passed a limit: 4 of 3 runs today. Its limits are soft, so its runs go on.",
+    delivery: "not-sent",
+  });
+  // Not again at the next tick, but again on the next day.
+  await pastRuns(dayOf(today));
+  await tickRoutine(m, "bike-watch", telling);
+  expect(await overs()).toHaveLength(1);
+  const tomorrow = today + 24 * 60 * 60_000;
+  setSystemTime(new Date(tomorrow));
+  try {
+    await pastRuns(dayOf(tomorrow));
+    await tickRoutine(m, "bike-watch", telling);
+    expect(await overs()).toHaveLength(2);
+    // Hard again: the runs of the day hold it, and nothing more tells.
+    expect(await routineCommand(["limits", "bike-watch", "hard"], m.env)).toBe(
+      0,
+    );
+    expect((await record()).over).toEqual([]);
+    await pastRuns(dayOf(tomorrow));
+    await tickRoutine(m, "bike-watch", telling);
+    r = await record();
+    expect(r.limit).toBe("4 of 3 runs today");
+    expect(r.over).toEqual([]);
+    expect(routineState(r, settings, Date.now())).toBe("waiting");
+    expect(await overs()).toHaveLength(2);
+  } finally {
+    setSystemTime();
+  }
+  const actions = (await readLines<LogEntry>(state(), LOG)).flatMap((e) =>
+    e.kind === "you" ? [e.action] : [],
+  );
+  expect(actions).toEqual(["on", "limits-soft", "limits-hard"]);
 });
 
 test("a test session's tick starts no run on a real harness", async () => {

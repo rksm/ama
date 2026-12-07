@@ -89,7 +89,7 @@ A run's `ama routine tell` text may hold headings, `[title](https://…)` links,
 
 When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
 
-Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
+Durations are a number and s, m, h, or d. A routine commits and turns on only with its four limits: `runs-per-day`, `dollars-per-week`, `dollars-per-run`, and `max-minutes`. Its limits between runs are hard: they hold the routine once reached. Soft limits only warn, and the runs go on. That switch is Robert's (`ama routine limits NAME soft|hard`): flip it only on his word. Keep the triage's question short and concrete: it sees one event and answers with one label of `wake-on`, or `none`.
 
 ## Test events
 
