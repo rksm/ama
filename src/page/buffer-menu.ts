@@ -105,6 +105,14 @@ export function openBufferMenu(
       },
     ],
     [
+      "/routines/log",
+      {
+        label: "Routines log",
+        detail: "What the routines did, by day, newest first",
+        chip: page,
+      },
+    ],
+    [
       "/search",
       {
         label: "Search",
