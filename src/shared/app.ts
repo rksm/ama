@@ -27,6 +27,8 @@ export interface AppCommands {
   saved: Record<string, never>;
   /** The tab's status mark: its windows' unread and blocked agents. */
   marks: TabMarks;
+  /** Answers the addresses that wait for the tab's active window (the event `visit`), and forgets them. */
+  visits: Record<string, never>;
 }
 
 export type AppCommand = keyof AppCommands;
@@ -34,6 +36,7 @@ export type AppCommand = keyof AppCommands;
 /** What each command answers. Commands that are not listed answer nothing. */
 export interface AppAnswers {
   tabs: TabInfo[];
+  visits: string[];
 }
 
 /** One tab, as the command `tabs` answers it. */
@@ -53,9 +56,20 @@ export interface TabMarks {
 /**
  * The events that the app sends a page. `snapshot`: write the reload
  * snapshot into sessionStorage now, since the app quits or closes the tab.
- * `rename`: run rename-tab, as the strip's tab menu asks.
+ * `rename`: run rename-tab, as the strip's tab menu asks. `visit`: show the
+ * addresses of the command `visits` in the active window. An event carries
+ * no data, so the page fetches them.
  */
-export type AppEvent = "snapshot" | "rename";
+export type AppEvent = "snapshot" | "rename" | "visit";
+
+/**
+ * The query parameter that marks a dashboard URL for the active window:
+ * `ama open` adds it to the URL that it hands the app (src/cli.ts). The app
+ * takes it off, and the selected tab's active window shows the address, where
+ * a URL without it opens a tab (BRIEF.org, A8). Only a URL passes from a
+ * second `ama app` to the one that runs, so the mark is a part of the URL.
+ */
+export const VISIT_PARAM = "ama-visit";
 
 /** The bridge, as the preload gives it the dashboard's top frame. */
 export interface AppBridge {

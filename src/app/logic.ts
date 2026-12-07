@@ -49,6 +49,7 @@ import {
   isSavedStorage,
   matchOfflineKey,
   resolveDashboardAddress,
+  visitOf,
 } from "./rules.ts";
 import {
   buildSavedSession,
@@ -145,6 +146,8 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   const lastInputAt = new Map<string, number>();
   const serverErrorTabs = new Set<string>();
   const pendingRenameTabs = new Set<string>();
+  /** The addresses that wait for a tab's active window, until its page fetches them (visitSelectedTab). */
+  const visits = new Map<string, string[]>();
   const closingTabs = new Set<string>();
   const pendingSnapshots = new Map<
     string,
@@ -485,7 +488,10 @@ export function attach(host: AppHost, signal: AbortSignal): void {
   function drainPendingUrls(skipBareRoot: boolean): void {
     const urls = host.pendingUrls.splice(0);
     const dashboardUrls: string[] = [];
-    for (const url of urls) {
+    for (const raw of urls) {
+      // `ama open` marks a URL for the selected tab's active window.
+      const visit = visitOf(raw);
+      const url = visit ?? raw;
       if (isDashboardUrl(url, host.backend)) {
         if (skipBareRoot) {
           const parsed = URL.parse(url);
@@ -498,7 +504,7 @@ export function attach(host: AppHost, signal: AbortSignal): void {
             continue;
           }
         }
-        dashboardUrls.push(url);
+        if (visit === null || !visitSelectedTab(url)) dashboardUrls.push(url);
       } else if (isExternalWebUrl(url)) {
         void shell.openExternal(url);
       }
@@ -523,6 +529,23 @@ export function attach(host: AppHost, signal: AbortSignal): void {
     }
     syncSelection();
     scheduleSave(true);
+  }
+
+  /**
+   * Asks the selected tab's page to show `url` in its active window. The
+   * page gets the event `visit` and fetches the address with the command
+   * `visits`, since an event carries no data. A page that still loads
+   * fetches it at its start. False when no page can show it: no tab is
+   * selected, or its page never loaded or failed. The URL then opens a tab.
+   */
+  function visitSelectedTab(url: string): boolean {
+    const id = host.tabs.selectedId;
+    const view = id ? host.views.get(id) : undefined;
+    if (!id || !view || view.webContents.isDestroyed() || findTab(id)?.failed)
+      return false;
+    visits.set(id, [...(visits.get(id) ?? []), url]);
+    view.webContents.send(IPC.event, "visit");
+    return true;
   }
 
   function stopRetry(tabId: string): void {
@@ -1254,6 +1277,11 @@ export function attach(host: AppHost, signal: AbortSignal): void {
         const view = host.views.get(senderTabId);
         if (view) syncThemeFrom(view.webContents);
         return undefined;
+      }
+      case "visits": {
+        const waiting = visits.get(senderTabId) ?? [];
+        visits.delete(senderTabId);
+        return waiting;
       }
       default:
         throw new Error(`unknown bridge command: ${String(command)}`);
