@@ -71,6 +71,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-06 Sun], once more, in the full ~just keys~ run on =live= at 0c2b6ec4 (625 of 627 passed), at a load of about 3 while workers ran other checks: the check failed after 25 s. It passed alone right after.
 - Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: the same wait after =M->=, after 25 s. The file passed alone right after, 24 of 24.
 - Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at c4b80695 (652 of 656 in ~just keys~), at a load of about 4 while three workers ran their own checks: the same wait after =M->=, after 25 s. The check passed alone right after.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at ff8a2ef9 (660 of 662 in ~just keys~), at a load of about 2.3 with no other check beside it: the same wait after =M->=, after 25 s. The check passed alone right after.
 
 ** "two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll"
 
