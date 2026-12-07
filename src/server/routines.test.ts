@@ -284,6 +284,45 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
 });
+test("approver takes config.yaml's rule or both null, and the view shows the routine's own, else the machine's", async () => {
+  const backend = fixtureRoutinesBackend();
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  const act = async (body: object) => {
+    const params = { machine: "storm", name: "mail-filer", action: "approver" };
+    return (routines as Routines).act(
+      post("storm/mail-filer/approver", body),
+      params,
+    );
+  };
+  for (const body of [
+    {},
+    { model: "opus" },
+    { model: "opus", effort: null },
+    { model: "-x", effort: "high" },
+    { model: "opus", effort: "very high" },
+  ])
+    expect((await act(body)).status).toBe(400);
+  const shown = async (body: object) =>
+    ((await (await act(body)).json()) as RoutinesJson).routines.find(
+      (r) => r.name === "mail-filer",
+    )?.approver;
+  expect(await shown({ model: "gpt-6-luna", effort: "high" })).toEqual({
+    model: "gpt-6-luna",
+    effort: "high",
+    own: true,
+  });
+  expect(await shown({ model: null, effort: null })).toEqual({
+    model: "opus",
+    effort: "high",
+    own: false,
+  });
+  expect(backend.sent.map((s) => s.args)).toEqual([
+    [{ model: "gpt-6-luna", effort: "high" }],
+    [null],
+  ]);
+});
+
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
   const calls: string[][] = [];
   const stdins: string[] = [];
@@ -315,6 +354,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);
   await backend.trial(remote, "a", true);
+  await backend.approver(remote, "a", { model: "opus", effort: "high" });
+  await backend.approver(remote, "a", null);
   await backend.read(remote, "a", 7);
   expect(await backend.start(remote, "a", false)).toEqual({
     keeper: "a-keeper",
@@ -345,6 +386,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "pause", "a"],
     ["routine", "resume", "a", "--skip"],
     ["routine", "trial", "a", "on"],
+    ["routine", "approver", "a", "opus", "high"],
+    ["routine", "approver", "a", "none"],
     ["routine", "read", "a", "--until", "7"],
     ["routine", "create", "a", "--no-sandbox", "--format", "json"],
     ["routine", "keeper", "a", "--format", "json"],

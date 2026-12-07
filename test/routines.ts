@@ -387,6 +387,34 @@ test("trial switches, read marks the log book, and show prints the memory and th
   ]);
 });
 
+test("a soft routine past its runs of the day starts its run, and tells once", async () => {
+  await routine("soft");
+  await ok(["routine", "limits", "soft", "soft"]);
+  expect((await ok(["routine", "list"])).split("\n")).toContainEqual(
+    expect.stringMatching(/^soft +on +trial {2}soft {2}/),
+  );
+  const before = await record("soft");
+  await writeFile(
+    join(state("soft"), "routine.json"),
+    JSON.stringify({ ...before, use: { ...before.use, runs: 6 } }),
+  );
+  await ok(["routine", "tick"]);
+  const after = await record("soft");
+  expect(after.openRun).toBe(1);
+  expect(after.limit).toBeNull();
+  // The run's start counted a 7th run, which the next tick names.
+  await ok(["routine", "tick"]);
+  expect((await record("soft")).over).toEqual([
+    expect.objectContaining({ text: "7 of 5 runs today" }),
+  ]);
+  await ok(["routine", "tick"]);
+  const log = await ok(["routine", "log", "soft"]);
+  expect(log.match(/told Robert \(over\)/g)).toHaveLength(1);
+  expect(log).toContain(
+    "soft passed a limit: 6 of 5 runs today. Its limits are soft, so its runs go on.",
+  );
+}, 60_000);
+
 /** The prompts that the fake agent got, from its runner's log. */
 const prompts = async (id: string) =>
   Bun.file(join(agentDir(paths, id), "runner.log"))

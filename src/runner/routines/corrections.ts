@@ -135,7 +135,7 @@ async function reopen(
     await amaCommand(
       ctx,
       ["agent", "prompt", run.agent],
-      `Robert corrects this run: "${line}"\n\nRepair what you did where you can, and write the rule into memory.md, so that later runs do not make the same mistake. Then end the run again with ama routine done quiet|done|needs-you|failed "LINE".`,
+      `Robert corrects this run: "${line}"\n\nRepair what you did where you can, and write the rule into memory.md, so that later runs do not make the same mistake. Then end the run again with ama routine done quiet|done|needs-you|failed and its line, as the skill routine says.`,
     );
   } catch (err) {
     await writeRun(ctx.state, before);

@@ -177,13 +177,6 @@ export async function tellRobert(
   post: Post = machinePost(ctx.session, ctx.env),
   now = Date.now(),
 ): Promise<void> {
-  // As the tick reads the settings: as of the repo's last commit (P27), so
-  // that a run cannot move its own tells out of the digest.
-  const { settings } = await readRoutineAtHead(
-    dirname(ctx.folder),
-    ctx.name,
-    ctx.env,
-  );
   const dir = journalDir(ctx.session, ctx.env);
   await withLock(dir, async () => {
     const lines = await readLines<JournalLine>(dir, JOURNAL);
@@ -202,6 +195,14 @@ export async function tellRobert(
       decisions.some((d) => d.routine === ctx.name && d.key === key)
     )
       return;
+    // As the tick reads the settings: as of the repo's last commit (P27), so
+    // that a run cannot move its own tells out of the digest. Only after the
+    // key, since a soft routine's tick asks each minute (tick.ts).
+    const { settings } = await readRoutineAtHead(
+      dirname(ctx.folder),
+      ctx.name,
+      ctx.env,
+    );
     const atOnce = AT_ONCE.includes(message.why);
     const sentToday = decisions.filter(
       (d) =>

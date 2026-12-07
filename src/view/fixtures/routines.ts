@@ -15,6 +15,7 @@ import {
   type RoutineSettings,
   type RoutineView,
   recentEvents,
+  routineApprover,
   routineState,
   weekOf,
 } from "../routines.ts";
@@ -22,6 +23,8 @@ import {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+/** routines.approver of the machine's config.yaml, for the routines without their own. */
+export const MACHINE_APPROVER = { model: "opus", effort: "high" };
 
 function settings(over: Partial<RoutineSettings>): RoutineSettings {
   return {
@@ -295,6 +298,7 @@ function view(
     error: null,
     sandbox: DEFAULT_SANDBOX,
     record: r,
+    approver: routineApprover(r?.approver, MACHINE_APPROVER),
     checks: [],
     events: recentEvents(fixtureEvents(now)[name] ?? [], runs, r),
     runs,
@@ -384,6 +388,14 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     record("mail-filer", now, {
       runs: 31,
       use: { day: dayOf(now), runs: 1, week: weekOf(now), dollars: 0.2 },
+      // Soft limits: past the machine's share, its runs go on (limits.ts).
+      soft: true,
+      over: [
+        {
+          key: `share Claude, 7 days ${weekOf(now)}`,
+          text: "the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
+        },
+      ],
       waiting: [
         event(
           "msg-8820",
@@ -607,6 +619,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     record("infra-guard", now, {
       trial: { since: now - 2 * DAY },
+      approver: { model: "opus", effort: "xhigh" },
       failures: 4,
       broken: {
         since: now - 3 * HOUR,

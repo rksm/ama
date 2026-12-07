@@ -2826,6 +2826,21 @@ export const ROUTINES = [
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
       { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
+      {
+        name: "toggle-limits",
+        label: "Toggle routine limits soft or hard",
+        keys: ["t l"],
+      },
+      {
+        name: "pick-approver",
+        label: "Pick routine's own approver of script changes",
+        keys: [],
+      },
+      {
+        name: "clear-approver",
+        label: "Clear routine's own approver",
+        keys: [],
+      },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "open-link",

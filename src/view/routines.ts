@@ -284,6 +284,13 @@ export interface RoutineRecord {
    * the open keeper holds the events, or null: one message per wait.
    */
   keeperTold: string | null;
+  /**
+   * The routine's own approver of its script changes, which Robert or the
+   * keeper on his word sets with `ama routine approver`, or null for the
+   * machine's (routineApprover). A run cannot reach it, as it can
+   * ROUTINE.md. A record from before the field has none.
+   */
+  approver?: ModelEffort | null;
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -294,6 +301,64 @@ export interface RoutineRecord {
    * waiting.
    */
   limit: string | null;
+  /**
+   * Robert's switch of the limits between runs: true for soft limits,
+   * which warn and let the runs go on; absent or false for hard ones, which
+   * hold the routine (limits.ts). A run cannot reach it. A new routine
+   * starts hard.
+   */
+  soft?: boolean;
+  /**
+   * The counted limits that a soft routine passed at the last tick, which
+   * warn, or absent. A limit that holds the routine is `limit`, never here.
+   */
+  over?: OverLimit[];
+}
+
+/** A counted limit that a soft routine passed (limits.ts). */
+export interface OverLimit {
+  /**
+   * The limit and its period, such as "runs 2026-12-07": the tick tells
+   * Robert once per key, so once a day for the runs, once a week for the
+   * dollars and each pool's share.
+   */
+  key: string;
+  /** Such as "3 of 2 runs today". */
+  text: string;
+}
+
+/** A model and its effort, such as an approver's. */
+export interface ModelEffort {
+  model: string;
+  effort: string;
+}
+
+/** The approver of a routine's changes, and whether it is the routine's own or its machine's. */
+export type ChosenApprover = ModelEffort & { own: boolean };
+
+/**
+ * The approver of a routine's script changes (D14, P25): the routine's own
+ * from its record, else routines.approver of its machine's config.yaml,
+ * else null, and each change waits for Robert.
+ */
+export function routineApprover(
+  own: ModelEffort | null | undefined,
+  machine: ModelEffort | null,
+): ChosenApprover | null {
+  if (own) return { model: own.model, effort: own.effort, own: true };
+  return (
+    machine && { model: machine.model, effort: machine.effort, own: false }
+  );
+}
+
+/**
+ * The program that asks an approver's model: claude for a Claude model,
+ * codex for an OpenAI model, or null for another, whose call fails.
+ */
+export function approverProgram(model: string): "claude" | "codex" | null {
+  if (/^(claude-|opus|sonnet|haiku|fable)/.test(model)) return "claude";
+  if (/^(gpt-|o\d)/.test(model)) return "codex";
+  return null;
 }
 
 /** What a routine used of its limits. */
@@ -485,6 +550,9 @@ export type YouAction =
   | "resume"
   | "trial-on"
   | "trial-off"
+  | "limits-soft"
+  | "limits-hard"
+  | "approver"
   | "run"
   | "event"
   | "mark"
@@ -501,7 +569,9 @@ export type TellReason =
   /** A script change that waits for Robert (D14, P25). */
   | "change"
   /** A run's outside action that may have run, which Robert checks (P8). */
-  | "unknown";
+  | "unknown"
+  /** A soft routine passed one of its limits, and goes on (limits.ts). */
+  | "over";
 
 /**
  * What became of a message: sent to the chat; held for the day's digest;
@@ -582,6 +652,13 @@ export interface RoutineView {
   sandbox: SandboxEntry;
   /** Null while the routine is off. */
   record: RoutineRecord | null;
+  /**
+   * The approver of its script changes (routineApprover), with the
+   * fallback of its machine's config.yaml, which can differ from the
+   * dashboard's, or null when each change waits for Robert. A machine whose
+   * ama predates the field does not say, until its live sync brings it.
+   */
+  approver?: ChosenApprover | null;
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**
@@ -708,6 +785,12 @@ export function waitNote(view: RoutineView): string | null {
   const r = view.record;
   if (view.state !== "waiting" || !r) return null;
   return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+}
+
+/** The limits that a soft routine passed, such as "over: 3 of 2 runs today", or null. */
+export function overNote(record: RoutineRecord | null): string | null {
+  const over = record?.over ?? [];
+  return over.length ? `over: ${over.map((o) => o.text).join("; ")}` : null;
 }
 
 /**

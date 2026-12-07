@@ -1,9 +1,11 @@
 // What Robert does to a routine from the Routines pages (ROUTINES.org, "The
-// pages"): pause or resume it, run it now, switch its trial, answer a
+// pages"): pause or resume it, run it now, switch its trial, pick or clear
+// its approver, answer a
 // script change, talk to its keeper, and read its machine's timer log. Each action goes to the server's
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
+import type { ApproverModels } from "../server/models.ts";
 import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { RoutineView } from "../view/routines.ts";
@@ -185,6 +187,112 @@ export function toggleTrial(view: RoutineView, signal: AbortSignal): void {
     "trial",
     { on },
     `${view.name}: trial ${on ? "on" : "off"}`,
+    signal,
+  );
+}
+
+/** Switches a routine's limits between runs: soft ones warn, hard ones hold. */
+export function toggleLimits(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const soft = !view.record?.soft;
+  void routineAction(
+    view,
+    "limits",
+    { soft },
+    `${view.name}: ${soft ? "soft" : "hard"} limits`,
+    signal,
+  );
+}
+
+/**
+ * Picks the routine's own approver of its script changes (P25) in the
+ * palette, as the conversation's model switch picks: a model that claude
+ * or codex lists on the routine's machine, then one of its efforts. Each
+ * list starts on the approver that holds now.
+ */
+export async function pickApprover(
+  view: RoutineView,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!isOn(view, signal)) return;
+  echo("Asking claude and codex for their models…", false, signal);
+  let lists: ApproverModels;
+  try {
+    lists = await getJson<ApproverModels>(
+      `/api/routines/${encodeURIComponent(view.machine)}/models`,
+      signal,
+    );
+  } catch (err) {
+    echo(`Listing the models failed: ${errorMessage(err)}`, false, signal);
+    return;
+  }
+  echo("", false, signal);
+  if (signal.aborted) return;
+  const now = view.approver;
+  const models = lists.flatMap(({ program, models }) =>
+    models.map((m) => ({ ...m, program })),
+  );
+  if (!models.length) {
+    echo(`${view.machine} lists no model that can approve`, false, signal);
+    return;
+  }
+  const current = (label: string, is: boolean) =>
+    is ? `${label} · current` : label;
+  const pickEffort = (m: (typeof models)[number]) => {
+    const start = [now?.model === m.id ? now.effort : null, m.defaultEffort]
+      .map((e) => m.efforts.indexOf(e ?? ""))
+      .find((i) => i >= 0);
+    openPalette(
+      m.efforts.map((e) => ({
+        label: current(
+          e === m.defaultEffort ? `${e} · default` : e,
+          now?.model === m.id && now.effort === e,
+        ),
+        run: () =>
+          void routineAction(
+            view,
+            "approver",
+            { model: m.id, effort: e },
+            `${view.name}: approver ${m.id} · ${e}`,
+            signal,
+          ),
+      })),
+      `The approver of ${view.name}: effort for ${m.id}`,
+      { start: start ?? 0, signal },
+    );
+  };
+  openPalette(
+    models.map((m) => ({
+      label: current(
+        m.id === m.model ? m.id : `${m.id} (${m.model})`,
+        now?.model === m.id,
+      ),
+      section: m.program,
+      run: () => pickEffort(m),
+    })),
+    `The approver of ${view.name}'s script changes: pick a model`,
+    {
+      start: Math.max(
+        0,
+        models.findIndex((m) => m.id === now?.model),
+      ),
+      signal,
+    },
+  );
+}
+
+/** Clears the routine's own approver: the machine's holds, or each change asks Robert (P25). */
+export function clearApprover(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  if (!view.record?.approver) {
+    echo(`${view.name} has no approver of its own`, false, signal);
+    return;
+  }
+  void routineAction(
+    view,
+    "approver",
+    { model: null, effort: null },
+    `${view.name}: no approver of its own`,
     signal,
   );
 }

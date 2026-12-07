@@ -7,11 +7,13 @@
 import {
   fixtureEvents,
   fixtureRoutines,
+  MACHINE_APPROVER,
 } from "../../view/fixtures/routines.ts";
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
   type RoutineView,
+  routineApprover,
   routineState,
   type YouAction,
 } from "../../view/routines.ts";
@@ -122,6 +124,31 @@ export function fixtureRoutinesBackend(
         view,
         on ? "trial-on" : "trial-off",
         on ? "Turned the trial on." : "Turned the trial off.",
+      );
+    },
+    limits: async (target, name, soft) => {
+      const view = find(target, name);
+      if (view.record) {
+        view.record.soft = soft;
+        if (!soft) view.record.over = [];
+      }
+      did(
+        view,
+        soft ? "limits-soft" : "limits-hard",
+        soft ? "Soft limits." : "Hard limits.",
+      );
+    },
+    approver: async (target, name, approver) => {
+      const view = find(target, name);
+      sent.push({ action: "approver", name, args: [approver] });
+      if (view.record) view.record.approver = approver;
+      view.approver = routineApprover(approver, MACHINE_APPROVER);
+      did(
+        view,
+        "approver",
+        approver
+          ? `Approver: ${approver.model} · ${approver.effort}.`
+          : "No approver of its own.",
       );
     },
     answer: async (target, name, change, apply) => {

@@ -2,8 +2,9 @@
 // approver"; D14, D37, P21, P25). The run writes the new version, and
 // `ama routine change FILE NEW-FILE --reason TEXT` reads it with the run's
 // rights and leaves it as a request in the outbox. The tick takes it here
-// as a change that waits. After the run's end, ama asks the approver that
-// config.yaml names, one call without tools that holds the routine's
+// as a change that waits. After the run's end, ama asks the routine's
+// approver (routineApprover: its own, else the one that the machine's
+// config.yaml names), one call without tools that holds the routine's
 // instructions, the current script, and the diff, and answers yes or no
 // with a reason. On a yes, ama puts the file in place and commits it. On a
 // no, a call that fails, or no approver, the change waits for Robert, who
@@ -25,7 +26,12 @@ import {
 } from "../../ai/summary.ts";
 import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
-import type { ScriptChange } from "../../view/routines.ts";
+import {
+  approverProgram,
+  type ModelEffort,
+  routineApprover,
+  type ScriptChange,
+} from "../../view/routines.ts";
 import { configFile, type Env } from "../paths.ts";
 import {
   atHead,
@@ -37,7 +43,13 @@ import { commitApart, git, withRepo } from "./git.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { loadedOrHiding } from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
-import { addLines, addLog, readChanges, writeChange } from "./store.ts";
+import {
+  addLines,
+  addLog,
+  readChanges,
+  readRoutineRecord,
+  writeChange,
+} from "./store.ts";
 import type { AskModel } from "./triage.ts";
 import { USAGE, type UsageLine } from "./usage.ts";
 
@@ -47,11 +59,15 @@ import { USAGE, type UsageLine } from "./usage.ts";
  */
 const MOST_CHANGES = 5;
 
-/** The approver of config.yaml, with the call that asks it. */
+/** A routine's approver, with the call that asks it. */
 export interface Approver {
   model: string;
   ask: AskModel;
 }
+
+/** Why a change waits for Robert when the routine has no approver (P25). */
+export const NO_APPROVER =
+  "the routine names no approver (ama routine approver) and neither does the machine's config.yaml (routines.approver)";
 
 const SCHEMA = {
   type: "object",
@@ -61,21 +77,20 @@ const SCHEMA = {
 };
 
 /**
- * The approver that config.yaml names, or null for none. A model that is
- * neither Claude's nor OpenAI's gets a call that fails, so its requests go
- * to Robert.
+ * The approver that a routine or config.yaml names, or null for none. A
+ * model that is neither Claude's nor OpenAI's gets a call that fails, so
+ * its requests go to Robert.
  */
-export function approverOf(
-  named: { model: string; effort: string } | null,
-): Approver | null {
+export function approverOf(named: ModelEffort | null): Approver | null {
   if (!named) return null;
   const { model, effort } = named;
-  if (/^(claude-|opus|sonnet|haiku|fable)/.test(model))
+  const program = approverProgram(model);
+  if (program === "claude")
     return {
       model,
       ask: (prompt, schema) => askClaude(model, effort, prompt, schema),
     };
-  if (/^(gpt-|o\d)/.test(model))
+  if (program === "codex")
     return {
       model,
       ask: async (prompt, schema) => {
@@ -284,9 +299,9 @@ export async function takeChange(
 export async function decideChanges(
   ctx: RoutineContext,
   run: number,
-  approver: () => Approver | null,
+  approver: () => Promise<Approver | null>,
   tell: Seams["tell"],
-  none = "no approver is named in config.yaml",
+  none = NO_APPROVER,
 ): Promise<void> {
   const ofRun = (await readChanges(ctx.state)).filter((c) => c.run === run);
   const waiting = ofRun.filter((c) => c.state === "asks");
@@ -300,7 +315,7 @@ export async function decideChanges(
   const unanswered = waiting.filter((c) => !c.approver).slice(0, left);
   const decided = waiting.filter((c) => c.approver || unanswered.includes(c));
   const rest = waiting.length - decided.length;
-  const named = approver();
+  const named = await approver();
   for (const change of decided)
     await decideChange(ctx, change, named, tell, none);
   if (rest > 0)
@@ -361,12 +376,28 @@ async function decideChange(
   });
 }
 
-/** The approver of the machine's config.yaml, or null for none or a config that does not read. */
-export function configuredApprover(ctx: RoutineContext): Approver | null {
+/**
+ * The routine's approver (routineApprover): its own from its record, else
+ * the machine config.yaml's, else null. The tick holds the routine's lock,
+ * under which alone `ama routine approver` changes the record.
+ */
+export async function approverOfRoutine(
+  ctx: RoutineContext,
+): Promise<Approver | null> {
+  const record = await readRoutineRecord(ctx.state);
+  return approverOf(routineApprover(record?.approver, machineApprover(ctx)));
+}
+
+/** routines.approver of the machine's config.yaml, or null for none or a config that does not read. */
+export function machineApprover(
+  ctx: Pick<RoutineContext, "env" | "problems">,
+): ModelEffort | null {
   try {
-    return approverOf(readConfig(configFile(ctx.env)).routines.approver);
+    return readConfig(configFile(ctx.env)).routines.approver;
   } catch (err) {
     // Then the change waits for Robert, as without an approver (P25).
+    // lessismore: the view drops the problem, so its page shows "none"
+    // without why. Revisit when a broken config.yaml hides an approver.
     ctx.problems.push(`config.yaml: ${errorMessage(err)}`);
     return null;
   }
