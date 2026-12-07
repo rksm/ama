@@ -123,6 +123,7 @@ Settled with Robert on 2026-12-05 across four QA rounds:
      - Ama desktop app: =ama:log:app:<app-id>=
      - Browser page: =ama:log:page:<page-id>=
      - Server subsystem: =ama:log:subsystem:<name>= (~copilot~, ~quota~, ~auto~, ~mcp~)
+     - Routines' timer: =ama:log:routines:<machine>=, the tick's unit journal or launchd log (=ROUTINES.org=, "The tick's log", 2026-12-07)
      - ~agentName()~ rejects ~ama:log:~ (just as it rejects ~ama:note:~), so no machine may be called ~log~.
    - *Following in the UI:* =src/page/markdown.ts= renders valid =ama:log:= URLs as clickable links to =/status/log/…= (so Ctrl/middle-click opens a new tab); =src/page/frame.ts='s ~followLink()~ opens the standalone log buffer in the link's window (or other window / active window from Clippy); =src/page/keyboard.ts='s ~o~ link picker lists and opens them alongside agent and note links. Works in conversations, prompts, replies, side chats, Clippy, and notes.
    - *Creating & inserting links:* =/status= component rows and the log viewer header include a "Copy link" button (and ~w I~ key) that copies a Markdown link such as =[explain-plugin-system-1 · unit journal](ama:log:runner:storm:explain-plugin-system-1?source=unit)=. The prompt box's ~C-x i~ link picker also offers log links (servers, machines, clients, subsystems, and runners).

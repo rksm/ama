@@ -274,6 +274,20 @@ Every step can run again after a crash without harm:
 
 The tick depends on nothing but the machine: it runs without the dashboard server, which stops when Robert's desktop session ends (F2), and on a machine that has none.
 
+*** The tick's log
+
+Robert asked on 2026-12-07 where he can see what the routines' machinery does: the tick printed only problems, and ~ama logs~ had no entry for routines. Now the tick prints one line for each thing that it did for a routine, each line with the routine's name first:
+
+- the log book's entries that it wrote, in the words of ~ama routine log~: a run's end with its verdict, a message and what became of it (in the digest, not sent), a script change, a broken or working routine
+- its check: ~check: 12 events · 2 new · dropped: sold (1) · triaged: none (1) · 1 passed · woke run 4~, or ~check failed: timeout: …~, or ~check skipped: …~; the inbox's events that came without a check as ~inbox: …~
+- why new events wait, once when they come: an open run, a pause, a limit, the batch until a time, an open keeper
+- a run that started, as ~run 4 started with 3 events~
+- each problem when it starts, and ~ended: …~ when it ends
+
+A tick that does nothing prints nothing: the timer fires 1,440 times a day. The lines go to stderr, so they land where the timer's unit puts its output (=nix/module.nix=): the journal of =ama-routine-tick.service= on Linux, and =~/Library/Logs/ama-routine-tick.log= on macOS, which needs no change of the unit. In the journal a problem's line carries ~<3>~, so it has the error level; elsewhere each line starts with its time, and a problem's with ~ERROR~. Lines that "run now" makes go to the command's caller, not to this log.
+
+Each machine's probe (~ama agent machine-status~) reports its routines' timer: whether it is set up and active, when the last tick started and how it ended (launchd keeps no time of the last start), and the error lines of its log in the last 24 hours. =/status= shows a row per machine in "Machines & Servers", ~ama status~ a table "Routines' timers", and the log link =ama:log:routines:<machine>= (~ama logs routines/<machine>~) opens the log. The server reads the log through the unit that the machine's probe names, so a test dashboard reads its stand-in's unit. A machine without the timer shows "not set up", and one with older ~ama~ shows no row.
+
 ** A run
 
 The tick starts the run as an agent with the ID =<routine>-r<n>=, in the routine's folder, with the routine's profile, model, and effort (D21). The agent's record names its routine and its run, as a worker's record names its parent. The overview hides such an agent unless it waits for Robert (D4).
@@ -405,7 +419,7 @@ Each carries a link to the dashboard's tailnet address (P23). Buttons in the cha
 
 =docs/routines/mockups/= holds the three rounds of mockups. Round 3 is the model of the pages. The folder's README lists where the decisions differ from the pages.
 
-- The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check.
+- The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check. Its tools row's "Timer log" (~show-timer-log~, M-x ~routine-timer-log~, no default key) opens the tick's log of the selected routine's machine in the other window ([[*The tick's log]]).
 - The log book :: the runs' lines by day, newest first, in the window beside the Ledger. A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
 - How the page opens :: the command ~routines~ (the palette, the overview's segment) and the buffer menu's "Routines" (=C-x b=) show the Ledger and, in a window on its right, the log book; the Ledger takes the keys, and on a narrow screen the log book (=frame.ts=, ~openRoutinesPage~). =C-x 4 b= shows the Ledger alone in the other window. The log book is a buffer of the menu too, "Routines log". Once its window is gone, "Log book" (=l=, ~show-log-book~) on the Ledger and on an opened routine brings it back beside them and gives it the keys (2026-12-07, on Robert's word).
 - A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, the last checks with the reason for each that did not run, its sandbox entry, what it may do by itself, its file, its memory, and its keeper.
