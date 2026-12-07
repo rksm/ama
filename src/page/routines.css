@@ -278,6 +278,25 @@
   .check.skipped {
     color: var(--dim);
   }
+  /* An event, which RET opens, and the line under an open one that names
+     the run that it woke. */
+  .event {
+    cursor: pointer;
+  }
+  .event .detail {
+    display: block;
+    margin-top: 4px;
+  }
+  .event.waits .what,
+  .event-run .t {
+    color: var(--text);
+  }
+  /* A check's stderr and an event's line: a longer one scrolls. */
+  .check :is(.stderr, .event-line) {
+    max-height: 24lh;
+    overflow: auto;
+    cursor: auto;
+  }
   .fact {
     grid-template-columns: 11ch minmax(0, 1fr);
   }

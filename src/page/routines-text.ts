@@ -14,6 +14,7 @@ import {
   type RoutineRun,
   type RoutineView,
   routineKey,
+  waitNote,
 } from "../view/routines.ts";
 
 const MIN = 60_000;
@@ -70,6 +71,29 @@ export function batchNote(view: RoutineView, now: number): string | null {
   if (until <= now) return null;
   const n = r.waiting.length;
   return `${n === 1 ? "1 event waits" : `${n} events wait`} for the batch until ${clock(until, now)}`;
+}
+
+/**
+ * What the events that wait wait for, as the opened routine's Events say
+ * it: a limit, the batch, the pause, the open run, the triage, or the next
+ * tick, which starts a run. Null when none waits.
+ */
+export function waitsFor(view: RoutineView, now: number): string | null {
+  const r = view.record;
+  const n = (r?.waiting.length ?? 0) + (r?.pending.length ?? 0);
+  if (!r || n === 0) return null;
+  const events = n === 1 ? "1 event waits" : `${n} events wait`;
+  return (
+    waitNote(view) ??
+    batchNote(view, now) ??
+    (r.paused
+      ? `${events} for the pause's end`
+      : r.openRun !== null
+        ? `${events} for the end of run ${r.openRun}`
+        : r.waiting.length === 0
+          ? `${events} for the triage at the next tick`
+          : `${events} for the next tick`)
+  );
 }
 
 /** A day's heading in the log book, such as "Today, Sun 6 Dec". */

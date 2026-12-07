@@ -15,6 +15,7 @@ import {
   logBook,
   routineFiles,
   totalLine,
+  waitsFor,
   weekCost,
 } from "./routines-text.ts";
 
@@ -139,6 +140,31 @@ test("events that wait for the batch say until when", () => {
   );
   // Once the batch is over, the next tick wakes the run.
   expect(batchNote(view, now + 600_000)).toBeNull();
+});
+
+test("the events that wait say what they wait for", () => {
+  const routines = fixtureRoutines(now);
+  const named = (name: string) =>
+    structuredClone(routines.find((r) => r.name === name)) as RoutineView;
+  // rss-digest's limit, and mail-filer's batch.
+  expect(waitsFor(named("rss-digest"), now)).toBe(
+    "4 events wait: 2 of 2 runs today",
+  );
+  const mail = named("mail-filer");
+  expect(waitsFor(mail, now)).toMatch(/^1 event waits for the batch until /);
+  const record = mail.record as RoutineRecord;
+  record.openRun = 32;
+  expect(waitsFor(mail, now)).toBe("2 events wait for the end of run 32");
+  record.paused = { since: now, until: null };
+  expect(waitsFor(mail, now)).toBe("2 events wait for the pause's end");
+  record.paused = null;
+  record.openRun = null;
+  record.waiting = [];
+  expect(waitsFor(mail, now)).toBe(
+    "1 event waits for the triage at the next tick",
+  );
+  record.pending = [];
+  expect(waitsFor(mail, now)).toBeNull();
 });
 
 test("a dismissed error stays away while its machine fails with the same text", () => {
