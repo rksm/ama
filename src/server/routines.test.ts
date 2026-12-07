@@ -181,6 +181,30 @@ test("GET event answers one event's line, which the list leaves out, and checks 
   expect((await get("no-such", "msg-8807")).status).toBe(404);
 });
 
+test("GET diff answers a commit's diff in a routine's folder, and checks the routine and the commit", async () => {
+  routines = new Routines(store, targets, fixtureRoutinesBackend());
+  await routines.load();
+  const get = async (name: string, commit: string | null) => {
+    const query =
+      commit === null ? "" : `?commit=${encodeURIComponent(commit)}`;
+    const res = await routines?.diff(
+      new Request(`http://127.0.0.1/api/routines/storm/${name}/diff${query}`),
+      { machine: "storm", name },
+    );
+    return { status: res?.status, json: await res?.json() };
+  };
+  // A run's change, whose diff the entry does not carry.
+  expect((await get("mail-filer", "9e0f2a1")).json.diff).toContain(
+    "+++ b/memory.md\n",
+  );
+  const unknown = await get("mail-filer", "deadbee");
+  expect(unknown.status).toBe(502);
+  expect(unknown.json.error).toContain("no commit deadbee");
+  for (const bad of [null, "", "--all", "HEAD", "9e0f2a", "9E0F2A1"])
+    expect((await get("mail-filer", bad)).status).toBe(400);
+  expect((await get("no-such", "9e0f2a1")).status).toBe(404);
+});
+
 test("start, keeper, correct, undo, answer, allow, disallow, and mark check their bodies, and reach the backend", async () => {
   const backend = fixtureRoutinesBackend();
   routines = new Routines(store, targets, backend);
@@ -334,6 +358,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       if (down) throw new Error("agent-1 does not answer");
       if (args[1] === "list")
         return `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`;
+      if (args.includes("--commit")) return "+a line\n";
       if (args[1] === "show") return JSON.stringify({ id: stdin, x: 1 });
       return args.includes("json")
         ? JSON.stringify({ keeper: "a-keeper" })
@@ -381,6 +406,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     id: "msg 1; rm",
     x: 1,
   });
+  expect(await backend.diff(remote, "a", "4c1d7b2")).toBe("+a line\n");
   expect(calls.slice(1)).toEqual([
     ["routine", "pause", "a", "--until", "5"],
     ["routine", "pause", "a"],
@@ -412,6 +438,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "disallow", "a", "-"],
     ["routine", "mark", "a", "mail-7", "not-done"],
     ["routine", "show", "a", "--event", "-"],
+    ["routine", "show", "a", "--commit", "4c1d7b2"],
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
   expect(stdins).toEqual(["it is; wrong", "again", "git log *", "msg 1; rm"]);

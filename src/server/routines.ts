@@ -13,6 +13,7 @@
 import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
+  isCommitId,
   type ModelEffort,
   type RoutineView,
   routineNameError,
@@ -49,6 +50,8 @@ export interface RoutinesBackend {
   list(target: Target): Promise<RoutineView[]>;
   /** The line of one event as the script or the inbox gave it, which the list leaves out. */
   event(target: Target, name: string, id: string): Promise<EventLine>;
+  /** The diff of a commit in the routine's folder, for the log book's change entries. */
+  diff(target: Target, name: string, commit: string): Promise<string>;
   /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
   stats(target: Target): Promise<RoutineStatsJson[]>;
   /** Robert's pause (P9), until a time or for good with null. */
@@ -195,6 +198,9 @@ export function machineRoutines(
       JSON.parse(
         await routine(target, ["show", name, "--event", "-"], id),
       ) as EventLine,
+    // The commit is checked hex, a word that the machine's shell keeps.
+    diff: (target, name, commit) =>
+      routine(target, ["show", name, "--commit", commit]),
     async stats(target) {
       let out: string;
       try {
@@ -501,6 +507,32 @@ export class Routines {
     try {
       return Response.json({
         line: await this.backend.event(target, params.name, id),
+      });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
+  }
+
+  /** GET /api/routines/:machine/:name/diff?commit=ID: the diff of a commit in a routine's folder, as { diff }. */
+  async diff(
+    req: Request,
+    params: { machine: string; name: string },
+  ): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const target = findMachine(this.targets, params.machine);
+    if (!target) return errorResponse(404, `No machine ${params.machine}`);
+    if (
+      !this.json.routines.some(
+        (r) => r.machine === target.label && r.name === params.name,
+      )
+    )
+      return errorResponse(404, `No routine ${params.name} on ${target.label}`);
+    const commit = new URL(req.url).searchParams.get("commit") ?? "";
+    if (!isCommitId(commit))
+      return errorResponse(400, "commit must be 7 to 40 hex characters");
+    try {
+      return Response.json({
+        diff: await this.backend.diff(target, params.name, commit),
       });
     } catch (err) {
       return errorResponse(502, errorMessage(err));
