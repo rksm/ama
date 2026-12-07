@@ -561,7 +561,7 @@ export interface Row {
   date: number | null;
   /** Idle for longer than the server's stale days. */
   stale: boolean;
-  /** A routine's run that waits for Robert, which shows under the routines' heading (ROUTINES.org, D4). */
+  /** A routine's run that waits for Robert, which shows under the routines' heading (ROUTINES.org, D39). */
   waitingRun?: boolean;
 }
 
@@ -683,7 +683,7 @@ export const WAITING_RUNS = "routines · runs that wait for you";
  * ID: the overview keeps the agent that Robert came back from (main.ts).
  * `runOf` names the agents that are routines' runs: one that waits for
  * Robert shows in a group of its own first, and the others not at all
- * (ROUTINES.org, D4).
+ * (ROUTINES.org, D39).
  */
 export function buildView(
   state: State,

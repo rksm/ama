@@ -102,14 +102,14 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 
 * Decisions
 
-Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. Where a row quotes him, he typed the answer himself.
+Robert decided each row on 2026-12-06, and D39 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages. Where a row quotes him, he typed the answer himself.
 
 | ID   | Decision |
 |------+----------|
 | D1   | Each wake starts a fresh agent. A routine is not one long-lived agent that wakes again and again. |
 | D2   | Robert builds a routine by talking to a keeper agent, and a rehearsal comes before he turns the routine on. There is no form to fill in. |
 | D3   | The name is "routine". One wake is a "run". |
-| D4   | Routines live on a page of their own: a Ledger, and a log book beside it. The two are two windows side by side, the Ledger left. The log book follows the routine that the Ledger's cursor is on. On a narrow window, one of the two shows at a time. A run shows on the overview only while it waits for Robert. |
+| +D4+ | +Routines live on a page of their own: a Ledger, and a log book beside it. The two are two windows side by side, the Ledger left. The log book follows the routine that the Ledger's cursor is on. On a narrow window, one of the two shows at a time. A run shows on the overview only while it waits for Robert.+ D39 replaced this. |
 | D5   | A routine reaches Robert outside the dashboard through a Telegram bot. |
 | D6   | A correction of a result goes to the run that erred by default. Robert added: "but I potentially want to start a different model (e.g. a meta agent on it)". |
 | D7   | Robert sends a correction to one of three targets: the run that erred, the keeper, or another agent that he names. The keeper and the other agent get a link to the conversation of the run that erred, and a summary of the issue. This narrowed the mockup, which also offered the run's conversation on another model. |
@@ -144,6 +144,7 @@ Robert decided each row on 2026-12-06. D1 to D8 come from three rounds of questi
 | D36  | Step 0 tests the timer and the sandbox on airy, so that the first version covers the Mac. |
 | D37  | The approver of D14 is one model and one effort for all approvals. Robert names them in ama's config on the machine. |
 | D38  | Robert accepted the proposals P1 to P24 as [[*Proposals]] states them. |
+| D39  | The two windows of D4 broke whenever one went its own way. Robert: "When I open the buffer list, go to "Routines", I see no log and no way to open it." And after a fix that added "Routines log" and "Log book": "Can we make the log book maybe an internal area of the routine window, not a full ama window? Still navigable with =s-n= and =s-p=." Asked where it should sit, he picked "beside, below when narrow". So routines live on a page of their own, one buffer in one window with two parts: the Ledger or an opened routine, and the log book, which follows the routine that the Ledger's cursor is on, or the opened routine. The log book stands on the right while the window is wide enough, and under the other part while the window is narrow. =s-f= and =s-b= step between the parts side by side, =s-n= and =s-p= stacked. A run shows on the overview only while it waits for Robert. |
 
 * Proposals
 
@@ -277,7 +278,7 @@ The tick depends on nothing but the machine: it runs without the dashboard serve
 
 ** A run
 
-The tick starts the run as an agent with the ID =<routine>-r<n>=, in the routine's folder, with the routine's profile, model, and effort (D21). The agent's record names its routine and its run, as a worker's record names its parent. The overview hides such an agent unless it waits for Robert (D4).
+The tick starts the run as an agent with the ID =<routine>-r<n>=, in the routine's folder, with the routine's profile, model, and effort (D21). The agent's record names its routine and its run, as a worker's record names its parent. The overview hides such an agent unless it waits for Robert (D39).
 
 The first prompt names the routine and the run, holds the events as JSON, and says when the check was planned and when it ran. It tells the agent to read =ROUTINE.md= and =memory.md=, and to end with a verdict. The prompt also holds the text of the skill ~routine~ with a run's commands, which ~ama skill routine~ prints too. The skill stays out of the list that every agent gets, so that no other agent of Robert's carries it (the meta agent's change of 2026-12-06, after his trim of the skill lists that day; the first build gave it to every agent).
 
@@ -407,14 +408,14 @@ Each carries a link to the dashboard's tailnet address (P23). Buttons in the cha
 =docs/routines/mockups/= holds the three rounds of mockups. Round 3 is the model of the pages. The folder's README lists where the decisions differ from the pages.
 
 - The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check.
-- The log book :: the runs' lines by day, newest first, in the window beside the Ledger. A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
-- How the page opens :: the command ~routines~ (the palette, the overview's segment) and the buffer menu's "Routines" (=C-x b=) show the Ledger and, in a window on its right, the log book; the Ledger takes the keys, and on a narrow screen the log book (=frame.ts=, ~openRoutinesPage~). =C-x 4 b= shows the Ledger alone in the other window. The log book is a buffer of the menu too, "Routines log". Once its window is gone, "Log book" (=l=, ~show-log-book~) on the Ledger and on an opened routine brings it back beside them and gives it the keys (2026-12-07, on Robert's word).
-- A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, its events, the last checks with the reason for each that did not run and the end of each one's stderr, its sandbox entry, what it may do by itself, its file, its memory, and its keeper.
+- The log book :: the runs' lines by day, newest first, in a part of the Ledger's page and of an opened routine's (D39). A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
+- How the page opens :: the command ~routines~ (the palette, the overview's segment) and the buffer menu's "Routines" (=C-x b=) show =/routines= in the active window, as any page: the Ledger with the log book as its other part (=routines-log.ts=, ~routinesPage~). The log book stands on the right while the window is 1000 px wide or more, and under the Ledger below that, so also in a split window and on a phone. Each part scrolls by itself and has its own selection and keys: the section ~routines~ of the keys for the Ledger and the opened routine, ~routines-log~ for the log book. =s-f= and =s-b= step between the parts side by side, =s-n= and =s-p= stacked, and at the page's edge the step goes on to the window beside. A click in a part gives it the keys. The part without the keys looks as a window without them: its mode line and its selection's bar go gray. The part that has the keys and the log book's place stay over a reload and while the window shows another buffer. =/routines/log=, the log book's old address, which a message's link, the run page's link "log book", the history, and saved layouts name, shows =/routines= with the log book's keys, and its =#routine=<machine>/<name>= puts the Ledger's cursor on that routine (2026-12-07).
+- A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, its events, the last checks with the reason for each that did not run and the end of each one's stderr, its sandbox entry, what it may do by itself, its file, its memory, and its keeper. The log book beside it or under it shows this routine.
 - Its events :: first the events that wait, each with its title, since when it waits, and its triage label, under a line that says what they wait for: a limit, the batch, the pause, the open run, the triage, or the next tick. Then the 20 newest events that the gate decided on, with what it made of each: dropped with the script's reason, triaged with the label, or the run that it woke. Events that the seen-list stopped only count in the checks. =RET= on an event shows its line as the script gave it, and on one that woke a run, a line below opens the run (2026-12-07, on Robert's question). The view's rows of the decided events carry no line, since =/api/routines= carries every routine at once and a line can be several kB. The page fetches each event's line, also of one that waits, from =GET /api/routines/<machine>/<name>/event?id=<ID>=, which runs ~ama routine show NAME --event -~ on the machine.
 - A run :: an ordinary conversation page with two blocks that ama adds: what woke the run on top, and the verdict at its end.
 - Its files :: =o= on the Ledger's row and on the opened routine offers what exists of the routine on its machine, to open with config.yaml's file-opener (2026-12-07, on Robert's word): =ROUTINE.md=, =watch=, =listen=, =memory.md=, the rest of its folder's top level by name, the repo's =SANDBOX.yaml=, ama's record (its folder, =log.jsonl=, =events.jsonl=, =checks.jsonl=, =usage.jsonl=, =routine.json=, =runs/=), and last the routine's folder. The machine lists them in the view's ~files~ (=store.ts=, ~routineFiles~), and the page orders them.
 - The overview :: one heading for the runs that wait for Robert, and a segment in the mode line that counts what waits and what is new and opens the Routines page.
-- The phone :: the log book, with what waits for Robert first.
+- The phone :: the page's two parts stacked, and the log book with what waits for Robert first.
 
 A routine's state (P14):
 
