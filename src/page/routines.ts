@@ -39,6 +39,7 @@ import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
 import {
   clearApprover,
+  moveRoutine,
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
@@ -296,6 +297,7 @@ export function openRoutines(
         renameRoutine(root, view, signal),
       ),
       "remove-routine": withRoutine((view) => void removeRoutine(view, signal)),
+      "move-routine": withRoutine((view) => moveRoutine(view, signal)),
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-timer-log": () => showTimerLog(root, selected()),

@@ -340,6 +340,66 @@ export async function removeRoutine(
   }
 }
 
+/**
+ * Moves the routine to another machine (`ama routine move`): asks for the
+ * machine among the dashboard's other connected ones, then for Robert's yes
+ * to what moves and what stays. `after` gets the routine's new machine,
+ * such as the opened routine's way to its new address. The target's
+ * refusal and a cut move show as the action's error.
+ */
+export function moveRoutine(
+  view: RoutineView,
+  signal: AbortSignal,
+  after: (machine: string) => void = () => {},
+): void {
+  const machines = [...store.targets.values()]
+    .map((t) => t.info)
+    .filter((m) => m.label !== view.machine && m.status === "online");
+  if (!machines.length) {
+    echo("No other machine of the dashboard is connected", false, signal);
+    return;
+  }
+  openPalette(
+    machines.map((m) => ({
+      label: m.label,
+      run: () => void confirmMove(view, m.label, signal, after),
+    })),
+    `Move ${view.name} from ${view.machine} to`,
+    { signal },
+  );
+}
+
+async function confirmMove(
+  view: RoutineView,
+  to: string,
+  signal: AbortSignal,
+  after: (machine: string) => void,
+): Promise<void> {
+  const yes = await askConfirm(
+    {
+      question: `Move the routine ${view.name} to ${to}?`,
+      title: `${view.name} on ${view.machine}`,
+      detail: `Its folder, its SANDBOX.yaml entry, ama's record of it, and its repo's history move to ${to}, which first runs its watch script once and refuses the move when that fails. The conversations of its past runs stay on ${view.machine}, and the log book keeps their links. Logins and tools do not move: ${to} needs its own. Its keeper starts new on ${to}.`,
+      yes: "Move",
+    },
+    signal,
+  );
+  if (!yes) return;
+  echo(`Moving ${view.name} to ${to}…`, false, signal);
+  try {
+    const json = await postJson<RoutinesJson>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/move`,
+      { to },
+      signal,
+    );
+    apply({ type: "routines", routines: json });
+    echo(`Moved ${view.name} to ${to}`, false, signal);
+    after(to);
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+  }
+}
+
 /** Whether the routine's keeper, by its fixed ID (D2), is open on its machine. */
 export function keeperOpen(view: RoutineView): boolean {
   const infos = [...store.targets.values()].map((t) => t.info);
