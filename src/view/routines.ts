@@ -291,6 +291,28 @@ export interface RoutineRecord {
    * ROUTINE.md. A record from before the field has none.
    */
   approver?: ModelEffort | null;
+  /**
+   * The routine's former names, oldest first, from `ama routine rename`,
+   * and an entry with the machine for each move to another machine (`ama
+   * routine move`). Absent before its first. An agent's ID cannot change,
+   * so the runs and the messages from before a rename keep the name of
+   * their time, and the runs from before a move stay on their machine
+   * (runAgentId, runMachine, wasNamed).
+   */
+  formerNames?: FormerName[];
+  /**
+   * Since when the routine has its present name, when another routine had
+   * it before (nameFreedAt in src/runner/routines/store.ts), or since its
+   * last rename. Absent while the name was always its own (wasNamed).
+   */
+  namedSince?: number;
+  /**
+   * When Robert removed the routine with `ama routine remove`, and the
+   * commit that deleted its folder, or moved it to the machine `to` (`ama
+   * routine move`), where its record lives on. Only a record that lies
+   * aside has it (REMOVED in src/runner/routines/store.ts).
+   */
+  removed?: { at: number; commit: string | null; to?: string };
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -313,6 +335,23 @@ export interface RoutineRecord {
    * warn, or absent. A limit that holds the routine is `limit`, never here.
    */
   over?: OverLimit[];
+}
+
+/** A name that a routine had before a rename, or its name on a machine before a move. */
+export interface FormerName {
+  name: string;
+  /** The newest run that started under it, 0 for none. */
+  runs: number;
+  /** Since when the routine had it: the record's namedSince then. */
+  since?: number;
+  /** When the rename or the move ended it. */
+  until: number;
+  /**
+   * The machine that the routine left by a move, as the dashboard labels
+   * it: its runs up to `runs` ran there, and their agents stay there.
+   * Absent for a rename.
+   */
+  machine?: string;
 }
 
 /** A counted limit that a soft routine passed (limits.ts). */
@@ -557,7 +596,10 @@ export type YouAction =
   | "event"
   | "mark"
   | "reject"
-  | "correct";
+  | "correct"
+  | "rename"
+  | "remove"
+  | "move";
 
 export type TellReason =
   | "tell"
@@ -686,6 +728,22 @@ export interface RoutineView {
   files: string[];
 }
 
+/**
+ * A routine that Robert removed (`ama routine remove`) or moved to another
+ * machine (`ama routine move`), whose record lies aside: the pages show it
+ * nowhere, but its address says what became of it.
+ */
+export interface RemovedRoutine {
+  name: string;
+  /** The machine's label, as the dashboard knows it; the machine itself prints its session. */
+  machine: string;
+  at: number;
+  /** The commit that deleted its folder, which git can take back. */
+  commit: string | null;
+  /** The machine that it moved to, where it lives on, for a move. */
+  to?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Pure rules
 
@@ -784,9 +842,54 @@ export const logAddress = (key: string | null) =>
     ? "/routines/log"
     : `/routines/log#routine=${encodeURIComponent(key)}`;
 
-/** The ID of a routine's run's agent. */
-export function runAgentId(routine: string, n: number): string {
-  return `${routine}-r${n}`;
+/** A routine's names over time, from its record. */
+export type Named = Pick<RoutineRecord, "name" | "formerNames" | "namedSince">;
+
+/**
+ * The ID of a routine's run's agent: <name>-r<n>, with the name that the
+ * routine had when the run started, since an agent's ID never changes.
+ */
+export function runAgentId(routine: Named, n: number): string {
+  const name =
+    routine.formerNames?.find((f) => n <= f.runs)?.name ?? routine.name;
+  return `${name}-r${n}`;
+}
+
+/**
+ * The machine whose agent ran the routine's run `n`, as the dashboard
+ * labels it: the machine that a move left, for a run from before the move,
+ * or null for a run on the routine's own machine.
+ *
+ * lessismore: a routine that moves back to a machine names that machine
+ * for its runs there from before, which then count as another machine's:
+ * their links still work, but the tick never forgets their agents. Revisit
+ * when a routine moves back.
+ */
+export function runMachine(routine: Named, n: number): string | null {
+  return (
+    routine.formerNames?.find((f) => f.machine !== undefined && n <= f.runs)
+      ?.machine ?? null
+  );
+}
+
+/**
+ * Whether a line that names the routine `name` and was written at `at`,
+ * such as a message's in the machine's journal, is this routine's: under a
+ * name while the routine had it. Another routine's lines under the same
+ * name, from before a removal or a rename freed it, lie outside each
+ * window.
+ */
+export function wasNamed(routine: Named, name: string, at: number): boolean {
+  const windows = [
+    ...(routine.formerNames ?? []),
+    { name: routine.name, since: routine.namedSince, until: Infinity },
+  ];
+  return windows.some(
+    (w) =>
+      w.name === name &&
+      at >= (w.since ?? Number.NEGATIVE_INFINITY) &&
+      at < w.until,
+  );
 }
 
 /** What a waiting routine waits for, such as "4 events wait: 2 of 2 runs today", or null for another. */

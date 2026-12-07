@@ -1842,12 +1842,13 @@ export function openStats(
           : "none");
       find("routine-lines").innerHTML = lines
         .map((r) => {
-          const page = routineAddress(r);
+          // A removed routine has no page.
+          const page = r.state === "removed" ? "" : routineAddress(r);
           const ends = r.ends
             .map((e) => `${e.n} ${RUN_END_NAMES[e.end] ?? e.end}`)
             .join(", ");
           const bar = `<span class="parts" title="${esc(ends)}">${r.ends.map((e) => `<i style="--c:${RUN_END_COLORS[e.end]};flex:${e.n}"></i>`).join("")}</span>`;
-          return `<div class="routine-line" data-key="routine:${esc(r.key)}" data-page="${esc(page)}"><span class="who" title="${esc(`${r.name} on ${r.machine}`)}"><i class="key" style="--c:${routineColor(r.key)}"></i><a href="${esc(page)}">${esc(r.name)}</a><span class="machine">${esc(r.machine)}</span></span><span class="state">${esc(r.state)}</span><span class="runs"><span class="n">${fmt.num(r.runs)}</span>${bar}</span><span class="n checks">${fmt.num(r.failedChecks)}</span><span class="n events">${fmt.num(r.found)}</span><span class="n">${esc(fmt.usd(r.cost))}</span><span class="n total">${esc(fmt.usd(r.total))}</span><span class="n per">${esc(fmt.usd(r.perRun))}</span><span class="n last">${r.lastRun === null ? "–" : esc(fmt.time(r.lastRun))}</span></div>`;
+          return `<div class="routine-line" data-key="routine:${esc(r.key)}" data-page="${esc(page)}"><span class="who" title="${esc(`${r.name} on ${r.machine}`)}"><i class="key" style="--c:${routineColor(r.key)}"></i>${page ? `<a href="${esc(page)}">${esc(r.name)}</a>` : `<span class="closed-sub">${esc(r.name)}</span>`}<span class="machine">${esc(r.machine)}</span></span><span class="state">${esc(r.state)}</span><span class="runs"><span class="n">${fmt.num(r.runs)}</span>${bar}</span><span class="n checks">${fmt.num(r.failedChecks)}</span><span class="n events">${fmt.num(r.found)}</span><span class="n">${esc(fmt.usd(r.cost))}</span><span class="n total">${esc(fmt.usd(r.total))}</span><span class="n per">${esc(fmt.usd(r.perRun))}</span><span class="n last">${r.lastRun === null ? "–" : esc(fmt.time(r.lastRun))}</span></div>`;
         })
         .join("");
     }

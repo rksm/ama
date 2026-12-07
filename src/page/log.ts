@@ -313,6 +313,15 @@ export function logPart(
     const measure = () => {
       root.style.setProperty("--head-height", `${edges[0]?.offsetHeight}px`);
       root.style.setProperty("--hint-height", `${edges[1]?.offsetHeight}px`);
+      // An edge that grew, as a hint that wraps to one more line, may now
+      // cover the cursor's row, which stopped clear of it before. A row
+      // that Robert scrolled out of the view stays there.
+      const row = root.querySelector(".log-row.selected");
+      if (!row) return;
+      const view = root.getBoundingClientRect();
+      const at = row.getBoundingClientRect();
+      if (at.bottom > view.top && at.top < view.bottom)
+        row.scrollIntoView({ block: "nearest" });
     };
     // At once too: the first row can scroll into view before the
     // observer's first call.

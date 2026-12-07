@@ -81,7 +81,10 @@ export async function startRun(
   while (
     !(await readRun(ctx.state, n)) &&
     existsSync(
-      agentDir(sessionPaths(ctx.session, ctx.env), runAgentId(ctx.name, n)),
+      agentDir(
+        sessionPaths(ctx.session, ctx.env),
+        runAgentId({ ...record, name: ctx.name }, n),
+      ),
     )
   ) {
     n++;
@@ -97,7 +100,7 @@ export async function startRun(
   const first = events[0];
   const run: RoutineRun = {
     n,
-    agent: runAgentId(ctx.name, n),
+    agent: runAgentId({ ...record, name: ctx.name }, n),
     events,
     planned: first?.planned ?? now,
     checked: first?.at ?? now,

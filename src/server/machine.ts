@@ -157,11 +157,16 @@ export interface MachineClient {
   stop(): void;
 }
 
-/** A machine command that failed, with what it printed before, such as the agents that a resume after a boot resumed. */
+/**
+ * A machine command that failed, with what it printed before, such as the
+ * agents that a resume after a boot resumed, and its exit code, which some
+ * commands give a meaning of its own, or null when no command ran.
+ */
 export class CommandFailed extends Error {
   constructor(
     message: string,
     readonly output: string,
+    readonly code: number | null = null,
   ) {
     super(message);
   }
@@ -381,7 +386,7 @@ export function connectMachine(
         // ssh ends with 255 when it cannot reach the machine; ama never does.
         throw target.ssh && code === 255
           ? new Unreachable(why, stdout)
-          : new CommandFailed(why, stdout);
+          : new CommandFailed(why, stdout, code);
       }
       return stdout;
     },

@@ -105,13 +105,13 @@ export async function commitStaged(
  * gets the options that point git at that index, and a new folder in .git
  * for its files, out of every run's reach. Neither a working file nor the
  * repo's index goes into the commit, so a process that writes the file
- * meanwhile changes nothing of it. The repo's index then takes `path` from
+ * meanwhile changes nothing of it. The repo's index then takes `paths` from
  * the commit. Returns the short commit, or null when nothing changed.
  * Call it under withRepo.
  */
 export async function commitApart(
   repo: string,
-  path: string,
+  paths: string[],
   message: string,
   env: Env,
   stage: (own: { index: string }, folder: string) => Promise<void>,
@@ -130,7 +130,7 @@ export async function commitApart(
       await git(repo, ["commit-tree", tree, "-p", head, "-m", message], env)
     ).trim();
     await git(repo, ["update-ref", "HEAD", commit, head], env);
-    await git(repo, ["reset", "--quiet", "--", path], env);
+    await git(repo, ["reset", "--quiet", "--", ...paths], env);
     return (await git(repo, ["rev-parse", "--short", commit], env)).trim();
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -145,7 +145,7 @@ export function commitText(
   message: string,
   env: Env,
 ): Promise<string | null> {
-  return commitApart(repo, path, message, env, async (own) => {
+  return commitApart(repo, [path], message, env, async (own) => {
     const blob = await git(repo, ["hash-object", "-w", "--stdin"], env, {
       input: text,
     });
@@ -167,19 +167,24 @@ export function commitText(
 }
 
 /**
- * The diff of `commit` in the routine `name`'s folder, with paths from
- * that folder, as the log book names its files: against its first parent,
- * or of everything for a root commit. Past DIFF_MOST characters it is cut
- * at a line's end, and its last line says so. Throws with a plain text for
- * an ID that is no commit's, an unknown commit, and a commit that does not
- * touch the folder.
+ * The diff of `commit` in the routine's folder, with paths from that
+ * folder, as the log book names its files: against its first parent, or
+ * of everything for a root commit. `names` are the routine's names, its
+ * present one first and then its former ones, newest first: a commit from
+ * before a rename touched the folder under the name of its time. Past
+ * DIFF_MOST characters it is cut at a line's end, and its last line says
+ * so. Throws with a plain text for an ID that is no commit's, an unknown
+ * commit, and a commit that touches none of the folders.
+ * lessismore: a commit of another routine under a former name shows too.
+ * Revisit when a page asks for commits outside the routine's log book.
  */
 export async function commitDiff(
   repo: string,
-  name: string,
+  names: string[],
   commit: string,
   env: Env,
 ): Promise<string> {
+  const [name = ""] = names;
   if (!isCommitId(commit))
     throw new Error(
       `${JSON.stringify(commit)} is no commit: give 7 to 40 hex characters`,
@@ -192,20 +197,24 @@ export async function commitDiff(
     ).catch(() => "")
   ).trim();
   if (!full) throw new Error(`no commit ${commit} in the routines' repo`);
-  const diff = await git(
-    repo,
-    [
-      "show",
-      "--format=",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--diff-merges=first-parent",
-      `--relative=${name}/`,
-      full,
-    ],
-    env,
-  );
+  let diff = "";
+  for (const folder of names) {
+    diff = await git(
+      repo,
+      [
+        "show",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--diff-merges=first-parent",
+        `--relative=${folder}/`,
+        full,
+      ],
+      env,
+    );
+    if (diff.trim()) break;
+  }
   if (!diff.trim())
     throw new Error(`commit ${commit} changes nothing in ${name}`);
   if (diff.length <= DIFF_MOST) return diff;

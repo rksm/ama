@@ -973,7 +973,7 @@ test("a run that asks for a permission offers allow for this routine in its verd
   expect(await sentNext("allow")).toEqual({
     action: "allow",
     name: "bike-watch",
-    args: [6, request],
+    args: ["bike-watch-r6", request],
   });
 });
 
@@ -1234,4 +1234,98 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
   }
   await press("TAB TAB");
   await until(shows(ran));
+});
+
+// Last, since it renames and removes a fixture routine for the tests after it.
+test("rename asks for the new name with the old one filled in and shows the routine at its new address, and remove asks first", async () => {
+  const dialog = "#routine-rename-dialog";
+  const input = `${dialog} input[name="name"]`;
+  const echoes = (part: string) =>
+    until(
+      `document.getElementById("echo").textContent.includes(${JSON.stringify(part)})`,
+    );
+  await load(new URL("routines/local/infra-guard", base).href);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "infra-guard"`,
+  );
+  await js(
+    `document.querySelector('${OPENED} [data-command="rename-routine"]').click()`,
+  );
+  await until(`document.querySelector("${dialog}").open`);
+  expect(await js<string>(`document.querySelector('${input}').value`)).toBe(
+    "infra-guard",
+  );
+  // The name is selected, so typing replaces it. A bad name keeps the form
+  // open with the rule.
+  await type("Bad");
+  await press("RET");
+  await until(
+    `document.querySelector("${dialog} [data-hint]").textContent.includes("lowercase")`,
+  );
+  expect(await js<boolean>(`document.querySelector("${dialog}").open`)).toBe(
+    true,
+  );
+  // A name taken on the machine is the action's error.
+  await js(`document.querySelector('${input}').select()`);
+  await type("mail-filer");
+  await press("RET");
+  await until(`!document.querySelector("${dialog}").open`);
+  await echoes("infra-guard: local has a routine mail-filer");
+
+  // The palette's routine-rename does the same, and the window follows.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-rename");
+  await press("RET");
+  await until(`document.querySelector("${dialog}").open`);
+  await type("proxy-guard");
+  await press("RET");
+  await until(`location.pathname === "/routines/local/proxy-guard"`);
+  expect(await sentNext("rename")).toEqual({
+    action: "rename",
+    name: "infra-guard",
+    args: ["proxy-guard"],
+  });
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "proxy-guard"`,
+  );
+  // The old address says where the routine went.
+  await load(new URL("routines/local/infra-guard", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("infra-guard is now proxy-guard")`,
+  );
+
+  // remove asks first, names what goes and what stays, and goes back to
+  // the Ledger, which lists the routine no more.
+  await load(new URL("routines/local/proxy-guard", base).href);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "proxy-guard"`,
+  );
+  await js(
+    `document.querySelector('${OPENED} [data-command="remove-routine"]').click()`,
+  );
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  expect(await text("#confirm-question")).toBe(
+    "Remove the routine proxy-guard?",
+  );
+  expect(await text("dialog:has(#confirm-question)")).toContain(
+    "The conversations of its runs and its keeper stay",
+  );
+  await press("y");
+  await until(`location.pathname === "/routines"`);
+  expect(await sentNext("remove")).toEqual({
+    action: "remove",
+    name: "proxy-guard",
+    args: [],
+  });
+  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('${LEDGER} #rows [data-key="local/proxy-guard"]')`,
+    ),
+  ).toBe(false);
+  await load(new URL("routines/local/proxy-guard", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("proxy-guard was removed")`,
+  );
 });

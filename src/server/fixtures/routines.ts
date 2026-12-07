@@ -1,8 +1,9 @@
 // A stand-in for the machines' routines (routines.ts, RoutinesBackend): the
 // made-up routines of src/view/fixtures/routines.ts on the first machine
-// that the dashboard follows, and none on the others. Its actions change
-// the routines in memory and write a "you" line into the log book, as the
-// machine's commands will, so a check sees the page follow them.
+// that the dashboard follows, and none on the others until a move brings
+// one there. Its actions change the routines in memory and write a "you"
+// line into the log book, as the machine's commands will, so a check sees
+// the page follow them. It reaches no machine.
 
 import {
   fixtureEvents,
@@ -12,6 +13,7 @@ import {
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
+  type RemovedRoutine,
   type RoutineView,
   routineApprover,
   routineState,
@@ -27,16 +29,30 @@ export function fixtureRoutinesBackend(
   sent: { action: string; name: string; args: unknown[] }[];
   /** Set, each read of the machine fails with this text. */
   fails: string | null;
+  /** Set, the target of a move refuses it with this text. */
+  refuses: string | null;
 } {
   const views = fixtureRoutines(now);
+  const removed: RemovedRoutine[] = [];
+  /** The routines and the removed ones of the other machines, by their IDs. */
+  const others = new Map<
+    string,
+    { views: RoutineView[]; removed: RemovedRoutine[] }
+  >();
+  const machine = (target: Target) => {
+    if (target.id === first) return { views, removed };
+    const own = others.get(target.id) ?? { views: [], removed: [] };
+    others.set(target.id, own);
+    return own;
+  };
+  let refuses: string | null = null;
   const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
   let fails: string | null = null;
 
   /** The routine `name`, on the first machine that asked only; one that is off only with `off`. */
   function find(target: Target, name: string, off = false): RoutineView {
-    const view =
-      target.id === first ? views.find((v) => v.name === name) : undefined;
+    const view = machine(target).views.find((v) => v.name === name);
     if (!view || (!view.record && !off)) throw new Error(`${name} is off`);
     return view;
   }
@@ -72,10 +88,20 @@ export function fixtureRoutinesBackend(
     set fails(text) {
       fails = text;
     },
+    get refuses() {
+      return refuses;
+    },
+    set refuses(text) {
+      refuses = text;
+    },
     list: async (target) => {
       if (fails) throw new Error(fails);
       first ??= target.id;
-      return target.id === first ? structuredClone(views) : [];
+      const own = machine(target);
+      return {
+        routines: structuredClone(own.views),
+        removed: structuredClone(own.removed),
+      };
     },
     // As the machine: an event that waits, or else its newest line.
     event: async (target, name, id) => {
@@ -216,8 +242,8 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "undo", name, args: [commit] });
       did(find(target, name), "mark", `Undid ${commit}.`);
     },
-    allow: async (target, name, run, request) => {
-      sent.push({ action: "allow", name, args: [run, request] });
+    allow: async (target, name, agent, request) => {
+      sent.push({ action: "allow", name, args: [agent, request] });
       find(target, name);
     },
     disallow: async (target, name, rule) => {
@@ -226,6 +252,68 @@ export function fixtureRoutinesBackend(
       if (!may?.run.includes(rule))
         throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
       may.run = may.run.filter((r) => r !== rule);
+    },
+    rename: async (target, name, to) => {
+      sent.push({ action: "rename", name, args: [to] });
+      const view = find(target, name, true);
+      if (views.some((v) => v.name === to))
+        throw new Error(`the repo has a folder ${to}`);
+      const runs = view.record?.runs ?? 0;
+      view.name = to;
+      view.folder = `${to}/`;
+      if (view.record)
+        view.record = {
+          ...view.record,
+          name: to,
+          formerNames: [
+            ...(view.record.formerNames ?? []),
+            { name, runs, until: Date.now() },
+          ],
+          keeper: null,
+        };
+      did(view, "rename", `Renamed from ${name} to ${to}.`);
+    },
+    remove: async (target, name) => {
+      sent.push({ action: "remove", name, args: [] });
+      const view = find(target, name, true);
+      const own = machine(target);
+      own.views.splice(own.views.indexOf(view), 1);
+      own.removed.push({
+        name,
+        machine: "",
+        at: Date.now(),
+        commit: "5e1f0a2",
+      });
+    },
+    // As moveRoutine: a target that refuses leaves the routine where it is.
+    move: async (target, name, to) => {
+      sent.push({ action: "move", name, args: [to.label] });
+      const view = find(target, name, true);
+      if (refuses)
+        throw new Error(
+          `${to.label} refused ${name}, which stays on ${target.label}: ${refuses}`,
+        );
+      const from = machine(target);
+      from.views.splice(from.views.indexOf(view), 1);
+      const at = Date.now();
+      from.removed.push({
+        name,
+        machine: "",
+        at,
+        commit: "7a3c9e1",
+        to: to.label,
+      });
+      if (view.record)
+        view.record = {
+          ...view.record,
+          formerNames: [
+            ...(view.record.formerNames ?? []),
+            { name, runs: view.record.runs, until: at, machine: target.label },
+          ],
+          keeper: null,
+        };
+      did(view, "move", `Moved in from ${target.label} in 7a3c9e1.`);
+      machine(to).views.push(view);
     },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });

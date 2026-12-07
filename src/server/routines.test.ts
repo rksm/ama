@@ -5,8 +5,18 @@ import type {
   RoutinesStatsJson,
 } from "../view/stats-routines.ts";
 import { fixtureRoutinesBackend } from "./fixtures/routines.ts";
-import type { MachineClient, Target } from "./machine.ts";
-import { machineRoutines, Routines, type RoutinesJson } from "./routines.ts";
+import {
+  CommandFailed,
+  type MachineClient,
+  type Target,
+  Unreachable,
+} from "./machine.ts";
+import {
+  machineRoutines,
+  moveRoutine,
+  Routines,
+  type RoutinesJson,
+} from "./routines.ts";
 import type { Store } from "./state.ts";
 
 const targets: Target[] = [
@@ -57,8 +67,11 @@ test("an action reads only its machine again, so a machine that hangs does not h
       target.id !== "agent-1"
         ? fixture.list(target)
         : hang
-          ? new Promise<RoutineView[]>(() => {})
-          : Promise.resolve([{ name: "far" } as RoutineView]),
+          ? new Promise<never>(() => {})
+          : Promise.resolve({
+              routines: [{ name: "far" } as RoutineView],
+              removed: [],
+            }),
   };
   routines = new Routines(store, targets, backend);
   await routines.load();
@@ -81,9 +94,12 @@ test("an older read that ends last does not replace a newer one", async () => {
     list: (target: Target) =>
       target.id === "local"
         ? new Promise<string[]>((resolve) => reads.push(resolve)).then(
-            (names) => names.map((name) => ({ name }) as RoutineView),
+            (names) => ({
+              routines: names.map((name) => ({ name }) as RoutineView),
+              removed: [],
+            }),
           )
-        : Promise.resolve([]),
+        : Promise.resolve({ routines: [], removed: [] }),
   };
   routines = new Routines(store, targets, backend);
   const newer = routines.load();
@@ -303,9 +319,29 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       },
     ],
     ["undo", "mail-filer", "4c1d7b2"],
-    ["allow", "bike-watch", 7, "call-1"],
+    ["allow", "bike-watch", "bike-watch-r7", "call-1"],
     ["disallow", "mail-filer", "notmuch search *"],
     ["mark", "infra-guard", "restart-proxy", false],
+  ]);
+
+  // A rename takes a new name that createRoutine accepts and no routine
+  // has; a remove takes no body.
+  backend.sent.length = 0;
+  for (const to of [undefined, 7, "Mail", "-x", "bike-watch"])
+    expect(await status("storm/mail-filer/rename", { to })).toBe(400);
+  expect(await status("storm/no-such/rename", { to: "post" })).toBe(404);
+  const renamed = (await (
+    await act("storm/mail-filer/rename", { to: "mail-sorter" })
+  ).json()) as RoutinesJson;
+  expect(renamed.routines.some((r) => r.name === "mail-sorter")).toBe(true);
+  const removed = (await (
+    await act("storm/mail-sorter/remove", {})
+  ).json()) as RoutinesJson;
+  expect(removed.routines.some((r) => r.name === "mail-sorter")).toBe(false);
+  expect(removed.removed.map((r) => r.name)).toEqual(["mail-sorter"]);
+  expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
+    ["rename", "mail-filer", "mail-sorter"],
+    ["remove", "mail-sorter"],
   ]);
 });
 test("approver takes config.yaml's rule or both null, and the view shows the routine's own, else the machine's", async () => {
@@ -367,7 +403,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   } as unknown as MachineClient;
   const backend = machineRoutines(new Map([["agent-1", client]]));
   const [, remote] = targets as [Target, Target];
-  const listed = await backend.list(remote);
+  const { routines: listed } = await backend.list(remote);
   expect(listed.map((r) => r.name)).toEqual(["a", "b"]);
   // A machine whose ama predates unknown has none waiting, and one whose
   // ama predates cost has no cost yet, which the pages show as none.
@@ -399,7 +435,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.undo(remote, "a", "4c1d7b2");
   await backend.answer(remote, "a", "r3-17", true);
   await backend.answer(remote, "a", "r3-17", false);
-  await backend.allow(remote, "a", 3, "call-1");
+  await backend.allow(remote, "a", "a-r3", "call-1");
   await backend.disallow(remote, "a", "git log *");
   await backend.mark(remote, "a", "mail-7", false);
   expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
@@ -459,4 +495,52 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   // Since the machine's last answer, in the first read.
   const since = json.errors[0]?.since ?? 0;
   expect(since >= before && since <= first.at).toBe(true);
+});
+
+test("a move runs move-out, move-in, and move-out --done in turn, and undoes only a target's refusal", async () => {
+  const [storm, agent1] = targets as [Target, Target];
+  const calls: string[] = [];
+  /** A run whose step `fails` throws `err`. */
+  const runner =
+    (fails = "", err: Error = new Error("x")) =>
+    async (target: Target, args: string[], stdin = "") => {
+      const step = `${target.label} ${args.slice(2).join(" ")}`;
+      calls.push(stdin ? `${step} < ${stdin}` : step);
+      if (step === fails) throw err;
+      return args[0] === "move-out" && args.length === 4 ? "BUNDLE" : "";
+    };
+  const out = "storm --to agent-1";
+  await moveRoutine(runner(), storm, "mail", agent1);
+  expect(calls).toEqual([
+    out,
+    "agent-1 --from storm < BUNDLE",
+    `${out} --done`,
+  ]);
+
+  // The target refused before it wrote: the source keeps it, and says why.
+  calls.length = 0;
+  const refusal = new CommandFailed("no slackcli here", "", 2);
+  await expect(
+    moveRoutine(runner("agent-1 --from storm", refusal), storm, "mail", agent1),
+  ).rejects.toThrow(
+    "agent-1 refused mail, which stays on storm: no slackcli here",
+  );
+  expect(calls.at(-1)).toBe(`${out} --undo --reason - < no slackcli here`);
+
+  // A cut, an unreachable target, or a failed --done undoes nothing.
+  for (const err of [
+    new CommandFailed("half in", "", 1),
+    new Unreachable("ssh: no route"),
+  ]) {
+    calls.length = 0;
+    await expect(
+      moveRoutine(runner("agent-1 --from storm", err), storm, "mail", agent1),
+    ).rejects.toThrow("The same move finishes it.");
+    expect(calls).toHaveLength(2);
+  }
+  calls.length = 0;
+  await expect(
+    moveRoutine(runner(`${out} --done`), storm, "mail", agent1),
+  ).rejects.toThrow("agent-1 runs mail now");
+  expect(calls).toHaveLength(3);
 });

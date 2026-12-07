@@ -7,6 +7,8 @@ import {
   ROUTINE_STATES,
   recentEvents,
   routineState,
+  runAgentId,
+  runMachine,
   withShownStderr,
 } from "./routines.ts";
 
@@ -93,4 +95,23 @@ test("the view's events: the newest first decided, the run that each woke, witho
   // A long title is cut.
   const long = { ...first, title: "x".repeat(300) };
   expect(recentEvents([long], [], null)[0]?.title).toHaveLength(201);
+});
+
+test("a run before a move ran on the machine that the routine left, under its name there", () => {
+  const routine = {
+    name: "post",
+    formerNames: [
+      { name: "mail", runs: 2, since: 0, until: 1 },
+      { name: "post", runs: 5, since: 1, until: 2, machine: "agent-1" },
+    ],
+  };
+  expect([1, 3, 5, 6].map((n) => runMachine(routine, n))).toEqual([
+    "agent-1",
+    "agent-1",
+    "agent-1",
+    null,
+  ]);
+  expect(runAgentId(routine, 2)).toBe("mail-r2");
+  expect(runAgentId(routine, 5)).toBe("post-r5");
+  expect(runMachine({ name: "post" }, 1)).toBeNull();
 });

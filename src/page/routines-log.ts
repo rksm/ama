@@ -42,7 +42,7 @@ import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { toldText } from "../view/rich-text.ts";
 import type { Delivery, LogEntry, RoutineView } from "../view/routines.ts";
-import { isCommitId, routineKey } from "../view/routines.ts";
+import { isCommitId, routineKey, runMachine } from "../view/routines.ts";
 import {
   closedAddress,
   conversationAddress,
@@ -383,13 +383,12 @@ function mountLogBook(
   const shownDays = () =>
     filterLog(logBook(scoped(), narrow.matches), kept.filter, filterText);
 
-  /** The agent of a run, while its machine lists it. */
+  /** The agent of a run, while its machine lists it: the machine where it ran (runMachine). */
   function agentOf(view: RoutineView, run: number) {
     const id = view.runs.find((r) => r.n === run)?.agent;
+    const ran = (view.record && runMachine(view.record, run)) ?? view.machine;
     const infos = [...store.targets.values()].map((t) => t.info);
-    const target = store.targets.get(
-      findMachine(infos, view.machine)?.id ?? "",
-    );
+    const target = store.targets.get(findMachine(infos, ran)?.id ?? "");
     return id && target
       ? { label: target.info.label, id, agent: target.agents.get(id) }
       : undefined;

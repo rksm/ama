@@ -1,8 +1,11 @@
-// The two forms of the Routines pages (ROUTINES.org, "The pages"):
+// The three forms of the Routines pages (ROUTINES.org, "The pages"):
 //
 // - "Start routine", from the palette: the machine, the routine's name, and
 //   whether its runs start in the sandbox (D9). The server makes the routine
 //   and its keeper (D2), whose conversation then shows.
+// - "Rename routine": its new name, by the same rule. The machine moves
+//   the routine (`ama routine rename`), and the window shows it at its new
+//   address.
 // - A correction of a run's result, from the log book's "wrong": Robert's
 //   one line, and where it goes (D6, D7): the run that erred, by default,
 //   the keeper, or a new agent with a profile, a model, and an effort that
@@ -11,14 +14,20 @@
 // ESC and C-g close a form, on any page. This module adds both dialogs
 // to the page once, so no buffer holds their markup.
 
+import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { type RoutineView, routineNameError } from "../view/routines.ts";
+import {
+  type RoutineView,
+  routineAddress,
+  routineNameError,
+} from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
 import { postJson } from "./agent-panel.ts";
+import { go } from "./frame.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { routineAction } from "./routines-actions.ts";
-import { store } from "./store.ts";
+import { apply, store } from "./store.ts";
 
 function dialog(id: string, html: string): HTMLDialogElement {
   const node = document.createElement("dialog");
@@ -63,6 +72,19 @@ const startDialog = dialog(
 /** The start form's hint: the name's rule, or what is wrong with the name. */
 const hint = startDialog.querySelector("[data-hint]") as HTMLElement;
 const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
+
+const renameDialog = dialog(
+  "routine-rename-dialog",
+  `<strong>Rename routine</strong>
+  <p class="muted">ama moves its folder, its SANDBOX.yaml entry, and its record to the new name in one commit, and its listener starts again under it. Its past runs and its keeper keep their old names. It refuses while a run or the keeper is open.</p>
+  <label>Name <input type="text" name="name" maxlength="24" spellcheck="false" autocomplete="off" /></label>
+  <p class="muted" data-hint></p>
+  <div class="panel-row">
+    <button type="submit" value="rename">Rename</button>
+    <button type="submit" value="cancel">Cancel</button>
+  </div>`,
+);
+const renameHint = renameDialog.querySelector("[data-hint]") as HTMLElement;
 
 const correctDialog = dialog(
   "routine-correct-dialog",
@@ -141,6 +163,67 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   } catch (err) {
     echo(`Could not start ${name}: ${errorMessage(err)}`);
   }
+});
+
+/** The rename that the open form asks for: its routine, and the window that shows it after. */
+let renaming: {
+  root: HTMLElement;
+  view: RoutineView;
+  signal: AbortSignal;
+} | null = null;
+
+/**
+ * Asks for a new name of the routine, with its name filled in, renames it
+ * on its machine, and shows it at its new address in the window of `root`.
+ * A refusal of the machine shows as the action's error.
+ */
+export function renameRoutine(
+  root: HTMLElement,
+  view: RoutineView,
+  signal: AbortSignal,
+): void {
+  const name = field<HTMLInputElement>(renameDialog, "name");
+  name.value = view.name;
+  renameHint.textContent = NAME_RULE;
+  renaming = { root, view, signal };
+  signal.addEventListener("abort", () => {
+    if (renaming?.signal === signal) renameDialog.close();
+  });
+  renameDialog.showModal();
+  name.select();
+}
+
+renameDialog.querySelector("form")?.addEventListener("submit", (e) => {
+  const ask = renaming;
+  if ((e.submitter as HTMLButtonElement | null)?.value !== "rename" || !ask)
+    return;
+  const to = field<HTMLInputElement>(renameDialog, "name").value.trim();
+  const bad =
+    to === ask.view.name ? `${to} is its name already.` : routineNameError(to);
+  if (bad) {
+    // The dialog stays open with what is wrong.
+    e.preventDefault();
+    renameHint.textContent = bad;
+    return;
+  }
+  void (async () => {
+    const { root, view, signal } = ask;
+    echo(`Renaming ${view.name} to ${to}…`, false, signal);
+    try {
+      const json = await postJson<RoutinesJson>(
+        `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/rename`,
+        { to },
+        signal,
+      );
+      // The new address finds the routine at once, before the stream
+      // brings the routines to every view.
+      apply({ type: "routines", routines: json });
+      echo(`Renamed ${view.name} to ${to}`, false, signal);
+      go(root, routineAddress({ machine: view.machine, name: to }));
+    } catch (err) {
+      echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+    }
+  })();
 });
 
 /** The correction that the open form sends. */

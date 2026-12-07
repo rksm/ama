@@ -1098,6 +1098,86 @@ async function openInApp(
   child.unref();
 }
 
+/**
+ * How long `ama routine move` waits for the dashboard: longer than the
+ * server's own limits of its steps over SSH (moveRoutine), of which
+ * move-in takes up to 5 minutes, as it runs the routine's watch script.
+ */
+const MOVE_DEADLINE_MS = 15 * 60_000;
+
+/**
+ * `ama routine move NAME --to MACHINE [--from MACHINE] [--url URL]`: asks
+ * the dashboard, which reaches both machines, to move the routine
+ * (src/server/routines.ts, moveRoutine). Without --from, the routine's
+ * machine is the one machine whose routines have NAME. Returns the exit
+ * code.
+ */
+export async function routineMove(
+  args: string[],
+  env: Record<string, string | undefined>,
+): Promise<number> {
+  try {
+    if (env.AMA_ROUTINE_OUTBOX)
+      throw new Failure("a run cannot move its routine", 1);
+    const options = {
+      to: { type: "string" },
+      from: { type: "string" },
+      url: { type: "string" },
+    } as const;
+    let parsed: ReturnType<
+      typeof parseArgs<{ options: typeof options; allowPositionals: true }>
+    >;
+    try {
+      parsed = parseArgs({ args, options, allowPositionals: true });
+    } catch (err) {
+      throw new Failure((err as Error).message, 2);
+    }
+    const [name, ...extra] = parsed.positionals;
+    const { to } = parsed.values;
+    if (!name || extra.length > 0 || !to)
+      throw new Failure("give the routine's name and --to MACHINE", 2);
+    const { url } = connection(parsed.values, env);
+    let from = parsed.values.from;
+    if (from === undefined) {
+      const json = (await call(new URL("/api/routines", url))) as {
+        routines: { name: string; machine: string }[];
+      };
+      const machines = json.routines
+        .filter((r) => r.name === name)
+        .map((r) => r.machine);
+      if (machines.length !== 1)
+        throw new Failure(
+          machines.length > 0
+            ? `${name} is on ${machines.join(" and ")}: give --from MACHINE`
+            : `no machine of the dashboard at ${url.origin} has a routine ${name}`,
+          1,
+        );
+      from = machines[0] as string;
+    }
+    const path = `/api/routines/${encodeURIComponent(from)}/${encodeURIComponent(name)}/move`;
+    const deadline = AbortSignal.timeout(MOVE_DEADLINE_MS);
+    try {
+      await call(new URL(path, url), {
+        ...post(url, { to }),
+        timeout: false,
+        signal: deadline,
+      });
+    } catch (err) {
+      if (!deadline.aborted) throw err;
+      throw new Failure(
+        `the dashboard did not end the move within ${MOVE_DEADLINE_MS / 60_000} minutes, and it may still run: the same command finishes it`,
+        1,
+      );
+    }
+    console.log(`${name}: moved from ${from} to ${to}, which runs it now.`);
+    return 0;
+  } catch (err) {
+    if (!(err instanceof Failure)) throw err;
+    console.error(`ama routine move: ${err.message}`);
+    return err.exitCode;
+  }
+}
+
 /** A POST of `body`. The server takes an action only as JSON with an Origin that matches its Host. */
 function post(url: URL, body: unknown): RequestInit {
   return {

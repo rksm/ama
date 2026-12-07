@@ -10,13 +10,18 @@
 // sandbox. It is on, on trial, and one tick has checked it. This process points HOME,
 // AMA_CONFIG, and AMA_ROUTINES_DIR at the session's folder, so the
 // dashboard's machine commands read nothing of Robert's.
+//
+// A second session stands in for another machine, yonder, as in
+// test/keys-machines.ts: its "SSH" is `env` with folders of its own, so
+// the last test moves errand there through the dashboard.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFile, chmod, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FAKE_HARNESS } from "../src/runner/fake.ts";
 import { createRoutine } from "../src/runner/routines/files.ts";
 import { SELF } from "../src/runner/units.ts";
+import type { Target } from "../src/server/machine.ts";
 import type { RoutinesJson } from "../src/server/routines.ts";
 import {
   js,
@@ -33,6 +38,9 @@ import {
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
+const yonder = fakeSession("keys-yonder");
+/** Yonder's config, which names a bot for messages only once a test adds it. */
+const yonderConfig = join(yonder.dir, "config.yaml");
 
 setDefaultTimeout(CHECK_MS);
 
@@ -93,7 +101,42 @@ beforeAll(async () => {
   await appendFile(join(repo, "SANDBOX.yaml"), "errand:\n  sandbox: off\n");
   await routine("commit", "errand", "--sandbox");
   await routine("tick");
-  dashboard = await startTestDashboard(session);
+  // Yonder can run errand, but for a bot: a test session never reaches
+  // Telegram, so the bot that a test adds has a stand-in token.
+  await writeFile(
+    yonderConfig,
+    `profiles:\n  routine-fake:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\n`,
+  );
+  const yonderBin = join(yonder.dir, "bin");
+  await mkdir(yonderBin);
+  await writeFile(
+    join(yonderBin, "ama"),
+    `#!/bin/sh\nexec ${SELF.map((w) => JSON.stringify(w)).join(" ")} "$@"\n`,
+  );
+  await chmod(join(yonderBin, "ama"), 0o755);
+  await mkdir(join(yonder.dir, "ama-run"));
+  await writeFile(
+    join(yonder.dir, "ama-run", "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+  const yonderTarget: Target = {
+    id: "yonder",
+    label: "yonder",
+    session: yonder.name,
+    ssh: [
+      "env",
+      `HOME=${yonder.dir}`,
+      `AMA_STATE_DIR=${join(yonder.dir, "ama-state")}`,
+      `AMA_RUNTIME_DIR=${join(yonder.dir, "ama-run")}`,
+      `AMA_CONFIG=${yonderConfig}`,
+      `AMA_ROUTINES_DIR=${join(yonder.dir, "routines")}`,
+      `PATH=${yonderBin}:${process.env.PATH ?? ""}`,
+    ],
+  };
+  dashboard = await startTestDashboard(session, 0, [yonderTarget]);
   base = dashboard.url.href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
 }, 60_000);
@@ -102,6 +145,7 @@ afterAll(async () => {
   await stopChrome();
   await dashboard?.stop();
   await session.stop();
+  await yonder.stop();
 }, 30_000);
 
 test("the Ledger and the log book show the machine's routine, and pause, run, and the trial work from the page", async () => {
@@ -210,9 +254,12 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await js(
     `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
   );
+  // The record opens the run before its agent resumes and gets the line,
+  // so the page's word after the machine's answer is the sign.
   await slowly(
-    `fetch("/api/routines").then((r) => r.json()).then((j) => j.routines.find((v) => v.name === "errand")?.record?.openRun === 1)`,
+    `document.getElementById("echo").textContent.includes("Sent the correction of run 1")`,
   );
+  expect((await routineView())?.record?.openRun).toBe(1);
 
   // What the corrected run writes into memory.md is "Learned", and u undoes it.
   await finish(1, "run echo 'tidy the desk' >> memory.md");
@@ -359,3 +406,111 @@ test("allow for this routine, a mark of an unknown action, and apply of a script
     "#!/bin/sh\necho new\n",
   );
 }, 240_000);
+
+// After the tests of errand, since it renames errand.
+test("a rename from the page moves the routine on the machine, and its runs from before still open", async () => {
+  await load(new URL("routines/local/errand", base).href);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "errand"`,
+  );
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-rename");
+  await press("RET");
+  await until(`document.getElementById("routine-rename-dialog").open`);
+  await type("errands");
+  await press("RET");
+  await slowly(`location.pathname === "/routines/local/errands"`);
+  const view = await routineView("errands");
+  expect(view?.record?.formerNames?.map((f) => f.name)).toEqual(["errand"]);
+  expect(view?.runs.map((r) => r.agent)).toContain("errand-r1");
+  expect(await routineView()).toBeUndefined();
+  const repo = process.env.AMA_ROUTINES_DIR ?? "";
+  expect(await Bun.$`git -C ${repo} ls-tree --name-only HEAD`.text()).toContain(
+    "errands\n",
+  );
+
+  // The log book's "open run" of a run from before the rename opens its
+  // agent, which keeps the old name.
+  await load(new URL("routines/log#routine=local/errands", base).href);
+  const ran = `${LOG} #rows .entry.k-run [data-act='open-run']`;
+  await until(`document.querySelector("${ran}")`);
+  await js(`document.querySelector("${ran}").click()`);
+  await until(`/\\/errand-r\\d+$/.test(location.pathname)`);
+
+  // The old address says where the routine went.
+  await load(new URL("routines/local/errand", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("errand is now errands")`,
+  );
+});
+
+// Last, since it moves errands to yonder.
+test("move asks for the machine and a yes, shows yonder's refusal, and then moves the routine there", async () => {
+  const echoes = (part: string) =>
+    slowly(
+      `document.getElementById("echo").textContent.includes(${JSON.stringify(part)})`,
+    );
+  /** Moves errands to yonder from its page, through the palette and the confirm. */
+  async function move(): Promise<void> {
+    await load(new URL("routines/local/errands", base).href);
+    await until(
+      `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
+    );
+    await js(
+      `document.querySelector('${OPENED} [data-command="move-routine"]').click()`,
+    );
+    await until(`document.getElementById("palette").open`);
+    expect(
+      await js<string>(`document.getElementById("palette-input").placeholder`),
+    ).toBe("Move errands from local to");
+    await type("yonder");
+    await press("RET");
+    await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+    expect(await text("#confirm-question")).toBe(
+      "Move the routine errands to yonder?",
+    );
+    expect(await text("dialog:has(#confirm-question)")).toContain(
+      "The conversations of its past runs stay on local",
+    );
+    await press("y");
+  }
+
+  // Yonder has no bot yet, so it refuses, and errands stays here.
+  await move();
+  await echoes("yonder refused errands, which stays on local");
+  expect(await text("#echo")).toContain("no way to send a message");
+  expect(await js<string>("location.pathname")).toBe("/routines/local/errands");
+  expect((await routineView("errands"))?.machine).toBe("local");
+
+  const token = join(yonder.dir, "bot-token");
+  await writeFile(token, "1:stand-in\n");
+  await appendFile(
+    yonderConfig,
+    `routines:\n  telegram:\n    token-file: ${token}\n    chat: 1\n`,
+  );
+  // Yonder runs the watch script once, and an earlier test made it print
+  // what is no event.
+  await move();
+  await echoes("errands's watch script fails on this machine: not-json");
+  const repo = process.env.AMA_ROUTINES_DIR ?? "";
+  await writeFile(join(repo, "errands", "watch"), "#!/bin/sh\n");
+  await routine("commit", "errands");
+  await move();
+  await slowly(`location.pathname === "/routines/yonder/errands"`);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
+  );
+  const moved = await routineView("errands");
+  expect(moved?.machine).toBe("yonder");
+  expect(moved?.record?.formerNames?.at(-1)?.machine).toBe("local");
+  expect(
+    await Bun.$`git -C ${join(yonder.dir, "routines")} ls-tree --name-only HEAD`.text(),
+  ).toContain("errands\n");
+
+  // The old address says where the routine went.
+  await load(new URL("routines/local/errands", base).href);
+  await until(
+    `document.querySelector("${OPENED}")?.textContent.includes("errands is now on yonder")`,
+  );
+}, 120_000);

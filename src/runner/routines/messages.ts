@@ -57,10 +57,12 @@ import {
   dayOf,
   type LogEntry,
   logAddress,
+  type Named,
   type RoutineRun,
   routineAddress,
   runAgentId,
   type TellReason,
+  wasNamed,
 } from "../../view/routines.ts";
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
@@ -74,6 +76,7 @@ import {
   readLines,
   readRoutineRecord,
   readRuns,
+  recordDirOf,
   routineStateDir,
   routinesStateDir,
   withLock,
@@ -119,7 +122,7 @@ const DAY = 24 * 60 * 60_000;
 const MOST_DAYS = 7;
 
 /** One line of the journal: where a message goes, or the result of a send. */
-type JournalLine =
+export type JournalLine =
   | {
       id: string;
       at: number;
@@ -183,6 +186,12 @@ export async function tellRobert(
     await settleUnknown(ctx.session, ctx.env, lines, now);
     const decisions = lines.filter(isDecision);
     const failed = failedSends(lines);
+    // The routine's names over time: a key that it used under a former
+    // name counts as used.
+    const own: Named = {
+      ...(await readRoutineRecord(ctx.state)),
+      name: ctx.name,
+    };
     // A run fails once, also when the tick takes it again after a crash.
     // The callers key a question and a change by what caused it.
     const key =
@@ -192,7 +201,10 @@ export async function tellRobert(
         : null);
     if (
       key !== null &&
-      decisions.some((d) => d.routine === ctx.name && d.key === key)
+      decisions.some(
+        (d) =>
+          d.key === key && d.routine !== null && wasNamed(own, d.routine, d.at),
+      )
     )
       return;
     // As the tick reads the settings: as of the repo's last commit (P27), so
@@ -248,7 +260,7 @@ export async function tellRobert(
         : body;
     const error = await deliver(
       post.send,
-      withLink(named, routineLink(post.settings.dashboard, ctx.name, message)),
+      withLink(named, routineLink(post.settings.dashboard, own, message)),
     );
     await addLines(dir, JOURNAL, [
       error === null
@@ -262,6 +274,88 @@ export async function tellRobert(
       error ?? undefined,
     );
   });
+}
+
+/**
+ * The routine's lines of the machine's journal, for its move to another
+ * machine (machine-move.ts): its messages under each of its names, and
+ * their results, so that its keys there tell nothing twice. A message that
+ * this machine's digest told already, held or failed, comes as one that
+ * no digest tells, without its result.
+ */
+export async function journalOf(
+  session: string,
+  env: Env,
+  own: Named,
+): Promise<JournalLine[]> {
+  const dir = journalDir(session, env);
+  return withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const decisions = lines.filter(isDecision);
+    const failed = failedSends(lines);
+    const ids = new Set(
+      decisions
+        .filter((d) => d.routine !== null && wasNamed(own, d.routine, d.at))
+        .map((d) => d.id),
+    );
+    const told = new Set(
+      decisions
+        .slice(0, digestedUntil(decisions, failed))
+        .filter((d) => d.to === "digest" || failed.has(d.id))
+        .map((d) => d.id),
+    );
+    return lines.flatMap((l) =>
+      !ids.has(l.id)
+        ? []
+        : !told.has(l.id)
+          ? [l]
+          : isDecision(l)
+            ? [{ ...l, to: "none" as const }]
+            : [],
+    );
+  });
+}
+
+/**
+ * Adds a moved routine's journal lines (journalOf) at the end of this
+ * machine's journal, each once, so that this machine's next digest tells
+ * those that no digest told yet. Throws for a line that is no journal
+ * line, before it writes.
+ */
+export async function addJournal(
+  session: string,
+  env: Env,
+  moved: unknown[],
+): Promise<void> {
+  for (const line of moved)
+    if (!isJournalLine(line))
+      throw new Error(`no line of a journal: ${JSON.stringify(line)}`);
+  const dir = journalDir(session, env);
+  await withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const known = new Set(lines.map((l) => JSON.stringify(l)));
+    const added = (moved as JournalLine[]).filter(
+      (l) => !known.has(JSON.stringify(l)),
+    );
+    if (added.length > 0) await addLines(dir, JOURNAL, added);
+  });
+}
+
+/** Whether a moved line is a journal's line, as far as the journal's readers need. */
+export function isJournalLine(v: unknown): v is JournalLine {
+  if (typeof v !== "object" || v === null) return false;
+  const l = v as Record<string, unknown>;
+  if (typeof l.id !== "string" || !Number.isFinite(l.at)) return false;
+  if ("result" in l)
+    return ["sent", "failed", "unknown"].includes(l.result as string);
+  return (
+    ["chat", "digest", "none"].includes(l.to as string) &&
+    (l.routine === null || typeof l.routine === "string") &&
+    typeof l.why === "string" &&
+    typeof l.text === "string" &&
+    (l.key === null || typeof l.key === "string") &&
+    (l.run === null || Number.isSafeInteger(l.run))
+  );
 }
 
 /** The machine's place for the digest: its session, its repo, and its environment. */
@@ -280,7 +374,10 @@ export async function sendDigest(
   const routines: { name: string; state: string }[] = [];
   let time = "";
   for (const name of await listRecords(m.session, m.env)) {
-    routines.push({ name, state: routineStateDir(m.session, name, m.env) });
+    routines.push({
+      name,
+      state: routineStateDir(m.session, name, m.env),
+    });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
     const named = settings?.tell.at === "digest" ? settings.tell.time : "";
@@ -298,25 +395,25 @@ export async function sendDigest(
     // Once a day, also after a digest that failed or that a crash cut (F15).
     const newest = digests.at(-1);
     if (newest && dayOf(newest.at) === dayOf(now)) return;
-    // From the last digest that went out or had nothing to tell, so that a
-    // failed one loses nothing, but at most MOST_DAYS back. The held
-    // messages go by the journal's order, which the lock keeps, and the
-    // runs by their time.
-    const last = digests.findLast((d) => d.to === "none" || !failed.has(d.id));
+    // From the last digest that went out or had nothing to tell, but at
+    // most MOST_DAYS back. The held messages go by the journal's order,
+    // and the runs by their time.
+    const after = digestedUntil(decisions, failed);
+    const last = decisions[after - 1];
     const from = Math.max(
       last?.at ?? (digests[0]?.at ?? now) - DAY,
       now - MOST_DAYS * DAY,
     );
-    const after = last ? decisions.indexOf(last) + 1 : 0;
     const held = decisions.slice(after).flatMap((d) =>
       d.at < now - MOST_DAYS * DAY || d.why === "digest" || d.routine === null
         ? []
         : d.to === "digest"
-          ? [{ routine: d.routine, text: toldText(d.why, d.text) }]
+          ? [{ routine: d.routine, at: d.at, text: toldText(d.why, d.text) }]
           : failed.has(d.id)
             ? [
                 {
                   routine: d.routine,
+                  at: d.at,
                   text: join([
                     toldText(d.why, d.text),
                     plain(" (could not go out then)"),
@@ -360,7 +457,7 @@ export async function sendDigest(
  */
 async function digestText(
   routines: { name: string; state: string }[],
-  held: { routine: string; text: RichText }[],
+  held: { routine: string; at: number; text: RichText }[],
   from: number,
 ): Promise<RichText | null> {
   const lines: RichText[] = [];
@@ -380,7 +477,9 @@ async function digestText(
     const log = (await readLines<LogEntry>(state, LOG, 500)).filter(
       (e) => e.at >= from && (e.kind === "asks" || e.kind === "unknown"),
     );
-    const told = held.filter((h) => h.routine === name);
+    // A message held under a former name is the routine's too.
+    const named: Named = { ...record, name };
+    const told = held.filter((h) => wasNamed(named, h.routine, h.at));
     for (const r of open)
       waits.push(`- ${name} run ${r.n} asks: ${r.line ?? ""}`.trim());
     for (const e of log) {
@@ -459,8 +558,13 @@ async function settleUnknown(
     cut.map((d) => ({ id: d.id, at: now, result: "unknown" })),
   );
   for (const d of cut) {
-    if (d.routine !== null)
-      await logTold(routineStateDir(session, d.routine, env), d, "unknown");
+    // The routine may have a new name since, or be removed: then only the
+    // journal keeps the send.
+    const dir =
+      d.routine === null
+        ? null
+        : await recordDirOf(session, d.routine, d.at, env);
+    if (dir) await logTold(dir, d, "unknown");
   }
 }
 
@@ -486,6 +590,18 @@ function logTold(
 }
 
 const isDecision = (l: JournalLine): l is Decision => "to" in l;
+
+/**
+ * Where the decisions that a digest told end: after the last digest that
+ * went out or had nothing to tell, so that a failed one loses nothing. The
+ * journal's order, which its lock keeps, says what came before it.
+ */
+function digestedUntil(decisions: Decision[], failed: Set<string>): number {
+  const last = decisions.findLast(
+    (d) => d.why === "digest" && (d.to === "none" || !failed.has(d.id)),
+  );
+  return last ? decisions.indexOf(last) + 1 : 0;
+}
 /** The IDs of the sends that Telegram or the network failed. */
 const failedSends = (lines: JournalLine[]) =>
   new Set(
@@ -507,7 +623,7 @@ const countsToLimit = (d: Decision) =>
  */
 export function routineLink(
   dashboard: string | null,
-  routine: string,
+  routine: Named,
   message: { why: TellReason; run: number | null },
 ): string | null {
   if (dashboard === null) return null;
@@ -516,7 +632,7 @@ export function routineLink(
     return (
       dashboard + conversationAddress(machine, runAgentId(routine, message.run))
     );
-  return dashboard + routineAddress({ machine, name: routine });
+  return dashboard + routineAddress({ machine, name: routine.name });
 }
 
 /** The message cut to Telegram's limit, with the link on a line of its own after it. */

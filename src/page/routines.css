@@ -297,8 +297,8 @@
     color: inherit;
     border-color: currentColor;
   }
-  /* A command without a key, such as the approver's pick until Robert binds one. */
-  .switch kbd:empty {
+  /* A command without a key, such as the approver's pick or rename until Robert binds one. */
+  :is(.switch, .mode-line) kbd:empty {
     display: none;
   }
   .section {
