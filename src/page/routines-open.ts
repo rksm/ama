@@ -5,28 +5,42 @@
 // last 7 days by stage with the reasons of each drop, the last checks with
 // the reason of each that did not run, the script changes that wait for
 // Robert with the approver's verdict (P21), the outside actions of unknown
-// outcome, which ask whether they happened (P8), its sandbox entry, what it
-// may do by itself, whose rules of may.run Robert can take out (P10), its
-// file, its memory, and its keeper.
+// outcome, which ask whether they happened (P8), its events, its sandbox
+// entry, what it may do by itself, whose rules of may.run Robert can take
+// out (P10), its file, its memory, and its keeper.
 //
-// It is a page module as frame.ts says. The buffer holds the routine's key;
-// the routine is the store's. Each view has its selection, over the lines
-// that RET opens something from, and its keys, the Ledger's (ROUTINES).
+// The events are those that wait, with what they wait for, and then the
+// newest that the gate decided on, with what it made of each. The view's
+// rows of those carry no line, which can be several kB: RET on any event
+// fetches its line, one way for all, and shows it under the event, and RET
+// again folds it. An event that woke a run then has a line of its own
+// below, whose RET opens the run. A check's row shows the end of its
+// stderr.
+//
+// It is a page module as frame.ts says. The buffer holds the routine's key
+// and the event lines that it fetched; the routine is the store's. Each
+// view has its selection, over the lines that RET opens something from,
+// its open events, and its keys, the Ledger's (ROUTINES).
 
 import type { Change } from "../server/state.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
+  CHECKS_LISTED,
   type CheckLine,
+  EVENTS_LISTED,
+  type EventLine,
+  type EventRow,
   keeperId,
   logAddress,
   missingLimits,
   type RoutineView,
-  waitNote,
 } from "../view/routines.ts";
 import {
   closedAddress,
   conversationAddress,
   findMachine,
 } from "../view/view.ts";
+import { getJson } from "./agent-panel.ts";
 import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
@@ -57,7 +71,6 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import {
-  batchNote,
   clock,
   dollars,
   funnel,
@@ -65,6 +78,7 @@ import {
   span,
   sum,
   totalLine,
+  waitsFor,
   weekCost,
 } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
@@ -89,20 +103,44 @@ const MARKUP = `
 </header>
 <main id="body"></main>`;
 
-/** How many checks the page lists by themselves; the rest is one line. */
-const CHECKS = 12;
 /** After this long and this many runs on trial, the page suggests turning the trial off (D26). */
 const TRIAL_DAYS = 14;
 const TRIAL_RUNS = 10;
 const DAY = 86_400_000;
 
+/** An event's line as the buffer fetched it: the line, the fetch that runs, or why it failed. */
+type Fetched = { line: EventLine } | { reading: true } | { error: string };
+
 /** Opens the buffer of an opened routine (frame.ts, Open). */
-export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
+export function openRoutine(
+  address: URL,
+  bufferSignal: AbortSignal,
+): BufferHandle {
   const [, , machine = "", name = ""] = address.pathname
     .split("/")
     .map(decodeURIComponent);
   const key = `${machine}/${name}`;
-  const views = new Set<{ changed(change?: Change): void }>();
+  const views = new Set<{
+    changed(change?: Change): void;
+    render(): void;
+  }>();
+  /** The lines of the events that a view opened, by ID: an event's line never changes. */
+  const lines = new Map<string, Fetched>();
+
+  /** Fetches the line of an event once, and renders every view when it comes. */
+  function readLine(id: string): void {
+    if (lines.has(id) && !("error" in (lines.get(id) as Fetched))) return;
+    lines.set(id, { reading: true });
+    const url = `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/event?id=${encodeURIComponent(id)}`;
+    getJson<{ line: EventLine }>(url, bufferSignal)
+      .then(
+        ({ line }) => lines.set(id, { line }),
+        (err) => lines.set(id, { error: errorMessage(err) }),
+      )
+      .finally(() => {
+        if (!bufferSignal.aborted) for (const view of views) view.render();
+      });
+  }
 
   function view(
     root: HTMLElement,
@@ -114,6 +152,8 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const body = find("body");
+    /** The events whose line this view shows, by ID. */
+    const opened = new Set<string>();
     // The log book beside shows this routine (D4), once the frame mounted
     // this view: a change of the windows now would mount it again.
     queueMicrotask(() => {
@@ -149,6 +189,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         funnelSection(view, now),
         changes(view),
         unknown(view),
+        events(view, now),
         checks(view, now),
         sandbox(view),
         files(view),
@@ -199,9 +240,8 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         ),
       ];
       const missing = missingLimits(s);
-      const wait = waitNote(view) ?? batchNote(view, Date.now());
       const total = totalLine(view);
-      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${wait ? `<p class="notice">${esc(wait)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 
     function trial(view: RoutineView, now: number): string {
@@ -280,8 +320,14 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
         quiet = [];
       };
       for (const c of [...view.checks].reverse()) {
-        if (lines.length >= CHECKS) break;
-        if (c.outcome === "ok" && c.events === c.seen && c.woke === null) {
+        if (lines.length >= CHECKS_LISTED) break;
+        // A check that wrote to stderr is never quiet: its row shows it.
+        if (
+          c.outcome === "ok" &&
+          c.events === c.seen &&
+          c.woke === null &&
+          !c.stderr
+        ) {
           quiet.push(c);
           continue;
         }
@@ -294,7 +340,114 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     }
 
     function checkLine(c: CheckLine, now: number): string {
-      return `<div class="check line${c.outcome === "ok" ? "" : ` ${c.outcome}`}" data-key="check ${c.at}"${c.woke === null ? "" : ` data-run="${c.woke}"`}><span class="t">${esc(clock(c.at, now))}</span><span>${checkText(c)}</span></div>`;
+      const stderr = c.stderr
+        ? `<pre class="diff stderr" title="The end of what the watch script wrote to stderr"><span class="dim">stderr </span>${esc(c.stderr)}</pre>`
+        : "";
+      return `<div class="check line${c.outcome === "ok" ? "" : ` ${c.outcome}`}" data-key="check ${c.at}"${c.woke === null ? "" : ` data-run="${c.woke}"`}><span class="t">${esc(clock(c.at, now))}</span><span>${checkText(c)}${stderr}</span></div>`;
+    }
+
+    /**
+     * The events: those that wait, under what they wait for, then the
+     * newest that the gate decided on, newest first.
+     */
+    function events(view: RoutineView, now: number): string {
+      const r = view.record;
+      if (!r) return "";
+      const waiting: EventRow[] = [...r.waiting, ...r.pending];
+      const decided = [...view.events].reverse();
+      const note = waitsFor(view, now, keeperOpen(view));
+      const what = [
+        waiting.length ? `${waiting.length} waiting` : "",
+        // The machine lists only the newest EVENTS_LISTED.
+        decided.length >= EVENTS_LISTED
+          ? `the newest ${decided.length} decided`
+          : decided.length
+            ? `${decided.length} decided`
+            : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const rows = [
+        ...waiting.map((e) => eventRow(view, e, true, now)),
+        ...decided.map((e) => eventRow(view, e, false, now)),
+      ];
+      return `<h2 class="section">Events${what ? ` <span class="what">${what}</span>` : ""}</h2>${note ? `<p class="wait-note">${note.held ? `<span class="asks">${esc(note.text)}.</span>` : `${esc(note.text)}.`}</p>` : ""}${rows.join("") || `<p class="empty">No event yet.</p>`}`;
+    }
+
+    /** What the gate made of an event: a word, and what follows its title. */
+    function fateOf(
+      e: EventRow,
+      waits: boolean,
+    ): { word: string; note: string } {
+      const label = (l: string | null) => (l ? `triage: ${esc(l)}` : "");
+      switch (e.fate.kind) {
+        case "triage":
+          return { word: "waits", note: "for the triage" };
+        case "waits":
+          // One of the newest that waits no more woke a run older than
+          // those that the view holds.
+          return {
+            word: waits ? "waits" : "passed",
+            note: label(e.fate.label),
+          };
+        case "woke":
+          return {
+            word: "woke",
+            note: [`run ${e.fate.run}`, label(e.fate.label)]
+              .filter(Boolean)
+              .join(" · "),
+          };
+        case "dropped":
+          return { word: "dropped", note: esc(e.fate.reason) };
+        case "triaged":
+          return { word: "triaged", note: label(e.fate.label) };
+        case "seen":
+          return { word: "seen", note: "" };
+      }
+    }
+
+    /**
+     * An event's row, with its line under it while it is open, and then,
+     * for one that woke a run, the line that opens the run.
+     */
+    function eventRow(
+      view: RoutineView,
+      e: EventRow,
+      waits: boolean,
+      now: number,
+    ): string {
+      const { word, note } = fateOf(e, waits);
+      const extra = [note, e.source === "watch" ? "" : e.source]
+        .filter(Boolean)
+        .join(" · ");
+      const open = opened.has(e.id);
+      const fetched = open ? lines.get(e.id) : undefined;
+      const line = !fetched
+        ? ""
+        : "line" in fetched
+          ? `<pre class="diff event-line">${esc(JSON.stringify(fetched.line, null, 2))}</pre>`
+          : "error" in fetched
+            ? `<span class="detail bad">${esc(fetched.error)}</span>`
+            : `<span class="detail dim">Reading the event…</span>`;
+      const row = `<div class="check event line${waits ? " waits" : ""}${open ? " open" : ""}" data-key="event ${esc(e.id)}" data-event="${esc(e.id)}"><span class="t">${esc(clock(e.at, now))}</span><span><span class="what">${word}</span> ${e.urgent ? `<b class="bad">urgent</b> ` : ""}${esc(e.title)}${extra ? ` <span class="dim">· ${extra}</span>` : ""}${line}</span></div>`;
+      if (!open || e.fate.kind !== "woke") return row;
+      const n = e.fate.run;
+      const run = view.runs.find((r) => r.n === n);
+      const said = run
+        ? `${esc(run.verdict ?? "open")}${run.line ? `: ${esc(run.line)}` : ""}`
+        : "older than the newest runs";
+      return `${row}<div class="check event-run line" data-key="event-run ${esc(e.id)}" data-run="${n}"><span class="t">↳ run ${n}</span><span>${said} <button type="button" class="seg" data-act="open-run">open run</button></span></div>`;
+    }
+
+    /** RET on an event: shows its line, fetched once, or folds it. */
+    function toggleEvent(id: string): void {
+      if (opened.delete(id)) {
+        render();
+        return;
+      }
+      opened.add(id);
+      readLine(id);
+      render();
     }
 
     function sandbox(view: RoutineView): string {
@@ -440,6 +593,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
           `.line[data-key="${CSS.escape(line)}"]`,
         );
         if (line === "keeper") void talkToKeeper(root, view, signal);
+        else if (el?.dataset.event !== undefined) toggleEvent(el.dataset.event);
         else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
         else if (el?.dataset.may) void takeOut(view, el.dataset.may);
         else if (el?.dataset.unknown) {
@@ -508,14 +662,27 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     body.addEventListener(
       "click",
       (e) => {
-        const button = (e.target as Element).closest<HTMLElement>(
-          "button[data-act]",
-        );
+        const target = e.target as Element;
+        const button = target.closest<HTMLElement>("button[data-act]");
+        // A click on an event shows or folds its line, but not one that
+        // selects text in the line.
+        const event = target.closest<HTMLElement>(".event[data-event]");
+        if (
+          !button &&
+          event?.dataset.event !== undefined &&
+          !target.closest("pre") &&
+          getSelection()?.isCollapsed !== false
+        ) {
+          toggleEvent(event.dataset.event);
+          return;
+        }
         const el = button?.closest<HTMLElement>(".line");
         const view = routineOf(key);
         if (!button || !el || !view) return;
         const { act } = button.dataset;
-        if (act === "take-out" && el.dataset.may)
+        if (act === "open-run" && el.dataset.run)
+          openRunOf(view, Number(el.dataset.run));
+        else if (act === "take-out" && el.dataset.may)
           void takeOut(view, el.dataset.may);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
           answerChange(view, el.dataset.change, act === "apply");
@@ -529,6 +696,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
     );
 
     const hooks = {
+      render,
       changed(change?: Change) {
         if (change?.type === "routines" || change?.type === "agents") render();
         if (change?.type === "config")

@@ -2795,7 +2795,8 @@ export const ROUTINES = [
     commands: [
       {
         name: "open-routine",
-        label: "Open routine, or the run or keeper that the line names",
+        label:
+          "Open routine, the run or keeper that the line names, or an event's line",
         keys: ["RET"],
       },
       {

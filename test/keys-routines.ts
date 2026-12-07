@@ -538,3 +538,66 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
   expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
   expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });
+
+test("an opened routine lists the events that wait and the newest decided, RET shows an event's line and opens the run that it woke, and a check shows its stderr", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  const events = `${OPENED} .event`;
+  await until(`document.querySelectorAll("${events}").length === 7`);
+  // Those that wait first, then the newest decided, newest first.
+  expect(await keysOf(events)).toEqual([
+    "event msg-8820",
+    "event msg-8821",
+    "event msg-8818",
+    "event msg-8813",
+    "event msg-8812",
+    "event msg-8811",
+    "event msg-8807",
+  ]);
+  const row = (id: string) =>
+    text(`${OPENED} .event[data-event="${id}"]`).then((t) =>
+      (t ?? "").replace(/\s+/g, " "),
+    );
+  expect(await text(OPENED)).toContain("1 event waits for the batch until");
+  expect(await row("msg-8820")).toContain(
+    "waits Vertrag Hausrat 2027 · triage: contract",
+  );
+  expect(await row("msg-8821")).toContain(
+    "waits Kontoauszug November · for the triage",
+  );
+  expect(await row("msg-8818")).toContain(
+    "dropped 50 % auf alles: nur heute · advert",
+  );
+  expect(await row("msg-8812")).toContain(
+    "woke Rechnung Stadtwerke November · run 31 · triage: invoice",
+  );
+  expect(await row("msg-8811")).toContain(
+    "triaged Sparkasse Newsletter Dezember · triage: none",
+  );
+
+  // The quiet check with stderr has a row of its own.
+  expect(await text(`${OPENED} .check.line:has(.stderr)`)).toContain(
+    "fastmail: token expires in 6 days",
+  );
+
+  // RET fetches the event's line, and shows the run that it woke below.
+  await js(
+    `document.querySelector('${OPENED} [data-event="msg-8812"]').click()`,
+  );
+  await until(`document.querySelector("${OPENED} .event-line")`);
+  expect(await text(`${OPENED} .event-line`)).toContain(
+    '"from": "rechnung@stadtwerke.example"',
+  );
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
+  await press("RET");
+  await until(`!document.querySelector("${OPENED} .event-line")`);
+  await press("RET");
+  await until(`document.querySelector("${OPENED} .event-line")`);
+  await press("n");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event-run msg-8812"]);
+  expect(await text(`${OPENED} .event-run .t`)).toBe("↳ run 31");
+  expect(await text(`${OPENED} .event-run`)).toContain(
+    "done: Filed 2 documents",
+  );
+  await press("RET");
+  await until(`location.pathname.endsWith("/mail-filer-r31")`);
+});

@@ -3,9 +3,14 @@
 // rights and prints one JSON object per line. An exit with 0 is a check
 // that worked, also with no line. Another exit, a line that is no JSON
 // object or has no ID, more than 60 s, more than 1 MB, or more than 500
-// events is a failed check.
+// events is a failed check. Each check keeps the end of the script's
+// stderr, also one that worked, for the check's line on the pages.
 
-import type { CheckFailure, EventLine } from "../../view/routines.ts";
+import {
+  type CheckFailure,
+  type EventLine,
+  STDERR_KEPT,
+} from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 
 export const CHECK_LIMITS = {
@@ -14,9 +19,11 @@ export const CHECK_LIMITS = {
   events: 500,
 };
 
-export type CheckResult =
-  | { ok: true; lines: EventLine[]; ms: number }
-  | { ok: false; failure: { kind: CheckFailure; detail: string }; ms: number };
+/** A check's result, with the end of its stderr, or "" when it wrote none. */
+export type CheckResult = { ms: number; stderr: string } & (
+  | { ok: true; lines: EventLine[] }
+  | { ok: false; failure: { kind: CheckFailure; detail: string } }
+);
 
 /** Runs the program `file` in `cwd`, and reads its lines as events. */
 export async function runCheck(
@@ -26,10 +33,15 @@ export async function runCheck(
   limits = CHECK_LIMITS,
 ): Promise<CheckResult> {
   const started = Date.now();
+  // Only stderr's end is kept, and read for as long as the script runs: a
+  // program that the script left behind may hold stderr open for good.
+  let errTail = "";
+  const stderr = () => errTail.trim().slice(-STDERR_KEPT);
   const fail = (kind: CheckFailure, detail: string): CheckResult => ({
     ok: false,
     failure: { kind, detail },
     ms: Date.now() - started,
+    stderr: stderr(),
   });
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
@@ -57,9 +69,6 @@ export async function runCheck(
         : (err as Error).message,
     );
   }
-  // Only stderr's end is kept, and read for as long as the script runs: a
-  // program that the script left behind may hold stderr open for good.
-  let errTail = "";
   const errReader = child.stderr.getReader();
   const decoder = new TextDecoder();
   const errDone = (async () => {
@@ -111,15 +120,28 @@ export async function runCheck(
     return fail("timeout", `it ran longer than ${limits.ms / 1000} s`);
   if (over === "too-big")
     return fail("too-big", `it printed more than ${limits.bytes} bytes`);
-  if (code !== 0) {
-    const tail = errTail.trim().split("\n").slice(-3).join("\n");
-    const why = code === null ? "a signal ended it" : `exit ${code}`;
-    return fail("exit", tail ? `${why}: ${tail.slice(-500)}` : why);
-  }
+  if (code !== 0)
+    return fail("exit", code === null ? "a signal ended it" : `exit ${code}`);
   const text = Buffer.concat(chunks).toString("utf8");
   const parsed = parseLines(text, limits.events);
   if ("kind" in parsed) return fail(parsed.kind, parsed.detail);
-  return { ok: true, lines: parsed, ms: Date.now() - started };
+  return {
+    ok: true,
+    lines: parsed,
+    ms: Date.now() - started,
+    stderr: stderr(),
+  };
+}
+
+/**
+ * A failed check as one text, for the log book, the messages, and the
+ * rehearsal: its kind, its detail, and the last 3 lines of its stderr.
+ */
+export function failureText(
+  result: Extract<CheckResult, { ok: false }>,
+): string {
+  const tail = result.stderr.split("\n").slice(-3).join("\n");
+  return `${result.failure.kind}: ${result.failure.detail}${tail ? `: ${tail}` : ""}`;
 }
 
 /** The events of a script's or the inbox's text, or why they break the contract. */

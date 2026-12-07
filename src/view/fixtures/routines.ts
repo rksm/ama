@@ -14,6 +14,7 @@ import {
   type RoutineRun,
   type RoutineSettings,
   type RoutineView,
+  recentEvents,
   routineState,
   weekOf,
 } from "../routines.ts";
@@ -79,6 +80,118 @@ function event(
     planned: at - 1_000,
     line: { id, title, ...extra },
     fate,
+  };
+}
+
+/** A mail's line, as mail-filer's watch script prints it: a few kB with the mail's text. */
+function mailLine(from: string, text: string): Record<string, unknown> {
+  return {
+    from,
+    to: "robert@example.org",
+    folder: "INBOX",
+    attachments: text.includes("PDF") ? ["document.pdf"] : [],
+    text,
+  };
+}
+
+/**
+ * Each routine's events.jsonl, oldest first: the lines that the tick
+ * wrote at the gate. The events that woke a run say "waits" here, as the
+ * tick writes them; only the run's file knows the run (recentEvents).
+ */
+export function fixtureEvents(now: number): Record<string, RoutineEvent[]> {
+  return {
+    "mail-filer": [
+      event(
+        "msg-8807",
+        "Ihre Bestellung wurde versandt",
+        now - 5 * HOUR,
+        { kind: "dropped", reason: "shipping notice" },
+        mailLine("versand@shop.example", "Ihre Bestellung 4471 ist unterwegs."),
+      ),
+      event(
+        "msg-8811",
+        "Sparkasse Newsletter Dezember",
+        now - 2 * HOUR - 5 * MIN,
+        { kind: "triaged", label: "none" },
+        mailLine("news@sparkasse.example", "Die Zinsen steigen. ".repeat(20)),
+      ),
+      event(
+        "msg-8812",
+        "Rechnung Stadtwerke November",
+        now - 2 * HOUR,
+        { kind: "waits", label: "invoice" },
+        mailLine(
+          "rechnung@stadtwerke.example",
+          "Guten Tag, anbei Ihre Rechnung für November als PDF. Betrag: 84,20 €, fällig am 15.12.",
+        ),
+      ),
+      event(
+        "msg-8813",
+        "Steuerbescheid 2025",
+        now - 2 * HOUR,
+        { kind: "waits", label: "tax" },
+        mailLine(
+          "poststelle@finanzamt.example",
+          "Ihr Bescheid für 2025 als PDF.",
+        ),
+      ),
+      event(
+        "msg-8818",
+        "50 % auf alles: nur heute",
+        now - 30 * MIN,
+        { kind: "dropped", reason: "advert" },
+        mailLine("deals@shop.example", "Nur heute!"),
+      ),
+      event("msg-8820", "Vertrag Hausrat 2027", now - 4 * MIN, {
+        kind: "waits",
+        label: "contract",
+      }),
+    ],
+    "bike-watch": [
+      event(
+        "kleinanzeigen-2702",
+        "Cube Nuroad Pro 58, olive, 520 €",
+        now - 5 * DAY,
+        { kind: "waits", label: "match" },
+        { price: 520, place: "Leipzig" },
+      ),
+      event(
+        "kleinanzeigen-2871",
+        "Cube Nuroad Pro, 58 cm, olive, 450 €",
+        now - 3 * DAY,
+        { kind: "waits", label: "match" },
+        { price: 450, place: "Neukölln" },
+      ),
+      event(
+        "kleinanzeigen-2901",
+        "Canyon Grail, 56 cm, 1200 €",
+        now - 25 * HOUR,
+        { kind: "dropped", reason: "over 900 €" },
+        { price: 1200, place: "Potsdam", drop: "over 900 €" },
+      ),
+      event(
+        "kleinanzeigen-2902",
+        "Cube Nuroad Race, 58 cm, 1900 €",
+        now - 25 * HOUR,
+        { kind: "dropped", reason: "over 900 €" },
+        { price: 1900, place: "Berlin", drop: "over 900 €" },
+      ),
+      event(
+        "kleinanzeigen-2950",
+        "Cube Nuroad, 54 cm, black, 380 €",
+        now - 6 * HOUR,
+        { kind: "triaged", label: "no" },
+        { price: 380, place: "Pankow" },
+      ),
+    ],
+    // Its runs are older than the run files that the view reads.
+    "rss-digest": [
+      event("post-9", "Older post 9", now - 30 * HOUR, {
+        kind: "waits",
+        label: null,
+      }),
+    ],
   };
 }
 
@@ -183,6 +296,7 @@ function view(
     sandbox: DEFAULT_SANDBOX,
     record: r,
     checks: [],
+    events: recentEvents(fixtureEvents(now)[name] ?? [], runs, r),
     runs,
     log: [],
     memory: null,
@@ -271,10 +385,26 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
       runs: 31,
       use: { day: dayOf(now), runs: 1, week: weekOf(now), dollars: 0.2 },
       waiting: [
-        event("msg-8820", "Vertrag Hausrat 2027", now - 4 * MIN, {
-          kind: "waits",
-          label: "contract",
-        }),
+        event(
+          "msg-8820",
+          "Vertrag Hausrat 2027",
+          now - 4 * MIN,
+          { kind: "waits", label: "contract" },
+          mailLine(
+            "vertrag@versicherung.example",
+            "Ihr neuer Vertrag für 2027 als PDF.",
+          ),
+        ),
+      ],
+      // The triage's failed call left it for the next tick (P24).
+      pending: [
+        event(
+          "msg-8821",
+          "Kontoauszug November",
+          now - 2 * MIN,
+          { kind: "triage" },
+          mailLine("konto@bank.example", "Ihr Kontoauszug liegt bereit."),
+        ),
       ],
     }),
     {
@@ -296,7 +426,14 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
               passed: 2,
               woke: 31,
             }
-          : c,
+          : // A quiet check whose script warned on stderr.
+            i === 66
+            ? {
+                ...c,
+                stderr:
+                  "notmuch: Warning: 2 messages without a Message-ID header, skipped\nfastmail: token expires in 6 days",
+              }
+            : c,
       ),
       log: [
         ...mailRuns.map((r) => logRun("mail-filer", r)),
@@ -488,8 +625,9 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
               outcome: "failed",
               failure: {
                 kind: "exit",
-                detail: "exit 1: kubectl: connection refused",
+                detail: "exit 1",
               },
+              stderr: "kubectl: connection refused",
               events: 0,
               seen: 0,
             }
