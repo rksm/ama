@@ -122,6 +122,69 @@ test("extractCallCommands covers every harness shell tool and legacy Codex exec 
   ).toEqual([]);
 });
 
+test("extractShellCommands counts both rtk / direnv exec and the commands they call", () => {
+  expect(extractShellCommands("rtk git status --short")).toEqual([
+    "rtk",
+    "git status",
+  ]);
+  expect(extractShellCommands("rtk -v --skip-env git -C /repo diff")).toEqual([
+    "rtk",
+    "git diff",
+  ]);
+  expect(extractShellCommands("rtk rg foo src/")).toEqual(["rtk", "rg"]);
+  expect(extractShellCommands("rtk proxy -- git log -n 5")).toEqual([
+    "rtk",
+    "git log",
+  ]);
+  expect(extractShellCommands("rtk bypass bun test")).toEqual([
+    "rtk",
+    "bun test",
+  ]);
+  expect(extractShellCommands('rtk run -c "just check && bun test"')).toEqual([
+    "rtk",
+    "just check",
+    "bun test",
+  ]);
+  expect(extractShellCommands('rtk run --command="cargo clippy"')).toEqual([
+    "rtk",
+    "cargo clippy",
+  ]);
+  expect(
+    extractShellCommands('rtk err --shell bash "cargo check && cargo test"'),
+  ).toEqual(["rtk", "cargo check", "cargo test"]);
+  expect(extractShellCommands("rtk test cargo test")).toEqual([
+    "rtk",
+    "cargo test",
+  ]);
+  // RTK's own meta subcommands count only `rtk`.
+  expect(extractShellCommands("rtk gain")).toEqual(["rtk"]);
+  expect(extractShellCommands("rtk discover")).toEqual(["rtk"]);
+  expect(extractShellCommands("rtk --version")).toEqual(["rtk"]);
+
+  // `direnv exec <dir> <cmd>...` counts both `direnv exec` and the inner command.
+  expect(extractShellCommands("direnv exec . just check")).toEqual([
+    "direnv exec",
+    "just check",
+  ]);
+  expect(
+    extractShellCommands(
+      'direnv exec /tmp/proj bash -c "just fmt && just check"',
+    ),
+  ).toEqual(["direnv exec", "just fmt", "just check"]);
+  expect(extractShellCommands("direnv exec . rtk git status")).toEqual([
+    "direnv exec",
+    "rtk",
+    "git status",
+  ]);
+  expect(extractShellCommands("rtk direnv exec . just test")).toEqual([
+    "rtk",
+    "direnv exec",
+    "just test",
+  ]);
+  expect(extractShellCommands("direnv allow")).toEqual(["direnv allow"]);
+  expect(extractShellCommands("direnv exec .")).toEqual(["direnv exec"]);
+});
+
 test("programOf returns the leading program name", () => {
   expect(programOf("git status")).toBe("git");
   expect(programOf("rg")).toBe("rg");
