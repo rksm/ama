@@ -278,6 +278,13 @@
   .check.skipped {
     color: var(--dim);
   }
+  /* What the events wait for, in the colours of the Ledger's third line:
+     plain for the normal course, .asks for what holds them. */
+  .wait-note {
+    margin: 8px 2ch;
+    color: var(--dim);
+    font-size: 13px;
+  }
   /* An event, which RET opens, and the line under an open one that names
      the run that it woke. */
   .event {

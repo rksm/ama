@@ -370,7 +370,7 @@ export function openRoutine(
         ...waiting.map((e) => eventRow(view, e, true, now)),
         ...decided.map((e) => eventRow(view, e, false, now)),
       ];
-      return `<h2 class="section">Events${what ? ` <span class="what">${what}</span>` : ""}</h2>${note ? `<p class="notice">${esc(note)}.</p>` : ""}${rows.join("") || `<p class="empty">No event yet.</p>`}`;
+      return `<h2 class="section">Events${what ? ` <span class="what">${what}</span>` : ""}</h2>${note ? `<p class="wait-note">${note.held ? `<span class="asks">${esc(note.text)}.</span>` : `${esc(note.text)}.`}</p>` : ""}${rows.join("") || `<p class="empty">No event yet.</p>`}`;
     }
 
     /** What the gate made of an event: a word, and what follows its title. */

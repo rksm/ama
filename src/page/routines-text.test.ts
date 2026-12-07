@@ -3,6 +3,7 @@ import { fixtureRoutines } from "../view/fixtures/routines.ts";
 import type {
   RoutineEvent,
   RoutineRecord,
+  RoutineRun,
   RoutineSettings,
   RoutineView,
 } from "../view/routines.ts";
@@ -146,36 +147,47 @@ test("the events that wait say what they wait for", () => {
   const routines = fixtureRoutines(now);
   const named = (name: string) =>
     structuredClone(routines.find((r) => r.name === name)) as RoutineView;
-  // rss-digest's limit, and mail-filer's batch.
-  expect(waitsFor(named("rss-digest"), now, false)).toBe(
-    "4 events wait: 2 of 2 runs today",
+  // A limit, the open keeper, and a run's question hold them (held); the
+  // batch, the pause, a run, and the triage are the normal course.
+  const says = (text: string, held = false) => ({ text, held });
+  expect(waitsFor(named("rss-digest"), now, false)).toEqual(
+    says("4 events wait: 2 of 2 runs today", true),
   );
   const mail = named("mail-filer");
-  expect(waitsFor(mail, now, false)).toMatch(
+  expect(waitsFor(mail, now, false)?.text).toMatch(
     /^1 event waits for the batch until .*; 1 event waits for the triage at the next tick$/,
   );
+  // The batch comes before the keeper.
+  expect(waitsFor(mail, now, true)?.held).toBe(false);
   const record = mail.record as RoutineRecord;
   const { pending } = record;
   record.pending = [];
   record.openRun = 32;
-  expect(waitsFor(mail, now, false)).toBe(
-    "1 event waits for the end of run 32",
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the end of run 32"),
+  );
+  record.openRun = 31;
+  (mail.runs.find((r) => r.n === 31) as RoutineRun).verdict = "needs-you";
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the end of run 31, which asks you", true),
   );
   record.openRun = null;
   // Past the batch, the open keeper holds the run (tick.ts, keeperHolds).
-  expect(waitsFor(mail, now + 3_600_000, true)).toBe(
-    "1 event waits for the keeper to close",
+  expect(waitsFor(mail, now + 3_600_000, true)).toEqual(
+    says("1 event waits for the keeper to close", true),
   );
-  expect(waitsFor(mail, now + 3_600_000, false)).toBe(
-    "1 event waits for the next tick",
+  expect(waitsFor(mail, now + 3_600_000, false)).toEqual(
+    says("1 event waits for the next tick"),
   );
   record.paused = { since: now, until: null };
-  expect(waitsFor(mail, now, false)).toBe("1 event waits for the pause's end");
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the pause's end"),
+  );
   record.paused = null;
   record.waiting = [];
   record.pending = pending;
-  expect(waitsFor(mail, now, false)).toBe(
-    "1 event waits for the triage at the next tick",
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits for the triage at the next tick"),
   );
   record.pending = [];
   expect(waitsFor(mail, now, false)).toBeNull();
