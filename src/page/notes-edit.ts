@@ -26,7 +26,7 @@
 import { type Org, parseOrg, type TodoWords } from "../shared/org.ts";
 import type { AcceptRequest } from "../view/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
-import { measureField } from "./avy-ui.ts";
+import { blurEditor, editorTopOf, focusEditor } from "./edit-place.ts";
 import { ACCEPT_BUTTON } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import type { Anchor } from "./notes-document.ts";
@@ -147,26 +147,11 @@ export function createEdit(options: {
   }
 
   /** The window's top of the character at `pos` in the editor's copy, or of its line. */
-  function topOf(editor: TextEditor, pos: number): number {
-    const line = editor.org?.lineAt(pos);
-    if (!line) return editor.box.getBoundingClientRect().top;
-    const [from, to] = line.part;
-    const { rangeOf } = measureField(editor.box);
-    const range =
-      pos < to
-        ? rangeOf([pos, pos + 1])
-        : pos > from
-          ? rangeOf([pos - 1, pos])
-          : null;
-    return (range?.getClientRects()[0] ?? line.element.getBoundingClientRect())
-      .top;
-  }
+  const topOf = (editor: TextEditor, pos: number): number =>
+    editorTopOf(editor, pos) ?? editor.box.getBoundingClientRect().top;
 
   /** Scrolls the editor's text until the place `pos` stands `y` pixels below the document's top. */
   function scrollTo(editor: TextEditor, pos: number, y: number): void {
-    // The copy, where topOf measures, follows the field's own scroll only
-    // at its scroll event, as after a move of the cursor: it catches up first.
-    editor.scrollTop = editor.box.scrollTop;
     editor.scrollTop +=
       topOf(editor, pos) - docEl.getBoundingClientRect().top - y;
   }
@@ -284,6 +269,7 @@ export function createEdit(options: {
     const { editor } = edit;
     clearTimeout(edit.pause);
     edit = null;
+    blurEditor(host);
     editor.reset();
     editor.destroy();
     host.replaceChildren();
@@ -302,10 +288,7 @@ export function createEdit(options: {
   function focus(): void {
     const box = edit?.editor.box;
     if (!box || !options.mayFocus()) return;
-    // A modal dialog that gave the focus back from a key's handler leaves
-    // the field without typed text (AGENTS.md, "Lessons"): a blur mends it.
-    box.blur();
-    box.focus({ preventScroll: true });
+    focusEditor(box);
   }
 
   return {
