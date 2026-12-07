@@ -460,7 +460,7 @@ export async function applyChange(
     const unchanged = underFolders && working === (await blob("HEAD"));
     const made = await commitApart(
       repo,
-      path,
+      [path],
       message,
       env,
       async (own, temp) => {

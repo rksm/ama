@@ -462,11 +462,11 @@ const COMMANDS: Record<string, Command> = {
     // Only Robert renames a routine: its runs' walls name its folder.
     refuseRun(env, "rename its routine");
     const moved = await renameRoutine(m, from, to);
-    const keeper = moved.agents.at(-1);
+    const kept = [...moved.runs, ...(moved.keeper ? [moved.keeper] : [])];
     console.log(
       [
         `${to}: renamed from ${from}${moved.commit ? ` in ${moved.commit}` : ""}. Its record, its ${SANDBOX_FILE} entry, and its webhook's address moved with it, and the next tick starts its listener under the new name.`,
-        `The conversations of its past runs and of its old keeper keep their IDs (${agentsText(moved.agents)}). Talking to its keeper starts ${keeperId(to)}${keeper ? `, and ${keeper} stays as it is` : ""}.`,
+        `${kept.length ? `The conversations of its past runs and of its old keeper keep their IDs (${agentsText(kept)}). ` : ""}Talking to its keeper starts ${keeperId(to)}${moved.keeper ? `, and ${moved.keeper} stays as it is` : ""}.`,
         `Change by hand what names ${from} outside ama: a program that calls ama routine event ${from}, and a path to ${join(m.repo, from)}, also in the routine's own scripts.`,
       ].join("\n"),
     );
@@ -486,7 +486,11 @@ const COMMANDS: Record<string, Command> = {
       [
         `${name}: removed${moved.commit ? ` in ${moved.commit}` : ""}, and its listener stopped. Its folder is gone, with what git does not track in it, such as state/.${moved.commit ? ` git -C ${m.repo} revert ${moved.commit} brings back what git tracked.` : ""}`,
         `ama keeps its record aside in ${moved.record}: its cost still counts on the stats page, and the name ${name} is free.`,
-        `The conversations of its runs and of its keeper stay until you forget them with ama agent forget, since ama no longer forgets them by the routine's keep times: ${agentsText(moved.agents)}. A new routine ${name} needs ${keeperId(name)} forgotten first.`,
+        ...(moved.runs.length || moved.keeper
+          ? [
+              `The conversations of its runs and of its keeper stay until you forget them with ama agent forget, since ama no longer forgets them by the routine's keep times: ${agentsText([...moved.runs, ...(moved.keeper ? [moved.keeper] : [])])}.${moved.keeper ? ` A new routine ${name} needs ${moved.keeper} forgotten first.` : ""}`,
+            ]
+          : []),
         `A program that calls ama routine event ${name} now fails.`,
       ].join("\n"),
     );

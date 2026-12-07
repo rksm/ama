@@ -111,7 +111,7 @@ export async function commitStaged(
  */
 export async function commitApart(
   repo: string,
-  paths: string | string[],
+  paths: string[],
   message: string,
   env: Env,
   stage: (own: { index: string }, folder: string) => Promise<void>,
@@ -130,7 +130,7 @@ export async function commitApart(
       await git(repo, ["commit-tree", tree, "-p", head, "-m", message], env)
     ).trim();
     await git(repo, ["update-ref", "HEAD", commit, head], env);
-    await git(repo, ["reset", "--quiet", "--", ...[paths].flat()], env);
+    await git(repo, ["reset", "--quiet", "--", ...paths], env);
     return (await git(repo, ["rev-parse", "--short", commit], env)).trim();
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -145,7 +145,7 @@ export function commitText(
   message: string,
   env: Env,
 ): Promise<string | null> {
-  return commitApart(repo, path, message, env, async (own) => {
+  return commitApart(repo, [path], message, env, async (own) => {
     const blob = await git(repo, ["hash-object", "-w", "--stdin"], env, {
       input: text,
     });

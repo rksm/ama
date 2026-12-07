@@ -77,8 +77,10 @@ export interface Moved {
   commit: string | null;
   /** The record's folder now. */
   record: string;
-  /** The IDs of the routine's runs from before the move, and of its keeper. */
-  agents: string[];
+  /** The IDs of the routine's runs from before the move. */
+  runs: string[];
+  /** Its keeper of the old name, when that agent exists. */
+  keeper: string | null;
 }
 
 /**
@@ -387,7 +389,7 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
       await rename(join(m.repo, from), join(m.repo, to));
     await fixWorking(m, from, to);
     const record = await readRoutineRecord(target);
-    const agents = oldAgents(record, from);
+    const agents = await oldAgents(m, record, from);
     if (record && record.name !== to) {
       record.formerNames = [
         ...(record.formerNames ?? []),
@@ -409,7 +411,7 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
       text: `Renamed from ${from} to ${to}.`,
     });
     await rm(join(target, MOVE), { force: true });
-    return { commit, record: target, agents };
+    return { commit, record: target, ...agents };
   }
 
   const { name, at } = move;
@@ -446,16 +448,22 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
   return {
     commit: record?.removed?.commit ?? (await lastCommit(m, name)),
     record: aside,
-    agents: oldAgents(record, name),
+    ...(await oldAgents(m, record, name)),
   };
 }
 
-/** The agents of the routine's runs under the name `name`, and of its keeper of that name. */
-function oldAgents(record: RoutineRecord | null, name: string): string[] {
+/** The agents of the routine's runs under the name `name`, and its keeper of that name if it exists. */
+async function oldAgents(
+  m: Machine,
+  record: RoutineRecord | null,
+  name: string,
+): Promise<{ runs: string[]; keeper: string | null }> {
   const runs = Array.from({ length: record?.runs ?? 0 }, (_, i) =>
     runAgentId(record as RoutineRecord, i + 1),
-  );
-  return [...runs.filter((id) => id.startsWith(`${name}-r`)), keeperId(name)];
+  ).filter((id) => id.startsWith(`${name}-r`));
+  const keeper = keeperId(name);
+  const exists = await shownRecord(m.session, keeper, m.env);
+  return { runs, keeper: exists ? keeper : null };
 }
 
 /** The newest commit that touched `path`, such as a removal's, or null. */
