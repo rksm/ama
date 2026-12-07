@@ -198,7 +198,26 @@ export interface CheckLine {
   urgent: number;
   /** The run that this tick started, or null. */
   woke: number | null;
+  /** The end of what the watch script wrote to stderr, when it wrote any (at most STDERR_KEPT characters). */
+  stderr?: string;
 }
+
+/** How much of the end of a check's stderr its line keeps. */
+export const STDERR_KEPT = 500;
+
+/**
+ * An event as the opened routine's page lists it: without its line, which
+ * can be several kB, and which the page fetches when Robert opens the event.
+ */
+export type EventRow = Pick<
+  RoutineEvent,
+  "id" | "title" | "urgent" | "source" | "at" | "fate"
+>;
+
+/** How many of a routine's newest events its view lists (RoutineView.events). */
+export const EVENTS_LISTED = 20;
+/** How much of an event's title a listed row keeps. */
+const TITLE_KEPT = 200;
 
 // ---------------------------------------------------------------------------
 // ama's record of a routine
@@ -486,6 +505,11 @@ export interface RoutineView {
   record: RoutineRecord | null;
   /** The newest checks, newest last. */
   checks: CheckLine[];
+  /**
+   * The newest events that the gate decided on, newest last, without the
+   * events that still wait, which the record holds (recentEvents).
+   */
+  events: EventRow[];
   /** The newest runs, newest last. */
   runs: RoutineRun[];
   /** The newest entries of the log book, newest last. */
@@ -602,6 +626,44 @@ export function waitNote(view: RoutineView): string | null {
   const r = view.record;
   if (view.state !== "waiting" || !r) return null;
   return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
+}
+
+/**
+ * The rows of the newest `most` events of events.jsonl (`lines`, oldest
+ * first), newest last. An event's last line wins, as a resume with --skip
+ * drops an event that passed. An event that passed shows the run that it
+ * woke, which only the run's file names. The events that still wait are
+ * left out: the record lists them with their lines.
+ */
+export function recentEvents(
+  lines: RoutineEvent[],
+  runs: RoutineRun[],
+  record: RoutineRecord | null,
+  most = EVENTS_LISTED,
+): EventRow[] {
+  const woke = new Map<string, EventFate>();
+  for (const run of runs) for (const e of run.events) woke.set(e.id, e.fate);
+  const taken = new Set(
+    [...(record?.waiting ?? []), ...(record?.pending ?? [])].map((e) => e.id),
+  );
+  const rows: EventRow[] = [];
+  for (let i = lines.length - 1; i >= 0 && rows.length < most; i--) {
+    const e = lines[i];
+    if (!e || taken.has(e.id)) continue;
+    taken.add(e.id);
+    rows.push({
+      id: e.id,
+      title:
+        e.title.length > TITLE_KEPT
+          ? `${e.title.slice(0, TITLE_KEPT)}…`
+          : e.title,
+      urgent: e.urgent,
+      source: e.source,
+      at: e.at,
+      fate: (e.fate.kind === "waits" && woke.get(e.id)) || e.fate,
+    });
+  }
+  return rows.reverse();
 }
 
 /** The ID of a routine's keeper (D2): fixed, so that one start starts one keeper (F1). */

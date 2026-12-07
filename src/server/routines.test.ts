@@ -117,6 +117,30 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   expect(await status("storm/mail-filer/run", {})).toBe(200);
 });
 
+test("GET event answers one event's line, which the list leaves out, and checks the routine and the ID", async () => {
+  routines = new Routines(store, targets, fixtureRoutinesBackend());
+  await routines.load();
+  const get = async (name: string, id: string | null) => {
+    const query = id === null ? "" : `?id=${encodeURIComponent(id)}`;
+    const res = await routines?.event(
+      new Request(`http://127.0.0.1/api/routines/storm/${name}/event${query}`),
+      { machine: "storm", name },
+    );
+    return { status: res?.status, json: await res?.json() };
+  };
+  // One that waits, and one that the gate dropped.
+  expect((await get("mail-filer", "msg-8820")).json.line.from).toBe(
+    "vertrag@versicherung.example",
+  );
+  expect((await get("mail-filer", "msg-8807")).json.line.title).toBe(
+    "Ihre Bestellung wurde versandt",
+  );
+  expect((await get("mail-filer", "msg-0")).status).toBe(502);
+  expect((await get("mail-filer", null)).status).toBe(400);
+  expect((await get("mail-filer", "a\nb")).status).toBe(400);
+  expect((await get("no-such", "msg-8807")).status).toBe(404);
+});
+
 test("start, keeper, correct, undo, answer, allow, disallow, and mark check their bodies, and reach the backend", async () => {
   const backend = fixtureRoutinesBackend();
   routines = new Routines(store, targets, backend);
@@ -231,6 +255,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       if (down) throw new Error("agent-1 does not answer");
       if (args[1] === "list")
         return `${JSON.stringify({ name: "a" })}\n${JSON.stringify({ name: "b" })}\n`;
+      if (args[1] === "show") return JSON.stringify({ id: stdin, x: 1 });
       return args.includes("json")
         ? JSON.stringify({ keeper: "a-keeper" })
         : "";
@@ -245,6 +270,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   expect(listed[0]?.unknown).toEqual([]);
   expect(listed[0]?.cost.since).toBeNull();
   expect(listed[0]?.files).toEqual([]);
+  expect(listed[0]?.events).toEqual([]);
   await backend.pause(remote, "a", 5);
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);
@@ -270,6 +296,10 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.allow(remote, "a", 3, "call-1");
   await backend.disallow(remote, "a", "git log *");
   await backend.mark(remote, "a", "mail-7", false);
+  expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
+    id: "msg 1; rm",
+    x: 1,
+  });
   expect(calls.slice(1)).toEqual([
     ["routine", "pause", "a", "--until", "5"],
     ["routine", "pause", "a"],
@@ -298,9 +328,10 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "allow", "a-r3", "--request", "call-1"],
     ["routine", "disallow", "a", "-"],
     ["routine", "mark", "a", "mail-7", "not-done"],
+    ["routine", "show", "a", "--event", "-"],
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
-  expect(stdins).toEqual(["it is; wrong", "again", "git log *"]);
+  expect(stdins).toEqual(["it is; wrong", "again", "git log *", "msg 1; rm"]);
 
   routines = new Routines(store, [remote], backend);
   const before = Date.now();

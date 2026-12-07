@@ -12,6 +12,7 @@
 
 import { errorMessage } from "../shared/errors.ts";
 import {
+  type EventLine,
   type RoutineView,
   routineNameError,
   runAgentId,
@@ -40,6 +41,8 @@ export interface RoutinesJson {
  */
 export interface RoutinesBackend {
   list(target: Target): Promise<RoutineView[]>;
+  /** The line of one event as the script or the inbox gave it, which the list leaves out. */
+  event(target: Target, name: string, id: string): Promise<EventLine>;
   /** Robert's pause (P9), until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
   /** The end of a pause, with or without a catch-up of the events that waited (P9). */
@@ -110,10 +113,12 @@ const AGENT_MS = 300_000;
 /**
  * The fields that a machine whose ama predates them leaves out, until its
  * live sync brings them: no outside action waits there, its cost is not
- * known yet, and "o" offers only the routine's folder.
+ * known yet, "o" offers only the routine's folder, and the opened routine
+ * lists only the events that wait.
  */
-const OLDER: Pick<RoutineView, "unknown" | "cost" | "files"> = {
+const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   unknown: [],
+  events: [],
   files: [],
   cost: {
     since: null,
@@ -166,6 +171,11 @@ export function machineRoutines(
         .filter((line) => line.trim())
         .map((line) => ({ ...OLDER, ...JSON.parse(line) }) as RoutineView);
     },
+    // The ID is the script's text, so it goes on stdin.
+    event: async (target, name, id) =>
+      JSON.parse(
+        await routine(target, ["show", name, "--event", "-"], id),
+      ) as EventLine,
     pause: (target, name, until) =>
       action(target, [
         "pause",
@@ -368,6 +378,33 @@ export class Routines {
   async respond(req: Request): Promise<Response> {
     if (req.method !== "GET") return errorResponse(405, "Method not allowed");
     return Response.json(await this.load());
+  }
+
+  /** GET /api/routines/:machine/:name/event?id=ID: the line of one event of a routine, as { line }. */
+  async event(
+    req: Request,
+    params: { machine: string; name: string },
+  ): Promise<Response> {
+    if (req.method !== "GET") return errorResponse(405, "Method not allowed");
+    const target = findMachine(this.targets, params.machine);
+    if (!target) return errorResponse(404, `No machine ${params.machine}`);
+    if (
+      !this.json.routines.some(
+        (r) => r.machine === target.label && r.name === params.name,
+      )
+    )
+      return errorResponse(404, `No routine ${params.name} on ${target.label}`);
+    // An ID of the watch script is one line (check.ts, parseLines).
+    const id = new URL(req.url).searchParams.get("id") ?? "";
+    if (!isText(id, 1000) || /[\n\r]/.test(id))
+      return errorResponse(400, "id must be an event's ID");
+    try {
+      return Response.json({
+        line: await this.backend.event(target, params.name, id),
+      });
+    } catch (err) {
+      return errorResponse(502, errorMessage(err));
+    }
   }
 
   /** POST /api/routines/:machine/:name/:action, with the action's fields in the body, after checkAction. */

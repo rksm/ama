@@ -317,6 +317,7 @@ async function tickOn(
         );
       else failure = `${result.failure.kind}: ${result.failure.detail}`;
       check = checkLine(planned, now, ms);
+      if (result.stderr) check.stderr = result.stderr;
       if (!result.ok) {
         check.outcome = "failed";
         check.failure = result.failure;

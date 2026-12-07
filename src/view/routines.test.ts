@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { fixtureRoutines } from "./fixtures/routines.ts";
+import { fixtureEvents, fixtureRoutines } from "./fixtures/routines.ts";
 import {
   failureWait,
   quietDays,
   ROUTINE_STATES,
+  recentEvents,
   routineState,
 } from "./routines.ts";
 
@@ -41,4 +42,40 @@ test("a day's quiet line counts the new events and the drops", () => {
   const days = quietDays(bike?.checks ?? []);
   expect(days.length).toBeGreaterThan(0);
   expect(days.reduce((n, d) => n + d.dropped, 0)).toBe(2);
+});
+
+test("the view's events: the newest first decided, the run that each woke, without those that wait", () => {
+  const now = Date.now();
+  const all = fixtureRoutines(now);
+  const mail = all.find((r) => r.name === "mail-filer");
+  const lines = fixtureEvents(now)["mail-filer"] ?? [];
+  if (!mail) throw new Error("no mail-filer");
+  const rows = recentEvents(lines, mail.runs, mail.record);
+  // msg-8820 waits, so the record lists it; the run's file names the run of
+  // msg-8812, of which events.jsonl only says that it passed.
+  expect(rows.map((e) => [e.id, e.fate.kind])).toEqual([
+    ["msg-8807", "dropped"],
+    ["msg-8811", "triaged"],
+    ["msg-8812", "woke"],
+    ["msg-8813", "woke"],
+    ["msg-8818", "dropped"],
+  ]);
+  expect(rows[2]?.fate).toEqual({ kind: "woke", run: 31, label: "invoice" });
+  expect(rows[0]).not.toHaveProperty("line");
+  // The newest `most`, and an event's last line wins.
+  const [first] = lines;
+  if (!first) throw new Error("no event");
+  const again = {
+    ...first,
+    fate: { kind: "dropped" as const, reason: "skipped" },
+  };
+  expect(
+    recentEvents([...lines, again], [], null, 2).map((e) => [e.id, e.fate]),
+  ).toEqual([
+    ["msg-8820", { kind: "waits", label: "contract" }],
+    ["msg-8807", { kind: "dropped", reason: "skipped" }],
+  ]);
+  // A long title is cut.
+  const long = { ...first, title: "x".repeat(300) };
+  expect(recentEvents([long], [], null)[0]?.title).toHaveLength(201);
 });

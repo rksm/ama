@@ -34,6 +34,15 @@ test("a check that works prints events, or none", async () => {
   expect(kind(await check("true"))).toBe("ok");
 });
 
+test("a check keeps the end of its stderr, also one that worked", async () => {
+  expect((await check("echo 'token expires soon' >&2")).stderr).toBe(
+    "token expires soon",
+  );
+  expect((await check("true")).stderr).toBe("");
+  const long = await check("yes x | head -c 3000 | tr -d '\\n' >&2; exit 1");
+  expect(long.stderr).toBe("x".repeat(500));
+});
+
 test("each kind of failed check", async () => {
   const exit = await check("echo 'no login' >&2; exit 3");
   expect(exit.ok ? null : exit.failure).toEqual({
