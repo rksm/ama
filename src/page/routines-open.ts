@@ -133,9 +133,12 @@ export function openRoutine(
     if (lines.has(id) && !("error" in (lines.get(id) as Fetched))) return;
     lines.set(id, { reading: true });
     const url = `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/event?id=${encodeURIComponent(id)}`;
-    getJson<{ line: EventLine }>(url, bufferSignal)
+    // A read cut off after the page left gives no reply: no line, and the
+    // next open asks again.
+    getJson<{ line: EventLine } | undefined>(url, bufferSignal)
       .then(
-        ({ line }) => lines.set(id, { line }),
+        (reply) =>
+          reply ? lines.set(id, { line: reply.line }) : lines.delete(id),
         (err) => lines.set(id, { error: errorMessage(err) }),
       )
       .finally(() => {
