@@ -451,8 +451,11 @@ test("Most used shell command expands into extracted commands, toggles subcomman
   await until(
     `new URLSearchParams(location.search).get("cmdGroup") === "program"`,
   );
-  expect(await text('#rows .stat[data-key="commands"] .value')).toMatch(
-    /^git\b/,
+  expect(
+    await text('#rows .detail[data-detail="commands"] .tool-row .name'),
+  ).toBe("git");
+  expect(await text('#rows .stat[data-key="commands"] .value .second')).toBe(
+    "4 calls",
   );
 
   // Break down by harness shows clickable legend groups for both Claude and Pi.
