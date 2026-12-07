@@ -800,7 +800,7 @@ test("a run's first prompt holds the skill routine, without its front matter", (
   } as unknown as RoutineRun);
   expect(text).toStartWith(`You are run 3 of the routine bike-watch`);
   expect(text).toContain("# A run of a routine");
-  expect(text).toContain('ama routine tell bike-ad-4711 "Maybe your bike');
+  expect(text).toContain("ama routine tell bike-ad-4711 --file notes/tell.md");
   expect(text).toContain('"title": "Cube"');
   expect(text).not.toContain("description:");
 });
