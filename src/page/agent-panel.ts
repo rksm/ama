@@ -3006,6 +3006,16 @@ export function createAgentPanel(options: {
               sub.detail,
             );
           }
+          for (const t of snap.routines) {
+            if (t.unit)
+              pushLog(
+                `${t.machine} routines' timer`,
+                t.logLink,
+                "Routines",
+                t.active ? "active" : "inactive",
+                t.unit,
+              );
+          }
           for (const r of snap.runners) {
             pushLog(
               `${r.name || r.id} · runner log`,

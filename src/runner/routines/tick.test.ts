@@ -120,7 +120,15 @@ echo '{"id":"b","drop":"over 900 €"}'
 echo '{"id":"c","title":"Proxy down","urgent":true}'
 echo 'the site answered slowly' >&2`,
   );
-  await tickRoutine(m, "bike-watch", seams);
+  // The tick's log says what each tick did, and a tick that does nothing says nothing.
+  await writeSnapshot();
+  const said = async () =>
+    (await captured(() => tickRoutine(m, "bike-watch", seams), "error"))
+      .replace(/^\S+ INFO /gm, "")
+      .replace(/until \d\d:\d\d/g, "until HH:MM");
+  expect(await said()).toBe(
+    "bike-watch: check: 3 events · 3 new · dropped: over 900 € (1) · 2 passed\nbike-watch: 2 events wait: the batch until HH:MM\n",
+  );
   let r = await record();
   expect(r.waiting.map((e) => e.id)).toEqual(["a", "c"]);
   expect(r.openRun).toBeNull();
@@ -133,7 +141,9 @@ echo 'the site answered slowly' >&2`,
     join(state(), INBOX),
     '{"id":"a"}\n{"id":"d","title":"pushed"}\n',
   );
-  await tickRoutine(m, "bike-watch", seams);
+  expect(await said()).toBe(
+    "bike-watch: inbox: 2 events · 1 new · 1 passed\nbike-watch: 3 events wait: the batch until HH:MM\n",
+  );
   r = await record();
   expect(r.waiting.map((e) => e.id)).toEqual(["a", "c", "d"]);
   expect([...(await readSeen(state()))]).toEqual(["a", "b", "c"]);
@@ -192,12 +202,14 @@ echo 'the site answered slowly' >&2`,
     id: "b",
     drop: "over 900 €",
   });
+  expect(await said()).toBe("");
 });
 
 test("a failed check waits, and after the third the routine is broken and tells once", async () => {
   await routine(`every: 5m\n${LIMITS}`, "echo 'no login' >&2; exit 1");
+  let said = "";
   for (let i = 0; i < 3; i++) {
-    await tickRoutine(m, "bike-watch", seams);
+    said = await captured(() => tickRoutine(m, "bike-watch", seams), "error");
     const r = await record();
     // Make the next check due at once.
     await writeFile(
@@ -210,12 +222,25 @@ test("a failed check waits, and after the third the routine is broken and tells 
   expect(r.broken?.reason).toBe("exit: exit 1: no login");
   expect(told.length).toBe(1);
   expect(told[0]).toStartWith("broken: bike-watch broke");
+  // The third tick's log: the check with its stderr, then the log book's
+  // entry that it caused.
+  expect(said.replace(/^\S+ INFO /gm, "").split("\n")).toEqual([
+    "bike-watch: check failed: exit: exit 1: no login",
+    "bike-watch: broken: exit: exit 1: no login",
+    "",
+  ]);
 });
 
 test("a paused routine checks and keeps its events, but asks no triage", async () => {
   await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
   expect(await routineCommand(["pause", "bike-watch"], m.env)).toBe(0);
-  await tickRoutine(m, "bike-watch", seams);
+  const said = await captured(
+    () => tickRoutine(m, "bike-watch", seams),
+    "error",
+  );
+  expect(said).toContain(
+    "INFO bike-watch: 1 event waits: the routine is paused\n",
+  );
   const r = await record();
   expect(r.pending.map((e) => e.id)).toEqual(["a"]);
   expect(r.waiting).toEqual([]);
@@ -670,17 +695,26 @@ test("a problem that lasts prints when it starts and when it ends, not at each t
   const good = await Bun.file(join(folder, "ROUTINE.md")).text();
   await writeFile(join(folder, "ROUTINE.md"), "no settings\n");
   await git(m.repo, ["commit", "-qam", "break it"], m.env);
+  // Outside the journal, each line starts with its time, and a problem's
+  // with ERROR, which ama's log reader takes as its level.
   const ticks = async () =>
-    captured(() => tickRoutine(m, "bike-watch", seams), "error");
+    (
+      await captured(() => tickRoutine(m, "bike-watch", seams), "error")
+    ).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z (INFO )?/gm, "");
   expect(await ticks()).toStartWith(
-    "bike-watch: the last commit's ROUTINE.md, line 1:",
+    "ERROR bike-watch: the last commit's ROUTINE.md, line 1:",
   );
   expect(await ticks()).toBe("");
   await writeFile(join(folder, "ROUTINE.md"), good);
   await git(m.repo, ["commit", "-qam", "fix it"], m.env);
-  expect(await ticks()).toStartWith(
-    "bike-watch: ended: the last commit's ROUTINE.md, line 1:",
-  );
+  // The check that was due all along runs now.
+  expect((await ticks()).split("\n")).toEqual([
+    "bike-watch: check: 0 events · 0 new · 0 passed",
+    expect.stringMatching(
+      /^bike-watch: ended: the last commit's ROUTINE\.md, line 1:/,
+    ),
+    "",
+  ]);
   expect(await ticks()).toBe("");
 });
 

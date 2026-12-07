@@ -511,6 +511,53 @@ export type TellReason =
  */
 export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
 
+/**
+ * A log book entry as plain text, without its time: what ama routine log
+ * and the tick's log (tick.ts) print.
+ */
+export function logEntryText(entry: LogEntry): string {
+  switch (entry.kind) {
+    case "run":
+      return `run ${entry.run} ${entry.verdict}${entry.line ? `: ${entry.line}` : ""}`;
+    case "you":
+      return `you: ${entry.text}`;
+    case "told":
+      return `told Robert (${entry.why}): ${entry.text}${deliveryText(entry.delivery, entry.error)}`;
+    case "broken":
+      return `broken: ${entry.reason}`;
+    case "works":
+      return `works again after ${entry.failures} failed checks`;
+    case "change":
+      return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
+    case "undone":
+      return `undid run ${entry.run}'s change of ${entry.file}, which waits as ${entry.change}`;
+    case "asks":
+      return `asks to change ${entry.file}: ${entry.reason}`;
+    case "unknown":
+      return `run ${entry.run}'s action ${entry.key} is unknown: ${entry.command.join(" ")}`;
+    case "loose":
+      return `runs ${entry.runs.join(", ")} ended quiet: the gate is too loose`;
+    case "forgot":
+      return `forgot the agents of runs ${entry.runs.join(", ")}`;
+  }
+}
+
+/** What became of a message, in the log book's words: nothing for one that went out. */
+function deliveryText(d: Delivery | undefined, error: string | undefined) {
+  switch (d) {
+    case "failed":
+      return ` (not sent: ${error ?? "the send failed"})`;
+    case "not-sent":
+      return " (not sent: the machine has no bot)";
+    case "unknown":
+      return " (maybe not sent: a crash came during its send)";
+    case "digest":
+      return " (in the day's digest)";
+    default:
+      return "";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // What a machine says about its routines
 

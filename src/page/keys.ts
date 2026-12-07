@@ -2820,6 +2820,11 @@ export const ROUTINES = [
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
       {
+        name: "show-timer-log",
+        label: "Show the routines' timer log of the row's machine",
+        keys: [],
+      },
+      {
         name: "quit",
         label: "Go back: to the Ledger, or from it to the overview",
         keys: ["q"],

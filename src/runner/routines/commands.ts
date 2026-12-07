@@ -20,6 +20,7 @@ import {
   type EventLine,
   keeperId,
   type LogEntry,
+  logEntryText,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineView,
@@ -1257,33 +1258,7 @@ export async function routineView(
 /** A log book entry as one line of text. */
 export function logText(entry: LogEntry): string {
   const at = new Date(entry.at).toISOString().slice(0, 16).replace("T", " ");
-  const what = (() => {
-    switch (entry.kind) {
-      case "run":
-        return `run ${entry.run} ${entry.verdict}${entry.line ? `: ${entry.line}` : ""}`;
-      case "you":
-        return `you: ${entry.text}`;
-      case "told":
-        return `told Robert (${entry.why}): ${entry.text}`;
-      case "broken":
-        return `broken: ${entry.reason}`;
-      case "works":
-        return `works again after ${entry.failures} failed checks`;
-      case "change":
-        return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
-      case "undone":
-        return `undid run ${entry.run}'s change of ${entry.file}, which waits as ${entry.change}`;
-      case "asks":
-        return `asks to change ${entry.file}: ${entry.reason}`;
-      case "unknown":
-        return `run ${entry.run}'s action ${entry.key} is unknown: ${entry.command.join(" ")}`;
-      case "loose":
-        return `runs ${entry.runs.join(", ")} ended quiet: the gate is too loose`;
-      case "forgot":
-        return `forgot the agents of runs ${entry.runs.join(", ")}`;
-    }
-  })();
-  return `${at}  ${what}`;
+  return `${at}  ${logEntryText(entry)}`;
 }
 
 /** Whether --format asks for JSON, for a page that reads the result. */
