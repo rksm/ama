@@ -194,6 +194,8 @@ export interface LogBook {
   changed(change?: Change): void;
   /** Hears that the page's window became the active one. */
   activated(): void;
+  /** Switches between the followed routine and all routines, as t a does. */
+  switchAll(): void;
 }
 
 /** The keys' rules of a part: whether it has the keys, and the step to the other. */
@@ -1126,6 +1128,7 @@ function mountLogBook(
           change.config.keys.palette,
         );
     },
-    activated: show,
+    activated: render,
+    switchAll,
   };
 }

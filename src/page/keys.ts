@@ -953,6 +953,17 @@ export const SUB_AGENTS = {
   keys: ["t a"],
 } as const;
 
+/**
+ * The log book's switch between the selected routine and all routines
+ * (routines-log.ts). Both parts of the Routines page bind it: the list's
+ * and the opened routine's run the log book's.
+ */
+const TOGGLE_ALL_ROUTINES = {
+  name: "toggle-all-routines",
+  label: "Toggle log book between routine and all routines",
+  keys: ["t a"],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -2854,6 +2865,7 @@ export const ROUTINES = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
+      TOGGLE_ALL_ROUTINES,
       {
         name: "show-timer-log",
         label: "Show the routines' timer log of the row's machine",
@@ -2932,11 +2944,7 @@ export const ROUTINES_LOG = [
     context: "list",
     commands: [
       { name: "search", label: "Focus filter field", keys: ["/", "C-s"] },
-      {
-        name: "toggle-all-routines",
-        label: "Toggle log book between routine and all routines",
-        keys: ["t a"],
-      },
+      TOGGLE_ALL_ROUTINES,
     ],
   },
   {

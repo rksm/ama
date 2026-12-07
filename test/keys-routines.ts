@@ -500,8 +500,10 @@ test("the log book's scope switches between the selected routine and all routine
     await press("s-p n");
     expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/infra-guard"]);
     expect(await scope()).toBe("all routines");
-    await press("s-n t a");
+    // t a works from the Ledger too, which keeps the keys.
+    await press("t a");
     expect(await scope()).toBe("local/infra-guard");
+    expect(await active()).not.toContain("routines-log");
 
     await press("M-x");
     await until(`document.getElementById("palette").open`);
@@ -523,9 +525,9 @@ test("the log book's scope switches between the selected routine and all routine
     await until(
       `document.querySelector("${LOG} #scope")?.textContent === "local/mail-filer"`,
     );
-    await press("s-n t a");
-    expect(await scope()).toBe("all routines");
     await press("t a");
+    expect(await scope()).toBe("all routines");
+    await press("s-n t a");
     expect(await scope()).toBe("local/mail-filer");
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");

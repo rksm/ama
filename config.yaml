@@ -572,6 +572,7 @@ keys:
     refresh: [r]
     edit-labels: [l]
     sub-agents: [t a]
+    toggle-all-routines: [t a]
     close: [k]
     close-and-cleanup: [K]
     stop: [C-c C-k]
@@ -966,7 +967,6 @@ keys:
     wrong-result: [w]
     undo-change: [u]
     search: [/, C-s]
-    toggle-all-routines: [t a]
   # The search of all sessions at /search.
   search:
     next-row: [n, C-n, ↓]

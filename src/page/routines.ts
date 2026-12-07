@@ -283,6 +283,7 @@ export function openRoutines(
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
+      "toggle-all-routines": () => log.switchAll(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "talk-to-keeper": withRoutine(
