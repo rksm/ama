@@ -109,6 +109,10 @@ export function noteOfLink(url: string): string | null {
   }
 }
 
+/** The notes page at the note `id`, where a note link (noteLink) leads: the page finds the note's file by its ID. */
+export const noteHref = (id: string) =>
+  `/notes#heading=id:${encodeURIComponent(id)}`;
+
 /** An agent's ID, as src/runner/paths.ts takes it. */
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
@@ -317,4 +321,19 @@ export function agentName(url: string, machine?: string): string | null {
   if (!ID.test(id)) return null;
   const full = !split && machine ? `${machine}:${id}` : name;
   return block === undefined ? full : `${full}#${block}`;
+}
+
+/**
+ * The parts of a name that agentName gives: the agent's machine, or the
+ * dashboard's own, "local", when the name has none, its ID, and the hash of
+ * its conversation page, #block=<block> or "".
+ */
+export function agentParts(name: string): {
+  machine: string;
+  id: string;
+  hash: string;
+} {
+  const [agent = name, block] = name.split("#");
+  const [machine, id] = splitName(agent) ?? ["local", agent];
+  return { machine, id, hash: block ? `#block=${block}` : "" };
 }

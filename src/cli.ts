@@ -4,11 +4,13 @@
 // `ama label` changes labels, `ama search` searches the full text of the
 // sessions on every machine,
 // `ama status` prints runtime status, `ama logs` reads or follows component
-// logs, and `ama watch` watches a group of agents (src/group-watch.ts). They
+// logs, `ama watch` watches a group of agents (src/group-watch.ts), and
+// `ama open` shows what an ama link names in the desktop app. They
 // talk to the running dashboard over HTTP, so the server's view and its request
 // checks stay the only ones. The filter flags pass on as query parameters,
 // and the server checks them.
 
+import { spawn } from "node:child_process";
 import { parseArgs } from "node:util";
 import {
   fileMemory,
@@ -35,11 +37,16 @@ import {
   SUBSYSTEM_NAMES,
 } from "./shared/status.ts";
 import {
+  agentName,
+  agentParts,
   type LogLinkSpec,
   logApiPath,
+  logBufferPath,
   logLink,
   logOfLink,
   markdownLink,
+  noteHref,
+  noteOfLink,
 } from "./view/agent-links.ts";
 import type { BranchJson, FamilyJson } from "./view/branches.ts";
 import { type ClosedAgentsJson, dayGroups } from "./view/closed.ts";
@@ -79,6 +86,7 @@ export const COMMANDS = [
   "label",
   "search",
   "watch",
+  "open",
   "status",
   "logs",
 ] as const;
@@ -170,6 +178,16 @@ export const USAGE = `Usage:
       Once every agent finished or closed, it prints one line for the group
       and exits with 0. A name that fits no agent exits with 2, once the
       agent's machine is online.
+
+  ama open LINK [--url URL]
+      Shows what an ama link names in a new tab of Ama, the desktop app
+      ($AMA_APP), as a click on the link does on a page: the conversation
+      of an agent (ama:storm:quiet-otter-k7m2x), at the block that the link
+      names after a "#", or the agent's closed page, a note (ama:note:ID)
+      on the notes page, or a log (ama:log:...). It starts Ama when none
+      runs, and does not wait for it. Another program follows an ama link
+      with it, as Emacs does from an org file. A link whose agent no
+      machine has exits with 1.
 
   ama status [--machine LABEL] [--json] [--links] [--all-closed] [--url URL]
       Prints a summary of runtime status: live and last-good commits, active
@@ -289,6 +307,8 @@ export interface Command {
   label?: { path: string; body: Record<string, unknown> };
   /** The agents of the command "watch", as "<machine>:<agent ID>". */
   watch?: string[];
+  /** The ama link of the command "open". */
+  open?: string;
   /** For the command "prices": get the price list anew first. */
   fetch?: boolean;
   /** What the command "status" asks. */
@@ -331,7 +351,7 @@ export function parseCommand(
   const [given, ...extra] = positionals;
   const name = COMMANDS.find((c) => c === given);
   if (!name) throw new Failure(`unknown command "${given}"`, 2);
-  if (extra.length && !["label", "watch", "branches"].includes(name))
+  if (extra.length && !["label", "watch", "branches", "open"].includes(name))
     throw new Failure(`unexpected "${extra[0]}"`, 2);
   const { url, format } = connection(values, env);
 
@@ -362,6 +382,17 @@ export function parseCommand(
     const bad = extra.map(nameError).find(Boolean);
     if (bad) throw new Failure(bad, 2);
     command.watch = extra;
+    return command;
+  }
+  if (name === "open") {
+    const other = Object.keys(values).find((key) => key !== "url");
+    if (other) throw new Failure(`open takes only --url, not --${other}`, 2);
+    if (extra.length !== 1)
+      throw new Failure(
+        "open takes one ama link, such as ama:storm:quiet-otter-k7m2x",
+        2,
+      );
+    command.open = extra[0];
     return command;
   }
   if (name === "prices") {
@@ -870,6 +901,13 @@ export async function runCli(
       }
       return 0;
     }
+    if (command.open !== undefined) {
+      await openInApp(
+        new URL(await linkAddress(url, command.open), url).href,
+        env,
+      );
+      return 0;
+    }
     if (command.status) {
       await runStatus(command, command.status);
       return 0;
@@ -1003,6 +1041,58 @@ async function agentAddress(
     if (err instanceof Failure && err.exitCode === 2) return null;
     throw err;
   }
+}
+
+/**
+ * The page that shows what an ama link names, as a click on the link finds
+ * it (followLink in src/page/frame.ts): a log's buffer, the note on the
+ * notes page, or the page where the server finds the agent now, at the
+ * block that the link names.
+ */
+async function linkAddress(url: URL, link: string): Promise<string> {
+  const log = logOfLink(link);
+  if (log) return logBufferPath(log);
+  const note = noteOfLink(link);
+  if (note !== null) return noteHref(note);
+  const name = agentName(link);
+  if (name === null)
+    throw new Failure(
+      `"${link}" is no ama link, such as ama:storm:quiet-otter-k7m2x`,
+      2,
+    );
+  const { machine, id, hash } = agentParts(name);
+  const address = await agentAddress(url, machine, id);
+  if (address === null) throw new Failure(`No machine has an agent ${id}.`, 1);
+  return address + hash;
+}
+
+/**
+ * Hands the page to Ama, the desktop app, which shows it in a new tab
+ * (BRIEF.org, A8). The app runs in a session of its own and nobody waits
+ * for it: when it is the first Ama, it runs on after this command and after
+ * the program that ran the command, such as Emacs.
+ */
+async function openInApp(
+  page: string,
+  env: Record<string, string | undefined>,
+): Promise<void> {
+  const program = env.AMA_APP;
+  if (!program)
+    throw new Failure(
+      `Ama, the desktop app, is not installed (AMA_APP is not set). The page is ${page}`,
+      1,
+    );
+  const child = spawn(program, [page], {
+    env: env as Record<string, string>,
+    stdio: "ignore",
+    detached: true,
+  });
+  const failed = await new Promise<Error | null>((resolve) => {
+    child.once("spawn", () => resolve(null));
+    child.once("error", resolve);
+  });
+  if (failed) throw new Failure(`Cannot run ${program}: ${failed.message}`, 1);
+  child.unref();
 }
 
 /** A POST of `body`. The server takes an action only as JSON with an Origin that matches its Host. */
