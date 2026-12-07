@@ -692,18 +692,8 @@ function mountLogBook(
   );
 
   // The frame keeps only the place of the page's own part, so the log book
-  // keeps its scroll in the window's memory as it goes.
-  let frame = 0;
-  root.addEventListener(
-    "scroll",
-    () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (!signal.aborted) part.keep();
-      });
-    },
-    { passive: true, signal },
-  );
+  // keeps its scroll in the window's memory once a scroll ends.
+  root.addEventListener("scrollend", () => part.keep(), { signal });
 
   function show(): void {
     render();

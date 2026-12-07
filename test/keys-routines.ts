@@ -220,9 +220,14 @@ test("the window keeps the log book's keys and place while it shows another buff
     await js(
       `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
     );
-    await press("s-n n n");
+    await press("s-n n n C-v");
     const entry = await keysOf(`${LOG} .selected`);
     expect(entry).toHaveLength(1);
+    const scrolled = `document.querySelector("${LOG}").scrollTop`;
+    await until(`${scrolled} > 0`);
+    // The log book keeps its scroll once the scroll ended.
+    await Bun.sleep(200);
+    const scroll = await js<number>(scrolled);
     await press("C-x <left>");
     await until(`document.querySelector(".window.active > .overview")`);
     await press("C-x <right>");
@@ -230,6 +235,7 @@ test("the window keeps the log book's keys and place while it shows another buff
     expect(await active()).toContain("routines-log");
     expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
     expect(await keysOf(`${LOG} .selected`)).toEqual(entry);
+    expect(await js<number>(scrolled)).toBe(scroll);
 
     await press("s-p RET");
     await until(`document.querySelector("${OPENED} #title")`);
@@ -369,30 +375,38 @@ test("the overview heads the run that waits and hides the other, and its segment
 test("a in the log book answers a run's question in place, and RET opens the run", async () => {
   // Stacked, so that s-n steps into the log book.
   await setWidth(900);
-  await routinesPage();
-  await press("s-n");
-  expect(await active()).toContain("routines-log");
-  // The run's question shows its answers in place.
-  const run = `${LOG} #rows .entry.k-run.waits`;
-  await until(`document.querySelectorAll("${run} [data-answer]").length === 2`);
-  // A run's line shows the run's dollars, which come after its verdict's entry.
-  expect(
-    await js<string[]>(
-      `[...document.querySelectorAll("${LOG} #rows .entry.k-run .cost")].map((c) => c.textContent).filter(Boolean)`,
-    ),
-  ).toContain("$0.12");
-  await js(`document.querySelector("${run}").click()`);
-  await press("a");
-  await until(`document.getElementById("palette").open`);
-  expect(await text("#palette")).toContain("Blue");
-  await press("RET");
-  await until(`!document.querySelector("${run} [data-answer]")`);
-  await js(
-    `document.querySelector("${LOG} #rows .entry.k-run [data-act='open-run']").closest(".entry").click()`,
-  );
-  await press("RET");
-  await until(`document.querySelector(".conversation #run-woke:not(:empty)")`);
-  expect(await text(".conversation #run-woke")).toContain("What woke run");
+  try {
+    await routinesPage();
+    await press("s-n");
+    expect(await active()).toContain("routines-log");
+    // The run's question shows its answers in place.
+    const run = `${LOG} #rows .entry.k-run.waits`;
+    await until(
+      `document.querySelectorAll("${run} [data-answer]").length === 2`,
+    );
+    // A run's line shows the run's dollars, which come after its verdict's entry.
+    expect(
+      await js<string[]>(
+        `[...document.querySelectorAll("${LOG} #rows .entry.k-run .cost")].map((c) => c.textContent).filter(Boolean)`,
+      ),
+    ).toContain("$0.12");
+    await js(`document.querySelector("${run}").click()`);
+    await press("a");
+    await until(`document.getElementById("palette").open`);
+    expect(await text("#palette")).toContain("Blue");
+    await press("RET");
+    await until(`!document.querySelector("${run} [data-answer]")`);
+    await js(
+      `document.querySelector("${LOG} #rows .entry.k-run [data-act='open-run']").closest(".entry").click()`,
+    );
+    await press("RET");
+    await until(
+      `document.querySelector(".conversation #run-woke:not(:empty)")`,
+    );
+    expect(await text(".conversation #run-woke")).toContain("What woke run");
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 /** The next call that the stand-in gets for an action of another worker's command, once the page's post arrives. */
@@ -433,47 +447,53 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
 test("w on a result opens its correction, which goes to the run by default, and u undoes a Learned change", async () => {
   // Stacked, so that s-n steps into the log book.
   await setWidth(900);
-  await routinesPage();
-  await press("s-n");
-  expect(await active()).toContain("routines-log");
-  await js(
-    `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
-  );
-  await press("w");
-  await until(`document.getElementById("routine-correct-dialog").open`);
-  // C-g closes a form, as ESC does.
-  await press("C-g");
-  await until(`!document.getElementById("routine-correct-dialog").open`);
-  await press("w");
-  await until(`document.getElementById("routine-correct-dialog").open`);
-  expect(
-    await js<string>(
-      `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,
-    ),
-  ).toBe("run");
-  await type("Wrong folder");
-  await js(
-    `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
-  );
-  await until(`!document.getElementById("routine-correct-dialog").open`);
-  expect(await sentNext("correct")).toMatchObject({
-    action: "correct",
-    args: [{ line: "Wrong folder", to: { kind: "run" } }],
-  });
+  try {
+    await routinesPage();
+    await press("s-n");
+    expect(await active()).toContain("routines-log");
+    await js(
+      `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
+    );
+    await press("w");
+    await until(`document.getElementById("routine-correct-dialog").open`);
+    // C-g closes a form, as ESC does.
+    await press("C-g");
+    await until(`!document.getElementById("routine-correct-dialog").open`);
+    await press("w");
+    await until(`document.getElementById("routine-correct-dialog").open`);
+    expect(
+      await js<string>(
+        `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,
+      ),
+    ).toBe("run");
+    await type("Wrong folder");
+    await js(
+      `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
+    );
+    await until(`!document.getElementById("routine-correct-dialog").open`);
+    expect(await sentNext("correct")).toMatchObject({
+      action: "correct",
+      args: [{ line: "Wrong folder", to: { kind: "run" } }],
+    });
 
-  const learned = `${LOG} #rows .entry.k-change`;
-  expect(await text(learned)).toContain("Learned");
-  expect(await text(`${learned} .diff`)).toContain("Auto/Versicherung");
-  await js(`document.querySelector("${learned}").click()`);
-  await press("u");
-  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
-  await press("y");
-  await until(`!document.querySelector("dialog:has(#confirm-question)").open`);
-  expect(await sentNext("undo")).toEqual({
-    action: "undo",
-    name: "mail-filer",
-    args: ["4c1d7b2"],
-  });
+    const learned = `${LOG} #rows .entry.k-change`;
+    expect(await text(learned)).toContain("Learned");
+    expect(await text(`${learned} .diff`)).toContain("Auto/Versicherung");
+    await js(`document.querySelector("${learned}").click()`);
+    await press("u");
+    await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+    await press("y");
+    await until(
+      `!document.querySelector("dialog:has(#confirm-question)").open`,
+    );
+    expect(await sentNext("undo")).toEqual({
+      action: "undo",
+      name: "mail-filer",
+      args: ["4c1d7b2"],
+    });
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("an opened routine applies a script change and takes a rule out of may.run", async () => {
