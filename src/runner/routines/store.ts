@@ -30,6 +30,7 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
@@ -125,13 +126,22 @@ export async function withLock<T>(
   lock = "lock",
 ): Promise<T> {
   await mkdir(dir, { recursive: true });
+  const file = join(dir, lock);
+  await appendFile(file, "");
+  const before = (await stat(file)).ino;
   const holder = Bun.spawn(
-    ["flock", join(dir, lock), "sh", "-c", "echo locked; exec cat"],
+    ["flock", file, "sh", "-c", "echo locked; exec cat"],
     { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
   );
   try {
     const { value } = await holder.stdout.getReader().read();
     if (!value) throw new Error(`flock could not take the lock of ${dir}`);
+    // A rename or a removal of the routine moved the folder with its lock
+    // while this waited: what this would do belongs to no routine now.
+    if ((await stat(file).catch(() => null))?.ino !== before)
+      throw new Error(
+        `${dir} moved while this waited for its lock: run it again`,
+      );
     return await work();
   } finally {
     holder.stdin.end();

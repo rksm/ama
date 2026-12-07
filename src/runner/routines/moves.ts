@@ -98,8 +98,12 @@ export async function renameRoutine(
   );
   if (cut && !sameMove(cut.move, plan)) throw new Error(markText(cut.move));
   const dir = cut?.dir ?? routineStateDir(m.session, from, m.env);
-  // Before the lock, whose file would make a folder under the name.
-  if (!cut) await refuseMissing(m, from);
+  if (!cut) {
+    await refuseMoving(m.session, m.env, from);
+    await refuseMoving(m.session, m.env, to);
+    // Before the lock, whose file would make a folder under the name.
+    await refuseMissing(m, from);
+  }
   return withLock(dir, () =>
     withRepo(m.repo, async () => {
       const mark = await readMove(dir);
@@ -161,6 +165,28 @@ export async function pendingMoves(
     if (move) found.push({ dir, move });
   }
   return found;
+}
+
+/**
+ * Refuses a name that a move names while its mark stands: either name of a
+ * rename, and a removed routine's while its record is still under it. A
+ * command on such a name would act on half a move, such as a commit that
+ * brings the folder back beside its new name.
+ */
+export async function refuseMoving(
+  session: string,
+  env: Env,
+  name: string,
+): Promise<void> {
+  for (const { dir, move } of await pendingMoves(session, env)) {
+    const names =
+      move.kind === "rename"
+        ? [move.from, move.to]
+        : basename(dir) === move.name
+          ? [move.name]
+          : [];
+    if (names.includes(name)) throw new Error(markText(move));
+  }
 }
 
 /**

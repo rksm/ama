@@ -407,12 +407,21 @@ test("a rename cut after its commit, before the working folder moved, ends with 
   await rename(join(m.repo, "post"), join(m.repo, "mail"));
   await writeFile(join(m.repo, SANDBOX_FILE), SANDBOX);
   expect((await routineNames(m)).names).toEqual(["post"]);
+  // Neither name takes another command meanwhile: a commit of mail would
+  // bring its folder back beside post, and another routine renamed to post
+  // would end hidden.
+  expect(await routineCommand(["commit", "mail"], m.env)).toBe(1);
+  expect(await routineCommand(["pause", "post"], m.env)).toBe(1);
+  await createRoutine(m.repo, "zed", m.env);
+  expect(await routineCommand(["rename", "zed", "post"], m.env)).toBe(1);
+  await git(m.repo, ["rm", "-rq", "zed"], m.env);
+  await git(m.repo, ["commit", "-q", "-m", "No zed"], m.env);
   expect(await routineCommand(["rename", "mail", "post"], m.env)).toBe(0);
   await expectRenamed();
   // The mark was the only thing left: no second commit.
-  expect(
-    (await git(m.repo, ["log", "--format=%s", "-2"], m.env)).split("\n")[0],
-  ).toBe("Rename");
+  expect(await git(m.repo, ["log", "--format=%s"], m.env)).not.toContain(
+    "Rename the routine mail to post",
+  );
 });
 
 test("a removal deletes the folder in one commit, keeps the record aside, and frees the name", async () => {

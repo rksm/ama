@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ScriptChange } from "../../view/routines.ts";
@@ -62,6 +69,24 @@ test("the lock lets one writer in at a time", async () => {
     });
   await Promise.all([work("a"), work("b")]);
   expect(steps.map((s) => s.split(" ")[1])).toEqual(["in", "out", "in", "out"]);
+});
+
+test("a writer that waited while a rename moved the folder with its lock refuses", async () => {
+  const folder = join(dir, "mail");
+  const inside = Promise.withResolvers<void>();
+  const move = Promise.withResolvers<void>();
+  const held = withLock(folder, async () => {
+    inside.resolve();
+    await move.promise;
+    await rename(folder, join(dir, "post"));
+  });
+  await inside.promise;
+  const waiter = withLock(folder, async () => "wrote");
+  // The waiter's flock opened the lock file before the move.
+  await Bun.sleep(100);
+  move.resolve();
+  await held;
+  await expect(waiter).rejects.toThrow("moved while this waited for its lock");
 });
 
 test("lines that a crash cut short are skipped, and the seen-list reads back", async () => {

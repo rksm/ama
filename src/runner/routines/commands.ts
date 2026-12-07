@@ -80,6 +80,7 @@ import {
   listRemoved,
   markText,
   readMove,
+  refuseMoving,
   removeRoutine,
   renameRoutine,
 } from "./moves.ts";
@@ -426,7 +427,7 @@ const COMMANDS: Record<string, Command> = {
 
   async keeper(m, values, positionals) {
     const [name = "", ...words] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     const json = jsonFormat(values);
     const ctx = routineContext(m, name);
     const text = words.join(" ").trim() || null;
@@ -568,7 +569,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async show(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     if (typeof values.commit === "string") {
       if (values.event !== undefined)
         throw new UsageError("give --event or --commit, not both");
@@ -596,7 +597,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async pause(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "pause", (record, now) => {
@@ -606,7 +607,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async resume(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     const record = await readRoutineRecord(ctx.state);
     if (!record) return turnOn(m, name);
@@ -631,7 +632,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async run(m, _values, positionals, env) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     if (!(await readRoutineRecord(routineContext(m, name).state)))
       throw new Error(
         `${name} is off: turn it on with ama routine resume ${name}`,
@@ -651,7 +652,7 @@ const COMMANDS: Record<string, Command> = {
     const [given, mode, ...extra] = positionals;
     if (mode !== "on" && mode !== "off")
       throw new UsageError("give on or off after the routine's name");
-    const name = oneName(m, [given ?? "", ...extra]);
+    const name = await oneName(m, [given ?? "", ...extra]);
     return change(m, name, `trial-${mode}`, (record, now) => {
       if (mode === "off") record.trial = null;
       else record.trial ??= { since: now };
@@ -665,7 +666,7 @@ const COMMANDS: Record<string, Command> = {
     const [given, mode, ...extra] = positionals;
     if (mode !== "soft" && mode !== "hard")
       throw new UsageError("give soft or hard after the routine's name");
-    const name = oneName(m, [given ?? "", ...extra]);
+    const name = await oneName(m, [given ?? "", ...extra]);
     // A run must not loosen the limits on its own routine.
     refuseRun(env, "switch its routine's limits");
     return change(m, name, `limits-${mode}`, (record) => {
@@ -689,7 +690,7 @@ const COMMANDS: Record<string, Command> = {
       throw new UsageError(
         "give a model and an effort, such as opus high, or none, after the routine's name",
       );
-    const name = oneName(m, [given ?? ""]);
+    const name = await oneName(m, [given ?? ""]);
     // A run must not pick who approves its own script changes.
     refuseRun(env, "set its routine's approver");
     return change(m, name, "approver", (record) => {
@@ -700,7 +701,7 @@ const COMMANDS: Record<string, Command> = {
     });
   },
   async read(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const until =
       values.until === undefined ? Date.now() : timeOf(String(values.until));
     const ctx = routineContext(m, name);
@@ -715,7 +716,7 @@ const COMMANDS: Record<string, Command> = {
     });
   },
   async log(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const lines = values.lines === undefined ? 50 : Number(values.lines);
     if (!Number.isSafeInteger(lines) || lines < 1)
       throw new UsageError("--lines needs a number");
@@ -729,7 +730,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async event(m, _values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     // Each line goes into the inbox as it comes, since a listener's unit
     // pipes its lines here for as long as it runs.
@@ -764,7 +765,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async commit(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     return withLock(ctx.state, async () => {
       // A run's changes are its own until its end, when ama commits or undoes them (P18).
@@ -833,7 +834,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async may(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const text = await atHead(m.repo, join(name, ROUTINE_FILE), m.env);
     if (text === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = mayCommands(text);
@@ -849,7 +850,7 @@ const COMMANDS: Record<string, Command> = {
     if (!agent || !run)
       throw new UsageError("give a run's agent, such as mail-filer-r3");
     // A run from before a rename names the routine's former name.
-    const name = oneName(m, [
+    const name = await oneName(m, [
       (await routineOfRun(m, agent, run.run)) ?? run.name,
     ]);
     const paths = sessionPaths(m.session, env);
@@ -901,7 +902,7 @@ const COMMANDS: Record<string, Command> = {
 
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
-    const name = oneName(m, given === undefined ? [] : [given]);
+    const name = await oneName(m, given === undefined ? [] : [given]);
     const rule = (
       words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
     ).trim();
@@ -934,7 +935,7 @@ const COMMANDS: Record<string, Command> = {
 
   async mark(m, values, positionals) {
     const [given, key, marked, ...extra] = positionals;
-    const name = oneName(m, given === undefined ? [] : [given]);
+    const name = await oneName(m, given === undefined ? [] : [given]);
     if (!key || (marked !== "done" && marked !== "not-done") || extra.length)
       throw new UsageError("give the routine, the key, and done or not-done");
     const ctx = routineContext(m, name);
@@ -958,7 +959,7 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async rehearse(m, values, positionals) {
-    const name = oneName(m, positionals);
+    const name = await oneName(m, positionals);
     const json = jsonFormat(values);
     const result = await rehearse(routineContext(m, name), SEAMS);
     console.log(json ? JSON.stringify(result) : rehearsalText(result));
@@ -967,7 +968,7 @@ const COMMANDS: Record<string, Command> = {
 
   async correct(m, values, positionals) {
     const [name = "", runText = "", ...words] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     const n = Number(runText);
     if (!Number.isSafeInteger(n) || n < 1)
       throw new UsageError("give the run's number");
@@ -997,7 +998,7 @@ const COMMANDS: Record<string, Command> = {
 
   async undo(m, values, positionals) {
     const [name = "", commit = "", ...extra] = positionals;
-    oneName(m, [name]);
+    await oneName(m, [name]);
     if (!/^[0-9a-f]{4,40}$/.test(commit))
       throw new UsageError("give the commit to undo");
     if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
@@ -1160,7 +1161,7 @@ async function decide(
   how: "apply" | "reject",
 ): Promise<number> {
   const [given, id, ...extra] = positionals;
-  const name = oneName(m, given === undefined ? [] : [given]);
+  const name = await oneName(m, given === undefined ? [] : [given]);
   if (!id || extra.length)
     throw new UsageError("give the routine and the change's ID");
   const ctx = routineContext(m, name);
@@ -1244,12 +1245,13 @@ function agentsText(ids: string[]): string {
 }
 
 /** The one routine that the positionals name, which must have its folder. */
-function oneName(m: Machine, positionals: string[]): string {
+async function oneName(m: Machine, positionals: string[]): Promise<string> {
   const [name, ...extra] = positionals;
   if (name === undefined) throw new UsageError("give the routine's name");
   if (extra.length > 0) throw new UsageError(`unexpected "${extra[0]}"`);
   if (!existsSync(routineDir(m.repo, name)))
     throw new Error(`no routine ${name} in ${m.repo}`);
+  await refuseMoving(m.session, m.env, name);
   return name;
 }
 
