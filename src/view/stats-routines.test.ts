@@ -36,10 +36,9 @@ const routines: RoutineStatsJson[] = [
       [3, now - DAY, now - DAY + 14 * MIN, "done", 0.4, 1, 10 * MIN, null],
       [4, now - HOUR, null, "needs-you", null, 1, null, now - 30 * MIN],
     ],
-    checks: [
-      [now - 2 * DAY, 0, 5, 2],
-      [now - DAY, 1, 0, 0],
-    ],
+    failedChecks: [now - DAY],
+    // Five events, of which two passed the gate.
+    events: [1, 1, 0, 0, 0].map((passed) => [now - 2 * DAY, passed as 0 | 1]),
     marks: [
       [now - DAY, "wrong"],
       [now - DAY, "sent"],
@@ -55,7 +54,8 @@ const routines: RoutineStatsJson[] = [
     runs: [
       [1, now - 3 * DAY, now - 3 * DAY + 5 * MIN, "failed", 2, 0, null, null],
     ],
-    checks: [],
+    failedChecks: [],
+    events: [],
     marks: [[now - 3 * DAY, "undo"]],
   },
 ];

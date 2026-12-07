@@ -1,6 +1,6 @@
 // Routines on the stats page (BRIEF.org, "Stats"): what each machine's
 // routines did and cost. `ama routine stats` prints each routine as rows
-// with a time and a few numbers, GET /api/stats carries them, and the page
+// with a time and a few numbers, GET /api/routines/stats carries them, and the page
 // counts them for any span, as it counts turns. The numbers come only from
 // the routines' own records (src/runner/routines/), never from their
 // agents' turns, so that no dollar counts twice in one number. Of the
@@ -49,16 +49,11 @@ export type RunRow = [
 ];
 
 /**
- * A check that failed or found new events, with the events that it found
- * and those that passed the gate. The other checks count nothing here, so
- * they stay out.
+ * A new event, once its fate was decided, and whether it passed the gate.
+ * events.jsonl holds each one, whatever found it: a check, the listener,
+ * the inbox, or Robert's run now.
  */
-export type CheckRow = [
-  at: number,
-  failed: 0 | 1,
-  found: number,
-  passed: number,
-];
+export type EventRow = [at: number, passed: 0 | 1];
 
 /**
  * What the log book says that the stats count: a result that Robert
@@ -76,7 +71,9 @@ export interface RoutineStatsJson {
   state: RoutineState;
   calls: CallRow[];
   runs: RunRow[];
-  checks: CheckRow[];
+  /** When a check failed. */
+  failedChecks: number[];
+  events: EventRow[];
   marks: MarkRow[];
 }
 
@@ -123,9 +120,10 @@ export interface StatRun extends Of {
 }
 export interface StatCheck extends Of {
   at: number;
-  failed: boolean;
-  found: number;
-  passed: number;
+}
+export interface StatEvent extends Of {
+  at: number;
+  passed: boolean;
 }
 export interface StatMark extends Of {
   at: number;
@@ -136,7 +134,8 @@ export interface StatMark extends Of {
 export interface RoutineRows {
   calls: StatCall[];
   runs: StatRun[];
-  checks: StatCheck[];
+  failedChecks: StatCheck[];
+  events: StatEvent[];
   marks: StatMark[];
 }
 
@@ -146,7 +145,13 @@ const byTime = (a: { at: number }, b: { at: number }) => a.at - b.at;
 export function readRoutineRows(
   routines: readonly RoutineStatsJson[],
 ): RoutineRows {
-  const rows: RoutineRows = { calls: [], runs: [], checks: [], marks: [] };
+  const rows: RoutineRows = {
+    calls: [],
+    runs: [],
+    failedChecks: [],
+    events: [],
+    marks: [],
+  };
   for (const r of routines) {
     const of = { routine: `${r.machine}/${r.name}`, machine: r.machine };
     for (const [at, kind, model, dollars] of r.calls)
@@ -176,13 +181,15 @@ export function readRoutineRows(
         waited,
         asking,
       });
-    for (const [at, failed, found, passed] of r.checks)
-      rows.checks.push({ ...of, at, failed: failed === 1, found, passed });
+    for (const at of r.failedChecks) rows.failedChecks.push({ ...of, at });
+    for (const [at, passed] of r.events)
+      rows.events.push({ ...of, at, passed: passed === 1 });
     for (const [at, mark] of r.marks) rows.marks.push({ ...of, at, mark });
   }
   rows.calls.sort(byTime);
   rows.runs.sort(byTime);
-  rows.checks.sort(byTime);
+  rows.failedChecks.sort(byTime);
+  rows.events.sort(byTime);
   rows.marks.sort(byTime);
   return rows;
 }
@@ -208,7 +215,8 @@ export function selectRoutineRows(
       (c) => keep(c) && (!models?.length || models.includes(c.model)),
     ),
     runs: rows.runs.filter(keep),
-    checks: rows.checks.filter(keep),
+    failedChecks: rows.failedChecks.filter(keep),
+    events: rows.events.filter(keep),
     marks: rows.marks.filter(keep),
   };
 }
@@ -382,7 +390,7 @@ export const ROUTINE_MEASURES = {
     format: fmt.num,
     adds: true,
     less: true,
-    rows: (r) => r.checks.filter((c) => c.failed),
+    rows: (r) => r.failedChecks,
     of: (checks) => checks.length,
     keys: { routine: (c) => c.routine, machine: (c) => c.machine },
     stack: "routine",
@@ -445,8 +453,8 @@ export const ROUTINE_FACTS = {
   routineFunnel: {
     label: "Events to runs",
     of: (rows: RoutineRows, _now: number): [string, string] => {
-      const found = sum(rows.checks, (c) => c.found);
-      const passed = sum(rows.checks, (c) => c.passed);
+      const found = rows.events.length;
+      const passed = rows.events.filter((e) => e.passed).length;
       return [
         fmt.num(found),
         `events found → ${fmt.num(passed)} passed the gate → ${fmt.num(rows.runs.length)} runs`,
@@ -543,7 +551,7 @@ export function routineLines(
     .map((r) => {
       const key = `${r.machine}/${r.name}`;
       const runs = of(span.runs, key);
-      const checks = of(span.checks, key);
+      const failedChecks = of(span.failedChecks, key);
       return {
         key,
         machine: r.machine,
@@ -554,8 +562,8 @@ export function routineLines(
           n: runs.filter((x) => x.end === end).length,
         })).filter((e) => e.n > 0),
         runs: runs.length,
-        failedChecks: checks.filter((c) => c.failed).length,
-        found: sum(checks, (c) => c.found),
+        failedChecks: failedChecks.length,
+        found: of(span.events, key).length,
         cost: dollarsOf(of(span.calls, key)),
         total: dollarsOf(of(all.calls, key)),
         perRun: ROUTINE_MEASURES.routinePerRun.value({ ...span, runs }),

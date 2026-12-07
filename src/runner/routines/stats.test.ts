@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { QuotaSnapshot } from "../../view/quota.ts";
-import type { CheckLine, LogEntry, RoutineRun } from "../../view/routines.ts";
+import type {
+  CheckLine,
+  LogEntry,
+  RoutineEvent,
+  RoutineRun,
+} from "../../view/routines.ts";
 import { statsRows } from "./stats.ts";
 import type { UsageLine } from "./usage.ts";
 
@@ -92,9 +97,21 @@ const log: LogEntry[] = [
   },
   // From before messages kept what became of them: not counted.
   { at: 12, routine: "r", kind: "told", why: "tell", text: "t", run: 1 },
+  // A crash during the send: it may have gone out, so it counts for nothing.
+  {
+    at: 13,
+    routine: "r",
+    kind: "told",
+    why: "tell",
+    text: "t",
+    run: 1,
+    delivery: "unknown",
+  },
 ];
+const event = (at: number, fate: RoutineEvent["fate"]) =>
+  ({ at, fate }) as RoutineEvent;
 
-test("a routine's rows: calls priced by kind, runs with their questions, the checks that count, and the marks", () => {
+test("a routine's rows: calls priced by kind, runs with their questions, the failed checks, the events, and the marks", () => {
   const rows = statsRows(
     { name: "r", machine: "storm", state: "asks" },
     {
@@ -114,6 +131,12 @@ test("a routine's rows: calls priced by kind, runs with their questions, the che
         check({ at: 2, events: 5, seen: 3, passed: 1 }),
         check({ at: 3, outcome: "failed", events: 0, seen: 0 }),
       ],
+      events: [
+        event(2, { kind: "dropped", reason: "old" }),
+        event(2, { kind: "waits", label: null }),
+        event(4, { kind: "triaged", label: "spam" }),
+        event(5, { kind: "woke", run: 2, label: "bill" }),
+      ],
       log,
     },
     snapshot,
@@ -128,9 +151,13 @@ test("a routine's rows: calls priced by kind, runs with their questions, the che
     // It waits for Robert since its question's entry.
     [2, 15, null, "needs-you", null, 1, null, 5],
   ]);
-  expect(rows.checks).toEqual([
-    [2, 0, 2, 1],
-    [3, 1, 0, 0],
+  expect(rows.failedChecks).toEqual([3]);
+  // Each new event once, and whether it passed the gate.
+  expect(rows.events).toEqual([
+    [2, 0],
+    [2, 1],
+    [4, 0],
+    [5, 1],
   ]);
   expect(rows.marks).toEqual([
     [6, "wrong"],

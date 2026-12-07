@@ -128,7 +128,8 @@ export function fixtureRoutineStats(
       state: view.state,
       calls: [],
       runs: [],
-      checks: [],
+      failedChecks: [],
+      events: [],
       marks: [],
     };
     if (!plan) return rows;
@@ -143,7 +144,7 @@ export function fixtureRoutineStats(
         if (at < now) rows.calls.push([at, "triage", "gpt-6-luna", 0.0013]);
       }
       if (random() < plan.failedChecks / 7)
-        rows.checks.push([start + random() * DAY, 1, 0, 0]);
+        rows.failedChecks.push(start + random() * DAY);
       const runs = Math.round(vary(plan.runsPerDay * busy));
       for (let k = 0; k < runs; k++) {
         const at = start + random() * DAY;
@@ -161,7 +162,9 @@ export function fixtureRoutineStats(
         rows.runs.push([n, at, endedAt, ended, dollars, asked, waited, null]);
         rows.calls.push([endedAt, "run", plan.model, dollars]);
         const found = 1 + Math.floor(random() * 4);
-        rows.checks.push([at - 2 * MIN, 0, found + 2, found]);
+        // The events that woke it, and two that the gate dropped.
+        for (let e = 0; e < found + 2; e++)
+          rows.events.push([at - 2 * MIN, e < found ? 1 : 0]);
         const mark: Mark | null =
           ended === "done" && random() < 0.5
             ? random() < 0.85
@@ -178,7 +181,8 @@ export function fixtureRoutineStats(
       }
       // Events that the gate dropped.
       const dropped = Math.round(vary(plan.triage / 3 + 2));
-      if (dropped) rows.checks.push([start + random() * DAY, 0, dropped, 0]);
+      const at = start + random() * DAY;
+      for (let e = 0; e < dropped; e++) if (at < now) rows.events.push([at, 0]);
     }
     if (view.name === "mail-filer") {
       rows.marks.push([now - 3 * DAY, "undo"]);
@@ -194,7 +198,8 @@ export function fixtureRoutineStats(
       rows.calls.push([now - 2 * DAY, "run", "claude-opus-5-5-preview", null]);
     const time = (a: { 0: number }, b: { 0: number }) => a[0] - b[0];
     rows.calls.sort(time);
-    rows.checks.sort(time);
+    rows.failedChecks.sort((a, b) => a - b);
+    rows.events.sort(time);
     rows.marks.sort(time);
     return rows;
   });

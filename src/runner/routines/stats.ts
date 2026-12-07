@@ -7,11 +7,12 @@ import type { QuotaSnapshot } from "../../view/quota.ts";
 import type {
   CheckLine,
   LogEntry,
+  RoutineEvent,
   RoutineRun,
   RoutineState,
 } from "../../view/routines.ts";
 import type {
-  CheckRow,
+  EventRow,
   Mark,
   MarkRow,
   RoutineStatsJson,
@@ -24,7 +25,9 @@ import { callOf, dollarsOf, type UsageLine } from "./usage.ts";
 function markOf(entry: LogEntry): Mark | null {
   if (entry.kind === "you" && entry.action === "correct") return "wrong";
   if (isUndo(entry)) return "undo";
-  if (entry.kind !== "told" || entry.delivery === undefined) return null;
+  // A crash during the send leaves it unknown, so it counts for nothing.
+  if (entry.kind !== "told") return null;
+  if (entry.delivery === undefined || entry.delivery === "unknown") return null;
   if (entry.delivery === "sent" || entry.delivery === "digest")
     return entry.delivery;
   return "not-sent";
@@ -37,6 +40,7 @@ export function statsRows(
     usage: readonly UsageLine[];
     runs: readonly RoutineRun[];
     checks: readonly CheckLine[];
+    events: readonly RoutineEvent[];
     log: readonly LogEntry[];
   },
   snapshot: QuotaSnapshot | null,
@@ -63,10 +67,12 @@ export function statsRows(
       asking,
     ];
   });
-  const checks = files.checks.flatMap((c): CheckRow[] => {
-    const failed = c.outcome === "failed";
-    const found = c.events - c.seen;
-    return failed || found > 0 ? [[c.at, failed ? 1 : 0, found, c.passed]] : [];
+  const failedChecks = files.checks
+    .filter((c) => c.outcome === "failed")
+    .map((c) => c.at);
+  const events = files.events.map((e): EventRow => {
+    const passed = e.fate.kind === "waits" || e.fate.kind === "woke";
+    return [e.at, passed ? 1 : 0];
   });
   const marks = files.log.flatMap((e): MarkRow[] => {
     const mark = markOf(e);
@@ -81,7 +87,8 @@ export function statsRows(
       return [line.at, callOf(line), line.model, priced];
     }),
     runs,
-    checks,
+    failedChecks,
+    events,
     marks,
   };
 }
