@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CheckResult, runCheck } from "./check.ts";
+import { type CheckResult, failureText, runCheck } from "./check.ts";
 
 let dir = "";
 beforeEach(async () => {
@@ -34,12 +34,23 @@ test("a check that works prints events, or none", async () => {
   expect(kind(await check("true"))).toBe("ok");
 });
 
+test("a check keeps the end of its stderr, also one that worked", async () => {
+  expect((await check("echo 'token expires soon' >&2")).stderr).toBe(
+    "token expires soon",
+  );
+  expect((await check("true")).stderr).toBe("");
+  const long = await check("yes x | head -c 3000 | tr -d '\\n' >&2; exit 1");
+  expect(long.stderr).toBe("x".repeat(500));
+});
+
 test("each kind of failed check", async () => {
   const exit = await check("echo 'no login' >&2; exit 3");
   expect(exit.ok ? null : exit.failure).toEqual({
     kind: "exit",
-    detail: "exit 3: no login",
+    detail: "exit 3",
   });
+  // The log book and the messages get the end of stderr with it.
+  expect(exit.ok ? null : failureText(exit)).toBe("exit: exit 3: no login");
   expect(kind(await check("echo hello"))).toBe("not-json");
   expect(kind(await check("echo '[1]'"))).toBe("not-json");
   expect(kind(await check(`echo '{"title":"x"}'`))).toBe("no-id");

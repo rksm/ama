@@ -117,7 +117,8 @@ test("a check: the drops by reason, the seen-list, urgent titles, the inbox, and
     `every: 5m\ngate:\n  batch: 1h\n${LIMITS}`,
     `echo '{"id":"a","title":"Cube, 450 €"}'
 echo '{"id":"b","drop":"over 900 €"}'
-echo '{"id":"c","title":"Proxy down","urgent":true}'`,
+echo '{"id":"c","title":"Proxy down","urgent":true}'
+echo 'the site answered slowly' >&2`,
   );
   await tickRoutine(m, "bike-watch", seams);
   let r = await record();
@@ -149,7 +150,48 @@ echo '{"id":"c","title":"Proxy down","urgent":true}'`,
       c.urgent,
     ]),
   ).toEqual([["ok", 3, 0, { "over 900 €": 1 }, 2, 1]]);
+  // A check that worked keeps its stderr too.
+  expect(checks[0]?.stderr).toBe("the site answered slowly");
   expect(told.length).toBe(1);
+  // The view lists the event that the gate decided on, without its line,
+  // and leaves those that wait to the record; show --event prints a line.
+  const view = await routineView(m, "bike-watch", Date.now());
+  expect(view.events.map((e) => [e.id, e.fate])).toEqual([
+    ["b", { kind: "dropped", reason: "over 900 €" }],
+  ]);
+  expect(view.events[0]).not.toHaveProperty("line");
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    for (const id of ["b", "d"])
+      expect(
+        await routineCommand(["show", "bike-watch", "--event", id], m.env),
+      ).toBe(0);
+    expect(log.mock.calls.map(([text]) => JSON.parse(String(text)))).toEqual([
+      { id: "b", drop: "over 900 €" },
+      { id: "d", title: "pushed" },
+    ]);
+    expect(
+      await routineCommand(["show", "bike-watch", "--event", "x"], m.env),
+    ).toBe(1);
+  } finally {
+    log.mockRestore();
+  }
+  // The dashboard sends the ID on stdin, since it is the script's text.
+  const main = new URL("../../main.ts", import.meta.url).pathname;
+  const child = Bun.spawn(
+    [process.execPath, main, "routine", "show", "bike-watch", "--event", "-"],
+    {
+      env: m.env as Record<string, string>,
+      stdin: new Blob(["b"]),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expect(await child.exited).toBe(0);
+  expect(JSON.parse(await new Response(child.stdout).text())).toEqual({
+    id: "b",
+    drop: "over 900 €",
+  });
 });
 
 test("a failed check waits, and after the third the routine is broken and tells once", async () => {
@@ -449,8 +491,14 @@ test("a run that met an action without a result ends as unknown, and the routine
     key: "mail-7",
     command: ["send", "mail"],
   });
-  const run = { n: 1, agent: "bike-watch-r1", verdict: "done", line: "ok" };
-  await writeRun(ctx.state, run as RoutineRun);
+  const run = {
+    n: 1,
+    agent: "bike-watch-r1",
+    verdict: "done",
+    line: "ok",
+    events: [],
+  };
+  await writeRun(ctx.state, run as unknown as RoutineRun);
   await lookAtRun(
     ctx,
     { ...(await record()), openRun: 1 },

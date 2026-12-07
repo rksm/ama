@@ -4,7 +4,10 @@
 // the routines in memory and write a "you" line into the log book, as the
 // machine's commands will, so a check sees the page follow them.
 
-import { fixtureRoutines } from "../../view/fixtures/routines.ts";
+import {
+  fixtureEvents,
+  fixtureRoutines,
+} from "../../view/fixtures/routines.ts";
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
@@ -71,6 +74,16 @@ export function fixtureRoutinesBackend(
       if (fails) throw new Error(fails);
       first ??= target.id;
       return target.id === first ? structuredClone(views) : [];
+    },
+    // As the machine: an event that waits, or else its newest line.
+    event: async (target, name, id) => {
+      const view = find(target, name);
+      const found =
+        [...(view.record?.waiting ?? []), ...(view.record?.pending ?? [])].find(
+          (e) => e.id === id,
+        ) ?? (fixtureEvents(now)[name] ?? []).findLast((e) => e.id === id);
+      if (!found) throw new Error(`${name} has no event ${JSON.stringify(id)}`);
+      return found.line;
     },
     // A few weeks of made-up rows, with each routine's state of now.
     stats: async (target) => {

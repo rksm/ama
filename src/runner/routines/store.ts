@@ -247,8 +247,12 @@ export async function readLines<T>(
   } catch {
     return [];
   }
+  // From the end, so that only the lines returned are parsed: events.jsonl
+  // holds whole mails, and grows for good.
   const values: T[] = [];
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0 && values.length < limit; i--) {
+    const line = lines[i];
     if (!line) continue;
     try {
       values.push(JSON.parse(line));
@@ -256,7 +260,7 @@ export async function readLines<T>(
       // A line that a crash cut short.
     }
   }
-  return values.slice(-limit);
+  return values.reverse();
 }
 
 /** Puts pushed events into the inbox, under the inbox's own lock. */

@@ -1176,6 +1176,10 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         options.routines?.respond(req) ??
         errorResponse(404, "Not found"),
+      "/api/routines/:machine/:name/event": (req, server) =>
+        checkHost(req, server.port, tailnet) ??
+        options.routines?.event(req, req.params) ??
+        errorResponse(404, "Not found"),
       "/api/routines/stats": (req, server) =>
         checkHost(req, server.port, tailnet) ??
         options.routines?.respondStats(req) ??
