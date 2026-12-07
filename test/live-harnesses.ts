@@ -848,6 +848,10 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   let now = await settle(id);
   expect(now.activity).toBe("idle");
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain("pong");
+  expect(now.cache?.prompt).toBeGreaterThan(0);
+  expect(now.cache?.read).toBeGreaterThanOrEqual(0);
+  expect(now.cache?.life).toBeNull();
+  const firstCacheAt = now.cache?.at ?? 0;
   const { excerpt } = await readTranscript(agentOf(now), null);
   expect(excerpt).toContain("Reply with exactly one word: pong");
   expect(excerpt?.toLowerCase()).toContain("pong");
@@ -1018,6 +1022,46 @@ test.concurrent("antigravity: lifecycle, rewind, edit, and OmniSession switches 
   expect((await ama(["agent", "read", id])).toLowerCase()).toContain(
     AGY_TOOL_WORD,
   );
+  expect(now.cache?.prompt).toBeGreaterThan(0);
+  expect(now.cache?.life).toBeNull();
+  expect(now.cache?.at).toBeGreaterThan(firstCacheAt);
+
+  // Detect if a newer agy adds native cache/TTL fields to ACP usage_update or
+  // PLANNER_RESPONSE steps (docs/antigravity/SHORTCOMINGS.org, item 14).
+  const agyLog = await readFile(
+    join(root, "state", "sessions", session, "agents", id, "runner.log"),
+    "utf8",
+  );
+  expect(
+    agyLog
+      .split("\n")
+      .filter((l) => l.includes("usage_update carries cache fields")),
+  ).toEqual([]);
+  const agyTranscriptPath = join(
+    now.conversation?.configDir ?? "",
+    "brain",
+    now.conversation?.value ?? "",
+    ".system_generated",
+    "logs",
+    "transcript_full.jsonl",
+  );
+  const agyKnownTokenKeys = new Set([
+    "input_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+  ]);
+  const unexpectedTokenKeys = (await readFile(agyTranscriptPath, "utf8"))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line) => {
+      const step = JSON.parse(line) as Record<string, unknown>;
+      if (step.type !== "PLANNER_RESPONSE") return [];
+      return Object.keys(step).filter(
+        (k) => !agyKnownTokenKeys.has(k) && /cache|token|ttl|life/i.test(k),
+      );
+    });
+  expect(unexpectedTokenKeys).toEqual([]);
 
   // Preview has no side effects.
   const beforePreview = await record(id);

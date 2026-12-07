@@ -1,16 +1,21 @@
 // Antigravity's on-disk conversation store: SQLite database, protobuf payloads,
-// and brain-folder transcript. Shared by rewind, fork, and edit so every path
-// uses the same schema checks, protobuf wire helpers, and file layout.
+// and brain-folder transcript. Shared by rewind, fork, edit, and the adapter's
+// transcript helpers so every path uses the same schema checks, protobuf wire
+// helpers, and file layout.
 //
-// Checked against Antigravity CLI 1.5.17 (BRIEF.org, "Antigravity's ACP mode").
+// Checked against Antigravity CLI 1.5.17–1.5.25 (BRIEF.org, "Antigravity's ACP mode").
 
 import { constants, Database } from "bun:sqlite";
 import {
+  closeSync,
   cpSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -101,6 +106,68 @@ export function antigravityTranscriptBytes(
     return statSync(transcript).size;
   } catch {
     return 0;
+  }
+}
+
+/**
+ * Reads complete lines appended to `transcript_full.jsonl` from `offset` and
+ * returns the newest PLANNER_RESPONSE call's prompt and cache-read tokens (via
+ * `antigravityItems`'s `usage.spent`), advancing `offset` only past the last
+ * newline so a half-written trailing line is never skipped.
+ */
+export function readAntigravityCacheCall(
+  configDir: string,
+  sessionId: string,
+  offset: number,
+): { offset: number; call: { prompt: number; read: number } | null } {
+  const { transcript } = storePaths(configDir, sessionId);
+  let fd: number;
+  try {
+    fd = openSync(transcript, "r");
+  } catch {
+    return { offset, call: null };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, Math.min(offset, size));
+    if (size <= start) return { offset: start, call: null };
+    const buf = Buffer.allocUnsafe(size - start);
+    let filled = 0;
+    while (filled < buf.length) {
+      const n = readSync(fd, buf, filled, buf.length - filled, start + filled);
+      if (n <= 0) break;
+      filled += n;
+    }
+    const view = buf.subarray(0, filled);
+    const lastNewline = view.lastIndexOf(0x0a);
+    if (lastNewline < 0) return { offset: start, call: null };
+    const nextOffset = start + lastNewline + 1;
+    const lines = textOf(view.subarray(0, lastNewline)).split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line?.includes('"PLANNER_RESPONSE"')) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const usage = antigravityItems(parsed, null).find(
+        (item) => item.kind === "usage",
+      );
+      if (!usage?.spent) continue;
+      const prompt =
+        usage.spent.input + usage.spent.cacheRead + usage.spent.cacheWrite;
+      if (prompt > 0) {
+        return {
+          offset: nextOffset,
+          call: { prompt, read: usage.spent.cacheRead },
+        };
+      }
+    }
+    return { offset: nextOffset, call: null };
+  } finally {
+    closeSync(fd);
   }
 }
 

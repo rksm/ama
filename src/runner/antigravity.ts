@@ -22,6 +22,7 @@ import {
   copyAntigravityConversation,
   cutAntigravityCopy,
   cutAntigravityDb,
+  readAntigravityCacheCall,
   removeAntigravityConversation,
   writeAntigravitySwitchMarker,
 } from "../conversation/antigravity-store.ts";
@@ -194,6 +195,10 @@ export async function startAntigravity(
   let lastCommands = "";
   /** The session's config options, as agy's newest answer names them. */
   let configOptions: ConfigOption[] | undefined;
+  /** Byte offset in `transcript_full.jsonl` up to which cache calls were read. */
+  let transcriptOffset = 0;
+  /** Logged once if a newer agy adds cache/token fields directly to `usage_update`. */
+  let loggedCacheUsage = false;
 
   type AgyProcess = {
     child: HarnessProcess;
@@ -334,6 +339,40 @@ export async function startAntigravity(
     }
   }
 
+  function resetTranscriptOffset(): void {
+    if (!sessionId) {
+      transcriptOffset = 0;
+      return;
+    }
+    try {
+      transcriptOffset = antigravityTranscriptBytes(configDir, sessionId);
+    } catch {
+      transcriptOffset = 0;
+    }
+  }
+
+  /**
+   * Reads any new PLANNER_RESPONSE lines appended to `transcript_full.jsonl`
+   * and emits the latest call's prompt-cache share. Never throws so a disk or
+   * parse error cannot skip `endTurn()` or break the ACP reader loop.
+   */
+  function syncCache(): void {
+    if (!running || !sessionId) return;
+    try {
+      const next = readAntigravityCacheCall(
+        configDir,
+        sessionId,
+        transcriptOffset,
+      );
+      transcriptOffset = next.offset;
+      if (next.call) {
+        onEvent({ type: "cache", call: { ...next.call, life: null } });
+      }
+    } catch (err) {
+      log(`agy: cannot read cache usage: ${errorMessage(err)}`);
+    }
+  }
+
   function dropPermission(id: string) {
     if (!permissions.delete(id)) return;
     onEvent({ type: "request-gone", harnessId: id });
@@ -351,6 +390,10 @@ export async function startAntigravity(
         text: `Antigravity refused a prompt: ${line.error.message}`,
       });
     }
+    // agy flushes the final PLANNER_RESPONSE to transcript_full.jsonl after
+    // usage_update and before the prompt answer, so sync here too (including
+    // on an earlier prompt's answer during a steer).
+    syncCache();
     // Only the newest prompt's answer ends the turn. After an attach, until
     // this logic sends a prompt, the earlier logic's prompt does.
     // lessismore: a reload between a steer and agy's answer to the earlier
@@ -437,6 +480,9 @@ export async function startAntigravity(
     switch (update.sessionUpdate) {
       case "tool_call":
         writing = null;
+        // agy 1.5.25 emits usage_update before flushing PLANNER_RESPONSE to
+        // transcript_full.jsonl, and the line is on disk by tool_call.
+        syncCache();
         onEvent({
           type: "call-start",
           call: {
@@ -471,6 +517,22 @@ export async function startAntigravity(
             window: update.size,
           });
         }
+        if (!loggedCacheUsage) {
+          const cacheKeys = Object.keys(update).filter(
+            (k) =>
+              k !== "sessionUpdate" &&
+              k !== "used" &&
+              k !== "size" &&
+              /cache|token|ttl|life|usage/i.test(k),
+          );
+          if (cacheKeys.length > 0) {
+            loggedCacheUsage = true;
+            log(
+              `agy: usage_update carries cache fields (${cacheKeys.join(", ")}); recheck docs/antigravity/SHORTCOMINGS.org`,
+            );
+          }
+        }
+        syncCache();
         return;
       // agy writes a failed model call into the reply only, not into the
       // transcript (E2), so a note keeps it for `ama agent read`. Normal
@@ -818,6 +880,7 @@ export async function startAntigravity(
     onEvent({ type: "settings", settings: settingsOf() });
     onEvent({ type: "activity", activity: "idle" });
   }
+  resetTranscriptOffset();
 
   async function prompt({ text, images }: Prompt): Promise<void> {
     const blocks: Line[] = [{ type: "text", text }];
@@ -1060,6 +1123,7 @@ export async function startAntigravity(
       const old = sessionId;
       const opened = await live.call("session/new", NEW_SESSION);
       sessionId = String(opened.sessionId);
+      resetTranscriptOffset();
       configOptions = opened.configOptions;
       rewound = null;
       await apply(live, wanted);
