@@ -73,7 +73,11 @@ Robert built his first routines himself in the night, ~test-routine~ (a summary 
 
 All of it is in ~main~ but the last three changes (the fenced JSON, the divider, and the folding), which are live as 1907c98a.
 
-What waits for Robert now: his values for ~routines.keeper~; airy's switch; his push of =/etc/nixos=; the proposals P25 to P29; O21; the cluster's login (F23); and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build.
+The state on 2026-12-07, 04:30:
+
+Robert answered what waited for him. He accepted P25 and asked for an approver per routine (D40). He asked for a switch between soft and hard limits (D41). He left O21 as it is for now, dropped ~infra-guard~ (D42), and put his values for ~routines.keeper~ into his config. A run of ~test-routine~ then asked him before its own message, and he asked for the root fix (D43). Step 13 holds what three workers built for D40, D41, and D43. All of it is live. The command of D43 is in ~main~ and on storm; the rest is not in ~main~ yet.
+
+What waits for Robert now: airy's switch; his push of =/etc/nixos=; O21, which he left as it is for now; a line to the keeper of ~test-routine~ that runs now tell through a file; and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build. Step 11, the move into =BRIEF.org=, is the only step left.
 
 * Goal
 
@@ -120,7 +124,7 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 
 * Decisions
 
-Robert decided each row on 2026-12-06, and D39 to D42 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages, and D40 to D42 from his answers on the points that waited for him. Where a row quotes him, he typed the answer himself.
+Robert decided each row on 2026-12-06, and D39 to D43 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages, D40 to D42 from his answers on the points that waited for him, and D43 from a run that asked him before its own message. Where a row quotes him, he typed the answer himself.
 
 | ID   | Decision |
 |------+----------|
@@ -166,6 +170,7 @@ Robert decided each row on 2026-12-06, and D39 to D42 on 2026-12-07. D1 to D8 co
 | D40  | Robert on P25: "That is a good default. I want to be able to set an approver model for a routine." A routine may name an approver of its own, a model and an effort. Robert sets it on the routine's page, and ~ama routine approver~ does the same, so that a keeper can set it on his word. ama keeps it in its record of the routine, where a run cannot reach it: a run may write =ROUTINE.md= and could pick its own approver there. A routine without one uses the machine's (D37), and without that P25 holds. |
 | D41  | Robert on P28: "On the routine overview page allow me to toggle between soft and hard limits. Soft limit warns, but agents are allowed to run. Hard limit blocks." Each routine has the switch, next to its trial switch and in ama's record, and starts hard. Soft covers the limits between runs: the runs per day, the dollars per week, and the machine's share (D35). The limits inside a run, its minutes and its dollars, still stop that run. A soft routine that passed a limit shows an amber note, and Robert gets one message the first time it passes each limit: once a day for the runs, once a week for the dollars and for the share. |
 | D42  | Robert dropped ~infra-guard~: "Forget about this." D17 and D28 to D31 no longer hold, and O20 with the cluster's login (F23) is closed. His first routines are his own on storm, ~test-routine~ and ~important-email~. The timer on agent-1 stays, with no routine. |
+| D43  | Run 3 of ~test-routine~ asked Robert before its own ~ama routine tell~, although its settings allow the command (F24). Robert to its keeper: "fix the root issue, a `tell` should not ask for permission." A run's text reaches ama in a file, never on the command line: ~ama routine tell KEY --file FILE~ and ~ama routine done VERDICT --file FILE~ ([[*Messages]]). |
 
 * Proposals
 
@@ -368,7 +373,7 @@ The tick starts =watch= and =listen= outside the sandbox, with Robert's rights. 
 3. On a yes, ama puts the new file in place and commits it. The log book shows the diff, the approver's reason, and an undo.
 4. On a no, Robert gets the diff and the reason as a question: apply or reject. The same happens when the approver cannot answer, and when neither the routine nor the machine names one (P25).
 
-A routine's approver is in ama's record of the routine, as the trial's switch is, and not in =ROUTINE.md=, which a run may write (D40). Robert sets it on the routine's page, and a keeper sets it with ~ama routine approver~ on his word.
+A routine's approver is in ama's record of the routine, as the trial's switch is, and not in =ROUTINE.md=, which a run may write (D40). Robert sets it on the routine's page, which shows the routine's own approver, the machine's, or none, and offers the models that ~claude~ and ~codex~ list on the routine's machine. A keeper sets it with ~ama routine approver NAME MODEL EFFORT~, and clears it with ~none~, on his word. The command refuses a caller that is a run, by its ~AMA_ROUTINE_OUTBOX~. A run outside the sandbox that clears the variable passes: it has all of Robert's rights anyway (D13).
 
 The approver reads a diff that a possibly injected run wrote. It has no tools, so a misled approver can do one wrong thing: say yes. The log book's entry and its undo are the check on that.
 
@@ -421,7 +426,7 @@ Runs and triage calls draw from Robert's subscription pools (D15). What keeps ea
 
 - The routine's own limits (D27, P12). A routine that reached one is ~waiting~, and says how many events wait. They are in =ROUTINE.md=, so a run can change them.
 - The share of the machine's routines in each pool's week (D20, D35), and the wait when a pool's forecast shows no quota left (P13). The share is in ama's config on the machine, where no run can change it. ama already knows each pool's forecast.
-- Each routine's limits are hard or soft (D41), by a switch in ama's record that a run cannot reach. Hard, as every routine starts, a reached limit holds the routine. Soft, a limit that the routine passed only warns: the routine goes on, shows an amber note, and tells Robert once per limit, once a day for the runs and once a week for the dollars and for the share. The limits inside a run stop that run either way. What is missing or cannot be checked also blocks either way: a limit that the file does not name (D27), no quota snapshot (P29), a model without a price, a config that does not read, and a share of 0%.
+- Each routine's limits are hard or soft (D41), by a switch in ama's record that a run cannot reach. Hard, as every routine starts, a reached limit holds the routine. Soft, a limit that the routine passed only warns: the routine goes on, shows an amber note, and tells Robert once per limit, once a day for the runs and once a week for the dollars and for the share. The limits inside a run stop that run either way. What is missing or cannot be checked also blocks either way, and the tick looks at it first: a limit that the file does not name (D27), no quota snapshot (P29), a model without a price, a config that does not read, and a share of 0%. A hard limit holds once the routine reached it, at 2 of 2 runs. A soft limit warns once the routine passed it, at 3 of 2. The message's key names the limit and its day or week, so the messages' journal sends it once, and past the limit on messages per day it goes into the digest. A paused routine tells nothing, and a switch back to hard clears the note. ~ama routine limits NAME soft|hard~ and ~t l~ on the routine's page flip the switch, and the command refuses a run.
 - The limit on messages per day (P15).
 - A failed check's waits (P11).
 - A run that ends ~quiet~ shows that the gate is too loose. After three in a row, the routine proposes a stricter rule to Robert.
@@ -438,8 +443,11 @@ One Telegram bot and one chat (D5). The machine that runs the routine sends the 
 - the title of an urgent event, at once and without a model (D32)
 - the day's digest, with what each routine did, what still waits, and the day's cost
 - a routine that broke, and that it works again
+- a soft limit that a routine passed, once per limit and period (D41)
 
 A run's ~ama routine tell~ text may hold a small subset of Markdown: a heading line (~#~ to ~######~) as a bold line, ~[title](url)~ with an http or https address as a link, ~**bold**~, ~*italic*~ and ~_italic_~, ~`code`~, and fenced code blocks. All else stays as typed. ama sends the text without the marks and the marked parts as Telegram's ~entities~, without a ~parse_mode~ (=src/view/rich-text.ts=), so nothing needs escaping and a cut only shortens the parts. When Telegram refuses a message with entities (answer 400), it goes once more as plain text. ama's own texts, a run's verdict line, and an urgent event's title stay plain text. The digest moves each held message's parts to its place, and the log book shows the same formatting.
+
+A run gives its text in a file, not on the command line (D43, F24): it writes the text into its =notes/= with its Write tool and calls ~ama routine tell KEY --file FILE~, or ~ama routine done VERDICT --file FILE~. The command takes a file only from =notes/= of the run's folder, which the runner names in ~AMA_ROUTINE_FOLDER~, also after ~..~ and links are resolved. It writes the request into the outbox and then removes the file, so a message leaves nothing for the run's commit (P18). Words on the command line stay for one short plain line. A tell's text holds up to 3,500 characters, so that it fits one Telegram message with the routine's name and the link, and a verdict's line up to 2,000. A sandboxed run calls the installed ~ama~, since the sandbox hides the state folder with the live code, so a change of a run's commands needs a deploy before the skill may name it.
 
 Each carries a link to the dashboard's tailnet address (P23). Buttons in the chat that answer a question are a later step: they need a process that listens for the tap.
 
@@ -528,6 +536,7 @@ Robert dropped ~infra-guard~ on 2026-12-07 (D42), so D17 and D28 to D31 no longe
 | F21 | ama's Antigravity adapter already starts a process in a mount namespace of its own, with ~unshare --user --map-current-user~. | =src/runner/antigravity.ts=, read 2026-12-06 |
 | F22 | agent-1 is a server without a graphical session, so no dashboard server runs there (F2). | The agent's notes on the machines, not checked on 2026-12-06 |
 | F23 | agent-1 has ~kubectl~, lingering, and Robert's kubeconfig at =~/configs/.kube/config=, which Syncthing brings. Its =~/.kube= is a folder of its own, not the link that storm has, so a script there sets ~KUBECONFIG~ to the synced file and needs no change of =/etc/nixos=. No context of that file logs in today, from agent-1 or from storm: ~podwriter~ answers "Unauthorized", ~cluster-1~ and ~cluster-2~ name minikube files that are not there, ~greenesy~ has no route, and ~proxmox~ does not answer. agent-1 has no timer of ama's and no routines repo yet. | ~kubectl get --raw /readyz~ per context on agent-1 and on storm, 2026-12-06 |
+| F24 | Claude Code asks before a Bash command whose quoted argument has a line that starts with ~#~, and that check wins over allow rules. With an allow rule for the command, a text with the lines ~# GitHub PRs~ and ~## Julian~ was denied, and the same text with ~**GitHub PRs**~ lines or plain lines ran. A ~#~ in mid-line is fine. Double quotes also turn Markdown's backticks and ~$~ into shell substitution. With ~--file~, a sandboxed run on Claude Code told a text with a ~# Heading~ line and a ~`code`~ word and met no question. | The keeper of ~test-routine~ with ~claude -p~, and ~just routines-live~ by routines-tellfile, 2026-12-07 |
 
 * Open points
 
@@ -751,3 +760,14 @@ How the work runs:
   - Dropped or changed from the ask: "Quiet runs" and "Waited for you" are facts, not stats, since neither adds up over time; "Waited for you" became "Runs that waited for you", with how long a run waited for Robert's answers in the median, known only for runs since this change. "Failed checks" has no "of N checks", since the machine sends only the checks that failed.
 - [X] The total since the start, on the opened routine, and the Ledger's week of all calls.
 - [X] Routines on the stats page.
+
+** DONE 13: Robert's answers of 2026-12-07 [3/3]
+- Needs: 5, 6, 7
+- Who: routines-approver, routines-soft (which also joined the three branches), and routines-tellfile, workers of the meta agent, 2026-12-07
+- Result:
+  - A routine's own approver (D40, 99f1d02b to a17c27cd): the record's new field ~approver~, the order in ~routineApprover~ (=src/view/routines.ts=), ~ama routine approver~, the page's line under the trial's switch with the palette commands ~routine-pick-approver~ and ~routine-clear-approver~ (no keys), and the route ~GET /api/routines/<machine>/models~. One check of a model and an effort, ~approverChoice~ in =config.ts=, serves the config, the command, and the server. A machine with older code sends no approver, and its routines' pages then show no line.
+  - Soft and hard limits (D41, 844c6937 to 9c097bb5, 3e68a3ee): the record's new fields ~soft~ and ~over~. ~runLimit~ gives the limit that blocks and the limits that a soft routine is over, so ~record.limit~ keeps its meaning for the tick's gate and the state ~waiting~. The switch is ~ama routine limits~, ~t l~, and ~routine-toggle-limits~; the Ledger's row and ~ama routine list~ mark a soft routine. After a switch to soft, a waiting routine starts at the next tick.
+  - A text from a file (D43, ab981cbd, bb8b0284, 15d2274f, d1962551): ~tell~ and ~done~ take ~--file~, and the run's and the keeper's skills, the first prompt, and the reminders name the file as the way. The command went live first, then into ~main~ (3191cf00) and onto storm by a deploy, and the skills' text after that. ~just routines-live~ ran a sandboxed run on Claude Code that told a text with a heading through a file and met no question.
+- [X] An approver per routine.
+- [X] The switch between soft and hard limits.
+- [X] A run's text from a file.
