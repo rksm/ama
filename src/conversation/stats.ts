@@ -4,6 +4,7 @@
 // as a prompt, a reply, or a tool call has one home per harness.
 
 import type { Cause } from "./cache.ts";
+import { extractCallCommands } from "./commands.ts";
 import type { Item, Spent } from "./entries.ts";
 import { type Calls, missDividers, noCalls } from "./misses.ts";
 import {
@@ -38,6 +39,8 @@ export interface Turn {
   cost: number | null;
   /** Its tool calls, by tool. */
   tools: Record<string, number>;
+  /** Shell commands called via bash/shell/run_command/etc., by command. */
+  commands: Record<string, number>;
   /** The tool calls that failed. */
   failed: number;
   /** The HTTP status of each API error, or 0 when the transcript names none. */
@@ -142,6 +145,7 @@ export function foldTurns(
           output: 0,
           cost: null,
           tools: {},
+          commands: {},
           failed: 0,
           errors: [],
           interrupted: false,
@@ -157,6 +161,9 @@ export function foldTurns(
         turn.first ??= after;
       } else if (item.kind === "call") {
         turn.tools[item.tool] = (turn.tools[item.tool] ?? 0) + 1;
+        for (const cmd of extractCallCommands(item)) {
+          turn.commands[cmd] = (turn.commands[cmd] ?? 0) + 1;
+        }
       } else if (item.kind === "result") {
         if (item.error) turn.failed++;
       } else if (item.kind === "divider") {

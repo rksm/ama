@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import type { RoutineView } from "../view/routines.ts";
+import type {
+  RoutineStatsJson,
+  RoutinesStatsJson,
+} from "../view/stats-routines.ts";
 import { fixtureRoutinesBackend } from "./fixtures/routines.ts";
 import type { MachineClient, Target } from "./machine.ts";
 import { machineRoutines, Routines, type RoutinesJson } from "./routines.ts";
@@ -90,6 +94,42 @@ test("an older read that ends last does not replace a newer one", async () => {
   expect(routines.change().routines.routines.map((r) => r.name)).toEqual([
     "newer",
   ]);
+});
+
+test("the stats wait a short time for each machine, a late read keeps its rows, and a request joins the read that runs", async () => {
+  // agent-1's reads end only when the test says so.
+  const reads: ((names: string[]) => void)[] = [];
+  const backend = {
+    ...fixtureRoutinesBackend(),
+    stats: (target: Target) =>
+      target.id === "local"
+        ? Promise.resolve([{ name: "near" } as RoutineStatsJson])
+        : new Promise<string[]>((resolve) => reads.push(resolve)).then(
+            (names) => names.map((name) => ({ name }) as RoutineStatsJson),
+          ),
+  };
+  routines = new Routines(store, targets, backend);
+  const ask = async () =>
+    (await (
+      await routines?.respondStats(new Request("http://127.0.0.1/"), 20)
+    )?.json()) as RoutinesStatsJson;
+  const names = (json: RoutinesStatsJson) =>
+    json.routines.map((r) => `${r.machine}/${r.name}`);
+
+  const first = await ask();
+  expect(names(first)).toEqual(["storm/near"]);
+  expect(first.errors).toEqual([
+    { machine: "agent-1", error: "still reading; a reload shows what it read" },
+  ]);
+  // The second request joins the read that runs, and gets its rows.
+  const second = ask();
+  reads[0]?.(["late"]);
+  expect(names(await second)).toEqual(["storm/near", "agent-1/late"]);
+  expect(reads).toHaveLength(1);
+  // The next request reads again, and keeps the rows of the read before.
+  const third = await ask();
+  expect(reads).toHaveLength(2);
+  expect(names(third)).toEqual(["storm/near", "agent-1/late"]);
 });
 
 test("an action checks the machine, the routine, the action, and its body", async () => {
