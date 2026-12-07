@@ -380,6 +380,9 @@ async function lookAt(
         `needs-you r${run.n} ${agent.requests[0]?.id}`,
       );
     }
+    // lessismore: a request that follows an answer before the next tick
+    // counts as the same question, its wait from the first one's ask.
+    // Revisit when the stats need each question's own wait.
     run.askedSeq = agent.seq;
     return false;
   }
@@ -449,6 +452,10 @@ export async function setVerdict(
   run.line = line;
   run.endedAt = verdict === "needs-you" ? null : now;
   run.askedSeq = null;
+  // Robert's answer and the run's next verdict can come in one tick, before
+  // the tick saw the answer: the wait so far counts then.
+  if (run.askedAt !== undefined)
+    run.waited = (run.waited ?? 0) + now - run.askedAt;
   if (verdict === "needs-you") run.askedAt = now;
   else delete run.askedAt;
   await addLog(ctx.state, [

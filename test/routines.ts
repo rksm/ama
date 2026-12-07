@@ -289,9 +289,18 @@ test("allow for this routine commits its rule into may.run and answers the quest
   expect(await Bun.file(file).text()).toContain("A run's note.");
   expect(await Bun.file(file).text()).toContain('- "git log *"');
   expect((await idle(id)).requests).toEqual([]);
-  // The answer's tick sums how long the run waited for it.
+  // The run ends before a tick saw the answer: that tick still sums how
+  // long the run waited for it.
+  await ok([
+    "agent",
+    "prompt",
+    id,
+    `run ${process.execPath} ${MAIN} routine done done allowed`,
+  ]);
+  await idle(id);
   await ok(["routine", "tick"]);
   const answered = await run(name);
+  expect(answered.verdict).toBe("done");
   expect(answered.askedAt).toBeUndefined();
   expect(answered.waited).toBeGreaterThan(0);
   expect(await ok(["routine", "log", name])).toContain(
