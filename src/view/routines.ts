@@ -758,6 +758,15 @@ export function routineNameError(name: string): string | null {
     : `bad routine name ${JSON.stringify(name)}: use 1 to 24 lowercase letters, digits, and "-", not "-" first`;
 }
 
+/**
+ * Whether `id` names a commit as the log book's entries do: 7 to 40 hex
+ * characters, so it can be no option of git, and passes a shell as a word.
+ */
+export const isCommitId = (id: string) => /^[0-9a-f]{7,40}$/.test(id);
+
+/** The most of a commit's diff that ama routine show --commit prints. */
+export const DIFF_MOST = 64_000;
+
 /** A routine's name across the machines: <machine>/<name>. */
 export const routineKey = (r: { machine: string; name: string }) =>
   `${r.machine}/${r.name}`;
