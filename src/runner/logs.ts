@@ -444,8 +444,9 @@ function decodeJournalMessage(value: unknown): string {
 /**
  * Maps a journalctl entry's PRIORITY, _TRANSPORT, and plain text to a LogLevel.
  * Systemd's own lifecycle messages (`_TRANSPORT === "journal"`) at priority 5–7
- * stay "info", while unit stdout/stderr (`_TRANSPORT === "stdout"`) uses text
- * inference so stderr crashes at priority 6 show and count as errors.
+ * stay "info", while unit stdout/stderr (`_TRANSPORT === "stdout"`) at
+ * priority 6 and 7 uses text inference so stderr crashes show and count as
+ * errors. A line at notice (5), as the routines' tick writes them, is info.
  * Child-process `systemd-coredump` records stay "warn" so a crashing test
  * binary inside a runner's cgroup is visible without triggering a runner crash
  * alert (if the runner itself dumps core, systemd logs its own failure line).
