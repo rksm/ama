@@ -108,6 +108,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-06 Sun], once more in the same full ~just keys~ run on =live= at 0c2b6ec4, with the same echo, "Select text inside one block to quote it". The file passed alone right after, 38 of 38, at a load of about 2.
 - Seen :: [2026-12-07 Mon], in one ~just keys~ run of =keys-conversation.ts=, =keys-point.ts=, and =keys-cards.ts= together on the branch ~meta-ama-sunny-walrus-rhwcx~ at eb5939a1 (160 of 162 passed), at a load of about 1.5: the same echo, in this check and one other. The file passed alone right after, 38 of 38.
 - Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: in "N without selected text starts a draft on the selected block, without a quote" (line 1045), the draft's text was null after =C-c C-c=. The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-07 Mon], once more, in the full ~just checks~ run on the branch ~routines~ at 5094996d (662 of 664 in ~just keys~), at a load of about 3 to 4 while a worker ran its own checks: the same echo, in this check. Alone right after, the file failed once the same way, in this check and in "N without selected text starts a draft on the selected block, without a quote", and passed in the next run, 38 of 38.
+
+** "each window steps through its own buffers with C-x ←, C-x →, Back, and Forward, and the address bar follows the active window"
+
+- File :: =test/keys-buffers.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once, in the full ~just checks~ run on the branch ~routines~ at 5094996d (662 of 664 in ~just keys~), at a load of about 3 to 4 while a worker ran its own checks: "timed out waiting for" window 2 to show =/agents/local/one= as a conversation page (line 519), after 3.8 s. The file passed alone right after, 14 of 14. The branch changes nothing in the windows or buffers.
 
 ** "s-f and s-b step between the parts side by side, s-n and s-p stacked, and a click gives a part the keys"
 
