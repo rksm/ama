@@ -37,10 +37,15 @@ test("tell and done --file take the text of a file in notes/ and remove it, and 
       ),
     ).toBe(0);
     expect(existsSync(join(notes, "done.md"))).toBe(false);
-    expect(await requests()).toEqual([
-      { kind: "tell", key: "bikes-1", text: text.trim() },
-      { kind: "done", verdict: "done", line: "Told about one bike" },
-    ]);
+    // Two requests of one millisecond come in either order.
+    const taken = await requests();
+    expect(taken).toHaveLength(2);
+    expect(taken).toEqual(
+      expect.arrayContaining([
+        { kind: "tell", key: "bikes-1", text: text.trim() },
+        { kind: "done", verdict: "done", line: "Told about one bike" },
+      ]),
+    );
 
     // Refused, each file stays, and nothing reaches the outbox: a file
     // outside notes/, also through .. and through a link in notes/, words
