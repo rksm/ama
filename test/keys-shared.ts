@@ -349,8 +349,10 @@ test("an edit in one window leaves the other window's text as it is", async () =
   await press("e");
   await until(`${rootIn("1")}.querySelector(".block-editor")`);
   await type("Changed ");
+  // The editor opens with the cursor where the rendered block had it, here
+  // at the block's end after M->, so the typed text lands there.
   await until(
-    `${rootIn("1")}.querySelector(".block-editor textarea").value.startsWith("Changed ")`,
+    `${rootIn("1")}.querySelector(".block-editor textarea").value.includes("Changed ")`,
   );
   expect(
     await js<boolean>(`!!${rootIn(other)}.querySelector(".block-editor")`),
