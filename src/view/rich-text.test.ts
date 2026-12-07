@@ -10,6 +10,7 @@ test("a text without Markdown comes out as it went in", () => {
     "an [unclosed link](https://x and `unclosed code",
     "[ftp](ftp://example.com/file) and https://x.com/_under_/*star*",
     "```\nno closing fence",
+    "edit __init__.py and __main__, a__b__c, ![diagram](https://x.org/a.png)",
     "",
   ])
     expect(markdown(text)).toEqual(plain(text));

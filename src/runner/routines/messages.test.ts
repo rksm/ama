@@ -184,15 +184,19 @@ test("a message that Telegram refuses for its spans goes once more as plain text
   const refused = new Refused("Telegram answered 400: can't parse entities");
   await tellRobert(
     ctx,
-    { why: "tell", text: "**one**", run: 1 },
+    { why: "tell", text: "**one** [PR](https://x.org/1)", run: 1 },
     refusing(refused),
   );
+  // The plain text keeps each link's address.
   expect(calls).toEqual([
     {
-      text: "bike-watch: one",
-      spans: [{ type: "bold", offset: 12, length: 3 }],
+      text: "bike-watch: one PR",
+      spans: [
+        { type: "bold", offset: 12, length: 3 },
+        { type: "text_link", offset: 16, length: 2, url: "https://x.org/1" },
+      ],
     },
-    { text: "bike-watch: one", spans: [] },
+    { text: "bike-watch: one PR (https://x.org/1)", spans: [] },
   ]);
   // Another error does not send again: a timeout may have reached Telegram.
   await tellRobert(
@@ -201,7 +205,26 @@ test("a message that Telegram refuses for its spans goes once more as plain text
     refusing(new Error("no answer from Telegram: timeout")),
   );
   expect(calls).toHaveLength(3);
-  expect(await told()).toEqual(["tell sent: **one**", "tell failed: **two**"]);
+  // When the plain text fails too, its error counts.
+  const always: Post = {
+    ...post({ dashboard: null }),
+    send: async (message) => {
+      calls.push(message);
+      throw message.spans.length > 0 ? refused : new Error("chat not found");
+    },
+  };
+  await tellRobert(ctx, { why: "tell", text: "**three**", run: 1 }, always);
+  expect(calls).toHaveLength(5);
+  const log = await readLines<LogEntry>(ctx.state, LOG);
+  expect(log.at(-1)).toMatchObject({
+    delivery: "failed",
+    error: "chat not found",
+  });
+  expect(await told()).toEqual([
+    "tell sent: **one** [PR](https://x.org/1)",
+    "tell failed: **two**",
+    "tell failed: **three**",
+  ]);
 });
 
 test("beyond the limit a message waits for the digest, but questions and urgent events come through", async () => {

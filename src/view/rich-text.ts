@@ -11,6 +11,9 @@
 // - **bold**, *italic* and _italic_, `code`, and ``` fenced blocks ```
 // The spans nest as Telegram allows: a link's title holds no marks, and a
 // bold or italic span leaves out the code spans in it.
+// lessismore: an emphasis takes the first closing mark of its line, also one
+// in code or in an address, and reads no backslash escapes. Revisit when a
+// run's messages come out wrong for it.
 
 import type { TellReason } from "./routines.ts";
 
@@ -49,7 +52,8 @@ const CODE = /^`([^`]+)`/;
 // An address may hold one level of parentheses, as Wikipedia's do.
 const LINK =
   /^\[([^[\]\n]+)\]\((https?:\/\/[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)/i;
-const WORD = /[\p{L}\p{N}]/u;
+// "_" counts, so that a name such as __init__.py stays as typed.
+const WORD = /[\p{L}\p{N}_]/u;
 const SPACE = /\s/;
 
 /** Whether a text opens with a block, a heading or a fenced block, which needs a line of its own. */
@@ -117,7 +121,8 @@ function inline(line: string): RichText {
       i += code[0].length;
       continue;
     }
-    const link = LINK.exec(rest);
+    // An image, ![alt](url), stays as typed.
+    const link = line[i - 1] === "!" ? null : LINK.exec(rest);
     if (link) {
       const title = link[1] ?? "";
       spans.push({
@@ -208,6 +213,23 @@ export function join(parts: RichText[], separator = ""): RichText {
     text += part.text;
   });
   return { text, spans };
+}
+
+/**
+ * The text for a reader without spans: each link's address after its title,
+ * as "title (https://…)", so that no address gets lost. It needs the spans
+ * in order, as markdown(), join(), and cut() keep them.
+ */
+export function spelledOut({ text, spans }: RichText): string {
+  let out = "";
+  let at = 0;
+  for (const s of spans) {
+    if (s.type !== "text_link") continue;
+    const end = s.offset + s.length;
+    out += `${text.slice(at, end)} (${s.url})`;
+    at = end;
+  }
+  return out + text.slice(at);
 }
 
 /** The text cut to `most` UTF-16 units with its "…", at a whole character, and its spans cut with it. */

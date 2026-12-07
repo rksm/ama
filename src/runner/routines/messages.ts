@@ -49,6 +49,7 @@ import {
   opensWithBlock,
   plain,
   type RichText,
+  spelledOut,
   toldText,
 } from "../../view/rich-text.ts";
 import {
@@ -527,10 +528,13 @@ function withLink(message: RichText, link: string | null): RichText {
 }
 
 /**
- * Sends a message, and once more as plain text when Telegram refused it
- * with its spans, so that no message is lost to its formatting. Another
- * error does not send again: a timeout may have reached Telegram. Returns
- * the error of the last send, or null when the message went out.
+ * Sends a message, and once more as plain text, with each link's address,
+ * when Telegram refused it with its spans, so that no message is lost to its
+ * formatting. Another error does not send again: a timeout may have reached
+ * Telegram. Returns the error of the last send, or null when the message
+ * went out.
+ * lessismore: the journal and the log book say "sent" also for the plain
+ * resend; only the tick's log tells. Revisit when Robert misses it.
  */
 async function deliver(send: Send, message: RichText): Promise<string | null> {
   try {
@@ -543,7 +547,9 @@ async function deliver(send: Send, message: RichText): Promise<string | null> {
       `a message goes out without its formatting: ${errorMessage(err)}`,
     );
   }
-  return send(plain(message.text)).then(
+  // The addresses make the text longer, and the cut may then take the
+  // dashboard's link at its end.
+  return send(cut(plain(spelledOut(message)), MOST_CHARACTERS)).then(
     () => null,
     (err) => errorMessage(err),
   );

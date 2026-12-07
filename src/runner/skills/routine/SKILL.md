@@ -22,7 +22,7 @@ ama routine tell bike-ad-4711 "Maybe your bike: Cube Nuroad, 58 cm, 450 €, htt
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
-The text may use a little Markdown, which Robert's phone shows formatted: a line `# Heading` (to `######`) as a bold line, `[title](https://…)` as a link, `**bold**`, `*italic*` or `_italic_`, `` `code` ``, and ```` ``` ```` fenced blocks. Everything else shows as typed: tables, images, HTML, and lists as their `-` lines, without nesting. A bare address links by itself. Only `tell` reads Markdown; the line of `ama routine done` stays plain text.
+The text may use a little Markdown, which Robert's phone shows formatted: a line `# Heading` (to `######`) as a bold line, `[title](https://…)` as a link, `**bold**`, `*italic*` or `_italic_`, `` `code` ``, and ```` ``` ```` fenced blocks. Everything else shows as typed: tables, images, HTML, and lists as their `-` lines, without nesting. Do not escape marks with `\`; put a `*` or `_` that must show into `code`. On the phone a bare address links by itself. Only `tell` reads Markdown; the line of `ama routine done` stays plain text.
 
 ## Change a script
 
