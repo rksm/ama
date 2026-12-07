@@ -167,19 +167,24 @@ export function commitText(
 }
 
 /**
- * The diff of `commit` in the routine `name`'s folder, with paths from
- * that folder, as the log book names its files: against its first parent,
- * or of everything for a root commit. Past DIFF_MOST characters it is cut
- * at a line's end, and its last line says so. Throws with a plain text for
- * an ID that is no commit's, an unknown commit, and a commit that does not
- * touch the folder.
+ * The diff of `commit` in the routine's folder, with paths from that
+ * folder, as the log book names its files: against its first parent, or
+ * of everything for a root commit. `names` are the routine's names, its
+ * present one first and then its former ones, newest first: a commit from
+ * before a rename touched the folder under the name of its time. Past
+ * DIFF_MOST characters it is cut at a line's end, and its last line says
+ * so. Throws with a plain text for an ID that is no commit's, an unknown
+ * commit, and a commit that touches none of the folders.
+ * lessismore: a commit of another routine under a former name shows too.
+ * Revisit when a page asks for commits outside the routine's log book.
  */
 export async function commitDiff(
   repo: string,
-  name: string,
+  names: string[],
   commit: string,
   env: Env,
 ): Promise<string> {
+  const [name = ""] = names;
   if (!isCommitId(commit))
     throw new Error(
       `${JSON.stringify(commit)} is no commit: give 7 to 40 hex characters`,
@@ -192,20 +197,24 @@ export async function commitDiff(
     ).catch(() => "")
   ).trim();
   if (!full) throw new Error(`no commit ${commit} in the routines' repo`);
-  const diff = await git(
-    repo,
-    [
-      "show",
-      "--format=",
-      "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
-      "--diff-merges=first-parent",
-      `--relative=${name}/`,
-      full,
-    ],
-    env,
-  );
+  let diff = "";
+  for (const folder of names) {
+    diff = await git(
+      repo,
+      [
+        "show",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--diff-merges=first-parent",
+        `--relative=${folder}/`,
+        full,
+      ],
+      env,
+    );
+    if (diff.trim()) break;
+  }
   if (!diff.trim())
     throw new Error(`commit ${commit} changes nothing in ${name}`);
   if (diff.length <= DIFF_MOST) return diff;

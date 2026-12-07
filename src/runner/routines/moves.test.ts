@@ -286,9 +286,22 @@ test("a rename moves the folder with its ignored files, the SANDBOX.yaml entry, 
   ).toBe(true);
 });
 
-test("allow and the log book find a run from before the rename", async () => {
+test("allow, a commit's diff, and the undo of a run from before the rename", async () => {
   await mail();
+  const old = (await head()).slice(0, 7);
   expect(await routineCommand(["rename", "mail", "post"], m.env)).toBe(0);
+  // The log book's diff of a commit from before shows it from mail/.
+  const out: string[] = [];
+  spyOn(console, "log").mockImplementation((s) => out.push(s));
+  expect(await routineCommand(["show", "post", "--commit", old], m.env)).toBe(
+    0,
+  );
+  expect(out.join("\n")).toContain("+++ b/ROUTINE.md");
+  // Its undo would patch mail/, which is gone.
+  expect(await routineCommand(["undo", "post", old], m.env)).toBe(1);
+  expect(errors.join("\n")).toContain(
+    `${old} changed mail, as post was called before its rename`,
+  );
   // The agent asks no permission here: allow gets past finding its routine.
   await agent("mail-r2", false);
   expect(await routineCommand(["allow", "mail-r2"], m.env)).toBe(1);

@@ -575,7 +575,14 @@ const COMMANDS: Record<string, Command> = {
         throw new UsageError("give --event or --commit, not both");
       if (!isCommitId(values.commit))
         throw new UsageError("give the commit as 7 to 40 hex characters");
-      const diff = await commitDiff(m.repo, name, values.commit, m.env);
+      const record = await readRoutineRecord(routineContext(m, name).state);
+      const former = (record?.formerNames ?? []).map((f) => f.name).reverse();
+      const diff = await commitDiff(
+        m.repo,
+        [name, ...former],
+        values.commit,
+        m.env,
+      );
       console.log(diff.replace(/\n$/, ""));
       return 0;
     }

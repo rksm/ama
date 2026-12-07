@@ -227,6 +227,18 @@ export async function undo(
             `no commit ${commit} with a parent: ${errorMessage(err)}`,
           );
         });
+      // A commit from before a rename names the folder by its name of then.
+      for (const { name: former } of record?.formerNames ?? []) {
+        const then = await git(
+          repo,
+          ["diff", "--name-only", `${commit}^`, commit, "--", former],
+          ctx.env,
+        );
+        if (then.trim())
+          throw new Error(
+            `${commit} changed ${former}, as ${name} was called before its rename: an undo takes back only a commit since then`,
+          );
+      }
       if (touched.length === 0)
         throw new Error(`${commit} changed nothing in ${name}`);
       // Only the paths that the commit changed, since git refuses to add a
