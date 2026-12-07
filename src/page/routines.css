@@ -459,6 +459,10 @@
     color: var(--dim);
     white-space: nowrap;
   }
+  /* style.css's .tool would show it. */
+  #clear-filter[hidden] {
+    display: none;
+  }
   @container (max-width: 480px) {
     .chip-line :is(.filter-text, .tool) {
       height: 44px;

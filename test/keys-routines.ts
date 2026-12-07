@@ -424,6 +424,11 @@ test("/ in the log book filters its entries by every word, the head counts them,
       await js<number>(`document.querySelectorAll("${LOG} #rows .day").length`),
     ).toBe(1);
     expect(await text(`${LOG} #matches`)).toBe(`1 of ${all} match`);
+    expect(
+      await js<boolean>(
+        `document.querySelector("${LOG} #clear-filter").checkVisibility()`,
+      ),
+    ).toBe(true);
     await press("RET");
     expect(await focused()).not.toBe("filter");
     expect(await active()).toContain("routines-log");
@@ -461,9 +466,9 @@ test("/ in the log book filters its entries by every word, the head counts them,
     expect(await count()).toBe(all);
     expect(
       await js<boolean>(
-        `document.querySelector("${LOG} #clear-filter").hidden`,
+        `document.querySelector("${LOG} #clear-filter").checkVisibility()`,
       ),
-    ).toBe(true);
+    ).toBe(false);
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
