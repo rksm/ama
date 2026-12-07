@@ -31,11 +31,14 @@ import {
   aliveNow,
   buckets,
   CAUSES,
+  type CommandGroup,
+  commandBreakdown,
   concurrencyOver,
   DEFAULT_FILTER,
   DIMENSION_IDS,
   DIMENSIONS,
   type Dimension,
+  type DimensionTopTools,
   fmt,
   groupBy,
   intervalStats,
@@ -63,8 +66,10 @@ import {
   spanLabel,
   spanOf,
   statsQuery,
+  type ToolBreakdown,
   toggled,
   toolBreakdown,
+  topCommandsByDimension,
   topToolsByDimension,
   unitFor,
   week,
@@ -255,7 +260,7 @@ const FACTS = {
 } satisfies Record<string, Fact>;
 
 type AgentStatId = "alive" | "working" | "agentAge";
-type StatId = MeasureId | AgentStatId | "tools" | RoutineMeasureId;
+type StatId = MeasureId | AgentStatId | "tools" | "commands" | RoutineMeasureId;
 type AgentFactId = "aliveNow" | "peakConcurrent" | "openAge" | "longestLived";
 type RowId = StatId | keyof typeof FACTS | AgentFactId | RoutineFactId;
 
@@ -300,7 +305,7 @@ const LEDGER: [string, RowId[]][] = [
     ],
   ],
   ["Errors", ["errors", "failed", "statuses"]],
-  ["Tools", ["calls", "callsPerPrompt", "tools"]],
+  ["Tools", ["calls", "callsPerPrompt", "tools", "commands"]],
   [
     "Routines",
     [
@@ -331,7 +336,14 @@ const isRoutineFact = (id: string): id is RoutineFactId =>
 const isAgentStat = (id: string): id is AgentStatId =>
   id === "alive" || id === "working" || id === "agentAge";
 const isStat = (id: string): id is StatId =>
-  isMeasure(id) || isAgentStat(id) || id === "tools" || isRoutineMeasure(id);
+  isMeasure(id) ||
+  isAgentStat(id) ||
+  id === "tools" ||
+  id === "commands" ||
+  isRoutineMeasure(id);
+const isCommandGroup = (
+  value: string | null | undefined,
+): value is CommandGroup => value === "subcommand" || value === "program";
 const isDimension = (value: string | null | undefined): value is Dimension =>
   Boolean(value && (DIMENSION_IDS as readonly string[]).includes(value));
 const STATS_IDS = LEDGER.flatMap(([, rows]) => rows).filter(isStat);
@@ -407,10 +419,12 @@ const HOUR_CACHE = {
 /** The stats whose chart shows when the page opens. */
 const OPEN_AT_FIRST: StatId[] = ["alive"];
 
-/** What a reload keeps of the buffer: the stats that are open, and the tool breakdown dimension. */
+/** What a reload keeps of the buffer: the stats that are open, and the tool/command breakdown state. */
 interface SavedBuffer {
   open: string[];
   toolsBy?: Dimension | null;
+  commandsBy?: Dimension | null;
+  cmdGroup?: CommandGroup;
 }
 
 /** What a reload keeps of a view: its scroll position. */
@@ -464,6 +478,22 @@ export function openStats(
     : isDimension(savedToolsBy)
       ? savedToolsBy
       : null;
+  const paramCommandsBy = address.searchParams.get("commandsBy");
+  const savedCommandsBy = (saved as SavedBuffer | undefined)?.commandsBy;
+  /** The dimension that "Most used shell command" breaks its top 30 bars down by, or null for totals. */
+  let commandsBy: Dimension | null = isDimension(paramCommandsBy)
+    ? paramCommandsBy
+    : isDimension(savedCommandsBy)
+      ? savedCommandsBy
+      : null;
+  const paramCmdGroup = address.searchParams.get("cmdGroup");
+  const savedCmdGroup = (saved as SavedBuffer | undefined)?.cmdGroup;
+  /** Whether shell commands group by subcommand (`git status`) or program (`git`). */
+  let cmdGroup: CommandGroup = isCommandGroup(paramCmdGroup)
+    ? paramCmdGroup
+    : isCommandGroup(savedCmdGroup)
+      ? savedCmdGroup
+      : "subcommand";
   let notice = "";
   /** A fetch of the price list runs. */
   let fetching = false;
@@ -590,6 +620,18 @@ export function openStats(
     update();
   }
 
+  function setCommandsBy(next: Dimension | null): void {
+    if (commandsBy === next) return;
+    commandsBy = next;
+    update();
+  }
+
+  function setCmdGroup(next: CommandGroup): void {
+    if (cmdGroup === next) return;
+    cmdGroup = next;
+    update();
+  }
+
   /** The span that the filter names, anchored on the oldest turn or agent, or routine row when that is older, for all time. */
   const span = (): Span => {
     const firstRoutine = Math.min(
@@ -621,6 +663,8 @@ export function openStats(
     if ([...open].join() !== OPEN_AT_FIRST.join())
       params.set("open", [...open].join(","));
     if (toolsBy) params.set("toolsBy", toolsBy);
+    if (commandsBy) params.set("commandsBy", commandsBy);
+    if (cmdGroup !== "subcommand") params.set("cmdGroup", cmdGroup);
     return params.toString();
   }
 
@@ -1050,8 +1094,11 @@ export function openStats(
             );
             continue;
           }
-          if (id === "tools") {
-            const bd = toolBreakdown(shown, null, 6);
+          if (id === "tools" || id === "commands") {
+            const isCommands = id === "commands";
+            const bd = isCommands
+              ? commandBreakdown(shown, null, cmdGroup, 6)
+              : toolBreakdown(shown, null, 6);
             const first = bd.tools[0];
             const value = first ? first.tool : "–";
             const second = first ? `${fmt.num(first.total)} calls` : "";
@@ -1059,9 +1106,17 @@ export function openStats(
               .slice(1, 6)
               .map((t) => `${t.tool} ${fmt.num(t.total)}`)
               .join("   ");
-            html += `<div class="stat fact-stat" data-key="tools" role="button" aria-expanded="${open.has("tools")}"><span class="name"><span class="fold">${open.has("tools") ? "▾" : "▸"}</span>Most used tool</span><span class="value" title="${esc(value)}">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
-            if (open.has("tools")) {
-              html += `<div class="detail tools-detail" data-detail="tools"><div class="tools-head"><span class="what"></span><span class="tools-by" role="group" aria-label="Break down tools by"><span class="label">Break down by</span><button type="button" class="seg" data-tools-by="" aria-pressed="${toolsBy === null}">total</button>${DIMENSION_IDS.map((d) => `<button type="button" class="seg" data-tools-by="${d}" aria-pressed="${toolsBy === d}">${esc(DIMENSIONS[d].label)}</button>`).join("")}</span></div><div class="legend"></div><div class="tool-bars"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
+            const label = isCommands
+              ? "Most used shell command"
+              : "Most used tool";
+            const byAttr = isCommands ? "data-commands-by" : "data-tools-by";
+            const activeDim = isCommands ? commandsBy : toolsBy;
+            const groupControl = isCommands
+              ? `<span class="tools-by" role="group" aria-label="Group commands by"><span class="label">Group</span><button type="button" class="seg" data-cmd-group="subcommand" aria-pressed="${cmdGroup === "subcommand"}">subcommands</button><button type="button" class="seg" data-cmd-group="program" aria-pressed="${cmdGroup === "program"}">programs</button></span>`
+              : "";
+            html += `<div class="stat fact-stat" data-key="${id}" role="button" aria-expanded="${open.has(id)}"><span class="name"><span class="fold">${open.has(id) ? "▾" : "▸"}</span>${label}</span><span class="value" title="${esc(value)}">${esc(value)}${second && `<span class="second">${esc(second)}</span>`}</span><span class="note" title="${esc(note)}">${esc(note)}</span></div>`;
+            if (open.has(id)) {
+              html += `<div class="detail tools-detail" data-detail="${id}"><div class="tools-head"><span class="what"></span><span class="tools-controls">${groupControl}<span class="tools-by" role="group" aria-label="Break down ${isCommands ? "shell commands" : "tools"} by"><span class="label">Break down by</span><button type="button" class="seg" ${byAttr}="" aria-pressed="${activeDim === null}">total</button>${DIMENSION_IDS.map((d) => `<button type="button" class="seg" ${byAttr}="${d}" aria-pressed="${activeDim === d}">${esc(DIMENSIONS[d].label)}</button>`).join("")}</span></span></div><div class="legend"></div><div class="tool-bars"></div><div class="splits">${DIMENSION_IDS.map((d) => `<div><h3>By ${DIMENSIONS[d].label}</h3><div class="bars" data-dimension="${d}"></div></div>`).join("")}</div></div>`;
             }
             continue;
           }
@@ -1424,7 +1479,38 @@ export function openStats(
       }
 
       if (id === "tools") {
-        drawTools(detail, range, shown);
+        drawRankedBreakdown(
+          detail,
+          toolsBy,
+          toolBreakdown(shown, toolsBy, 30, 5),
+          (dimension) =>
+            topToolsByDimension(turns, filter, range, dimension, 5),
+          "tool",
+          "tools",
+          "No tool calls in this span.",
+        );
+        return;
+      }
+
+      if (id === "commands") {
+        drawRankedBreakdown(
+          detail,
+          commandsBy,
+          commandBreakdown(shown, commandsBy, cmdGroup, 30, 5),
+          (dimension) =>
+            topCommandsByDimension(
+              turns,
+              filter,
+              range,
+              dimension,
+              cmdGroup,
+              5,
+            ),
+          "command",
+          "commands",
+          "No shell commands in this span.",
+          "Extracted from Bash, shell, run_command, bash, run_terminal_command, !, and legacy Codex exec calls.",
+        );
         return;
       }
 
@@ -1554,21 +1640,25 @@ export function openStats(
         .join("");
     }
 
-    /** Draws the expanded "Most used tool": top 30 tools (optionally stacked by a dimension) and dimension splits. */
-    function drawTools(
+    /** Draws an expanded ranked breakdown ("Most used tool" or "Most used shell command"). */
+    function drawRankedBreakdown(
       detail: HTMLElement,
-      range: Span,
-      shown: readonly StatTurn[],
+      dim: Dimension | null,
+      bd: ToolBreakdown,
+      byDimension: (dimension: Dimension) => DimensionTopTools[],
+      singular: string,
+      plural: string,
+      emptyText: string,
+      summaryTitle?: string,
     ): void {
-      const dim = toolsBy;
-      const bd = toolBreakdown(shown, dim, 30, 5);
       const what = detail.querySelector(".tools-head .what") as HTMLElement;
       what.textContent =
         bd.totalCalls === 0
-          ? "No tool calls in this span."
+          ? emptyText
           : bd.totalTools > bd.tools.length
-            ? `Top ${bd.tools.length} of ${fmt.num(bd.totalTools)} tools · ${fmt.num(bd.totalCalls)} calls`
-            : `${fmt.num(bd.totalTools)} ${bd.totalTools === 1 ? "tool" : "tools"} · ${fmt.num(bd.totalCalls)} calls`;
+            ? `Top ${bd.tools.length} of ${fmt.num(bd.totalTools)} ${plural} · ${fmt.num(bd.totalCalls)} calls`
+            : `${fmt.num(bd.totalTools)} ${bd.totalTools === 1 ? singular : plural} · ${fmt.num(bd.totalCalls)} calls`;
+      if (summaryTitle) what.title = summaryTitle;
 
       const legend = detail.querySelector(".legend") as HTMLElement;
       const groupColors = new Map<string, string>();
@@ -1661,7 +1751,7 @@ export function openStats(
       )) {
         const dimension = box.dataset.dimension as Dimension;
         const only = filter.only[dimension] ?? [];
-        const by = topToolsByDimension(turns, filter, range, dimension, 5);
+        const by = byDimension(dimension);
         const rows = by.slice(0, 6);
         const max = Math.max(...rows.map((g) => g.calls), 1);
         box.innerHTML = rows
@@ -1925,6 +2015,18 @@ export function openStats(
           setToolsBy(isDimension(next) ? next : null);
           return;
         }
+        const cmdByButton = target.closest<HTMLElement>("[data-commands-by]");
+        if (cmdByButton) {
+          const next = cmdByButton.dataset.commandsBy ?? "";
+          setCommandsBy(isDimension(next) ? next : null);
+          return;
+        }
+        const cmdGroupButton = target.closest<HTMLElement>("[data-cmd-group]");
+        if (cmdGroupButton) {
+          const next = cmdGroupButton.dataset.cmdGroup;
+          if (isCommandGroup(next)) setCmdGroup(next);
+          return;
+        }
         const pick = target.closest<HTMLElement>("[data-pick]");
         const dimension = pick?.closest<HTMLElement>("[data-dimension]")
           ?.dataset.dimension as Dimension | undefined;
@@ -2108,7 +2210,12 @@ export function openStats(
     title: () => "Stats",
     view,
     live: () => ({ json, turns, filter, share }),
-    snapshot: (): SavedBuffer => ({ open: [...open], toolsBy }),
+    snapshot: (): SavedBuffer => ({
+      open: [...open],
+      toolsBy,
+      commandsBy,
+      cmdGroup,
+    }),
     changed: (change) => {
       for (const view of views) view.changed(change);
       if (

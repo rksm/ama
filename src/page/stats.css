@@ -274,12 +274,18 @@
     font-size: 13px;
     color: var(--dim);
   }
+  .tools-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 2ch;
+    margin-left: auto;
+  }
   .tools-by {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-    margin-left: auto;
   }
   .tools-by .label {
     margin-right: 4px;
@@ -664,7 +670,7 @@
     :is(.stat, .fact) .note {
       grid-column: 3;
     }
-    .tools-by {
+    .tools-controls {
       margin-left: 0;
     }
     .tool-bars {
