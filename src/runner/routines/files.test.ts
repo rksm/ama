@@ -11,6 +11,8 @@ import {
   parseSandbox,
   readRoutine,
   repoDir,
+  sandboxEntryText,
+  withAddedEntry,
   withMayCommands,
 } from "./files.ts";
 import { git } from "./git.ts";
@@ -133,6 +135,30 @@ test("SANDBOX.yaml's entries, and an error that names the line", () => {
     "line 2: no setting domain",
   );
   expect(parseSandbox("")).toEqual({});
+});
+
+test("a move takes an entry's own lines out of SANDBOX.yaml and adds them at another's end", () => {
+  const text =
+    "# Robert's\nmail:\n  # his note\n  domains: [x.org]\n\n# next\nother:\n  sandbox: off\n";
+  const entry = sandboxEntryText(text, "mail") as string;
+  expect(entry).toBe("mail:\n  # his note\n  domains: [x.org]");
+  expect(sandboxEntryText(text, "none")).toBeNull();
+  // A flow mapping holds the entry on no lines of its own.
+  expect(() => sandboxEntryText("{mail: {sandbox: off}}\n", "mail")).toThrow(
+    "change it by hand",
+  );
+  expect(withAddedEntry("a:\n  sandbox: off\n\n", "mail", entry)).toBe(
+    "a:\n  sandbox: off\nmail:\n  # his note\n  domains: [x.org]\n",
+  );
+  expect(withAddedEntry("", "mail", entry)).toBe(`${entry}\n`);
+  expect(() => withAddedEntry(text, "mail", entry)).toThrow("has an entry");
+  // An entry that is another's, or more than its own, does not fit.
+  expect(() => withAddedEntry("", "mail", "other: {}\n")).toThrow(
+    "does not fit",
+  );
+  expect(() =>
+    withAddedEntry("a:\n  write: [x]\n", "mail", "  sandbox: off\nmail: {}"),
+  ).toThrow();
 });
 
 test("may.run's commands with their days, written back as a block list", () => {

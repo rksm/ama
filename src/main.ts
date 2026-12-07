@@ -4,7 +4,7 @@
 
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
-import { COMMANDS, runCli, USAGE } from "./cli.ts";
+import { COMMANDS, routineMove, runCli, USAGE } from "./cli.ts";
 import { liveCommand } from "./live/commands.ts";
 import { serveEval, serverSocket } from "./live/eval.ts";
 import { notesCommand } from "./notes/command.ts";
@@ -49,6 +49,10 @@ if (args[0] === "run") {
 }
 if (args[0] === "agent" || args[0] === "workspace") {
   await exit(await machineCommand(args, process.env));
+}
+// A move asks the dashboard, which reaches both machines.
+if (args[0] === "routine" && args[1] === "move") {
+  await exit(await routineMove(args.slice(2), process.env));
 }
 if (args[0] === "routine") {
   await exit(await routineCommand(args.slice(1), process.env));

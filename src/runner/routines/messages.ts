@@ -122,7 +122,7 @@ const DAY = 24 * 60 * 60_000;
 const MOST_DAYS = 7;
 
 /** One line of the journal: where a message goes, or the result of a send. */
-type JournalLine =
+export type JournalLine =
   | {
       id: string;
       at: number;
@@ -276,6 +276,88 @@ export async function tellRobert(
   });
 }
 
+/**
+ * The routine's lines of the machine's journal, for its move to another
+ * machine (machine-move.ts): its messages under each of its names, and
+ * their results, so that its keys there tell nothing twice. A message that
+ * this machine's digest told already, held or failed, comes as one that
+ * no digest tells, without its result.
+ */
+export async function journalOf(
+  session: string,
+  env: Env,
+  own: Named,
+): Promise<JournalLine[]> {
+  const dir = journalDir(session, env);
+  return withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const decisions = lines.filter(isDecision);
+    const failed = failedSends(lines);
+    const ids = new Set(
+      decisions
+        .filter((d) => d.routine !== null && wasNamed(own, d.routine, d.at))
+        .map((d) => d.id),
+    );
+    const told = new Set(
+      decisions
+        .slice(0, digestedUntil(decisions, failed))
+        .filter((d) => d.to === "digest" || failed.has(d.id))
+        .map((d) => d.id),
+    );
+    return lines.flatMap((l) =>
+      !ids.has(l.id)
+        ? []
+        : !told.has(l.id)
+          ? [l]
+          : isDecision(l)
+            ? [{ ...l, to: "none" as const }]
+            : [],
+    );
+  });
+}
+
+/**
+ * Adds a moved routine's journal lines (journalOf) at the end of this
+ * machine's journal, each once, so that this machine's next digest tells
+ * those that no digest told yet. Throws for a line that is no journal
+ * line, before it writes.
+ */
+export async function addJournal(
+  session: string,
+  env: Env,
+  moved: unknown[],
+): Promise<void> {
+  for (const line of moved)
+    if (!isJournalLine(line))
+      throw new Error(`no line of a journal: ${JSON.stringify(line)}`);
+  const dir = journalDir(session, env);
+  await withLock(dir, async () => {
+    const lines = await readLines<JournalLine>(dir, JOURNAL);
+    const known = new Set(lines.map((l) => JSON.stringify(l)));
+    const added = (moved as JournalLine[]).filter(
+      (l) => !known.has(JSON.stringify(l)),
+    );
+    if (added.length > 0) await addLines(dir, JOURNAL, added);
+  });
+}
+
+/** Whether a moved line is a journal's line, as far as the journal's readers need. */
+export function isJournalLine(v: unknown): v is JournalLine {
+  if (typeof v !== "object" || v === null) return false;
+  const l = v as Record<string, unknown>;
+  if (typeof l.id !== "string" || !Number.isFinite(l.at)) return false;
+  if ("result" in l)
+    return ["sent", "failed", "unknown"].includes(l.result as string);
+  return (
+    ["chat", "digest", "none"].includes(l.to as string) &&
+    (l.routine === null || typeof l.routine === "string") &&
+    typeof l.why === "string" &&
+    typeof l.text === "string" &&
+    (l.key === null || typeof l.key === "string") &&
+    (l.run === null || Number.isSafeInteger(l.run))
+  );
+}
+
 /** The machine's place for the digest: its session, its repo, and its environment. */
 export interface DigestMachine {
   session: string;
@@ -313,16 +395,15 @@ export async function sendDigest(
     // Once a day, also after a digest that failed or that a crash cut (F15).
     const newest = digests.at(-1);
     if (newest && dayOf(newest.at) === dayOf(now)) return;
-    // From the last digest that went out or had nothing to tell, so that a
-    // failed one loses nothing, but at most MOST_DAYS back. The held
-    // messages go by the journal's order, which the lock keeps, and the
-    // runs by their time.
-    const last = digests.findLast((d) => d.to === "none" || !failed.has(d.id));
+    // From the last digest that went out or had nothing to tell, but at
+    // most MOST_DAYS back. The held messages go by the journal's order,
+    // and the runs by their time.
+    const after = digestedUntil(decisions, failed);
+    const last = decisions[after - 1];
     const from = Math.max(
       last?.at ?? (digests[0]?.at ?? now) - DAY,
       now - MOST_DAYS * DAY,
     );
-    const after = last ? decisions.indexOf(last) + 1 : 0;
     const held = decisions.slice(after).flatMap((d) =>
       d.at < now - MOST_DAYS * DAY || d.why === "digest" || d.routine === null
         ? []
@@ -509,6 +590,18 @@ function logTold(
 }
 
 const isDecision = (l: JournalLine): l is Decision => "to" in l;
+
+/**
+ * Where the decisions that a digest told end: after the last digest that
+ * went out or had nothing to tell, so that a failed one loses nothing. The
+ * journal's order, which its lock keeps, says what came before it.
+ */
+function digestedUntil(decisions: Decision[], failed: Set<string>): number {
+  const last = decisions.findLast(
+    (d) => d.why === "digest" && (d.to === "none" || !failed.has(d.id)),
+  );
+  return last ? decisions.indexOf(last) + 1 : 0;
+}
 /** The IDs of the sends that Telegram or the network failed. */
 const failedSends = (lines: JournalLine[]) =>
   new Set(

@@ -27,7 +27,12 @@ import type {
 import { findMachine } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { approverChoice } from "./config.ts";
-import type { MachineClient, Target } from "./machine.ts";
+import {
+  CommandFailed,
+  type MachineClient,
+  type Target,
+  Unreachable,
+} from "./machine.ts";
 import type { Store } from "./state.ts";
 
 /** What GET /api/routines answers, and the change "routines" carries. */
@@ -110,6 +115,12 @@ export interface RoutinesBackend {
   rename(target: Target, name: string, to: string): Promise<void>;
   /** The removal of the routine (`ama routine remove`): its folder in one commit, and its record aside. */
   remove(target: Target, name: string): Promise<void>;
+  /**
+   * The move of the routine from `target`'s machine to `to`'s (moveRoutine):
+   * resolves once `to` runs it, and throws with which machine holds it
+   * otherwise.
+   */
+  move(target: Target, name: string, to: Target): Promise<void>;
   /** Takes a rule out of may.run (P10). */
   disallow(target: Target, name: string, rule: string): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
@@ -284,10 +295,101 @@ export function machineRoutines(
     },
     rename: (target, name, to) => action(target, ["rename", name, to]),
     remove: (target, name) => action(target, ["remove", name]),
+    move: (target, name, to) =>
+      moveRoutine(
+        (on, args, stdin, timeoutMs) => routine(on, args, stdin, timeoutMs),
+        target,
+        name,
+        to,
+      ),
     mark: (target, name, key, done) =>
       action(target, ["mark", name, key, done ? "done" : "not-done"]),
   };
 }
+
+/** Runs `ama routine ARGS` on a machine and returns its output, as machineRoutines does. */
+type RoutineRun = (
+  target: Target,
+  args: string[],
+  stdin?: string,
+  timeoutMs?: number,
+) => Promise<string>;
+
+/**
+ * Moves the routine `name` from the source's machine to the target's
+ * (src/runner/routines/machine-move.ts): `move-out` on the source holds the
+ * routine and prints its bundle, `move-in` on the target takes it, and
+ * `move-out --done` lets the source go. A target that refuses before it
+ * writes anything ends with 2, and the source takes the routine back with
+ * `move-out --undo`. Any other failure leaves the routine held where the
+ * error says, and the same move finishes it. An empty bundle is a move
+ * that is done on the source's side.
+ */
+export async function moveRoutine(
+  run: RoutineRun,
+  source: Target,
+  name: string,
+  target: Target,
+): Promise<void> {
+  const to = target.label;
+  const again = "The same move finishes it.";
+  let bundle: string;
+  try {
+    bundle = await run(source, ["move-out", name, "--to", to]);
+  } catch (err) {
+    throw new Error(
+      `${source.label} did not let ${name} go: ${errorMessage(err)}`,
+    );
+  }
+  if (bundle) {
+    try {
+      await run(
+        target,
+        ["move-in", name, "--from", source.label],
+        bundle,
+        MOVE_IN_MS,
+      );
+    } catch (err) {
+      const why = errorMessage(err);
+      // move-in ends with 2 only when it wrote nothing of the move.
+      const refused =
+        err instanceof CommandFailed &&
+        !(err instanceof Unreachable) &&
+        err.code === 2;
+      if (!refused)
+        throw new Error(
+          `the move of ${name} to ${to} is cut: ${why}. ${source.label} holds ${name}, and ${to} may hold part of it. ${again}`,
+        );
+      try {
+        await run(
+          source,
+          ["move-out", name, "--to", to, "--undo", "--reason", "-"],
+          why,
+        );
+      } catch (undo) {
+        throw new Error(
+          `${to} refused ${name}: ${why}. ${source.label} still holds it, since its undo failed: ${errorMessage(undo)}. On ${source.label}, ama routine move-out ${name} --to ${to} --undo takes it back.`,
+        );
+      }
+      throw new Error(
+        `${to} refused ${name}, which stays on ${source.label}: ${why}`,
+      );
+    }
+  }
+  try {
+    await run(source, ["move-out", name, "--to", to, "--done"]);
+  } catch (err) {
+    throw new Error(
+      `${to} runs ${name} now, and ${source.label} still holds its old folder under a mark: ${errorMessage(err)}. ${again}`,
+    );
+  }
+}
+
+/**
+ * How long the target's move-in may take: it runs the routine's watch
+ * script once, for up to 60 s, beside the git fetch and the writes.
+ */
+const MOVE_IN_MS = 300_000;
 
 /** A time from a request's body: whole ms from 0 up, since the machine reads only digits as ms, and JSON reads 1e999 as Infinity. */
 const isTime = (v: unknown): v is number =>
@@ -322,6 +424,7 @@ export const ROUTINE_ACTIONS = [
   "mark",
   "rename",
   "remove",
+  "move",
 ] as const;
 
 /** A text from a request's body, of at most `max` characters. */
@@ -611,7 +714,11 @@ export class Routines {
       answer = await call;
     } catch (err) {
       // A failed action may have changed the routine too, as an allow
-      // whose rule holds while its answer failed.
+      // whose rule holds while its answer failed, or a move that is cut.
+      if (action === "move" && typeof body.to === "string") {
+        const to = findMachine(this.targets, body.to);
+        if (to && to.id !== target.id) await this.load(to);
+      }
       await this.load(target);
       return errorResponse(502, errorMessage(err));
     }
@@ -714,6 +821,15 @@ export class Routines {
       }
       case "remove":
         return b.remove(target, name);
+      case "move": {
+        const to =
+          typeof body.to === "string"
+            ? findMachine(this.targets, body.to)
+            : null;
+        if (!to) return "to must be one of the dashboard's machines";
+        if (to.id === target.id) return `${name} is on ${target.label} already`;
+        return b.move(target, name, to).then(() => this.load(to));
+      }
     }
   }
 }

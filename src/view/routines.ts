@@ -292,10 +292,12 @@ export interface RoutineRecord {
    */
   approver?: ModelEffort | null;
   /**
-   * The routine's former names, oldest first, from `ama routine rename`.
-   * Absent before its first rename. An agent's ID cannot change, so the
-   * runs and the messages from before a rename keep the name of their time
-   * (runAgentId, wasNamed).
+   * The routine's former names, oldest first, from `ama routine rename`,
+   * and an entry with the machine for each move to another machine (`ama
+   * routine move`). Absent before its first. An agent's ID cannot change,
+   * so the runs and the messages from before a rename keep the name of
+   * their time, and the runs from before a move stay on their machine
+   * (runAgentId, runMachine, wasNamed).
    */
   formerNames?: FormerName[];
   /**
@@ -306,10 +308,11 @@ export interface RoutineRecord {
   namedSince?: number;
   /**
    * When Robert removed the routine with `ama routine remove`, and the
-   * commit that deleted its folder. Only a record that lies aside has it
-   * (REMOVED in src/runner/routines/store.ts).
+   * commit that deleted its folder, or moved it to the machine `to` (`ama
+   * routine move`), where its record lives on. Only a record that lies
+   * aside has it (REMOVED in src/runner/routines/store.ts).
    */
-  removed?: { at: number; commit: string | null };
+  removed?: { at: number; commit: string | null; to?: string };
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -334,15 +337,21 @@ export interface RoutineRecord {
   over?: OverLimit[];
 }
 
-/** A name that a routine had before a rename. */
+/** A name that a routine had before a rename, or its name on a machine before a move. */
 export interface FormerName {
   name: string;
   /** The newest run that started under it, 0 for none. */
   runs: number;
   /** Since when the routine had it: the record's namedSince then. */
   since?: number;
-  /** When the rename ended it. */
+  /** When the rename or the move ended it. */
   until: number;
+  /**
+   * The machine that the routine left by a move, as the dashboard labels
+   * it: its runs up to `runs` ran there, and their agents stay there.
+   * Absent for a rename.
+   */
+  machine?: string;
 }
 
 /** A counted limit that a soft routine passed (limits.ts). */
@@ -589,7 +598,8 @@ export type YouAction =
   | "reject"
   | "correct"
   | "rename"
-  | "remove";
+  | "remove"
+  | "move";
 
 export type TellReason =
   | "tell"
@@ -719,8 +729,9 @@ export interface RoutineView {
 }
 
 /**
- * A routine that Robert removed (`ama routine remove`), whose record lies
- * aside: the pages show it nowhere, but its address says what became of it.
+ * A routine that Robert removed (`ama routine remove`) or moved to another
+ * machine (`ama routine move`), whose record lies aside: the pages show it
+ * nowhere, but its address says what became of it.
  */
 export interface RemovedRoutine {
   name: string;
@@ -729,6 +740,8 @@ export interface RemovedRoutine {
   at: number;
   /** The commit that deleted its folder, which git can take back. */
   commit: string | null;
+  /** The machine that it moved to, where it lives on, for a move. */
+  to?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -840,6 +853,23 @@ export function runAgentId(routine: Named, n: number): string {
   const name =
     routine.formerNames?.find((f) => n <= f.runs)?.name ?? routine.name;
   return `${name}-r${n}`;
+}
+
+/**
+ * The machine whose agent ran the routine's run `n`, as the dashboard
+ * labels it: the machine that a move left, for a run from before the move,
+ * or null for a run on the routine's own machine.
+ *
+ * lessismore: a routine that moves back to a machine names that machine
+ * for its runs there from before, which then count as another machine's:
+ * their links still work, but the tick never forgets their agents. Revisit
+ * when a routine moves back.
+ */
+export function runMachine(routine: Named, n: number): string | null {
+  return (
+    routine.formerNames?.find((f) => f.machine !== undefined && n <= f.runs)
+      ?.machine ?? null
+  );
 }
 
 /**

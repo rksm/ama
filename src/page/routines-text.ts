@@ -15,6 +15,7 @@ import {
   type RoutineRun,
   type RoutineView,
   routineKey,
+  runMachine,
   waitNote,
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
@@ -501,7 +502,8 @@ export function richHtml({ text, spans }: RichText): string {
  * The routine and run of an agent on `machine`, from its record's link (the
  * record's routine). The link names the routine as it was called when the
  * run started, which a rename changed since, so the run's agent finds it:
- * <name>-r<n>, as runAgentId made it.
+ * <name>-r<n>, as runAgentId made it. A run from before a move finds its
+ * routine on its new machine (runMachine).
  */
 export function runOf(
   json: RoutinesJson,
@@ -511,7 +513,9 @@ export function runOf(
   if (!link) return undefined;
   const agent = `${link.name}-r${link.run}`;
   for (const view of json.routines) {
-    if (view.machine !== machine) continue;
+    const ran =
+      (view.record && runMachine(view.record, link.run)) ?? view.machine;
+    if (ran !== machine) continue;
     const run = view.runs.find((r) => r.n === link.run && r.agent === agent);
     if (run) return { view, run };
   }

@@ -38,6 +38,7 @@ import {
   overNote,
   type RoutineView,
   routineAddress,
+  runMachine,
 } from "../view/routines.ts";
 import {
   closedAddress,
@@ -64,6 +65,7 @@ import {
   clearApprover,
   keeperOpen,
   markAction,
+  moveRoutine,
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
@@ -107,6 +109,7 @@ const MARKUP = `
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="talk-to-keeper">keeper <kbd data-key="talk-to-keeper"></kbd></button>
       <button type="button" class="segment" data-command="rename-routine">rename <kbd data-key="rename-routine"></kbd></button>
+      <button type="button" class="segment" data-command="move-routine">move <kbd data-key="move-routine"></kbd></button>
       <button type="button" class="segment" data-command="remove-routine">remove <kbd data-key="remove-routine"></kbd></button>
     </span>
   </nav>
@@ -194,12 +197,12 @@ export function openRoutine(
       updateSelection();
     }
 
-    /** What became of a routine that its machine lists no more, the newest first: a rename, a removal, or nothing known. */
+    /** What became of a routine that its machine lists no more, the newest first: a rename, a removal, a move, or nothing known. */
     function goneText(): string {
       const renames = store.routines.routines.flatMap((r) =>
         r.machine === machine
           ? (r.record?.formerNames ?? [])
-              .filter((f) => f.name === name)
+              .filter((f) => f.name === name && f.machine === undefined)
               .map((f) => ({ view: r, at: f.until }))
           : [],
       );
@@ -209,6 +212,8 @@ export function openRoutine(
       );
       if (renamed && renamed.at > (removed?.at ?? 0))
         return `${esc(name)} is now <a href="${esc(routineAddress(renamed.view))}">${esc(renamed.view.name)}</a>.`;
+      if (removed?.to)
+        return `${esc(name)} is now on <a href="${esc(routineAddress({ machine: removed.to, name }))}">${esc(removed.to)}</a>, since ${esc(clock(removed.at, Date.now()))}. ama keeps its old record aside on ${esc(machine)}, and its cost counts on ${esc(removed.to)}.`;
       if (removed)
         return `${esc(name)} was removed ${esc(clock(removed.at, Date.now()))}${removed.commit ? ` in ${esc(removed.commit)}, which git can take back` : ""}. ama keeps its record aside on ${esc(machine)}, and its cost still counts on the stats page.`;
       return `No routine ${esc(name)} on ${esc(machine)}.`;
@@ -630,18 +635,20 @@ export function openRoutine(
       return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note"><code>${esc(id)}</code>, ${keeperOpen(view) ? "open" : "not open: talking to it resumes it, or starts it"} <kbd data-key="talk-to-keeper"></kbd></span></div>`;
     }
 
-    /** The run of a check line, opened: its conversation while open, else its closed page. */
+    /**
+     * The run of a check line, opened: its conversation while open, else its
+     * closed page, on the machine where it ran (runMachine).
+     */
     function openRunOf(view: RoutineView, n: number): void {
       const run = view.runs.find((r) => r.n === n);
       if (!run) {
         echo(`Run ${n} is not among the newest runs`, false, signal);
         return;
       }
+      const ran = (view.record && runMachine(view.record, n)) ?? view.machine;
       const infos = [...store.targets.values()].map((t) => t.info);
-      const target = store.targets.get(
-        findMachine(infos, view.machine)?.id ?? "",
-      );
-      const label = target?.info.label ?? view.machine;
+      const target = store.targets.get(findMachine(infos, ran)?.id ?? "");
+      const label = target?.info.label ?? ran;
       go(
         root,
         target?.agents.has(run.agent)
@@ -731,6 +738,11 @@ export function openRoutine(
       ),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
+      ),
+      "move-routine": withRoutine((view) =>
+        moveRoutine(view, signal, (machine) =>
+          go(root, routineAddress({ machine, name: view.name })),
+        ),
       ),
       "remove-routine": withRoutine(
         (view) => void removeRoutine(view, signal, () => go(root, "/routines")),

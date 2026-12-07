@@ -493,23 +493,75 @@ export function withSandboxEntry(
       `ama cannot ${to === null ? "take out" : "rename"} the entry ${from} of ${SANDBOX_FILE}: change it by hand, and commit it with ama routine commit ${from} --sandbox`,
     );
   if (at < 0) throw fail();
-  if (to === null) {
-    let end = at + 1;
-    while (end < lines.length && /^(\s|#|$)/.test(lines[end] ?? "")) end++;
-    // The blank lines and comments before the next entry stay with it.
-    while (end > at + 1 && /^(#|\s*$)/.test(lines[end - 1] ?? "")) end--;
-    lines.splice(at, end - at);
-  } else lines[at] = to + (lines[at] ?? "").slice(from.length);
+  if (to === null) lines.splice(at, entryEnd(lines, at) - at);
+  else lines[at] = to + (lines[at] ?? "").slice(from.length);
   const result = lines.join("\n");
   const after = parseSandbox(result);
   const { [from]: entry, ...rest } = before;
   const want = to === null ? rest : { ...rest, [to]: entry };
-  const same = (a: object, b: object) =>
-    JSON.stringify(Object.entries(a).sort()) ===
-    JSON.stringify(Object.entries(b).sort());
-  if (!same(after, want)) throw fail();
+  if (!sameEntries(after, want)) throw fail();
   return result;
 }
+
+/**
+ * The lines of the entry `name` in SANDBOX.yaml's text, as Robert wrote
+ * them, for a move to another machine (machine-move.ts), or null for a text
+ * without it. Throws as withSandboxEntry does for an entry that its own
+ * lines do not hold.
+ */
+export function sandboxEntryText(text: string, name: string): string | null {
+  const entry = parseSandbox(text)[name];
+  if (!entry) return null;
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => new RegExp(`^${name}\\s*:`).test(l));
+  const own = at < 0 ? "" : lines.slice(at, entryEnd(lines, at)).join("\n");
+  if (at < 0 || !sameEntries(parseSandbox(own), { [name]: entry }))
+    throw new Error(
+      `ama cannot take the entry ${name} out of ${SANDBOX_FILE}: change it by hand, and commit it with ama routine commit ${name} --sandbox`,
+    );
+  return own;
+}
+
+/**
+ * SANDBOX.yaml's text with the entry `name`, whose own lines are `entry`
+ * (sandboxEntryText), added at its end. Throws when the text has the entry
+ * already, or when the result would not hold the text's entries and that
+ * one.
+ */
+export function withAddedEntry(
+  text: string,
+  name: string,
+  entry: string,
+): string {
+  const before = parseSandbox(text);
+  if (Object.hasOwn(before, name))
+    throw new Error(`${SANDBOX_FILE} has an entry ${name}`);
+  const added = parseSandbox(entry);
+  const body = text.replace(/\n*$/, "");
+  const result = `${body}${body ? "\n" : ""}${entry.replace(/\n*$/, "")}\n`;
+  if (
+    Object.keys(added).join() !== name ||
+    !sameEntries(parseSandbox(result), { ...before, ...added })
+  )
+    throw new Error(`the entry ${name} does not fit into ${SANDBOX_FILE}`);
+  return result;
+}
+
+/**
+ * Where the entry whose key's line is `at` ends: before the next line that
+ * starts at the margin, and before the blank lines and comments ahead of
+ * it, which stay with the next entry.
+ */
+function entryEnd(lines: string[], at: number): number {
+  let end = at + 1;
+  while (end < lines.length && /^(\s|#|$)/.test(lines[end] ?? "")) end++;
+  while (end > at + 1 && /^(#|\s*$)/.test(lines[end - 1] ?? "")) end--;
+  return end;
+}
+
+const sameEntries = (a: object, b: object) =>
+  JSON.stringify(Object.entries(a).sort()) ===
+  JSON.stringify(Object.entries(b).sort());
 
 /**
  * The routine's entry of the repo's SANDBOX.yaml as of its last commit

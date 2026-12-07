@@ -96,6 +96,7 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 - `rehearse.ts`: `ama routine rehearse`, the gate on real and test events without a run.
 - `corrections.ts`: Robert's corrections of a run, and the undo of a commit.
 - `moves.ts`: `ama routine rename` and `ama routine remove`: one commit each, the record's move, the mark that lets a second call or the next tick finish a move that a crash cut, and the refusal of a name that a standing mark names.
+- `machine-move.ts`: a routine's move to another machine, which the dashboard drives (`moveRoutine` in `src/server/routines.ts`, the one place that reaches both machines): `ama routine move-out` holds the routine under a mark and prints its bundle (the folder's history as a git bundle, its `SANDBOX.yaml` entry, and the record's files), `move-in` checks the bundle as untrusted input and whether this machine can run the routine, with one run of its watch script on a copy, before it writes, and `move-out --done` lets go as a removal does. Each step first looks whether it is done.
 - `webhook.ts`: `ama routine webhook`, ama's own listener for webhooks, which a routine's `listen` runs.
 - `seams.ts`: what the tick hands to the other parts (see below).
 
@@ -123,9 +124,9 @@ The record folder of a routine is `<state dir>/sessions/<session>/routines/<name
 - `copy/<key>/`: the scripts of the last commit, which the tick runs
 - `state/`: the scripts' own notes, which each copy links as `./state`
 - `listen.log`, `webhook-secret`, and on macOS the listener job's definition and `launchd.log`
-- `move.json`: the mark of a rename or a removal that is not done
+- `move.json`: the mark of a rename, a removal, or a move to or from another machine that is not done
 
-A renamed routine's record keeps its former names (`formerNames`, `namedSince`), since its old runs' agents keep their IDs and the journal names the routine as it was called then (`runAgentId`, `wasNamed`). A removed routine's record lies in `routines/.removed/<name>.<time>/`, which frees the name. `routines/.messages/` holds the journal of messages of the whole machine.
+A renamed routine's record keeps its former names (`formerNames`, `namedSince`), since its old runs' agents keep their IDs and the journal names the routine as it was called then (`runAgentId`, `wasNamed`). A removed routine's record lies in `routines/.removed/<name>.<time>/`, which frees the name; one that moved to another machine names it there (`removed.to`), and the target's record names the machine that its old runs ran on (`FormerName.machine`, `runMachine`). The target keeps the source's history under `refs/ama-moves/<name>/<time>`, which also says that its move-in is done. `routines/.messages/` holds the journal of messages of the whole machine.
 
 ## Test stand-ins
 

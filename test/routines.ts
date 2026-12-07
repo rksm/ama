@@ -25,6 +25,7 @@ import { agentDir, sessionPaths } from "../src/runner/paths.ts";
 import { type AgentRecord, readRecord } from "../src/runner/record.ts";
 import { createRoutine } from "../src/runner/routines/files.ts";
 import { git } from "../src/runner/routines/git.ts";
+import { readMove } from "../src/runner/routines/moves.ts";
 import {
   readRoutineRecord,
   readRun,
@@ -37,7 +38,13 @@ import {
   serviceRuns,
   stopListener,
 } from "../src/runner/units.ts";
-import type { RoutineRecord, RoutineRun } from "../src/view/routines.ts";
+import { CommandFailed, type Target } from "../src/server/machine.ts";
+import { moveRoutine } from "../src/server/routines.ts";
+import {
+  type RoutineRecord,
+  type RoutineRun,
+  runMachine,
+} from "../src/view/routines.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 const root = await mkdtemp(join(tmpdir(), "ama-routines-"));
@@ -72,13 +79,49 @@ await writeFile(
 );
 
 afterAll(async () => {
-  let ids: string[] = [];
-  try {
-    ids = await readdir(paths.agents);
-  } catch {}
-  for (const id of ids) await killUnit(session, id, env);
+  // The second session's units are a move's runs on "another machine".
+  for (const ownEnv of [env, { ...env, ...two }]) {
+    const own = ownEnv.AMA_SESSION as string;
+    let ids: string[] = [];
+    try {
+      ids = await readdir(sessionPaths(own, ownEnv).agents);
+    } catch {}
+    for (const id of ids) await killUnit(own, id, ownEnv);
+  }
   await rm(root, { recursive: true });
 });
+
+/**
+ * Two more machines for a routine's move, each a session with folders of
+ * its own: "two" can run the routine, and "three" has no bot for messages,
+ * so it refuses one. A test's session never reaches Telegram, so the
+ * token file is a stand-in.
+ */
+const machineEnv = (n: number, config: string): Record<string, string> => ({
+  AMA_STATE_DIR: join(root, `state${n}`),
+  AMA_RUNTIME_DIR: join(root, `run${n}`),
+  AMA_CONFIG: config,
+  AMA_ROUTINES_DIR: join(root, `repo${n}`),
+  AMA_SESSION: `ama-test-${process.pid}-${n}`,
+});
+const configTwo = join(root, "config-two.yaml");
+await writeFile(join(root, "bot-token"), "1:stand-in\n");
+await writeFile(
+  configTwo,
+  `profiles:\n  routine-fake:\n    harness: fake\n    command: ${JSON.stringify(process.execPath)}\n    args: [${JSON.stringify(FAKE_HARNESS)}]\nroutines:\n  telegram:\n    token-file: ${join(root, "bot-token")}\n    chat: 1\n`,
+);
+const two = machineEnv(2, configTwo);
+const three = machineEnv(3, config);
+for (const m of [two, three]) {
+  await mkdir(m.AMA_RUNTIME_DIR as string, { recursive: true });
+  await writeFile(
+    join(m.AMA_RUNTIME_DIR as string, "quota.json"),
+    JSON.stringify({
+      quota: { fetchedAt: 1, accounts: [], pools: [], history: [] },
+      error: null,
+    }),
+  );
+}
 
 async function ama(
   args: string[],
@@ -620,3 +663,111 @@ test("a rename stops the listener's unit of the old name, the next tick starts t
         .nothrow();
   }
 }, 60_000);
+
+/**
+ * The dashboard's move (moveRoutine) between this check's machines, which
+ * runs `ama routine` in each machine's session as the machine client runs
+ * it, with its exit code in a failure.
+ */
+const machines: Record<string, Record<string, string>> = {
+  one: {},
+  two,
+  three,
+};
+const target = (label: string): Target => ({ id: label, label, ssh: null });
+async function machineRun(t: Target, args: string[], stdin = "") {
+  const r = await ama(["routine", ...args], machines[t.label], stdin);
+  if (r.code !== 0) throw new CommandFailed(r.stderr.trim(), r.stdout, r.code);
+  return r.stdout;
+}
+const move = (name: string, to: string) =>
+  moveRoutine(machineRun, target("one"), name, target(to));
+/** Makes the routine's next check due, in the record folder `dir`. */
+async function due(dir: string): Promise<void> {
+  const r = (await readRoutineRecord(dir)) as RoutineRecord;
+  await writeFile(
+    join(dir, "routine.json"),
+    JSON.stringify({ ...r, nextCheck: Date.now() - 1000 }),
+  );
+}
+
+test("a move to a machine that refuses keeps the routine, and a move cut after each step finishes, with each event once", async () => {
+  const name = "mover";
+  const events = join(root, "mover-events");
+  const event = (id: string) =>
+    appendFile(events, `${JSON.stringify({ id, title: `thing ${id}` })}\n`);
+  await event("e1");
+  const folder = await createRoutine(repo, name, env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nFile the thing.\n",
+  );
+  await writeFile(join(folder, "watch"), `#!/bin/sh\ncat ${events}\n`);
+  await chmod(join(folder, "watch"), 0o755);
+  await ok(["routine", "resume", name]);
+  await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
+  await ok(["routine", "commit", name, "--sandbox"]);
+  await ok(["routine", "tick"]);
+  await finish(name, 1, "");
+
+  // "three" has no bot: it refuses before it writes, and the routine runs here again.
+  const refused = await move(name, "three").catch((err) => String(err));
+  expect(refused).toContain(`three refused ${name}, which stays on one`);
+  expect(refused).toContain("no way to send a message");
+  expect(await readMove(state(name))).toBeNull();
+  expect(
+    await Bun.file(join(three.AMA_ROUTINES_DIR as string, name)).exists(),
+  ).toBe(false);
+  await event("e2");
+  await due(state(name));
+  await ok(["routine", "tick"]);
+  expect((await run(name, 2)).events.map((e) => e.id)).toEqual(["e2"]);
+  await finish(name, 2, "");
+
+  // Cut after move-out: the routine is held, and no check runs. An event
+  // that comes meanwhile waits for the target.
+  const bundle = await ok(["routine", "move-out", name, "--to", "two"]);
+  await event("e3");
+  await due(state(name));
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBeNull();
+  expect((await ama(["routine", "pause", name])).stderr).toContain(
+    "is held, moving to two",
+  );
+  // Cut after move-in: the source still holds it under its mark, and the
+  // dashboard's move again finishes it.
+  const taken = await ama(
+    ["routine", "move-in", name, "--from", "one"],
+    two,
+    bundle,
+  );
+  expect(taken.code).toBe(0);
+  await move(name, "two");
+
+  // The target runs the routine on the event that came while it moved,
+  // and on none that the source saw.
+  const stateTwo = routineStateDir(two.AMA_SESSION as string, name, {
+    ...env,
+    ...two,
+  });
+  await due(stateTwo);
+  await ok(["routine", "tick"], two);
+  const there = await ama(["routine", "list", "--json"], two);
+  expect(there.stdout).toContain(`"name":"${name}"`);
+  const moved = (await readRoutineRecord(stateTwo)) as RoutineRecord;
+  expect(moved.openRun).toBe(3);
+  expect(runMachine(moved, 2)).toBe("one");
+  expect(
+    ((await readRun(stateTwo, 3)) as RoutineRun).events.map((e) => e.id),
+  ).toEqual(["e3"]);
+
+  // The source let go: no folder, the record aside names the target, and
+  // its tick runs nothing.
+  expect(await Bun.file(join(repo, name, "ROUTINE.md")).exists()).toBe(false);
+  const removed = await ok(["routine", "list", "--json", "--removed"]);
+  expect(removed).toContain(`"to":"two"`);
+  await ok(["routine", "tick"]);
+  expect(await Bun.file(join(state(name), "routine.json")).exists()).toBe(
+    false,
+  );
+}, 120_000);

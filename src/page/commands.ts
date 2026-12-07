@@ -611,6 +611,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
   "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
   "rename-routine": { mx: "routine-rename", section: "Routines" },
+  "move-routine": { mx: "routine-move", section: "Routines" },
   "remove-routine": { mx: "routine-remove", section: "Routines" },
   "open-run": { mx: "routine-open-run", section: "Routines" },
   "answer-entry": { mx: "routine-answer", section: "Routines" },

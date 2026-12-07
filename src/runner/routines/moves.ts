@@ -23,6 +23,13 @@
 // tick (finishMove), finishes a move that a crash cut. While the mark
 // stands, the tick and the pages see one routine, or none for a removal
 // (hiddenByMoves), never a new one beside a broken one.
+//
+// A move to another machine (machine-move.ts) has a mark on each side: the
+// source holds the routine under its mark "out" until the target has it,
+// and the target under its mark "in" until its record is whole. The tick
+// leaves both alone. Once the target has it, the source's mark is done, and
+// the source ends as a removal does, with the target's name in the record
+// that lies aside.
 
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
@@ -62,7 +69,11 @@ export const MOVE = "move.json";
 /** A move that a mark names. */
 export type Move =
   | { kind: "rename"; from: string; to: string }
-  | { kind: "remove"; name: string; at: number };
+  | { kind: "remove"; name: string; at: number }
+  /** The source of a move to the machine `to`; done once `to` has the routine. */
+  | { kind: "out"; name: string; to: string; at: number; done?: boolean }
+  /** The target of a move from the machine `from`, while its record is not whole. */
+  | { kind: "in"; name: string; from: string; at: number };
 
 /** A machine's session and its repo of routines (tick.ts, Machine). */
 interface Machine {
@@ -202,10 +213,13 @@ export function hiddenByMoves(
 ): Set<string> {
   const hidden = new Set<string>();
   for (const { dir, move } of pending) {
-    // A record that lies aside lacks only the end of its mark.
-    if (move.kind === "remove") {
+    if (move.kind === "rename")
+      hidden.add(basename(dir) === move.to ? move.from : move.to);
+    // A record that lies aside lacks only the end of its mark. A move to
+    // another machine shows, held, until the target has it.
+    else if (move.kind === "remove" || (move.kind === "out" && move.done)) {
       if (basename(dir) === move.name) hidden.add(move.name);
-    } else hidden.add(basename(dir) === move.to ? move.from : move.to);
+    }
   }
   return hidden;
 }
@@ -214,8 +228,10 @@ export function hiddenByMoves(
 export async function finishMove(m: Machine, dir: string): Promise<void> {
   await withLock(dir, async () => {
     const mark = await readMove(dir);
-    // A call of the command finished it meanwhile.
-    if (!mark) return;
+    // A call of the command finished it meanwhile. A move to another
+    // machine waits for the dashboard, which reaches both machines.
+    if (!mark || mark.kind === "in" || (mark.kind === "out" && !mark.done))
+      return;
     await withRepo(m.repo, () => finish(m, dir, mark));
   });
 }
@@ -245,9 +261,18 @@ export async function listRemoved(
 
 /** What a move's mark says to whoever meets it. */
 export function markText(move: Move): string {
-  return move.kind === "rename"
-    ? `the rename of ${move.from} to ${move.to} is not done: ama routine rename ${move.from} ${move.to}, or the next tick, finishes it`
-    : `the removal of ${move.name} is not done: ama routine remove ${move.name}, or the next tick, finishes it`;
+  switch (move.kind) {
+    case "rename":
+      return `the rename of ${move.from} to ${move.to} is not done: ama routine rename ${move.from} ${move.to}, or the next tick, finishes it`;
+    case "remove":
+      return `the removal of ${move.name} is not done: ama routine remove ${move.name}, or the next tick, finishes it`;
+    case "out":
+      return move.done
+        ? `${move.name} moved to ${move.to}, and is not gone here yet: ama routine move-out ${move.name} --to ${move.to} --done, or the next tick, finishes it`
+        : `${move.name} is held, moving to ${move.to}: ama routine move ${move.name} --to ${move.to} finishes the move`;
+    case "in":
+      return `${move.name} is held, moving in from ${move.from}: ama routine move ${move.name} --to this machine, run again on ${move.from}'s routine, finishes the move`;
+  }
 }
 
 export async function readMove(dir: string): Promise<Move | null> {
@@ -262,7 +287,7 @@ const sameMove = (a: Move | null, b: Move) =>
   a.to === b.to;
 
 /** Refuses a name without a folder in the repo. */
-async function refuseMissing(m: Machine, name: string): Promise<void> {
+export async function refuseMissing(m: Machine, name: string): Promise<void> {
   if (!existsSync(join(m.repo, name)))
     throw new Error(`no routine ${name} in ${m.repo}`);
 }
@@ -271,14 +296,15 @@ async function refuseMissing(m: Machine, name: string): Promise<void> {
  * Refuses to move the routine `name` while something of it would be lost
  * or cut: an open run, an open keeper, or changes that are not committed.
  * `to` is a rename's new name, whose SANDBOX.yaml entry ama must be able to
- * write; null for a removal.
+ * write; null for a removal and a move to another machine, whose word is
+ * `what`.
  */
-async function refuseMove(
+export async function refuseMove(
   m: Machine,
   name: string,
   to: string | null,
+  what = to === null ? "remove" : "rename",
 ): Promise<void> {
-  const what = to === null ? "remove" : "rename";
   const record = await readRoutineRecord(
     routineStateDir(m.session, name, m.env),
   );
@@ -323,11 +349,17 @@ async function refuseMove(
 }
 
 /**
- * Refuses a rename to `to` when the name is taken: by a folder of the
- * repo, a record, an entry of SANDBOX.yaml, or an agent whose ID the
- * routine's keeper or runs would take.
+ * Refuses the name `to` for a routine that a rename or a move from another
+ * machine brings, when the name is taken: by a folder of the repo, a
+ * record, an entry of SANDBOX.yaml, or an agent whose ID the routine's
+ * keeper or next runs would take. A moved routine's runs up to `runs` ran
+ * on its old machine.
  */
-async function refuseTaken(m: Machine, to: string): Promise<void> {
+export async function refuseTaken(
+  m: Machine,
+  to: string,
+  runs = 0,
+): Promise<void> {
   if (existsSync(join(m.repo, to)) || (await inHead(m, to)))
     throw new Error(`the repo has a folder ${to}`);
   const state = routineStateDir(m.session, to, m.env);
@@ -341,7 +373,11 @@ async function refuseTaken(m: Machine, to: string): Promise<void> {
     throw new Error(`${SANDBOX_FILE} has an entry ${to}`);
   const agents = (
     await readdir(sessionPaths(m.session, m.env).agents).catch(() => [])
-  ).filter((id) => id === keeperId(to) || new RegExp(`^${to}-r\\d+$`).test(id));
+  ).filter(
+    (id) =>
+      id === keeperId(to) ||
+      Number(new RegExp(`^${to}-r(\\d+)$`).exec(id)?.[1] ?? 0) > runs,
+  );
   if (agents.length > 0)
     throw new Error(
       `the agents ${agents.join(", ")} exist: forget them first with ama agent forget, or pick another name`,
@@ -349,7 +385,7 @@ async function refuseTaken(m: Machine, to: string): Promise<void> {
 }
 
 /** Whether the repo's last commit has the folder `name`. */
-async function inHead(m: Machine, name: string): Promise<boolean> {
+export async function inHead(m: Machine, name: string): Promise<boolean> {
   return git(
     m.repo,
     ["rev-parse", "--verify", "--quiet", `HEAD:${name}`],
@@ -367,8 +403,15 @@ async function begin(m: Machine, name: string, move: Move): Promise<void> {
   await writeWhole(join(dir, MOVE), move);
 }
 
-/** Steps 3 to 7, each when it is not done yet. Call it under both locks. */
-async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
+/**
+ * Steps 3 to 7, each when it is not done yet, of a rename, a removal, or a
+ * move out that the target confirmed. Call it under both locks.
+ */
+export async function finish(
+  m: Machine,
+  dir: string,
+  move: Exclude<Move, { kind: "in" }>,
+): Promise<Moved> {
   const now = Date.now();
   if (move.kind === "rename") {
     const { from, to } = move;
@@ -415,6 +458,7 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
   }
 
   const { name, at } = move;
+  const to = move.kind === "out" ? move.to : null;
   const aside = join(
     routinesStateDir(m.session, m.env),
     REMOVED,
@@ -423,20 +467,28 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
   // A removal whose record lies aside lacks only the end of its mark.
   if (dir !== aside) {
     const commit =
-      (await commitMove(m, name, null)) ?? (await lastCommit(m, name));
+      (await commitMove(
+        m,
+        name,
+        null,
+        to && `Move the routine ${name} to ${to}`,
+      )) ?? (await lastCommit(m, name));
     await rm(join(m.repo, name), { recursive: true, force: true });
     await fixWorking(m, name, null);
     const record = await readRoutineRecord(dir);
     if (record && !record.removed) {
-      record.removed = { at, commit };
+      record.removed = { at, commit, ...(to && { to }) };
       await writeRoutineRecord(dir, record);
     }
+    const commitText = commit ? ` in ${commit}` : "";
     await logOnce(dir, {
       at,
       routine: name,
       kind: "you",
-      action: "remove",
-      text: `Removed ${name}${commit ? ` in ${commit}` : ""}.`,
+      action: to ? "move" : "remove",
+      text: to
+        ? `Moved ${name} to ${to}${commitText}.`
+        : `Removed ${name}${commitText}.`,
     });
     // Nothing runs the copies of its scripts again.
     await rm(join(dir, "copy"), { recursive: true, force: true });
@@ -480,26 +532,27 @@ async function lastCommit(m: Machine, path: string): Promise<string | null> {
  * Commits the move of the folder `from` to `to`, or its deletion with `to`
  * null, with its SANDBOX.yaml entry, when the last commit still has it.
  * The commit takes the last commit's tree, not the working files, so a
- * file that git ignores goes nowhere near it. Returns the short commit, or
- * null when an earlier call made it.
+ * file that git ignores goes nowhere near it. `message` names a move to
+ * another machine. Returns the short commit, or null when an earlier call
+ * made it.
  */
 async function commitMove(
   m: Machine,
   from: string,
   to: string | null,
+  message: string | null = null,
 ): Promise<string | null> {
   const tracked = await inHead(m, from);
   const sandbox = await atHead(m.repo, SANDBOX_FILE, m.env);
   const text = sandbox === null ? null : withSandboxEntry(sandbox, from, to);
   if (!tracked && text === sandbox) return null;
-  const message =
-    to === null
-      ? `Remove the routine ${from}`
-      : `Rename the routine ${from} to ${to}`;
   return commitApart(
     m.repo,
     [from, ...(to ? [to] : []), SANDBOX_FILE],
-    message,
+    message ??
+      (to === null
+        ? `Remove the routine ${from}`
+        : `Rename the routine ${from} to ${to}`),
     m.env,
     async (own) => {
       if (to)
@@ -574,7 +627,7 @@ async function fixWorking(
 }
 
 /** Adds Robert's line to the log book, unless a cut call of the move added it. */
-async function logOnce(dir: string, entry: LogEntry): Promise<void> {
+export async function logOnce(dir: string, entry: LogEntry): Promise<void> {
   const [last] = await readLines<LogEntry>(dir, LOG, 1);
   if (
     last?.kind === "you" &&
