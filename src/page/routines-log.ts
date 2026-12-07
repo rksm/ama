@@ -238,13 +238,18 @@ export function routinesPage(
   return {
     main,
     keys: { hasKeys: () => part === "main", stepPart },
-    logBook: (scope) =>
-      mountLogBook(log, signal, scope, kept.log, {
+    logBook: (scope) => {
+      const book = mountLogBook(log, signal, scope, kept.log, {
         hasKeys: () => part === "log",
         stepPart,
         keep,
         main,
-      }),
+      });
+      // Both parts' heads stand now.
+      padUnderHead(main, signal);
+      padUnderHead(log, signal);
+      return book;
+    },
     handle: { snapshot: state, restored: Promise.resolve() },
   };
 }
@@ -356,6 +361,22 @@ function dragDivider(
     },
     { signal },
   );
+}
+
+/**
+ * Keeps a part's scroll padding at the height of its head, which sticks at
+ * its top, so that an item that the keys select scrolls into view under
+ * the head, as the overview's rows do (main.ts). The padding at the
+ * bottom, the echo area's room, is routines.css's.
+ */
+function padUnderHead(part: HTMLElement, signal: AbortSignal): void {
+  const head = part.querySelector<HTMLElement>(":scope > .top");
+  if (!head) return;
+  const observer = new ResizeObserver(() => {
+    part.style.scrollPaddingTop = `${head.offsetHeight}px`;
+  });
+  observer.observe(head);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
 }
 
 /**
@@ -736,11 +757,42 @@ function mountLogBook(
   const screen = () =>
     root.clientHeight -
     (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
+  /**
+   * Scrolls the selected entry into view after a move, between the head
+   * and the echo area's room at the bottom (padUnderHead, routines.css): all
+   * of it, or the top of one taller than that.
+   */
+  function reveal(): void {
+    const entry = root.querySelector<HTMLElement>("#rows .entry.selected");
+    if (!entry) return;
+    const padding = getComputedStyle(root);
+    const room =
+      root.clientHeight -
+      Number.parseFloat(padding.scrollPaddingTop) -
+      Number.parseFloat(padding.scrollPaddingBottom);
+    entry.scrollIntoView({
+      block: entry.offsetHeight > room ? "start" : "nearest",
+    });
+  }
+
   const RUN: Run<typeof ROUTINES_LOG> = {
-    "next-row": (arg) => moveSelection("next-row", arg),
-    "previous-row": (arg) => moveSelection("previous-row", arg),
-    "first-row": () => moveSelection("first-row"),
-    "last-row": () => moveSelection("last-row"),
+    "next-row": (arg) => {
+      moveSelection("next-row", arg);
+      reveal();
+    },
+    "previous-row": (arg) => {
+      moveSelection("previous-row", arg);
+      reveal();
+    },
+    // The top also shows the first day's heading.
+    "first-row": () => {
+      moveSelection("first-row");
+      root.scrollTop = 0;
+    },
+    "last-row": () => {
+      moveSelection("last-row");
+      reveal();
+    },
     "page-down": (arg) => {
       const n = checkedCount(arg);
       if (n) root.scrollTop += n * screen();
@@ -793,6 +845,7 @@ function mountLogBook(
       const row = target.closest<HTMLElement>(".entry");
       if (!row?.dataset.key) return;
       select(row.dataset.key);
+      reveal();
       part.keep();
       const line = selectedLine();
       const button = target.closest<HTMLElement>("button");

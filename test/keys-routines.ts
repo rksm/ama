@@ -350,6 +350,59 @@ test("the window keeps the log book's keys and place while it shows another buff
   }
 });
 
+test("each move of the log book's selection shows the whole entry under its head: M-< with the first day's heading, M-> at the very bottom, and a click", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    // The first move selects the first entry.
+    await press("s-n n");
+    const part = `document.querySelector("${LOG}")`;
+    expect(
+      await js<boolean>(`${part}.scrollHeight > ${part}.clientHeight + 300`),
+    ).toBe(true);
+    /** Whether the selected entry shows whole between the head and the echo area's room at the bottom, or its top under the head. */
+    const shows = () =>
+      js<boolean>(`(() => {
+        const part = ${part};
+        const head = part.querySelector(".top").getBoundingClientRect().bottom;
+        const bottom = part.getBoundingClientRect().top + part.clientHeight - 48;
+        const entry = part.querySelector("#rows .entry.selected").getBoundingClientRect();
+        return entry.top >= head - 1 && (entry.bottom <= bottom + 1 || Math.abs(entry.top - head) <= 1);
+      })()`);
+    const scrollTop = () => js<number>(`${part}.scrollTop`);
+    const bottomGap = () =>
+      js<number>(
+        `${part}.scrollHeight - ${part}.clientHeight - ${part}.scrollTop`,
+      );
+
+    await press("M->");
+    expect(await shows()).toBe(true);
+    expect(await bottomGap()).toBeLessThan(1);
+    for (let i = 0; i < 16; i++) {
+      await press("p");
+      expect(await shows()).toBe(true);
+    }
+    await press("M-<");
+    expect(await shows()).toBe(true);
+    expect(await scrollTop()).toBe(0);
+    for (let i = 0; i < 16; i++) {
+      await press("n");
+      expect(await shows()).toBe(true);
+    }
+    // A click on an entry that stands half under the head shows all of it.
+    await js(`(() => {
+      const part = ${part};
+      const head = part.querySelector(".top").getBoundingClientRect().bottom;
+      const entry = [...part.querySelectorAll("#rows .entry:not(.selected)")].at(-4);
+      part.scrollTop += entry.getBoundingClientRect().top - head + 10;
+      entry.querySelector(".txt").click();
+    })()`);
+    expect(await shows()).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("/routines/log lands on the Routines page with the log book's keys, and #routine= puts the Ledger's cursor on its routine", async () => {
   await load(new URL("routines/log#routine=local/bike-watch", base).href);
   await until(`document.querySelector("${LEDGER} #rows .routine.selected")`);

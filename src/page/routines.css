@@ -22,6 +22,12 @@
   overflow-y: auto;
   container-type: inline-size;
 }
+/* An item that the keys select scrolls into view above the echo area,
+   which floats over the part's bottom, in main's padding. The padding at
+   the top, the sticky head's height, is routines-log.ts's. */
+.routines-page > .part {
+  scroll-padding-bottom: 48px;
+}
 .routines-page > .part:first-child {
   min-width: 480px;
 }
