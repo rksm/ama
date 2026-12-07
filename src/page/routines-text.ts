@@ -6,6 +6,7 @@
 // run's conversation page (routines-run.ts) share them.
 
 import type { RoutinesJson } from "../server/routines.ts";
+import type { RichText, Span } from "../view/rich-text.ts";
 import {
   dayOf,
   type LogEntry,
@@ -16,6 +17,7 @@ import {
   routineKey,
   waitNote,
 } from "../view/routines.ts";
+import { esc } from "./html.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -436,6 +438,45 @@ export function quietText(q: QuietDay): string {
       `woke ${q.woke.length === 1 ? "run" : "runs"} ${q.woke.join(", ")}`,
     );
   return parts.join(", ");
+}
+
+/**
+ * HTML for a message's rich text, as the phone shows it: its spans as
+ * tags, line breaks as <br>, and everything else escaped. A run's text is
+ * untrusted, so no HTML of it passes, and a link's address is the http or
+ * https one that markdown() took. The spans nest, and markdown() lists them
+ * by start, longest first, so the spans inside one follow it.
+ */
+export function richHtml({ text, spans }: RichText): string {
+  const lines = (from: number, to: number) =>
+    esc(text.slice(from, to)).replaceAll("\n", "<br>");
+  const render = (from: number, to: number, inside: Span[]): string => {
+    let html = "";
+    let at = from;
+    for (let k = 0; k < inside.length; ) {
+      const span = inside[k] as Span;
+      const end = span.offset + span.length;
+      let next = k + 1;
+      while (next < inside.length && (inside[next] as Span).offset < end)
+        next++;
+      const content = render(span.offset, end, inside.slice(k + 1, next));
+      html += lines(at, span.offset);
+      html +=
+        span.type === "bold"
+          ? `<b>${content}</b>`
+          : span.type === "italic"
+            ? `<i>${content}</i>`
+            : span.type === "code"
+              ? `<code>${esc(text.slice(span.offset, end))}</code>`
+              : span.type === "pre"
+                ? `<pre>${esc(text.slice(span.offset, end))}</pre>`
+                : `<a href="${esc(span.url)}" target="_blank" rel="noopener noreferrer">${content}</a>`;
+      at = end;
+      k = next;
+    }
+    return html + lines(at, to);
+  };
+  return render(0, text.length, spans);
 }
 
 /** The routine and run of an agent on `machine`, from its record's link (the record's routine). */

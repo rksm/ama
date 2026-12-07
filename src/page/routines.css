@@ -357,7 +357,8 @@
     font-size: 12px;
   }
   .memory,
-  .diff {
+  .diff,
+  .entry pre {
     margin: 6px 0 2px;
     padding: 6px 1ch;
     font: 12px / 17px var(--mono);
