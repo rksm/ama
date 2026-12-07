@@ -22,7 +22,7 @@ Write the text into a file in `notes/` with your Write tool, then name the file 
 ama routine tell bike-ad-4711 --file notes/tell.md
 ```
 
-ama takes the file: it reads the text and removes the file. Never put the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, or holds backticks or `$` in double quotes, and your run then waits for him. Words after the key are only for one short line without quotes, backticks, `$`, or a `#` at its start.
+ama takes the file: it reads the text and removes the file. The text may hold up to 3,500 characters. Never put the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, or holds backticks or `$` in double quotes, and your run then waits for him. Words after the key are only for one short line without quotes, backticks, `$`, or a `#` at its start.
 
 The message reaches Robert on his phone, at once or in the day's digest, as `tell:` in `ROUTINE.md` says. The key, of letters, digits, and `. _ : -`, tells once: a second tell with the same key, also from a later run, tells nothing. Name the thing in it, such as the ad's ID, so that a resumed run does not tell twice. A question goes into `ama routine done needs-you`, not here.
 
