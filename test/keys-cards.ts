@@ -243,7 +243,7 @@ test("a block marks the text of each range, and each note is a card beside its b
   await until(`document.querySelectorAll(".card").length === 5`);
   expect(
     await js<boolean>(
-      `document.querySelector(".buffer").classList.contains("with-margin")`,
+      `document.querySelector(".part.conversation").classList.contains("with-margin")`,
     ),
   ).toBe(true);
   // The range that no longer fits its block's text marks nothing.

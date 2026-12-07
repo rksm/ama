@@ -144,7 +144,7 @@ const shown = () =>
       left: Math.round(left), top: Math.round(top),
       width: Math.round(width), height: Math.round(height),
       active: w.classList.contains("active"),
-      page: ["overview", "conversation", "recently-closed"].find((c) => root?.classList.contains(c)) ?? "",
+      page: ["overview", "conversation-page", "recently-closed"].find((c) => root?.classList.contains(c))?.replace("-page", "") ?? "",
     };
   })`);
 const activeWindow = () =>
@@ -520,8 +520,7 @@ test("two windows on one conversation share its stream, keep their own selection
   await press("M-<");
   expect(await selectedIn("1")).not.toEqual(last);
   expect(await selectedIn("2")).toEqual(last);
-  const scrolled = (id: string) =>
-    js<number>(`${win(id)}.querySelector(".buffer").scrollTop`);
+  const scrolled = (id: string) => js<number>(`${rootIn(id)}.scrollTop`);
   await waitFor(
     async () => (await scrolled("1")) + 1000 < (await scrolled("2")),
     "window 1 at the top, and window 2 at the bottom",
@@ -875,7 +874,7 @@ test("a window shows nothing outside its box: the commands of its selected block
   ]);
   await js(`(() => {
     const selected = ${win("3")}.querySelector("#entries > .selected");
-    ${win("3")}.querySelector(".buffer").scrollTop += selected.getBoundingClientRect().top - 420;
+    ${rootIn("3")}.scrollTop += selected.getBoundingClientRect().top - 420;
   })()`);
   await nextFrames();
   const commands = await js<{
@@ -941,7 +940,7 @@ test("an agent counts as read only while its window is active, and its window's 
   );
   await press("RET");
   await until(
-    `${win("2")}.querySelector(".buffer.conversation #dock:not([hidden])")`,
+    `${win("2")}.querySelector(".part.conversation #dock:not([hidden])")`,
   );
   await press("ESC");
   await press("s-b");
@@ -987,7 +986,7 @@ test("a conversation that followed the bottom comes back at the bottom and follo
   /** How far the window's root is above its bottom. */
   const gap = (id: string) =>
     js<number>(
-      `(() => { const root = ${win(id)}.querySelector(".buffer"); return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
+      `(() => { const root = ${rootIn(id)}; return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
     );
   const output = async (...ids: string[]) => {
     const before = await count(ids[0] ?? "1");
@@ -1033,7 +1032,7 @@ test("a conversation that followed the bottom comes back at the bottom and follo
   const besideColumn = async (y: number) => {
     expect(
       await js<boolean>(
-        `document.elementFromPoint(40, ${y}).matches(".buffer.conversation")`,
+        `document.elementFromPoint(40, ${y}).matches(".part.conversation")`,
       ),
     ).toBe(true);
     const at = { x: 40, y, button: "left", clickCount: 1 };
@@ -1086,7 +1085,7 @@ test("a conversation scrolled by the wheel starts where it was, not at its selec
   await waitFor(
     async () =>
       (await js<number>(
-        `(() => { const root = ${win("1")}.querySelector(".buffer"); return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
+        `(() => { const root = ${rootIn("1")}; return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
       )) > 2000,
     "the wheel's scroll",
   );
@@ -1095,7 +1094,7 @@ test("a conversation scrolled by the wheel starts where it was, not at its selec
   /** The first block in the window's view, and how far below the view's top it starts. */
   const firstInView = (id: string) =>
     js<{ key: string; y: number }>(`(() => {
-      const root = ${win(id)}.querySelector(".buffer");
+      const root = ${rootIn(id)};
       const view = root.getBoundingClientRect();
       const block = [...root.querySelectorAll("#entries > [data-key]")].find((b) => b.getBoundingClientRect().bottom > view.top);
       return { key: block.dataset.key, y: Math.round(block.getBoundingClientRect().top - view.top) };
@@ -1150,7 +1149,7 @@ test("a place whose first block in view is not on the first page starts at the b
   await nextFrames();
   expect(
     await js<number>(
-      `(() => { const root = ${win("1")}.querySelector(".buffer"); return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
+      `(() => { const root = ${rootIn("1")}; return root.scrollHeight - root.clientHeight - root.scrollTop; })()`,
     ),
   ).toBeLessThan(40);
 });
@@ -1176,11 +1175,10 @@ test("a conversation starts at its place: as a split's copy, and after C-x ←",
   // The first block, at the top, far from the bottom where a page opens.
   await press("M-<");
   const first = await selectedIn("1");
-  const top = (id: string) =>
-    js<number>(`${win(id)}.querySelector(".buffer").scrollTop`);
+  const top = (id: string) => js<number>(`${rootIn(id)}.scrollTop`);
   const bottom = (id: string) =>
     js<number>(
-      `(() => { const root = ${win(id)}.querySelector(".buffer"); return root.scrollHeight - root.clientHeight; })()`,
+      `(() => { const root = ${rootIn(id)}; return root.scrollHeight - root.clientHeight; })()`,
     );
   await waitFor(async () => (await top("1")) < 500, "the top");
   const at = await top("1");
@@ -1193,7 +1191,7 @@ test("a conversation starts at its place: as a split's copy, and after C-x ←",
   // shows, far from the bottom where a page opens.
   expect(
     await js<boolean>(`(() => {
-      const root = ${win("2")}.querySelector(".buffer");
+      const root = ${rootIn("2")};
       const block = root.querySelector("#entries > .selected").getBoundingClientRect();
       const view = root.getBoundingClientRect();
       return block.bottom > view.top && block.top < view.bottom;

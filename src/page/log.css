@@ -3,6 +3,36 @@
    of its keys. style.css holds the mode line and the colors. */
 @import "./style.css";
 
+/* The conversation page's root holds the conversation's part and, on its
+   left while it shows, the log's (log.ts). Each part scrolls by itself and
+   is the container that its width rules follow. The part without the keys
+   looks as a window without them (style.css). The divider between them is
+   the frame's (style.css), 1 px in the flow, and log.ts sets the parts'
+   shares, 2:3 by default. A page too narrow for both (.one-part, log.ts)
+   shows only the part with the keys. */
+.conversation-page {
+  display: flex;
+  overflow: hidden;
+}
+.conversation-page > .part {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.conversation-page > .part-divider {
+  position: relative;
+  flex: none;
+  margin-right: -3px;
+}
+.conversation-page > .inactive-part {
+  --selected-bar: var(--dim);
+}
+.conversation-page.one-part > :is(.inactive-part, .part-divider) {
+  display: none;
+}
+
 @scope (.log) {
   :scope {
     display: flex;

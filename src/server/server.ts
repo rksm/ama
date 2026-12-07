@@ -837,7 +837,6 @@ export function serve(options: ServeOptions): Server<undefined> {
         checkHost(req, server.port, tailnet) ??
         new Response(null, { status: 302, headers: { location: "/closed" } }),
       "/closed/:machine/:pane": framePage,
-      "/branches/:machine/:pane": framePage,
       "/stats": framePage,
       "/quota": framePage,
       "/routines": framePage,

@@ -237,8 +237,15 @@ const activeAddress = () =>
     const walk = (n) => "split" in n ? n.children.flatMap((c) => walk(c.node)) : [n];
     return walk(JSON.parse(sessionStorage.getItem("ama-layout"))).find((w) => w.id === id)?.address;
   })()`);
-/** The log's root, in whichever window it shows. */
-const LOG = `document.querySelector(".window .buffer.log")`;
+/** The log's part of the conversation page. */
+const LOG = `document.querySelector(".window .part.log")`;
+/** Whether the log shows and has the keys, not the conversation beside it. */
+const logHasKeys = () =>
+  js<boolean>(
+    `!!${LOG} && !${LOG}.classList.contains("inactive-part") && document.querySelector(".part.conversation").classList.contains("inactive-part")`,
+  );
+/** The address that the window shows, without its hash. */
+const shownAddress = async () => (await addresses())[0]?.split("#")[0];
 /** The selected row's key in the log. */
 const logRow = () =>
   js<string | undefined>(
@@ -247,16 +254,16 @@ const logRow = () =>
 /** The row's key for a lane and the offset of its entry. */
 const rowKey = async (lane: string, kind: string, text: string) =>
   `${lane}#${(await entryOf(lane, kind, text)).at}.0`;
-/** The selected block of the conversation in the window that is not the log's. */
+/** The selected block of the conversation beside the log. */
 const conversationBlock = () =>
   js<string | undefined>(
-    `document.querySelector(".window .buffer.conversation .selected")?.dataset.key`,
+    `document.querySelector(".window .part.conversation .selected")?.dataset.key`,
   );
 
 /** Opens b's page, selects its last prompt, and opens the log with C-x g. */
 async function openLog(): Promise<void> {
   await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   await press("M->");
   await press("M-p");
   await press("C-x g");
@@ -267,13 +274,16 @@ beforeEach(async () => {
   await cdp("Emulation.clearDeviceMetricsOverride");
 });
 
-test("C-x g opens the log beside the conversation, at the row of the selected block", async () => {
+test("C-x g opens the log on the left of the conversation, with the keys, at the row of the selected block", async () => {
   await openLog();
-  expect(await addresses()).toEqual([
-    `/branches/local/${root}`,
-    `/agents/local/${b}`,
-  ]);
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  // One window, whose page holds the log's part first.
+  expect(await addresses()).toEqual([`/agents/local/${b}`]);
+  expect(
+    await js<string[]>(
+      `[...document.querySelector(".window .conversation-page").children].map((part) => part.className.split(" ").slice(0, 2).join(" "))`,
+    ),
+  ).toEqual(["part log", "part-divider row", "part conversation"]);
+  expect(await logHasKeys()).toBe(true);
   expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
   // Oldest first, across the branches: the root's turns and b's and c's own.
   const rows = await js<string[]>(
@@ -291,10 +301,6 @@ test("C-x g opens the log beside the conversation, at the row of the selected bl
 
 test("n and p move the cursor and leave the conversation beside as it is, and SPC shows the row's block there", async () => {
   await openLog();
-  const beside = () =>
-    js<string>(
-      `JSON.parse(sessionStorage.getItem("ama-layout")).children?.[1]?.node.address.split("#")[0]`,
-    );
   await press("p");
   expect(await logRow()).toBe(await rowKey(root, "prompt", String(R4[0])));
   // A click selects too, and the conversation stays b's.
@@ -304,10 +310,10 @@ test("n and p move the cursor and leave the conversation beside as it is, and SP
   expect(await logRow()).toBe(r3);
   await js(`${LOG}.querySelector('.log-row[data-key="${r4Row}"]').click()`);
   expect(await logRow()).toBe(r4Row);
-  expect(await beside()).toBe(`/agents/local/${b}`);
+  expect(await shownAddress()).toBe(`/agents/local/${b}`);
   await press("SPC");
   await waitFor(
-    async () => (await beside()) === `/agents/local/${root}`,
+    async () => (await shownAddress()) === `/agents/local/${root}`,
     "the root's conversation beside the log",
   );
   const r4 = await entryOf(root, "prompt", String(R4[0]));
@@ -315,11 +321,13 @@ test("n and p move the cursor and leave the conversation beside as it is, and SP
     async () => (await conversationBlock()) === `${r4.at} 0`,
     "the root's conversation at R4",
   );
-  // The log keeps the keys, and SPC changes no current branch.
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  // The log keeps the keys and its cursor, and the root is the current
+  // branch now, the conversation beside the log.
+  expect(await logHasKeys()).toBe(true);
+  expect(await logRow()).toBe(r4Row);
   expect(
     await js<string>(`${LOG}.querySelector(".ref.current").textContent`),
-  ).toContain("reconnect B");
+  ).toContain("relay reconnect");
   await press("n");
   expect(await logRow()).toBe(await rowKey(b, "prompt", String(B4[0])));
 });
@@ -403,7 +411,7 @@ test("C-s and C-r search the rows' labels and texts: a match selects its row, C-
   await press("RET");
   expect(await logRow()).toBe(await row(b, B4));
   expect(await marked()).toBe("");
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  expect(await logHasKeys()).toBe(true);
   // Backward from there.
   await press("C-r");
   await keys("drain");
@@ -489,45 +497,41 @@ test("a row that the cursor reaches shows between the head and the hint, also th
   await press("2");
 });
 
-test("M-RET makes the row's branch current and keeps the log active, RET goes to its conversation, and q only closes the log", async () => {
+test("M-RET shows the row's branch and keeps the keys, RET gives them to its conversation, s-b back, and q only closes the log", async () => {
   await openLog();
   await press("M-n");
   await press("M-RET");
   await until(
-    `${LOG}.querySelector(".ref.current")?.textContent === "stateless token"`,
+    `${LOG}?.querySelector(".ref.current")?.textContent === "stateless token"`,
   );
-  expect((await addresses())[1]).toStartWith(`/agents/local/${c}`);
-  expect(
-    await js<boolean>(
-      `document.querySelector(".window.active .buffer.log") !== null`,
-    ),
-  ).toBe(true);
+  expect(await shownAddress()).toBe(`/agents/local/${c}`);
+  expect(await logHasKeys()).toBe(true);
   await press("RET");
-  await waitFor(
-    async () =>
-      (await activeAddress())?.startsWith(`/agents/local/${c}`) ?? false,
-    "c's conversation, active",
-  );
+  await waitFor(async () => !(await logHasKeys()), "the conversation's keys");
+  expect(await shownAddress()).toBe(`/agents/local/${c}`);
   expect(
     await js<string>(`${LOG}.querySelector(".ref.current")?.textContent`),
   ).toBe("stateless token");
-  // C-x g goes back to the log, now from c, at C4. SPC on B3 shows b
-  // beside, and q closes the log and leaves b there.
-  await press("C-x g");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
+  // s-b gives the keys back to the log, at C4. SPC on B3 shows b, and q
+  // closes the log and leaves b there, with the keys.
+  await press("s-b");
+  await waitFor(logHasKeys, "the log's keys");
   await press("p");
   await press("SPC");
   await waitFor(
-    async () =>
-      (await addresses())[1]?.startsWith(`/agents/local/${b}`) ?? false,
+    async () => (await shownAddress()) === `/agents/local/${b}`,
     "b beside the log",
   );
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
   await press("q");
-  await waitFor(
-    async () => (await addresses()).length === 1,
-    "one window again",
-  );
-  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${b}`);
+  await until(`!${LOG}`);
+  expect(await addresses()).toHaveLength(1);
+  expect(await shownAddress()).toBe(`/agents/local/${b}`);
+  expect(
+    await js<boolean>(
+      `document.querySelector(".part.conversation").classList.contains("inactive-part")`,
+    ),
+  ).toBe(false);
 });
 
 test("on a branch's newest row, RET and M-RET show the end of its conversation, and SPC its prompt", async () => {
@@ -539,19 +543,19 @@ test("on a branch's newest row, RET and M-RET show the end of its conversation, 
     waitFor(async () => (await conversationBlock()) === `${entry.at} 0`, what);
   await press("M-RET");
   await shows(reply, "b's last block after M-RET");
-  expect(await activeAddress()).toBe(`/branches/local/${root}`);
+  expect(await logHasKeys()).toBe(true);
   await press("SPC");
   await shows(prompt, "B4's prompt after SPC");
   await press("RET");
   await shows(reply, "b's last block after RET");
-  expect((await activeAddress())?.split("#")[0]).toBe(`/agents/local/${b}`);
+  expect(await logHasKeys()).toBe(false);
   // The prompt box does not take the keys from the selected block.
   expect(
     await js<boolean>(`document.activeElement instanceof HTMLTextAreaElement`),
   ).toBe(false);
-  // On a row before the newest one, RET goes to the row's prompt.
-  await press("C-x o");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
+  // On a row before the newest one, RET goes to the row's prompt. A click
+  // gives the log the keys.
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
   await js(
     `${LOG}.querySelector('.log-row[data-key="${await rowKey(b, "prompt", String(B3[0]))}"]').click()`,
   );
@@ -559,9 +563,9 @@ test("on a branch's newest row, RET and M-RET show the end of its conversation, 
   await shows(await entryOf(b, "prompt", String(B3[0])), "B3's prompt");
 });
 
-test("q gives the log's width back to the conversation that it was split off", async () => {
+test("the log takes its width from the conversation's part, and q gives it back, also beside another window", async () => {
   await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   // Two windows side by side, with the cursor in the right one.
   await press("C-x 3");
   await press("C-x o");
@@ -569,17 +573,18 @@ test("q gives the log's width back to the conversation that it was split off", a
     js<number[]>(
       `[...document.querySelectorAll(".windows > .window")].map((w) => w.getBoundingClientRect()).sort((a, b) => a.left - b.left).map((box) => Math.round(box.width))`,
     );
+  const conversation = `document.querySelector(".window.active .part.conversation")`;
   const before = await widths();
+  const own = await js<number>(`${conversation}.offsetWidth`);
   expect(before).toHaveLength(2);
   await press("C-x g");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
-  expect(await widths()).toHaveLength(3);
-  await press("q");
-  await waitFor(
-    async () => (await addresses()).length === 2,
-    "two windows again",
-  );
+  await until(`!!document.querySelector(".window.active .part.log")`);
   expect(await widths()).toEqual(before);
+  expect(await js<number>(`${conversation}.offsetWidth`)).toBeLessThan(own);
+  await press("q");
+  await until(`!document.querySelector(".window.active .part.log")`);
+  expect(await widths()).toEqual(before);
+  expect(await js<number>(`${conversation}.offsetWidth`)).toBe(own);
 });
 
 test("x resets the row's branch to the row's turn: the Rewind dialog asks about the turn after it", async () => {
@@ -605,31 +610,32 @@ test("x resets the row's branch to the row's turn: the Rewind dialog asks about 
   await until(`!document.querySelector("dialog#rewind-dialog[open]")`);
 });
 
-test("the current branch is the one whose conversation had the cursor last", async () => {
+test("the log stays while the window shows its family: M-N in the conversation keeps it, with its keys where they were", async () => {
   await openLog();
-  // SPC on the root's R2 shows the root beside the log; the current
-  // branch stays b until the root's conversation takes the cursor.
-  await js(
-    `${LOG}.querySelector('.log-row[data-key="${await rowKey(root, "prompt", String(R2[0]))}"]').click()`,
-  );
-  await press("SPC");
+  // A click in the conversation gives it the keys.
+  await js(`document.querySelector(".part.conversation main").click()`);
+  expect(await logHasKeys()).toBe(false);
+  await press("M-p");
+  await press("M-N");
   await waitFor(
-    async () =>
-      (await addresses())[1]?.startsWith(`/agents/local/${root}`) ?? false,
-    "the root beside the log",
+    async () => (await shownAddress()) === `/agents/local/${c}`,
+    "c, the next tip after b",
   );
-  const current = () =>
-    js<string>(`${LOG}.querySelector(".ref.current")?.textContent`);
-  expect(await current()).toBe("reconnect B");
-  await press("C-x o");
-  await press("C-x o");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
-  expect(await current()).toBe("relay reconnect");
+  await until(
+    `${LOG}?.querySelector(".ref.current")?.textContent === "stateless token"`,
+  );
+  expect(await logHasKeys()).toBe(false);
+  // The overview, and Back to c: the window's log shows again.
+  await press("q");
+  await until(`!!document.querySelector(".buffer.overview")`);
+  await js("history.back()");
+  await until(`!!${LOG}?.querySelector(".log-row.selected")`);
+  expect(await shownAddress()).toBe(`/agents/local/${c}`);
 });
 
 test("M-N, M-P, and ^ in the conversation show the other branches here", async () => {
   await load(new URL(`agents/local/${b}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   // The tips in their order: c's, the root's, and b's, which wraps to c.
   // The blocks take the keys, as after M-p from the prompt box.
   await press("M-p");
@@ -638,14 +644,14 @@ test("M-N, M-P, and ^ in the conversation show the other branches here", async (
     async () => (await activeAddress()) === `/agents/local/${c}`,
     "c, the next tip after b",
   );
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   await press("M-p");
   await press("M-P");
   await waitFor(
     async () => (await activeAddress()) === `/agents/local/${b}`,
     "b again",
   );
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   await press("M-p");
   await press("^");
   const r2 = await entryOf(root, "prompt", String(R2[0]));
@@ -742,12 +748,12 @@ test("the conversation beside the log narrows without a ResizeObserver loop", as
     mobile: false,
   });
   await load(new URL(`agents/local/${b}`, base).href);
-  const conversation = `document.querySelector(".buffer.conversation")`;
+  const conversation = `document.querySelector(".part.conversation")`;
   await until(`!!${conversation}?.querySelector("[data-prompt]")`);
   // The narrow layout is taller than the wide one, as with a conversation
   // that just fits: here a sheet of the check's own makes it so.
   await js(
-    `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(".buffer.conversation.narrow main { min-height: 200vh }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })()`,
+    `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(".part.conversation.narrow main { min-height: 200vh }"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })()`,
   );
   expect(
     await js<boolean>(
@@ -761,10 +767,10 @@ test("the conversation beside the log narrows without a ResizeObserver loop", as
   await press("M-p");
   await press("C-x g");
   await until(`!!${LOG}?.querySelector(".log-row.selected")`);
-  // The log's split leaves the conversation 768 px wide, under its frame,
-  // where the narrow layout takes a scrollbar.
+  // The log leaves the conversation narrower than its frame, where the
+  // narrow layout takes a scrollbar.
   await until(
-    `${conversation}.offsetWidth === 768 && ${conversation}.clientWidth < 768`,
+    `${conversation}.offsetWidth < 928 && ${conversation}.clientWidth < ${conversation}.offsetWidth`,
   );
   await js(
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
@@ -780,33 +786,33 @@ test("at a phone's width the log shows in place of the conversation, and RET and
     mobile: true,
   });
   await openLog();
-  const shows = (selector: string) =>
-    js<boolean>(
-      `[...document.querySelectorAll(".windows > .window")].filter((w) => getComputedStyle(w).visibility !== "hidden").every((w) => w.matches(${JSON.stringify(selector)}))`,
+  /** The parts of the page that show. */
+  const parts = () =>
+    js<string[]>(
+      `[...document.querySelector(".window .conversation-page").children].filter((part) => part.checkVisibility()).map((part) => part.classList[1])`,
     );
-  expect(await shows(".window:has(.buffer.log)")).toBe(true);
-  // Nothing of the conversation shows through, as its selected prompt's Rewind button.
-  expect(
-    await js<string[]>(
-      `[...document.querySelectorAll(".window:not(.active) *")].filter((e) => getComputedStyle(e).visibility !== "hidden").map((e) => e.className)`,
-    ),
-  ).toEqual([]);
+  expect(await parts()).toEqual(["log"]);
   // A move does not follow: the conversation stays b's.
   await press("p");
-  expect((await addresses())[1]).toBe(`/agents/local/${b}`);
+  expect(await shownAddress()).toBe(`/agents/local/${b}`);
   await press("RET");
   await waitFor(
-    async () =>
-      (await activeAddress())?.startsWith(`/agents/local/${root}`) ?? false,
+    async () => (await shownAddress()) === `/agents/local/${root}`,
     "the root's conversation",
   );
-  expect(await shows(".window:has(.buffer.conversation)")).toBe(true);
+  await waitFor(
+    async () => (await parts()).join() === "conversation",
+    "only the conversation",
+  );
   await press("C-x g");
-  await until(`document.querySelector(".window.active .buffer.log") !== null`);
-  expect(await shows(".window:has(.buffer.log)")).toBe(true);
+  await waitFor(
+    async () => (await parts()).join() === "log",
+    "only the log again",
+  );
   await press("q");
-  await waitFor(async () => (await addresses()).length === 1, "one window");
-  expect((await addresses())[0]?.split("#")[0]).toBe(`/agents/local/${root}`);
+  await until(`!${LOG}`);
+  expect(await parts()).toEqual(["conversation"]);
+  expect(await shownAddress()).toBe(`/agents/local/${root}`);
   expect(await selected()).toBeDefined();
 });
 
@@ -822,7 +828,7 @@ test("after a rewind, the log asks for the family again, though the agent's reco
   const { uuid } = JSON.parse(lines.at(-1) ?? "{}") as { uuid: string };
   appendFileSync(file, transcript(own, [B5], uuid));
   await until(
-    `!!document.querySelector(".buffer.conversation")?.textContent.includes(${JSON.stringify(String(B5[0]))})`,
+    `!!document.querySelector(".part.conversation")?.textContent.includes(${JSON.stringify(String(B5[0]))})`,
   );
   const logShows = () =>
     js<boolean>(
@@ -910,7 +916,12 @@ test("on a closed branch, k only says so, and C-u k forgets it at once, so it le
   await press("k");
   await until(`document.getElementById("close-dialog").open`);
   await press("y");
-  // The closed branch stays in the log, and a plain k closes nothing.
+  // The closed branch's page takes its place, and the log stays, where
+  // the closed branch stays too, and a plain k closes nothing.
+  await waitFor(
+    async () => (await shownAddress()) === `/closed/local/${b}`,
+    "b's closed page",
+  );
   await until(
     `[...${LOG}.querySelectorAll(".ref.closed")].some((r) => r.textContent.includes("reconnect B"))`,
   );
@@ -958,7 +969,7 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
     "the tall branch's turns",
   );
   await load(new URL(`agents/local/${long}`, base).href);
-  await until(`!!document.querySelector(".buffer.conversation [data-prompt]")`);
+  await until(`!!document.querySelector(".part.conversation [data-prompt]")`);
   await press("C-x g");
   await until(`!!${LOG}?.querySelector(".log-row.selected")`);
   /**
@@ -968,7 +979,7 @@ test("SPC shows the row's prompt in view on a page that is taller than its windo
    */
   const inView = (text: string) =>
     js<boolean>(`(() => {
-      const view = document.querySelector(".window .buffer.conversation");
+      const view = document.querySelector(".window .part.conversation");
       const block = view?.querySelector(".selected");
       if (!block?.textContent.includes(${JSON.stringify(text)})) return false;
       const box = view.getBoundingClientRect();

@@ -149,11 +149,11 @@ async function showing(id: string, path: string): Promise<void> {
       ? "overview"
       : path === "/closed"
         ? "recently-closed"
-        : "conversation";
+        : "conversation-page";
   await until(
     `${PATHS}[${JSON.stringify(id)}] === ${JSON.stringify(path)} && !!${win(id)}?.querySelector(":scope > .buffer.${kind}")`,
   );
-  if (kind !== "conversation")
+  if (kind !== "conversation-page")
     await until(`${win(id)}.querySelectorAll("#rows tr[data-key]").length > 0`);
 }
 /** The labels of the open palette's entries, in their order. */
@@ -464,7 +464,7 @@ test("C-x 4 b shows the pick in the other window and goes there, and C-o shows a
   expect(await activeWindow()).toBe("1");
   expect(await selectedIn("1")).toEqual(row);
   expect(await js<string>("location.pathname")).toBe("/");
-  await until(`!!${win("2")}.querySelector(".buffer.conversation")`);
+  await until(`!!${win("2")}.querySelector(".part.conversation")`);
 
   // C-x 4 b goes to the other window, which a split made before.
   await pick("C-x 4 b", "Recently closed");

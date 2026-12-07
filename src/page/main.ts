@@ -107,15 +107,12 @@ import {
 } from "./close-dialog.ts";
 import { commandSlug } from "./commands.ts";
 import { completeFolders } from "./completion.ts";
-import { logAddress } from "./conversation-branches.ts";
 import { askAllowEnvrc, envrcDialogKey, envrcOf } from "./envrc-dialog.ts";
-import { watchFamily } from "./family.ts";
 import { askFork, forkDialogKey } from "./fork-dialog.ts";
 import {
   type BufferHandle,
   displayOtherWindow,
   go,
-  goBeside,
   inActiveWindow,
   openAllNotes,
   openAllPins,
@@ -153,6 +150,7 @@ import {
 } from "./keyboard.ts";
 import { hasPrefixArg, move, OVERVIEW, type PrefixArg } from "./keys.ts";
 import { editLabels, removeLabel, renameLabel } from "./labels.ts";
+import { showLogNext } from "./log.ts";
 import { issueBadge, issuesOf } from "./mcp.ts";
 import {
   managesMcp,
@@ -3507,23 +3505,10 @@ export function openOverview(
       select(agentKey(next.node.row), true);
     }
 
-    /** C-x g: shows the selected agent's conversation, with the log of its branches beside it. */
+    /** C-x g: shows the selected agent's conversation, with the log of its branches on its left. */
     function openBranchLog(row: Row): void {
-      const agent = row.agent.record.id;
-      const page = conversationUrl(row);
-      const asked = new AbortController();
-      signal.addEventListener("abort", () => asked.abort(), { once: true });
-      echo("Reading the branches…");
-      watchFamily(`${row.target.label}:${agent}`, asked.signal, (heard) => {
-        // The first answer is enough. The watch ends after this call, since
-        // watchFamily listens for the abort only once it called.
-        if (asked.signal.aborted) return;
-        queueMicrotask(() => asked.abort());
-        if (!heard.family) return echo(`No branches: ${heard.error}`);
-        echo("");
-        const hash = new URLSearchParams({ from: agent, back: page });
-        goBeside(root, page, `${logAddress(heard.family)}#${hash}`);
-      });
+      showLogNext(root, row.agent.record.id);
+      go(root, conversationUrl(row));
     }
 
     /**

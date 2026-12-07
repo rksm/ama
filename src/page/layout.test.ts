@@ -13,7 +13,6 @@ import {
   replaceWindow,
   resize,
   type Split,
-  splitBefore,
   splitWindow,
   type Window,
   windmove,
@@ -144,26 +143,6 @@ test("a split inside a split of the same direction adds a sibling", () => {
   });
 });
 
-test("splitBefore puts a new window with empty lists on the left of one", () => {
-  const old = { ...win("1", "/agents/storm/a"), back: ["/"] };
-  const layout = splitBefore(old, "1", "/branches/storm/a", 0.4);
-  expect(shape(layout)).toEqual({
-    row: [
-      [0.4, "2"],
-      [0.6, "1"],
-    ],
-  });
-  expect(windows(layout)).toEqual([win("2", "/branches/storm/a"), old]);
-  const two = split("row", [0.5, win("1")], [0.5, win("2")]);
-  expect(shape(splitBefore(two, "2", "/x", 0.4))).toEqual({
-    row: [
-      [0.5, "1"],
-      [0.2, "3"],
-      [0.3, "2"],
-    ],
-  });
-});
-
 test("a split the other way nests a split in the window's place", () => {
   const layout = split("row", [0.5, win("1")], [0.5, win("2")]);
   expect(shape(splitWindow(layout, "2", "column"))).toEqual({
@@ -206,43 +185,6 @@ test("a closed window's share goes to its siblings in proportion to theirs", () 
     row: [
       [0.6, "2"],
       [0.4, "3"],
-    ],
-  });
-});
-
-test("a window that was split off another one gives its space back to it", () => {
-  const two = split("row", [0.5, win("1")], [0.5, win("2")]);
-  // The log's window, split off window 2, and closed again.
-  const withLog = splitBefore(two, "2", "/branches/local/a", 0.4);
-  expect(shape(withLog)).toEqual({
-    row: [
-      [0.5, "1"],
-      [0.2, "3"],
-      [0.3, "2"],
-    ],
-  });
-  expect(shape(deleteWindow(withLog, "3", "2") as Layout)).toEqual(shape(two));
-  // An heir that is not the sibling right after it takes no more than its part.
-  expect(shape(deleteWindow(withLog, "3", "1") as Layout)).toEqual({
-    row: [
-      [0.625, "1"],
-      [0.375, "2"],
-    ],
-  });
-  // The heir can be a window inside the sibling, after a split of it.
-  const below = splitWindow(withLog, "2", "column");
-  expect(shape(deleteWindow(below, "3", "2") as Layout)).toEqual({
-    row: [
-      [0.5, "1"],
-      [
-        0.5,
-        {
-          column: [
-            [0.5, "2"],
-            [0.5, "4"],
-          ],
-        },
-      ],
     ],
   });
 });

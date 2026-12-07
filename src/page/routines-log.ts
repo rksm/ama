@@ -66,6 +66,7 @@ import {
 } from "./keyboard.ts";
 import { ROUTINES_LOG } from "./keys.ts";
 import { openPalette } from "./palette.ts";
+import { dragDivider } from "./part-divider.ts";
 import {
   markAction,
   reloadRoutines,
@@ -192,7 +193,11 @@ export function routinesPage(
   divider.setAttribute("aria-label", "Resize the log book");
   log.className = "part routines routines-log";
   root.replaceChildren(main, divider, log);
-  dragDivider(root, [main, divider, log], signal);
+  dragDivider(root, [main, divider, log], signal, {
+    key: "ama-routines-split",
+    share: 0.4,
+    minFirst: 480,
+  });
   // An address with a hash, as a link to /routines/log has, says which part
   // has the keys, and its log book starts afresh.
   const linked = start.address.hash !== "";
@@ -247,115 +252,6 @@ export function routinesPage(
       }),
     handle: { snapshot: state, restored: Promise.resolve() },
   };
-}
-
-/** The localStorage key of the page's own part's share of a Routines page, per layout, which every Routines window shares. */
-const SHARES = "ama-routines-split";
-/** The page's own part's share by default: 2:3 with the log book. */
-const DEFAULT_SHARE = 0.4;
-/** The least width or height, in pixels, that a drag leaves a part, as the frame's divider does. */
-const MIN_PART = 120;
-/** The least width that a drag leaves the page's own part side by side, which routines.css also keeps. */
-const MIN_MAIN_BESIDE = 480;
-
-type Shares = { beside?: number; stacked?: number };
-
-function readShares(): Shares {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SHARES) ?? "null");
-    const share = (n: unknown) =>
-      typeof n === "number" && n > 0 && n < 1 ? n : undefined;
-    return { beside: share(saved?.beside), stacked: share(saved?.stacked) };
-  } catch {
-    // A broken entry or no storage: the default shares.
-    return {};
-  }
-}
-
-function saveShares(shares: Shares): void {
-  try {
-    localStorage.setItem(SHARES, JSON.stringify(shares));
-  } catch {
-    // No storage: the shares last until the view ends.
-  }
-}
-
-/**
- * The divider between a Routines page's two parts, which looks as the
- * frame's between windows (style.css): a drag moves it, also by touch,
- * and a double click puts it back at 2:3. Each layout, side by side and
- * stacked, has its own share. The divider takes no focus, so the part that
- * has the keys keeps them.
- * lessismore: another window shows a drag's share only at its next resize
- * or mount. Revisit when two Routines windows side by side need it at once.
- */
-function dragDivider(
-  root: HTMLElement,
-  [main, divider, log]: [HTMLElement, HTMLElement, HTMLElement],
-  signal: AbortSignal,
-): void {
-  const layout = () =>
-    getComputedStyle(root).flexDirection === "column" ? "stacked" : "beside";
-  function show(shares: Shares): void {
-    const stacked = layout() === "stacked";
-    const share = shares[layout()] ?? DEFAULT_SHARE;
-    main.style.flexGrow = String(share);
-    log.style.flexGrow = String(1 - share);
-    divider.className = `part-divider ${stacked ? "column" : "row"}`;
-    divider.setAttribute(
-      "aria-orientation",
-      stacked ? "horizontal" : "vertical",
-    );
-    divider.setAttribute("aria-valuenow", String(Math.round(share * 100)));
-  }
-  // The frame mounts the view in its window, so the layout is known now,
-  // before the log book restores its scroll.
-  show(readShares());
-  const observer = new ResizeObserver(() => show(readShares()));
-  observer.observe(root);
-  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
-
-  divider.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const which = layout();
-      const box = root.getBoundingClientRect();
-      const [from, size] =
-        which === "stacked" ? [box.top, box.height] : [box.left, box.width];
-      const low = (which === "stacked" ? MIN_PART : MIN_MAIN_BESIDE) / size;
-      const high = Math.max(low, 1 - MIN_PART / size);
-      const shares = readShares();
-      const move = (m: PointerEvent) => {
-        const at =
-          ((which === "stacked" ? m.clientY : m.clientX) - from) / size;
-        shares[which] = Math.min(Math.max(at, low), high);
-        show(shares);
-      };
-      divider.setPointerCapture(e.pointerId);
-      divider.addEventListener("pointermove", move);
-      divider.addEventListener(
-        "lostpointercapture",
-        () => {
-          divider.removeEventListener("pointermove", move);
-          saveShares(shares);
-        },
-        { once: true },
-      );
-    },
-    { signal },
-  );
-  divider.addEventListener(
-    "dblclick",
-    () => {
-      const shares = readShares();
-      delete shares[layout()];
-      saveShares(shares);
-      show(shares);
-    },
-    { signal },
-  );
 }
 
 /**

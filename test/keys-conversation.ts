@@ -3463,7 +3463,7 @@ test("e keeps the rendered cursor's character and line height both ways, like no
     // and keeps the cursor on the same character at the same height.
     expect(
       await js<boolean>(
-        `document.querySelector(".buffer").classList.contains("keys-elsewhere")`,
+        `document.querySelector(".part.conversation").classList.contains("keys-elsewhere")`,
       ),
     ).toBe(false);
     expect(await renderedSuffix(expectedSuffix.length)).toBe(expectedSuffix);
@@ -4487,7 +4487,9 @@ test("when the store only hides a worker, its conversation stays and says so, an
     ).toBe(true);
     // The worker still runs, so the second window's list keeps it.
     await press("C-x <left>");
-    await until(`!!${second}.querySelector(":scope > .buffer.conversation")`);
+    await until(
+      `!!${second}.querySelector(":scope > .buffer > .part.conversation")`,
+    );
     // A new mount opens the worker's stream and its panel again.
     expect(await setSubAgents(true)).toBe(true);
     await until(

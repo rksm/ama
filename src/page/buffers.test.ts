@@ -40,7 +40,6 @@ test("an address names a buffer by its path alone", () => {
   expect(bufferKind("/agents/storm/a")).toBe("agent");
   expect(bufferKind("/agents/storm/a/subagents/x")).toBe("subagent");
   expect(bufferKind("/closed/storm/a")).toBe("closed-agent");
-  expect(bufferKind("/branches/storm/a")).toBe("log");
   for (const address of [
     "",
     "/?q=1",
