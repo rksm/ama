@@ -424,6 +424,51 @@ test("Most used tool expands into top tools, breaks down by any dimension, and f
   await until(`new URLSearchParams(location.search).get("harness") === "pi"`);
 });
 
+test("Most used shell command expands into extracted commands, toggles subcommands vs programs, and breaks down by dimension", async () => {
+  expect(await text('#rows .stat[data-key="commands"] .value')).toContain(
+    "git status",
+  );
+  await js(
+    `document.querySelector('#rows .stat[data-key="commands"]').click()`,
+  );
+  await until(
+    `document.querySelector('#rows .detail[data-detail="commands"] .tool-row') !== null`,
+  );
+  const subNames = await js<string[]>(
+    `[...document.querySelectorAll('#rows .detail[data-detail="commands"] .tool-row .name')].map((el) => el.textContent)`,
+  );
+  expect(subNames).toContain("git status");
+  expect(subNames).toContain("git log");
+  expect(subNames).toContain("cat");
+  expect(subNames).toContain("identify");
+  // Heredoc body line ("retry three times") must not be counted as a command.
+  expect(subNames).not.toContain("retry");
+
+  // Switching to programs rolls `git status` and `git log` into `git`.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="commands"] [data-cmd-group="program"]').click()`,
+  );
+  await until(
+    `new URLSearchParams(location.search).get("cmdGroup") === "program"`,
+  );
+  expect(await text('#rows .stat[data-key="commands"] .value')).toMatch(
+    /^git\b/,
+  );
+
+  // Break down by harness shows clickable legend groups for both Claude and Pi.
+  await js(
+    `document.querySelector('#rows .detail[data-detail="commands"] [data-commands-by="harness"]').click()`,
+  );
+  await until(
+    `new URLSearchParams(location.search).get("commandsBy") === "harness"`,
+  );
+  expect(
+    await js<number>(
+      `document.querySelectorAll('#rows .detail[data-detail="commands"] .legend .legend-pick').length`,
+    ),
+  ).toBe(2);
+});
+
 test("Ctrl-click on a bar keeps only its value, and again shows all", async () => {
   const click = (value: string, ctrlKey: boolean) =>
     js(

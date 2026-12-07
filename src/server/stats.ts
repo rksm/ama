@@ -64,9 +64,9 @@ interface Scan {
 /**
  * The version of the turns' data. Bumped when the turns gain new data, so
  * the server reads every transcript again once: v2 adds Pi's non-assistant
- * spend and abandoned branches, and v3 the cache misses.
+ * spend and abandoned branches, v3 the cache misses, and v4 shell commands.
  */
-const SCAN_VERSION = 3;
+const SCAN_VERSION = 4;
 
 /** The scan, unless an older version wrote it: then a read starts anew. */
 const current = (scan: Scan | undefined) =>
@@ -159,7 +159,10 @@ export class Stats {
     // a machine that is offline, or a transcript that is gone, keeps its
     // turns.
     for (const scan of Object.values(saved))
-      for (const turn of scan.fold.turns) turn.misses ??= [];
+      for (const turn of scan.fold.turns) {
+        turn.misses ??= [];
+        turn.commands ??= {};
+      }
     this.scans = new Map(Object.entries(saved));
   }
 

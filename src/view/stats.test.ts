@@ -10,6 +10,7 @@ import {
   aliveIntervals,
   aliveNow,
   buckets,
+  commandBreakdown,
   concurrencyOver,
   DEFAULT_FILTER,
   fmt,
@@ -32,6 +33,7 @@ import {
   type TurnRow,
   toggled,
   toolBreakdown,
+  topCommandsByDimension,
   topToolsByDimension,
   toRow,
   unitFor,
@@ -600,6 +602,7 @@ test("piCost sums only Pi turns with micro-dollar precision and scopes series to
         output: 50,
         cost,
         tools: {},
+        commands: {},
         failed: 0,
         errors: [],
         interrupted: false,
@@ -638,6 +641,7 @@ test("a turn's cache misses come priced from the row, and count to the hit rate 
     output: 50,
     cost: null,
     tools: {},
+    commands: {},
     failed: 0,
     errors: [],
     interrupted: false,
@@ -738,4 +742,107 @@ test("toolBreakdown ranks top 30 tools and breaks them down by dimension with OT
   expect(byHarness.map((g) => g.key)).toEqual(["claude", "codex"]);
   expect(byHarness[0]?.top).toHaveLength(3);
   expect(byHarness[0]?.top[0]?.tool).toBe("t01");
+});
+
+test("commandBreakdown groups by subcommand or program and breaks down by dimension", () => {
+  const data = json();
+  data.turns = [
+    [
+      0,
+      0,
+      0,
+      0,
+      at(24, 10),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      { Bash: 4 },
+      0,
+      [],
+      0,
+      0,
+      [],
+      { "git status": 3, "git diff": 2, rg: 4 },
+    ],
+    [
+      1,
+      1,
+      1,
+      0,
+      at(24, 11),
+      10,
+      1,
+      10,
+      100,
+      0,
+      0,
+      50,
+      null,
+      { shell: 3 },
+      0,
+      [],
+      0,
+      0,
+      [],
+      { "git status": 1, "git log": 2, rg: 2 },
+    ],
+  ];
+  const turns = readTurns(data);
+
+  const bySub = commandBreakdown(turns, "harness", "subcommand");
+  expect(bySub.totalCalls).toBe(14);
+  expect(bySub.groups).toEqual(["claude", "codex"]);
+  expect(bySub.tools.map((t) => [t.tool, t.total])).toEqual([
+    ["rg", 6],
+    ["git status", 4],
+    ["git diff", 2],
+    ["git log", 2],
+  ]);
+  expect(bySub.tools[1]?.by).toEqual([
+    { key: "claude", count: 3 },
+    { key: "codex", count: 1 },
+  ]);
+
+  const byProg = commandBreakdown(turns, "harness", "program");
+  expect(byProg.tools.map((t) => [t.tool, t.total])).toEqual([
+    ["git", 8],
+    ["rg", 6],
+  ]);
+  expect(byProg.tools[0]?.by).toEqual([
+    { key: "claude", count: 5 },
+    { key: "codex", count: 3 },
+  ]);
+
+  const span: [number, number] = [at(24, 0), at(25, 0)];
+  const topByHarness = topCommandsByDimension(
+    turns,
+    DEFAULT_FILTER,
+    span,
+    "harness",
+    "program",
+    2,
+  );
+  expect(topByHarness).toEqual([
+    {
+      key: "claude",
+      calls: 9,
+      top: [
+        { tool: "git", count: 5 },
+        { tool: "rg", count: 4 },
+      ],
+    },
+    {
+      key: "codex",
+      calls: 5,
+      top: [
+        { tool: "git", count: 3 },
+        { tool: "rg", count: 2 },
+      ],
+    },
+  ]);
 });

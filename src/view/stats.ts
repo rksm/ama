@@ -5,6 +5,7 @@
 // file, so it uses no Bun or DOM APIs.
 
 import { type Cause, lostCost } from "../conversation/cache.ts";
+import { programOf } from "../conversation/commands.ts";
 import type { Turn } from "../conversation/stats.ts";
 
 /** An agent whose turns or lifespan the stats count: an open one, or one of the closed list. */
@@ -61,6 +62,7 @@ export type TurnRow = [
   interrupted: 0 | 1,
   sub: 0 | 1 | 2,
   misses: [cause: Cause, lost: number, cost: number | null][],
+  commands?: Record<string, number>,
 ];
 
 export interface StatsJson {
@@ -153,6 +155,7 @@ export function toRow(
         price ? usd(lostCost(m.lost, m.wrote, price)) : null,
       ];
     }),
+    turn.commands ?? {},
   ];
 }
 
@@ -172,6 +175,8 @@ export interface StatTurn {
   output: number;
   cost: number | null;
   tools: Record<string, number>;
+  /** Shell commands called via bash/shell/run_command/etc., by command. */
+  commands: Record<string, number>;
   /** All its tool calls. */
   calls: number;
   failed: number;
@@ -208,6 +213,7 @@ export function readTurns(json: StatsJson): StatTurn[] {
       lost,
       cost,
     }));
+    const commands = row[19] ?? {};
     const agent = json.agents[a];
     if (!agent) return [];
     const before = sub === 0 ? end.get(agent) : undefined;
@@ -229,6 +235,7 @@ export function readTurns(json: StatsJson): StatTurn[] {
         output,
         cost,
         tools,
+        commands,
         calls: Object.values(tools).reduce((sum, n) => sum + n, 0),
         failed,
         errors,
@@ -1331,7 +1338,7 @@ export function agentAgeSeries(
   return { buckets: all, groups: seriesGroups };
 }
 
-// ---- tools ----
+// ---- tools & shell commands ----
 
 export interface ToolCount {
   tool: string;
@@ -1341,44 +1348,44 @@ export interface ToolCount {
 }
 
 export interface ToolBreakdown {
-  /** Total tool calls across all turns. */
+  /** Total calls across all turns. */
   totalCalls: number;
-  /** Number of distinct tools called across all turns. */
+  /** Number of distinct items called across all turns. */
   totalTools: number;
-  /** Top `top` dimension values by tool calls, plus OTHER when more exist. Empty without a dimension. */
+  /** Top `top` dimension values by calls, plus OTHER when more exist. Empty without a dimension. */
   groups: string[];
-  /** Top `limit` tools, most-called first. */
+  /** Top `limit` items, most-called first. */
   tools: ToolCount[];
 }
 
-/**
- * Counts tool calls across `turns`, returning the top `limit` tools (default 30),
- * optionally broken down by `dimension` into its top `top` values (default 5) plus OTHER.
- */
-export function toolBreakdown(
+/** How shell commands group in `commandBreakdown`: `"subcommand"` (`git status`) or `"program"` (`git`). */
+export type CommandGroup = "subcommand" | "program";
+
+function countBreakdown(
   turns: readonly StatTurn[],
+  entriesOf: (t: StatTurn) => Iterable<[name: string, count: number]>,
   dimension?: Dimension | null,
   limit = 30,
   top = 5,
 ): ToolBreakdown {
   const totals = new Map<string, number>();
   const dimTotals = new Map<string, number>();
-  const perTool = new Map<string, Map<string, number>>();
+  const perItem = new Map<string, Map<string, number>>();
   const ofDim = dimension ? DIMENSIONS[dimension].of : null;
   let totalCalls = 0;
 
   for (const t of turns) {
     const dimKey = ofDim ? ofDim(t) : null;
-    for (const [tool, n] of Object.entries(t.tools)) {
+    for (const [name, n] of entriesOf(t)) {
       if (!(n > 0)) continue;
       totalCalls += n;
-      totals.set(tool, (totals.get(tool) ?? 0) + n);
+      totals.set(name, (totals.get(name) ?? 0) + n);
       if (dimKey !== null) {
         dimTotals.set(dimKey, (dimTotals.get(dimKey) ?? 0) + n);
-        let by = perTool.get(tool);
+        let by = perItem.get(name);
         if (!by) {
           by = new Map<string, number>();
-          perTool.set(tool, by);
+          perItem.set(name, by);
         }
         by.set(dimKey, (by.get(dimKey) ?? 0) + n);
       }
@@ -1396,13 +1403,13 @@ export function toolBreakdown(
     groups = ranked.length > top ? [...kept, OTHER] : kept;
   }
 
-  const rankedTools = [...totals]
+  const rankedItems = [...totals]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, limit);
 
-  const tools: ToolCount[] = rankedTools.map(([tool, total]) => {
+  const tools: ToolCount[] = rankedItems.map(([tool, total]) => {
     if (!topSet) return { tool, total, by: [] };
-    const counts = perTool.get(tool);
+    const counts = perItem.get(tool);
     if (!counts) return { tool, total, by: [] };
     const by: { key: string; count: number }[] = [];
     let other = 0;
@@ -1419,12 +1426,82 @@ export function toolBreakdown(
   return { totalCalls, totalTools: totals.size, groups, tools };
 }
 
+/**
+ * Counts tool calls across `turns`, returning the top `limit` tools (default 30),
+ * optionally broken down by `dimension` into its top `top` values (default 5) plus OTHER.
+ */
+export function toolBreakdown(
+  turns: readonly StatTurn[],
+  dimension?: Dimension | null,
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  return countBreakdown(
+    turns,
+    (t) => Object.entries(t.tools),
+    dimension,
+    limit,
+    top,
+  );
+}
+
+const commandEntries = (
+  t: StatTurn,
+  group: CommandGroup,
+): [string, number][] =>
+  group === "program"
+    ? Object.entries(t.commands).map(([cmd, n]) => [programOf(cmd), n])
+    : Object.entries(t.commands);
+
+/**
+ * Counts shell commands run across `turns` (from Bash/shell/run_command/bash/exec),
+ * returning the top `limit` commands (default 30), optionally broken down by `dimension`.
+ */
+export function commandBreakdown(
+  turns: readonly StatTurn[],
+  dimension?: Dimension | null,
+  group: CommandGroup = "subcommand",
+  limit = 30,
+  top = 5,
+): ToolBreakdown {
+  return countBreakdown(
+    turns,
+    (t) => commandEntries(t, group),
+    dimension,
+    limit,
+    top,
+  );
+}
+
 export interface DimensionTopTools {
   key: string;
-  /** Total tool calls for this dimension value. */
+  /** Total calls for this dimension value. */
   calls: number;
-  /** Top tools for this dimension value, most-called first. */
+  /** Top items for this dimension value, most-called first. */
   top: { tool: string; count: number }[];
+}
+
+function topCountsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  entriesOf: (t: StatTurn) => Iterable<[name: string, count: number]>,
+  topItems = 5,
+): DimensionTopTools[] {
+  const pool = select(turns, filter, span, dimension);
+  const picked = new Set(filter.only[dimension] ?? []);
+  return groupBy(pool, DIMENSIONS[dimension].of)
+    .map((g) => {
+      const bd = countBreakdown(g.turns, entriesOf, null, topItems);
+      return {
+        key: g.key,
+        calls: bd.totalCalls,
+        top: bd.tools.map((t) => ({ tool: t.tool, count: t.total })),
+      };
+    })
+    .filter((g) => g.calls > 0 || picked.has(g.key))
+    .sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
 }
 
 /**
@@ -1438,17 +1515,34 @@ export function topToolsByDimension(
   dimension: Dimension,
   topTools = 5,
 ): DimensionTopTools[] {
-  const pool = select(turns, filter, span, dimension);
-  const picked = new Set(filter.only[dimension] ?? []);
-  return groupBy(pool, DIMENSIONS[dimension].of)
-    .map((g) => {
-      const bd = toolBreakdown(g.turns, null, topTools);
-      return {
-        key: g.key,
-        calls: bd.totalCalls,
-        top: bd.tools.map((t) => ({ tool: t.tool, count: t.total })),
-      };
-    })
-    .filter((g) => g.calls > 0 || picked.has(g.key))
-    .sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
+  return topCountsByDimension(
+    turns,
+    filter,
+    span,
+    dimension,
+    (t) => Object.entries(t.tools),
+    topTools,
+  );
+}
+
+/**
+ * Shell command calls and top commands per value of `dimension`, under the other filters
+ * (so the dimension's own filter can widen again), largest total calls first.
+ */
+export function topCommandsByDimension(
+  turns: readonly StatTurn[],
+  filter: StatsFilter,
+  span: Span,
+  dimension: Dimension,
+  group: CommandGroup = "subcommand",
+  topCommands = 5,
+): DimensionTopTools[] {
+  return topCountsByDimension(
+    turns,
+    filter,
+    span,
+    dimension,
+    (t) => commandEntries(t, group),
+    topCommands,
+  );
 }
