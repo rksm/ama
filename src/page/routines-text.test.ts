@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
+import { markdown, plain } from "../view/rich-text.ts";
 import type {
   RoutineEvent,
   RoutineRecord,
@@ -14,6 +15,7 @@ import {
   dismissalsHeld,
   localTimes,
   logBook,
+  richHtml,
   routineFiles,
   totalLine,
   waitsFor,
@@ -213,4 +215,19 @@ test("a dismissed error stays away while its machine fails with the same text", 
   ).toEqual({ tuxedo: "no route" });
   // A machine that answered loses its dismissal, so its next failure shows.
   expect(dismissalsHeld([], dismissed)).toEqual({});
+});
+
+test("a told text renders the phone's spans, and escapes everything else", () => {
+  expect(
+    richHtml(
+      markdown(
+        '# PRs <b>\n- [**Fix** "it"](https://x.org/?a=1&b=2) by **Zach `z` _now_**\n```\n<i>\n```',
+      ),
+    ),
+  ).toBe(
+    '<b>PRs &lt;b&gt;</b><br>- <a href="https://x.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">**Fix** &quot;it&quot;</a> by <b>Zach </b><code>z</code><b> <i>now</i></b><br><pre>&lt;i&gt;</pre>',
+  );
+  expect(richHtml(plain("<script> & **raw**"))).toBe(
+    "&lt;script&gt; &amp; **raw**",
+  );
 });
