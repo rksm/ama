@@ -124,6 +124,18 @@ export function fixtureRoutinesBackend(
         on ? "Turned the trial on." : "Turned the trial off.",
       );
     },
+    limits: async (target, name, soft) => {
+      const view = find(target, name);
+      if (view.record) {
+        view.record.soft = soft;
+        if (!soft) view.record.over = [];
+      }
+      did(
+        view,
+        soft ? "limits-soft" : "limits-hard",
+        soft ? "Soft limits." : "Hard limits.",
+      );
+    },
     answer: async (target, name, change, apply) => {
       const view = find(target, name);
       const asked = view.changes.find(

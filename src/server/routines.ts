@@ -57,6 +57,8 @@ export interface RoutinesBackend {
   run(target: Target, name: string): Promise<void>;
   /** The trial's switch (D26). */
   trial(target: Target, name: string, on: boolean): Promise<void>;
+  /** The switch of the limits between runs: soft ones warn, hard ones hold (limits.ts). */
+  limits(target: Target, name: string, soft: boolean): Promise<void>;
   /** Robert's answer to a script change that waits for him (P21, P25). */
   answer(
     target: Target,
@@ -210,6 +212,8 @@ export function machineRoutines(
     run: (target, name) => action(target, ["run", name]),
     trial: (target, name, on) =>
       action(target, ["trial", name, on ? "on" : "off"]),
+    limits: (target, name, soft) =>
+      action(target, ["limits", name, soft ? "soft" : "hard"]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
     start: (target, name, sandbox) =>
@@ -266,6 +270,7 @@ export const ROUTINE_ACTIONS = [
   "resume",
   "run",
   "trial",
+  "limits",
   "answer",
   "read",
   "start",
@@ -555,6 +560,9 @@ export class Routines {
       case "trial":
         if (typeof body.on !== "boolean") return "on must be true or false";
         return b.trial(target, name, body.on);
+      case "limits":
+        if (typeof body.soft !== "boolean") return "soft must be true or false";
+        return b.limits(target, name, body.soft);
       case "answer":
         if (!isWord(body.change) || typeof body.apply !== "boolean")
           return `change must be ${WORD}, and apply true or false`;
