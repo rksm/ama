@@ -519,7 +519,7 @@ test("a move runs move-out, move-in, and move-out --done in turn, and undoes onl
 
   // The target refused before it wrote: the source keeps it, and says why.
   calls.length = 0;
-  const refusal = new CommandFailed("no slackcli here", "", 1);
+  const refusal = new CommandFailed("no slackcli here", "", 2);
   await expect(
     moveRoutine(runner("agent-1 --from storm", refusal), storm, "mail", agent1),
   ).rejects.toThrow(
@@ -529,7 +529,7 @@ test("a move runs move-out, move-in, and move-out --done in turn, and undoes onl
 
   // A cut, an unreachable target, or a failed --done undoes nothing.
   for (const err of [
-    new CommandFailed("half in", "", 3),
+    new CommandFailed("half in", "", 1),
     new Unreachable("ssh: no route"),
   ]) {
     calls.length = 0;

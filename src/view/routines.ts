@@ -859,6 +859,11 @@ export function runAgentId(routine: Named, n: number): string {
  * The machine whose agent ran the routine's run `n`, as the dashboard
  * labels it: the machine that a move left, for a run from before the move,
  * or null for a run on the routine's own machine.
+ *
+ * lessismore: a routine that moves back to a machine names that machine
+ * for its runs there from before, which then count as another machine's:
+ * their links still work, but the tick never forgets their agents. Revisit
+ * when a routine moves back.
  */
 export function runMachine(routine: Named, n: number): string | null {
   return (

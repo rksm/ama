@@ -320,7 +320,7 @@ type RoutineRun = (
  * (src/runner/routines/machine-move.ts): `move-out` on the source holds the
  * routine and prints its bundle, `move-in` on the target takes it, and
  * `move-out --done` lets the source go. A target that refuses before it
- * writes anything ends with 1, and the source takes the routine back with
+ * writes anything ends with 2, and the source takes the routine back with
  * `move-out --undo`. Any other failure leaves the routine held where the
  * error says, and the same move finishes it. An empty bundle is a move
  * that is done on the source's side.
@@ -351,10 +351,11 @@ export async function moveRoutine(
       );
     } catch (err) {
       const why = errorMessage(err);
+      // move-in ends with 2 only when it wrote nothing of the move.
       const refused =
         err instanceof CommandFailed &&
         !(err instanceof Unreachable) &&
-        err.code === 1;
+        err.code === 2;
       if (!refused)
         throw new Error(
           `the move of ${name} to ${to} is cut: ${why}. ${source.label} holds ${name}, and ${to} may hold part of it. ${again}`,

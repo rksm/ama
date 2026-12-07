@@ -15,7 +15,6 @@ import {
 } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { routineMove } from "../../cli.ts";
 import {
   approverChoice,
   type Config,
@@ -77,12 +76,12 @@ import {
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
-  CutMove,
   MOST_BUNDLE,
   moveIn,
   moveOut,
   moveOutDone,
   moveOutUndo,
+  RefusedMove,
   readBundle,
 } from "./machine-move.ts";
 import {
@@ -197,16 +196,20 @@ export const USAGE = `Usage:
       prints the bundle for move-in, or nothing when the move is done. With
       --done, once MACHINE has the routine, deletes its folder and its
       SANDBOX.yaml entry in one commit, and keeps its record aside with
-      MACHINE's name. With --undo, drops the mark, and the routine runs
-      here again; the log book names the reason, which - reads from stdin.
+      MACHINE's name. With --undo, once MACHINE refused the move and holds
+      nothing of it, drops the mark, and the routine runs here again; the
+      log book names the reason, which - reads from stdin. Only the
+      dashboard knows when MACHINE has the routine or holds nothing of it,
+      so run neither by hand.
   ama routine move-in NAME --from MACHINE
       The target's side of a move, which the dashboard runs, with the
       bundle of move-out on stdin: refuses a name that is taken, and a
       routine that this machine cannot run, such as a missing profile or
       bot, or a watch script that fails here, which runs once on a copy.
       Then commits the folder with its SANDBOX.yaml entry and writes ama's
-      record. Exits with 3 when it began and failed: the same move
-      finishes it.
+      record. Exits with 2 when it wrote nothing of the move, after a
+      refusal or a usage error, so the source may keep the routine; after
+      any other failure, only the same move finishes it.
   ama routine stats
       Prints each routine's numbers for the dashboard's stats page, one
       JSON object per line: its model calls, runs, failed checks, new
@@ -400,14 +403,6 @@ export async function routineCommand(
   }
   // It runs in the listener's unit, with flags of its own.
   if (name === "webhook") return webhookCommand(rest, env);
-  // It asks the dashboard, which reaches both machines.
-  if (name === "move") {
-    if (env.AMA_ROUTINE_OUTBOX) {
-      console.error("ama routine move: a run cannot move its routine");
-      return 1;
-    }
-    return routineMove(rest, env);
-  }
   try {
     const { machine, args: given } = machineFlag(rest);
     if (machine !== null)
@@ -589,11 +584,9 @@ const COMMANDS: Record<string, Command> = {
       );
       return 0;
     } catch (err) {
-      if (!(err instanceof CutMove)) throw err;
-      console.error(
-        `ama routine move-in: ${err.message}. ${name} is half in: the same move finishes it.`,
-      );
-      return 3;
+      if (!(err instanceof RefusedMove)) throw err;
+      console.error(`ama routine move-in: ${err.message}`);
+      return 2;
     }
   },
 

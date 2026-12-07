@@ -15,17 +15,18 @@ import {
   runMachine,
 } from "../../view/routines.ts";
 import { FAKE_HARNESS } from "../fake.ts";
+import { sessionPaths } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine, SANDBOX_FILE } from "./files.ts";
 import { git } from "./git.ts";
 import {
   type Bundle,
-  CutMove,
   moveIn,
   moveOut,
   moveOutDone,
   moveOutUndo,
+  RefusedMove,
   readBundle,
   recordPathError,
 } from "./machine-move.ts";
@@ -283,7 +284,7 @@ test("the target refuses a routine whose watch script fails there, before it wri
   );
   const refused = await moveIn(b, "ay", bundle).catch((err) => err);
   expect(refused).toBeInstanceOf(Error);
-  expect(refused).not.toBeInstanceOf(CutMove);
+  expect(refused).toBeInstanceOf(RefusedMove);
   expect(String(refused)).toContain("watch script fails on this machine");
   expect(String(refused)).toContain("slackcli: not logged in");
   expect(existsSync(join(b.repo, ".git"))).toBe(false);
@@ -314,9 +315,22 @@ test("the target refuses for what it lacks to run the routine, and a name that i
   await expect(moveIn(lame, "ay", bundle)).rejects.toThrow(
     "no way to send a message",
   );
+  // An old keeper of the name would resume with what it knew of another
+  // routine, and a run past the bundle's runs would take a new run's ID.
+  // Agents up to its runs are its own runs from before a move.
+  const agents = sessionPaths(b.session, b.env).agents;
+  await mkdir(join(agents, "mail-r2"), { recursive: true });
+  for (const [id, error] of [
+    ["mail-keeper", "mail-keeper exist"],
+    ["mail-r3", "mail-r3 exist"],
+  ] as const) {
+    await mkdir(join(agents, id));
+    await expect(moveIn(b, "ay", bundle)).rejects.toThrow(error);
+    await rm(join(agents, id), { recursive: true });
+  }
   await createRoutine(b.repo, "mail", b.env);
   await expect(moveIn(b, "ay", bundle)).rejects.toThrow(
-    "this machine's repo has a routine mail",
+    "the repo has a folder mail",
   );
 });
 

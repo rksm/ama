@@ -269,7 +269,7 @@ export function markText(move: Move): string {
     case "out":
       return move.done
         ? `${move.name} moved to ${move.to}, and is not gone here yet: ama routine move-out ${move.name} --to ${move.to} --done, or the next tick, finishes it`
-        : `${move.name} is held, moving to ${move.to}: ama routine move ${move.name} --to ${move.to} finishes the move, and ama routine move-out ${move.name} --to ${move.to} --undo keeps it here`;
+        : `${move.name} is held, moving to ${move.to}: ama routine move ${move.name} --to ${move.to} finishes the move`;
     case "in":
       return `${move.name} is held, moving in from ${move.from}: ama routine move ${move.name} --to this machine, run again on ${move.from}'s routine, finishes the move`;
   }
@@ -349,11 +349,17 @@ export async function refuseMove(
 }
 
 /**
- * Refuses a rename to `to` when the name is taken: by a folder of the
- * repo, a record, an entry of SANDBOX.yaml, or an agent whose ID the
- * routine's keeper or runs would take.
+ * Refuses the name `to` for a routine that a rename or a move from another
+ * machine brings, when the name is taken: by a folder of the repo, a
+ * record, an entry of SANDBOX.yaml, or an agent whose ID the routine's
+ * keeper or next runs would take. A moved routine's runs up to `runs` ran
+ * on its old machine.
  */
-async function refuseTaken(m: Machine, to: string): Promise<void> {
+export async function refuseTaken(
+  m: Machine,
+  to: string,
+  runs = 0,
+): Promise<void> {
   if (existsSync(join(m.repo, to)) || (await inHead(m, to)))
     throw new Error(`the repo has a folder ${to}`);
   const state = routineStateDir(m.session, to, m.env);
@@ -367,7 +373,11 @@ async function refuseTaken(m: Machine, to: string): Promise<void> {
     throw new Error(`${SANDBOX_FILE} has an entry ${to}`);
   const agents = (
     await readdir(sessionPaths(m.session, m.env).agents).catch(() => [])
-  ).filter((id) => id === keeperId(to) || new RegExp(`^${to}-r\\d+$`).test(id));
+  ).filter(
+    (id) =>
+      id === keeperId(to) ||
+      Number(new RegExp(`^${to}-r(\\d+)$`).exec(id)?.[1] ?? 0) > runs,
+  );
   if (agents.length > 0)
     throw new Error(
       `the agents ${agents.join(", ")} exist: forget them first with ama agent forget, or pick another name`,

@@ -1099,11 +1099,11 @@ async function openInApp(
 }
 
 /**
- * How long `ama routine move` waits for the dashboard: the target runs the
- * routine's watch script once, for up to 60 s, and the machines' commands
- * run over SSH.
+ * How long `ama routine move` waits for the dashboard: longer than the
+ * server's own limits of its steps over SSH (moveRoutine), of which
+ * move-in takes up to 5 minutes, as it runs the routine's watch script.
  */
-const MOVE_DEADLINE_MS = 5 * 60_000;
+const MOVE_DEADLINE_MS = 15 * 60_000;
 
 /**
  * `ama routine move NAME --to MACHINE [--from MACHINE] [--url URL]`: asks
@@ -1117,6 +1117,8 @@ export async function routineMove(
   env: Record<string, string | undefined>,
 ): Promise<number> {
   try {
+    if (env.AMA_ROUTINE_OUTBOX)
+      throw new Failure("a run cannot move its routine", 1);
     const options = {
       to: { type: "string" },
       from: { type: "string" },
@@ -1153,10 +1155,20 @@ export async function routineMove(
       from = machines[0] as string;
     }
     const path = `/api/routines/${encodeURIComponent(from)}/${encodeURIComponent(name)}/move`;
-    await call(new URL(path, url), {
-      ...post(url, { to }),
-      signal: AbortSignal.timeout(MOVE_DEADLINE_MS),
-    });
+    const deadline = AbortSignal.timeout(MOVE_DEADLINE_MS);
+    try {
+      await call(new URL(path, url), {
+        ...post(url, { to }),
+        timeout: false,
+        signal: deadline,
+      });
+    } catch (err) {
+      if (!deadline.aborted) throw err;
+      throw new Failure(
+        `the dashboard did not end the move within ${MOVE_DEADLINE_MS / 60_000} minutes, and it may still run: the same command finishes it`,
+        1,
+      );
+    }
     console.log(`${name}: moved from ${from} to ${to}, which runs it now.`);
     return 0;
   } catch (err) {

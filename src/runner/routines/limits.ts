@@ -55,6 +55,11 @@ export interface Known {
   shares: PoolShare[];
 }
 
+/** The machine's own holds of every routine, which a move to it checks too (machine-move.ts). */
+export const NO_SNAPSHOT =
+  "no quota snapshot yet: no dashboard sent this machine its prices and rates";
+export const NO_SHARE = "the machine's share for routines is 0%";
+
 /**
  * The limit that keeps a run from starting now, or null, and the counted
  * limits that a soft routine passed. `use` holds today's runs and this
@@ -77,15 +82,12 @@ export function runLimit(
   const missing = missingLimits(settings);
   if (missing.length > 0)
     return holds(`ROUTINE.md names no ${missing.join(", ")}`);
-  if (known === null)
-    return holds(
-      "no quota snapshot yet: no dashboard sent this machine its prices and rates",
-    );
+  if (known === null) return holds(NO_SNAPSHOT);
   if (known.unpriced.length > 0)
     return holds(
       `no price for ${known.unpriced.join(", ")}, so the week's dollars are unknown`,
     );
-  if (share <= 0) return holds("the machine's share for routines is 0%");
+  if (share <= 0) return holds(NO_SHARE);
   const { runsPerDay, dollarsPerWeek } = settings.budget;
   // A hard limit holds the run that would pass it; a soft one warns once a run passed it.
   const counted = (used: number, most: number) =>

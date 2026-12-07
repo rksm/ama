@@ -56,7 +56,7 @@ import {
   withAddedEntry,
 } from "./files.ts";
 import { commitApart, git, withRepo } from "./git.ts";
-import { testHarnessRefusal } from "./limits.ts";
+import { NO_SHARE, NO_SNAPSHOT, testHarnessRefusal } from "./limits.ts";
 import { addJournal, isJournalLine, journalOf } from "./messages.ts";
 import {
   finish,
@@ -70,6 +70,7 @@ import {
   refuseMissing,
   refuseMove,
   refuseMoving,
+  refuseTaken,
 } from "./moves.ts";
 import { ACTIONS } from "./once.ts";
 import { harnessRefusal, runStart, secretCache } from "./sandbox.ts";
@@ -79,7 +80,6 @@ import {
   EVENTS,
   INBOX,
   LOG,
-  noRecord,
   RECORD,
   RUNS,
   readRoutineRecord,
@@ -201,15 +201,24 @@ export async function moveOut(
         await writeWhole(join(dir, MOVE), mark);
       } else if (mark.kind !== "out" || mark.to !== to || mark.done)
         throw new Error(markText(mark));
-      await stopListener(m.session, name, dir, m.env);
-      const bundle = await makeBundle(m, name, dir, mark.at);
-      if (bundle.length > MOST_BUNDLE) {
+      try {
+        // lessismore: the mark refuses each new `ama routine event`, but
+        // one that began before it and still reads its stdin adds its
+        // events to the inbox that stays here. Stopping the listener ends
+        // the one stream that ama starts. Revisit when another sender of
+        // events streams into one.
+        await stopListener(m.session, name, dir, m.env);
+        const bundle = await makeBundle(m, name, dir, mark.at);
+        if (bundle.length > MOST_BUNDLE)
+          throw new Error(
+            `${name} with its record and its repo's history takes ${megabytes(bundle.length)}, more than a move takes (${megabytes(MOST_BUNDLE)})`,
+          );
+        return bundle;
+      } catch (err) {
+        // No target saw this bundle yet, so the routine runs here again.
         if (began) await rm(join(dir, MOVE), { force: true });
-        throw new Error(
-          `${name} with its record and its repo's history takes ${megabytes(bundle.length)}, more than a move takes (${megabytes(MOST_BUNDLE)})`,
-        );
+        throw err;
       }
-      return bundle;
     }),
   );
 }
@@ -346,13 +355,17 @@ async function recordFiles(dir: string): Promise<string[]> {
 /** What move-in did: took the routine, or found it taken by an earlier call. */
 export type MovedIn = { commit: string | null; already: boolean };
 
-/** A move-in that began to write: the same move finishes it (exit code 3). */
-export class CutMove extends Error {}
+/**
+ * A move-in that wrote nothing of the move, so the source may keep the
+ * routine (exit code 2). Every other failure may have written a part,
+ * which only the same move finishes.
+ */
+export class RefusedMove extends Error {}
 
 /**
  * Takes the routine of `bundle` from the machine `from`, or finishes such
- * a move that a crash cut. Throws a plain text for each refusal before it
- * writes anything, and CutMove for a failure after.
+ * a move that a crash cut. Throws RefusedMove for each refusal before it
+ * writes anything.
  */
 export async function moveIn(
   m: Machine,
@@ -366,14 +379,19 @@ export async function moveIn(
     const mark = await readMove(dir);
     const ours =
       mark?.kind === "in" && mark.from === from && mark.at === bundle.at;
-    if (mark && !ours) throw new Error(markText(mark));
+    if (mark && !ours) throw new RefusedMove(markText(mark));
     if (!mark) {
       // The mark goes before the ref and comes off last.
       if (await hasRef(m, bundle)) return { commit: null, already: true };
-      await refuseTaken(m, bundle);
-      await withHistory(bundle, m.env, (history) =>
-        checkHere(m, bundle, history, seams),
-      );
+      try {
+        await refuseMoving(m.session, m.env, name);
+        await refuseTaken(m, name, movedRecord(bundle)?.runs ?? 0);
+        await withHistory(bundle, m.env, (history) =>
+          checkHere(m, bundle, history, seams),
+        );
+      } catch (err) {
+        throw new RefusedMove(errorMessage(err));
+      }
       await writeWhole(join(dir, MOVE), {
         kind: "in",
         name,
@@ -381,11 +399,7 @@ export async function moveIn(
         at: bundle.at,
       });
     }
-    try {
-      return { commit: await takeIn(m, from, bundle, dir), already: false };
-    } catch (err) {
-      throw new CutMove(errorMessage(err));
-    }
+    return { commit: await takeIn(m, from, bundle, dir), already: false };
   });
 }
 
@@ -462,43 +476,6 @@ async function hasRef(m: Machine, b: Bundle): Promise<boolean> {
     .catch(() => false);
 }
 
-/**
- * Refuses a name that this machine has taken: a folder of its repo, a
- * record, an entry of SANDBOX.yaml, a move's mark, or an agent of a run
- * that the routine's next runs would start.
- */
-async function refuseTaken(m: Machine, b: Bundle): Promise<void> {
-  const { name } = b;
-  await refuseMoving(m.session, m.env, name);
-  if (
-    existsSync(join(m.repo, name)) ||
-    (await inHead(m, name).catch(() => false))
-  )
-    throw new Error(`this machine's repo has a routine ${name}`);
-  const state = routineStateDir(m.session, name, m.env);
-  // The lock of this command made the folder.
-  if (!(await noRecord(state)))
-    throw new Error(
-      `ama keeps the record of an old routine ${name} here in ${state}: remove it first`,
-    );
-  const sandbox = existsSync(join(m.repo, ".git"))
-    ? await atHead(m.repo, SANDBOX_FILE, m.env)
-    : null;
-  if (sandbox !== null && Object.hasOwn(parseSandbox(sandbox), name))
-    throw new Error(`this machine's ${SANDBOX_FILE} has an entry ${name}`);
-  const runs = movedRecord(b)?.runs ?? 0;
-  const taken = (
-    await readdir(sessionPaths(m.session, m.env).agents).catch(() => [])
-  ).filter((id) => {
-    const n = new RegExp(`^${name}-r(\\d+)$`).exec(id)?.[1];
-    return n !== undefined && Number(n) > runs;
-  });
-  if (taken.length > 0)
-    throw new Error(
-      `the agents ${taken.join(", ")} exist here, whose IDs the routine's next runs would take: forget them first with ama agent forget`,
-    );
-}
-
 /** The routine's record in the bundle, or null for a routine that is off. */
 function movedRecord(b: Bundle): RoutineRecord | null {
   const text = b.record[RECORD];
@@ -570,6 +547,11 @@ async function checkHere(
   seams: { check: typeof runCheck },
 ): Promise<void> {
   const { name } = b;
+  const kind = await git(history, ["cat-file", "-t", `HEAD:${name}`], m.env)
+    .then((t) => t.trim())
+    .catch(() => null);
+  if (kind !== "tree")
+    throw new Error(`the bundle's history has no folder ${name}`);
   const read = await readRoutineAtHead(history, name, m.env);
   // A file that does not parse breaks the routine on either machine.
   if (!read.settings) return;
@@ -666,12 +648,8 @@ export async function machineRefusals(
   }
   const testRefusal = testHarnessRefusal(m.session, m.env, settings);
   if (testRefusal) reasons.push(testRefusal);
-  if (config.routines.share <= 0)
-    reasons.push("the machine's share for routines is 0%");
-  if (!(await machineSnapshot(m.session, m.env)))
-    reasons.push(
-      "no quota snapshot yet: no dashboard sent this machine its prices and rates",
-    );
+  if (config.routines.share <= 0) reasons.push(NO_SHARE);
+  if (!(await machineSnapshot(m.session, m.env))) reasons.push(NO_SNAPSHOT);
   const { tokenFile, chat } = config.routines.telegram;
   const token = tokenFile?.replace(/^~(?=\/)/, m.env.HOME ?? "");
   if (!token || chat === null || !existsSync(token))
@@ -744,12 +722,14 @@ async function takeIn(
         );
     await git(m.repo, ["checkout", "HEAD", "--", name], m.env);
     // Robert's changes of the working file that he did not commit stay,
-    // and one that does not parse stays as he left it.
+    // and one that does not parse, or a link in the file's place, stays as
+    // he left it, since the write would go where the link points.
     const file = join(m.repo, SANDBOX_FILE);
     const working = await Bun.file(file)
       .text()
       .catch(() => null);
-    if (b.sandbox !== null)
+    const plain = (await lstat(file).catch(() => null))?.isFile() !== false;
+    if (b.sandbox !== null && plain)
       try {
         if (!Object.hasOwn(parseSandbox(working ?? ""), name))
           await Bun.write(file, withAddedEntry(working ?? "", name, b.sandbox));
