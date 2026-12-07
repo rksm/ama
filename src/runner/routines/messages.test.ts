@@ -19,6 +19,8 @@ import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
 import {
+  addJournal,
+  journalOf,
   machinePost,
   type Post,
   Refused,
@@ -459,4 +461,42 @@ test("ama routine tell leaves the message in the run's outbox, and refuses a bad
       { kind: "tell", at: expect.any(Number), key: "ad-4713", text: "Seen" },
     ]),
   );
+});
+
+test("a move carries the journal's lines: what the digest told goes into no digest again, and the rest goes to the end of the target's", async () => {
+  await setTell("tell: digest 18:00");
+  const at = (h: number) => new Date(2026, 11, 6, h).getTime();
+  const tell = (text: string, h: number) =>
+    tellRobert(ctx, { why: "tell", text, run: null }, post(), at(h));
+  await tell("told", 10);
+  await sendDigest(m, post(), at(18));
+  expect(sent).toHaveLength(1);
+  await tell("held", 19);
+  const moved = await journalOf(m.session, m.env, { name: "bike-watch" });
+  expect(moved.map((l) => ("to" in l ? `${l.to} ${l.text}` : l))).toEqual([
+    "none told",
+    "digest held",
+  ]);
+
+  // The target's journal has a later line of its own, which stays first,
+  // and a second call adds nothing.
+  const target = `ama-test-${process.pid}-2`;
+  const own = {
+    id: "own",
+    at: at(23),
+    to: "none" as const,
+    routine: null,
+    why: "digest",
+    text: "",
+    key: null,
+    run: null,
+  };
+  await addJournal(target, m.env, [own]);
+  await addJournal(target, m.env, moved);
+  await addJournal(target, m.env, moved);
+  const lines = await readLines<{ id: string }>(
+    join(routinesStateDir(target, m.env), ".messages"),
+    "journal.jsonl",
+  );
+  expect(lines.map((l) => l.id)).toEqual(["own", ...moved.map((l) => l.id)]);
 });
