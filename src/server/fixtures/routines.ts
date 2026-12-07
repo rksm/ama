@@ -90,6 +90,7 @@ export function fixtureRoutinesBackend(
     // As the machine: the diff of a change entry's commit, made up from its
     // files, or the diff that the entry carries.
     diff: async (target, name, commit) => {
+      if (fails) throw new Error(fails);
       const view = find(target, name);
       const entry = view.log.find(
         (e) => e.kind === "change" && e.commit === commit,
