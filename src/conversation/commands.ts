@@ -74,6 +74,48 @@ const SKIP_SEGMENTS = new Set([
 
 const SHELL_WRAPPERS = new Set(["bash", "sh", "zsh", "dash", "fish"]);
 
+/** RTK subcommands that wrap an arbitrary command passed after them. */
+const RTK_EXEC_SUBS = new Set([
+  "run",
+  "bypass",
+  "proxy",
+  "err",
+  "test",
+  "summary",
+]);
+
+/** RTK's own built-in/meta subcommands (not external CLI commands to count separately). */
+const RTK_OWN_SUBS = new Set([
+  "init",
+  "gain",
+  "pipeline",
+  "methods",
+  "plugins",
+  "tasks",
+  "cc-economics",
+  "config",
+  "discover",
+  "session",
+  "telemetry",
+  "llm-proxy",
+  "learn",
+  "recall",
+  "pipe",
+  "trust",
+  "untrust",
+  "verify",
+  "hook-audit",
+  "rewrite",
+  "hook",
+  "help",
+  "read",
+  "smart",
+  "json",
+  "deps",
+  "log",
+  "env",
+]);
+
 /**
  * CLIs where `<prog> <subcommand>` is much more informative than `<prog>` alone.
  * Each entry lists flags that consume the following argument before the subcommand.
@@ -472,6 +514,7 @@ export function extractShellCommands(script: string, depth = 0): string[] {
 
 /** Resolves a single command segment's words, unwrapping env/sudo/timeout/nix/bash wrappers. */
 function extractFromWords(tokens: readonly Token[], depth: number): string[] {
+  if (depth > MAX_DEPTH) return [];
   let idx = 0;
 
   // Strip leading syntax keywords and env var assignments.
@@ -773,6 +816,33 @@ function extractFromWords(tokens: readonly Token[], depth: number): string[] {
   const prog = normalizeProg(head.text);
   if (!prog) return [];
 
+  // `rtk` proxies commands to compress output: count `rtk` itself AND the command it calls.
+  if (prog === "rtk") {
+    return ["rtk", ...extractRtkInner(tokens, idx + 1, depth)];
+  }
+
+  // `direnv exec <dir> <cmd> [args...]`: count `direnv exec` AND the command it calls.
+  if (prog === "direnv") {
+    let j = idx + 1;
+    while (j < tokens.length && (tokens[j]?.text ?? "").startsWith("-")) {
+      if (tokens[j]?.text === "--") {
+        j++;
+        break;
+      }
+      j++;
+    }
+    const sub = tokens[j]?.text ?? "";
+    if (sub === "exec") {
+      let k = j + 1;
+      if (tokens[k]?.text === "--") k++;
+      // Skip `<dir>` argument, then extract `<cmd> [args...]`.
+      k++;
+      return k < tokens.length
+        ? ["direnv exec", ...extractFromWords(tokens.slice(k), depth + 1)]
+        : ["direnv exec"];
+    }
+  }
+
   const argFlags = SUBCOMMAND_TOOLS[prog];
   if (!argFlags) return [prog];
 
@@ -790,4 +860,70 @@ function extractFromWords(tokens: readonly Token[], depth: number): string[] {
     return [prog];
   }
   return [prog];
+}
+
+/** Extracts the inner command invoked via `rtk [options] <cmd> ...`. */
+function extractRtkInner(
+  tokens: readonly Token[],
+  start: number,
+  depth: number,
+): string[] {
+  let j = start;
+  while (j < tokens.length) {
+    const a = tokens[j]?.text ?? "";
+    if (a === "--") {
+      j++;
+      break;
+    }
+    if (a.startsWith("-")) {
+      j++;
+      continue;
+    }
+    break;
+  }
+  if (j >= tokens.length) return [];
+  const sub = tokens[j]?.text ?? "";
+  if (RTK_OWN_SUBS.has(sub)) return [];
+
+  if (RTK_EXEC_SUBS.has(sub)) {
+    let k = j + 1;
+    let shellMode = false;
+    while (k < tokens.length) {
+      const a = tokens[k]?.text ?? "";
+      if (a === "--") {
+        k++;
+        break;
+      }
+      if (sub === "run" && (a === "-c" || a === "--command")) {
+        const script = tokens[k + 1]?.text ?? "";
+        return script ? extractShellCommands(script, depth + 1) : [];
+      }
+      if (sub === "run" && a.startsWith("--command=")) {
+        const script = a.slice("--command=".length);
+        return script ? extractShellCommands(script, depth + 1) : [];
+      }
+      if (a === "--shell") {
+        shellMode = true;
+        k += 2;
+        continue;
+      }
+      if (a.startsWith("--shell=")) {
+        shellMode = true;
+        k++;
+        continue;
+      }
+      if (a.startsWith("-")) {
+        k++;
+        continue;
+      }
+      break;
+    }
+    if (k >= tokens.length) return [];
+    if (shellMode && sub !== "run") {
+      return extractShellCommands(tokens[k]?.text ?? "", depth + 1);
+    }
+    return extractFromWords(tokens.slice(k), depth + 1);
+  }
+
+  return extractFromWords(tokens.slice(j), depth + 1);
 }
