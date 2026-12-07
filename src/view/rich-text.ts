@@ -12,8 +12,8 @@
 // The spans nest as Telegram allows: a link's title holds no marks, and a
 // bold or italic span leaves out the code spans in it.
 // lessismore: an emphasis takes the first closing mark of its line, also one
-// in code or in an address, and reads no backslash escapes. Revisit when a
-// run's messages come out wrong for it.
+// in code or in an address, reads no backslash escapes, and takes no "\r\n"
+// line ends. Revisit when a run's messages come out wrong for it.
 
 import type { TellReason } from "./routines.ts";
 
