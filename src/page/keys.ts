@@ -2907,7 +2907,17 @@ export const ROUTINES_LOG = [
     title: "The entry",
     context: "list",
     commands: [
-      { name: "open-run", label: "Open run conversation", keys: ["RET"] },
+      { name: "open-run", label: "Open run or toggle diff", keys: ["RET"] },
+      {
+        name: "toggle-fold",
+        label: "Show or fold entry's diff",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Show all entries' diffs (or fold all if all shown)",
+        keys: ["S-TAB"],
+      },
       {
         name: "answer-entry",
         label: "Answer question or script change",
