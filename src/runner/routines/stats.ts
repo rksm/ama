@@ -70,9 +70,14 @@ export function statsRows(
   const failedChecks = files.checks
     .filter((c) => c.outcome === "failed")
     .map((c) => c.at);
-  const events = files.events.map((e): EventRow => {
+  // An event counts once, by its first line: `resume --skip` writes a second
+  // one for an event that passed before the pause.
+  const counted = new Set<string>();
+  const events = files.events.flatMap((e): EventRow[] => {
+    if (counted.has(e.id)) return [];
+    counted.add(e.id);
     const passed = e.fate.kind === "waits" || e.fate.kind === "woke";
-    return [e.at, passed ? 1 : 0];
+    return [[e.at, passed ? 1 : 0]];
   });
   const marks = files.log.flatMap((e): MarkRow[] => {
     const mark = markOf(e);

@@ -224,7 +224,12 @@ export function selectRoutineRows(
 // ---- the stats of the section "Routines" ----
 
 const failed = (r: StatRun) => r.end === "failed" || r.end === "unknown";
-/** How long an ended run worked, in seconds: without its waits for Robert where it kept them. */
+/**
+ * How long an ended run worked, in seconds: without its waits for Robert
+ * where it kept them. lessismore: a run that Robert corrected counts the
+ * time between its first end and his correction too. Revisit when
+ * corrections come often enough to move the median.
+ */
 const worked = (r: StatRun) =>
   r.endedAt === null ? null : (r.endedAt - r.at - (r.waited ?? 0)) / 1000;
 const dollarsOf = (calls: readonly StatCall[]) =>

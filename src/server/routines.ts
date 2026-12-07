@@ -315,13 +315,10 @@ export class Routines {
    * machine never replaces a newer one, and the time of its last answer.
    */
   private readonly reads = new Map<string, { n: number; at: number | null }>();
-  /** The number of the last stats read that started. */
-  private statsStarted = 0;
-  /** Each machine's last rows for the stats page, by its label, with the number of their read. */
-  private readonly statsRows = new Map<
-    string,
-    { n: number; rows: RoutineStatsJson[] }
-  >();
+  /** Each machine's last rows for the stats page, by its label. */
+  private readonly statsRows = new Map<string, RoutineStatsJson[]>();
+  /** Each machine's stats read that runs, by its label: its error, or empty. */
+  private readonly statsReads = new Map<string, Promise<string>>();
 
   /** `watched` says whether a frame page is open, which the minute's read needs. */
   constructor(
@@ -407,23 +404,32 @@ export class Routines {
    * page, read anew at each request, as the page asks when it opens and at
    * its reload. A machine that fails, or that takes longer than
    * STATS_WAIT_MS, keeps the rows of its last read; a late read still
-   * keeps its rows for the next request, unless a newer read ended first.
+   * keeps its rows for the next request. A request joins a machine's read
+   * that runs, so a machine that hangs gets one read at a time.
    */
   async respondStats(req: Request, waitMs = STATS_WAIT_MS): Promise<Response> {
     if (req.method !== "GET") return errorResponse(405, "Method not allowed");
-    const n = ++this.statsStarted;
     const errors: RoutinesStatsJson["errors"] = [];
     await Promise.all(
       this.targets.map(async (target) => {
-        const read = this.backend.stats(target).then(
-          (rows) => {
-            if ((this.statsRows.get(target.label)?.n ?? 0) > n) return "";
-            const own = rows.map((r) => ({ ...r, machine: target.label }));
-            this.statsRows.set(target.label, { n, rows: own });
-            return "";
-          },
-          (err) => errorMessage(err),
-        );
+        const { label } = target;
+        let read = this.statsReads.get(label);
+        if (!read) {
+          read = this.backend
+            .stats(target)
+            .then(
+              (rows) => {
+                this.statsRows.set(
+                  label,
+                  rows.map((r) => ({ ...r, machine: label })),
+                );
+                return "";
+              },
+              (err) => errorMessage(err),
+            )
+            .finally(() => this.statsReads.delete(label));
+          this.statsReads.set(label, read);
+        }
         const late = Bun.sleep(waitMs).then(
           () => "still reading; a reload shows what it read",
         );
@@ -432,9 +438,7 @@ export class Routines {
       }),
     );
     const json: RoutinesStatsJson = {
-      routines: this.targets.flatMap(
-        (t) => this.statsRows.get(t.label)?.rows ?? [],
-      ),
+      routines: this.targets.flatMap((t) => this.statsRows.get(t.label) ?? []),
       errors,
     };
     return Response.json(json);

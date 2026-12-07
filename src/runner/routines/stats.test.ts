@@ -108,8 +108,8 @@ const log: LogEntry[] = [
     delivery: "unknown",
   },
 ];
-const event = (at: number, fate: RoutineEvent["fate"]) =>
-  ({ at, fate }) as RoutineEvent;
+const event = (id: string, at: number, fate: RoutineEvent["fate"]) =>
+  ({ id, at, fate }) as RoutineEvent;
 
 test("a routine's rows: calls priced by kind, runs with their questions, the failed checks, the events, and the marks", () => {
   const rows = statsRows(
@@ -132,10 +132,12 @@ test("a routine's rows: calls priced by kind, runs with their questions, the fai
         check({ at: 3, outcome: "failed", events: 0, seen: 0 }),
       ],
       events: [
-        event(2, { kind: "dropped", reason: "old" }),
-        event(2, { kind: "waits", label: null }),
-        event(4, { kind: "triaged", label: "spam" }),
-        event(5, { kind: "woke", run: 2, label: "bill" }),
+        event("a", 2, { kind: "dropped", reason: "old" }),
+        event("b", 2, { kind: "waits", label: null }),
+        event("c", 4, { kind: "triaged", label: "spam" }),
+        event("d", 5, { kind: "woke", run: 2, label: "bill" }),
+        // resume --skip drops "b" again, which counts it no second time.
+        event("b", 6, { kind: "dropped", reason: "skipped after the pause" }),
       ],
       log,
     },
