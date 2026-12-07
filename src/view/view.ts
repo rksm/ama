@@ -116,6 +116,7 @@ export const SORTS = [
   "workspace",
   "workspace-order",
   "workspace-activity",
+  "cache",
 ] as const;
 export type Sort = (typeof SORTS)[number];
 
@@ -296,6 +297,8 @@ export interface Filters {
   hideStale: boolean;
   /** Only the unread agents. */
   unreadOnly: boolean;
+  /** Only the idle agents whose prompt cache still holds (cacheLeft). */
+  cacheOnly: boolean;
   /**
    * The agent has every one of these labels, and none of those after
    * EXCLUDE, as in ["herdr", "!urgent"]. NO_LABEL: it has no label, and
@@ -313,6 +316,7 @@ export const DEFAULT_FILTERS: Filters = {
   search: "",
   hideStale: false,
   unreadOnly: false,
+  cacheOnly: false,
   labels: [],
   sort: "date-desc",
   group: "workspace",
@@ -414,6 +418,7 @@ export const PARAMS = [
   "search",
   "stale",
   "unread",
+  "cache",
   "label",
   "sort",
   "group",
@@ -462,6 +467,8 @@ export function parseFilters(params: URLSearchParams): {
   if (stale) filters.hideStale = stale === "hide";
   const unread = choose("unread", ["all", "only"]);
   if (unread) filters.unreadOnly = unread === "only";
+  const cache = choose("cache", ["all", "warm"]);
+  if (cache) filters.cacheOnly = cache === "warm";
   const labels = readLabelFilter(params.get("label"));
   if (typeof labels === "string") errors.push(labels);
   else filters.labels = labels;
@@ -532,6 +539,7 @@ export function filtersQuery(filters: Filters): string {
   }
   if (filters.hideStale) params.set("stale", "hide");
   if (filters.unreadOnly) params.set("unread", "only");
+  if (filters.cacheOnly) params.set("cache", "warm");
   if (filters.labels.length) params.set("label", filters.labels.join(","));
   if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
   if (filters.group !== DEFAULT_FILTERS.group)
@@ -609,11 +617,11 @@ const byWorkspaceOrder = (a: Row, b: Row) =>
 
 /**
  * The sorts that compare two rows by themselves. The sort
- * "workspace-activity" also looks at the other rows of a workspace; see
- * byWorkspaceActivity.
+ * "workspace-activity" also looks at the other rows of a workspace (see
+ * byWorkspaceActivity), and "cache" at the time (see byCacheLeft).
  */
 const COMPARE: Record<
-  Exclude<Sort, "workspace-activity">,
+  Exclude<Sort, "workspace-activity" | "cache">,
   (a: Row, b: Row) => number
 > = {
   "date-desc": byDateDesc,
@@ -633,6 +641,14 @@ const COMPARE: Record<
     byDateDesc(a, b),
   "workspace-order": byWorkspaceOrder,
 };
+
+/**
+ * The caches that expire first come first, then the agents without a warm
+ * cache, newest activity first. Two of those give NaN, which counts as a tie.
+ */
+const byCacheLeft = (now: number) => (a: Row, b: Row) =>
+  (cacheLeft(a.agent, now) ?? Infinity) -
+    (cacheLeft(b.agent, now) ?? Infinity) || byDateDesc(a, b);
 
 /**
  * Workspaces by their last activity, newest first, and each workspace's
@@ -759,13 +775,16 @@ export function buildView(
             row.agent.record.workspaceId === workspace.workspace.id)) &&
         !(filters.hideStale && row.stale) &&
         (!filters.unreadOnly || isUnread(row.agent)) &&
+        (!filters.cacheOnly || cacheLeft(row.agent, now) !== null) &&
         matchesLabels(row.labels, filters.labels) &&
         (!search || searchText(row).includes(search))),
   );
   const shown =
     filters.sort === "workspace-activity"
       ? byWorkspaceActivity(filtered)
-      : filtered.sort(COMPARE[filters.sort]);
+      : filtered.sort(
+          filters.sort === "cache" ? byCacheLeft(now) : COMPARE[filters.sort],
+        );
 
   const runs = shown.filter((row) => row.waitingRun);
   const first: RowGroup[] = runs.length
@@ -1032,6 +1051,18 @@ export function cacheState(
   return until > now
     ? { kind: "warm", until, soon: until - now < 10 * 60_000 }
     : { kind: "cold", tokens: cache.prompt };
+}
+
+/**
+ * How long an idle agent's prompt cache still holds, in ms: the time of the
+ * overview's pill "cache 41m". Null for a working or closed agent, an
+ * unknown cache life, and a cold cache.
+ */
+export function cacheLeft(agent: AgentView, now: number): number | null {
+  const { cache, closed } = agent.record.runner;
+  if (!cache || closed) return null;
+  const state = cacheState(cache, agent.record.status === "working", now);
+  return state.kind === "warm" ? state.until - now : null;
 }
 
 /**

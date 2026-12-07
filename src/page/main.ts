@@ -40,6 +40,7 @@ import {
   aiOnly,
   buildView,
   cacheClock,
+  cacheLeft,
   cacheState,
   canMarkUnread,
   closedAddress,
@@ -943,7 +944,9 @@ export function openOverview(
      */
     function cachePill(row: Row, now: number): string {
       const { cache, closed } = row.agent.record.runner;
-      if (!view.showCache || !cache || closed) return "";
+      // The cache's filter and sort show the pill, whose time they are about.
+      const shows = view.showCache || view.cacheOnly || view.sort === "cache";
+      if (!shows || !cache || closed) return "";
       const state = cacheState(
         cache,
         row.agent.record.status === "working",
@@ -1334,6 +1337,7 @@ export function openOverview(
         "workspace activity",
         "Workspace activity, then workspace order",
       ],
+      cache: ["cache", "Cache expiring first"],
     };
     const GROUP_NAMES: Record<Group, string> = {
       workspace: "Workspace",
@@ -1445,6 +1449,8 @@ export function openOverview(
       }
       if (view.unreadOnly)
         chips.push(chipHtml("unread", "unread", { remove: "remove-unread" }));
+      if (view.cacheOnly)
+        chips.push(chipHtml("cache", "warm", { remove: "remove-cache" }));
       if (store.settings.showSubAgents)
         chips.push(
           chipHtml("sub-agents", "sub-agents", { remove: "remove-sub-agents" }),
@@ -1999,6 +2005,9 @@ export function openOverview(
       return items;
     }
 
+    const CACHE_FILTER_LABEL =
+      "cache: only the idle agents whose prompt cache holds";
+
     function staleFilterLabel(): string {
       const overridden = store.settings.staleDaysOverride !== null;
       return `stale: hide the agents idle over ${formatStaleAge(store.staleDays)}${overridden ? " (overridden)" : ""}`;
@@ -2038,6 +2047,12 @@ export function openOverview(
           label: "unread: only the unread agents",
           key: keyOf("unread-only"),
           run: () => setView({ unreadOnly: true }),
+        });
+      if (!view.cacheOnly)
+        items.push({
+          label: CACHE_FILTER_LABEL,
+          key: keyOf("cache-only"),
+          run: () => setView({ cacheOnly: true }),
         });
       if (!store.settings.showSubAgents)
         items.push({
@@ -2083,6 +2098,12 @@ export function openOverview(
           key: keyOf("unread-only"),
           checked: view.unreadOnly,
           run: () => setView({ unreadOnly: !view.unreadOnly }),
+        },
+        {
+          label: CACHE_FILTER_LABEL,
+          key: keyOf("cache-only"),
+          checked: view.cacheOnly,
+          run: () => setView({ cacheOnly: !view.cacheOnly }),
         },
         {
           label: "sub-agents: show them",
@@ -2141,6 +2162,7 @@ export function openOverview(
       },
       "remove-stale": () => setView({ hideStale: false }),
       "remove-unread": () => setView({ unreadOnly: false }),
+      "remove-cache": () => setView({ cacheOnly: false }),
       "remove-sub-agents": () => setSetting("showSubAgents", false),
       "new-workspace": () => askNewWorkspace(),
       commands: () => runCommand("palette"),
@@ -2180,6 +2202,7 @@ export function openOverview(
       workspace: "workspace",
       stale: "hideStale",
       unread: "unreadOnly",
+      cache: "cacheOnly",
       label: "labels",
       sort: "sort",
       group: "group",
@@ -3268,6 +3291,11 @@ export function openOverview(
           if (view.search) patch.search = "";
           if (view.unreadOnly && !workspaceRows.some((r) => isUnread(r.agent)))
             patch.unreadOnly = false;
+          if (
+            view.cacheOnly &&
+            !workspaceRows.some((r) => cacheLeft(r.agent, Date.now()) !== null)
+          )
+            patch.cacheOnly = false;
           if (view.hideStale && workspaceRows.every((r) => r.stale))
             patch.hideStale = false;
           if (view.labels.length) patch.labels = [];
@@ -4088,6 +4116,11 @@ export function openOverview(
       "hide-stale": () => setView({ hideStale: !view.hideStale }),
       compact: () => setView({ compact: !view.compact }),
       "show-cache": () => setView({ showCache: !view.showCache }),
+      "cache-only": () => setView({ cacheOnly: !view.cacheOnly }),
+      "sort-cache": () =>
+        setView({
+          sort: view.sort === "cache" ? DEFAULT_FILTERS.sort : "cache",
+        }),
       "filter-label": () => filterByLabel(),
       "group-by": () =>
         pickOption(groupItems().slice(0, GROUPS.length), "Group by", signal),
@@ -4151,6 +4184,7 @@ export function openOverview(
         workspace: "Sort by workspace",
         "workspace-order": "Sort by workspace order",
         "workspace-activity": "Sort by workspace activity",
+        cache: "Sort by the prompt cache's time left, the soonest first",
       };
       const entries: PaletteEntry[] = [
         ...GROUPS.map((group) => ({
@@ -4337,11 +4371,14 @@ export function openOverview(
         },
         paletteEntries,
         checked: (command) =>
-          command === "show-cache"
-            ? view.showCache
-            : command === "compact"
-              ? view.compact
-              : undefined,
+          (
+            ({
+              "show-cache": view.showCache,
+              compact: view.compact,
+              "cache-only": view.cacheOnly,
+              "sort-cache": view.sort === "cache",
+            }) as Record<string, boolean | undefined>
+          )[command],
         helpNote:
           "In the Close dialog, y confirms and n cancels. In the Start dialog, each profile's key starts it outside the text fields, and RET in a text field starts the first one, config.yaml's default-agent.",
       },
