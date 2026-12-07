@@ -662,6 +662,14 @@ function mountLogBook(
     return `<span class="detail dim">Loading the diff…</span>`;
   }
 
+  /**
+   * The key hint of `command`, with its key as it binds now. The rows hold
+   * their keys as they are written, since every render writes them anew,
+   * and bindKeys names them again when the keys change.
+   */
+  const kbd = (command: string) =>
+    `<kbd data-key="${command}">${esc(keyOf(command) ?? "")}</kbd>`;
+
   /** The segments of an entry: its answers in place, then what it opens. */
   function segments(
     line: Extract<LogLine, { kind: "entry" }>,
@@ -674,16 +682,16 @@ function mountLogBook(
     );
     if (entry.kind === "run") {
       segs.push(
-        `<button type="button" class="seg" data-act="open-run">open run <kbd data-key="open-run"></kbd></button>`,
+        `<button type="button" class="seg" data-act="open-run">open run ${kbd("open-run")}</button>`,
       );
       if (entry.verdict === "done")
         segs.push(
-          `<button type="button" class="seg warn" data-act="wrong-result" title="Correct this result: your line, to the run, the keeper, or a new agent">wrong <kbd data-key="wrong-result"></kbd></button>`,
+          `<button type="button" class="seg warn" data-act="wrong-result" title="Correct this result: your line, to the run, the keeper, or a new agent">wrong ${kbd("wrong-result")}</button>`,
         );
     }
     if (entry.kind === "change")
       segs.push(
-        `<button type="button" class="seg" data-act="undo-change" title="Undo the commit ${esc(entry.commit)}">undo <kbd data-key="undo-change"></kbd></button>`,
+        `<button type="button" class="seg" data-act="undo-change" title="Undo the commit ${esc(entry.commit)}">undo ${kbd("undo-change")}</button>`,
       );
     if (waiting && entry.kind === "run" && segs.length === 1)
       segs.unshift(`<span class="dim">answer in the run</span>`);
@@ -963,7 +971,7 @@ function mountLogBook(
     // The other scope starts at its top, as another routine's does (follow).
     select(undefined);
     root.scrollTop = 0;
-    show();
+    render();
     part.keep();
   }
 
@@ -1029,6 +1037,7 @@ function mountLogBook(
 
   const {
     bindKeys,
+    keyOf,
     moveSelection,
     recenter,
     select,
@@ -1103,11 +1112,8 @@ function mountLogBook(
   // keeps its scroll in the window's memory once a scroll ends.
   root.addEventListener("scrollend", () => part.keep(), { signal });
 
-  function show(): void {
-    render();
-    showCommandKeys();
-  }
-  show();
+  render();
+  showCommandKeys();
   return {
     follow(key) {
       if (key === followed) return;
@@ -1117,11 +1123,11 @@ function mountLogBook(
       if (kept.all) return;
       select(undefined);
       root.scrollTop = 0;
-      show();
+      render();
       part.keep();
     },
     changed(change) {
-      if (change?.type === "routines" || change?.type === "agents") show();
+      if (change?.type === "routines" || change?.type === "agents") render();
       if (change?.type === "config")
         bindKeys(
           change.config.keys["routines-log"],

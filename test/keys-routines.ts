@@ -420,6 +420,8 @@ test("/ in the log book filters its entries by every word, the head counts them,
     await type("MAIL 4c1d7b2");
     await until(`document.querySelectorAll("${entries}").length === 1`);
     expect(await text(entries)).toContain("Learned");
+    // The buttons name their keys after the filter's render too.
+    expect(await text(`${entries} kbd[data-key="undo-change"]`)).toBe("u");
     expect(
       await js<number>(`document.querySelectorAll("${LOG} #rows .day").length`),
     ).toBe(1);
@@ -1156,6 +1158,8 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
   ).toBe(true);
   expect(await mark(ran)).toBe("▾");
   expect(await text(`${ran} .diff`)).toContain("+++ b/memory.md");
+  // The buttons name their keys after the fold's render too.
+  expect(await text(`${ran} kbd[data-key="undo-change"]`)).toBe("u");
   await press("TAB");
   await until(`!document.querySelector("${ran} .diff")`);
   expect(await mark(ran)).toBe("▸");
