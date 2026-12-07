@@ -31,6 +31,19 @@
   .notice.warn {
     color: var(--needs);
   }
+  /* The Ledger's dismissal of the machines' errors, as the status page's. */
+  .notice .dismiss {
+    padding: 0 7px;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font: 13px / 1 var(--mono);
+    cursor: pointer;
+  }
+  .notice .dismiss:hover {
+    background: var(--sel);
+    color: var(--text);
+  }
   .empty,
   .more {
     margin: 10px 2ch;

@@ -356,6 +356,8 @@ ama stops nothing with the rule of two (P17). A routine's page shows which of th
 
 =memory.md= is the only thing that one run hands to the next. A run changes it when it learns a rule.
 
+Keepers learn through their harness's memory (2026-12-07). Claude Code keeps one memory folder per git repo, so all Claude keepers of a machine share the one of the repo of routines, and each loads its index at its start. The skill ~keeper~ tells a keeper to save there, before the hand-over and after a correction, what holds for any routine of the machine: tools, patterns for ~watch~ and ~listen~, pitfalls, and Robert's standing preferences. A run on Claude Code has this memory off (~autoMemoryEnabled: false~), also outside the sandbox: a run reads events from outside, and the memory lies outside git and the trial.
+
 Robert corrects a result in the log book: "wrong", one line of text, and the target (D6, D7).
 
 - The run that erred :: ama resumes that agent with Robert's line. It still has the context, repairs what it did, and writes the rule into =memory.md=.
@@ -405,8 +407,10 @@ Each carries a link to the dashboard's tailnet address (P23). Buttons in the cha
 
 - The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check.
 - The log book :: the runs' lines by day, newest first, in the window beside the Ledger. A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
+- How the page opens :: the command ~routines~ (the palette, the overview's segment) and the buffer menu's "Routines" (=C-x b=) show the Ledger and, in a window on its right, the log book; the Ledger takes the keys, and on a narrow screen the log book (=frame.ts=, ~openRoutinesPage~). =C-x 4 b= shows the Ledger alone in the other window. The log book is a buffer of the menu too, "Routines log". Once its window is gone, "Log book" (=l=, ~show-log-book~) on the Ledger and on an opened routine brings it back beside them and gives it the keys (2026-12-07, on Robert's word).
 - A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, the last checks with the reason for each that did not run, its sandbox entry, what it may do by itself, its file, its memory, and its keeper.
 - A run :: an ordinary conversation page with two blocks that ama adds: what woke the run on top, and the verdict at its end.
+- Its files :: =o= on the Ledger's row and on the opened routine offers what exists of the routine on its machine, to open with config.yaml's file-opener (2026-12-07, on Robert's word): =ROUTINE.md=, =watch=, =listen=, =memory.md=, the rest of its folder's top level by name, the repo's =SANDBOX.yaml=, ama's record (its folder, =log.jsonl=, =events.jsonl=, =checks.jsonl=, =usage.jsonl=, =routine.json=, =runs/=), and last the routine's folder. The machine lists them in the view's ~files~ (=store.ts=, ~routineFiles~), and the page orders them.
 - The overview :: one heading for the runs that wait for Robert, and a segment in the mode line that counts what waits and what is new and opens the Routines page.
 - The phone :: the log book, with what waits for Robert first.
 
@@ -428,6 +432,8 @@ The pages, the routes, and the machine's side follow =docs/layout.md=: the pure 
 ** The keeper and the rehearsal
 
 The palette's "Start routine" asks for the machine and a name, and whether the routine is sandboxed (D9). It makes the subfolder in the machine's repo, and starts an agent in it: the keeper (D2). The routine's record names it.
+
+The keeper starts with the profile, the model, and the effort of ~routines.keeper~ in the machine's =config.yaml=, such as ~{model: opus, effort: medium}~ (2026-12-07). Each of the three is optional. A flag of ~ama routine create~, ~keeper~, or ~correct --to keeper~ wins over it, and without either the keeper gets the profile ~claude~ with the profile's own model and effort. Robert's first keeper took 36 minutes, 20 of them model time, on his everyday Opus at effort xhigh. A correction's new agent (~--to new~) starts as its flags say, without ~routines.keeper~.
 
 1. The keeper asks what it needs, through the question form.
 2. It writes the scripts, =ROUTINE.md=, and test events for both outcomes: events that must wake a run, and events that must not.
@@ -701,10 +707,12 @@ How the work runs:
 - [ ] What is left goes into =docs/backlog.org=.
 - [ ] This file goes.
 
-** DOING 12: What each routine cost and did [1/2]
+** DONE 12: What each routine cost and did [2/2]
 - Needs: 5, 4
 - Who: routines-stats (worker of the meta agent), 2026-12-07, on Robert's word: "collect the total since the start of the routine. Also add routines to /stats."
 - Result:
   - The total since the start: a usage line of the approver's call now carries ~approver: true~ (=change.ts=), so that =usage.jsonl= tells a run's, the triage's, and the approver's calls apart; older approver lines count as triage. ~routineCost~ (=usage.ts=) sums all of a routine's lines at the machine's snapshot's prices, into the view's new ~cost~: when the first call was, the dollars by kind of call, the triage calls, the dollars of the last 7 days, and the models without a price, of all time and of the week. Nothing trims =usage.jsonl= (~keep~ forgets only a run's agent), so a sum over its lines is the total. The opened routine says under its settings, for example, "$4.20 since 6 Dec in 31 runs and 120 triage calls, of which $0.31 triage", and names the models without a price, whose dollars are unknown. The Ledger's cost and the heading "Last 7 days" now count every call of the last 7 days, as the weekly limit does, with a "?" and a title when a model has no price.
+  - Routines on the stats page: a new command =ama routine stats= (=stats.ts=) prints one JSON line per routine with time-stamped rows and no texts: its calls (kind, model, dollars at the snapshot's prices, or null without a price), its runs (start, end, verdict, dollars, questions, time waited, and since when a run waits), its failed checks, its new events (from =events.jsonl=, with whether each passed the gate), and its marks (result marked wrong, change undone, message sent, kept for the digest, or not sent). ~isUndo~ (=corrections.ts=) tells an undo by the text that its log entry starts with. ~GET /api/routines/stats~ reads every machine through the ~RoutinesBackend~ seam; a machine with older code answers "no command routine stats", which counts as no routines, and a machine that fails keeps its last rows. =/stats= gets the section "Routines" and the table "Routines in this span" ([[file:BRIEF.org::*Stats][BRIEF.org, Stats]]); =src/view/stats-routines.ts= counts the rows for any range. The tick now records when a run asked Robert (~askedAt~) and how long his answers took (~waited~, =runs.ts=), so a run's time leaves the wait out; older runs have no wait. The kind of agent gains "routine" (a run's agent) and "keeper" (an agent in the workspace =routines=).
+  - Dropped or changed from the ask: "Quiet runs" and "Waited for you" are facts, not stats, since neither adds up over time; "Waited for you" became "Runs that waited for you", with how long a run waited for Robert's answers in the median, known only for runs since this change. "Failed checks" has no "of N checks", since the machine sends only the checks that failed.
 - [X] The total since the start, on the opened routine, and the Ledger's week of all calls.
-- [ ] Routines on the stats page.
+- [X] Routines on the stats page.

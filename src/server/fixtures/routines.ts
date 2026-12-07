@@ -5,6 +5,7 @@
 // machine's commands will, so a check sees the page follow them.
 
 import { fixtureRoutines } from "../../view/fixtures/routines.ts";
+import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
   type LogEntry,
   type RoutineView,
@@ -19,10 +20,13 @@ export function fixtureRoutinesBackend(
 ): RoutinesBackend & {
   views: RoutineView[];
   sent: { action: string; name: string; args: unknown[] }[];
+  /** Set, each read of the machine fails with this text. */
+  fails: string | null;
 } {
   const views = fixtureRoutines(now);
   const sent: { action: string; name: string; args: unknown[] }[] = [];
   let first: string | null = null;
+  let fails: string | null = null;
 
   /** The routine `name`, on the first machine that asked only; one that is off only with `off`. */
   function find(target: Target, name: string, off = false): RoutineView {
@@ -57,9 +61,26 @@ export function fixtureRoutinesBackend(
   return {
     views,
     sent,
+    get fails() {
+      return fails;
+    },
+    set fails(text) {
+      fails = text;
+    },
     list: async (target) => {
+      if (fails) throw new Error(fails);
       first ??= target.id;
       return target.id === first ? structuredClone(views) : [];
+    },
+    // A few weeks of made-up rows, with each routine's state of now.
+    stats: async (target) => {
+      if (fails) throw new Error(fails);
+      first ??= target.id;
+      if (target.id !== first) return [];
+      return fixtureRoutineStats(now).map((rows) => ({
+        ...rows,
+        state: views.find((v) => v.name === rows.name)?.state ?? rows.state,
+      }));
     },
     pause: async (target, name, until) => {
       const view = find(target, name);

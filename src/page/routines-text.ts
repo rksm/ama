@@ -147,6 +147,49 @@ export const sum = (counts: Record<string, number>) =>
 
 export const dollars = (n: number) => `$${n.toFixed(2)}`;
 
+/** The files of a routine's folder that "o" offers first, in this order. */
+const FIRST = ["ROUTINE.md", "watch", "listen", "memory.md"];
+/** The files of a routine's record, in the order of "o" (store.ts, routineFiles). */
+const RECORD_FILES = [
+  "log.jsonl",
+  "events.jsonl",
+  "checks.jsonl",
+  "usage.jsonl",
+  "routine.json",
+  "runs/",
+];
+
+/**
+ * What "o" offers of a routine's files, in its order: ROUTINE.md, watch,
+ * listen, and memory.md, the rest of its folder's top level by name, the
+ * repo's SANDBOX.yaml, then its record's folder and files. Only what its
+ * machine listed. The routine's folder comes last, as openLinks's `cwd`.
+ */
+export function routineFiles(view: RoutineView): string[] {
+  const own = `${view.folder}/`;
+  const sandbox = `${view.folder.slice(0, view.folder.lastIndexOf("/"))}/SANDBOX.yaml`;
+  const rank = (path: string): [number, number, string] => {
+    if (path.startsWith(own)) {
+      const name = path.slice(own.length);
+      const first = FIRST.indexOf(name);
+      return first >= 0 ? [0, first, ""] : [1, 0, name];
+    }
+    if (path === sandbox) return [2, 0, ""];
+    // The record's folder itself is in no list, and comes first.
+    const name = path.slice(path.lastIndexOf("/", path.length - 2) + 1);
+    return [3, RECORD_FILES.indexOf(name) + 1, ""];
+  };
+  return view.files
+    .map((path) => ({ path, rank: rank(path) }))
+    .sort(
+      (a, b) =>
+        a.rank[0] - b.rank[0] ||
+        a.rank[1] - b.rank[1] ||
+        a.rank[2].localeCompare(b.rank[2]),
+    )
+    .map((f) => f.path);
+}
+
 /**
  * The dollars of all of a routine's calls of the last 7 days (its runs',
  * its triage's, and its approver's, as its weekly limit counts them), with
@@ -231,6 +274,23 @@ export const isNew = (entry: LogEntry, view: RoutineView) =>
   entry.kind === "run" &&
   (entry.verdict === "done" || entry.verdict === "failed") &&
   entry.at > (view.record?.readUntil ?? Infinity);
+
+/**
+ * The dismissals that still hold, by machine. Robert dismisses a machine's
+ * error by its text, and the dismissal holds while the machine fails with
+ * that text: another error shows, and so does the next failure after the
+ * machine answered.
+ */
+export function dismissalsHeld(
+  errors: RoutinesJson["errors"],
+  dismissed: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    errors
+      .filter((e) => dismissed[e.machine] === e.error)
+      .map((e) => [e.machine, e.error]),
+  );
+}
 
 /** What waits for Robert and what is new, over all routines, as the overview's segment counts them. */
 export function counts(json: RoutinesJson): { waits: number; new: number } {

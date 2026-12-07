@@ -8,11 +8,18 @@ import { constants, existsSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  type Config,
+  DEFAULT_CONFIG,
+  readConfig,
+} from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
+  type CheckLine,
   dayOf,
   keeperId,
   type LogEntry,
+  type RoutineEvent,
   type RoutineRecord,
   type RoutineView,
   routineState,
@@ -22,7 +29,13 @@ import {
   weekOf,
 } from "../../view/routines.ts";
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
-import { agentDir, type Env, sessionName, sessionPaths } from "../paths.ts";
+import {
+  agentDir,
+  configFile,
+  type Env,
+  sessionName,
+  sessionPaths,
+} from "../paths.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord } from "../units.ts";
 import { applyChange } from "./change.ts";
@@ -58,17 +71,20 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { SEAMS } from "./seams.ts";
+import { statsRows } from "./stats.ts";
 import {
   addEvents,
   addInbox,
   addLog,
   CHECKS,
   dropTaken,
+  EVENTS,
   LOG,
   readChanges,
   readLines,
   readRoutineRecord,
   readRuns,
+  routineFiles,
   takeInbox,
   withLock,
   writeChange,
@@ -108,6 +124,10 @@ export const USAGE = `Usage:
       Lists the routines of this machine's repo, one line each: the state,
       the trial, the next check, the open run, and the waiting events.
       With --json, prints each routine as ama routine show does, one per line.
+  ama routine stats
+      Prints each routine's numbers for the dashboard's stats page, one
+      JSON object per line: its model calls, runs, failed checks, new
+      events, corrections, and messages, as rows since its start.
   ama routine show NAME
       Prints the routine as JSON: its settings, its sandbox entry, ama's
       record, its newest checks, runs, and log book entries, its memory.md,
@@ -321,7 +341,7 @@ const COMMANDS: Record<string, Command> = {
     const keeper = await createWithKeeper(
       routineContext(m, name),
       sandbox,
-      agentChoice(values),
+      keeperChoice(values, m.env),
     );
     if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
     else
@@ -347,7 +367,7 @@ const COMMANDS: Record<string, Command> = {
         throw new Error(
           `run ${open} of ${name} is open: talk to the keeper after its end`,
         );
-      return talkToKeeper(ctx, text, agentChoice(values));
+      return talkToKeeper(ctx, text, keeperChoice(values, m.env));
     });
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,
@@ -376,6 +396,27 @@ const COMMANDS: Record<string, Command> = {
         view.error ?? "",
       ];
       console.log(parts.filter(Boolean).join("  "));
+    }
+    return 0;
+  },
+
+  async stats(m) {
+    const now = Date.now();
+    const { names } = await routineNames(m);
+    const snapshot = await machineSnapshot(m.session, m.env);
+    for (const name of names) {
+      const { state } = await routineView(m, name, now);
+      const dir = routineContext(m, name).state;
+      const [usage, runs, checks, events, log] = await Promise.all([
+        readLines<UsageLine>(dir, USAGE_FILE),
+        readRuns(dir, Infinity),
+        readLines<CheckLine>(dir, CHECKS),
+        readLines<RoutineEvent>(dir, EVENTS),
+        readLines<LogEntry>(dir, LOG),
+      ]);
+      const routine = { name, machine: m.session, state };
+      const files = { usage, runs, checks, events, log };
+      console.log(JSON.stringify(statsRows(routine, files, snapshot)));
     }
     return 0;
   },
@@ -730,8 +771,13 @@ const COMMANDS: Record<string, Command> = {
     const to = values.to ?? "run";
     if (to !== "run" && to !== "keeper" && to !== "new")
       throw new UsageError("--to is run, keeper, or new");
+    // routines.keeper is for keepers only: a new agent starts as named.
     const target: CorrectionTarget =
-      to === "run" ? { to } : { to, choice: agentChoice(values) };
+      to === "run"
+        ? { to }
+        : to === "keeper"
+          ? { to, choice: keeperChoice(values, m.env) }
+          : { to, choice: agentChoice(values) };
     const agent = await correct(routineContext(m, name), n, line, target);
     console.log(
       json
@@ -1102,6 +1148,7 @@ export async function routineView(
     actions,
     usage,
     snapshot,
+    files,
   ] = await Promise.all([
     readRoutineAtHead(m.repo, name, m.env),
     readSandbox(m.repo, name, m.env),
@@ -1130,6 +1177,7 @@ export async function routineView(
     readLines<ActionLine>(ctx.state, ACTIONS),
     readLines<UsageLine>(ctx.state, USAGE_FILE),
     machineSnapshot(m.session, m.env),
+    routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
   ]);
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
@@ -1164,6 +1212,7 @@ export async function routineView(
     changes,
     unknown,
     cost: routineCost(usage, snapshot, now),
+    files,
   };
 }
 
@@ -1206,14 +1255,35 @@ function jsonFormat(values: Values): boolean {
   throw new UsageError("--format is json or text");
 }
 
-/** How an agent that a routine's command starts runs: the profile claude by default. */
-function agentChoice(values: Values): AgentChoice {
+/**
+ * How an agent that a routine's command starts runs: each of --profile,
+ * --model, and --effort that the command names, else its value in
+ * `defaults`, else the profile claude with the profile's own model and effort.
+ */
+function agentChoice(
+  values: Values,
+  defaults: Config["routines"]["keeper"] = DEFAULT_CONFIG.routines.keeper,
+): AgentChoice {
   const text = (v: unknown) => (typeof v === "string" ? v : null);
   return {
-    profile: text(values.profile) ?? "claude",
-    model: text(values.model),
-    effort: text(values.effort),
+    profile: text(values.profile) ?? defaults.profile ?? "claude",
+    model: text(values.model) ?? defaults.model,
+    effort: text(values.effort) ?? defaults.effort,
   };
+}
+
+/**
+ * How a new keeper starts: agentChoice over config.yaml's routines.keeper.
+ * A config that does not parse fails the command, as it fails the start
+ * and the resume of the keeper's agent, which read its profile there.
+ */
+export function keeperChoice(values: Values, env: Env): AgentChoice {
+  const file = configFile(env);
+  try {
+    return agentChoice(values, readConfig(file).routines.keeper);
+  } catch (err) {
+    throw new Error(`${file}: ${errorMessage(err)}`);
+  }
 }
 
 /** A time in ms since 1970 or as a date. */

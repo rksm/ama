@@ -182,7 +182,7 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
   ).toThrow("may.write names /srv/x");
 });
 
-test("a run outside the sandbox gets the same rules and its budget in its profile's mode, and only on Claude Code", () => {
+test("a run outside the sandbox gets the same rules, no memory, and its budget in its profile's mode, and only on Claude Code", () => {
   const off = { ...DEFAULT_SANDBOX, sandbox: false };
   const may = routine({ run: ["date"] }, 2);
   expect(runStart(place, off, may, false, "claude")).toEqual({
@@ -193,6 +193,8 @@ test("a run outside the sandbox gets the same rules and its budget in its profil
           allow: [...ownFiles, "Bash(date)"],
           additionalDirectories: [],
         },
+        // The keepers' memory, outside git and the trial.
+        autoMemoryEnabled: false,
       },
       maxTurns: null,
       maxBudgetUsd: 2,

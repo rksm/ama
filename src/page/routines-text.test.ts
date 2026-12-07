@@ -10,8 +10,10 @@ import {
   batchNote,
   clock,
   counts,
+  dismissalsHeld,
   localTimes,
   logBook,
+  routineFiles,
   totalLine,
   weekCost,
 } from "./routines-text.ts";
@@ -87,6 +89,37 @@ test("the cost since the start, and of the week, say which models have no price"
   expect(totalLine(view)).toBeNull();
 });
 
+test("\"o\" offers the routine's own files first, then its folder's by name, SANDBOX.yaml, and its record", () => {
+  const view = structuredClone(fixtureRoutines(now)[0]) as RoutineView;
+  const f = view.folder;
+  const repo = f.slice(0, f.lastIndexOf("/"));
+  const state = "/state/routines/x";
+  view.files = [
+    `${state}/runs/`,
+    `${f}/zeta.txt`,
+    `${state}/routine.json`,
+    `${repo}/SANDBOX.yaml`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${state}/`,
+    `${f}/watch`,
+    `${state}/log.jsonl`,
+    `${f}/ROUTINE.md`,
+  ];
+  expect(routineFiles(view)).toEqual([
+    `${f}/ROUTINE.md`,
+    `${f}/watch`,
+    `${f}/memory.md`,
+    `${f}/notes/`,
+    `${f}/zeta.txt`,
+    `${repo}/SANDBOX.yaml`,
+    `${state}/`,
+    `${state}/log.jsonl`,
+    `${state}/routine.json`,
+    `${state}/runs/`,
+  ]);
+});
+
 test("events that wait for the batch say until when", () => {
   const view = structuredClone(
     fixtureRoutines(now).find(
@@ -106,4 +139,26 @@ test("events that wait for the batch say until when", () => {
   );
   // Once the batch is over, the next tick wakes the run.
   expect(batchNote(view, now + 600_000)).toBeNull();
+});
+
+test("a dismissed error stays away while its machine fails with the same text", () => {
+  const error = (machine: string, text: string) => ({
+    machine,
+    error: text,
+    since: null,
+  });
+  const dismissed = { tuxedo: "no route", "agent-2": "timed out" };
+  // tuxedo fails as before, agent-2 fails in another way, and agent-1 is new.
+  expect(
+    dismissalsHeld(
+      [
+        error("tuxedo", "no route"),
+        error("agent-2", "refused"),
+        error("agent-1", "timed out"),
+      ],
+      dismissed,
+    ),
+  ).toEqual({ tuxedo: "no route" });
+  // A machine that answered loses its dismissal, so its next failure shows.
+  expect(dismissalsHeld([], dismissed)).toEqual({});
 });

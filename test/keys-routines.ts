@@ -127,6 +127,78 @@ test("the palette opens the Ledger beside the log book, which follows the cursor
   await until(`!document.getElementById("routine-start-dialog").open`);
 });
 
+/** The windows' count. */
+const windowCount = () =>
+  js<number>(`document.querySelectorAll(".windows > .window").length`);
+
+test("the buffer menu's Routines opens the Ledger beside the log book, as the command does", async () => {
+  await load(base);
+  await until(`document.querySelector(".overview #rows tr.agent")`);
+  expect(await windowCount()).toBe(1);
+  await press("C-x b");
+  await until(`document.getElementById("palette").open`);
+  // The routines workspace's agents match "routines" too.
+  await type("routines ledger");
+  await press("RET");
+  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).not.toContain("routines-log");
+  expect(await active()).toContain("routines");
+});
+
+test("Log book brings a closed log book back beside the Ledger and the opened routine, and gives it the keys", async () => {
+  await routinesPage();
+  // The Ledger alone, as after C-x 1.
+  await press("C-x 1");
+  await until(`!document.querySelector("${LOG}")`);
+  expect(await windowCount()).toBe(1);
+  await press("l");
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+
+  // The opened routine's button, with the log book's window gone again.
+  await press("C-x o");
+  await press("M-<");
+  await press("RET");
+  await until(`document.querySelector(".routine-open #title")`);
+  await press("C-x 1");
+  await until(`!document.querySelector("${LOG}")`);
+  await js(
+    `document.querySelector('.routine-open [data-command="show-log-book"]').click()`,
+  );
+  await until(`document.querySelector("${LOG} #rows")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+  // A second press finds both windows, and leaves them as they are.
+  await press("C-x o");
+  await press("l");
+  expect(await windowCount()).toBe(2);
+  expect(await active()).toContain("routines-log");
+});
+
+test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
+  await routinesPage();
+  const notice = `document.querySelector("${LEDGER} #notice")`;
+  backend.fails = "ssh: no route to host";
+  await press("g");
+  await until(`${notice}.textContent.includes("no route to host")`);
+  // The machine's routines stay, as of its last read.
+  expect(await keysOf(`${LEDGER} #rows .routine`)).toContain(
+    "local/mail-filer",
+  );
+  await js(`document.querySelector("${LEDGER} #dismiss-errors").click()`);
+  await until(`${notice}.hidden`);
+  // Another error of the machine shows again, and a read that works ends it.
+  backend.fails = "ssh: connection refused";
+  await press("g");
+  await until(`${notice}.textContent.includes("connection refused")`);
+  backend.fails = null;
+  await press("g");
+  await until(`${notice}.hidden`);
+});
+
 test("RET opens a routine, t t switches its trial, and q goes back", async () => {
   await routinesPage();
   await press("n n RET");
@@ -356,6 +428,50 @@ test("a run that asks for a permission offers allow for this routine in its verd
     name: "bike-watch",
     args: [6, request],
   });
+});
+
+test("o lists a routine's files in their order and opens the pick, on the Ledger and on the opened routine", async () => {
+  await routinesPage();
+  await js(
+    `document.querySelector('${LEDGER} #rows [data-key="local/mail-filer"]').click()`,
+  );
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  const folder = "/home/sample/projects/ai/routines/agent-1/mail-filer";
+  const state =
+    "/home/sample/.local/state/all-my-agents/sessions/agent-1/routines/mail-filer";
+  const listed = () =>
+    js<string[]>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent)`,
+    );
+  expect(await listed()).toEqual([
+    `${folder}/ROUTINE.md`,
+    `${folder}/watch`,
+    `${folder}/memory.md`,
+    `${folder}/notes/`,
+    `${folder}/test-events.jsonl`,
+    "/home/sample/projects/ai/routines/agent-1/SANDBOX.yaml",
+    `${state}/`,
+    `${state}/log.jsonl`,
+    `${state}/checks.jsonl`,
+    `${state}/routine.json`,
+    `${state}/runs/`,
+    folder,
+  ]);
+  // RET opens the first, ROUTINE.md, on the routine's machine. The made-up
+  // folder is not on this one, and the server says so.
+  await press("RET");
+  await until(`document.getElementById("echo").textContent.includes("failed")`);
+  expect(await text("#echo")).toBe(
+    `Opening ${folder}/ROUTINE.md failed: local has no file or folder ${folder}/ROUTINE.md`,
+  );
+  // The opened routine offers the same.
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  await press("o");
+  await until(`document.getElementById("palette").open`);
+  expect((await listed()).at(-1)).toBe(folder);
+  await press("C-g");
 });
 
 test("K on a routine without a keeper starts one, the Ledger and the opened routine name the limit that holds a routine, and the log book a message not sent", async () => {

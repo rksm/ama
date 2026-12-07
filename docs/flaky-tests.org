@@ -97,6 +97,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-06 Sun], once more in the full ~just checks~ run at dd13c420 on the same branch, with the same echo, "Select text inside one block to quote it", at line 1166.
 - Seen :: [2026-12-06 Sun], alone, at a load of about 1.5 with no other check beside it: in 1 of 3 runs of the file at =live= e21e1a81, and in 3 of 4 runs of the file on the branch ~meta-ama-jolly-gecko-7cpet~ at 4d73a1a1. Its full ~just checks~ run at 2e2d10a5 failed the same way in "N without selected text starts a draft on the selected block, without a quote" (line 1039). Each time with the same echo, "Select text inside one block to quote it". So the check fails alone and at a low load too, and =live= has it without the cache-miss work.
 - Seen :: [2026-12-06 Sun], once more in the full ~just keys~ run on =main= at d7cb731f (624 of 626 passed), at a load of about 2: the same echo, in this check.
+- Seen :: [2026-12-07 Mon], once in a full ~just checks~ run on the branch ~routines~ at 9635e830 (644 of 645 key checks passed), at a load of 2 to 5 with two workers beside it: the same echo, in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after.
 - Seen :: [2026-12-06 Sun], once more in the same full ~just keys~ run on =live= at 0c2b6ec4, with the same echo, "Select text inside one block to quote it". The file passed alone right after, 38 of 38, at a load of about 2.
 
 * Failing every run, not flaky

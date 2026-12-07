@@ -445,6 +445,7 @@ export function rankBuffers({
     "/stats",
     "/quota",
     "/routines",
+    "/routines/log",
     "/search",
     "/notes",
     "/status",

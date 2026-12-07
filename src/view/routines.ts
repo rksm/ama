@@ -302,6 +302,14 @@ export interface RoutineRun {
    * answered, and the run goes on.
    */
   askedSeq: number | null;
+  /** When the run asked its present question (needs-you), absent while it asks none. */
+  askedAt?: number;
+  /**
+   * How long the run waited for Robert's answers, in ms, summed over its
+   * questions. Absent before its first answer, and in runs from before
+   * 2026-12-07, which kept no such time.
+   */
+  waited?: number;
   /** ama's commit of what the run changed (P18), or null when it changed nothing. */
   commit: string | null;
   /** When ama forgot the run's agent (D24), or null. */
@@ -498,6 +506,12 @@ export interface RoutineView {
   unknown: OutsideAction[];
   /** What its calls cost. */
   cost: RoutineCost;
+  /**
+   * The absolute paths of its files and folders that exist on its machine,
+   * for "o": the top level of its folder, the repo's SANDBOX.yaml, and its
+   * record's folder and files. A folder's path ends with "/".
+   */
+  files: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -597,6 +611,9 @@ export function waitNote(view: RoutineView): string | null {
   if (view.state !== "waiting" || !r) return null;
   return `${r.waiting.length + r.pending.length} events wait: ${r.limit}`;
 }
+
+/** The workspace of every routine's runs, keeper, and correction agents. */
+export const ROUTINES_WORKSPACE = "routines";
 
 /** The ID of a routine's keeper (D2): fixed, so that one start starts one keeper (F1). */
 export function keeperId(routine: string): string {

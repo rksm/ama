@@ -2806,6 +2806,11 @@ export const ROUTINES = [
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
       { name: "toggle-trial", label: "Toggle routine trial", keys: ["t t"] },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      {
+        name: "open-link",
+        label: "Open a file or folder of the routine",
+        keys: ["o"],
+      },
     ],
   },
   {
@@ -2813,6 +2818,11 @@ export const ROUTINES = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
+      {
+        name: "show-log-book",
+        label: "Show log book beside the Ledger, and go to it",
+        keys: ["l"],
+      },
       {
         name: "quit",
         label: "Go back: to the Ledger, or from it to the overview",

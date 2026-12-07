@@ -489,6 +489,13 @@ routines:
   #     model: opus
   #     effort: high
   approver: null
+  # How a new keeper starts, for "Start routine" and the commands that start
+  # one: its profile, model, and effort. A flag of the command wins; a null
+  # key keeps the profile claude, or the profile's own model and effort.
+  keeper:
+    profile: null
+    model: null
+    effort: null
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
@@ -939,6 +946,7 @@ keys:
     run-routine: [r]
     toggle-trial: [t t]
     talk-to-keeper: [K]
+    show-log-book: [l]
   # The routines' log book at /routines/log.
   routines-log:
     next-row: [n, C-n, ↓]

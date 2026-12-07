@@ -1098,6 +1098,7 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     messagesPerDay: 5,
     dashboard: "https://storm.example.ts.net:8443",
     approver: { model: "opus", effort: "high" },
+    keeper: { profile: null, model: null, effort: null },
   });
   expect(() =>
     parseConfig(
@@ -1105,5 +1106,29 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     ),
   ).toThrow(
     /routines\.telegram\.token".*routines\.telegram\.chat.*routines\.messages-per-day.*routines\.dashboard.*routines\.approver/,
+  );
+});
+
+test("routines.keeper names how a new keeper starts, each key on its own", () => {
+  const keeper = (text: string) =>
+    parseConfig(`routines:\n  keeper:${text}\n`).routines.keeper;
+  expect(
+    keeper("\n    profile: codex\n    model: gpt-6\n    effort: medium"),
+  ).toEqual({ profile: "codex", model: "gpt-6", effort: "medium" });
+  expect(keeper("\n    model: opus")).toEqual({
+    profile: null,
+    model: "opus",
+    effort: null,
+  });
+  expect(keeper(" null")).toEqual(DEFAULT_CONFIG.routines.keeper);
+  expect(() =>
+    parseConfig(
+      "routines:\n  keeper:\n    profile: nobody\n    model: two words\n    effort: [high]\n    harness: claude\n",
+    ),
+  ).toThrow(
+    /routines\.keeper\.model must be one word.*routines\.keeper\.effort must be one word.*unknown key "routines\.keeper\.harness".*routines\.keeper\.profile must name a profile/,
+  );
+  expect(() => parseConfig("routines:\n  keeper: opus\n")).toThrow(
+    /routines\.keeper must hold keys/,
   );
 });
