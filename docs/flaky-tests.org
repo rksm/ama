@@ -63,6 +63,7 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Since :: [2026-12-06 Sun], one run of both files in that order passed, so the cause is not found. The check was tight: at 230 px of height, a hint that wraps to more lines left no room for a row. It now runs at 400 px with the replies' rows, and the log measures its head and hint as its view starts, not only in the observer's first call.
 - Seen :: [2026-12-06 Sun], once more, in a full run of ~just keys~ on the branch ~org-notes~ at 9e844ccc, at a load of about 5, in the usual order of the files: the check failed after 25 s. The file passed alone right after, 21 of 21.
 - Seen :: [2026-12-06 Sun], once more, in the full ~just keys~ run on =live= at 0c2b6ec4 (625 of 627 passed), at a load of about 3 while workers ran other checks: the check failed after 25 s. It passed alone right after.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: the same wait after =M->=, after 25 s. The file passed alone right after, 24 of 24.
 
 ** "two windows on the page share its filters, entries, forgets, and summaries, fetch once per change, and keep their own selection and scroll"
 
@@ -100,6 +101,12 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 - Seen :: [2026-12-07 Mon], once in a full ~just checks~ run on the branch ~routines~ at 9635e830 (644 of 645 key checks passed), at a load of 2 to 5 with two workers beside it: the same echo, in "N without selected text starts a draft on the selected block, without a quote". The file passed alone right after.
 - Seen :: [2026-12-06 Sun], once more in the same full ~just keys~ run on =live= at 0c2b6ec4, with the same echo, "Select text inside one block to quote it". The file passed alone right after, 38 of 38, at a load of about 2.
 - Seen :: [2026-12-07 Mon], in one ~just keys~ run of =keys-conversation.ts=, =keys-point.ts=, and =keys-cards.ts= together on the branch ~meta-ama-sunny-walrus-rhwcx~ at eb5939a1 (160 of 162 passed), at a load of about 1.5: the same echo, in this check and one other. The file passed alone right after, 38 of 38.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: in "N without selected text starts a draft on the selected block, without a quote" (line 1045), the draft's text was null after =C-c C-c=. The file passed alone right after, 38 of 38.
+
+** "s-f and s-b step between the parts side by side, s-n and s-p stacked, and a click gives a part the keys"
+
+- File :: =test/keys-routines.ts=, in ~just keys~.
+- Seen :: [2026-12-07 Mon], once in the full ~just keys~ run on the branch ~meta-ama-clear-owl-daxzd~ at 4b4855a4 (652 of 656 passed), beside ~just test~ and ~just smoke~ at a load of about 2.7: "Cannot read properties of null (reading 'classList')" at line 228, so a part that the check looks up was not in the page yet. The file passed alone right after, 20 of 20.
 
 * Failing every run, not flaky
 
