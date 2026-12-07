@@ -2489,3 +2489,43 @@ a.work:focus-visible {
     }
   }
 }
+/* Code colors of highlight.js (markdown.ts), from the theme's status colors,
+   so they follow light and dark: a conversation's code and a routine's
+   event (routines-open.ts). */
+.hljs-keyword,
+.hljs-literal,
+.hljs-selector-tag,
+.hljs-meta .hljs-keyword {
+  color: var(--progress);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--done);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-type,
+.hljs-built_in {
+  color: var(--needs);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--working);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--dim);
+}
+.hljs-deletion {
+  color: var(--blocked);
+}

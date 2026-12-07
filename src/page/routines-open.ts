@@ -53,6 +53,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import { checkedCount, echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES } from "./keys.ts";
+import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
@@ -422,7 +423,7 @@ export function openRoutine(
       const line = !fetched
         ? ""
         : "line" in fetched
-          ? `<pre class="diff event-line">${esc(JSON.stringify(fetched.line, null, 2))}</pre>`
+          ? `<pre class="diff event-line">${highlight(JSON.stringify(fetched.line, null, 2), "json")}</pre>`
           : "error" in fetched
             ? `<span class="detail bad">${esc(fetched.error)}</span>`
             : `<span class="detail dim">Reading the event…</span>`;
