@@ -89,6 +89,35 @@ export function claudeLife(
 }
 
 /**
+ * Empirical prompt-cache lifetimes in seconds for Antigravity model families
+ * (keyed by family name without effort suffix). Gemini's implicit cache reports
+ * no TTL over ACP or in `transcript_full.jsonl` (docs/antigravity/SHORTCOMINGS.org,
+ * item 14).
+ *
+ * Re-measure from local transcripts and print an updated table with:
+ *   just agy-cache-life
+ */
+export const ANTIGRAVITY_CACHE_LIFE: Readonly<Record<string, number>> = {
+  // 2026-12-07 on storm (n=1,976 pauses): 84% hit in 15–60m (up to 56.1m), 0/53 past 60m.
+  "gemini-4-neon": 3600,
+  // 2026-12-07 on storm (n=70 pauses): 88% hit in 3–10m (up to 38.1m), 2/22 past 10m.
+  "gemini-4-hydrogen": 600,
+};
+
+/**
+ * Empirical prompt-cache lifetime in seconds for an Antigravity model ID (with
+ * or without an effort suffix such as `-xhigh`), or null when that family has
+ * no clear measured ceiling.
+ */
+export function antigravityLife(
+  model: string | null | undefined,
+): number | null {
+  if (!model) return null;
+  const base = model.replace(/-(?:low|medium|high|xhigh|max)$/, "");
+  return ANTIGRAVITY_CACHE_LIFE[base] ?? null;
+}
+
+/**
  * What `lost` tokens cost in dollars, with prices in dollars per million
  * tokens: writing them again over reading them when the call wrote to the
  * cache, else reading them fresh over reading them from the cache.

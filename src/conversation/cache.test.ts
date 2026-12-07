@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { claudeLife, lostCost, miss } from "./cache.ts";
+import { antigravityLife, claudeLife, lostCost, miss } from "./cache.ts";
 
 const call = (time: number, prompt: number, read: number, life = 300) => ({
   time: time * 1000,
@@ -66,6 +66,15 @@ test("claudeLife reads the life that a call's writes asked for", () => {
   ).toBe(300);
   expect(claudeLife({ cache_creation: {} })).toBe(null);
   expect(claudeLife(undefined)).toBe(null);
+});
+
+test("antigravityLife returns empirical lifetimes by model family, stripping effort suffixes", () => {
+  expect(antigravityLife("gemini-4-neon")).toBe(3600);
+  expect(antigravityLife("gemini-4-neon-xhigh")).toBe(3600);
+  expect(antigravityLife("gemini-4-hydrogen-medium")).toBe(600);
+  expect(antigravityLife("gemini-3.8-flash-low")).toBeNull();
+  expect(antigravityLife(null)).toBeNull();
+  expect(antigravityLife(undefined)).toBeNull();
 });
 
 test("lostCost prices a lost token as a write, or as fresh input, over a read", () => {

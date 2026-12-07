@@ -1295,7 +1295,12 @@ test("C-c on selected text stays with the browser, C-c C-c, C-RET, and RET send 
   await js(
     `getSelection().selectAllChildren(document.getElementById("footer"))`,
   );
+  // A live update renders the page, and the selection in the footer holds.
+  await session.reportAgent(pane.other, "omp", "working");
+  await until(`!!document.querySelector('${rowOf(pane.other)} .s-working')`);
   expect(await prevented("C-c")).toBe(false);
+  await session.reportAgent(pane.other, "omp", "idle");
+  await until(`!document.querySelector('${rowOf(pane.other)} .s-working')`);
 
   await select(agentKey(pane.idle));
   await press("C-RET");

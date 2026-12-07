@@ -111,15 +111,19 @@ export function antigravityTranscriptBytes(
 
 /**
  * Reads complete lines appended to `transcript_full.jsonl` from `offset` and
- * returns the newest PLANNER_RESPONSE call's prompt and cache-read tokens (via
- * `antigravityItems`'s `usage.spent`), advancing `offset` only past the last
- * newline so a half-written trailing line is never skipped.
+ * returns the newest PLANNER_RESPONSE call's prompt, cache-read tokens, and
+ * empirical cache life (via `antigravityItems`'s `usage.spent`), advancing
+ * `offset` only past the last newline so a half-written trailing line is never
+ * skipped.
  */
 export function readAntigravityCacheCall(
   configDir: string,
   sessionId: string,
   offset: number,
-): { offset: number; call: { prompt: number; read: number } | null } {
+): {
+  offset: number;
+  call: { prompt: number; read: number; life: number | null } | null;
+} {
   const { transcript } = storePaths(configDir, sessionId);
   let fd: number;
   try {
@@ -161,7 +165,11 @@ export function readAntigravityCacheCall(
       if (prompt > 0) {
         return {
           offset: nextOffset,
-          call: { prompt, read: usage.spent.cacheRead },
+          call: {
+            prompt,
+            read: usage.spent.cacheRead,
+            life: usage.spent.life ?? null,
+          },
         };
       }
     }

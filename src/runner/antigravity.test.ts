@@ -1864,17 +1864,21 @@ test("prompt cache hit rate emits per model call from transcript_full.jsonl with
   ]);
 
   // Second call ends the turn: flushed after usage_update, picked up on prompt answer.
+  // A model with an empirical cache ceiling sets life + estimated: true.
   update({ sessionUpdate: "usage_update", used: 7000, size: 1048576 });
   await tick();
   await appendFile(
     tA,
-    `${JSON.stringify({ step_index: 5, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 850, cache_read_tokens: 6100, output_tokens: 50 })}\n`,
+    `${JSON.stringify({ step_index: 5, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", model: "gemini-4-neon-xhigh", input_tokens: 850, cache_read_tokens: 6100, output_tokens: 50 })}\n`,
   );
   mock.emit({ id: p1, result: { stopReason: "end_turn" } });
   await tick();
   expect(cacheEvents()).toEqual([
     { type: "cache", call: { prompt: 6100, read: 5000, life: null } },
-    { type: "cache", call: { prompt: 6950, read: 6100, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 6950, read: 6100, life: 3600, estimated: true },
+    },
   ]);
 
   // Mid-reply cancel writes a CANCELED step without token fields: no cache event.
@@ -1896,7 +1900,8 @@ test("prompt cache hit rate emits per model call from transcript_full.jsonl with
     tB,
     `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 2000, cache_read_tokens: 0, output_tokens: 10 })}\n`,
   );
-  // Also verifies one-time log when usage_update carries native cache fields.
+  // Also verifies one-time logs when usage_update or prompt result.usage carry
+  // native cache token or TTL fields.
   update({
     sessionUpdate: "usage_update",
     used: 2010,
@@ -1909,15 +1914,24 @@ test("prompt cache hit rate emits per model call from transcript_full.jsonl with
     size: 1048576,
     cachedReadTokens: 0,
   });
-  mock.emit({ id: p3, result: { stopReason: "end_turn" } });
+  mock.emit({
+    id: p3,
+    result: { stopReason: "end_turn", usage: { cacheTtlSeconds: 3600 } },
+  });
   await tick();
   expect(cacheEvents()).toEqual([
     { type: "cache", call: { prompt: 6100, read: 5000, life: null } },
-    { type: "cache", call: { prompt: 6950, read: 6100, life: null } },
+    {
+      type: "cache",
+      call: { prompt: 6950, read: 6100, life: 3600, estimated: true },
+    },
     { type: "cache", call: { prompt: 2000, read: 0, life: null } },
   ]);
   expect(
     logs.filter((l) => l.includes("usage_update carries cache fields")),
+  ).toHaveLength(1);
+  expect(
+    logs.filter((l) => l.includes("carries cache life fields")),
   ).toHaveLength(1);
   await adapter.stop();
 
