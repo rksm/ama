@@ -461,6 +461,8 @@ function mountLogBook(
   const folds = new Map<string, boolean>();
   /** The diffs that the view fetched, by "<routine> <commit>": a commit's diff never changes. */
   const diffs = new Map<string, Fetched>();
+  /** The diffs' highlighted HTML, by their text: every render shows them again, and highlight.js is slow on a long one. */
+  const highlighted = new Map<string, string>();
   root.innerHTML = MARKUP;
   bindReferences(root);
   const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
@@ -662,8 +664,11 @@ function mountLogBook(
       "text" in diff
         ? { diff: diff.text }
         : diffs.get(`${routineKey(line.view)} ${diff.commit}`);
-    if (got && "diff" in got)
-      return `<pre class="diff">${highlight(got.diff, "diff")}</pre>`;
+    if (got && "diff" in got) {
+      const html = highlighted.get(got.diff) ?? highlight(got.diff, "diff");
+      highlighted.set(got.diff, html);
+      return `<pre class="diff">${html}</pre>`;
+    }
     if (got && "error" in got)
       return `<span class="detail bad">The diff did not load: ${esc(got.error)}</span>`;
     return `<span class="detail dim">Loading the diff…</span>`;
@@ -911,13 +916,19 @@ function mountLogBook(
     if (got && !("error" in got)) return;
     diffs.set(key, { reading: true });
     const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/diff?commit=${encodeURIComponent(commit)}`;
-    // A fetch cut off after the view ended gives no reply: no diff, and
-    // the next show asks again.
+    // getJson gives no reply for a body that is no JSON, or one cut off
+    // as the view ended, and the entry then says so; a failed fetch says
+    // why. The next show asks again.
     waitingFetches.push(() =>
       getJson<{ diff: string } | undefined>(url, signal)
         .then(
           (reply) =>
-            reply ? diffs.set(key, { diff: reply.diff }) : diffs.delete(key),
+            diffs.set(
+              key,
+              typeof reply?.diff === "string"
+                ? { diff: reply.diff }
+                : { error: "the reply held no diff" },
+            ),
           (err) => diffs.set(key, { error: errorMessage(err) }),
         )
         .finally(() => {
@@ -938,7 +949,8 @@ function mountLogBook(
     if (shows && line.kind === "entry" && "commit" in diff)
       readDiff(line.view, diff.commit, line.key);
     render();
-    if (shows) reveal();
+    // Also a fold, which may leave the entry above the view.
+    reveal();
   }
 
   /** Shows every shown entry's diff, or folds them all when all show. */
@@ -954,6 +966,7 @@ function mountLogBook(
         readDiff(line.view, diff.commit);
     }
     render();
+    reveal();
   }
 
   const screen = () =>
@@ -962,9 +975,11 @@ function mountLogBook(
   /**
    * Scrolls the selected entry into view after a move, between the head
    * and the echo area's room at the bottom (padUnderHead, routines.css): all
-   * of it, or the top of one taller than that.
+   * of it, or the top of one taller than that. After a click, `tall` false,
+   * one taller stays where it is, so that a click in a long diff keeps the
+   * lines under the pointer.
    */
-  function reveal(): void {
+  function reveal(tall = true): void {
     const entry = root.querySelector<HTMLElement>("#rows .entry.selected");
     if (!entry) return;
     const padding = getComputedStyle(root);
@@ -972,9 +987,8 @@ function mountLogBook(
       root.clientHeight -
       Number.parseFloat(padding.scrollPaddingTop) -
       Number.parseFloat(padding.scrollPaddingBottom);
-    entry.scrollIntoView({
-      block: entry.offsetHeight > room ? "start" : "nearest",
-    });
+    if (entry.offsetHeight <= room) entry.scrollIntoView({ block: "nearest" });
+    else if (tall) entry.scrollIntoView({ block: "start" });
   }
 
   /** Switches the log book between the followed routine and all routines. */
@@ -1082,7 +1096,7 @@ function mountLogBook(
       const row = target.closest<HTMLElement>(".entry");
       if (!row?.dataset.key) return;
       select(row.dataset.key);
-      reveal();
+      reveal(false);
       part.keep();
       const line = selectedLine();
       const button = target.closest<HTMLElement>("button");

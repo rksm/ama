@@ -1210,4 +1210,21 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
   expect(await text(`${LOG} #rows`)).toContain("Asked for a run now.");
   expect(await js<boolean>(shows(ran))).toBe(true);
   expect(await mark(learned)).toBe("▸");
+
+  // A new view fetches anew: a diff that fails to load says why, and the
+  // next show fetches it again.
+  await js("location.reload()");
+  await until(`document.querySelector("${ran} .fold")`);
+  await js(`document.querySelector("${ran}").click()`);
+  backend.fails = "ssh: no route to host";
+  try {
+    await press("TAB");
+    await until(
+      `document.querySelector("${ran} .detail")?.textContent.includes("did not load: ssh: no route to host")`,
+    );
+  } finally {
+    backend.fails = null;
+  }
+  await press("TAB TAB");
+  await until(shows(ran));
 });
