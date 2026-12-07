@@ -182,32 +182,43 @@ export async function tickRoutine(
     const record = await readRoutineRecord(ctx.state);
     if (!record) return [];
     const book = join(ctx.state, LOG);
-    const logged = await fileSize(book);
+    let read = await fileSize(book);
     const said: string[] = [];
+    // The log book's entries since the last call, in their place among the
+    // tick's lines: a run's end before the check, a broken routine after it.
+    const fromBook = async () => {
+      const text = await Bun.file(book)
+        .slice(read)
+        .text()
+        .catch(() => "");
+      read += Buffer.byteLength(text);
+      said.push(...parseEntries(text).map(logEntryText));
+    };
     try {
-      await tickOn(m, ctx, record, seams, run, said);
+      await tickOn(m, ctx, record, seams, run, said, fromBook);
     } catch (err) {
       ctx.problems.push(errorMessage(err));
     }
-    // The log book's new entries came first, such as a run's end at step 1.
-    for (const entry of await entriesAfter(book, logged))
-      say(ctx.env, `${name}: ${logEntryText(entry)}`);
+    await fromBook();
     for (const line of said) say(ctx.env, `${name}: ${line}`);
     return reportProblems(ctx);
   });
 }
 
 /**
- * Prints one line of the tick's log on stderr. The journal stamps each line
- * and reads a problem's level from its "<3>" (sd-daemon(3)); launchd's log
- * file and a terminal get the time and "ERROR" in the line, which ama's
- * log reader takes in the same way (parseLogLine in src/runner/logs.ts).
+ * Prints one line of the tick's log on stderr, as one line, whatever text
+ * a run or a script gave it. The journal stamps each line, and its level
+ * is notice, which ama's log reader takes as info, or error for a
+ * problem's "<3>" (sd-daemon(3)). Launchd's log file and a terminal get the
+ * time and the level in the line, which the reader takes as they are
+ * (parseLogLine and journalEntryLevel in src/runner/logs.ts).
  */
-function say(env: Env, line: string, problem = false): void {
+function say(env: Env, text: string, problem = false): void {
+  const line = text.replace(/\s+/g, " ").trim();
   if (journaled(env)) console.error(problem ? `<3>${line}` : line);
   else
     console.error(
-      `${new Date().toISOString()} ${problem ? "ERROR " : ""}${line}`,
+      `${new Date().toISOString()} ${problem ? "ERROR" : "INFO"} ${line}`,
     );
 }
 
@@ -229,16 +240,15 @@ const fileSize = (file: string) =>
     () => 0,
   );
 
-/** The log book's entries after its first `bytes`, which the caller's lock kept from other writers. */
-async function entriesAfter(file: string, bytes: number): Promise<LogEntry[]> {
-  const text = await Bun.file(file)
-    .slice(bytes)
-    .text()
-    .catch(() => "");
-  return text
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as LogEntry);
+/** The log book's entries in `text`, without a line that a failed write cut, as readLines skips it. */
+function parseEntries(text: string): LogEntry[] {
+  return text.split("\n").flatMap((line) => {
+    try {
+      return line.trim() ? [JSON.parse(line) as LogEntry] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 /**
@@ -272,6 +282,8 @@ async function tickOn(
   run: EventLine | null,
   /** The tick's log lines of the routine, without its name. */
   said: string[],
+  /** Adds the log book's new entries to `said`. */
+  fromBook: () => Promise<void>,
 ): Promise<void> {
   const name = ctx.name;
   let record = first;
@@ -302,6 +314,7 @@ async function tickOn(
   } catch (err) {
     ctx.problems.push(`run ${record.openRun}: ${errorMessage(err)}`);
   }
+  await fromBook();
   if (!settings) {
     // A file that does not parse stops the checks: the routine shows as broken with the file's error.
     ctx.problems.push(`the last commit's ${error}`);

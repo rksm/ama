@@ -124,7 +124,7 @@ echo 'the site answered slowly' >&2`,
   await writeSnapshot();
   const said = async () =>
     (await captured(() => tickRoutine(m, "bike-watch", seams), "error"))
-      .replace(/^\S+ /gm, "")
+      .replace(/^\S+ INFO /gm, "")
       .replace(/until \d\d:\d\d/g, "until HH:MM");
   expect(await said()).toBe(
     "bike-watch: check: 3 events · 3 new · dropped: over 900 € (1) · 2 passed\nbike-watch: 2 events wait: the batch until HH:MM\n",
@@ -222,10 +222,11 @@ test("a failed check waits, and after the third the routine is broken and tells 
   expect(r.broken?.reason).toBe("exit: exit 1: no login");
   expect(told.length).toBe(1);
   expect(told[0]).toStartWith("broken: bike-watch broke");
-  // The third tick's log: the log book's entry, then the check with its stderr.
-  expect(said.replace(/^\S+ /gm, "").split("\n")).toEqual([
-    "bike-watch: broken: exit: exit 1: no login",
+  // The third tick's log: the check with its stderr, then the log book's
+  // entry that it caused.
+  expect(said.replace(/^\S+ INFO /gm, "").split("\n")).toEqual([
     "bike-watch: check failed: exit: exit 1: no login",
+    "bike-watch: broken: exit: exit 1: no login",
     "",
   ]);
 });
@@ -233,7 +234,13 @@ test("a failed check waits, and after the third the routine is broken and tells 
 test("a paused routine checks and keeps its events, but asks no triage", async () => {
   await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
   expect(await routineCommand(["pause", "bike-watch"], m.env)).toBe(0);
-  await tickRoutine(m, "bike-watch", seams);
+  const said = await captured(
+    () => tickRoutine(m, "bike-watch", seams),
+    "error",
+  );
+  expect(said).toContain(
+    "INFO bike-watch: 1 event waits: the routine is paused\n",
+  );
   const r = await record();
   expect(r.pending.map((e) => e.id)).toEqual(["a"]);
   expect(r.waiting).toEqual([]);
@@ -693,7 +700,7 @@ test("a problem that lasts prints when it starts and when it ends, not at each t
   const ticks = async () =>
     (
       await captured(() => tickRoutine(m, "bike-watch", seams), "error")
-    ).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "");
+    ).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z (INFO )?/gm, "");
   expect(await ticks()).toStartWith(
     "ERROR bike-watch: the last commit's ROUTINE.md, line 1:",
   );
