@@ -274,7 +274,7 @@ export function openRoutine(
       if (!r.soft)
         return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-limits" aria-pressed="false">limits hard ${key}</button> Its runs per day, dollars per week, and the machine's share hold it once reached.</p>`;
       const over = overNote(r);
-      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-limits" aria-pressed="true">limits soft ${key}</button> Past its runs per day, dollars per week, or the machine's share, its runs go on, and you hear of each once.</p>${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
+      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-limits" aria-pressed="true">limits soft ${key}</button> Past its runs per day, dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest.</p>${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
     }
 
     function funnelSection(view: RoutineView, now: number): string {
