@@ -2824,6 +2824,11 @@ export const ROUTINES = [
         keys: ["l"],
       },
       {
+        name: "show-timer-log",
+        label: "Show the routines' timer log of the row's machine",
+        keys: [],
+      },
+      {
         name: "quit",
         label: "Go back: to the Ledger, or from it to the overview",
         keys: ["q"],

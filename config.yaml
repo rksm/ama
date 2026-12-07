@@ -947,6 +947,7 @@ keys:
     toggle-trial: [t t]
     talk-to-keeper: [K]
     show-log-book: [l]
+    show-timer-log: []
   # The routines' log book at /routines/log.
   routines-log:
     next-row: [n, C-n, ↓]

@@ -52,6 +52,7 @@ import {
   routineAction,
   routineOf,
   runNow,
+  showTimerLog,
   talkToKeeper,
   toggleTrial,
 } from "./routines-actions.ts";
@@ -478,6 +479,7 @@ export function openRoutine(address: URL, _signal: AbortSignal): BufferHandle {
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-log-book": () => openRoutinesPage(true),
+      "show-timer-log": () => showTimerLog(root, routineOf(key)),
       quit: () => go(root, "/routines"),
       pins: openAllPins,
       "list-notes": openAllNotes,

@@ -71,6 +71,26 @@ beforeAll(async () => {
   await session.reportAgent("bike-watch-r7", "fake", "blocked");
   dashboard = await startTestDashboard(session, 0, [], {
     routines: backend,
+    // A stand-in, so that the routines' timer is a test unit's, which
+    // does not exist, and never Robert's.
+    probeLocal: async () => ({
+      platform: process.platform,
+      load: null,
+      diskFreeBytes: null,
+      diskTotalBytes: null,
+      liveCurrent: null,
+      liveLastGood: null,
+      service: null,
+      processes: {},
+      runnerUnitErrors: {},
+      routines: {
+        unit: `${session.name}-tick.service`,
+        active: true,
+        lastAt: Date.now() - 20_000,
+        lastResult: "ok",
+        errors: 0,
+      },
+    }),
   });
   base = dashboard.url.href;
   await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
@@ -176,6 +196,21 @@ test("Log book brings a closed log book back beside the Ledger and the opened ro
   await press("l");
   expect(await windowCount()).toBe(2);
   expect(await active()).toContain("routines-log");
+});
+
+test("Timer log opens the routines' timer log of the row's machine in the log book's window", async () => {
+  await routinesPage();
+  await press("M-<");
+  // A button that reads without its key: Robert's config hides them.
+  await js(
+    `document.querySelector('${LEDGER} [data-command="show-timer-log"]').click()`,
+  );
+  await until(`document.querySelector(".status-log-page")`);
+  expect(await windowCount()).toBe(2);
+  expect(await active()).not.toContain("routines");
+  expect(await text(".status-log-page .log-title")).toBe(
+    "local routines' timer",
+  );
 });
 
 test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
