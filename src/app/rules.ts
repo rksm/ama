@@ -7,6 +7,7 @@ import {
   type AppSettings,
   DEFAULT_BACKEND,
   type SavedStorage,
+  VISIT_PARAM,
 } from "../shared/app.ts";
 
 /** Whether `raw` is a dashboard page URL: same origin as `backend` and not `/api/`. */
@@ -151,6 +152,14 @@ export function matchOfflineKey(
     return { type: "reload" };
   }
   return null;
+}
+
+/** The URL without the mark of `ama open` (VISIT_PARAM), or null for a URL without the mark. */
+export function visitOf(raw: string): string | null {
+  const url = URL.parse(raw);
+  if (!url?.searchParams.has(VISIT_PARAM)) return null;
+  url.searchParams.delete(VISIT_PARAM);
+  return url.href;
 }
 
 /** Extracts HTTP(S) URLs from Electron's process.argv (skipping flags and app path). */

@@ -1936,6 +1936,7 @@ test("+ filter lists the words that the chip line lacks, and turns a switch on",
     "label",
     "stale: hide the agents idle over 7 days",
     "unread: only the unread agents",
+    "cache: only the idle agents whose prompt cache holds",
     "sub-agents: show them",
   ]);
   await pick("stale");

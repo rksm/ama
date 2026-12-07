@@ -15,6 +15,7 @@ import {
   resolveBackend,
   resolveDashboardAddress,
   SseParser,
+  visitOf,
 } from "./rules.ts";
 
 const BACKEND = new URL("http://127.0.0.1:4781");
@@ -212,6 +213,23 @@ describe("offline tab keys", () => {
 });
 
 describe("CLI, settings, validation, and SSE parsing", () => {
+  test("visitOf takes the mark of ama open off a URL, and keeps its query and hash", () => {
+    expect(
+      visitOf(
+        "http://127.0.0.1:4791/closed/storm/quiet-otter-k7m2x?ama-visit=1#block=81234.0.mif3k2l9",
+      ),
+    ).toBe(
+      "http://127.0.0.1:4791/closed/storm/quiet-otter-k7m2x#block=81234.0.mif3k2l9",
+    );
+    expect(
+      visitOf(
+        "http://127.0.0.1:4791/status/log/runner/storm/x?source=unit&ama-visit=1",
+      ),
+    ).toBe("http://127.0.0.1:4791/status/log/runner/storm/x?source=unit");
+    expect(visitOf("http://127.0.0.1:4791/closed")).toBeNull();
+    expect(visitOf("not-a-url")).toBeNull();
+  });
+
   test("parseCliUrls skips flags and app path", () => {
     expect(
       parseCliUrls(

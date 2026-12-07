@@ -21,6 +21,7 @@
 // (frame.ts), as o does (conversation.ts). No DOM code here.
 
 import {
+  agentParts,
   type Held,
   type LogLinkSpec,
   logBufferPath,
@@ -28,7 +29,6 @@ import {
   stamp,
 } from "../view/agent-links.ts";
 import { buildSearchRegex, parseSearchQuery } from "../view/search.ts";
-import { splitName } from "../view/view.ts";
 
 // The block part, the links, and their names moved to
 // src/view/agent-links.ts, which the server shares; the pages keep importing
@@ -47,14 +47,11 @@ export {
   logMarkdownLink,
   logOfLink,
   markdownLink,
+  noteHref,
   noteLink,
   noteOfLink,
   stamp,
 } from "../view/agent-links.ts";
-
-/** The notes page at the note `id`, where a note link (noteLink) leads: the page finds the note's file by its ID. */
-export const noteHref = (id: string) =>
-  `/notes#heading=id:${encodeURIComponent(id)}`;
 
 /** The standalone log buffer path `/status/log/...`, where an `ama:log:...` link leads. */
 export const logHref = logBufferPath;
@@ -148,20 +145,13 @@ export function blockOfHash(hash: string): {
   };
 }
 
-/** The agent's name and the hash of its conversation page, #block=<block> or "". */
-function parts(name: string): { agent: string; hash: string } {
-  const [agent = name, block] = name.split("#");
-  return { agent, hash: block ? `#block=${block}` : "" };
-}
-
 /**
  * The address that the link's <a> names, for a click with a modifier key,
  * which opens a tab: the agent's conversation on its machine, or on the
  * dashboard's own machine, "local", when the link names none.
  */
 export function agentHref(name: string): string {
-  const { agent, hash } = parts(name);
-  const [machine, id] = splitName(agent) ?? ["local", agent];
+  const { machine, id, hash } = agentParts(name);
   return `/agents/${encodeURIComponent(machine)}/${encodeURIComponent(id)}${hash}`;
 }
 
@@ -170,8 +160,7 @@ export function agentHref(name: string): string {
  * the block that the name names. Throws with the server's reason.
  */
 export async function agentAddress(name: string): Promise<string> {
-  const { agent, hash } = parts(name);
-  const [machine, id] = splitName(agent) ?? ["local", agent];
+  const { machine, id, hash } = agentParts(name);
   const res = await fetch(
     `/api/agents/${encodeURIComponent(machine)}/${encodeURIComponent(id)}/address`,
   );
@@ -179,7 +168,6 @@ export async function agentAddress(name: string): Promise<string> {
     address?: string;
     error?: string;
   };
-  if (!res.ok || !body.address)
-    throw new Error(body.error ?? `no agent ${agent}`);
+  if (!res.ok || !body.address) throw new Error(body.error ?? `no agent ${id}`);
   return body.address + hash;
 }

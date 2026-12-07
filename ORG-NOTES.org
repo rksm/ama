@@ -39,6 +39,8 @@ Steps 5 and 6 are built and joined on the branch since 2026-12-06. Four workers 
 
 Two changes followed on 2026-12-06, and both are live with the steps: links count in the notes folder (D55, 4c582bae), and a card's edit keeps its height while Copilot suggests (88a01196). Robert had seen a draft's box collapse while he typed: the measure of the box's height left the editor's frame at a height of 0, and Copilot asks for that measure each time it draws a suggestion.
 
+On 2026-12-07 Robert asked for the first part of step 7 alone: ~ama open LINK~ shows the page of an ama link in Ama, and a link type ~ama:~ for Emacs runs it ([[*Emacs]], F53). The command is live, and the link type is in his Emacs config since the same day, on his word.
+
 * Goal
 
 Robert's words, on 2026-12-05:
@@ -383,7 +385,23 @@ More rules of the routes:
 ** Emacs
 
 - =C-u C-c '= opens the file in Emacs at the cursor's line (D34), with =config.yaml='s ~file-opener~.
-- A link type ~ama:~ lets =C-c C-o= on a line ~AMA_SOURCE~, or on an ~ama:~ link in a note, open the conversation at its block in ama (D35, F4).
+- A link type ~ama:~ lets =C-c C-o= on a line ~AMA_SOURCE~, or on an ~ama:~ link in a note, open the conversation at its block in ama (D35, F4). It also follows a note link and a log link.
+- The link type only runs ~ama open LINK~ (=src/cli.ts=, BRIEF.org, "CLI"), which finds the link's page as a click on the link does and shows it in the active window of Ama's selected tab. It opened a new tab at first, and Robert asked for the active window the same day. So Emacs knows no address of the dashboard and no rule of a link. The command's message shows in Emacs's echo area when it fails, as for an agent that no machine has.
+- The patch for =~/.emacs.d/lisp/init-org.el= (F53). The function stands before ~(use-package org~, and the last line in that form's ~:config~. It is in Robert's config since 2026-12-07, on his word (0154b8d there, not pushed). The file had changes of his own that were not committed: the commit holds only these lines, and his changes stay as they were.
+
+#+BEGIN_SRC emacs-lisp
+(defun rk/org-ama-open (path _arg)
+  "Open the ama link ama:PATH in Ama, the app of all-my-agents.
+PATH names an agent, as storm:quiet-otter-k7m2x, with a block of
+its conversation after a #, a note, as note:ID, or a log, as
+log:server:storm.  `ama open' finds the page."
+  (with-temp-buffer
+    (unless (eq 0 (call-process "ama" nil t nil "open" (concat "ama:" path)))
+      (user-error "%s" (string-trim (buffer-string))))))
+
+(org-link-set-parameters "ama" :follow #'rk/org-ama-open)
+#+END_SRC
+
 - The notes folder's files go into ~org-id-extra-files~, so that an ~id:~ link to a note works in Emacs (D35).
 - The folder is not in Robert's agenda (D35, F9). So a note with a TODO word shows in no agenda, and the folder's files are no refile targets in Emacs.
 
@@ -513,6 +531,7 @@ The agent proposed these. Each row became a decision, or a decision replaced it.
 | F50 | What the edit of a notes file would send to Copilot. For a made-up file of 200 kB with the cursor in its middle, each pause sent 205 kB from the page to the server, the whole text to Copilot's language server, and 205 kB to llama-server: nothing bounded the draft. An org editor now sends at most 12,000 characters before the cursor and as many after it, cut at line starts, with the cursor's line whole, and without the prompt box's frame of the conversation (~draftWindow~ in =src/page/copilot.ts=). The window's start moves about once a typed line, so a local model's prompt cache helps less than in the prompt box. How much of the window GitHub's language server passes on is not measured, since no check may reach GitHub. | The worker org-fixes-1, with a stand-in for llama-server, 2026-12-06 |
 | F51 | The cards beside a conversation, as part 1 of step 4 built them. An ~AMA_RANGE~ counts characters in the text of the block's rendered Markdown, as today's notes did. A range that no longer fits its block's text marks nothing, and its card stands at the block's top. The page reads the notes again only after an event ~org~ that names every file, a file that holds one of the conversation's notes, or a new note tied to the conversation. A change route's answer reaches the cards with that event, about 100 ms later. | The worker org-cards-1, 2026-12-06 |
 | F52 | The join of steps 5 and 6. The four branches started from one commit, so the three that did not remove the old notes still carried parts of them: the table of =/old-notes= in =config.yaml=, its entries in the catalog of commands, the command ~old-notes~, and the view's ~newNote~. Each merge took the removal's side there. The removal had left =C-c n s=, =C-c n L=, and =C-c n i= as lines in the echo area, which gave way to the handlers of =src/page/note-commands.ts=. After both step 5 branches nothing imported =src/view/notes.ts=, so the join deleted it. The removal had moved the key ~search~ into ~keys.general~, since every page that still had it used the same keys. The notes page's tree filter binds it to =/= only, so it went back into each page's table. | The join on the branch, 2026-12-06 |
+| F53 | The link type ~ama:~ of [[*Emacs]], in Emacs 30.2 with org 9.8.10. =C-c C-o= ran ~ama open~ with the whole link on a link with a description, on a plain link before a comma, on a log link with ~?source=unit~, on a link without a machine, and on a line ~AMA_SOURCE~ in a drawer. A failing ~ama~ shows its message as a ~user-error~. ~ama --help~ takes 0.05 s on storm, so the handler waits for the command. | ~emacs -Q --batch~ with a stand-in ~ama~ and a made-up note, 2026-12-07 |
 
 * Open points
 
@@ -637,11 +656,12 @@ How the work runs:
 - [X] The tree's filters by text, state, and tag, and the lists of =C-c n l= and =C-c n L= (D40).
 - [X] =C-c n i= inserts a note's link, as an ~id:~ link in org and as an ~ama:note:~ link in a prompt (D10).
 
-** TODO 7: Emacs and the conversion [0/3]
+** TODO 7: Emacs and the conversion [1/4]
 - Needs: 5
 - Who:
 - Result:
-- [ ] A patch for =~/.emacs.d=: the link type ~ama:~ (F4), and the notes folder's files in ~org-id-extra-files~ (D35). Robert applies it, or says so.
+- [X] ~ama open LINK~, and the link type ~ama:~ for Emacs that runs it (F4, F53, [[*Emacs]]). Robert asked for this part alone on 2026-12-07. The command is live, and the patch is in =~/.emacs.d= on his word (0154b8d there).
+- [ ] A patch for =~/.emacs.d=: the notes folder's files in ~org-id-extra-files~ (D35). Robert applies it, or says so.
 - [ ] ~POST /api/convert~ with pandoc and the options of F3, and its clear error without pandoc (D9, D43).
 - [ ] =C-c C-e= and the palette's two commands in every editor of ama (D43).
 

@@ -3,7 +3,7 @@
 // against the real server.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -176,6 +176,30 @@ test("watch takes the agents' names", () => {
     "watch",
     ["storm:a", "agent-1:b"],
   ]);
+});
+
+test("open takes one ama link, and only --url", () => {
+  const command = parseCommand(
+    [
+      "open",
+      "ama:storm:quiet-otter-k7m2x#81234.0.mif3k2l9",
+      "--url",
+      "http://h:1",
+    ],
+    {},
+  );
+  expect([command.name, command.open, command.url.href]).toEqual([
+    "open",
+    "ama:storm:quiet-otter-k7m2x#81234.0.mif3k2l9",
+    "http://h:1/",
+  ]);
+  for (const [args, message] of [
+    [["open"], "open takes one ama link"],
+    [["open", "ama:a", "ama:b"], "open takes one ama link"],
+    [["open", "ama:a", "--format", "json"], "open takes only --url"],
+  ] as [string[], string][]) {
+    expect(() => parseCommand(args, {})).toThrow(message);
+  }
 });
 
 test("branches takes one agent, and prints its family as a nested list", () => {
@@ -448,6 +472,7 @@ const VIEW: AgentsJson = {
     search: "",
     hideStale: false,
     unreadOnly: false,
+    cacheOnly: false,
     labels: [],
     sort: "date-desc",
     group: "workspace",
@@ -964,6 +989,97 @@ test("label posts the change and prints what the server answers", async () => {
     "a label holds …\nRun ama --help for the usage.\n",
   ]);
 }, 15_000);
+
+// ---------------------------------------------------------------------------
+// open
+
+test("open hands the page of an agent, a note, or a log to the desktop app, and says when no machine has the agent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ama-open-"));
+  try {
+    // A stand-in for Ama, which records what it got. Each run sets AMA_APP:
+    // the variable of the shell that runs the tests must never start the
+    // real app.
+    const app = join(dir, "app");
+    const got = join(dir, "got");
+    await Bun.write(app, `#!/bin/sh\nprintf '%s\\n' "$@" > "${got}"\n`);
+    await chmod(app, 0o755);
+    const fake = fakeDashboard((path) =>
+      path.includes("/gone-k7m2x/")
+        ? Response.json(
+            { error: "no agent gone-k7m2x on any machine" },
+            { status: 404 },
+          )
+        : Response.json({ address: "/closed/agent-1/quiet-otter-k7m2x" }),
+    );
+    /** Runs `ama open LINK`, and reads what the app got, which starts after the command ended. */
+    const open = async (link: string) => {
+      await rm(got, { force: true });
+      const result = await run(["open", link], fake.url, { AMA_APP: app });
+      for (let i = 0; i < 50 && !(await Bun.file(got).exists()); i++)
+        await Bun.sleep(100);
+      const page = (await Bun.file(got).exists())
+        ? (await Bun.file(got).text()).trim()
+        : null;
+      return { ...result, page };
+    };
+
+    // An agent's link asks the server where the agent is now, on the
+    // dashboard's own machine when it names none, and keeps its block.
+    const agent = await open("ama:quiet-otter-k7m2x#81234.0.mif3k2l9");
+    expect([agent.code, agent.stdout, agent.stderr]).toEqual([0, "", ""]);
+    // The mark asks the app for the active window of its selected tab.
+    expect(agent.page).toBe(
+      `${fake.url}/closed/agent-1/quiet-otter-k7m2x?ama-visit=1#block=81234.0.mif3k2l9`,
+    );
+    expect(fake.seen.map((request) => request.path)).toEqual([
+      "/api/agents/local/quiet-otter-k7m2x/address",
+    ]);
+    await open("ama:storm:quiet-otter-k7m2x");
+    expect(fake.seen[1]?.path).toBe(
+      "/api/agents/storm/quiet-otter-k7m2x/address",
+    );
+
+    // A note and a log name their page themselves.
+    expect((await open("ama:note:relay-plan-wen8j")).page).toBe(
+      `${fake.url}/notes?ama-visit=1#heading=id:relay-plan-wen8j`,
+    );
+    expect(
+      (await open("ama:log:runner:storm:quiet-otter-k7m2x?source=unit")).page,
+    ).toBe(
+      `${fake.url}/status/log/runner/storm/quiet-otter-k7m2x?source=unit&ama-visit=1`,
+    );
+    expect(fake.seen).toHaveLength(2);
+
+    // Nothing opens for an agent that no machine has, for another text, and
+    // without the app.
+    await rm(got, { force: true });
+    const gone = await run(["open", "ama:storm:gone-k7m2x"], fake.url, {
+      AMA_APP: app,
+    });
+    expect([gone.code, gone.stderr]).toEqual([
+      1,
+      "No machine has an agent gone-k7m2x.\n",
+    ]);
+    const other = await run(["open", "https://example.com"], fake.url, {
+      AMA_APP: app,
+    });
+    expect([other.code, other.stderr]).toEqual([
+      2,
+      '"https://example.com" is no ama link, such as ama:storm:quiet-otter-k7m2x\nRun ama --help for the usage.\n',
+    ]);
+    const without = await run(["open", "ama:note:relay-plan-wen8j"], fake.url, {
+      AMA_APP: "",
+    });
+    expect([without.code, without.stderr]).toEqual([
+      1,
+      `Ama, the desktop app, is not installed (AMA_APP is not set). The page is ${fake.url}/notes#heading=id:relay-plan-wen8j\n`,
+    ]);
+    await Bun.sleep(300);
+    expect(await Bun.file(got).exists()).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 /**
  * Runs `ama` with the args and folders of its own, without an agent's
