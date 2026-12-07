@@ -18,6 +18,7 @@ import {
   waitNote,
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
+import { matchesWords } from "./keys.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -437,12 +438,8 @@ export function filterLog(
   filter: string,
   text: (line: LogLine) => string,
 ): LogDay[] {
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [...days];
-  const holds = (line: LogLine) => {
-    const read = text(line).toLowerCase();
-    return words.every((word) => read.includes(word));
-  };
+  if (!filter.trim()) return [...days];
+  const holds = (line: LogLine) => matchesWords(text(line), filter);
   return days
     .map((day) => ({ day: day.day, lines: day.lines.filter(holds) }))
     .filter((day) => day.lines.length);

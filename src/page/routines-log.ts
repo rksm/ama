@@ -100,6 +100,9 @@ import { store } from "./store.ts";
 /** Where only the active window shows (style.css): on a phone. */
 const ONE_WINDOW = "(max-width: 700px)";
 
+/** How many diffs the log book fetches at once, each a machine command: S-TAB asks for all. */
+const DIFF_FETCHES = 4;
+
 const MARKUP = `
 <header class="top">
   <nav class="mode-line" aria-label="Log book">
@@ -477,6 +480,10 @@ function mountLogBook(
     store.routines.routines.filter(
       (r) => shownScope() === null || routineKey(r) === shownScope(),
     );
+
+  /** The days that the log book shows: the scope's, narrowed by the filter. */
+  const shownDays = () =>
+    filterLog(logBook(scoped(), narrow.matches), kept.filter, filterText);
 
   /** The agent of a run, while its machine lists it. */
   function agentOf(view: RoutineView, run: number) {
@@ -878,11 +885,27 @@ function mountLogBook(
       );
   }
 
+  /** The fetches of diffs that wait for one of the DIFF_FETCHES that may run at once. */
+  const waitingFetches: (() => Promise<unknown>)[] = [];
+  let fetching = 0;
+  function startFetches(): void {
+    while (fetching < DIFF_FETCHES) {
+      const next = waitingFetches.shift();
+      if (!next) return;
+      fetching++;
+      void next().finally(() => {
+        fetching--;
+        startFetches();
+      });
+    }
+  }
+
   /**
-   * Fetches the diff of `commit` once, and renders when it comes. With
-   * `top`, the entry of that key keeps its top in view.
+   * Fetches the diff of `commit` once, and renders when it comes. While
+   * the entry `entry` is still selected then, it scrolls into view as a
+   * move's does.
    */
-  function readDiff(view: RoutineView, commit: string, top?: string): void {
+  function readDiff(view: RoutineView, commit: string, entry?: string): void {
     const key = `${routineKey(view)} ${commit}`;
     const got = diffs.get(key);
     if (got && !("error" in got)) return;
@@ -890,17 +913,20 @@ function mountLogBook(
     const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/diff?commit=${encodeURIComponent(commit)}`;
     // A fetch cut off after the view ended gives no reply: no diff, and
     // the next show asks again.
-    getJson<{ diff: string } | undefined>(url, signal)
-      .then(
-        (reply) =>
-          reply ? diffs.set(key, { diff: reply.diff }) : diffs.delete(key),
-        (err) => diffs.set(key, { error: errorMessage(err) }),
-      )
-      .finally(() => {
-        if (signal.aborted) return;
-        render();
-        if (top !== undefined) showTop(top);
-      });
+    waitingFetches.push(() =>
+      getJson<{ diff: string } | undefined>(url, signal)
+        .then(
+          (reply) =>
+            reply ? diffs.set(key, { diff: reply.diff }) : diffs.delete(key),
+          (err) => diffs.set(key, { error: errorMessage(err) }),
+        )
+        .finally(() => {
+          if (signal.aborted) return;
+          render();
+          if (entry !== undefined && selectedItem()?.key === entry) reveal();
+        }),
+    );
+    startFetches();
   }
 
   /** Shows the entry's diff, fetched once, or folds it. */
@@ -912,12 +938,12 @@ function mountLogBook(
     if (shows && line.kind === "entry" && "commit" in diff)
       readDiff(line.view, diff.commit, line.key);
     render();
-    if (shows) showTop(line.key);
+    if (shows) reveal();
   }
 
   /** Shows every shown entry's diff, or folds them all when all show. */
   function toggleDiffs(): void {
-    const lines = logBook(scoped(), narrow.matches)
+    const lines = shownDays()
       .flatMap((day) => day.lines)
       .filter((line) => diffOf(line));
     const shows = !lines.every(diffShows);
@@ -928,20 +954,6 @@ function mountLogBook(
         readDiff(line.view, diff.commit);
     }
     render();
-  }
-
-  /** Scrolls the entry `key`'s top into view, under the log book's head, when it is out of view. */
-  function showTop(key: string): void {
-    const row = rows.querySelector<HTMLElement>(
-      `.entry[data-key="${CSS.escape(key)}"]`,
-    );
-    if (!row) return;
-    const head = root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0;
-    const top =
-      row.getBoundingClientRect().top - root.getBoundingClientRect().top - head;
-    // Out of view, or only part of its first line in view.
-    const line = row.querySelector<HTMLElement>(".t")?.offsetHeight ?? 0;
-    if (top < 0 || top + line > screen()) root.scrollTop += top;
   }
 
   const screen = () =>
@@ -981,6 +993,8 @@ function mountLogBook(
   function setFilter(text: string): void {
     kept.filter = text;
     render();
+    // The selection may have moved off an entry that the filter hid.
+    reveal();
     part.keep();
   }
 

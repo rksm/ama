@@ -440,7 +440,12 @@ test("/ in the log book filters its entries by every word, the head counts them,
     expect(await filter()).toBe("MAIL 4c1d7b2");
     expect(await count()).toBe(1);
 
+    // A word that only the Learned entry's unfolded diff holds matches
+    // nothing: the filter reads what an entry shows without its diff.
     await press("/");
+    await type("insurance");
+    await until(`!document.querySelector("${entries}")`);
+    await press("ESC");
     await type("nothing-holds-this");
     await until(`!document.querySelector("${entries}")`);
     expect(await text(`${LOG} #rows .empty`)).toBe(
