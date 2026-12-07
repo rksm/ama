@@ -11,6 +11,7 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
 
 - `ROUTINE.md` holds the settings on top and your instructions below them. Read both first.
 - `memory.md` is what earlier runs learned. Read it before you act, and add a rule to it when you learn one.
+- Read, list, and search the files of your folder with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A shell command asks Robert first, and your run waits for his answer. Only `ama routine …` and, off trial, the commands of `may.run` in `ROUTINE.md` run without a question.
 - You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the scripts `watch` and `listen`.
 
 ## Tell Robert
