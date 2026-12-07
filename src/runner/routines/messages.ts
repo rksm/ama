@@ -12,6 +12,10 @@
 // - beyond the machine's messages per day, a message goes into the digest
 // - without a bot, a message only goes into the log book, marked not sent
 //
+// A run's text may hold a small subset of Markdown, which goes to Telegram
+// as the spans of src/view/rich-text.ts. When Telegram refuses a message
+// with spans, it goes once more as plain text.
+//
 // Every message goes through the machine's journal, .messages/journal.jsonl
 // in the session's routines folder, under its lock: first a line with where
 // the message goes, and for a send a line with the result after it. A send
@@ -32,13 +36,21 @@
 
 import { readFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join as joinPath } from "node:path";
 import {
   type Config,
   DEFAULT_CONFIG,
   readConfig,
 } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
+import {
+  cut,
+  join,
+  opensWithBlock,
+  plain,
+  type RichText,
+  toldText,
+} from "../../view/rich-text.ts";
 import {
   type Delivery,
   dayOf,
@@ -66,8 +78,14 @@ import {
   withLock,
 } from "./store.ts";
 
-/** Sends one text to Robert's chat. Throws when it did not go out. */
-export type Send = (text: string) => Promise<void>;
+/**
+ * Sends one message to Robert's chat. Throws when it did not go out, and
+ * Refused when Telegram read the message and refused it.
+ */
+export type Send = (message: RichText) => Promise<void>;
+
+/** Telegram's answer 400, Bad Request, such as for spans it cannot take. */
+export class Refused extends Error {}
 
 /** What the messages need of the machine: its settings, and its send, or null without a bot. */
 export interface Post {
@@ -122,7 +140,7 @@ type Decision = Extract<JournalLine, { to: string }>;
 
 const JOURNAL = "journal.jsonl";
 const journalDir = (session: string, env: Env) =>
-  join(routinesStateDir(session, env), ".messages");
+  joinPath(routinesStateDir(session, env), ".messages");
 
 /** The machine's post from its config.yaml's section routines. */
 export function machinePost(session: string, env: Env): Post {
@@ -145,7 +163,10 @@ export function machinePost(session: string, env: Env): Post {
   }
   const { tokenFile, chat } = settings.telegram;
   if (tokenFile === null || chat === null) return { settings, send: null };
-  return { settings, send: (text) => sendTelegram(tokenFile, chat, text, env) };
+  return {
+    settings,
+    send: (message) => sendTelegram(tokenFile, chat, message, env),
+  };
 }
 
 /** Tells Robert a message about a routine, as the top of this file says. */
@@ -214,13 +235,18 @@ export async function tellRobert(
       );
       return;
     }
-    const text = withLink(
-      message.why === "tell" ? `${ctx.name}: ${message.text}` : message.text,
-      routineLink(post.settings.dashboard, ctx.name, message),
-    );
-    const error = await post.send(text).then(
-      () => null,
-      (err) => errorMessage(err),
+    // A run's text may open with a heading, which keeps a line of its own.
+    const body = toldText(message.why, message.text);
+    const named =
+      message.why === "tell"
+        ? join([
+            plain(`${ctx.name}:${opensWithBlock(message.text) ? "\n" : " "}`),
+            body,
+          ])
+        : body;
+    const error = await deliver(
+      post.send,
+      withLink(named, routineLink(post.settings.dashboard, ctx.name, message)),
     );
     await addLines(dir, JOURNAL, [
       error === null
@@ -281,15 +307,18 @@ export async function sendDigest(
     );
     const after = last ? decisions.indexOf(last) + 1 : 0;
     const held = decisions.slice(after).flatMap((d) =>
-      d.at < now - MOST_DAYS * DAY || d.routine === null
+      d.at < now - MOST_DAYS * DAY || d.why === "digest" || d.routine === null
         ? []
         : d.to === "digest"
-          ? [{ routine: d.routine, text: d.text }]
+          ? [{ routine: d.routine, text: toldText(d.why, d.text) }]
           : failed.has(d.id)
             ? [
                 {
                   routine: d.routine,
-                  text: `${d.text} (could not go out then)`,
+                  text: join([
+                    toldText(d.why, d.text),
+                    plain(" (could not go out then)"),
+                  ]),
                 },
               ]
             : [],
@@ -300,7 +329,7 @@ export async function sendDigest(
       at: now,
       routine: null,
       why: "digest",
-      text: text ?? "",
+      text: text?.text ?? "",
       run: null,
       key: null,
       // A day with nothing to tell still counts as the day's digest, so the
@@ -308,13 +337,10 @@ export async function sendDigest(
       to: text !== null && post.send ? "chat" : "none",
     };
     await addLines(dir, JOURNAL, [decision]);
-    if (decision.to !== "chat" || !post.send) return;
+    if (text === null || decision.to !== "chat" || !post.send) return;
     const link =
       post.settings.dashboard && post.settings.dashboard + logAddress(null);
-    const error = await post.send(withLink(decision.text, link)).then(
-      () => null,
-      (err) => errorMessage(err),
-    );
+    const error = await deliver(post.send, withLink(text, link));
     await addLines(dir, JOURNAL, [
       error === null
         ? { id: decision.id, at: Date.now(), result: "sent" }
@@ -332,10 +358,10 @@ export async function sendDigest(
  */
 async function digestText(
   routines: { name: string; state: string }[],
-  held: { routine: string; text: string }[],
+  held: { routine: string; text: RichText }[],
   from: number,
-): Promise<string | null> {
-  const lines: string[] = [];
+): Promise<RichText | null> {
+  const lines: RichText[] = [];
   const waits: string[] = [];
   let dollars = 0;
   let unpriced = 0;
@@ -369,10 +395,10 @@ async function digestText(
     )
       continue;
     any = true;
-    lines.push(`${name}: ${runCounts(runs)}`);
+    lines.push(plain(`${name}: ${runCounts(runs)}`));
     for (const r of runs.filter((r) => r.verdict === "done").slice(-5))
-      lines.push(`- done: ${short(r.line ?? "")}`);
-    for (const h of told) lines.push(`- ${short(h.text)}`);
+      lines.push(plain(`- done: ${short(r.line ?? "")}`));
+    for (const h of told) lines.push(join([plain("- "), cut(h.text, SHORT)]));
     for (const r of runs) {
       if (r.dollars === null) unpriced++;
       else dollars += r.dollars;
@@ -381,27 +407,22 @@ async function digestText(
   if (!any) return null;
   // What waits and the cost come first, so that a cut at Telegram's limit
   // takes only the routines' details.
-  return [
-    `Routines on ${hostname()}, since ${dayOf(from)} ${clockOf(from)}`,
-    ...(waits.length > 0 ? ["Waits for you:", ...waits.map(short)] : []),
-    `Cost: $${dollars.toFixed(2)}${unpriced > 0 ? `, and ${unpriced} run${unpriced === 1 ? "" : "s"} without a cost yet` : ""}`,
-    ...lines,
-  ].join("\n");
+  return join(
+    [
+      `Routines on ${hostname()}, since ${dayOf(from)} ${clockOf(from)}`,
+      ...(waits.length > 0 ? ["Waits for you:", ...waits.map(short)] : []),
+      `Cost: $${dollars.toFixed(2)}${unpriced > 0 ? `, and ${unpriced} run${unpriced === 1 ? "" : "s"} without a cost yet` : ""}`,
+    ]
+      .map(plain)
+      .concat(lines),
+    "\n",
+  );
 }
 
-/** A digest's line, shortened to 300 characters. */
-const short = (text: string) => cut(text, 300);
-
-/** The text cut to `most` UTF-16 units with its "…", at a whole character. */
-function cut(text: string, most: number): string {
-  if (text.length <= most) return text;
-  let kept = "";
-  for (const char of text) {
-    if (kept.length + char.length > most - 1) break;
-    kept += char;
-  }
-  return `${kept}…`;
-}
+/** The most UTF-16 units of a digest's line. */
+const SHORT = 300;
+/** A digest's line, shortened to SHORT. */
+const short = (text: string) => cut(plain(text), SHORT).text;
 
 /** "no run", or "3 runs (2 quiet, 1 done)". */
 function runCounts(runs: RoutineRun[]): string {
@@ -496,9 +517,36 @@ export function routineLink(
   return dashboard + routineAddress({ machine, name: routine });
 }
 
-function withLink(text: string, link: string | null): string {
-  if (!link) return cut(text, MOST_CHARACTERS);
-  return `${cut(text, MOST_CHARACTERS - link.length - 1)}\n${link}`;
+/** The message cut to Telegram's limit, with the link on a line of its own after it. */
+function withLink(message: RichText, link: string | null): RichText {
+  if (!link) return cut(message, MOST_CHARACTERS);
+  return join(
+    [cut(message, MOST_CHARACTERS - link.length - 1), plain(link)],
+    "\n",
+  );
+}
+
+/**
+ * Sends a message, and once more as plain text when Telegram refused it
+ * with its spans, so that no message is lost to its formatting. Another
+ * error does not send again: a timeout may have reached Telegram. Returns
+ * the error of the last send, or null when the message went out.
+ */
+async function deliver(send: Send, message: RichText): Promise<string | null> {
+  try {
+    await send(message);
+    return null;
+  } catch (err) {
+    if (!(err instanceof Refused) || message.spans.length === 0)
+      return errorMessage(err);
+    console.error(
+      `a message goes out without its formatting: ${errorMessage(err)}`,
+    );
+  }
+  return send(plain(message.text)).then(
+    () => null,
+    (err) => errorMessage(err),
+  );
 }
 
 /** The local time of day as HH:MM, which compares as text. */
@@ -507,15 +555,18 @@ function clockOf(time: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Sends one text through the Telegram Bot API's sendMessage. */
+/**
+ * Sends one message through the Telegram Bot API's sendMessage, its spans as
+ * the entities, without a parse_mode: Telegram takes the text as it is.
+ */
 async function sendTelegram(
   tokenFile: string,
   chat: string,
-  text: string,
+  { text, spans }: RichText,
   env: Env,
 ): Promise<void> {
   const file = tokenFile.startsWith("~/")
-    ? join(env.HOME || homedir(), tokenFile.slice(2))
+    ? joinPath(env.HOME || homedir(), tokenFile.slice(2))
     : tokenFile;
   const token = (await readFile(file, "utf8")).trim();
   if (!/^\d+:[\w-]+$/.test(token))
@@ -528,6 +579,7 @@ async function sendTelegram(
       body: JSON.stringify({
         chat_id: chat,
         text,
+        ...(spans.length > 0 && { entities: spans }),
         link_preview_options: { is_disabled: true },
       }),
       signal: AbortSignal.timeout(10_000),
@@ -542,8 +594,8 @@ async function sendTelegram(
     ok?: boolean;
     description?: string;
   } | null;
-  if (!res.ok || !body?.ok)
-    throw new Error(
-      `Telegram answered ${res.status}: ${body?.description ?? res.statusText}`,
-    );
+  if (!res.ok || !body?.ok) {
+    const answer = `Telegram answered ${res.status}: ${body?.description ?? res.statusText}`;
+    throw res.status === 400 ? new Refused(answer) : new Error(answer);
+  }
 }

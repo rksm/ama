@@ -13,11 +13,18 @@ import {
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG } from "../../server/config.ts";
+import type { RichText } from "../../view/rich-text.ts";
 import type { LogEntry, RoutineRun } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine } from "./files.ts";
 import { git } from "./git.ts";
-import { machinePost, type Post, sendDigest, tellRobert } from "./messages.ts";
+import {
+  machinePost,
+  type Post,
+  Refused,
+  sendDigest,
+  tellRobert,
+} from "./messages.ts";
 import { outboxDir, readOutbox } from "./outbox.ts";
 import { type RoutineContext, SEAMS } from "./seams.ts";
 import { LOG, readLines, routinesStateDir, writeRun } from "./store.ts";
@@ -26,12 +33,15 @@ import { type Machine, routineContext, tickRoutine } from "./tick.ts";
 let dir = "";
 let m: Machine;
 let ctx: RoutineContext;
+/** The texts that went out, and the messages with their spans. */
 let sent: string[] = [];
+let messages: RichText[] = [];
 const DASHBOARD = "https://storm.example.ts.net:8443";
 const post = (settings: Partial<Post["settings"]> = {}): Post => ({
   settings: { ...DEFAULT_CONFIG.routines, dashboard: DASHBOARD, ...settings },
-  send: async (text) => {
-    sent.push(text);
+  send: async (message) => {
+    sent.push(message.text);
+    messages.push(message);
   },
 });
 const LIMITS =
@@ -49,6 +59,7 @@ beforeEach(async () => {
   m = { session: env.AMA_SESSION, repo: env.AMA_ROUTINES_DIR, env };
   ctx = routineContext(m, "bike-watch");
   sent = [];
+  messages = [];
   await createRoutine(m.repo, "bike-watch", m.env);
   await setTell("tell: now");
   expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
@@ -111,6 +122,86 @@ test("a message carries the link to its routine, and a question the link to its 
   const long = sent.at(-1) ?? "";
   expect(long.length).toBeLessThanOrEqual(4096);
   expect(long).toEndWith(`🚲…\n${DASHBOARD}/routines/${machine}/bike-watch`);
+});
+
+test("a run's tell is Markdown and goes as spans; an urgent title stays as typed", async () => {
+  const link = `${DASHBOARD}/routines/${encodeURIComponent(hostname())}/bike-watch`;
+  await tellRobert(
+    ctx,
+    {
+      why: "tell",
+      text: "# PRs\n- [Fix](https://x.org/1) by **Zach**",
+      run: 1,
+    },
+    post(),
+  );
+  await tellRobert(ctx, { why: "tell", text: "found **one**", run: 1 }, post());
+  await tellRobert(
+    ctx,
+    { why: "urgent", text: "bike-watch: **down**", run: null },
+    post(),
+  );
+  // A heading at the start keeps a line of its own after the routine's name.
+  expect(messages).toEqual([
+    {
+      text: `bike-watch:\nPRs\n- Fix by Zach\n${link}`,
+      spans: [
+        { type: "bold", offset: 12, length: 3 },
+        { type: "text_link", offset: 18, length: 3, url: "https://x.org/1" },
+        { type: "bold", offset: 25, length: 4 },
+      ],
+    },
+    {
+      text: `bike-watch: found one\n${link}`,
+      spans: [{ type: "bold", offset: 18, length: 3 }],
+    },
+    { text: `bike-watch: **down**\n${link}`, spans: [] },
+  ]);
+  // The log book keeps the text as the run wrote it.
+  expect(await told()).toContain("tell sent: found **one**");
+  // The cut at Telegram's limit leaves no span past the text.
+  await tellRobert(
+    ctx,
+    { why: "tell", text: `**${"a".repeat(5000)}** [b](https://b.org)`, run: 1 },
+    post(),
+  );
+  const long = messages.at(-1) ?? { text: "", spans: [] };
+  expect(long.text.length).toBeLessThanOrEqual(4096);
+  expect(long.spans).toEqual([
+    { type: "bold", offset: 12, length: long.text.indexOf("…") - 12 },
+  ]);
+});
+
+test("a message that Telegram refuses for its spans goes once more as plain text", async () => {
+  const calls: RichText[] = [];
+  const refusing = (error: Error): Post => ({
+    ...post({ dashboard: null }),
+    send: async (message) => {
+      calls.push(message);
+      if (message.spans.length > 0) throw error;
+    },
+  });
+  const refused = new Refused("Telegram answered 400: can't parse entities");
+  await tellRobert(
+    ctx,
+    { why: "tell", text: "**one**", run: 1 },
+    refusing(refused),
+  );
+  expect(calls).toEqual([
+    {
+      text: "bike-watch: one",
+      spans: [{ type: "bold", offset: 12, length: 3 }],
+    },
+    { text: "bike-watch: one", spans: [] },
+  ]);
+  // Another error does not send again: a timeout may have reached Telegram.
+  await tellRobert(
+    ctx,
+    { why: "tell", text: "**two**", run: 1 },
+    refusing(new Error("no answer from Telegram: timeout")),
+  );
+  expect(calls).toHaveLength(3);
+  expect(await told()).toEqual(["tell sent: **one**", "tell failed: **two**"]);
 });
 
 test("beyond the limit a message waits for the digest, but questions and urgent events come through", async () => {
@@ -218,7 +309,7 @@ test("the digest: once a day at its time, with what each routine did, what waits
   await writeRun(ctx.state, run(2, "quiet", ""));
   await tellRobert(
     ctx,
-    { why: "tell", text: "found one", run: 1 },
+    { why: "tell", text: "found **one**", run: 1 },
     post(),
     at(10),
   );
@@ -253,6 +344,14 @@ test("the digest: once a day at its time, with what each routine did, what waits
       "- works again (could not go out then)",
       `${DASHBOARD}/routines/log`,
     ].join("\n"),
+  ]);
+  // A held message's spans move to its place in the digest.
+  expect(messages[0]?.spans).toEqual([
+    {
+      type: "bold",
+      offset: (sent[0] ?? "").indexOf("- found one") + 8,
+      length: 3,
+    },
   ]);
   await sendDigest(m, post(), at(20 + 24));
   expect(sent).toHaveLength(1);
