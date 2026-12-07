@@ -61,6 +61,7 @@ import {
   placeOf,
   type Run,
   registerKeys,
+  runPageCommand,
 } from "./keyboard.ts";
 import { ROUTINES_LOG } from "./keys.ts";
 import { openPalette } from "./palette.ts";
@@ -186,10 +187,18 @@ export function routinesPage(
   main.className = "part routines";
   log.className = "part routines routines-log";
   root.replaceChildren(main, log);
-  const kept = readKept(start.saved ?? start.memory);
+  // An address with a hash, as a link to /routines/log has, says which part
+  // has the keys, and its log book starts afresh.
+  const linked = start.address.hash !== "";
   const hash = new URLSearchParams(start.address.hash.slice(1));
-  let part: Part = hash.get("part") === "log" ? "log" : kept.part;
-  if (start.address.hash) setAddress(root, start.address.pathname);
+  const kept: Kept = linked
+    ? { part: hash.get("part") === "log" ? "log" : "main", log: undefined }
+    : readKept(start.saved ?? start.memory);
+  let part = kept.part;
+  if (linked) {
+    setAddress(root, start.address.pathname);
+    remember(root, kept);
+  }
 
   const state = (): Kept => ({ part, log: placeOf(log) });
   const keep = () => remember(root, state());
@@ -228,6 +237,7 @@ export function routinesPage(
         hasKeys: () => part === "log",
         stepPart,
         keep,
+        main,
       }),
     handle: { snapshot: state, restored: Promise.resolve() },
   };
@@ -243,7 +253,7 @@ function mountLogBook(
   signal: AbortSignal,
   first: string | null,
   place: Place | undefined,
-  part: PartKeys & { keep(): void },
+  part: PartKeys & { keep(): void; main: HTMLElement },
 ): LogBook {
   /**
    * The entries that were new when the log book showed them first. They
@@ -630,7 +640,8 @@ function mountLogBook(
     "wrong-result": () => wrong(),
     "undo-change": () => void undo(),
     reload: () => void reloadRoutines(signal),
-    overview: () => go(root, "/"),
+    // As the page's own q: from an opened routine to the Ledger.
+    quit: () => runPageCommand(part.main, "quit"),
     pins: openAllPins,
     "list-notes": openAllNotes,
   };
@@ -667,6 +678,7 @@ function mountLogBook(
       const row = target.closest<HTMLElement>(".entry");
       if (!row?.dataset.key) return;
       select(row.dataset.key);
+      part.keep();
       const line = selectedLine();
       const button = target.closest<HTMLElement>("button");
       if (!line || !button) return;
@@ -677,6 +689,20 @@ function mountLogBook(
       else if (button.dataset.act === "undo-change") void undo(line);
     },
     { signal },
+  );
+
+  // The frame keeps only the place of the page's own part, so the log book
+  // keeps its scroll in the window's memory as it goes.
+  let frame = 0;
+  root.addEventListener(
+    "scroll",
+    () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!signal.aborted) part.keep();
+      });
+    },
+    { passive: true, signal },
   );
 
   function show(): void {
@@ -692,6 +718,7 @@ function mountLogBook(
       select(undefined);
       root.scrollTop = 0;
       show();
+      part.keep();
     },
     changed(change) {
       if (change?.type === "routines" || change?.type === "agents") show();

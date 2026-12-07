@@ -785,6 +785,9 @@ const PAGE_OVERRIDES: Partial<
   routines: {
     quit: { mx: "routine-quit", section: "Routines" },
   },
+  "routines-log": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },

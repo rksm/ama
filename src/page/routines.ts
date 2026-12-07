@@ -159,12 +159,23 @@ export function openRoutines(
     // The log book's old address, /routines/log (logAddress), which
     // messages, the run pages, the history, and saved layouts name, goes on
     // in place to the Ledger with the log book's keys.
+    // The frame mounts its other windows first, with their reload snapshot.
     if (start.address.pathname !== "/routines") {
       hash.set("part", "log");
-      replaceIn(pageRoot, `/routines#${hash}`);
+      queueMicrotask(() => {
+        if (!signal.aborted) replaceIn(pageRoot, `/routines#${hash}`);
+      });
       return { snapshot: () => undefined, restored: Promise.resolve() };
     }
     const parts = routinesPage(pageRoot, signal, start);
+    // A link starts the Ledger's cursor on its #routine=, or else on none,
+    // and the log book then shows every routine.
+    const routine = hash.get("routine");
+    const place = start.address.hash
+      ? routine
+        ? { selected: routine, scrollY: 0 }
+        : undefined
+      : start.place;
     // The Ledger's part is the root of its markup and its keys.
     const root = parts.main;
     root.innerHTML = MARKUP;
@@ -280,7 +291,7 @@ export function openRoutines(
       root,
       {
         table: ROUTINES,
-        place: start.place,
+        place,
         run: RUN,
         items: "#rows .routine[data-key]",
         // The log book follows the cursor.
@@ -289,10 +300,7 @@ export function openRoutines(
       },
       signal,
     );
-    const routine = hash.get("routine");
-    const log: LogBook = parts.logBook(
-      routine ?? start.place?.selected ?? null,
-    );
+    const log: LogBook = parts.logBook(place?.selected ?? null);
     bindKeys(savedKeys("routines"), savedKeys("palette"));
     showCommandKeys();
 

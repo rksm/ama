@@ -4103,7 +4103,9 @@ export function runPageCommand(
   command: string,
   arg?: PrefixArg,
 ): boolean {
-  const page = pages.find((p) => p.root === root || root.contains(p.root));
+  const page =
+    pages.find((p) => p.root === root) ??
+    pages.find((p) => root.contains(p.root) && (p.page.hasKeys?.() ?? true));
   const act = page?.commands[command];
   if (!act) return false;
   act(arg);

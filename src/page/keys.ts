@@ -2882,7 +2882,11 @@ export const ROUTINES_LOG = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
-      { name: "overview", label: "Open overview", keys: ["q"] },
+      {
+        name: "quit",
+        label: "Go back: to the Ledger, or from it to the overview",
+        keys: ["q"],
+      },
       HELP,
     ],
   },

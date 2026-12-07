@@ -642,7 +642,10 @@ export const routineKey = (r: { machine: string; name: string }) =>
 export const routineAddress = (r: { machine: string; name: string }) =>
   `/routines/${encodeURIComponent(r.machine)}/${encodeURIComponent(r.name)}`;
 
-/** The log book's page: of one routine, or of all with null. */
+/**
+ * The log book of one routine, or of all with null: the Routines page with
+ * the log book's keys, at the log book's old address, which messages name.
+ */
 export const logAddress = (key: string | null) =>
   key === null
     ? "/routines/log"

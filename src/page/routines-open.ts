@@ -637,6 +637,7 @@ export function openRoutine(
       bindKeys,
       moveSelection,
       recenter,
+      select,
       selectedItem,
       showCommandKeys,
       updateSelection,
@@ -659,6 +660,10 @@ export function openRoutine(
       "click",
       (e) => {
         const target = e.target as Element;
+        // The document's listener selected nothing here while the log book
+        // had the keys, which this click took (routines-log.ts).
+        const line = target.closest<HTMLElement>(".line[data-key]");
+        if (line) select(line.dataset.key);
         const button = target.closest<HTMLElement>("button[data-act]");
         // A click on an event shows or folds its line, but not one that
         // selects text in the line.

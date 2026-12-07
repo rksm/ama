@@ -213,6 +213,38 @@ test("s-f and s-b step between the parts side by side, s-n and s-p stacked, and 
   }
 });
 
+test("the window keeps the log book's keys and place while it shows another buffer, and an opened routine's log book shows its routine, with q back to the Ledger", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    await js(
+      `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
+    );
+    await press("s-n n n");
+    const entry = await keysOf(`${LOG} .selected`);
+    expect(entry).toHaveLength(1);
+    await press("C-x <left>");
+    await until(`document.querySelector(".window.active > .overview")`);
+    await press("C-x <right>");
+    await until(`document.querySelector("${LOG} #rows .entry.selected")`);
+    expect(await active()).toContain("routines-log");
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+    expect(await keysOf(`${LOG} .selected`)).toEqual(entry);
+
+    await press("s-p RET");
+    await until(`document.querySelector("${OPENED} #title")`);
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
+    );
+    await press("s-n");
+    expect(await active()).toContain("routines-log");
+    await press("q");
+    await until(`document.querySelector(".window.active ${LEDGER}")`);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("/routines/log lands on the Routines page with the log book's keys, and #routine= puts the Ledger's cursor on its routine", async () => {
   await load(new URL("routines/log#routine=local/bike-watch", base).href);
   await until(`document.querySelector("${LEDGER} #rows .routine.selected")`);
@@ -250,6 +282,10 @@ test("/routines/log lands on the Routines page with the log book's keys, and #ro
       `JSON.parse(sessionStorage.getItem("ama-layout")).children[1].node.address`,
     ),
   ).toBe("/routines");
+  // Without #routine=, as the digest's link, the log book shows every routine.
+  expect(await text(`.window[data-window="2"] ${LOG} #scope`)).toBe(
+    "all routines",
+  );
 });
 
 test("the × of the Ledger's notice dismisses a machine's error until it changes", async () => {
@@ -331,6 +367,8 @@ test("the overview heads the run that waits and hides the other, and its segment
 });
 
 test("a in the log book answers a run's question in place, and RET opens the run", async () => {
+  // Stacked, so that s-n steps into the log book.
+  await setWidth(900);
   await routinesPage();
   await press("s-n");
   expect(await active()).toContain("routines-log");
@@ -393,6 +431,8 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
 });
 
 test("w on a result opens its correction, which goes to the run by default, and u undoes a Learned change", async () => {
+  // Stacked, so that s-n steps into the log book.
+  await setWidth(900);
   await routinesPage();
   await press("s-n");
   expect(await active()).toContain("routines-log");
