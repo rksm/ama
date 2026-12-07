@@ -233,6 +233,85 @@ test("s-f and s-b step between the parts side by side, s-n and s-p stacked, and 
   }
 });
 
+test("a drag of the divider between the parts resizes them, the part with the keys keeps them, a reload keeps the size, and a double click puts it back at 2:3", async () => {
+  await setWidth(1400);
+  try {
+    await routinesPage();
+    const DIVIDER = `document.querySelector(".window.active .part-divider")`;
+    const size = (part: string, side: "width" | "height") =>
+      js<number>(
+        `document.querySelector(".window.active ${part}").getBoundingClientRect().${side}`,
+      );
+    /** The Ledger's share of the two parts. */
+    const share = async (side: "width" | "height" = "width") => {
+      const ledger = await size(LEDGER, side);
+      return ledger / (ledger + (await size(LOG, side)));
+    };
+    const middle = () =>
+      js<{ x: number; y: number }>(
+        `(() => { const b = ${DIVIDER}.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+      );
+    const mouse = (
+      type: "mousePressed" | "mouseMoved" | "mouseReleased",
+      x: number,
+      y: number,
+      clickCount = 1,
+    ) =>
+      cdp("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount,
+      });
+    async function drag(dx: number) {
+      const { x, y } = await middle();
+      await mouse("mousePressed", x, y);
+      await mouse("mouseMoved", x + dx / 2, y);
+      await mouse("mouseMoved", x + dx, y);
+      await mouse("mouseReleased", x + dx, y);
+    }
+
+    expect(await share()).toBeCloseTo(0.4, 1);
+    const attribute = (name: string) =>
+      js<string>(`${DIVIDER}.getAttribute("${name}")`);
+    expect(await attribute("role")).toBe("separator");
+    expect(await attribute("aria-orientation")).toBe("vertical");
+    await press("s-f");
+    await drag(200);
+    const dragged = await share();
+    expect(dragged).toBeGreaterThan(0.5);
+    expect(await active()).toContain("routines-log");
+    // The Ledger keeps 480 px.
+    await drag(-500);
+    expect(await size(LEDGER, "width")).toBeGreaterThanOrEqual(480);
+    await drag(200);
+    const kept = await share();
+
+    await js("location.reload()");
+    await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+    await until(`${DIVIDER}?.classList.contains("row")`);
+    expect(await share()).toBeCloseTo(kept, 2);
+
+    // Stacked, the divider lies across, with a share of its own.
+    await setWidth(900);
+    expect(await attribute("aria-orientation")).toBe("horizontal");
+    expect(await share("height")).toBeCloseTo(0.4, 1);
+
+    await setWidth(1400);
+    const { x, y } = await middle();
+    await mouse("mousePressed", x, y);
+    await mouse("mouseReleased", x, y);
+    await mouse("mousePressed", x, y, 2);
+    await mouse("mouseReleased", x, y, 2);
+    expect(await share()).toBeCloseTo(0.4, 1);
+  } finally {
+    await js(`localStorage.removeItem("ama-routines-split")`);
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
 test("the window keeps the log book's keys and place while it shows another buffer, and an opened routine's log book shows its routine, with q back to the Ledger", async () => {
   await setWidth(900);
   try {

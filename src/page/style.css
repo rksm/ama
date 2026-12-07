@@ -312,31 +312,35 @@ html {
 }
 /* A divider between two windows, which a drag moves (frame.ts). Its line
    is 1 px, and the drag takes 3 px more on either side of it. It stays
-   under the frame's own overlays, such as the echo area. */
+   under the frame's own overlays, such as the echo area. The divider
+   between a Routines page's parts (.part-divider, routines-log.ts) looks
+   the same, and routines.css lays it out. */
 .window-divider {
   position: absolute;
+}
+:is(.window-divider, .part-divider) {
   z-index: 1;
   touch-action: none;
 }
-.window-divider.row {
+:is(.window-divider, .part-divider).row {
   width: 7px;
   margin-left: -3px;
   cursor: col-resize;
 }
-.window-divider.column {
+:is(.window-divider, .part-divider).column {
   height: 7px;
   margin-top: -3px;
   cursor: row-resize;
 }
-.window-divider::after {
+:is(.window-divider, .part-divider)::after {
   content: "";
   position: absolute;
   background: var(--edge);
 }
-.window-divider.row::after {
+:is(.window-divider, .part-divider).row::after {
   inset: 0 3px;
 }
-.window-divider.column::after {
+:is(.window-divider, .part-divider).column::after {
   inset: 3px 0;
 }
 .buffer {
