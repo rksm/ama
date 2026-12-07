@@ -388,7 +388,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
       soft: true,
       over: [
         {
-          key: `share claude ${weekOf(now)}`,
+          key: `share Claude, 7 days ${weekOf(now)}`,
           text: "the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
         },
       ],

@@ -533,7 +533,7 @@ const COMMANDS: Record<string, Command> = {
       // The next tick holds a hard routine that passed a limit; until then it warns no more.
       if (mode === "hard") record.over = [];
       return mode === "soft"
-        ? "Soft limits: past its runs per day, its dollars per week, or the machine's share, its runs go on, and you hear of it once."
+        ? "Soft limits: past its runs per day, its dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest."
         : "Hard limits: its runs per day, its dollars per week, and the machine's share hold it.";
     });
   },

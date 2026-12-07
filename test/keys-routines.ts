@@ -485,7 +485,7 @@ test("the Ledger marks a soft routine and names the limit that it passed, and t 
   if (mail?.record)
     mail.record.over = [
       {
-        key: "share claude",
+        key: "share Claude, 7 days",
         text: "the machine's routines took 31.0% of Claude, 7 days, their share is 30%",
       },
     ];

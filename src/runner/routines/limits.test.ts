@@ -110,16 +110,22 @@ test("the first limit that a routine reached is the reason it waits", () => {
 
 test("soft limits warn of each counted limit that a routine passed, and let it run", () => {
   const codex = { provider: "codex", name: "Codex, 7 days", share: 0.12 };
+  const opus = { provider: "claude", name: "Claude, 7 days, Opus", share: 0.2 };
   const passed = { ...use, runs: 4, dollars: 2.5 };
-  const shares = { ...known, shares: [...known.shares, codex] };
+  const shares = { ...known, shares: [...known.shares, codex, opus] };
   expect(runLimit(settings, passed, shares, 10, true)).toEqual({
     limit: null,
     over: [
       { key: "runs 2026-12-06", text: "4 of 3 runs today" },
       { key: "dollars 2026-11-30", text: "$2.50 of $2.00 this week" },
       {
-        key: "share codex 2026-11-30",
+        key: "share Codex, 7 days 2026-11-30",
         text: "the machine's routines took 12.0% of Codex, 7 days, their share is 10%",
+      },
+      // Each week of a pool tells by itself.
+      {
+        key: "share Claude, 7 days, Opus 2026-11-30",
+        text: "the machine's routines took 20.0% of Claude, 7 days, Opus, their share is 10%",
       },
     ],
   });

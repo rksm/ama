@@ -104,7 +104,8 @@ export function runLimit(
   for (const pool of known.shares)
     if (counted(pool.share * 100, share))
       over.push({
-        key: `share ${pool.provider} ${use.week}`,
+        // A pool has more than one week, such as Claude's and its Opus's.
+        key: `share ${pool.name} ${use.week}`,
         text: `the machine's routines took ${(pool.share * 100).toFixed(1)}% of ${pool.name}, their share is ${share}%`,
       });
   if (!soft) return { limit: over[0]?.text ?? null, over: [] };
