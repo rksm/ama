@@ -154,3 +154,22 @@ test("the table: each routine's span and all time, the costliest in the span fir
   const onlyStorm = { ...DEFAULT_FILTER, only: { machine: ["storm"] } };
   expect(routineLines(routines, week, all, onlyStorm)).toHaveLength(1);
 });
+
+test("two removed routines of one name, removed the same day, count apart", () => {
+  const removed = (at: number, dollars: number): RoutineStatsJson => ({
+    name: "mail",
+    machine: "storm",
+    state: "removed",
+    removed: at,
+    calls: [[now - DAY, "run", "sonnet", dollars]],
+    runs: [],
+    failedChecks: [],
+    events: [],
+    marks: [],
+  });
+  const gone = [removed(now - 2 * HOUR, 1), removed(now - HOUR, 2)];
+  const all = selectRoutineRows(readRoutineRows(gone), DEFAULT_FILTER, null);
+  const lines = routineLines(gone, all, all, DEFAULT_FILTER);
+  expect(new Set(lines.map((l) => l.key)).size).toBe(2);
+  expect(lines.map((l) => l.total).sort()).toEqual([1, 2]);
+});

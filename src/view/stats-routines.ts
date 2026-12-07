@@ -87,13 +87,16 @@ export interface RoutineStatsJson {
 
 /**
  * A routine's key in the rows: <machine>/<name> (routineKey), and for a
- * removed routine with the day of its removal, so a later routine of its
- * name counts apart.
+ * removed routine with the time of its removal, to the second, so that a
+ * later routine of its name, also one removed the same day, counts apart.
  */
-export const statsKey = (
+export function statsKey(
   r: Pick<RoutineStatsJson, "machine" | "name" | "removed">,
-) =>
-  `${r.machine}/${r.name}${r.removed === undefined ? "" : ` (removed ${dayOf(r.removed)})`}`;
+): string {
+  if (r.removed === undefined) return `${r.machine}/${r.name}`;
+  const time = new Date(r.removed).toTimeString().slice(0, 8);
+  return `${r.machine}/${r.name} (removed ${dayOf(r.removed)} ${time})`;
+}
 
 /** What GET /api/routines/stats answers: the routines of every machine, and the machines that failed. */
 export interface RoutinesStatsJson {
