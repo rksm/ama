@@ -2381,3 +2381,115 @@ test("remote server errorCount uses probe.serviceErrors and runner unit-error is
     ctx.status.stop();
   }
 });
+
+test("the routines' timer: rows from each probe, its log from the unit that the probe names, and notes", async () => {
+  const runs: string[][] = [];
+  let remoteRoutines: unknown = {
+    unit: "ama-routine-tick.service",
+    active: true,
+    lastAt: 1_699_999_990_000,
+    lastResult: "exit 1",
+    errors: 3,
+  };
+  const ctx = setup({
+    // The local machine has no timer.
+    probeLocal: async () => ({
+      platform: "linux",
+      load: null,
+      diskFreeBytes: null,
+      diskTotalBytes: null,
+      liveCurrent: null,
+      liveLastGood: null,
+      service: null,
+      processes: {},
+      runnerUnitErrors: {},
+      routines: null,
+    }),
+    remoteRun: async (args) => {
+      runs.push(args);
+      if (args[1] === "machine-status") {
+        return JSON.stringify({
+          platform: "linux",
+          load: null,
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+          liveCurrent: null,
+          liveLastGood: null,
+          service: null,
+          processes: {},
+          runnerUnitErrors: {},
+          routines: remoteRoutines,
+        });
+      }
+      return JSON.stringify({
+        entries: [
+          { ts: 1, level: "info", source: "journal", text: "errand: check" },
+        ],
+        hasMore: false,
+        nextBefore: null,
+        tailCursor: null,
+      } satisfies LogChunk);
+    },
+  });
+
+  // Before any probe, the log's read probes the machine for its unit.
+  const remote = (await (
+    await ctx.get("/api/status/logs/routines/agent-1")
+  ).json()) as LogChunk;
+  expect(remote.entries[0]?.text).toBe("errand: check");
+  expect(runs.at(-1)).toEqual([
+    "agent",
+    "service-log",
+    "--unit",
+    "ama-routine-tick.service",
+    "--json",
+    "--ansi",
+    "--lines",
+    "500",
+  ]);
+  const local = (await (
+    await ctx.get("/api/status/logs/routines/storm")
+  ).json()) as LogChunk;
+  expect(local.note).toContain("storm has no routines' timer");
+
+  const snap = (await (
+    await ctx.get("/api/status?probe=1")
+  ).json()) as StatusSnapshot;
+  expect(snap.routines).toEqual([
+    {
+      machine: "storm",
+      local: true,
+      unit: null,
+      active: false,
+      lastAt: null,
+      lastResult: null,
+      errorCount: 0,
+      logLink: "ama:log:routines:storm",
+    },
+    {
+      machine: "agent-1",
+      local: false,
+      unit: "ama-routine-tick.service",
+      active: true,
+      lastAt: 1_699_999_990_000,
+      lastResult: "exit 1",
+      errorCount: 3,
+      logLink: "ama:log:routines:agent-1",
+    },
+  ]);
+
+  // Older ama leaves the field out, and a unit name that is none is refused:
+  // no row, and the log says why.
+  for (const routines of [undefined, { unit: "a b; rm -rf ~", active: true }]) {
+    remoteRoutines = routines;
+    ctx.advanceTime(60_000);
+    const older = (await (
+      await ctx.get("/api/status?probe=1")
+    ).json()) as StatusSnapshot;
+    expect(older.routines.map((r) => r.machine)).toEqual(["storm"]);
+    const note = (await (
+      await ctx.get("/api/status/logs/routines/agent-1")
+    ).json()) as LogChunk;
+    expect(note.note).toContain("agent-1 runs older ama");
+  }
+});

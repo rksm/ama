@@ -67,10 +67,12 @@ import {
   type MachineProbe,
   type PageLogBatchItem,
   type ProcessMetrics,
+  type RoutinesProbe,
   type RunnerLogSource,
   type ServerLogSource,
   type StatusClientInfo,
   type StatusMachineInfo,
+  type StatusRoutinesInfo,
   type StatusRunnerInfo,
   type StatusRunnersPage,
   type StatusServerInfo,
@@ -776,6 +778,7 @@ interface StatusSubscriber {
 type ParsedLogTarget =
   | { kind: "runner"; machine: string; id: string }
   | { kind: "server"; machine: string }
+  | { kind: "routines"; machine: string }
   | { kind: "watch"; machine: string }
   | { kind: "live"; machine: string }
   | { kind: "app"; id: string }
@@ -963,6 +966,7 @@ export class StatusService {
 
     const machines = this.buildMachines(liveCurrent, liveLastGood);
     const servers = this.buildServers(localProbe);
+    const routines = this.buildRoutines();
     const clients = this.buildClients();
     const subsystems = this.buildSubsystems(localProbe);
     const openRunners = this.buildOpenRunners();
@@ -987,6 +991,7 @@ export class StatusService {
       issues,
       servers,
       machines,
+      routines,
       clients,
       subsystems,
       runners,
@@ -1701,6 +1706,39 @@ export class StatusService {
         return this.readRemoteServiceLog(target, { lines, before });
       }
 
+      case "routines": {
+        const sourceErr = rejectUnexpectedSource(sourceParam, "routines");
+        if (sourceErr) return sourceErr;
+        const target = findMachine(this.opts.targets, targetSpec.machine);
+        if (!target) {
+          return errorResponse(404, `no such machine ${targetSpec.machine}`);
+        }
+        if (before !== null) {
+          const cursorErr = validateServerCursor(
+            "journal",
+            target.ssh !== null,
+            before,
+          );
+          if (cursorErr) return errorResponse(400, cursorErr);
+        }
+        const offline = this.offlineResponse(target);
+        if (offline) return offline;
+        const routines = await this.routinesProbe(target);
+        if (!routines) return noteChunk(routinesNote(target, routines));
+        if (target.ssh === null) {
+          return readServiceLog(routines.unit, this.env, {
+            lines,
+            before,
+            ansi: true,
+          });
+        }
+        return this.readRemoteServiceLog(target, {
+          lines,
+          before,
+          unit: routines.unit,
+        });
+      }
+
       case "watch": {
         const sourceErr = rejectUnexpectedSource(sourceParam, "watch");
         if (sourceErr) return sourceErr;
@@ -1837,13 +1875,14 @@ export class StatusService {
 
   private async readRemoteServiceLog(
     target: Target,
-    opts: { lines: number; before: string | null },
+    opts: { lines: number; before: string | null; unit?: string },
   ): Promise<LogChunk> {
     const client = this.opts.machines.get(target.id);
     if (!client) throw new Error(`no client for ${target.label}`);
     const args = [
       "agent",
       "service-log",
+      ...(opts.unit ? ["--unit", opts.unit] : []),
       "--json",
       "--ansi",
       "--lines",
@@ -1923,12 +1962,12 @@ export class StatusService {
     }
   }
 
-  private streamLog(
+  private async streamLog(
     req: Request,
     server: Pick<Server<undefined>, "timeout">,
     targetSpec: ParsedLogTarget,
     params: URLSearchParams,
-  ): Response {
+  ): Promise<Response> {
     // Prefer Last-Event-ID over ?after= so browser EventSource auto-reconnects
     // (which reuse the original ?after= URL) advance from the last delivered id.
     const lastEventId = req.headers.get("last-event-id");
@@ -2100,6 +2139,62 @@ export class StatusService {
             args: [
               "agent",
               "service-log",
+              "--follow",
+              "--json",
+              "--ansi",
+              ...(after ? ["--after", after] : []),
+            ],
+          };
+        }
+        break;
+      }
+
+      case "routines": {
+        const sourceErr = rejectUnexpectedSource(sourceParam, "routines");
+        if (sourceErr) return sourceErr;
+        const target = findMachine(this.opts.targets, targetSpec.machine);
+        if (!target) {
+          return errorResponse(404, `no such machine ${targetSpec.machine}`);
+        }
+        if (after !== null) {
+          const err = validateServerCursor(
+            "journal",
+            target.ssh !== null,
+            after,
+          );
+          if (err) return errorResponse(400, err);
+        }
+        const offline = this.offlineResponse(target);
+        if (offline) return offline;
+        const routines = await this.routinesProbe(target);
+        if (!routines) {
+          setup = { kind: "note-only", note: routinesNote(target, routines) };
+        } else if (target.ssh === null) {
+          setup = {
+            kind: "local-follow",
+            run: (onEntry, signal) =>
+              followServiceLog(
+                routines.unit,
+                this.env,
+                { after, ansi: true },
+                onEntry,
+                signal,
+              ),
+          };
+        } else {
+          const client = this.opts.machines.get(target.id);
+          if (!client) {
+            return errorResponse(404, `no client for ${target.label}`);
+          }
+          setup = {
+            kind: "remote-follow",
+            target,
+            client,
+            args: [
+              "agent",
+              "service-log",
+              "--unit",
+              routines.unit,
               "--follow",
               "--json",
               "--ansi",
@@ -2799,6 +2894,46 @@ export class StatusService {
       });
     }
     return servers;
+  }
+
+  /**
+   * The machine's routines' timer as its probe knows it, which names the
+   * tick's unit: null where it has none, and undefined for older ama. A
+   * machine that no probe reached yet, as before /status opens, gets one.
+   */
+  private async routinesProbe(
+    target: Target,
+  ): Promise<RoutinesProbe | null | undefined> {
+    if (!this.probes.get(target.id)?.probe) {
+      if (target.ssh === null) await this.probeLocalTarget(target);
+      else await this.probeRemoteTarget(target);
+    }
+    return this.probes.get(target.id)?.probe?.routines;
+  }
+
+  /** The routines' timer of each reachable machine whose probe knows it (ROUTINES.org, "The tick's log"). */
+  private buildRoutines(): StatusRoutinesInfo[] {
+    const stateTargets = new Map(
+      this.opts.store.state().targets.map((t) => [t.id, t]),
+    );
+    return this.opts.targets.flatMap((target) => {
+      const local = target.ssh === null;
+      if (!local && stateTargets.get(target.id)?.status !== "online") return [];
+      const routines = this.probes.get(target.id)?.probe?.routines;
+      if (routines === undefined) return [];
+      return [
+        {
+          machine: target.label,
+          local,
+          unit: routines?.unit ?? null,
+          active: routines?.active ?? false,
+          lastAt: routines?.lastAt ?? null,
+          lastResult: routines?.lastResult ?? null,
+          errorCount: routines?.errors ?? 0,
+          logLink: logLink({ kind: "routines", machine: target.label }),
+        },
+      ];
+    });
   }
 
   private buildClients(): StatusClientInfo[] {
@@ -3608,7 +3743,12 @@ function parseLogPathname(pathname: string): ParsedLogRequest | Response {
   }
   const arg = segments[1] as string;
 
-  if (kind === "server" || kind === "watch" || kind === "live") {
+  if (
+    kind === "server" ||
+    kind === "routines" ||
+    kind === "watch" ||
+    kind === "live"
+  ) {
     return { target: { kind, machine: arg }, action };
   }
   if (kind === "app" || kind === "page") {
@@ -3715,6 +3855,24 @@ function validateServerCursor(
 
 function isCursorError(err: unknown): boolean {
   return err instanceof Error && /invalid .*cursor/i.test(err.message);
+}
+
+/** A log chunk with no entries, only a quiet note. */
+function noteChunk(note: string): LogChunk {
+  return {
+    entries: [],
+    hasMore: false,
+    nextBefore: null,
+    tailCursor: null,
+    note,
+  };
+}
+
+/** Why a machine shows no tick's log: it has no routines' timer, or runs older ama. */
+function routinesNote(target: Target, routines: null | undefined): string {
+  return routines === null
+    ? `${target.label} has no routines' timer: services.all-my-agents.routines is off there`
+    : `${target.label} runs older ama or did not answer; ${OLD_REMOTE_NOTE}`;
 }
 
 /** Matches CLI usage/missing-command errors from an older remote `ama` (not JSON parse errors). */
@@ -4011,6 +4169,27 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
         ? Math.floor(parsed.serviceErrors)
         : undefined;
 
+    // The unit goes back to the machine as service-log's --unit.
+    const r = parsed.routines;
+    const routines: RoutinesProbe | null | undefined =
+      r === null
+        ? null
+        : isPlainRecord(r) &&
+            typeof r.unit === "string" &&
+            isUnitName(r.unit) &&
+            typeof r.active === "boolean"
+          ? {
+              unit: r.unit,
+              active: r.active,
+              lastAt: parseOptionalNullableNumber(r.lastAt) ?? null,
+              lastResult: parseOptionalNullableString(r.lastResult) ?? null,
+              errors:
+                typeof r.errors === "number" && r.errors >= 0
+                  ? Math.floor(r.errors)
+                  : 0,
+            }
+          : undefined;
+
     return {
       platform: parsed.platform,
       load,
@@ -4023,9 +4202,19 @@ function parseMachineProbe(stdout: string): MachineProbe | null {
       runnerUnitErrors,
       ...(runnerUnitErrorAt ? { runnerUnitErrorAt } : {}),
       ...(serviceErrors !== undefined ? { serviceErrors } : {}),
+      ...(routines !== undefined ? { routines } : {}),
     };
   } catch {
     return null;
+  }
+}
+
+function isUnitName(unit: string): boolean {
+  try {
+    checkUnitName(unit);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -4042,6 +4231,7 @@ function logFileSlug(target: ParsedLogTarget, source: string | null): string {
       parts.push(clean(target.machine));
       if (source) parts.push(clean(source));
       break;
+    case "routines":
     case "watch":
     case "live":
       parts.push(clean(target.machine));
