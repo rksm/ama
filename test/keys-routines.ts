@@ -19,6 +19,7 @@ import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
 import { WAITING_RUNS } from "../src/view/view.ts";
 import {
   cdp,
+  focused,
   js,
   keysOf,
   load,
@@ -345,6 +346,202 @@ test("the window keeps the log book's keys and place while it shows another buff
     expect(await active()).toContain("routines-log");
     await press("q");
     await until(`document.querySelector(".window.active ${LEDGER}")`);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("each move of the log book's selection shows the whole entry under its head: M-< with the first day's heading, M-> at the very bottom, and a click", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    // The first move selects the first entry.
+    await press("s-n n");
+    const part = `document.querySelector("${LOG}")`;
+    expect(
+      await js<boolean>(`${part}.scrollHeight > ${part}.clientHeight + 300`),
+    ).toBe(true);
+    /** Whether the selected entry shows whole between the head and the echo area's room at the bottom, or its top under the head. */
+    const shows = () =>
+      js<boolean>(`(() => {
+        const part = ${part};
+        const head = part.querySelector(".top").getBoundingClientRect().bottom;
+        const bottom = part.getBoundingClientRect().top + part.clientHeight - 48;
+        const entry = part.querySelector("#rows .entry.selected").getBoundingClientRect();
+        return entry.top >= head - 1 && (entry.bottom <= bottom + 1 || Math.abs(entry.top - head) <= 1);
+      })()`);
+    const scrollTop = () => js<number>(`${part}.scrollTop`);
+    const bottomGap = () =>
+      js<number>(
+        `${part}.scrollHeight - ${part}.clientHeight - ${part}.scrollTop`,
+      );
+
+    await press("M->");
+    expect(await shows()).toBe(true);
+    expect(await bottomGap()).toBeLessThan(1);
+    for (let i = 0; i < 16; i++) {
+      await press("p");
+      expect(await shows()).toBe(true);
+    }
+    await press("M-<");
+    expect(await shows()).toBe(true);
+    expect(await scrollTop()).toBe(0);
+    for (let i = 0; i < 16; i++) {
+      await press("n");
+      expect(await shows()).toBe(true);
+    }
+    // A click on an entry that stands half under the head shows all of it.
+    await js(`(() => {
+      const part = ${part};
+      const head = part.querySelector(".top").getBoundingClientRect().bottom;
+      const entry = [...part.querySelectorAll("#rows .entry:not(.selected)")].at(-4);
+      part.scrollTop += entry.getBoundingClientRect().top - head + 10;
+      entry.querySelector(".txt").click();
+    })()`);
+    expect(await shows()).toBe(true);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("/ in the log book filters its entries by every word, the head counts them, RET leaves the field, ESC empties it, × clears it, and a reload keeps it", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    const entries = `${LOG} #rows .entry`;
+    const count = () =>
+      js<number>(`document.querySelectorAll("${entries}").length`);
+    const all = await count();
+    const filter = () =>
+      js<string>(`document.querySelector("${LOG} #filter").value`);
+    await press("s-n /");
+    expect(await focused()).toBe("filter");
+    // Words apart by spaces, without regard to case, in the routine's name and the entry's text.
+    await type("MAIL 4c1d7b2");
+    await until(`document.querySelectorAll("${entries}").length === 1`);
+    expect(await text(entries)).toContain("Learned");
+    // The buttons name their keys after the filter's render too.
+    expect(await text(`${entries} kbd[data-key="undo-change"]`)).toBe("u");
+    expect(
+      await js<number>(`document.querySelectorAll("${LOG} #rows .day").length`),
+    ).toBe(1);
+    expect(await text(`${LOG} #matches`)).toBe(`1 of ${all} match`);
+    expect(
+      await js<boolean>(
+        `document.querySelector("${LOG} #clear-filter").checkVisibility()`,
+      ),
+    ).toBe(true);
+    await press("RET");
+    expect(await focused()).not.toBe("filter");
+    expect(await active()).toContain("routines-log");
+
+    await js("location.reload()");
+    await until(`document.querySelector("${entries}")`);
+    expect(await filter()).toBe("MAIL 4c1d7b2");
+    expect(await count()).toBe(1);
+
+    // A word that only the Learned entry's unfolded diff holds matches
+    // nothing: the filter reads what an entry shows without its diff.
+    await press("/");
+    await type("insurance");
+    await until(`!document.querySelector("${entries}")`);
+    await press("ESC");
+    await type("nothing-holds-this");
+    await until(`!document.querySelector("${entries}")`);
+    expect(await text(`${LOG} #rows .empty`)).toBe(
+      "No entry matches “nothing-holds-this”.",
+    );
+    // ESC empties the field first, and then leaves it.
+    await press("ESC");
+    expect(await filter()).toBe("");
+    expect(await count()).toBe(all);
+    expect(await text(`${LOG} #matches`)).toBe("");
+    await press("ESC");
+    expect(await focused()).not.toBe("filter");
+
+    // The × clears it by a click.
+    await press("/");
+    await type("bike quiet");
+    await until(`document.querySelectorAll("${entries}").length < ${all}`);
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll("${entries}")].every((e) => /bike.*quiet/i.test(e.textContent))`,
+      ),
+    ).toBe(true);
+    await js(`document.querySelector("${LOG} #clear-filter").click()`);
+    expect(await filter()).toBe("");
+    expect(await count()).toBe(all);
+    expect(
+      await js<boolean>(
+        `document.querySelector("${LOG} #clear-filter").checkVisibility()`,
+      ),
+    ).toBe(false);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
+});
+
+test("the log book's scope switches between the selected routine and all routines by a click, t a, and the palette, names each entry's routine, and the window keeps it", async () => {
+  await setWidth(900);
+  try {
+    await routinesPage();
+    const scope = () => text(`${LOG} #scope`);
+    /** Whether each entry names its routine. */
+    const named = () =>
+      js<boolean>(
+        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
+      );
+    await js(
+      `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
+    );
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
+    );
+    await js(`document.querySelector("${LOG} #scope").click()`);
+    expect(await scope()).toBe("all routines");
+    expect(await active()).toContain("routines-log");
+    expect(await text(`${LOG} #rows`)).toContain("mail-filer");
+    expect(await named()).toBe(true);
+    // The log book no longer follows the Ledger's cursor, but a switch back
+    // shows the routine that it is on now.
+    await press("s-p n");
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/infra-guard"]);
+    expect(await scope()).toBe("all routines");
+    // t a works from the Ledger too, which keeps the keys.
+    await press("t a");
+    expect(await scope()).toBe("local/infra-guard");
+    expect(await active()).not.toContain("routines-log");
+
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type("routine-log-toggle-all");
+    await press("RET");
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
+    );
+    await js("location.reload()");
+    await until(`document.querySelector("${LOG} #rows .entry")`);
+    expect(await scope()).toBe("all routines");
+    await setWidth(420);
+    expect(await named()).toBe(true);
+    // An older entry's time, as "Tue 1 Dec 04:58", ends before its "who".
+    expect(
+      await js<boolean>(
+        `[...document.querySelectorAll("${LOG} #rows .entry:not(.quiet)")].every((e) => e.querySelector(".t").getBoundingClientRect().right <= e.querySelector(".who").getBoundingClientRect().left)`,
+      ),
+    ).toBe(true);
+    await setWidth(900);
+
+    // An opened routine's log book switches to all and back to its routine.
+    await load(new URL("routines/local/mail-filer", base).href);
+    await until(`document.querySelector("${OPENED} #title")`);
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/mail-filer"`,
+    );
+    await press("t a");
+    expect(await scope()).toBe("all routines");
+    await press("s-n t a");
+    expect(await scope()).toBe("local/mail-filer");
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
@@ -938,4 +1135,96 @@ test("an opened routine lists the events that wait and the newest decided, TAB a
   expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
   await press("RET");
   await until(`location.pathname.endsWith("/mail-filer-r31")`);
+});
+
+test("the log book folds a change's diff: TAB and RET show a fetched diff in colour, S-TAB folds and shows all, and the folds hold across a re-render", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  const changes = `${LOG} #rows .entry.k-change`;
+  await until(`document.querySelectorAll("${changes}").length === 2`);
+  // Run 31's commit, whose diff the entry does not carry, and the Learned
+  // entry, which carries its diff.
+  const ran = `${changes}:not(:has(b))`;
+  const learned = `${changes}:has(b)`;
+  const mark = (row: string) => text(`${row} .fold`);
+  const shows = (row: string) =>
+    `!!document.querySelector("${row} .diff .hljs-addition")`;
+  expect(await text(ran)).toContain("commit 9e0f2a1");
+  expect(await mark(ran)).toBe("▸");
+  expect(await js<boolean>(`!!document.querySelector("${ran} .diff")`)).toBe(
+    false,
+  );
+  expect(await mark(learned)).toBe("▾");
+  await until(shows(learned));
+
+  // A click on the run's entry gives the log book the keys and selects it;
+  // TAB fetches the diff and shows it with red and green lines.
+  await js(`document.querySelector("${ran}").click()`);
+  expect(await active()).toContain("routines-log");
+  await press("TAB");
+  await until(shows(ran));
+  expect(
+    await js<boolean>(
+      `!!document.querySelector("${ran} .diff .hljs-deletion")`,
+    ),
+  ).toBe(true);
+  expect(await mark(ran)).toBe("▾");
+  expect(await text(`${ran} .diff`)).toContain("+++ b/memory.md");
+  // The buttons name their keys after the fold's render too.
+  expect(await text(`${ran} kbd[data-key="undo-change"]`)).toBe("u");
+  await press("TAB");
+  await until(`!document.querySelector("${ran} .diff")`);
+  expect(await mark(ran)).toBe("▸");
+  // RET on an entry with a diff does what TAB does.
+  await press("RET");
+  await until(shows(ran));
+  expect(await js<string>("location.pathname")).toBe(
+    "/routines/local/mail-filer",
+  );
+
+  // S-TAB folds all, since all show, and then shows all.
+  const open = `document.querySelectorAll('${LOG} .entry .fold[aria-expanded="true"]').length`;
+  const all = await js<number>(
+    `document.querySelectorAll("${LOG} .entry .fold").length`,
+  );
+  await press("S-TAB");
+  await until(`${open} === 0`);
+  await press("S-TAB");
+  await until(`${open} === ${all}`);
+  await until(shows(ran));
+
+  // A change of the routines renders the log book anew, and the folds and
+  // the fetched diff stay: the run's shows, and the Learned one folded.
+  await js(`document.querySelector("${learned} .fold").click()`);
+  await until(`!document.querySelector("${learned} .diff")`);
+  await js(`document.querySelector("${ran}").dataset.probe = "old"`);
+  const view = backend.views.find((v) => v.name === "mail-filer");
+  view?.log.push({
+    at: Date.now(),
+    routine: "mail-filer",
+    kind: "you",
+    action: "run",
+    text: "Asked for a run now.",
+  });
+  await press("g");
+  await until(`!document.querySelector("${ran}[data-probe]")`);
+  expect(await text(`${LOG} #rows`)).toContain("Asked for a run now.");
+  expect(await js<boolean>(shows(ran))).toBe(true);
+  expect(await mark(learned)).toBe("▸");
+
+  // A new view fetches anew: a diff that fails to load says why, and the
+  // next show fetches it again.
+  await js("location.reload()");
+  await until(`document.querySelector("${ran} .fold")`);
+  await js(`document.querySelector("${ran}").click()`);
+  backend.fails = "ssh: no route to host";
+  try {
+    await press("TAB");
+    await until(
+      `document.querySelector("${ran} .detail")?.textContent.includes("did not load: ssh: no route to host")`,
+    );
+  } finally {
+    backend.fails = null;
+  }
+  await press("TAB TAB");
+  await until(shows(ran));
 });

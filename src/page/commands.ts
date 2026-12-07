@@ -614,6 +614,10 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "answer-entry": { mx: "routine-answer", section: "Routines" },
   "wrong-result": { mx: "routine-correct-result", section: "Routines" },
   "undo-change": { mx: "routine-undo-change", section: "Routines" },
+  "toggle-all-routines": {
+    mx: "routine-log-toggle-all",
+    section: "Routines",
+  },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
 

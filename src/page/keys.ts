@@ -953,6 +953,17 @@ export const SUB_AGENTS = {
   keys: ["t a"],
 } as const;
 
+/**
+ * The log book's switch between the selected routine and all routines
+ * (routines-log.ts). Both parts of the Routines page bind it: the list's
+ * and the opened routine's run the log book's.
+ */
+const TOGGLE_ALL_ROUTINES = {
+  name: "toggle-all-routines",
+  label: "Toggle log book between routine and all routines",
+  keys: ["t a"],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -2854,6 +2865,7 @@ export const ROUTINES = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
+      TOGGLE_ALL_ROUTINES,
       {
         name: "show-timer-log",
         label: "Show the routines' timer log of the row's machine",
@@ -2907,7 +2919,17 @@ export const ROUTINES_LOG = [
     title: "The entry",
     context: "list",
     commands: [
-      { name: "open-run", label: "Open run conversation", keys: ["RET"] },
+      { name: "open-run", label: "Open run or toggle diff", keys: ["RET"] },
+      {
+        name: "toggle-fold",
+        label: "Show or fold entry's diff",
+        keys: ["TAB"],
+      },
+      {
+        name: "toggle-fold-all",
+        label: "Show all entries' diffs (or fold all if all shown)",
+        keys: ["S-TAB"],
+      },
       {
         name: "answer-entry",
         label: "Answer question or script change",
@@ -2915,6 +2937,14 @@ export const ROUTINES_LOG = [
       },
       { name: "wrong-result", label: "Correct wrong result", keys: ["w"] },
       { name: "undo-change", label: "Undo change of routine", keys: ["u"] },
+    ],
+  },
+  {
+    title: "The log book",
+    context: "list",
+    commands: [
+      { name: "search", label: "Focus filter field", keys: ["/", "C-s"] },
+      TOGGLE_ALL_ROUTINES,
     ],
   },
   {
