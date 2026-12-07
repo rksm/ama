@@ -2384,6 +2384,7 @@ test("remote server errorCount uses probe.serviceErrors and runner unit-error is
 
 test("the routines' timer: rows from each probe, its log from the unit that the probe names, and notes", async () => {
   const runs: string[][] = [];
+  let localRoutines: unknown = null;
   let remoteRoutines: unknown = {
     unit: "ama-routine-tick.service",
     active: true,
@@ -2403,7 +2404,7 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
       service: null,
       processes: {},
       runnerUnitErrors: {},
-      routines: null,
+      routines: localRoutines as null,
     }),
     remoteRun: async (args) => {
       runs.push(args);
@@ -2477,6 +2478,19 @@ test("the routines' timer: rows from each probe, its log from the unit that the 
       logLink: "ama:log:routines:agent-1",
     },
   ]);
+
+  // A timer that came after the last probe, as by a deploy, counts at the next read.
+  localRoutines = {
+    unit: "ama-test-status-tick.service",
+    active: true,
+    lastAt: null,
+    lastResult: null,
+    errors: 0,
+  };
+  const later = (await (
+    await ctx.get("/api/status/logs/routines/storm")
+  ).json()) as LogChunk;
+  expect(later.note ?? "").not.toContain("no routines' timer");
 
   // Older ama leaves the field out, and a unit name that is none is refused:
   // no row, and the log says why.

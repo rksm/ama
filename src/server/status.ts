@@ -2899,15 +2899,16 @@ export class StatusService {
   /**
    * The machine's routines' timer as its probe knows it, which names the
    * tick's unit: null where it has none, and undefined for older ama. A
-   * machine that no probe reached yet, as before /status opens, gets one.
+   * probe without a timer, or none yet, as before /status opens, is
+   * probed again, since a deploy or a sync may have brought the timer.
    */
   private async routinesProbe(
     target: Target,
   ): Promise<RoutinesProbe | null | undefined> {
-    if (!this.probes.get(target.id)?.probe) {
-      if (target.ssh === null) await this.probeLocalTarget(target);
-      else await this.probeRemoteTarget(target);
-    }
+    const known = this.probes.get(target.id)?.probe?.routines;
+    if (known) return known;
+    if (target.ssh === null) await this.probeLocalTarget(target);
+    else await this.probeRemoteTarget(target);
     return this.probes.get(target.id)?.probe?.routines;
   }
 
