@@ -194,18 +194,21 @@ export function openRoutine(
       updateSelection();
     }
 
-    /** What became of a routine that its machine lists no more: a rename, a removal, or nothing known. */
+    /** What became of a routine that its machine lists no more, the newest first: a rename, a removal, or nothing known. */
     function goneText(): string {
-      const renamed = store.routines.routines.find(
-        (r) =>
-          r.machine === machine &&
-          r.record?.formerNames?.some((f) => f.name === name),
+      const renames = store.routines.routines.flatMap((r) =>
+        r.machine === machine
+          ? (r.record?.formerNames ?? [])
+              .filter((f) => f.name === name)
+              .map((f) => ({ view: r, at: f.until }))
+          : [],
       );
-      if (renamed)
-        return `${esc(name)} is now <a href="${esc(routineAddress(renamed))}">${esc(renamed.name)}</a>.`;
+      const renamed = renames.sort((a, b) => b.at - a.at)[0];
       const removed = store.routines.removed.findLast(
         (r) => r.machine === machine && r.name === name,
       );
+      if (renamed && renamed.at > (removed?.at ?? 0))
+        return `${esc(name)} is now <a href="${esc(routineAddress(renamed.view))}">${esc(renamed.view.name)}</a>.`;
       if (removed)
         return `${esc(name)} was removed ${esc(clock(removed.at, Date.now()))}${removed.commit ? ` in ${esc(removed.commit)}, which git can take back` : ""}. ama keeps its record aside on ${esc(machine)}, and its cost still counts on the stats page.`;
       return `No routine ${esc(name)} on ${esc(machine)}.`;
