@@ -360,9 +360,10 @@ async function finish(m: Machine, dir: string, move: Move): Promise<Moved> {
     if (record && record.name !== to) {
       record.formerNames = [
         ...(record.formerNames ?? []),
-        { name: from, runs: record.runs, until: now },
+        { name: from, runs: record.runs, since: record.namedSince, until: now },
       ];
       record.name = to;
+      record.namedSince = now;
       // "Talk to it" starts the keeper of the new name; the old keeper's
       // conversation stays as it is.
       record.keeper = null;

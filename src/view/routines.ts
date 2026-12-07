@@ -299,6 +299,12 @@ export interface RoutineRecord {
    */
   formerNames?: FormerName[];
   /**
+   * Since when the routine has its present name, when another routine had
+   * it before (nameFreedAt in src/runner/routines/store.ts), or since its
+   * last rename. Absent while the name was always its own (wasNamed).
+   */
+  namedSince?: number;
+  /**
    * When Robert removed the routine with `ama routine remove`, and the
    * commit that deleted its folder. Only a record that lies aside has it
    * (REMOVED in src/runner/routines/store.ts).
@@ -333,6 +339,8 @@ export interface FormerName {
   name: string;
   /** The newest run that started under it, 0 for none. */
   runs: number;
+  /** Since when the routine had it: the record's namedSince then. */
+  since?: number;
   /** When the rename ended it. */
   until: number;
 }
@@ -821,14 +829,8 @@ export const logAddress = (key: string | null) =>
     ? "/routines/log"
     : `/routines/log#routine=${encodeURIComponent(key)}`;
 
-/**
- * A routine's names over time: its name and former names from its record,
- * and since when its name is its own, when another routine had it before
- * (nameFreedAt in src/runner/routines/store.ts).
- */
-export type Named = Pick<RoutineRecord, "name" | "formerNames"> & {
-  since?: number;
-};
+/** A routine's names over time, from its record. */
+export type Named = Pick<RoutineRecord, "name" | "formerNames" | "namedSince">;
 
 /**
  * The ID of a routine's run's agent: <name>-r<n>, with the name that the
@@ -842,18 +844,22 @@ export function runAgentId(routine: Named, n: number): string {
 
 /**
  * Whether a line that names the routine `name` and was written at `at`,
- * such as a message's in the machine's journal, is this routine's: under
- * its present name since its last rename, or under a former name while it
- * held. With `since`, a routine that took the name of a renamed or removed
- * one has none of that one's lines.
+ * such as a message's in the machine's journal, is this routine's: under a
+ * name while the routine had it. Another routine's lines under the same
+ * name, from before a removal or a rename freed it, lie outside each
+ * window.
  */
 export function wasNamed(routine: Named, name: string, at: number): boolean {
-  let since = routine.since ?? Number.NEGATIVE_INFINITY;
-  for (const f of routine.formerNames ?? []) {
-    if (f.name === name && at >= since && at < f.until) return true;
-    since = f.until;
-  }
-  return name === routine.name && at >= since;
+  const windows = [
+    ...(routine.formerNames ?? []),
+    { name: routine.name, since: routine.namedSince, until: Infinity },
+  ];
+  return windows.some(
+    (w) =>
+      w.name === name &&
+      at >= (w.since ?? Number.NEGATIVE_INFINITY) &&
+      at < w.until,
+  );
 }
 
 /** What a waiting routine waits for, such as "4 events wait: 2 of 2 runs today", or null for another. */

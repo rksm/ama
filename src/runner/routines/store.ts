@@ -31,7 +31,7 @@ import {
   readFile,
   rm,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   type CheckLine,
   type EventLine,
@@ -159,30 +159,31 @@ export async function noRecord(dir: string): Promise<boolean> {
 }
 
 /**
- * When another routine last gave the name `name` up, by a removal or a
- * rename, or -Infinity: lines under the name from before are that one's.
+ * When another routine last gave the name `name` up, by its removal or its
+ * rename, or null when none had it: a new routine's record starts its
+ * name's window there (RoutineRecord.namedSince), so that the older
+ * routine's lines under the name stay that one's.
  */
 export async function nameFreedAt(
   session: string,
   name: string,
   env: Env,
-): Promise<number> {
+): Promise<number | null> {
   const top = routinesStateDir(session, env);
-  const times = (await readdir(join(top, REMOVED)).catch(() => [])).flatMap(
-    (entry) => {
-      const at = entry.startsWith(`${name}.`)
-        ? Number(entry.slice(name.length + 1))
-        : NaN;
-      return Number.isSafeInteger(at) ? [at] : [];
-    },
+  const aside = (await readdir(join(top, REMOVED)).catch(() => [])).map((n) =>
+    join(REMOVED, n),
   );
-  for (const own of await listRecords(session, env)) {
-    if (own === name) continue;
-    const record = await readRoutineRecord(join(top, own)).catch(() => null);
+  const times: number[] = [];
+  for (const entry of [...(await listRecords(session, env)), ...aside]) {
+    const removed = basename(entry).startsWith(`${name}.`)
+      ? Number(basename(entry).slice(name.length + 1))
+      : NaN;
+    if (Number.isSafeInteger(removed)) times.push(removed);
+    const record = await readRoutineRecord(join(top, entry)).catch(() => null);
     for (const f of record?.formerNames ?? [])
       if (f.name === name) times.push(f.until);
   }
-  return Math.max(Number.NEGATIVE_INFINITY, ...times);
+  return times.length ? Math.max(...times) : null;
 }
 
 /**
@@ -199,9 +200,7 @@ export async function recordDirOf(
   for (const own of await listRecords(session, env)) {
     const dir = routineStateDir(session, own, env);
     const record = await readRoutineRecord(dir).catch(() => null);
-    const since = await nameFreedAt(session, own, env);
-    if (record && wasNamed({ ...record, name: own, since }, name, at))
-      return dir;
+    if (record && wasNamed({ ...record, name: own }, name, at)) return dir;
   }
   return null;
 }

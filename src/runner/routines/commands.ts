@@ -105,6 +105,7 @@ import {
   EVENTS,
   LOG,
   listRecords,
+  nameFreedAt,
   readChanges,
   readLines,
   readRoutineRecord,
@@ -1372,6 +1373,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
     const record: RoutineRecord = {
       name,
       createdAt: now,
+      namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
       trial: { since: now },
       paused: null,
       nextCheck: read.settings?.every === null ? null : now,

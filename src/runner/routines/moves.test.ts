@@ -507,6 +507,34 @@ test("a rename onto a removed routine's name works once its agents are gone", as
   expect((await routineNames(m)).names).toEqual(["mail"]);
 });
 
+test("each name keeps its own window: a rename onto a freed name keeps the routine's keys, and a new routine of a removed one's former name has none of them", async () => {
+  await mail();
+  const greet = async (name: string) => {
+    await tellRobert(routineContext(m, name), {
+      why: "tell",
+      text: "hello",
+      run: 1,
+      key: "greet",
+    });
+    return (await journal()).filter((d) => d.key === "greet").length;
+  };
+  await createRoutine(m.repo, "post", m.env);
+  expect(await routineCommand(["remove", "post"], m.env)).toBe(0);
+  expect(await routineCommand(["rename", "mail", "post"], m.env)).toBe(0);
+  // mail's greet from before is post's own.
+  expect(await greet("post")).toBe(1);
+
+  expect(await routineCommand(["remove", "post"], m.env)).toBe(0);
+  await createRoutine(m.repo, "mail", m.env);
+  await writeFile(
+    join(m.repo, "mail", "ROUTINE.md"),
+    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nNew.\n",
+  );
+  expect(await routineCommand(["resume", "mail"], m.env)).toBe(0);
+  // The removed post had the name mail before: its greet is not this one's.
+  expect(await greet("mail")).toBe(2);
+});
+
 test("a removal refuses an open run, changes that are not committed, and a run", async () => {
   await mail();
   const before = await head();

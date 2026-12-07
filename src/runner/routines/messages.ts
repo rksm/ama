@@ -73,7 +73,6 @@ import {
   addLog,
   LOG,
   listRecords,
-  nameFreedAt,
   readLines,
   readRoutineRecord,
   readRuns,
@@ -190,9 +189,8 @@ export async function tellRobert(
     // The routine's names over time: a key that it used under a former
     // name counts as used.
     const own: Named = {
+      ...(await readRoutineRecord(ctx.state)),
       name: ctx.name,
-      formerNames: (await readRoutineRecord(ctx.state))?.formerNames,
-      since: await nameFreedAt(ctx.session, ctx.name, ctx.env),
     };
     // A run fails once, also when the tick takes it again after a crash.
     // The callers key a question and a change by what caused it.
@@ -291,13 +289,12 @@ export async function sendDigest(
   post: Post = machinePost(m.session, m.env),
   now = Date.now(),
 ): Promise<void> {
-  const routines: { name: string; state: string; since: number }[] = [];
+  const routines: { name: string; state: string }[] = [];
   let time = "";
   for (const name of await listRecords(m.session, m.env)) {
     routines.push({
       name,
       state: routineStateDir(m.session, name, m.env),
-      since: await nameFreedAt(m.session, name, m.env),
     });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
@@ -378,7 +375,7 @@ export async function sendDigest(
  * ended, no message waited, and nothing waits for Robert.
  */
 async function digestText(
-  routines: { name: string; state: string; since: number }[],
+  routines: { name: string; state: string }[],
   held: { routine: string; at: number; text: RichText }[],
   from: number,
 ): Promise<RichText | null> {
@@ -387,7 +384,7 @@ async function digestText(
   let dollars = 0;
   let unpriced = 0;
   let any = false;
-  for (const { name, state, since } of routines) {
+  for (const { name, state } of routines) {
     const record = await readRoutineRecord(state);
     const recent = await readRuns(state, 200);
     const runs = recent.filter((r) => r.endedAt !== null && r.endedAt >= from);
@@ -400,11 +397,7 @@ async function digestText(
       (e) => e.at >= from && (e.kind === "asks" || e.kind === "unknown"),
     );
     // A message held under a former name is the routine's too.
-    const named: Named = {
-      name,
-      formerNames: record?.formerNames,
-      since,
-    };
+    const named: Named = { ...record, name };
     const told = held.filter((h) => wasNamed(named, h.routine, h.at));
     for (const r of open)
       waits.push(`- ${name} run ${r.n} asks: ${r.line ?? ""}`.trim());
