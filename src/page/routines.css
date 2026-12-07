@@ -339,10 +339,17 @@
     color: var(--dim);
     font-size: 13px;
   }
-  /* An event, which RET opens, and the line under an open one that names
+  /* An event, which TAB or a click opens, with the fold's mark as the
+     stats page's rows have it, and the line under an open one that names
      the run that it woke. */
   .event {
     cursor: pointer;
+  }
+  .event .fold {
+    display: inline-block;
+    width: 2ch;
+    color: var(--dim);
+    font-family: var(--mono);
   }
   .event .detail {
     display: block;

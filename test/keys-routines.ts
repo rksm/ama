@@ -756,7 +756,7 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
   expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });
 
-test("an opened routine lists the events that wait and the newest decided, RET shows an event's line and opens the run that it woke, and a check shows its stderr", async () => {
+test("an opened routine lists the events that wait and the newest decided, TAB and S-TAB show and fold events' lines with their marks, RET opens the run that an event woke, and a check shows its stderr", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   const events = `${OPENED} .event`;
   await until(`document.querySelectorAll("${events}").length === 7`);
@@ -796,7 +796,11 @@ test("an opened routine lists the events that wait and the newest decided, RET s
     "fastmail: token expires in 6 days",
   );
 
-  // RET fetches the event's line, and shows the run that it woke below.
+  // A click fetches the event's line, highlighted, and shows the run that
+  // it woke below; TAB folds and shows it, and the mark follows.
+  const mark = (id: string) =>
+    text(`${OPENED} .event[data-event="${id}"] .fold`);
+  expect(await mark("msg-8812")).toBe("▸");
   await js(
     `document.querySelector('${OPENED} [data-event="msg-8812"]').click()`,
   );
@@ -804,10 +808,17 @@ test("an opened routine lists the events that wait and the newest decided, RET s
   expect(await text(`${OPENED} .event-line`)).toContain(
     '"from": "rechnung@stadtwerke.example"',
   );
+  expect(
+    await js<boolean>(
+      `!!document.querySelector("${OPENED} .event-line .hljs-attr")`,
+    ),
+  ).toBe(true);
+  expect(await mark("msg-8812")).toBe("▾");
   expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
-  await press("RET");
+  await press("TAB");
   await until(`!document.querySelector("${OPENED} .event-line")`);
-  await press("RET");
+  expect(await mark("msg-8812")).toBe("▸");
+  await press("TAB");
   await until(`document.querySelector("${OPENED} .event-line")`);
   await press("n");
   expect(await keysOf(`${OPENED} .selected`)).toEqual(["event-run msg-8812"]);
@@ -815,6 +826,26 @@ test("an opened routine lists the events that wait and the newest decided, RET s
   expect(await text(`${OPENED} .event-run`)).toContain(
     "done: Filed 2 documents",
   );
+
+  // RET on an event that woke no run folds nothing and says what does.
+  await press("n");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8811"]);
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.includes("woke no run")`,
+  );
+  expect(await mark("msg-8811")).toBe("▸");
+
+  // S-TAB shows every event's line, then folds them all.
+  const open = `document.querySelectorAll('${OPENED} .event[aria-expanded="true"]').length`;
+  await press("S-TAB");
+  await until(`${open} === 7`);
+  await press("S-TAB");
+  await until(`${open} === 0`);
+
+  // RET on the event that woke a run opens the run.
+  await press("p");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["event msg-8812"]);
   await press("RET");
   await until(`location.pathname.endsWith("/mail-filer-r31")`);
 });
