@@ -414,6 +414,8 @@ One Telegram bot and one chat (D5). The machine that runs the routine sends the 
 - the day's digest, with what each routine did, what still waits, and the day's cost
 - a routine that broke, and that it works again
 
+A run's ~ama routine tell~ text may hold a small subset of Markdown: a heading line (~#~ to ~######~) as a bold line, ~[title](url)~ with an http or https address as a link, ~**bold**~, ~*italic*~ and ~_italic_~, ~`code`~, and fenced code blocks. All else stays as typed. ama sends the text without the marks and the marked parts as Telegram's ~entities~, without a ~parse_mode~ (=src/view/rich-text.ts=), so nothing needs escaping and a cut only shortens the parts. When Telegram refuses a message with entities (answer 400), it goes once more as plain text. ama's own texts, a run's verdict line, and an urgent event's title stay plain text. The digest moves each held message's parts to its place, and the log book shows the same formatting.
+
 Each carries a link to the dashboard's tailnet address (P23). Buttons in the chat that answer a question are a later step: they need a process that listens for the tap.
 
 ** The pages

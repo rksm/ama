@@ -2058,7 +2058,7 @@ export const CONVERSATION = [
       { name: "page-up", label: "Scroll up one screen", keys: ["M-v", "PgUp"] },
       {
         name: "recenter",
-        label: "Recenter selected block (center, top, bottom)",
+        label: "Recenter cursor line (center, top, bottom)",
         keys: ["C-l"],
       },
     ],

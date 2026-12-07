@@ -3081,30 +3081,42 @@ test("after a key move, new entries keep the selected block in view", async () =
   expect(await selectedInView()).toBe(true);
 });
 
-test("C-l scrolls the selected block to the center, the top, and the bottom between the fade under the bar and the panel, and after a move to the center again", async () => {
-  // The long reply before the prompt, and the one that the check above
-  // added at the end, give the prompt room to reach each place.
-  await selectBlock(3);
-  /** Where the selected block is between the fade under the bar and the panel, or else its top edge. */
-  const place = () =>
-    js<string>(`(() => {
-      const { top, bottom } = document.querySelector("#entries > .selected").getBoundingClientRect();
-      const fade = parseFloat(getComputedStyle(${SCROLLER}).getPropertyValue("--fade"));
-      const barBottom = document.querySelector("header").getBoundingClientRect().bottom + fade;
-      const dockTop = document.getElementById("dock").getBoundingClientRect().top;
-      const near = (a, b) => Math.abs(a - b) <= 1;
-      if (near((top + bottom) / 2, (barBottom + dockTop) / 2)) return "center";
-      if (near(top, barBottom)) return "top";
-      if (near(bottom, dockTop)) return "bottom";
-      return \`top at \${top}\`;
+test("C-l scrolls the cursor's line to the center, the top, and the bottom between the bar and the panel, keeps the cursor there, and after a move centers again", async () => {
+  // The cursor on a line deep in the long reply, which is taller than the
+  // screen: a recenter of the whole block would move the cursor away.
+  await selectBlock(REPLY);
+  // The page shows the reply's end, below line 40.
+  await press("C-r");
+  await type("Line 40.");
+  await press("RET");
+  /** Where the cursor is, and where its line is in the reading area. */
+  const where = () =>
+    js<{ at: string; place: string }>(`(() => {
+      const s = getSelection();
+      const box = document.querySelector(".point").getBoundingClientRect();
+      const top = document.querySelector("header").getBoundingClientRect().bottom;
+      const bottom = document.getElementById("dock").getBoundingClientRect().top;
+      const near = (a, b) => Math.abs(a - b) <= 2;
+      const place = near((box.top + box.bottom) / 2, (top + bottom) / 2)
+        ? "center"
+        : near(box.top, top + 40)
+          ? "top"
+          : near(box.bottom, bottom - 40)
+            ? "bottom"
+            : \`at \${box.top}..\${box.bottom} in \${top}..\${bottom}\`;
+      const line = s.focusNode.nodeValue;
+      const at = line.slice(0, s.focusOffset) + "|" + line.slice(s.focusOffset);
+      return { at, place };
     })()`);
-  for (const want of ["center", "top", "bottom", "center"]) {
+  const at = (await where()).at;
+  expect(at).toBe("|Line 40.");
+  for (const place of ["center", "top", "bottom", "center"]) {
     await press("C-l");
-    expect(await place()).toBe(want);
+    expect(await where()).toEqual({ at, place });
   }
-  await press("n");
+  await press("C-n");
   await press("C-l");
-  expect(await place()).toBe("center");
+  expect((await where()).place).toBe("center");
 });
 
 test("w w copies the selected block's text, and loads a clipped text in full first", async () => {

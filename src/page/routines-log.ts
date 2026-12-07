@@ -19,6 +19,7 @@
 // own: the routines are the store's.
 
 import type { Change } from "../server/state.ts";
+import { toldText } from "../view/rich-text.ts";
 import type { Delivery, LogEntry, RoutineView } from "../view/routines.ts";
 import { routineKey } from "../view/routines.ts";
 import {
@@ -58,6 +59,7 @@ import {
   localTimes,
   logBook,
   quietText,
+  richHtml,
   waits,
 } from "./routines-text.ts";
 import { savedKeys } from "./start.ts";
@@ -345,7 +347,7 @@ export function openRoutinesLog(
         case "you":
           return esc(localTimes(entry.text, Date.now()));
         case "told":
-          return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${esc(entry.text)}${delivery(entry.delivery, entry.error)}`;
+          return `${entry.why === "urgent" ? "<b>Urgent:</b> " : ""}${richHtml(toldText(entry.why, entry.text))}${delivery(entry.delivery, entry.error)}`;
         case "broken":
           return `<b class="bad">Broke:</b> ${esc(entry.reason)}. It checks once an hour and says when it works again.`;
         case "works":
