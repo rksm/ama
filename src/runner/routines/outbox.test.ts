@@ -158,6 +158,15 @@ test("each kind parses strictly, and paths stay in the routine's folder", () => 
   expect(error({ kind: "tell", at: 1, key: "a b", text: "x" })).toContain(
     "key",
   );
+  // A tell is one Telegram message; a verdict's line stays short.
+  const tell = (text: string) => error({ kind: "tell", at: 1, key: "k", text });
+  expect(tell("x".repeat(3_500))).toBeNull();
+  expect(tell("x".repeat(3_501))).toBe(
+    "text must be a text of at most 3500 characters",
+  );
+  expect(
+    error({ kind: "done", at: 1, verdict: "done", line: "x".repeat(2_001) }),
+  ).toBe("line must be a text of at most 2000 characters");
   expect(error({ kind: "intent", at: 1, key: "k", command: [] })).toContain(
     "command",
   );

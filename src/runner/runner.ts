@@ -1072,12 +1072,15 @@ export async function startRunner(
               AMA_SESSION: record.session,
               AMA_WORKSPACE: record.workspace.id,
               // A run's commands find their outbox here alone: a login
-              // profile can set AMA_SESSION to another session (P26).
+              // profile can set AMA_SESSION to another session (P26). Its
+              // folder names the notes/ that `tell --file` takes from,
+              // also after a cd.
               ...(record.routine && {
                 AMA_ROUTINE_OUTBOX: outboxDir(
                   routineStateDir(record.session, record.routine.name, env),
                   record.routine.run,
                 ),
+                AMA_ROUTINE_FOLDER: record.cwd,
               }),
             },
             log,

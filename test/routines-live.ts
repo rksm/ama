@@ -22,7 +22,10 @@
 // 4. With a quota snapshot whose rates put the Claude pool over the
 //    machine's share, the routine waits: no run, and no triage call (P28).
 //
-// A run needs no permission to write its memory.md or to give its verdict.
+// A sandboxed run tells a text with a `# Heading` line and code through a
+// file in notes/, which ama takes, so that its commit holds memory.md alone.
+//
+// A run needs no permission to write its memory.md, to tell, or to give its verdict.
 // The check answers each question that a run asks anyway as Robert would,
 // with "Allow", and fails at the end while there were any, except in the
 // run that gives no verdict and in case 3.
@@ -55,6 +58,7 @@ import { git } from "../src/runner/routines/git.ts";
 import {
   CHECKS,
   EVENTS,
+  LOG,
   readLines,
   readRoutineRecord,
   readRun,
@@ -69,6 +73,7 @@ import { killUnit, SELF } from "../src/runner/units.ts";
 import type { QuotaSnapshot } from "../src/view/quota.ts";
 import type {
   CheckLine,
+  LogEntry,
   RoutineEvent,
   RoutineRecord,
   RoutineRun,
@@ -377,12 +382,20 @@ test("an event goes through the drop rule and the triage, wakes a run, and ends 
   expect(asked).toEqual([]);
 }, 900_000);
 
-test("a sandboxed run writes its memory.md and gives its verdict without a question", async () => {
+test("a sandboxed run writes its memory.md, tells a Markdown text through a file, and gives its verdict without a question", async () => {
   asked.length = 0;
+  // Claude Code asks before a command whose quoted text has a line that
+  // starts with #, whatever the allow rules say: the text goes in a file.
   await routine(
     "walled-watch",
     `every: 5m\nmay:\n  run:\n    - date\n${limits("routine")}`,
-    'For each event, add one line to memory.md with its title. Then end the run with `ama routine done done "noted <title>"`.',
+    `For each event, do these steps in order, each with its own tool call:
+1. Write exactly these two lines into notes/tell.md with the Write tool:
+# Gas bill
+It came in: \`52.10 EUR\`, due soon.
+2. Run exactly \`ama routine tell gas-w1 --file notes/tell.md\` with the Bash tool.
+3. Add one line to memory.md with the event's title.
+Then end the run with \`ama routine done done "noted <title>"\`.`,
     `echo '{"id":"w1","title":"Gas bill: 52.10 EUR"}'\n`,
     true,
   );
@@ -401,9 +414,21 @@ test("a sandboxed run writes its memory.md and gives its verdict without a quest
     "Bash(date)",
   );
   expect(done.verdict).toBe("done");
+  // ama took notes/tell.md, so the commit holds memory.md alone.
   expect(
     await git(repo, ["show", "--name-only", "--format=%s", "HEAD"], env),
   ).toMatch(/^walled-watch run 1: done: .*\n\nwalled-watch\/memory\.md\n$/);
+  expect(
+    await Bun.file(join(repo, "walled-watch", "notes", "tell.md")).exists(),
+  ).toBe(false);
+  const told = (await readLines<LogEntry>(state("walled-watch"), LOG)).filter(
+    (e) => e.kind === "told",
+  );
+  // A test session never reaches Telegram.
+  expect(told).toMatchObject([{ why: "tell", run: 1, delivery: "not-sent" }]);
+  const text = told[0]?.kind === "told" ? told[0].text : "";
+  expect(text).toMatch(/^# Gas bill\n/);
+  expect(text).toContain("`52.10 EUR`");
   console.log(
     `sandboxed run: $${done.dollars?.toFixed(6)}, reminded: ${done.reminded !== null}, asked: ${asked.length}`,
   );
