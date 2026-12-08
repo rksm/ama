@@ -665,6 +665,22 @@
   tr.group .error {
     padding-bottom: 6px;
   }
+  /* In compact mode, every workspace heading (folded or expanded) stays one line. */
+  :scope.compact .folded-line2,
+  :scope.compact tr.group td > .ws-line {
+    display: none;
+  }
+  :scope.compact .folded-main {
+    padding-block: 5px;
+  }
+  :scope.compact .folded-when {
+    align-items: center;
+    padding-block: 0;
+  }
+  :scope.compact .folded-more .workspace-more {
+    align-items: center;
+    padding-top: 0;
+  }
   @container (max-width: 1050px) {
     .heading .counts,
     .heading .when {
