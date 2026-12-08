@@ -476,16 +476,18 @@ async function tickOn(
   else if (record.nextCheck === null) record.nextCheck = now;
   // A change of the schedule plans the next check anew: an `every`
   // routine's comes within its new interval, and a cron routine looks for
-  // its times from now on. A failed check's retry stays.
+  // its new times from now on, or from a time that is due already; a
+  // failing one checks at once.
   const plan = plannedFor(settings);
   if (
     record.plannedFor !== undefined &&
     record.plannedFor !== plan &&
-    record.failures === 0 &&
     record.nextCheck !== null
   )
     record.nextCheck =
-      every !== null ? Math.min(record.nextCheck, now + every) : now;
+      every !== null
+        ? Math.min(Math.max(record.nextCheck, now), now + every)
+        : Math.min(record.nextCheck, now);
   record.plannedFor = plan;
   const items: GateItem[] = [];
   let check: CheckLine | null = null;

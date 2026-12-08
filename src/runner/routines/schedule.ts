@@ -57,16 +57,22 @@ export function cronTimes(
   });
 }
 
-/** cronNext in the process's zone, which inZone set. */
+/**
+ * cronNext in the process's zone, which inZone set.
+ *
+ * lessismore: two times of a line in the same skipped hour, such as
+ * `0,30 2 * * *`, run once on the night that clocks go forward. Revisit
+ * when a routine has such a line.
+ */
 function nextOf(lines: string[], after: number): number | null {
   let next: number | null = null;
   for (const line of lines) {
     // Bun moves a time that a clock change skips, such as 02:30, to the
     // next valid minute (F1), but finds it only when it looks from before
     // the skipped hour: from the hour after it, it finds the next day's.
-    // So it looks from an hour earlier too.
-    const early = parse(line, after - 60 * 60_000);
-    const t = early !== null && early > after ? early : parse(line, after);
+    // So it walks from an hour earlier.
+    let t = parse(line, after - 60 * 60_000);
+    while (t !== null && t <= after) t = parse(line, t);
     if (t !== null && (next === null || t < next)) next = t;
   }
   return next;
@@ -186,7 +192,7 @@ export function digestAt(
     .toZonedDateTimeISO(machineZone())
     .startOfDay();
   const start = day.epochMilliseconds;
-  const end = day.add({ days: 1 }).epochMilliseconds;
+  const end = day.add({ days: 1 }).startOfDay().epochMilliseconds;
   const plainTime = Temporal.PlainTime.from(time);
   const last = zoned(end - 1).toPlainDate();
   // The routine's dates that the machine's day touches: one, two, or three.

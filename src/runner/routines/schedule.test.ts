@@ -176,6 +176,10 @@ test("a cron time that a clock change skips runs at the next valid minute, also 
     expect(
       cronDue(["30 2 * * *"], { late: null, tz }, half, half + 60_000).run,
     ).toBe(half);
+    // Also for a line whose hour before the jump ran already.
+    expect(cronNext(["30 1,2 * * *"], tz, at("2026-03-29T01:00:00Z"))).toBe(
+      half,
+    );
     // 03:00 CEST comes first, and 02:30's moved time stays after it.
     expect(
       cronTimes(

@@ -105,7 +105,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { stopRun } from "./runs.ts";
-import { machineZone, nextCronTimes } from "./schedule.ts";
+import { cronNext, machineZone, nextCronTimes } from "./schedule.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -1575,8 +1575,11 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       trial: { since: now },
       paused: null,
       // A cron routine looks for its times from now on.
-      nextCheck:
-        read.settings?.every === null && !read.settings.cron ? null : now,
+      nextCheck: read.settings?.cron
+        ? cronNext(read.settings.cron, read.settings.tz, now - 1)
+        : read.settings?.every === null
+          ? null
+          : now,
       lastCheck: null,
       failures: 0,
       broken: null,
