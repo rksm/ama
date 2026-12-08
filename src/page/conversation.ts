@@ -103,6 +103,7 @@ import {
   statusOf,
   when,
 } from "../view/view.ts";
+import { type Wait, waitLine, waitTitle } from "../view/waits.ts";
 import {
   agentMarkdownLink,
   blockLink,
@@ -174,7 +175,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
-import { confirmDialogKey } from "./confirm-dialog.ts";
+import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import {
   type DockManual,
@@ -344,6 +345,8 @@ const MARKUP = `
       <span class="segment" id="cache" hidden></span>
       <button type="button" class="segment" id="quota" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <span class="segment" id="cost" hidden></span>
+      <!-- The agent's waits (ama wait): a click cancels one, as C-c w does. -->
+      <button type="button" class="segment" id="waits" data-command="cancel-wait" hidden><span class="wait-head"></span><span class="wait-text"></span></button>
       <button type="button" class="segment" id="subagents-button" popovertarget="subagents" aria-haspopup="menu" title="List the subagents (s)" hidden></button>
       <span class="spacer"></span>
       <span class="segment connection" id="connection" title="The live stream is down. The page opens it again." hidden>reconnecting…</span>
@@ -440,6 +443,7 @@ const NOTICE_MS = 6_000;
  * name ends in an ellipsis.
  */
 const FIT_STEPS = [
+  "waits",
   "tokens",
   "context",
   "quota",
@@ -1656,6 +1660,33 @@ export function openConversation(
     receive({ type: "page", session: null, page });
   }
 
+  /** The agent's waits: a closed agent's from its entry, an open one's from its record. A subagent has none. */
+  function shownWaits(): Wait[] {
+    if (subagentId !== null || gone) return [];
+    if (closed) return closedEntry?.waits ?? [];
+    return agentMessage?.agent?.record.runner.waits ?? [];
+  }
+
+  /** Cancels the wait on the agent's machine. An open agent's record then shows it gone; a closed agent's entry drops it here. */
+  async function cancelWait(wait: Wait): Promise<void> {
+    try {
+      await postJson(api("cancel-wait"), { wait: wait.id });
+    } catch (err) {
+      if (!signal.aborted)
+        notice(`Cancelling the wait failed: ${errorMessage(err)}`);
+      return;
+    }
+    if (signal.aborted) return;
+    if (closedEntry) {
+      closedEntry = {
+        ...closedEntry,
+        waits: closedEntry.waits.filter((w) => w.id !== wait.id),
+      };
+      update();
+    }
+    showEcho(`Cancelled the wait ${wait.id}`, false, signal);
+  }
+
   /** Loads a closed agent's entry and shows it, or moves the view if the agent resumed. */
   async function loadClosedEntry(): Promise<"ok" | "stop" | "moved"> {
     try {
@@ -2241,6 +2272,23 @@ export function openConversation(
         ? badge.text.slice("MCP".length)
         : "";
       mcp.title = `${badge ? `${badge.text}. ` : ""}Manage the agent's MCP servers`;
+
+      // The first wait as "waits until 18:00" and its text, which a narrow
+      // line drops (fitBar); the title has all of them.
+      const waits = shownWaits();
+      const waitSegment = byId("waits");
+      waitSegment.hidden = waits.length === 0;
+      const [firstWait] = waits;
+      if (firstWait) {
+        const now = Date.now();
+        const [head, ...text] = waitLine(firstWait, now).split(": ");
+        (waitSegment.firstChild as HTMLElement).textContent =
+          `${head}${waits.length > 1 ? ` +${waits.length - 1}` : ""}`;
+        (waitSegment.lastChild as HTMLElement).textContent =
+          `: ${text.join(": ")}`;
+        const cancelKey = commandKey("cancel-wait");
+        waitSegment.title = `${waits.map((w) => waitTitle(w, now)).join("\n\n")}\n\nA click cancels ${waits.length === 1 ? "it" : "one"}${cancelKey ? ` (${cancelKey})` : ""}.`;
+      }
 
       // The server ends the stream on purpose to read again, so a closed
       // stream that the browser reopens is normal.
@@ -4695,6 +4743,7 @@ export function openConversation(
         byId("cache"),
         byId("quota"),
         byId("cost"),
+        byId("waits"),
         byId("subagents-button"),
       ];
       const line = byId("dock-line");
@@ -7041,6 +7090,34 @@ export function openConversation(
       "steer-queued": () => {
         if (readOnly) echo("Only a live agent's page steers its queue");
         else agentPanel.steerQueued();
+      },
+      "cancel-wait": () => {
+        const waits = shownWaits();
+        const now = Date.now();
+        const [only] = waits;
+        if (!only) echo("This agent has no waits");
+        else if (waits.length === 1)
+          void askConfirm(
+            {
+              question: "Cancel this wait?",
+              title: waitLine(only, now),
+              detail: waitTitle(only, now).split("\n").slice(1).join(" "),
+              yes: "Cancel the wait",
+            },
+            signal,
+          ).then((yes) => {
+            if (yes) void cancelWait(only);
+          });
+        else
+          showMenu(
+            byId("waits"),
+            waits.map((w) => ({
+              label: waitLine(w, now),
+              title: waitTitle(w, now),
+              run: () => void cancelWait(w),
+            })),
+            { note: "Cancel which wait?" },
+          );
       },
       "edit-block": () => onPinned(openEditor),
       "save-edit": () => void saveEdit(),

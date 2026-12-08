@@ -75,6 +75,7 @@ import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
   type ClosePlan,
+  cancelWait,
   findAgent,
   findFolder,
   isFolder,
@@ -133,6 +134,7 @@ const ACTIONS = new Set([
   "harness",
   "cancel-cleanup",
   "cancel-switch",
+  "cancel-wait",
   "merge",
   "merge-draft",
 ]);
@@ -311,6 +313,12 @@ export async function runnerRoute(
     switcher.cancel(found.target, found.agent);
     return Response.json({ ok: true });
   }
+  if (path.action === "cancel-wait")
+    return cancelWait(
+      found.agent.record,
+      machine,
+      await req.json().catch(() => null),
+    );
   // Each call that the page's request makes runs once per page ID, also
   // when the page sends the request again (postJson in agent-panel.ts). Its
   // time is the call's: a rewind's `at` names a prompt.

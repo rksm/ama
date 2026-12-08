@@ -38,7 +38,7 @@ import {
   sessionJson,
   webLinks,
 } from "../view/view.ts";
-import { findFolder, isFolder } from "./actions.ts";
+import { cancelWait, findFolder, isFolder } from "./actions.ts";
 import { checkAction, errorResponse } from "./checks.ts";
 import { type ConversationReader, serveTranscript } from "./conversation.ts";
 import { checkEnvrc } from "./direnv.ts";
@@ -619,6 +619,7 @@ export async function listClosed(
  * - GET conversation?before=<offset> and GET entry?at=<offset>: its
  *   transcript, as for a listed agent. Without `before`, the newest page.
  * - GET log: the end of a runner's log, as {log}
+ * - POST cancel-wait: cancels one of the agent's waits (cancelWait)
  */
 export async function handleClosedRequest(
   req: Request,
@@ -654,6 +655,18 @@ export async function handleClosedRequest(
     return Response.json({ ok: true });
   }
   if (action === "log") return runnerLog(req, path, closed, targets, machines);
+  if (action === "cancel-wait") {
+    const rejected = checkAction(req);
+    if (rejected) return rejected;
+    const entry = closed.findByName(machineName, pane, targets);
+    const machine = entry && machines.get(entry.target);
+    if (!entry || !machine) return errorResponse(404, "no such closed agent");
+    return cancelWait(
+      entry.record,
+      machine,
+      await req.json().catch(() => null),
+    );
+  }
   if (action !== undefined && action !== "conversation" && action !== "entry")
     return errorResponse(404, "no such action");
   if (req.method !== "GET") return errorResponse(405, "use GET");

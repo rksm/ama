@@ -324,6 +324,26 @@ test("close-and-cleanup cancels the agent's waits before it closes, and the Clos
   ]);
 });
 
+test("cancel-wait cancels one of the agent's own waits on its machine", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    nextCheck: 1,
+    fired: null,
+    error: null,
+  };
+  const { route, runs } = setup({ waits: [wait] });
+  expect((await route("cancel-wait", { wait: "w1" }))?.status).toBe(200);
+  expect((await route("cancel-wait", { wait: "w2" }))?.status).toBe(404);
+  expect((await route("cancel-wait", {}))?.status).toBe(404);
+  expect(runs.map((r) => r.args)).toEqual([["wait", "cancel", "w1"]]);
+});
+
 test("close-and-cleanup reads an Antigravity transcript and closes once Codex reports CLEANUP_DONE", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ama-agy-cleanup-"));
   const sessionId = "251d48de-9a55-4ef3-b0ed-f73d8ab69066";

@@ -86,6 +86,7 @@ import {
   withLabelChoice,
   workspaceFilterStands,
 } from "../view/view.ts";
+import { waitLine, waitTitle } from "../view/waits.ts";
 import { agentMarkdownLink } from "./agent-links.ts";
 import {
   act,
@@ -809,6 +810,13 @@ export function openOverview(
         row.date === null
           ? `<span class="muted">—</span>`
           : `<span class="date">${when(row.date)}</span><span class="meta age">${age(row.date, now).replace(/ ago$/, `<span class="wide-only"> ago</span>`)}</span>`;
+      // The agent's waits (src/view/waits.ts): one line each, with its check in the title.
+      const waitLines = (record.runner.waits ?? [])
+        .map(
+          (w) =>
+            `<div class="meta wait" title="${esc(waitTitle(w, now))}">${esc(waitLine(w, now))}</div>`,
+        )
+        .join("");
       const created =
         record.createdAt !== undefined
           ? `<span class="meta created" title="Created ${esc(when(record.createdAt))}">age ${esc(agentAge(record.createdAt, now))}</span>`
@@ -927,7 +935,7 @@ export function openOverview(
       ${byWorkspace ? "" : `<td data-label="Workspace" class="workspace">${esc(row.workspaceLabel)}<span class="meta">${esc(row.target.label)}</span></td>`}
       <td data-label="Agent" class="pane">${guides}<span class="name">${mark}${unread ? UNREAD_DOT : ""}${esc(name)}</span>${labels}${merges.tag}${goneTag}${folded}<span class="meta">${copyButton("copy-agent-id", id, "Copy the agent's ID", record.id, esc(record.id))}</span>${lineage}${merges.lines}${stem}</td>
       <td data-label="What it works on" class="work">${workLink(conversationUrl(row), work, `data-act="conversation" data-id="${esc(id)}"`)}<span class="meta">${[sessionRef, esc(model), folder].filter(Boolean).join(" ")}</span></td>
-      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${note}${failed}</td>
+      <td data-label="State and next step" class="note">${asked}${runnerNote}${restart}${mcp}${tasks}${waitLines}${note}${failed}</td>
       <td class="text">${text}</td>
       <td data-label="Last activity" class="when">${date}${cachePill(row, now)}${created}${stale ? `<span class="meta">stale</span>` : ""}</td>
       <td class="more"><button type="button" class="more" title="Actions: prompt, status, silence, close" aria-label="Actions" data-act="more" data-ctl="more ${esc(id)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button></td>

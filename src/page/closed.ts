@@ -29,6 +29,7 @@ import {
 } from "../view/closed.ts";
 import { searchQueryParams } from "../view/search.ts";
 import { age, shortSession, when } from "../view/view.ts";
+import { waitLine, waitTitle } from "../view/waits.ts";
 import { logBufferPath } from "./agent-links.ts";
 import { agentStartEntries } from "./agent-starts.ts";
 import { toggleGroup } from "./clicks.ts";
@@ -248,9 +249,18 @@ function rowHtml(
     : `<span class="muted">—</span>`;
   // A status set by hand shows in place of the summary's, as on the overview.
   const status = `${badge(e.status ?? "unsummarized")}${e.manualStatus ? setByHand("Set by hand before the agent closed") : ""}`;
-  const note = e.summarizedAt
-    ? `${status} ${noteHtml(e.next ?? "", e.links, `summarized ${age(Date.parse(e.summarizedAt), now)}`, e.outdated)}`
-    : status;
+  // A closed agent's waits stay: one that fires resumes it (src/view/waits.ts).
+  const waits = (e.waits ?? [])
+    .map(
+      (w) =>
+        `<div class="meta wait" title="${esc(waitTitle(w, now))}">${esc(waitLine(w, now))}</div>`,
+    )
+    .join("");
+  const note = `${
+    e.summarizedAt
+      ? `${status} ${noteHtml(e.next ?? "", e.links, `summarized ${age(Date.parse(e.summarizedAt), now)}`, e.outdated)}`
+      : status
+  }${waits}`;
   const id = `data-id="${esc(e.id)}"`;
   const resume = e.resumable
     ? iconButton(

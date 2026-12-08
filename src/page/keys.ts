@@ -688,6 +688,18 @@ export const STEER_QUEUED = {
 } as const;
 
 /**
+ * Cancels one of the agent's waits (src/view/waits.ts), which it set with
+ * `ama wait`: the only one after a question, or the one picked from a menu.
+ * The conversation page binds it in the list and in the panel, for an open
+ * or a closed agent.
+ */
+export const CANCEL_WAIT = {
+  name: "cancel-wait",
+  label: "Cancel one of the agent's waits",
+  keys: ["C-c w"],
+} as const;
+
+/**
  * immediate-send, the mode of the prompt box in which RET sends
  * (agent-panel.ts). While it is off, RET starts a new line there, and
  * send's other keys send. The panel of the overview and of the conversation
@@ -2321,6 +2333,7 @@ export const CONVERSATION = [
       },
       STOP,
       STEER_QUEUED,
+      CANCEL_WAIT,
       {
         name: "edit-block",
         label: "Edit selected prompt or reply (read-only if uneditable)",
@@ -2433,6 +2446,7 @@ export const CONVERSATION = [
       ...STAGING,
       TAKE_OUT,
       STEER_QUEUED,
+      CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
       ...BLOCK_MOVES,
