@@ -68,6 +68,7 @@ The meta agent joins both branches on ~schedules~, runs the full checks once the
 | S25 | A wait checks every 2 minutes by default, and once a minute at most. |
 | S26 | ~--by~ with a bare time that has passed today is refused, with a hint to give a date or a duration. |
 | S27 | Two workers build the steps in parallel, and each runs a review-and-fix when its step is done. |
+| S28 | Any close that deletes the agent's folder cancels its waits, as close-and-cleanup does: also the close of a scratch agent and of a merged meta agent. The close dialog says so. |
 
 The meta agent's own picks, which Robert saw and may overrule:
 
