@@ -122,7 +122,11 @@ async function reopen(
     );
   if (agent?.routine?.name !== ctx.name || agent.routine.run !== run.n)
     throw new Error(`the agent ${run.agent} is not run ${run.n}: ${elsewhere}`);
+  // A correction is Robert's, and so ends no once routine (onceEnd): the
+  // run's file loses endsOnce first, so no crash below leaves it open with it.
+  run.endsOnce = undefined;
   const before = { ...run };
+  await writeRun(ctx.state, before);
   Object.assign(run, {
     verdict: null,
     line: null,
@@ -134,8 +138,6 @@ async function reopen(
     reminded: null,
     askedSeq: null,
     correction: line,
-    // A correction is Robert's, and so ends no once routine (onceEnd).
-    endsOnce: undefined,
   });
   // The run opens before its agent resumes, the record first: a crash
   // between the two writes leaves an open run with its old verdict, which

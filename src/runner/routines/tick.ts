@@ -369,6 +369,7 @@ async function tickOn(
   record.unseen = [];
 
   // 1. The open run. A problem with it stops no check.
+  const openAtStart = record.openRun;
   try {
     record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
   } catch (err) {
@@ -651,10 +652,13 @@ async function tickOn(
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
   }
   // A once routine's deadline wakes one run past the triage, however late
-  // (S15, S17). A run that is open goes first; it may end the routine.
+  // (S15, S17). A run that is open goes first; it may end the routine, or
+  // move by:, which the tick reads at its start: so a run that closed in
+  // this tick holds the deadline to the next one.
   if (
     settings.by !== null &&
     now >= settings.by &&
+    openAtStart === null &&
     record.openRun === null &&
     !deadlineWaits(record)
   ) {

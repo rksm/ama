@@ -763,29 +763,23 @@ const COMMANDS: Record<string, Command> = {
   async resume(m, values, positionals) {
     const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
-    const record = await readRoutineRecord(ctx.state);
-    if (!record) return turnOn(m, name);
-    // An ended once routine turns on again with its folder as it is, as a
-    // new routine does, and keeps its seen-list (S16).
-    if (record.ended && record.openRun !== null)
-      throw new Error(
-        `${name} does not turn on: run ${record.openRun} is open, a correction`,
-      );
-    if (record.ended)
-      await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
-        (err) => {
-          throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
-        },
-      );
+    if (!(await readRoutineRecord(ctx.state))) return turnOn(m, name);
     return change(m, name, "resume", async (r, now) => {
-      const { settings } = await readRoutineAtHead(m.repo, name, m.env);
       const wasEnded = r.ended != null;
-      // Its folder went into a commit above only if it had ended then.
-      if (
-        wasEnded !== (record.ended != null) ||
-        (wasEnded && r.openRun !== null)
-      )
-        throw new Error(`${name} changed meanwhile: try again`);
+      // An ended once routine turns on again with its folder as it is, as
+      // a new routine does, and keeps its seen-list (S16). A correction's
+      // run must end first: its edits are its own commit's.
+      if (wasEnded && r.openRun !== null)
+        throw new Error(
+          `${name} does not turn on: run ${r.openRun} is open, a correction`,
+        );
+      if (wasEnded)
+        await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
+          (err) => {
+            throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+          },
+        );
+      const { settings } = await readRoutineAtHead(m.repo, name, m.env);
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
       if (!wasEnded && !wasPaused && !wasSilent)
