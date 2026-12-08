@@ -250,12 +250,12 @@ export function fixtureRoutinesBackend(
     // The actions beyond the record's switches: each writes
     // down what the page sent, and changes the fixtures as little as a
     // check needs.
-    start: async (target, name, sandbox) => {
-      sent.push({ action: "start", name, args: [sandbox] });
+    start: async (target, name, routine) => {
+      sent.push({ action: "start", name, args: [routine] });
       const off = views.find((v) => !v.record);
       if (target.id !== first || !off) throw new Error("no machine for it");
       views.push({ ...structuredClone(off), name, folder: `${name}/` });
-      return { keeper: `${name}-keeper` };
+      return { keeper: routine.schedule ? null : `${name}-keeper` };
     },
     keeper: async (target, name) => {
       sent.push({ action: "keeper", name, args: [] });

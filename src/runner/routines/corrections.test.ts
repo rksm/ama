@@ -23,6 +23,8 @@ beforeEach(async () => {
     // Robert's own commands: an agent may not undo a sandbox change.
     AMA_AGENT: undefined,
     AMA_STATE_DIR: join(dir, "state"),
+    // Without the file, the defaults hold, and never Robert's own config.
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
@@ -75,6 +77,64 @@ test("create refuses an existing name, an old entry, and SANDBOX.yaml changes, b
     1,
   );
   expect(await Bun.file(target).text()).toBe("");
+});
+
+test("create with a schedule makes the routine from its task without a keeper, and turns it on", async () => {
+  const create = (...args: string[]) =>
+    routineCommand(["create", "brief", "--task", "Sum up HN.", ...args], m.env);
+  // What it refuses, before it writes: no task, a host that is none, hosts
+  // outside the sandbox, a schedule's flag without the schedule, and a
+  // schedule that is due more often than routines.new's runs per day.
+  expect(
+    await routineCommand(["create", "brief", "--every", "1d"], m.env),
+  ).toBe(2);
+  expect(await create("--every", "1d", "--domains", "*.example.com")).toBe(2);
+  expect(
+    await create("--every", "1d", "--domains", "x.org", "--no-sandbox"),
+  ).toBe(2);
+  expect(await create("--no-trial")).toBe(2);
+  expect(await create("--every", "30m")).toBe(1);
+  expect(await Bun.file(join(m.repo, "brief", "ROUTINE.md")).exists()).toBe(
+    false,
+  );
+
+  expect(
+    await create(
+      "--every",
+      "1d",
+      "--domains",
+      "news.ycombinator.com,hn.algolia.com",
+      "--model",
+      "haiku",
+      "--no-trial",
+    ),
+  ).toBe(0);
+  expect(await sandbox()).toBe(
+    "brief:\n  domains: [news.ycombinator.com, hn.algolia.com]\n",
+  );
+  const file = await Bun.file(join(m.repo, "brief", "ROUTINE.md")).text();
+  expect(file).toContain("every: 1d\nrun:\n  model: haiku\n  effort: low\n");
+  expect(file).toContain("\n---\n\nSum up HN.\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+  expect(await git(m.repo, ["log", "--format=%s", "-2"], m.env)).toBe(
+    "New routine brief\nLet brief reach news.ycombinator.com, hn.algolia.com\n",
+  );
+  // It is on, off trial, without a keeper, and its first time is due.
+  const record = await readRoutineRecord(routineContext(m, "brief").state);
+  expect(record).toMatchObject({ trial: null, keeper: null, paused: null });
+  expect(record?.nextCheck).toBeLessThanOrEqual(Date.now());
+
+  // On trial by default, in the default sandbox, which needs no entry.
+  expect(
+    await routineCommand(
+      ["create", "plain", "--every", "1d", "--task", "Look."],
+      m.env,
+    ),
+  ).toBe(0);
+  expect(
+    (await readRoutineRecord(routineContext(m, "plain").state))?.trial,
+  ).not.toBeNull();
+  expect(await sandbox()).not.toContain("plain");
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {

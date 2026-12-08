@@ -867,7 +867,49 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
   expect(await sentNext("start")).toEqual({
     action: "start",
     name: "tax-papers",
-    args: [true],
+    args: [{ sandbox: true, task: null, schedule: null }],
+  });
+});
+
+test("a start with a schedule asks for the task, opens the schedule's fields, and shows the routine without a keeper", async () => {
+  await routinesPage();
+  await js(
+    `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
+  );
+  await until(`document.getElementById("routine-start-dialog").open`);
+  const scheduled = `document.querySelector("#routine-start-dialog [data-scheduled]")`;
+  expect(await js<boolean>(`${scheduled}.disabled`)).toBe(true);
+  await type("hn-brief");
+  // The schedule opens its fields, and needs the task.
+  await press("TAB TAB");
+  await type("1d");
+  expect(await js<boolean>(`${scheduled}.disabled`)).toBe(false);
+  await press("RET");
+  await until(
+    `document.activeElement === document.querySelector("#routine-start-dialog [name=task]")`,
+  );
+  await type("Sum up Hacker News.");
+  await press("TAB TAB");
+  await type("news.ycombinator.com, hn.algolia.com");
+  await press("RET");
+  await until(`!document.getElementById("routine-start-dialog").open`);
+  await until(`location.pathname.endsWith("/routines/local/hn-brief")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "hn-brief",
+    args: [
+      {
+        sandbox: true,
+        task: "Sum up Hacker News.",
+        schedule: {
+          every: "1d",
+          domains: ["news.ycombinator.com", "hn.algolia.com"],
+          trial: true,
+          model: null,
+          effort: null,
+        },
+      },
+    ],
   });
 });
 

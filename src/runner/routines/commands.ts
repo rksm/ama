@@ -62,6 +62,7 @@ import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
   atHead,
   ensureRepo,
+  freshRoutineText,
   type MayCommand,
   MEMORY,
   mayCommands,
@@ -77,7 +78,12 @@ import {
 } from "./files.ts";
 import { afterPause, firstCheck } from "./gate.ts";
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
-import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
+import {
+  type AgentChoice,
+  createWithKeeper,
+  makeRoutine,
+  talkToKeeper,
+} from "./keeper.ts";
 import {
   MOST_BUNDLE,
   moveIn,
@@ -147,13 +153,29 @@ import {
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
-  ama routine create NAME [--no-sandbox] [--profile P] [--model M]
-                     [--effort E] [--format json]
+  ama routine create NAME [--task TEXT] [--no-sandbox] [--profile P]
+                     [--model M] [--effort E] [--format json]
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
-      routine with Robert (ama skill keeper). With --no-sandbox, it commits
-      the routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper
-      runs on the profile P, by default claude.
+      routine with Robert (ama skill keeper). Its first prompt holds TEXT,
+      what the routine should do; a TEXT of "-" reads it from stdin. With
+      --no-sandbox, it commits the routine's entry "sandbox: off" in
+      SANDBOX.yaml first. The keeper runs on the profile P, by default
+      claude.
+  ama routine create NAME --every TIME --task TEXT [--domains D,D...]
+                     [--no-sandbox] [--no-trial] [--profile P] [--model M]
+                     [--effort E] [--format json]
+      With a schedule, makes the routine without a keeper, and turns it
+      on: a routine without a watch script, whose every due time wakes a
+      run that does TEXT. TIME is as ROUTINE.md's every, such as 1d. Its
+      ROUTINE.md gets the limits and the runs' model and effort of
+      routines.new in config.yaml; M and E win over those, and P names the
+      runs' profile. It refuses a schedule that is due more often than
+      those runs per day: such a routine needs a watch script, which a
+      keeper builds. --domains commits the hosts that its sandboxed runs
+      reach, such as news.ycombinator.com, as its entry in SANDBOX.yaml.
+      It starts on trial, and with --no-trial off trial. ama routine keeper
+      NAME gives it a keeper later.
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
@@ -392,6 +414,10 @@ const OPTIONS = {
   learned: { type: "boolean" },
   to: { type: "string" },
   "no-sandbox": { type: "boolean" },
+  task: { type: "string" },
+  every: { type: "string" },
+  domains: { type: "string" },
+  "no-trial": { type: "boolean" },
   profile: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
@@ -469,15 +495,61 @@ const COMMANDS: Record<string, Command> = {
     // routineDir refuses a bad name.
     const folder = routineDir(m.repo, name);
     const sandbox = !values["no-sandbox"];
-    const keeper = await createWithKeeper(
-      routineContext(m, name),
-      sandbox,
-      keeperChoice(values, m.env),
-    );
-    if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+    const ctx = routineContext(m, name);
+    const text = (v: unknown) => (typeof v === "string" ? v : null);
+    const task =
+      values.task === "-" ? await Bun.stdin.text() : text(values.task);
+    const every = text(values.every);
+    if (every === null) {
+      for (const flag of ["domains", "no-trial"])
+        if (values[flag] !== undefined)
+          throw new UsageError(
+            `--${flag} is for a routine with a schedule: give --every`,
+          );
+      const keeper = await createWithKeeper(
+        ctx,
+        sandbox,
+        keeperChoice(values, m.env),
+        task?.trim() || null,
+      );
+      if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+      else
+        console.log(
+          `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+        );
+      return 0;
+    }
+    // With a schedule: no keeper. ama writes what a keeper would.
+    if (task === null)
+      throw new UsageError("--every needs --task: what a run does");
+    // lessismore: plain host names only, since a "*" is a glob to the shell
+    // of a machine over SSH. Revisit when a routine needs a wildcard, which
+    // SANDBOX.yaml takes by hand.
+    const domains = (text(values.domains) ?? "").split(",").filter(Boolean);
+    const bad = domains.find((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(d));
+    if (bad !== undefined)
+      throw new UsageError(`${bad} is no host name, such as api.example.com`);
+    if (!sandbox && domains.length > 0)
+      throw new UsageError(
+        "--domains is for a routine in the sandbox: outside it, a run reaches every host",
+      );
+    const trial = !values["no-trial"];
+    const fresh = routinesConfig(m.env).fresh;
+    const file = freshRoutineText({
+      ...fresh,
+      every,
+      task,
+      profile: text(values.profile),
+      model: text(values.model) ?? fresh.model,
+      effort: text(values.effort) ?? fresh.effort,
+    });
+    await makeRoutine(ctx, sandbox ? { sandbox, domains } : { sandbox }, file);
+    const on = await turnOn(m, name, trial);
+    if (json)
+      console.log(JSON.stringify({ name, folder, sandbox, domains, trial }));
     else
       console.log(
-        `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+        `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}, without a keeper. ${on}`,
       );
     return 0;
   },
@@ -498,7 +570,12 @@ const COMMANDS: Record<string, Command> = {
         throw new Error(
           `run ${open} of ${name} is open: talk to the keeper after its end`,
         );
-      return talkToKeeper(ctx, text, keeperChoice(values, m.env));
+      const id = await talkToKeeper(ctx, text, keeperChoice(values, m.env));
+      // A routine that Robert made without a keeper has one from now on.
+      const record = await readRoutineRecord(ctx.state);
+      if (record && record.keeper !== id)
+        await writeRoutineRecord(ctx.state, { ...record, keeper: id });
+      return id;
     });
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,
@@ -766,7 +843,10 @@ const COMMANDS: Record<string, Command> = {
   async resume(m, values, positionals) {
     const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
-    if (!(await readRoutineRecord(ctx.state))) return turnOn(m, name);
+    if (!(await readRoutineRecord(ctx.state))) {
+      console.log(`${name}: ${await turnOn(m, name, true)}`);
+      return 0;
+    }
     return change(m, name, "resume", async (r) => {
       const wasEnded = r.ended != null;
       // An ended once routine turns on again with its folder as it is, as
@@ -1614,11 +1694,15 @@ function deadlineRefusal(
 }
 
 /**
- * Turns a routine on, on trial (D26): only when its file parses and names
- * its limits (D27). ama commits its folder as it is, so that a run's
- * changes stand apart.
+ * Turns a routine on, on trial (D26) unless Robert made it off trial: only
+ * when its file parses and names its limits (D27). ama commits its folder
+ * as it is, so that a run's changes stand apart. Returns what it did.
  */
-async function turnOn(m: Machine, name: string): Promise<number> {
+async function turnOn(
+  m: Machine,
+  name: string,
+  trial: boolean,
+): Promise<string> {
   const ctx = routineContext(m, name);
   await ensureRepo(m.repo, m.env);
   await commitChecked(m, name, [name], `Turn ${name} on`).catch((err) => {
@@ -1635,7 +1719,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       name,
       createdAt: now,
       namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
-      trial: { since: now },
+      trial: trial ? { since: now } : null,
       paused: null,
       nextCheck: firstCheck(read.settings, now),
       lastCheck: null,
@@ -1655,12 +1739,11 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       limit: null,
     };
     await writeRoutineRecord(ctx.state, record);
-    const text = `Turned ${name} on, on trial.`;
+    const text = `Turned ${name} on, ${trial ? "on" : "off"} trial.`;
     await addLog(ctx.state, [
       { at: now, routine: name, kind: "you", action: "on", text },
     ]);
-    console.log(`${name}: ${text}`);
-    return 0;
+    return text;
   });
 }
 
@@ -1843,9 +1926,14 @@ function agentChoice(
  * and the resume of the keeper's agent, which read its profile there.
  */
 export function keeperChoice(values: Values, env: Env): AgentChoice {
+  return agentChoice(values, routinesConfig(env).keeper);
+}
+
+/** The section routines of the machine's config.yaml, or its defaults without the file. */
+function routinesConfig(env: Env): Config["routines"] {
   const file = configFile(env);
   try {
-    return agentChoice(values, readConfig(file).routines.keeper);
+    return readConfig(file).routines;
   } catch (err) {
     throw new Error(`${file}: ${errorMessage(err)}`);
   }

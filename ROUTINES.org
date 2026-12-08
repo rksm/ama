@@ -83,6 +83,10 @@ The state on 2026-12-07, 14:07:
 
 Robert asked for a rename and a removal of a routine (D47, D48). Step 15 holds what one worker built. He also asked for a move of a routine to another machine (D49). Step 16 holds what a second worker built on top of the rename. His two routines cannot move to agent-1 yet, since their watch scripts need tools and logins that agent-1 lacks (F25).
 
+The state on 2026-12-08:
+
+Robert asked the meta agent ~ama-neat-mole-gyqvd~ how a routine gets faster to make. D69 holds what he asked for, and "The keeper and the rehearsal" the design. It is built on the branch ~meta-ama-neat-mole-gyqvd~ and waits for his word on the form's screenshots. The schedule is ~every~ only: ~cron:~, ~tz:~, ~late:~, ~once:~, and ~by:~ of =SCHEDULES.org= follow once that plan's step 1 is live. What the keepers' transcripts showed beyond D69, and is not built: the limits and the rehearsal's wakes in one form, an example routine and the gate's facts in the keeper's skill, and the rehearsal's triage calls side by side.
+
 What waits for Robert now: airy's switch; his push of =/etc/nixos=; O21, which he left as it is for now; a line to the keeper of ~test-routine~ that runs now tell through a file; and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build. Step 11, the move into =BRIEF.org=, is the only step left.
 
 The state on 2026-12-08:
@@ -213,6 +217,7 @@ D52 to D68 come from his six rounds of questions on clock schedules and one-time
 | D66  | When the deadline comes and no event has passed the gate, one run starts with a ~deadline~ event, and its prompt says that the deadline came. That run ends the routine, whatever its verdict. (S15) |
 | D67  | An ended routine starts again when it gets a future ~by:~ and Robert turns it on. It keeps its seen-list. (S16) |
 | D68  | A deadline fires late when the machine was off at its time, however late, for once routines and agent waits alike. (S17) |
+| D69  | On 2026-12-08 a comparison with OpenClaw, Hermes, rakazo, and Orca found that each of them makes a routine with one command or one form, while Robert's two keepers took 25 and 27 minutes, about 10 of them waiting for his answers. He asked for two changes. A routine with a schedule and a task needs no keeper: ~ama routine create NAME --every TIME --task TEXT~, or "Start routine" with a schedule, writes its =ROUTINE.md= and turns it on. "This can bypass the keeper. However, I might still want to attach a keeper later." And a keeper gets the routine's task with its first prompt, so that it explores before it asks. His picks for the routine without a keeper: a field for the hosts that its sandboxed runs reach, a switch that starts it off trial, and a field for the runs' model and effort over a default in =config.yaml=. This narrows D2: a keeper builds a routine that needs a watch script. |
 
 * Proposals
 
@@ -586,7 +591,15 @@ The pages, the routes, and the machine's side follow =docs/layout.md=: the pure 
 
 ** The keeper and the rehearsal
 
-The palette's "Start routine" asks for the machine and a name, and whether the routine is sandboxed (D9). It makes the subfolder in the machine's repo, and starts an agent in it: the keeper (D2). The routine's record names it.
+The palette's "Start routine" asks for the machine, a name, what the routine should do, and whether it is sandboxed (D9). Without a schedule, it makes the subfolder in the machine's repo, and starts an agent in it: the keeper (D2). The routine's record names it. The keeper's first prompt holds the task, and tells the keeper to find out what it can before it asks (D69).
+
+With a schedule, such as ~1d~, ama makes the routine itself, without a keeper (D69), as ~ama routine create NAME --every TIME --task TEXT~ does:
+
+- Its =ROUTINE.md= holds the schedule, the task as the instructions, and the four limits and the runs' model and effort of ~routines.new~ in the machine's =config.yaml=: by default Sonnet at low effort, 12 runs a day, 5 dollars a week, 0.25 dollars a run, and 10 minutes. ~--model~ and ~--effort~, or the form's fields, win over the config's.
+- It has no watch script, so each due time is a schedule event that wakes a run. ama refuses a schedule that is due more often than the runs per day: each due time is a model call, so such a routine needs a watch script and its gate, which a keeper builds.
+- ~--domains~, or the form's field, commits the hosts that its sandboxed runs reach as its entry in =SANDBOX.yaml=. Robert names them himself, so nothing asks him again (D11). They are plain host names, since a ~*~ is a glob to a machine's shell over SSH.
+- It turns on at once, on trial (D26), or off trial with ~--no-trial~ or the form's switch.
+- The routine's page starts a keeper for it later: "Talk to it", or ~ama routine keeper NAME~. That keeper's first prompt says that the routine may run already, and the record names the keeper from then on, so a correction can go to it.
 
 The keeper starts with the profile, the model, and the effort of ~routines.keeper~ in the machine's =config.yaml=, such as ~{model: opus, effort: medium}~ (2026-12-07). Each of the three is optional. A flag of ~ama routine create~, ~keeper~, or ~correct --to keeper~ wins over it, and without either the keeper gets the profile ~claude~ with the profile's own model and effort. Robert's first keeper took 36 minutes, 20 of them model time, on his everyday Opus at effort xhigh. A correction's new agent (~--to new~) starts as its flags say, without ~routines.keeper~.
 

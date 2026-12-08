@@ -247,6 +247,26 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   ).json()) as RoutinesJson & { keeper: string };
   expect(started.keeper).toBe("tax-papers-keeper");
   expect(started.routines.some((r) => r.name === "tax-papers")).toBe(true);
+  // With a schedule, ama makes the routine from its task, without a keeper.
+  const brief = { sandbox: true, every: "1d", task: "Sum up Hacker News." };
+  for (const bad of [
+    { ...brief, task: null },
+    { ...brief, every: "1 d" },
+    { ...brief, domains: ["*.ycombinator.com"] },
+    { ...brief, domains: ["x.org"], sandbox: false },
+    { ...brief, model: "son net" },
+    { ...brief, trial: "no" },
+  ])
+    expect(await status("storm/hn-brief/start", bad)).toBe(400);
+  const made = (await (
+    await act("storm/hn-brief/start", {
+      ...brief,
+      domains: ["news.ycombinator.com"],
+      trial: false,
+      model: "haiku",
+    })
+  ).json()) as RoutinesJson & { keeper: string | null };
+  expect(made.keeper).toBeNull();
 
   // A correction to a new agent needs its profile (D19).
   const correction = { run: 30, line: "Kfz letters go to Auto/Versicherung" };
@@ -310,7 +330,22 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     marked.routines.find((r) => r.name === "infra-guard")?.unknown,
   ).toEqual([]);
   expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
-    ["start", "tax-papers", false],
+    ["start", "tax-papers", { sandbox: false, task: null, schedule: null }],
+    [
+      "start",
+      "hn-brief",
+      {
+        sandbox: true,
+        task: "Sum up Hacker News.",
+        schedule: {
+          every: "1d",
+          domains: ["news.ycombinator.com"],
+          trial: false,
+          model: "haiku",
+          effort: null,
+        },
+      },
+    ],
     ["keeper", "photo-sorter"],
     [
       "correct",
@@ -422,9 +457,26 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.approver(remote, "a", { model: "opus", effort: "high" });
   await backend.approver(remote, "a", null);
   await backend.read(remote, "a", 7);
-  expect(await backend.start(remote, "a", false)).toEqual({
-    keeper: "a-keeper",
-  });
+  expect(
+    await backend.start(remote, "a", {
+      sandbox: false,
+      task: "Watch my mail.",
+      schedule: null,
+    }),
+  ).toEqual({ keeper: "a-keeper" });
+  expect(
+    await backend.start(remote, "c", {
+      sandbox: true,
+      task: "Sum up Hacker News.",
+      schedule: {
+        every: "1d",
+        domains: ["news.ycombinator.com", "hn.algolia.com"],
+        trial: false,
+        model: "haiku",
+        effort: null,
+      },
+    }),
+  ).toEqual({ keeper: null });
   expect(await backend.keeper(remote, "a")).toEqual({ keeper: "a-keeper" });
   await backend.correct(remote, "a", {
     run: 3,
@@ -457,7 +509,30 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "approver", "a", "opus", "high"],
     ["routine", "approver", "a", "none"],
     ["routine", "read", "a", "--until", "7"],
-    ["routine", "create", "a", "--no-sandbox", "--format", "json"],
+    [
+      "routine",
+      "create",
+      "a",
+      "--no-sandbox",
+      "--task",
+      "-",
+      "--format",
+      "json",
+    ],
+    [
+      "routine",
+      "create",
+      "c",
+      "--task",
+      "-",
+      "--every",
+      "1d",
+      "--domains",
+      "news.ycombinator.com,hn.algolia.com",
+      "--no-trial",
+      "--model",
+      "haiku",
+    ],
     ["routine", "keeper", "a", "--format", "json"],
     ["routine", "correct", "a", "3", "--to", "run", "-"],
     [
@@ -483,7 +558,14 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "show", "a", "--commit", "4c1d7b2"],
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
-  expect(stdins).toEqual(["it is; wrong", "again", "git log *", "msg 1; rm"]);
+  expect(stdins).toEqual([
+    "Watch my mail.",
+    "Sum up Hacker News.",
+    "it is; wrong",
+    "again",
+    "git log *",
+    "msg 1; rm",
+  ]);
 
   routines = new Routines(store, [remote], backend);
   const before = Date.now();

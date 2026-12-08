@@ -91,12 +91,12 @@ export interface RoutinesBackend {
   ): Promise<void>;
   /** Robert read the routine's log book up to `until`. */
   read(target: Target, name: string, until: number): Promise<void>;
-  /** A new routine, in the sandbox or not (D9), and its keeper (D2): the keeper's agent ID. */
+  /** A new routine: its keeper's agent ID (D2), or null for one that ama made from a schedule and a task. */
   start(
     target: Target,
     name: string,
-    sandbox: boolean,
-  ): Promise<{ keeper: string }>;
+    routine: NewRoutine,
+  ): Promise<{ keeper: string | null }>;
   /** Robert talks to the routine's keeper: it resumes, or starts when it is missing. */
   keeper(target: Target, name: string): Promise<{ keeper: string }>;
   /** Robert's correction of a run's result (D6, D7, D19). */
@@ -127,6 +127,27 @@ export interface RoutinesBackend {
   disallow(target: Target, name: string, rule: string): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
   mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
+}
+
+/**
+ * A new routine as "Start routine" asks for it (`ama routine create`): in
+ * the sandbox or not (D9), and what it should do. Without a schedule, a
+ * keeper builds it, and gets the task. With one, ama makes it from the
+ * schedule and the task and turns it on, without a keeper.
+ */
+export interface NewRoutine {
+  sandbox: boolean;
+  task: string | null;
+  schedule: {
+    /** As ROUTINE.md's every, such as 1d. */
+    every: string;
+    /** The hosts that its sandboxed runs reach. */
+    domains: string[];
+    trial: boolean;
+    /** The runs' model and effort, or null for those of routines.new. */
+    model: string | null;
+    effort: string | null;
+  } | null;
 }
 
 /** Where Robert sends a correction (D7): the run that erred, the keeper, or a new agent (D19). */
@@ -201,9 +222,9 @@ export function machineRoutines(
     return machine.run(["routine", ...args], stdin, timeoutMs);
   };
   /** The keeper that a command with --format json names. */
-  const keeperOf = async (target: Target, args: string[]) => {
+  const keeperOf = async (target: Target, args: string[], stdin = "") => {
     const { keeper } = JSON.parse(
-      await routine(target, [...args, "--format", "json"], "", AGENT_MS),
+      await routine(target, [...args, "--format", "json"], stdin, AGENT_MS),
     ) as { keeper: string };
     return { keeper };
   };
@@ -272,8 +293,31 @@ export function machineRoutines(
       ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    start: (target, name, sandbox) =>
-      keeperOf(target, ["create", name, ...(sandbox ? [] : ["--no-sandbox"])]),
+    start: async (target, name, { sandbox, task, schedule }) => {
+      // The task is free text, so it goes on stdin.
+      const args = [
+        "create",
+        name,
+        ...(sandbox ? [] : ["--no-sandbox"]),
+        ...(task === null ? [] : ["--task", "-"]),
+      ];
+      if (schedule === null) return keeperOf(target, args, task ?? "");
+      const { every, domains, trial, model, effort } = schedule;
+      await routine(
+        target,
+        [
+          ...args,
+          "--every",
+          every,
+          ...(domains.length > 0 ? ["--domains", domains.join(",")] : []),
+          ...(trial ? [] : ["--no-trial"]),
+          ...(model === null ? [] : ["--model", model]),
+          ...(effort === null ? [] : ["--effort", effort]),
+        ],
+        task ?? "",
+      );
+      return { keeper: null };
+    },
     keeper: (target, name) => keeperOf(target, ["keeper", name]),
     correct: async (target, name, { run, line, to }) => {
       const agent =
@@ -449,6 +493,32 @@ const isCount = (v: unknown): v is number =>
 const isWord = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(v);
 const WORD = `one word of letters, digits, and . _ : / @ + -`;
+
+/** The new routine in a start's body, or what is wrong with it. */
+function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
+  const { sandbox, task = null, every = null } = body;
+  if (typeof sandbox !== "boolean") return "sandbox must be true or false";
+  if (task !== null && !isText(task, 4000))
+    return "the task must be a text of at most 4000 characters, or null";
+  if (every === null) return { sandbox, task, schedule: null };
+  if (!isWord(every)) return "every must be a time such as 1d";
+  if (task === null) return "a routine with a schedule needs its task";
+  const { domains = [], trial = true, model = null, effort = null } = body;
+  // Each goes to the machine as a word of a command, as `ama routine create` takes it.
+  if (
+    !Array.isArray(domains) ||
+    !domains.every(
+      (d) => typeof d === "string" && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(d),
+    )
+  )
+    return "domains must be host names, such as api.example.com";
+  if (domains.length > 0 && !sandbox)
+    return "domains are for a routine in the sandbox";
+  if (typeof trial !== "boolean") return "trial must be true or false";
+  if (model !== null && !isWord(model)) return `the model must be ${WORD}`;
+  if (effort !== null && !isWord(effort)) return `the effort must be ${WORD}`;
+  return { sandbox, task, schedule: { every, domains, trial, model, effort } };
+}
 
 /** The correction in a request's body, or what is wrong with it. */
 function correctionOf(body: Record<string, unknown>): Correction | string {
@@ -732,10 +802,10 @@ export class Routines {
       return errorResponse(502, errorMessage(err));
     }
     // A start and a talk to the keeper answer the keeper too, whose
-    // conversation the page shows.
+    // conversation the page shows: null for a routine without one.
     return Response.json({
       ...(await this.load(target)),
-      ...(answer as { keeper: string } | undefined),
+      ...(answer as { keeper: string | null } | undefined),
     });
   }
 
@@ -787,10 +857,11 @@ export class Routines {
       case "read":
         if (!isTime(body.until)) return "until must be a time in ms";
         return b.read(target, name, body.until);
-      case "start":
-        if (typeof body.sandbox !== "boolean")
-          return "sandbox must be true or false";
-        return b.start(target, name, body.sandbox);
+      case "start": {
+        const routine = newRoutineOf(body);
+        if (typeof routine === "string") return routine;
+        return b.start(target, name, routine);
+      }
       case "keeper":
         return b.keeper(target, name);
       case "correct": {

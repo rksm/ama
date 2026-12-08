@@ -545,6 +545,20 @@
 .routine-form .agent-fields {
   margin: 4px 0 0 3ch;
 }
+/* What only a routine with a schedule takes (showWay). */
+.routine-form fieldset[data-scheduled] {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+.routine-form fieldset[data-scheduled]:disabled {
+  display: none;
+}
+.routine-form fieldset[data-scheduled] .agent-fields {
+  display: flex;
+  gap: 1ch;
+  margin: 0;
+}
 .routine-form fieldset:has(input[value="new"]:not(:checked)) .agent-fields {
   display: none;
 }

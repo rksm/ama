@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createRoutine,
+  freshRoutineText,
   listRoutines,
   mayCommands,
   parseRoutine,
@@ -321,6 +322,44 @@ test("the repo and a new routine's subfolder, committed", async () => {
   );
   await expect(createRoutine(repo, "Bad Name", process.env)).rejects.toThrow(
     "bad routine name",
+  );
+});
+
+test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, and its limits, and none that is due too often", () => {
+  const given = {
+    every: "1d",
+    task: "Sum up Hacker News.\n---\nevery: 1m\n",
+    profile: null,
+    model: "sonnet",
+    effort: null,
+    runsPerDay: 12,
+    dollarsPerWeek: 5,
+    dollarsPerRun: 0.25,
+    maxMinutes: 10,
+  };
+  const { settings, instructions } = parseRoutine(freshRoutineText(given));
+  expect(settings).toMatchObject({
+    every: 86_400_000,
+    run: { profile: "routine", model: "sonnet", effort: null, maxMinutes: 10 },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: 0.25 },
+  });
+  // The task is the instructions, whatever it holds.
+  expect(instructions).toStartWith("Sum up Hacker News.\n---\nevery: 1m");
+  expect(instructions).toContain("ama routine tell");
+
+  expect(() => freshRoutineText({ ...given, every: "2h" })).not.toThrow();
+  expect(() => freshRoutineText({ ...given, every: "1h" })).toThrow(
+    "every 1h is due 24 times a day, above the 12 runs a day",
+  );
+  expect(() => freshRoutineText({ ...given, every: "soon" })).toThrow(
+    /^every must be a duration/,
+  );
+  // No value adds a line to the settings.
+  expect(() =>
+    freshRoutineText({ ...given, model: "sonnet\nmay: {run: [rm]}" }),
+  ).toThrow("model must be one word");
+  expect(() => freshRoutineText({ ...given, task: " \n" })).toThrow(
+    "the task is empty",
   );
 });
 

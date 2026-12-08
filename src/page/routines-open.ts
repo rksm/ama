@@ -694,7 +694,14 @@ export function openRoutine(
 
     function keeper(view: RoutineView): string {
       const id = keeperId(view.name);
-      return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note"><code>${esc(id)}</code>, ${keeperOpen(view) ? "open" : "not open: talking to it resumes it, or starts it"} <kbd data-key="talk-to-keeper"></kbd></span></div>`;
+      // A routine that is on names its keeper, unless it has none: Robert
+      // made it without one, or renamed or moved it since.
+      const state = keeperOpen(view)
+        ? `<code>${esc(id)}</code>, open`
+        : view.record && view.record.keeper === null
+          ? `none: talking to it starts <code>${esc(id)}</code>, who reads the routine first`
+          : `<code>${esc(id)}</code>, not open: talking to it resumes it, or starts it`;
+      return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note">${state} <kbd data-key="talk-to-keeper"></kbd></span></div>`;
     }
 
     /**

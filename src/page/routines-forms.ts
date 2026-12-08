@@ -1,8 +1,11 @@
 // The three forms of the Routines pages (ROUTINES.org, "The pages"):
 //
-// - "Start routine", from the palette: the machine, the routine's name, and
-//   whether its runs start in the sandbox (D9). The server makes the routine
-//   and its keeper (D2), whose conversation then shows.
+// - "Start routine", from the palette: the machine, the routine's name, what
+//   it should do, and whether its runs start in the sandbox (D9). Without a
+//   schedule, the server makes the routine and its keeper (D2), who gets the
+//   task and whose conversation then shows. With a schedule, the machine
+//   makes the routine from the schedule and the task and turns it on,
+//   without a keeper, and the routine's page shows.
 // - "Rename routine": its new name, by the same rule. The machine moves
 //   the routine (`ama routine rename`), and the window shows it at its new
 //   address.
@@ -54,13 +57,27 @@ function dialog(id: string, html: string): HTMLDialogElement {
   return node;
 }
 
+const field = <T extends HTMLElement>(node: HTMLElement, name: string) =>
+  node.querySelector(`[name="${name}"]`) as T;
+
 const startDialog = dialog(
   "routine-start-dialog",
   `<strong>Start routine</strong>
-  <p class="muted">ama makes the routine's folder in the machine's repo, and starts its keeper there, who builds it with you. It stays off until you turn it on.</p>
+  <p class="muted">A routine is a standing task that ama runs on the machine without a prompt from you.</p>
   <label>Machine <select name="machine"></select></label>
   <label>Name <input type="text" name="name" maxlength="24" placeholder="such as mail-filer" spellcheck="false" autocomplete="off" /></label>
   <p class="muted" data-hint></p>
+  <label>What it should do <textarea name="task" rows="3" maxlength="4000" placeholder="such as: Sum up the top stories of Hacker News"></textarea></label>
+  <label>Schedule <input type="text" name="every" maxlength="12" placeholder="none: a keeper builds it with you" spellcheck="false" autocomplete="off" /></label>
+  <p class="muted" data-way></p>
+  <fieldset data-scheduled>
+    <label>Hosts its runs reach <input type="text" name="domains" placeholder="none, or such as news.ycombinator.com, hn.algolia.com" spellcheck="false" autocomplete="off" /></label>
+    <div class="agent-fields">
+      <label>Model <input type="text" name="model" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
+      <label>Effort <input type="text" name="effort" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
+    </div>
+    <label class="check"><input type="checkbox" name="trial" checked /> Starts on trial: each outside action asks you first</label>
+  </fieldset>
   <label class="check"><input type="checkbox" name="sandbox" checked /> Runs start in the sandbox</label>
   <p class="muted">Outside it, a run has all your rights and may use any harness. You can change this later in SANDBOX.yaml.</p>
   <div class="panel-row">
@@ -72,6 +89,26 @@ const startDialog = dialog(
 /** The start form's hint: the name's rule, or what is wrong with the name. */
 const hint = startDialog.querySelector("[data-hint]") as HTMLElement;
 const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
+
+/**
+ * Says which way the start form makes the routine, and opens the fields
+ * that only a routine with a schedule takes: with a keeper, or from the
+ * schedule and the task.
+ */
+function showWay(): void {
+  const scheduled = field<HTMLInputElement>(startDialog, "every").value.trim();
+  (startDialog.querySelector("[data-way]") as HTMLElement).textContent =
+    scheduled
+      ? "ama makes the routine from the schedule and the task, with the limits of routines.new in config.yaml, and turns it on. It has no watch script: each due time, such as every 1d, wakes a run. Its page starts a keeper later."
+      : "Without a schedule, ama starts the routine's keeper, who builds it with you: a watch script, the gate, and the limits. It stays off until you turn it on. Or give a time such as 1d.";
+  (
+    startDialog.querySelector("[data-scheduled]") as HTMLFieldSetElement
+  ).disabled = !scheduled;
+}
+field<HTMLInputElement>(startDialog, "every").addEventListener(
+  "input",
+  showWay,
+);
 
 const renameDialog = dialog(
   "routine-rename-dialog",
@@ -111,9 +148,6 @@ const correctDialog = dialog(
   </div>`,
 );
 
-const field = <T extends HTMLElement>(node: HTMLElement, name: string) =>
-  node.querySelector(`[name="${name}"]`) as T;
-
 /**
  * Opens "Start routine". After the start, `show` shows the keeper's
  * conversation where the caller wants it.
@@ -129,7 +163,11 @@ export function askStartRoutine(show: (address: string) => void): void {
   const name = field<HTMLInputElement>(startDialog, "name");
   name.value = "";
   hint.textContent = NAME_RULE;
+  for (const text of ["task", "every", "domains", "model", "effort"])
+    field<HTMLInputElement>(startDialog, text).value = "";
+  field<HTMLInputElement>(startDialog, "trial").checked = true;
   field<HTMLInputElement>(startDialog, "sandbox").checked = true;
+  showWay();
   starting = show;
   startDialog.showModal();
   name.focus();
@@ -151,13 +189,40 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     hint.textContent = bad;
     return;
   }
+  const text = (name: string) =>
+    field<HTMLInputElement>(startDialog, name).value.trim() || null;
+  const every = text("every");
+  const task = text("task");
+  if (every !== null && task === null) {
+    // A routine without a keeper has only its task to go by.
+    e.preventDefault();
+    field<HTMLTextAreaElement>(startDialog, "task").focus();
+    return;
+  }
   const sandbox = field<HTMLInputElement>(startDialog, "sandbox").checked;
+  const body =
+    every === null
+      ? { sandbox, task }
+      : {
+          sandbox,
+          task,
+          every,
+          domains: (text("domains") ?? "").split(/[\s,]+/).filter(Boolean),
+          trial: field<HTMLInputElement>(startDialog, "trial").checked,
+          model: text("model"),
+          effort: text("effort"),
+        };
   echo(`Starting the routine ${name} on ${machine}…`);
   try {
-    const { keeper } = await postJson<{ keeper: string }>(
+    const { keeper } = await postJson<{ keeper: string | null }>(
       `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/start`,
-      { sandbox },
+      body,
     );
+    if (keeper === null) {
+      echo(`Started ${name}: it runs every ${every}`);
+      show(routineAddress({ machine, name }));
+      return;
+    }
     echo(`Started ${name}: its keeper ${keeper} builds it with you`);
     show(conversationAddress(machine, keeper));
   } catch (err) {

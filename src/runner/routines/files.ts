@@ -184,6 +184,7 @@ export async function createRoutine(
   repo: string,
   name: string,
   env: Env,
+  text = UNWRITTEN,
 ): Promise<string> {
   const dir = routineDir(repo, name);
   if (existsSync(dir)) throw new Error(`the routine ${name} exists`);
@@ -191,10 +192,7 @@ export async function createRoutine(
   await mkdir(join(dir, "notes"), { recursive: true });
   await writeFile(join(dir, "notes", ".keep"), "");
   await writeFile(join(dir, MEMORY), "");
-  await writeFile(
-    join(dir, ROUTINE_FILE),
-    "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n",
-  );
+  await writeFile(join(dir, ROUTINE_FILE), text);
   await git(repo, ["add", "-A", "--", name], env);
   await commitStaged(repo, [name], `New routine ${name}`, env);
   return dir;
@@ -220,6 +218,79 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
     .map((f) => /^([^/]+)\/ROUTINE\.md$/.exec(f)?.[1])
     .filter((n): n is string => n !== undefined)
     .sort();
+}
+
+/** A new routine's ROUTINE.md until its keeper writes it. */
+const UNWRITTEN = "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n";
+
+/** What ama makes a routine from without a keeper (`ama routine create --every`). */
+export interface FreshRoutine {
+  /** The schedule, as ROUTINE.md's every takes it, such as 1d. */
+  every: string;
+  /** What a run does: the file's instructions. */
+  task: string;
+  /** The runs' profile, model, and effort, or null for the routine's default. */
+  profile: string | null;
+  model: string | null;
+  effort: string | null;
+  /** The four limits (D27), as routines.new of config.yaml names them. */
+  runsPerDay: number;
+  dollarsPerWeek: number;
+  dollarsPerRun: number;
+  maxMinutes: number;
+}
+
+/**
+ * The ROUTINE.md of a routine without a watch script, whose every due time
+ * wakes a run (scheduleEvent): the settings that a keeper would write, and
+ * the task as the instructions. Throws what is wrong with a value, and for
+ * a schedule that is due more often than runsPerDay: each due time is a
+ * model call, so a routine that checks more often needs a watch script and
+ * its gate.
+ */
+export function freshRoutineText(given: FreshRoutine): string {
+  // Each value is one word, so that none adds a line to the settings.
+  for (const key of ["every", "profile", "model", "effort"] as const) {
+    const value = given[key];
+    if (value !== null && !/^[\w.:/-]+$/.test(value))
+      throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
+  }
+  const task = given.task.trim();
+  if (task === "") throw new Error("the task is empty");
+  const run = [
+    given.profile && `  profile: ${given.profile}`,
+    given.model && `  model: ${given.model}`,
+    given.effort && `  effort: ${given.effort}`,
+    `  max-minutes: ${given.maxMinutes}`,
+  ].filter(Boolean);
+  const text = `---
+every: ${given.every}
+run:
+${run.join("\n")}
+tell: now
+budget:
+  runs-per-day: ${given.runsPerDay}
+  dollars-per-week: ${given.dollarsPerWeek}
+  dollars-per-run: ${given.dollarsPerRun}
+---
+
+${task}
+
+Tell Robert the result with \`ama routine tell\`, unless the lines above name another place for it.
+`;
+  let every: number | null;
+  try {
+    every = parseRoutine(text).settings.every;
+  } catch (err) {
+    // The line is one of a file that nobody wrote.
+    throw new Error((err as Error).message.replace(/^line \d+: /, ""));
+  }
+  const perDay = Math.ceil((24 * 3_600_000) / (every ?? Infinity));
+  if (perDay > given.runsPerDay)
+    throw new Error(
+      `every ${given.every} is due ${perDay} times a day, above the ${given.runsPerDay} runs a day of routines.new in config.yaml: a routine that checks more often needs a watch script, which a keeper builds`,
+    );
+  return text;
 }
 
 /** A routine's settings and instructions, or why its file does not parse. */

@@ -496,6 +496,8 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
       "create",
       name,
       "--no-sandbox",
+      "--task",
+      "Fix the thing when it breaks.",
       "--profile",
       "routine-fake",
       "--format",
@@ -515,6 +517,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   const keeper = await idle("fixer-keeper");
   expect(keeper).toMatchObject({ cwd: join(repo, name), turns: 1 });
   expect(await prompts("fixer-keeper")).toContain("ama skill keeper");
+  // Robert's task for the routine comes with the first prompt.
+  expect(await prompts("fixer-keeper")).toContain(
+    "Fix the thing when it breaks.",
+  );
 
   // The keeper writes the routine and commits it, which the log book shows
   // as its own; the routine then turns on with its keeper.
@@ -621,6 +627,44 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     `Corrected run 1 through ${fresh.agent}: still wrong`,
   );
 }, 180_000);
+
+test("a routine from a schedule and a task runs without a keeper, and gets one later", async () => {
+  const name = "brief";
+  expect(
+    await ok([
+      "routine",
+      "create",
+      name,
+      "--every",
+      "1d",
+      "--task",
+      "Sum up the news.",
+      "--no-sandbox",
+      "--profile",
+      "routine-fake",
+    ]),
+  ).toContain("without a keeper. Turned brief on, on trial.");
+  expect((await record(name)).keeper).toBeNull();
+  // Its first due time wakes a run, with the schedule as the event.
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBe(1);
+  expect((await run(name)).events.map((e) => e.id)).toEqual([
+    expect.stringMatching(/^schedule-/),
+  ]);
+  await idle(`${name}-r1`);
+  await finish(name, 1, "");
+  expect(await ok(["routine", "log", name])).toContain(
+    "run 1 done: brief did it",
+  );
+
+  // "Talk to it" starts the keeper that it never had, who learns that the
+  // routine runs already, and the routine names it from then on.
+  await ok(["routine", "keeper", name, "--profile", "routine-fake"]);
+  await idle("brief-keeper");
+  expect(await prompts("brief-keeper")).toContain("If it runs already");
+  expect((await record(name)).keeper).toBe("brief-keeper");
+  await ok(["agent", "close", "brief-keeper"]);
+}, 120_000);
 
 test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
   const folder = await createRoutine(repo, "pings", env);
