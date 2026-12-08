@@ -1352,7 +1352,12 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   // Press P: palette warns that run 7 is running; pick Silence for an hour.
   await press("P");
   await until(`document.getElementById("palette").open`);
-  expect(await text("#palette")).toContain("warning: run 7 is running");
+  expect(
+    await js<string>(
+      `document.querySelector("#palette input")?.placeholder ?? ""`,
+    ),
+  ).toContain("warning: run 7 is running");
+  expect(await text("#palette")).toContain("warning: run 7 will finish");
   await type("Silence for an hour");
   await press("RET");
   await until(
