@@ -1,10 +1,12 @@
 // A new note beside a conversation, as its draft holds it (ORG-NOTES.org,
 // "Notes beside a conversation", D7, D25, D26, O12): the tie and the file,
-// the quote of the marked text, and the note that the draft's text makes.
-// No DOM code here: card-draft.ts shows the draft.
+// the quote of the marked text, and the note that the draft's text makes,
+// and the text of a note from a pin (pin-note.ts). No DOM code here:
+// card-draft.ts shows the draft.
 
 import { headingLevel } from "../shared/org.ts";
 import type { TieRequest } from "../view/org.ts";
+import { copyText, entriesOf, type ItemBlock } from "./blocks.ts";
 
 /** A new note's draft beside its block: its tie and the file that it goes into (D7, D27). A reload keeps it. */
 export interface Draft {
@@ -65,4 +67,25 @@ export function newNoteOf(
     title: (own[at] as string).trim(),
     text: [quote, rest].filter(Boolean).join("\n\n"),
   };
+}
+
+/**
+ * A line that org escapes in a block: a "*" or a "#+" at its start, after
+ * spaces and commas, gets one more comma (org-escape-code-in-string).
+ */
+const ESCAPE = /^([ \t]*)(,*(?:\*|#\+))/gm;
+
+/**
+ * The note's text: the block's text as "w w" copies it, in a source block of
+ * Markdown, or for a tool call's or a result's text, in an example block.
+ */
+export function pinNoteText(block: ItemBlock): string {
+  const [begin, end] =
+    block.kind === "entry"
+      ? ["#+begin_src markdown", "#+end_src"]
+      : ["#+begin_example", "#+end_example"];
+  const text = copyText(entriesOf(block))
+    .replace(/\n+$/, "")
+    .replace(ESCAPE, "$1,$2");
+  return `${begin}\n${text}\n${end}`;
 }

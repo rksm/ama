@@ -427,6 +427,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "pin-box": { mx: "pin-toggle-box", section: "Pins" },
   "next-pin": { mx: "pin-next", section: "Pins" },
   "previous-pin": { mx: "pin-previous", section: "Pins" },
+  "note-pin": { mx: "pin-note", section: "Pins" },
   "go-to-pinned": { mx: "pin-goto", section: "Pins" },
   "back-from-pinned": { mx: "pin-back", section: "Pins" },
 

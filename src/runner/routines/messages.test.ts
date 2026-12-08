@@ -500,3 +500,29 @@ test("a move carries the journal's lines: what the digest told goes into no dige
   );
   expect(lines.map((l) => l.id)).toEqual(["own", ...moved.map((l) => l.id)]);
 });
+
+test("silent and paused routines send no Telegram messages and are left out of digests", async () => {
+  expect(await routineCommand(["silent", "bike-watch"], m.env)).toBe(0);
+  await tellRobert(
+    ctx,
+    { why: "tell", text: "Finished in flight", run: 1, key: "k-silent" },
+    post(),
+  );
+  expect(sent).toEqual([]);
+  const log = await readLines<LogEntry>(ctx.state, LOG);
+  const entry = log.findLast((e) => e.kind === "told");
+  expect(entry).toMatchObject({ kind: "told", delivery: "silenced" });
+
+  // Digest ignores silent and paused routines completely.
+  const evening = new Date(2026, 11, 6, 19).getTime();
+  await sendDigest(m, post(), evening);
+  expect(sent).toEqual([]);
+
+  expect(await routineCommand(["pause", "bike-watch"], m.env)).toBe(0);
+  await tellRobert(
+    ctx,
+    { why: "urgent", text: "Should not send", run: null, key: "k-paused" },
+    post(),
+  );
+  expect(sent).toEqual([]);
+});

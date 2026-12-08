@@ -127,8 +127,12 @@ import { renderAnsi } from "./ansi.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
   type ArtifactBlock,
+  blockAddress,
+  blockAt,
   blocks,
+  blockWhat,
   type CallBlock,
+  clock,
   copyText,
   countLabel,
   dropped,
@@ -247,6 +251,7 @@ import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
 import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
+import { notePin } from "./pin-note.ts";
 import {
   createPinBox,
   firstWords,
@@ -272,6 +277,12 @@ import {
   restartAgent,
   switchMode,
 } from "./runner-actions.ts";
+import {
+  isAtBottom,
+  type ScrollPlace,
+  scrolledDown,
+  scrollPlace,
+} from "./scroll-follow.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
 import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
 import {
@@ -1837,17 +1848,6 @@ export function openConversation(
     // ---------------------------------------------------------------------------
     // The header
 
-    /** A time in the gutter: the clock today, and else the day and the clock. */
-    function clock(ms: number): string {
-      const date = new Date(ms);
-      const time = date.toLocaleTimeString("en-GB", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      if (date.toDateString() === new Date().toDateString()) return time;
-      return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
-    }
-
     /** The agent's model and the quota of its pool, or null without one (BRIEF.org, "Quota"). */
     function agentQuota(now: number) {
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
@@ -2761,6 +2761,7 @@ export function openConversation(
         view.scrollTop = pinned
           ? view.scrollHeight
           : view.scrollHeight - fromBottom;
+        lastScroll = scrollPlace(view);
         watchTop();
       }
       if (hint === "page") startPage();
@@ -2805,11 +2806,13 @@ export function openConversation(
         // follows the bottom again, so each scroll to the place stops that.
         const place = () => {
           if (signal.aborted || !anchor.isConnected) return;
+          const before = view.scrollTop;
           pinned = false;
           view.scrollTop +=
             anchor.getBoundingClientRect().top -
             view.getBoundingClientRect().top -
             (from.anchor?.y ?? 0);
+          keyScrolled = view.scrollTop !== before;
         };
         place();
         if (!linked) requestAnimationFrame(() => requestAnimationFrame(place));
@@ -3088,46 +3091,6 @@ export function openConversation(
       const part = blockAddress(block);
       if (part) node.dataset.block = part;
       return node;
-    }
-
-    /**
-     * The block's address, which a quote's link and a pin name: its first
-     * entry's, with its line's stamp. A large line's time is the reader's
-     * guess (largeItem), and it holds nothing else, so it stamps nothing
-     * until it loads in full.
-     */
-    function blockAddress(block: ItemBlock): string | undefined {
-      const first =
-        block.kind === "entry"
-          ? block.entry.kind === "large"
-            ? { ...block.entry, time: null }
-            : block.entry
-          : block.kind === "artifact"
-            ? block.result
-            : (block.call ?? block.result);
-      return first ? blockPart(first) : undefined;
-    }
-
-    /** What a block is, for the line of a quote (quote.ts), such as "reply at 12:34". */
-    function blockWhat(block: ItemBlock): string {
-      const [kind, time] =
-        block.kind === "call"
-          ? [
-              `${block.call?.tool ?? "tool"} call`,
-              (block.call ?? block.result)?.time,
-            ]
-          : block.kind === "artifact"
-            ? ["page", block.result.time]
-            : [
-                block.entry.kind === "context" || block.entry.kind === "divider"
-                  ? block.entry.label
-                  : block.entry.kind === "large"
-                    ? "transcript line"
-                    : block.entry.kind,
-                block.entry.time,
-              ];
-      const ms = time ? Date.parse(time) : Number.NaN;
-      return Number.isNaN(ms) ? kind : `${kind} at ${clock(ms)}`;
     }
 
     function callNode({ id, call, result }: CallBlock): HTMLElement {
@@ -3997,6 +3960,7 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
+              else if (what === "note") notePinned(address, false);
               else
                 void changePin("unpin", address).then((ok) => {
                   if (ok) echo("Unpinned");
@@ -4376,11 +4340,7 @@ export function openConversation(
       const at = Number(address.split(".")[0]);
       const line = pinLines.get(at);
       if (line === undefined) void loadPinLine(at);
-      return (
-        (line ? blocks(line) : [])
-          .flatMap((b) => ("items" in b ? b.items : [b]))
-          .find((b) => blockAddress(b) === address) ?? null
-      );
+      return line ? blockAt(line, address) : null;
     }
 
     /** The pin box's block: the pin's address, the entries it shows, and its node, which stays while its entries do. */
@@ -4518,8 +4478,43 @@ export function openConversation(
       }
     }
 
-    /** C-x r l: the pins, to show one in the box, go to it, rename it, or unpin it, starting on the pin that the box shows. */
-    function listPins(): void {
+    /**
+     * C-x r N, the pin box's "note", and C-x r l's "Write a note": a note
+     * from the pinned block `address` (pin-note.ts). With `ask`, the picker
+     * of the file comes first.
+     */
+    function notePinned(address: string, ask: boolean): void {
+      const block = pinnedBlock(address);
+      if (!block) {
+        echo("The pinned block is not loaded yet");
+        return;
+      }
+      const name = agentPins().find((p) => p.block === address)?.name ?? null;
+      void notePin(
+        { agent: `${machine}:${pane}`, address, name, block },
+        ask,
+        signal,
+      );
+    }
+
+    /** C-x r N: a note from the selected block when it is pinned, or else from the pin box's pin. */
+    function notePinCommand(ask: boolean): void {
+      const node = selectedBlock();
+      const selected =
+        node?.dataset.key === PIN_KEY ? pinBox?.current() : node?.dataset.block;
+      const address = agentPins().some((p) => p.block === selected)
+        ? selected
+        : pinBox?.current();
+      if (address) notePinned(address, ask);
+      else echo("No pins. C-x r m pins the selected block");
+    }
+
+    /**
+     * C-x r l: the pins, to show one in the box, go to it, rename it, unpin
+     * it, or write a note from it, starting on the pin that the box shows.
+     * With `ask` (C-u), the note's file picker comes first.
+     */
+    function listPins(ask: boolean): void {
       const items = pinBox?.items() ?? [];
       if (!items.length) {
         echo("No pins. C-x r m pins the selected block");
@@ -4562,6 +4557,10 @@ export function openConversation(
                 }
               })();
             },
+          },
+          {
+            label: "Write a note",
+            run: ([e]) => e && notePinned(e.block, ask),
           },
         ],
         // The list starts on the pin that the box shows.
@@ -4610,8 +4609,10 @@ export function openConversation(
         return false;
       jumpBack = () => {
         if (from.key) select(from.key);
+        const before = view.scrollTop;
         view.scrollTop = from.top;
         pinned = false;
+        keyScrolled = view.scrollTop !== before;
         if (from.prompt) agentPanel.focus();
       };
       if (from.prompt) (document.activeElement as HTMLElement | null)?.blur();
@@ -4830,17 +4831,21 @@ export function openConversation(
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
     newBelow.addEventListener("click", () => toBottom(), { signal });
-    const atBottom = () =>
-      view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
+    /** Last observed scroll position and range, so only downward scrolls re-pin. */
+    let lastScroll: ScrollPlace = scrollPlace(view);
+    const atBottom = () => isAtBottom(scrollPlace(view));
     view.addEventListener(
       "scroll",
       () => {
-        view.classList.toggle("scrolled", view.scrollTop > 0);
-        const bottom = atBottom();
+        const now = scrollPlace(view);
+        const down = scrolledDown(lastScroll, now);
+        lastScroll = now;
+        view.classList.toggle("scrolled", now.top > 0);
+        const bottom = isAtBottom(now);
         // Also a key move that reaches the bottom shows what came.
         if (bottom) newBelow.hidden = true;
         if (keyScrolled) keyScrolled = false;
-        else if (bottom) pinned = true;
+        else if (bottom && down) pinned = true;
       },
       { passive: true },
     );
@@ -4862,7 +4867,13 @@ export function openConversation(
     view.addEventListener(
       "wheel",
       (e) => {
-        if (e.deltaY < 0 && !inPanel(e)) pinned = false;
+        if (inPanel(e)) return;
+        if (e.deltaY < 0) pinned = false;
+        // Wheeling down when already at the bottom emits no scroll event.
+        else if (e.deltaY > 0 && atBottom()) {
+          pinned = true;
+          newBelow.hidden = true;
+        }
       },
       { passive: true },
     );
@@ -4995,6 +5006,8 @@ export function openConversation(
           top: view.scrollHeight,
           behavior: smooth ? "smooth" : "instant",
         });
+      } else {
+        lastScroll = scrollPlace(view);
       }
       glide = false;
     });
@@ -5051,6 +5064,7 @@ export function openConversation(
     // selected block clear of them, and fitDock shares the dock's height budget
     // so the conversation stays readable above it.
     const measure = new ResizeObserver(() => {
+      if (!pinned) lastScroll = scrollPlace(view);
       view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
       view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
       // The echo area sits above the panel, so it covers no part of the prompt box.
@@ -7044,7 +7058,8 @@ export function openConversation(
         else if (subagentId !== null) echo("A subagent's page has no pins");
         else echo("No pins. C-x r m pins the selected block");
       },
-      pins: listPins,
+      pins: (arg) => listPins(hasPrefixArg(arg)),
+      "note-pin": (arg) => notePinCommand(hasPrefixArg(arg)),
       "go-to-pinned": () => {
         const address = pinBox?.current();
         if (address) void goToPinned(address);
@@ -7308,9 +7323,10 @@ export function openConversation(
       const place = () => {
         const node = nodes.get(top.key)?.node;
         if (!node || started !== epoch || signal.aborted) return;
+        const before = view.scrollTop;
         pinned = false;
-        keyScrolled = true;
         view.scrollTop += node.getBoundingClientRect().top - top.y;
+        keyScrolled = view.scrollTop !== before;
       };
       place();
       requestAnimationFrame(() => requestAnimationFrame(place));

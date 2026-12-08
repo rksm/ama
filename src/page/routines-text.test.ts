@@ -206,6 +206,11 @@ test("the events that wait say what they wait for", () => {
     says("1 event waits for the pause's end"),
   );
   record.paused = null;
+  record.silent = { since: now, until: null };
+  expect(waitsFor(mail, now, false)).toEqual(
+    says("1 event waits while silent (watching only; no runs or alerts)"),
+  );
+  record.silent = null;
   record.waiting = [];
   record.pending = pending;
   expect(waitsFor(mail, now, false)).toEqual(

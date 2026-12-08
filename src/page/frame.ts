@@ -120,7 +120,7 @@ import {
   setWindowCommand,
   showTitle,
 } from "./keyboard.ts";
-import type { WindowCommand } from "./keys.ts";
+import { hasPrefixArg, type PrefixArg, type WindowCommand } from "./keys.ts";
 import {
   balanceWindows,
   boxes,
@@ -1164,9 +1164,13 @@ function winnerRedo(): void {
   echo("Winner undid undo");
 }
 
-/** C-x r L (and C-x r l outside a conversation): the list of all pins. */
-export function openAllPins(): void {
-  void openPinList((address) => show(active, address), openAllPins);
+/** C-x r L (and C-x r l outside a conversation): the list of all pins. With C-u, a note from a pin asks for its file. */
+export function openAllPins(arg?: PrefixArg): void {
+  void openPinList(
+    (address) => show(active, address),
+    () => openAllPins(arg),
+    hasPrefixArg(arg),
+  );
 }
 
 /** C-c n L (and C-c n l outside a conversation): the list of all notes (D40). */
@@ -1177,7 +1181,9 @@ export function openAllNotes(): void {
 }
 
 /** The window commands that change what a window shows (BRIEF.org, "Frame and buffers"). */
-const BUFFER_COMMANDS: Partial<Record<WindowCommand, () => void>> = {
+const BUFFER_COMMANDS: Partial<
+  Record<WindowCommand, (arg?: PrefixArg) => void>
+> = {
   "switch-to-buffer": switchToBuffer,
   "all-pins": openAllPins,
   "all-notes": openAllNotes,
@@ -1275,7 +1281,7 @@ setWindowCommand((command, arg) => {
     activate(active);
   }
   const run = BUFFER_COMMANDS[command];
-  if (run) return run();
+  if (run) return run(arg);
   if (command === "other-window") return enter(otherWindow(layout, active));
   if (command.startsWith("windmove-")) {
     const direction = command.slice(

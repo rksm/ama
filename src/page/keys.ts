@@ -2146,6 +2146,11 @@ export const CONVERSATION = [
         label: "Show previous pinned block",
         keys: ["C-x r p"],
       },
+      {
+        name: "note-pin",
+        label: "Write a note from the pinned block",
+        keys: ["C-x r N"],
+      },
     ],
   },
   {
@@ -2842,7 +2847,7 @@ export const ROUTINES = [
       },
       {
         name: "pause-routine",
-        label: "Turn on, pause, or resume routine",
+        label: "Turn on, silence, pause, or resume routine",
         keys: ["P"],
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },

@@ -148,6 +148,7 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
     "local/mail-filer",
     "local/bike-watch",
     "local/infra-guard",
+    "local/slack-watch",
     "local/morning-brief",
     "local/rss-digest",
     "local/backup-check",
@@ -510,7 +511,7 @@ test("the log book's scope switches between the selected routine and all routine
     /** Whether each entry names its routine. */
     const named = () =>
       js<boolean>(
-        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
+        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|slack-watch|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
       );
     await js(
       `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
@@ -1340,4 +1341,53 @@ test("rename asks for the new name with the old one filled in and shows the rout
   await until(
     `document.querySelector("${OPENED}")?.textContent.includes("proxy-guard was removed")`,
   );
+});
+
+test("silencing warns when a run is open and lets it finish; pausing asks to confirm and stops it", async () => {
+  // bike-watch has openRun 7 in the fixtures.
+  await load(new URL("routines/local/bike-watch", base).href);
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "bike-watch"`,
+  );
+  // Press P: palette warns that run 7 is running; pick Silence for an hour.
+  await press("P");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<string>(
+      `document.querySelector("#palette input")?.placeholder ?? ""`,
+    ),
+  ).toContain("warning: run 7 is running");
+  expect(await text("#palette")).toContain("warning: run 7 will finish");
+  await type("Silence for an hour");
+  await press("RET");
+  await until(
+    `document.querySelector("${OPENED} .state")?.textContent === "silent"`,
+  );
+  expect(await text(`${OPENED} .mode-silent`)).toContain(
+    "watch scripts and listeners keep collecting events",
+  );
+  expect(await text(`${OPENED} .mode-silent`)).toContain(
+    "Run 7 is still running and will finish",
+  );
+  expect(
+    backend.views.find((v) => v.name === "bike-watch")?.record?.openRun,
+  ).toBe(7);
+
+  // Press P while silent: switch to paused asks with a confirm dialog because run 7 is still open.
+  await press("P");
+  await until(`document.getElementById("palette").open`);
+  await type("Switch to paused");
+  await press("RET");
+  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
+  expect(await text("#confirm-question")).toBe(
+    "Pause bike-watch and stop run 7?",
+  );
+  await press("y");
+  await until(
+    `document.querySelector("${OPENED} .state")?.textContent === "paused"`,
+  );
+  expect(await text(`${OPENED} .mode-paused`)).toContain("nothing runs");
+  expect(
+    backend.views.find((v) => v.name === "bike-watch")?.record?.openRun,
+  ).toBeNull();
 });

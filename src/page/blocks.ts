@@ -8,6 +8,7 @@ import {
   rewindRanges,
 } from "../conversation/entries.ts";
 import { type ArtifactRef, artifactsIn } from "../shared/artifacts.ts";
+import { blockPart } from "../view/agent-links.ts";
 
 type Of<K extends Entry["kind"]> = Extract<Entry, { kind: K }>;
 
@@ -237,6 +238,66 @@ export function entriesOf(block: Block): Entry[] {
     return [block.call, block.result].filter((e) => e !== null);
   }
   return block.items.flatMap(entriesOf);
+}
+
+/** A time in the gutter: the clock today, and else the day and the clock. */
+export function clock(ms: number): string {
+  const date = new Date(ms);
+  const time = date.toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
+}
+
+/**
+ * The block's address, which a quote's link and a pin name: its first
+ * entry's, with its line's stamp. A large line's time is the reader's
+ * guess (largeItem), and it holds nothing else, so it stamps nothing
+ * until it loads in full.
+ */
+export function blockAddress(block: ItemBlock): string | undefined {
+  const first =
+    block.kind === "entry"
+      ? block.entry.kind === "large"
+        ? { ...block.entry, time: null }
+        : block.entry
+      : block.kind === "artifact"
+        ? block.result
+        : (block.call ?? block.result);
+  return first ? blockPart(first) : undefined;
+}
+
+/** What a block is, for the line of a quote (quote.ts), such as "reply at 12:34". */
+export function blockWhat(block: ItemBlock): string {
+  const [kind, time] =
+    block.kind === "call"
+      ? [
+          `${block.call?.tool ?? "tool"} call`,
+          (block.call ?? block.result)?.time,
+        ]
+      : block.kind === "artifact"
+        ? ["page", block.result.time]
+        : [
+            block.entry.kind === "context" || block.entry.kind === "divider"
+              ? block.entry.label
+              : block.entry.kind === "large"
+                ? "transcript line"
+                : block.entry.kind,
+            block.entry.time,
+          ];
+  const ms = time ? Date.parse(time) : Number.NaN;
+  return Number.isNaN(ms) ? kind : `${kind} at ${clock(ms)}`;
+}
+
+/** The block at `address` among the entries of one transcript line, as a pin names it, or null without one. */
+export function blockAt(entries: Entry[], address: string): ItemBlock | null {
+  return (
+    blocks(entries)
+      .flatMap((b) => ("items" in b ? b.items : [b]))
+      .find((b) => blockAddress(b) === address) ?? null
+  );
 }
 
 /** A run's one line, such as "14 tool calls (Bash ×9, Read ×4, Edit), 1 failed". */

@@ -153,6 +153,8 @@ function delivery(d: Delivery | undefined, error: string | undefined): string {
       return ` <span class="bad">Not sent: ${esc(error ?? "the send failed")}.</span>`;
     case "not-sent":
       return ` <span class="dim">Not sent: the machine has no bot.</span>`;
+    case "silenced":
+      return ` <span class="dim">Silenced: not sent.</span>`;
     case "unknown":
       return ` <span class="bad">Maybe not sent: a crash came during its send.</span>`;
     case "digest":

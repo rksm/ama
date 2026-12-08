@@ -2,26 +2,33 @@
 // all buffers: the palette lists the pins of every open and closed agent,
 // the newest block first, as GET /api/pins answers them. Open, its first
 // action, shows the agent's conversation at the pinned block in the active
-// window, and Unpin takes the pin off. The frame opens it for C-x r L.
+// window, Unpin takes the pin off, and Write a note writes a note from the
+// pinned block (pin-note.ts). The frame opens it for C-x r L.
 
+import type { LineEntries } from "../server/conversation.ts";
 import { errorMessage } from "../shared/errors.ts";
+import { closedApiPath } from "../view/closed.ts";
 import type { Pin, PinEntryJson, PinsJson } from "../view/pins.ts";
 import { when } from "../view/view.ts";
 import { agentAddress } from "./agent-links.ts";
-import { getJson, postJson } from "./agent-panel.ts";
+import { agentUrl, getJson, postJson } from "./agent-panel.ts";
+import { blockAt } from "./blocks.ts";
 import { line } from "./buffer-menu.ts";
 import { echo } from "./keyboard.ts";
 import { openActions } from "./palette.ts";
+import { notePin } from "./pin-note.ts";
 import { notifyPins } from "./pins.ts";
 
 /**
  * Opens the list of all pins, and calls `show` with the address of the
  * conversation at the block of the pin that Open picks. `resume` opens the
- * list again for resume-list.
+ * list again for resume-list. With `ask`, a note from a pin asks for its
+ * file first.
  */
 export async function openPinList(
   show: (address: string) => void,
   resume: () => void,
+  ask = false,
 ): Promise<void> {
   let pins: PinEntryJson[];
   try {
@@ -74,7 +81,35 @@ export async function openPinList(
           })();
         },
       },
+      {
+        label: "Write a note",
+        run: ([entry]) => entry && void notePinOf(entry.pin, ask),
+      },
     ],
     { resume },
+  );
+}
+
+/** A note from the pin of the list: its block comes from its line, also a closed agent's. */
+async function notePinOf(pin: PinEntryJson, ask: boolean): Promise<void> {
+  const { machine, agentId, block: address } = pin;
+  const action = `entry?at=${Number(address.split(".")[0])}`;
+  let entries: LineEntries["entries"];
+  try {
+    ({ entries } = await getJson<LineEntries>(
+      pin.closed
+        ? closedApiPath(machine, agentId, action)
+        : agentUrl(machine, agentId, action),
+    ));
+  } catch (err) {
+    echo(`Reading the pinned block failed: ${errorMessage(err)}`);
+    return;
+  }
+  const block = blockAt(entries, address);
+  if (!block) return echo("The pinned block is no longer there");
+  await notePin(
+    { agent: `${machine}:${agentId}`, address, name: pin.name, block },
+    ask,
+    new AbortController().signal,
   );
 }

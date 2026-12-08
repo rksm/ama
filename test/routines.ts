@@ -771,3 +771,87 @@ test("a move to a machine that refuses keeps the routine, and a move cut after e
     false,
   );
 }, 120_000);
+
+test("silent lets an open run finish and restarts listen with AMA_ROUTINE_SILENT=1; pause stops both immediately", async () => {
+  const name = "quietable";
+  const marker = join(root, "quietable-listen-env");
+  const folder = await createRoutine(repo, name, env);
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    "---\nevery: 5m\nrun:\n  profile: routine-fake\n  max-minutes: 10\nbudget:\n  runs-per-day: 5\n  dollars-per-week: 1\n  dollars-per-run: 0.5\n---\nHandle it.\n",
+  );
+  await writeFile(
+    join(folder, "listen"),
+    `#!/bin/sh\necho "SILENT=\${AMA_ROUTINE_SILENT:-0}" >> ${JSON.stringify(marker)}\nexec sleep 600\n`,
+  );
+  await chmod(join(folder, "listen"), 0o755);
+  await ok(["routine", "resume", name]);
+  await appendFile(join(repo, "SANDBOX.yaml"), `${name}:\n  sandbox: off\n`);
+  await ok(["routine", "commit", name, "--sandbox"]);
+  const runs = () => serviceRuns(listenerName(session, name), env);
+  const wait = async (check: () => Promise<boolean>, label: string) => {
+    const end = Date.now() + 15_000;
+    while (Date.now() < end) {
+      if (await check()) return;
+      await Bun.sleep(100);
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
+  try {
+    await ok(["routine", "tick"]);
+    expect(await runs()).toBe(true);
+    await wait(
+      async () =>
+        (
+          await Bun.file(marker)
+            .text()
+            .catch(() => "")
+        ).includes("SILENT=0"),
+      "listener records active env",
+    );
+
+    // Start run 1, then silence: run 1 stays open and finishes, while listener restarts with AMA_ROUTINE_SILENT=1.
+    await ok(["routine", "run", name]);
+    await idle(`${name}-r1`);
+    const silentOut = await ok(["routine", "silent", name]);
+    expect(silentOut).toContain("run 1 is still running and will finish");
+    expect((await record(name)).openRun).toBe(1);
+    await ok(["routine", "tick"]);
+    expect(await runs()).toBe(true);
+    await wait(
+      async () =>
+        (
+          await Bun.file(marker)
+            .text()
+            .catch(() => "")
+        ).includes("SILENT=1"),
+      "listener restarts with AMA_ROUTINE_SILENT=1",
+    );
+    await finish(name, 1, "");
+    expect((await record(name)).openRun).toBeNull();
+
+    // Resume, start run 2, then pause: run 2 and the listener both stop immediately.
+    await ok(["routine", "resume", name]);
+    await ok(["routine", "run", name]);
+    await idle(`${name}-r2`);
+    const pauseOut = await ok(["routine", "pause", name]);
+    expect(pauseOut).toContain("stopped run 2");
+    expect(await runs()).toBe(false);
+    await wait(
+      async () =>
+        Boolean(JSON.parse(await ok(["agent", "get", `${name}-r2`])).closed),
+      "run 2 agent closes immediately on pause",
+    );
+    expect((await run(name, 2)).verdict).toBe("failed");
+    // Next tick finishes closing openRun and leaves the listener stopped.
+    await ok(["routine", "tick"]);
+    expect((await record(name)).openRun).toBeNull();
+    expect(await runs()).toBe(false);
+  } finally {
+    await stopListener(session, name, state(name), env);
+    if (!LAUNCHD)
+      await Bun.$`systemctl --user stop ${listenerName(session, name)}`
+        .quiet()
+        .nothrow();
+  }
+}, 90_000);

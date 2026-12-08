@@ -41,6 +41,8 @@ import {
   type CheckLine,
   type EventLine,
   failureWait,
+  isPaused,
+  isSilent,
   type LogEntry,
   logEntryText,
   type RoutineEvent,
@@ -327,20 +329,37 @@ async function tickOn(
   const name = ctx.name;
   let record = first;
   const now = Date.now();
+  // Resolve expired pause and silent timers first so every step sees the
+  // routine's current mode.
+  const paused = isPaused(record, now);
+  if (record.paused && !paused) {
+    record.paused = null;
+    // Reset nextCheck after a pause so missedChecks does not falsely log
+    // that the machine was off while paused.
+    if (record.nextCheck !== null && record.nextCheck < now)
+      record.nextCheck = now;
+  }
+  const silent = isSilent(record, now);
+  if (record.silent && !silent) record.silent = null;
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
   const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
   const { sandbox } = await readSandbox(m.repo, name, ctx.env);
   const copy = await scriptCopy(m.repo, name, ctx.state, ctx.env);
+  const { AMA_ROUTINE_SILENT: _silent, ...baseEnv } = ctx.env;
   const scripts: RoutineContext = {
     ...ctx,
     folder: copy ?? ctx.folder,
-    env: { ...ctx.env, AMA_ROUTINE_FOLDER: ctx.folder },
+    env: {
+      ...baseEnv,
+      AMA_ROUTINE_FOLDER: ctx.folder,
+      ...(silent ? { AMA_ROUTINE_SILENT: "1" } : {}),
+    },
   };
   const hasWatch = copy !== null && existsSync(join(copy, WATCH));
   const hasListen = copy !== null && existsSync(join(copy, LISTEN));
-  // Also for a routine that Robert removed or renamed.
-  if (!hasListen) await seams.stopListener(ctx);
+  // Also for a routine that Robert paused, removed, or renamed.
+  if (!hasListen || paused) await seams.stopListener(ctx);
 
   // The seen-list file takes the IDs that the last tick kept in the record.
   await addSeen(ctx.state, record.unseen);
@@ -357,6 +376,54 @@ async function tickOn(
   if (!settings) {
     // A file that does not parse stops the checks: the routine shows as broken with the file's error.
     ctx.problems.push(`the last commit's ${error}`);
+    await writeRoutineRecord(ctx.state, record);
+    return;
+  }
+
+  // A paused routine runs nothing: no listener, no watch script, no inbox
+  // drain, no triage, no notifications. Only an explicit "run now" starts a
+  // run past the pause.
+  if (paused) {
+    if (run) {
+      const [manual] = sortEvents(
+        [{ line: run, source: "inbox", planned: now }],
+        new Set(),
+        now,
+      ).fresh;
+      if (manual) {
+        const passed = {
+          ...manual,
+          fate: { kind: "waits" as const, label: null },
+        };
+        record = { ...record, waiting: addNew(record.waiting, [passed]) };
+        await writeRoutineRecord(ctx.state, record);
+        await addEvents(ctx.state, [passed]);
+        const holds = await whyWait(
+          ctx,
+          record,
+          settings,
+          silent,
+          paused,
+          run,
+          seams,
+          now,
+        );
+        if (holds === null) {
+          const refused = testHarnessRefusal(ctx.session, ctx.env, settings);
+          if (refused) throw new Error(refused);
+          const events = record.waiting.length;
+          record = await startRun(ctx, record, settings, sandbox, seams, now);
+          said.push(
+            `run ${record.openRun} started with ${plural(events, "event")}`,
+          );
+        } else {
+          const held = record.waiting.length + record.pending.length;
+          said.push(
+            `${held === 1 ? "1 event waits" : `${held} events wait`}: ${holds}`,
+          );
+        }
+      }
+    }
     await writeRoutineRecord(ctx.state, record);
     return;
   }
@@ -469,26 +536,26 @@ async function tickOn(
     })),
   );
   const sorted = sortEvents(items, seen, now);
-  // At once, before the triage and any limit (D32). The key tells it once
-  // also when a crash makes the next tick see the event again.
-  for (const event of sorted.fresh.filter((e) => e.urgent)) {
-    await seams.tell(ctx, {
-      why: "urgent",
-      text: `${name}: ${event.title}`,
-      run: null,
-      key: `urgent ${event.id}`,
-    });
+  // At once, before the triage and any limit (D32), except in silent mode,
+  // which sends no external notifications at all. The key tells it once also
+  // when a crash makes the next tick see the event again.
+  if (!silent) {
+    for (const event of sorted.fresh.filter((e) => e.urgent)) {
+      await seams.tell(ctx, {
+        why: "urgent",
+        text: `${name}: ${event.title}`,
+        run: null,
+        key: `urgent ${event.id}`,
+      });
+    }
   }
 
-  // 5. The triage, which a paused routine does not ask (P9), nor one that a
+  // 5. The triage, which a silent routine does not ask, nor one that a
   // limit holds (P28, limits.ts).
-  const paused =
-    record.paused !== null && (record.paused.until ?? Infinity) > now;
-  if (record.paused && !paused) record.paused = null;
   record = await checkLimits(ctx, record, settings, now);
   // A soft routine that passed a limit goes on, and Robert hears of each
   // limit once per period: the journal's key tells it once (messages.ts).
-  if (!paused)
+  if (!silent)
     for (const over of record.over ?? [])
       await seams.tell(ctx, {
         why: "over",
@@ -502,7 +569,7 @@ async function tickOn(
   const triaged: Record<string, number> = {};
   const failed: RoutineEvent[] = [];
   const passed: RoutineEvent[] = [];
-  if (!paused && !(triage && record.limit !== null)) {
+  if (!silent && !(triage && record.limit !== null)) {
     // Only the triage's calls have a pace; without one, all pass at once.
     const most = triage ? TRIAGE_PER_TICK : pending.length;
     const asked = pending.slice(0, most);
@@ -549,8 +616,10 @@ async function tickOn(
   crashPoint(ctx.env, "triage");
 
   // The messages and the log book go first: a crash after them tells
-  // Robert twice at most, and none is lost (D25, D32).
-  for (const tell of tells) await seams.tell(ctx, { ...tell, run: null });
+  // Robert twice at most, and none is lost (D25, D32). Silent mode suppresses
+  // external notifications while still writing the log book.
+  if (!silent)
+    for (const tell of tells) await seams.tell(ctx, { ...tell, run: null });
   await addLog(ctx.state, log);
 
   // The gate's results in one write, before a run starts: the events, and
@@ -566,7 +635,7 @@ async function tickOn(
   const held = record.waiting.length + record.pending.length;
   const holds =
     held > 0
-      ? await whyWait(ctx, record, settings, paused, run, seams, now)
+      ? await whyWait(ctx, record, settings, silent, paused, run, seams, now)
       : null;
   if (record.waiting.length > 0 && holds === null) {
     // The events stay waiting: the record above holds them.
@@ -626,6 +695,7 @@ async function whyWait(
   ctx: RoutineContext,
   record: RoutineRecord,
   settings: RoutineSettings,
+  silent: boolean,
   paused: boolean,
   run: EventLine | null,
   seams: Seams,
@@ -634,6 +704,7 @@ async function whyWait(
   if (record.openRun !== null) return `run ${record.openRun} is open`;
   if (run !== null) return null;
   if (paused) return "the routine is paused";
+  if (silent) return "the routine is silent";
   if (record.limit !== null) return record.limit;
   // Events that only wait for the triage's next tick need no reason.
   const first = record.waiting[0];

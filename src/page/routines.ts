@@ -128,7 +128,13 @@ export function stateBadge(view: RoutineView): string {
   const soft = view.record?.soft
     ? `<span class="soft" title="Soft limits: past its runs per day, dollars per week, or share, its runs go on, and you hear of it">soft</span>`
     : "";
-  return `<span class="state st-${view.state}">${view.state}</span>${trial}${soft}`;
+  const tip =
+    view.state === "silent"
+      ? ` title="Silent: watch scripts and listeners still collect events, but no triage, runs, or external notifications happen"`
+      : view.state === "paused"
+        ? ` title="Paused: nothing runs — watch scripts and listeners are stopped, and no runs or notifications happen"`
+        : "";
+  return `<span class="state st-${view.state}"${tip}>${view.state}</span>${trial}${soft}`;
 }
 
 /** Why a routine does not run as it should, in a few words, or "". */
@@ -136,6 +142,18 @@ function note(view: RoutineView): string {
   const r = view.record;
   if (view.error) return `<span class="bad">${esc(view.error)}</span>`;
   if (!r) return "off: P turns it on once its keeper is done";
+  if (view.state === "silent") {
+    const running = r.openRun !== null ? ` · run ${r.openRun} finishing` : "";
+    const broken = r.broken ? ` · broken: ${r.broken.reason}` : "";
+    return `<span class="silent-note">silent: watch scripts keep collecting events; no runs or alerts${esc(running)}${esc(broken)}</span>`;
+  }
+  if (view.state === "paused") {
+    const held = r.waiting.length + r.pending.length;
+    const more = held
+      ? ` · ${held} ${held === 1 ? "event" : "events"} held`
+      : "";
+    return `paused: nothing runs${more}`;
+  }
   if (r.broken)
     return `<span class="bad">broken: ${esc(r.broken.reason)}</span>`;
   if (view.state === "asks") {

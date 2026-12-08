@@ -559,9 +559,11 @@
     flex: 1 1 230px;
     max-width: 380px;
   }
-  /* Where the cards go, a block with notes that mark nothing says so under its time. */
-  .entry > .head > .noted {
+  /* Where the cards go, a block with notes that mark nothing says so under
+     its time, and a folded block at the start of its one line. */
+  .entry > :is(.head, summary) > .noted {
     flex-basis: 100%;
+    padding-right: 0.5em;
     color: var(--note);
     cursor: pointer;
   }

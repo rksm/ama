@@ -896,6 +896,7 @@ keys:
     pin-box: [C-x r b]
     next-pin: [C-x r n]
     previous-pin: [C-x r p]
+    note-pin: [C-x r N]
     go-to-pinned: [M-.]
     back-from-pinned: ["M-,"]
     scroll-down: [PgDn]

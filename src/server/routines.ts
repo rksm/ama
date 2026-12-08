@@ -64,9 +64,11 @@ export interface RoutinesBackend {
   diff(target: Target, name: string, commit: string): Promise<string>;
   /** Each routine's rows for the stats page (src/view/stats-routines.ts). */
   stats(target: Target): Promise<RoutineStatsJson[]>;
-  /** Robert's pause (P9), until a time or for good with null. */
+  /** Robert's silence: watch scripts and listeners still run (with AMA_ROUTINE_SILENT=1), no triage, runs, or external alerts. */
+  silent(target: Target, name: string, until: number | null): Promise<void>;
+  /** Robert's pause: stops everything immediately until a time or for good with null. */
   pause(target: Target, name: string, until: number | null): Promise<void>;
-  /** The end of a pause, with or without a catch-up of the events that waited (P9). */
+  /** The end of silence or pause, with or without a catch-up of the events that waited. */
   resume(target: Target, name: string, catchUp: boolean): Promise<void>;
   /** A run now, with the events that wait, or a scheduled one. */
   run(target: Target, name: string): Promise<void>;
@@ -243,6 +245,12 @@ export function machineRoutines(
         .filter((line) => line.trim())
         .map((line) => JSON.parse(line) as RoutineStatsJson);
     },
+    silent: (target, name, until) =>
+      action(target, [
+        "silent",
+        name,
+        ...(until === null ? [] : ["--until", String(until)]),
+      ]),
     pause: (target, name, until) =>
       action(target, [
         "pause",
@@ -407,6 +415,7 @@ const READ_MS = 60_000;
 const STATS_WAIT_MS = 2_000;
 
 export const ROUTINE_ACTIONS = [
+  "silent",
   "pause",
   "resume",
   "run",
@@ -746,6 +755,10 @@ export class Routines {
   ): Promise<unknown> | string {
     const b = this.backend;
     switch (action) {
+      case "silent":
+        if (body.until !== null && !isTime(body.until))
+          return "until must be a time in ms or null";
+        return b.silent(target, name, body.until);
       case "pause":
         if (body.until !== null && !isTime(body.until))
           return "until must be a time in ms or null";

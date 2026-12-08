@@ -53,7 +53,7 @@ import {
   sessionPaths,
 } from "../paths.ts";
 import { readRecord } from "../record.ts";
-import { shownRecord } from "../units.ts";
+import { shownRecord, stopListener } from "../units.ts";
 import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
@@ -103,6 +103,7 @@ import {
 } from "./once.ts";
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
+import { stopRun } from "./runs.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -222,15 +223,20 @@ export const USAGE = `Usage:
       from stdin. With --commit, prints only the diff of the commit ID, of 7
       to 40 hex characters, in the routine's folder, with paths from the
       folder, at most about 64 kB.
+  ama routine silent NAME [--until TIME]
+      Silences the routine, for good or until TIME, in ms since 1970 or as a
+      date. Watch scripts and listeners keep running (with AMA_ROUTINE_SILENT=1)
+      and keep events, but no triage, run, or external notification happens. An
+      open run is left to finish.
   ama routine pause NAME [--until TIME]
       Pauses the routine, for good or until TIME, in ms since 1970 or as a
-      date. It still checks and keeps the events, but asks no model and
-      starts no run (P9).
+      date. Stops any open run and listener immediately, runs no watch scripts,
+      and sends no notifications until resumed.
   ama routine resume NAME [--skip]
-      Turns a routine on, on trial, or resumes a paused one. With --skip,
-      the events that the pause kept, and those in the inbox, are dropped
-      instead of caught up. A routine turns on only when its ROUTINE.md is
-      a file that parses and names its limits. ama then commits its folder.
+      Turns a routine on, on trial, or resumes a silent or paused one. With
+      --skip, the waiting events and those in the inbox are dropped instead of
+      caught up. A routine turns on only when its ROUTINE.md is a file that
+      parses and names its limits. ama then commits its folder.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
@@ -707,13 +713,37 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async pause(m, values, positionals) {
+  async silent(m, values, positionals) {
     const name = await oneName(m, positionals);
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
-    return change(m, name, "pause", (record, now) => {
+    return change(m, name, "silent", (record, now) => {
+      record.silent = { since: now, until };
+      record.paused = null;
+      const span =
+        until === null ? "for good" : `until ${new Date(until).toISOString()}`;
+      const running =
+        record.openRun !== null
+          ? ` (run ${record.openRun} is still running and will finish)`
+          : "";
+      return `Silenced ${span} (watching only, no runs or alerts)${running}.`;
+    });
+  },
+
+  async pause(m, values, positionals) {
+    const name = await oneName(m, positionals);
+    const ctx = routineContext(m, name);
+    const until =
+      values.until === undefined ? null : timeOf(String(values.until));
+    return change(m, name, "pause", async (record, now) => {
       record.paused = { since: now, until };
-      return `Paused ${until === null ? "for good" : `until ${new Date(until).toISOString()}`}.`;
+      record.silent = null;
+      await stopListener(m.session, name, ctx.state, m.env);
+      const stopped = await stopRun(ctx, record, SEAMS, now);
+      const span =
+        until === null ? "for good" : `until ${new Date(until).toISOString()}`;
+      const note = stopped !== null ? ` (stopped run ${stopped})` : "";
+      return `Paused ${span}${note}.`;
     });
   },
 
@@ -723,14 +753,22 @@ const COMMANDS: Record<string, Command> = {
     const record = await readRoutineRecord(ctx.state);
     if (!record) return turnOn(m, name);
     return change(m, name, "resume", async (r, now) => {
-      if (!r.paused) throw new Error(`${name} is not paused`);
+      const wasPaused = r.paused !== null;
+      const wasSilent = r.silent != null;
+      if (!wasPaused && !wasSilent)
+        throw new Error(`${name} is not paused or silent`);
       r.paused = null;
+      r.silent = null;
+      // Avoid logging false "the machine was off" missed checks after a pause.
+      if (wasPaused && r.nextCheck !== null && r.nextCheck < now)
+        r.nextCheck = now;
+      const from = wasSilent ? "silent mode" : "the pause";
       if (!values.skip)
-        return "Resumed, and catches up on the events that the pause kept.";
+        return `Resumed, and catches up on the events kept during ${from}.`;
       const dropped = [...r.pending, ...r.waiting].map((e) => ({
         ...e,
         at: now,
-        fate: { kind: "dropped" as const, reason: "skipped after the pause" },
+        fate: { kind: "dropped" as const, reason: `skipped after ${from}` },
       }));
       r.pending = [];
       r.waiting = [];
@@ -738,7 +776,7 @@ const COMMANDS: Record<string, Command> = {
       // The inbox's events have not passed the gate, so they leave no event line.
       const inbox = await takeInbox(ctx.state);
       await dropTaken(ctx.state);
-      return `Resumed, and dropped the ${dropped.length + inbox.length} events that the pause kept.`;
+      return `Resumed, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
     });
   },
 
@@ -1412,6 +1450,7 @@ async function change(
   m: Machine,
   name: string,
   action:
+    | "silent"
     | "pause"
     | "resume"
     | "trial-on"

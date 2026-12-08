@@ -679,12 +679,17 @@ test("a closed agent's page shows its pins without a prompt box, refuses new pin
   await until(
     `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Unpin"))`,
   );
-  // Actions on a closed page: Show it in the pin box, Go to the block, Unpin (no Rename).
+  // Actions on a closed page: Show it in the pin box, Go to the block, Unpin, Write a note (no Rename).
   expect(
     await js<string[]>(
       `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
     ),
-  ).toEqual(["Show it in the pin box", "Go to the block", "Unpin"]);
+  ).toEqual([
+    "Show it in the pin box",
+    "Go to the block",
+    "Unpin",
+    "Write a note",
+  ]);
   await press("<down>");
   await press("<down>");
   await press("RET");
@@ -897,4 +902,69 @@ test("horizontal resizers above the prompt, side chat, and pin box resize them a
 
   // Clean up manual heights via double-click.
   await dblclickHandle("pin");
+});
+
+test("C-x r N on a pinned block and Write a note in C-x r L write notes from it, in a Markdown block, and the pin stays", async () => {
+  await load(new URL("/agents/local/work", base).href);
+  await until(`${box} === document.activeElement`);
+  await until(
+    `[...document.querySelectorAll("#entries > .entry")].some((b) => b.textContent.includes("The salary is paid."))`,
+  );
+  await press("ESC");
+  await press("M->");
+  await press("p");
+  await press("p");
+  expect(await selected()).toEqual([await keyWith("Here is the list")]);
+  await press("C-x r N");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Noted in inbox.org: Here is the list.")`,
+  );
+  expect(
+    await js<string | null>(
+      `document.querySelector("#echo a")?.getAttribute("href") ?? null`,
+    ),
+  ).toStartWith("/notes#heading=id:");
+  const address = addressOf(
+    WORK,
+    WORK.findIndex((l) => l.includes("Here is the list")),
+  );
+  const notes = async () => {
+    const res = await fetch(new URL("api/org/notes?agent=local:work", base));
+    const { notes } = (await res.json()) as {
+      notes: { title: string; text: string; tie: { source: string } }[];
+    };
+    return notes.filter((n) => n.tie.source.endsWith(`#${address}`));
+  };
+  // The server reads the written file a moment after it answered.
+  await waitFor(async () => (await notes()).length === 1, "the note");
+  const [note] = await notes();
+  expect(note?.title).toBe("Here is the list.");
+  // A note's text as a card's edit holds it: the title, then the text.
+  expect(note?.text).toStartWith(
+    "Here is the list.\n#+begin_src markdown\nHere is the list. Most urgent first.\n\n1. Pay the salary\n",
+  );
+  expect(note?.text.trimEnd()).toEndWith("12. Move the money\n#+end_src");
+
+  // The list of all pins writes another note from the same pin.
+  await press("C-x r L");
+  await until(`document.getElementById("palette").open`);
+  await type("Here is the list");
+  await until(
+    `document.querySelector("#palette-list li .label")?.textContent.startsWith("Here is the list.")`,
+  );
+  await press("TAB");
+  await until(
+    `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Write a note"))`,
+  );
+  await press("<down>");
+  await press("<down>");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Noted in inbox.org")`,
+  );
+  await waitFor(async () => (await notes()).length === 2, "the second note");
+  const pins = (await (await fetch(new URL("api/pins", base))).json()) as {
+    pins: { block: string }[];
+  };
+  expect(pins.pins.map((p) => p.block)).toContain(address);
 });

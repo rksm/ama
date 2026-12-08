@@ -685,6 +685,34 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     },
   );
 
+  // silent: slack-watch, watching only, no runs or alerts.
+  const slack = view(
+    "slack-watch",
+    now,
+    settings({ every: 5 * MIN }),
+    record("slack-watch", now, {
+      silent: { since: now - 2 * HOUR, until: now + 6 * HOUR },
+      nextCheck: now + 3 * MIN,
+      lastCheck: now - 2 * MIN,
+      pending: [
+        event("slack-42", "DM from Blake: quick question", now - 20 * MIN, {
+          kind: "triage",
+        }),
+      ],
+    }),
+    {
+      log: [
+        {
+          at: now - 2 * HOUR,
+          routine: "slack-watch",
+          kind: "you",
+          action: "silent",
+          text: "Silenced until later today (watching only, no runs or alerts).",
+        },
+      ],
+    },
+  );
+
   // paused: morning-brief, until tomorrow.
   const brief = view(
     "morning-brief",
@@ -753,7 +781,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
       'ROUTINE.md, line 3: every must be a duration such as 5m, not "often"',
   });
 
-  return [mail, bike, infra, brief, rss, backup, photo, bad];
+  return [mail, bike, infra, slack, brief, rss, backup, photo, bad];
 }
 
 function logRun(routine: string, r: RoutineRun): LogEntry {
