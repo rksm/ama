@@ -1760,6 +1760,7 @@ test("C-c b in the question form opens the side chat, whose prompt box asks it w
 
 test("M-w copies selected text from an interactive prompt, and C-y/M-y/C-w work in its Other input", async () => {
   const form = "#dock .question-form";
+  await js(`navigator.clipboard.writeText("")`);
   await js(`localStorage.removeItem("kill-ring")`);
   await press("RET");
   await type("ask choice");

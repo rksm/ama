@@ -490,6 +490,68 @@ test("C-s and C-r search all blocks, an accepted search leaves the cursor at its
   });
 });
 
+test("isearch in conversation blocks supports C-w, M-s M-</>, and C-y/M-y from the kill ring", async () => {
+  await open();
+  // Cursor starts at "|alpha beta gamma delta": C-s C-w yanks "alpha", second C-w yanks " beta".
+  await press("C-s C-w");
+  expect(await text("#echo")).toBe("I-search: alpha");
+  expect(await point()).toMatchObject({
+    at: "alpha| beta gamma delta",
+    region: "alpha",
+  });
+  await press("C-w");
+  expect(await text("#echo")).toBe("I-search: alpha beta");
+  expect(await point()).toMatchObject({
+    at: "alpha beta| gamma delta",
+    region: "alpha beta",
+  });
+  await press("RET");
+
+  // Search "one" (appears in "line one" and "item one"): M-s M-> jumps to last match, M-s M-< to first.
+  await press("C-s");
+  await type("one");
+  expect(await point()).toMatchObject({
+    at: "line one|\nline two\n",
+    region: "one",
+  });
+  await press("M-s M->");
+  expect(await text("#echo")).toBe("I-search backward: one");
+  expect(await point()).toMatchObject({ at: "item |one", region: "one" });
+  await press("M-s M-<");
+  expect(await text("#echo")).toBe("I-search: one");
+  expect(await point()).toMatchObject({
+    at: "line one|\nline two\n",
+    region: "one",
+  });
+  await press("RET");
+
+  // Copy two words with M-w, then yank and cycle them inside isearch with C-y and M-y.
+  await js(`navigator.clipboard.writeText("")`);
+  await js(`localStorage.removeItem("kill-ring")`);
+  await open();
+  await press("C-SPC M-f M-w"); // "alpha"
+  await untilClipboard("alpha");
+  await press("C-f C-SPC M-f M-w"); // "beta"
+  await untilClipboard("beta");
+  await press("M-< C-s C-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: beta"`,
+  );
+  expect(await point()).toMatchObject({
+    at: "alpha beta| gamma delta",
+    region: "beta",
+  });
+  await press("M-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: alpha"`,
+  );
+  expect(await point()).toMatchObject({
+    at: "alpha| beta gamma delta",
+    region: "alpha",
+  });
+  await press("RET");
+});
+
 test("the plain moves go on from the last block into the prompt box and back, and so do the arrows", async () => {
   await open();
   const inBox = `document.activeElement?.matches("#dock textarea")`;
@@ -1123,67 +1185,6 @@ test("C-l during isearch recenters the current match line through center, top, a
     cursor: true,
   });
   expect(Math.abs((await lineTop()) - beforeRet)).toBeLessThanOrEqual(2);
-});
-
-test("isearch in conversation blocks supports C-w, M-s M-</>, and C-y/M-y from the kill ring", async () => {
-  await open();
-  // Cursor starts at "|alpha beta gamma delta": C-s C-w yanks "alpha", second C-w yanks " beta".
-  await press("C-s C-w");
-  expect(await text("#echo")).toBe("I-search: alpha");
-  expect(await point()).toMatchObject({
-    at: "alpha| beta gamma delta",
-    region: "alpha",
-  });
-  await press("C-w");
-  expect(await text("#echo")).toBe("I-search: alpha beta");
-  expect(await point()).toMatchObject({
-    at: "alpha beta| gamma delta",
-    region: "alpha beta",
-  });
-  await press("RET");
-
-  // Search "one" (appears in "line one" and "item one"): M-s M-> jumps to last match, M-s M-< to first.
-  await press("C-s");
-  await type("one");
-  expect(await point()).toMatchObject({
-    at: "line one|\nline two\n",
-    region: "one",
-  });
-  await press("M-s M->");
-  expect(await text("#echo")).toBe("I-search backward: one");
-  expect(await point()).toMatchObject({ at: "item |one", region: "one" });
-  await press("M-s M-<");
-  expect(await text("#echo")).toBe("I-search: one");
-  expect(await point()).toMatchObject({
-    at: "line one|\nline two\n",
-    region: "one",
-  });
-  await press("RET");
-
-  // Copy two words with M-w, then yank and cycle them inside isearch with C-y and M-y.
-  await js(`localStorage.removeItem("kill-ring")`);
-  await open();
-  await press("C-SPC M-f M-w"); // "alpha"
-  await untilClipboard("alpha");
-  await press("C-f C-SPC M-f M-w"); // "beta"
-  await untilClipboard("beta");
-  await press("M-< C-s C-y");
-  await until(
-    `document.getElementById("echo").textContent === "I-search: beta"`,
-  );
-  expect(await point()).toMatchObject({
-    at: "alpha beta| gamma delta",
-    region: "beta",
-  });
-  await press("M-y");
-  await until(
-    `document.getElementById("echo").textContent === "I-search: alpha"`,
-  );
-  expect(await point()).toMatchObject({
-    at: "alpha| beta gamma delta",
-    region: "alpha",
-  });
-  await press("RET");
 });
 
 // Uses the long 80-paragraph reply added earlier, so it runs after it.

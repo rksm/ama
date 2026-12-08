@@ -3267,6 +3267,7 @@ test("C-s and C-r search as you type, go on to the next or previous match, wrap 
   await press("RET");
 
   // C-y yanks the current kill into isearch, and M-y cycles older kills from the kill ring.
+  await js(`navigator.clipboard.writeText("")`);
   await js(`localStorage.removeItem("kill-ring")`);
   await js(`${box}.setSelectionRange(17, 20)`); // "two"
   await press("M-w");
@@ -4423,6 +4424,7 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
 });
 
 test("M-w copies from text displays, modal dialogs, and palette input, and C-w/C-y/M-y use the kill ring in palette and dialog inputs", async () => {
+  await js(`navigator.clipboard.writeText("")`);
   await js(`localStorage.removeItem("kill-ring")`);
 
   // 1. Text display on the overview page: selecting DOM text and pressing M-w copies it to clipboard and kill ring.
