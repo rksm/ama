@@ -21,7 +21,6 @@ import {
 import type { ModelChoice } from "./programs.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
-import { scratchFolder } from "./scratch.ts";
 import { listSessions, type Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
@@ -337,12 +336,20 @@ test("the Close dialog says when a close ends the waits with a scratch agent's f
     fired: null,
     error: null,
   };
-  const cwd = join(scratchFolder(DEFAULT_CONFIG.scratchDir), "a1");
-  const { route } = setup({ waits: [wait], cwd });
+  const scratchDir = await mkdtemp(join(tmpdir(), "ama-scratch-"));
+  const cwd = join(scratchDir, "a1");
+  const { route, store } = setup({ waits: [wait], cwd });
+  store.setConfig({ ...DEFAULT_CONFIG, scratchDir }, null);
+  // A folder that went already ends nothing.
+  expect(await (await route("close", {}, "GET"))?.json()).toMatchObject({
+    waitsEnd: false,
+  });
+  await mkdir(cwd);
   expect(await (await route("close", {}, "GET"))?.json()).toMatchObject({
     waits: 1,
     waitsEnd: true,
   });
+  await rm(scratchDir, { recursive: true });
   const elsewhere = setup({ waits: [wait] });
   expect(
     await (await elsewhere.route("close", {}, "GET"))?.json(),

@@ -239,12 +239,9 @@ const waitCount = (n: number) => `${n} open wait${n === 1 ? "" : "s"}`;
 /**
  * Says what becomes of the open waits of the agent, or of the workspace's
  * agents (S22): a close keeps them, a close-and-cleanup cancels them, and a
- * forget takes them with the agent.
- */
-/**
- * The line of the agents' open waits. `end` says whether this close removes
- * the agent's folder and so ends its waits (S28), or is null for several
- * agents, where the line names the case.
+ * forget takes them with the agent. `end` says whether this close removes
+ * the agent's folder and so ends its waits too (S28), or is null for a
+ * workspace's close, where the line names the case.
  */
 function showWaits(
   n: number,
@@ -263,7 +260,9 @@ function showWaits(
         ? `${has}, which ${n === 1 ? "goes" : "go"} with ${one ? "it" : "them"}.`
         : end
           ? `${has}, which ${n === 1 ? "ends" : "end"} with this close, since the close removes its folder.`
-          : `${has}, which ${n === 1 ? "stays" : "stay"}: when a wait fires, ama resumes its agent and prompts it.${end === null ? " The waits of a scratch agent, and of a meta agent whose worktree goes, end with the close." : ""}`;
+          : end === null
+            ? `${has}. A close keeps an agent's waits, and when a wait fires, ama resumes its agent and prompts it. Only the waits of a scratch agent, and of a meta agent whose worktree goes, end with the close.`
+            : `${has}, which ${n === 1 ? "stays" : "stay"}: when a wait fires, ama resumes its agent and prompts it.`;
 }
 
 // The dialog's form closes it with the button's value: the mode from the

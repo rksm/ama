@@ -207,6 +207,16 @@ test("cancel --agent takes all of an agent's waits", async () => {
   expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual(["w3"]);
   // An agent whose waits went already, as at a close-and-cleanup.
   expect(await waitCommand(["cancel", "--agent", "a1"], env)).toBe(0);
+  // A close that removes the folder cancels none when one fired, as the
+  // tick then resumes the agent (S28).
+  await addWait({ id: "w4", agent: "a2", fired: { at: 1, why: "x" } });
+  expect(
+    await waitCommand(["cancel", "--agent", "a2", "--unless-fired"], env),
+  ).toBe(1);
+  expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual([
+    "w3",
+    "w4",
+  ]);
 });
 
 test("a check that passes fires the wait and prompts the open agent", async () => {

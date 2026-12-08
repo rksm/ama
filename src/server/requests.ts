@@ -45,6 +45,7 @@
 // gets the first answer. The server makes them for the rest, whose repeat
 // changes nothing more.
 
+import { existsSync } from "node:fs";
 import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
@@ -184,7 +185,8 @@ export async function runnerRoute(
       // As removeScratchFolder and removeMetaWorktree decide at the close.
       waitsEnd:
         waits > 0 &&
-        (inScratchFolder(scratchDir, folder, ssh) ||
+        ((inScratchFolder(scratchDir, folder, ssh) &&
+          (ssh !== null || existsSync(folder.cwd))) ||
           (ssh === null &&
             !!metaRepo &&
             (await metaWorktreeGoes(metaRepo, folder, process.env).catch(

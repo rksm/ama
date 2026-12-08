@@ -201,17 +201,32 @@ export function followMachine(
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
     // A wait could not resume the agent without its folder, so its waits
-    // end first (S28), and the folder stays when the agent opened again
-    // meanwhile.
+    // end first (S28). The folder stays when the agent opened again, or
+    // when a wait fired, which resumes it.
     const endWaits = async () => {
-      await client.run(["wait", "cancel", "--agent", record.id]);
+      if (records.has(record.id)) throw new Error("the agent opened again");
+      await client.run([
+        "wait",
+        "cancel",
+        "--agent",
+        record.id,
+        "--unless-fired",
+      ]);
       if (records.has(record.id)) throw new Error("the agent opened again");
     };
+    // A wait's cancel makes the watch show the agent again: one removal at a time.
+    if (removing.has(record.id)) return;
+    removing.add(record.id);
     const { metaRepo, scratchDir } = store.getConfig();
-    if (target.ssh === null && metaRepo)
-      void removeMetaWorktree(metaRepo, record, process.env, endWaits);
-    void removeScratchFolder(scratchDir, record, target.ssh, endWaits);
+    void Promise.all([
+      target.ssh === null && metaRepo
+        ? removeMetaWorktree(metaRepo, record, process.env, endWaits)
+        : null,
+      removeScratchFolder(scratchDir, record, target.ssh, endWaits),
+    ]).finally(() => removing.delete(record.id));
   };
+  /** The agents whose folder recordClosed is removing. */
+  const removing = new Set<string>();
 
   /** Brings the machine to this dashboard's live commit, and shows how that went. */
   async function sync(): Promise<{
@@ -305,8 +320,8 @@ export function followMachine(
           // A closed agent leaves the open agents, before the store drops its
           // view. The watch shows an agent whose runner died as closed too.
           if (event.agent.closed) {
-            recordClosed(event.agent);
             records.delete(event.agent.id);
+            recordClosed(event.agent);
           } else records.set(event.agent.id, event.agent);
           return apply();
         case "unreadable":

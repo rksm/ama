@@ -175,7 +175,7 @@ export async function removeScratchFolder(
       ssh,
       undefined,
       `looking at ${record.cwd}`,
-    ).catch(() => null);
+    );
     if (there?.trim() !== "yes") return;
     await endWaits();
     await runScript(
