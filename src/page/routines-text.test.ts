@@ -16,10 +16,12 @@ import {
   filterLog,
   localTimes,
   logBook,
+  nextTimes,
   richHtml,
   routineFiles,
   runOf,
   totalLine,
+  trigger,
   waitsFor,
   weekCost,
 } from "./routines-text.ts";
@@ -273,4 +275,24 @@ test("runOf finds a run from before a rename by its agent, under the routine's n
   expect(
     runOf(json(routines), mail.machine, { name: "mail-sorter", run: run.n }),
   ).toBeUndefined();
+});
+
+test("a cron routine's trigger names its first line, and its next times show in its zone", () => {
+  const routines = fixtureRoutines(now);
+  const brief = routines.find((r) => r.name === "morning-brief");
+  if (!brief) throw new Error("no morning-brief");
+  expect(trigger(brief)).toBe("cron 0 7 * * 1-5 +1");
+  const at = Date.parse("2026-12-11T06:00:00Z");
+  brief.schedule = {
+    zone: "Europe/Berlin",
+    next: [at, at + 2 * 3_600_000, at + 24 * 3_600_000],
+  };
+  expect(nextTimes(brief)).toBe(
+    "Fri 11 Dec 07:00, 09:00, Sat 12 Dec 07:00 (Europe/Berlin)",
+  );
+  // A machine whose ama predates cron sends no schedule.
+  const old = routines.find((r) => r.name === "backup-check");
+  if (!old) throw new Error("no backup-check");
+  expect(nextTimes(old)).toBe("");
+  expect(trigger(old)).toBe("every 15 min");
 });

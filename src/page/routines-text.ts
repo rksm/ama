@@ -15,6 +15,7 @@ import {
   type QuietDay,
   quietDays,
   type RoutineRun,
+  type RoutineSettings,
   type RoutineView,
   routineKey,
   runMachine,
@@ -144,11 +145,46 @@ export function dayTitle(day: string, now: number): string {
   return name;
 }
 
+/**
+ * When a routine checks: "every 5 min", its first cron line and how many
+ * more it has, or "pushed events". A view from a machine whose ama
+ * predates `cron` has none.
+ */
+export function schedule(s: RoutineSettings): string {
+  if (s.every !== null) return `every ${span(s.every)}`;
+  const [first, ...more] = s.cron ?? [];
+  if (first === undefined) return "pushed events";
+  return `cron ${first}${more.length ? ` +${more.length}` : ""}`;
+}
+
+/** The next cron times of a routine in its zone, such as "Wed 9 Dec 07:00, Thu 07:00 (Europe/Berlin)", or "". */
+export function nextTimes(view: RoutineView): string {
+  const s = view.schedule;
+  if (!s?.next.length) return "";
+  let day = "";
+  const times = s.next.map((at) => {
+    const parts = new Date(at).toLocaleString("en-GB", {
+      timeZone: s.zone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    // "Wed 9 Dec, 07:00": the day once, then only the clock on that day.
+    const [date = "", time = ""] = parts.split(", ");
+    const shown = date === day ? time : `${date} ${time}`;
+    day = date;
+    return shown;
+  });
+  return `${times.join(", ")} (${s.zone})`;
+}
+
 /** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
 export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
-  const parts = [s.every === null ? "pushed events" : `every ${span(s.every)}`];
+  const parts = [schedule(s)];
   if (s.gate.triage) parts.push("triage");
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
@@ -305,8 +341,12 @@ export function next(view: RoutineView, now: number): string {
     return r.silent?.until == null
       ? "silent"
       : `silent to ${clock(r.silent.until, now)}`;
-  // A routine without `every` has no next check (nextCheck null).
-  if (r.nextCheck === null || !view.settings || view.settings.every === null)
+  // A routine without `every` or `cron` has no next check (nextCheck null).
+  if (
+    r.nextCheck === null ||
+    !view.settings ||
+    (view.settings.every === null && !view.settings.cron)
+  )
     return "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);

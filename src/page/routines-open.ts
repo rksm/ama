@@ -88,6 +88,8 @@ import {
   dollars,
   funnel,
   next,
+  nextTimes,
+  schedule,
   span,
   sum,
   totalLine,
@@ -278,7 +280,16 @@ export function openRoutine(
       // The tick counts them in the machine's day and week each minute.
       const use = view.record?.use;
       const segs = [
-        seg(s.every === null ? "pushed events" : `every ${span(s.every)}`),
+        ...(s.cron?.map((line) => seg(`cron ${esc(line)}`)) ?? [
+          seg(esc(schedule(s))),
+        ]),
+        s.tz ? seg(esc(s.tz), "The zone of its cron times and its digest") : "",
+        s.late
+          ? seg(
+              `late ${span(s.late)}`,
+              "How late a missed cron time may still run",
+            )
+          : "",
         s.gate.batch ? seg(`batch ${span(s.gate.batch)}`) : "",
         s.gate.triage
           ? seg(
@@ -311,7 +322,8 @@ export function openRoutine(
       ];
       const missing = missingLimits(s);
       const total = totalLine(view);
-      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      const times = nextTimes(view);
+      return `<div class="segments">${segs.join("")}</div>${times ? `<p class="total">Next: ${esc(times)}.</p>` : ""}${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 
     function trial(view: RoutineView, now: number): string {

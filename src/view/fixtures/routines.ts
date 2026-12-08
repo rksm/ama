@@ -29,6 +29,9 @@ export const MACHINE_APPROVER = { model: "opus", effort: "high" };
 function settings(over: Partial<RoutineSettings>): RoutineSettings {
   return {
     every: 30 * MIN,
+    cron: null,
+    late: null,
+    tz: null,
     gate: { triage: null, batch: 0 },
     run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
     may: { write: [], run: [], askFirst: [] },
@@ -713,16 +716,23 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     },
   );
 
-  // paused: morning-brief, until tomorrow.
+  // paused: morning-brief, until tomorrow, on a clock schedule.
+  const briefNext = briefTimes(now);
   const brief = view(
     "morning-brief",
     now,
-    settings({ every: 24 * HOUR }),
+    settings({
+      every: null,
+      cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+      tz: "Europe/Berlin",
+      late: 2 * HOUR,
+    }),
     record("morning-brief", now, {
       paused: { since: now - DAY, until: now + DAY },
-      nextCheck: now + 10 * HOUR,
+      nextCheck: briefNext[0] ?? null,
     }),
     {
+      schedule: { zone: "Europe/Berlin", next: briefNext },
       log: [
         {
           at: now - DAY,
@@ -782,6 +792,28 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
   });
 
   return [mail, bike, infra, slack, brief, rss, backup, photo, bad];
+}
+
+/**
+ * The next 3 times of morning-brief's cron lines, as its machine says
+ * them: weekdays at 07:00 and weekends at 09:00 in Berlin.
+ */
+function briefTimes(now: number): number[] {
+  const zone = "Europe/Berlin";
+  const times: number[] = [];
+  let day = Temporal.Instant.fromEpochMilliseconds(now)
+    .toZonedDateTimeISO(zone)
+    .toPlainDate();
+  while (times.length < 3) {
+    const hour = day.dayOfWeek >= 6 ? 9 : 7;
+    const at = day.toZonedDateTime({
+      timeZone: zone,
+      plainTime: Temporal.PlainTime.from({ hour }),
+    }).epochMilliseconds;
+    if (at > now) times.push(at);
+    day = day.add({ days: 1 });
+  }
+  return times;
 }
 
 function logRun(routine: string, r: RoutineRun): LogEntry {

@@ -69,6 +69,9 @@ Robert can put a routine into two quiet states (both ended with `ama routine res
 ```yaml
 ---
 every: 5m              # how often the watch script runs; leave it out for a routine with only a listener
+# cron: 0 7 * * 1-5    # or clock times instead of every: one cron line or a list
+# tz: Europe/Berlin    # the zone of cron and of the digest's time; the machine's when left out
+# late: 2h             # with cron only: how late a missed cron time may still run
 gate:
   triage:              # optional: one call of a cheap model per event
     ask: Does this mail carry a document worth keeping?
@@ -96,6 +99,8 @@ What a run does, in plain words: what it looks at, what it does, and when it ask
 ```
 
 A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item. A run tells through a file: it writes the text into `notes/` and runs `ama routine tell KEY --file notes/FILE`, which takes the file. Write instructions that tell this way, and never with the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, and the run waits for him.
+
+A routine checks by `every:` or by `cron:`, never both. `cron:` takes 5-field lines, such as `0 7 * * 1-5` for weekdays at 7:00, `@daily`, or names such as `MON-FRI`; quote a line that starts with `*`, such as `"*/15 * * * *"`, since YAML reads a bare `*` as an alias. With several lines, the routine checks at each line's times. A cron time runs when the tick reaches it within 5 minutes. When the machine was off or the routine paused at the time, it runs later only within `late:`, and of several missed times only the newest runs. Without `late:`, a missed time does not run. `every:` runs one check after a time off, so `late:` beside it is an error. Use `cron:` when the time of day matters, such as a morning summary, and `every:` when only the pace does.
 
 When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
 
