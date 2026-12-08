@@ -174,6 +174,21 @@ export function nextTimes(view: RoutineView): string {
   return `${times.join(", ")} (${s.zone})`;
 }
 
+/**
+ * Whether a routine is a one-time reminder (S14): a once routine with only
+ * by:, without a schedule, a watch script, or a listener, the files that
+ * files.ts names WATCH and LISTEN.
+ */
+export function isReminder(view: RoutineView): boolean {
+  const s = view.settings;
+  return (
+    s?.once === true &&
+    s.every === null &&
+    !s.cron &&
+    !view.files.some((f) => /\/(watch|listen)$/.test(f))
+  );
+}
+
 /** A once routine's deadline in its zone, such as "Sat 12 Dec 18:00 (Europe/Berlin)", or "". */
 export function byText(view: RoutineView): string {
   const by = view.settings?.by;
@@ -201,6 +216,8 @@ function zonedTime(at: number, zone: string): [string, string] {
 export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
+  if (isReminder(view))
+    return byText(view) ? `reminder at ${byText(view)}` : "one-time reminder";
   const parts = [schedule(s)];
   // by goes with once only (files.ts).
   if (s.once) parts.push(byText(view) ? `once by ${byText(view)}` : "once");

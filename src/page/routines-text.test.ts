@@ -14,6 +14,7 @@ import {
   counts,
   dismissalsHeld,
   filterLog,
+  isReminder,
   localTimes,
   logBook,
   nextTimes,
@@ -295,4 +296,18 @@ test("a cron routine's trigger names its first line, and its next times show in 
   if (!old) throw new Error("no backup-check");
   expect(nextTimes(old)).toBe("");
   expect(trigger(old)).toBe("every 15 min");
+});
+
+test("a once routine with only by: reads as a one-time reminder", () => {
+  const parcel = fixtureRoutines(now).find((r) => r.name === "parcel-wait");
+  if (!parcel?.settings) throw new Error("no parcel-wait");
+  expect(isReminder(parcel)).toBe(false);
+  parcel.settings.every = null;
+  // Its watch script still makes it a watch.
+  expect(isReminder(parcel)).toBe(false);
+  parcel.files = parcel.files.filter((f) => !f.endsWith("/watch"));
+  expect(isReminder(parcel)).toBe(true);
+  parcel.schedule = { zone: "Europe/Berlin", next: [] };
+  parcel.settings.by = Date.parse("2026-12-12T17:00:00Z");
+  expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
 });

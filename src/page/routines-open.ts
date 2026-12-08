@@ -88,6 +88,7 @@ import {
   clock,
   dollars,
   funnel,
+  isReminder,
   next,
   nextTimes,
   schedule,
@@ -283,10 +284,18 @@ export function openRoutine(
       const b = s.budget;
       // The tick counts them in the machine's day and week each minute.
       const use = view.record?.use;
+      const reminder = isReminder(view);
       const segs = [
-        ...(s.cron?.map((line) => seg(`cron ${esc(line)}`)) ?? [
-          seg(esc(schedule(s))),
-        ]),
+        ...(reminder
+          ? [
+              seg(
+                `reminder at ${esc(byText(view))}`,
+                "It runs once, at its deadline",
+              ),
+            ]
+          : (s.cron?.map((line) => seg(`cron ${esc(line)}`)) ?? [
+              seg(esc(schedule(s))),
+            ])),
         s.tz ? seg(esc(s.tz), "The zone of its cron times and its digest") : "",
         s.late
           ? seg(
@@ -294,7 +303,7 @@ export function openRoutine(
               "How late a missed cron time may still run",
             )
           : "",
-        s.once
+        s.once && !reminder
           ? seg(
               `once · by ${esc(byText(view))}`,
               "It ends after a run that is not quiet, or after its deadline's run",
