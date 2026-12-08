@@ -30,7 +30,8 @@
 // after the digest's time. Revisit when the journal passes a few MB.
 //
 // The digest goes once per day and machine, at the earliest `tell: digest
-// HH:MM` of the routines that are on, else at 18:00, when there is
+// HH:MM` of the routines that are on, each in its routine's `tz:`, else at
+// 18:00 on the machine's clock, when there is
 // something to tell: what each routine did since the last digest, what
 // still waits for Robert, the runs' cost, and the messages that waited.
 
@@ -69,6 +70,7 @@ import {
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
 import { readRoutineAtHead } from "./files.ts";
+import { digestAt } from "./schedule.ts";
 import type { RoutineContext } from "./seams.ts";
 import {
   addLines,
@@ -377,19 +379,28 @@ export async function sendDigest(
   now = Date.now(),
 ): Promise<void> {
   const routines: { name: string; state: string }[] = [];
-  let time = "";
+  // The earliest digest time today of the routines that name one, and
+  // whether one names one: then 18:00 does not hold.
+  let at: number | null = null;
+  let named = false;
   for (const name of await listRecords(m.session, m.env)) {
     const state = routineStateDir(m.session, name, m.env);
     const record = await readRoutineRecord(state);
     // Silent and paused routines send no external notifications, digests too.
     if (isSilent(record, now) || isPaused(record, now)) continue;
     routines.push({ name, state });
+    // An ended routine's held messages still go, at the others' time.
+    if (record?.ended) continue;
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
-    const named = settings?.tell.at === "digest" ? settings.tell.time : "";
-    if (named && (!time || named < time)) time = named;
+    if (settings?.tell.at !== "digest") continue;
+    named = true;
+    // In the routine's zone (S4).
+    const time = digestAt(settings.tell.time, settings.tz, now);
+    if (time !== null && (at === null || time < at)) at = time;
   }
-  if (routines.length === 0 || clockOf(now) < (time || DEFAULT_DIGEST)) return;
+  const due = named ? at : digestAt(DEFAULT_DIGEST, null, now);
+  if (routines.length === 0 || due === null || now < due) return;
 
   const dir = journalDir(m.session, m.env);
   await withLock(dir, async () => {

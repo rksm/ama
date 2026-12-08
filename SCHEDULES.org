@@ -137,27 +137,27 @@ ama wait --by 2h "Look at the deploy of storm."
 
 * Steps
 
-** TODO Step 1: clock schedules
-- Who: ~schedules-routines~
-- Result:
+** DONE Step 1: clock schedules
+- Who: ~schedules-routines~, 2026-12-08
+- Result: Built in 6fb84680 (the settings, =schedule.ts=, the tick, the digest) and 50d1d971 (the pages, the fixture's morning-brief, the skills). Four review rounds (agy gemini-4-neon high, checked by codex) found real bugs, fixed in 428a721f, 67656574, and 9132edb9: a cron time in the hour that clocks skip in spring ran nowhere (the next time now walks from an hour earlier); ~tz:~ took offsets that Bun's TZ ignores (now only tz database names); the digest compared bare HH:MM and fired early across days (now the moment on the machine's day, and no 18:00 fallback once a routine names a time); a schedule edit kept the old next check (the record keeps ~plannedFor~, and ~replanned~ plans anew). Choices of mine: one skipped line per missed time, the oldest 20 of those too late one by one and the rest as one line; a time inside the grace that a newer one ran for is its own skipped line; a schedule change checks a failing routine at once; plain ~ama routine list~ stays as it was (the JSON and the pages show the schedule). Two times of one line inside the skipped hour run once (a ~lessismore~ note).
 
-- [ ] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
-- [ ] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
-- [ ] the digest in each routine's ~tz:~
-- [ ] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
-- [ ] the keeper's and the run's skills
-- [ ] review-and-fix
+- [X] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
+- [X] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
+- [X] the digest in each routine's ~tz:~
+- [X] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
+- [X] the keeper's and the run's skills
+- [X] review-and-fix
 
-** TODO Step 2: once routines
-- Who: ~schedules-routines~
-- Result:
+** DONE Step 2: once routines
+- Who: ~schedules-routines~, 2026-12-08
+- Result: Built in 581ccd2b (the settings, the end, the deadline run, turning on again) and 32191529 (the pages, the fixture's parcel-wait, the skills). Five review rounds (agy gemini-4-neon high, checked by codex) found real bugs, fixed in aa1c82d0, dc3d2b80, 15e11a87, 11a20c0e, and 79c1d7d0. The tick had decided the end only where it closed a run itself, so runs that closed when starting or when a pause stopped them were missed. Now a once routine's run carries ~endsOnce~, a pause's stop and a correction clear it, and the end happens where every run closes. Further fixes: an ended routine kept its waiting events, pause, and silence; a deadline's event outlived a changed ~by:~; turning on again raced with corrections; and a run that moved ~by:~ fired the old deadline in the same tick (the tick now reads the settings again after a run closes). Choices of mine: the end drops the events that wait; a correction's run ends no once routine; an ended routine still counts its newest run's cost and forgets runs as ~keep~ says; ended routines do not steer the digest's time; pause, silent, and run now refuse an ended routine; a crash may log the end twice; a refused turn-on keeps its commit of the folder.
 
-- [ ] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
-- [ ] the end after a run that is not quiet, and the state ~ended~
-- [ ] the deadline run
-- [ ] turning an ended routine on again
-- [ ] the pages, ~ama routine~, and the skills
-- [ ] review-and-fix
+- [X] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
+- [X] the end after a run that is not quiet, and the state ~ended~
+- [X] the deadline run
+- [X] turning an ended routine on again
+- [X] the pages, ~ama routine~, and the skills
+- [X] review-and-fix
 
 ** TODO Step 3: agent waits
 - Who: ~schedules-waits~

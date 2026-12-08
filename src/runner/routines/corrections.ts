@@ -122,7 +122,11 @@ async function reopen(
     );
   if (agent?.routine?.name !== ctx.name || agent.routine.run !== run.n)
     throw new Error(`the agent ${run.agent} is not run ${run.n}: ${elsewhere}`);
+  // A correction is Robert's, and so ends no once routine (onceEnd): the
+  // run's file loses endsOnce first, so no crash below leaves it open with it.
+  run.endsOnce = undefined;
   const before = { ...run };
+  await writeRun(ctx.state, before);
   Object.assign(run, {
     verdict: null,
     line: null,

@@ -122,18 +122,20 @@ function turnOn(view: RoutineView, signal: AbortSignal): void {
     view,
     "resume",
     { catchUp: true },
-    `Turned ${view.name} on, on trial${held}`,
+    view.record
+      ? `Turned ${view.name} on again`
+      : `Turned ${view.name} on, on trial${held}`,
     signal,
   );
 }
 
 /**
- * Turns an off routine on, pauses or silences an active one (with a confirm
+ * Turns an off or ended routine on, pauses or silences an active one (with a confirm
  * dialog when pausing an open run, and a warning when silencing one), or
  * resumes/switches a silent or paused routine.
  */
 export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
-  if (!view.record) {
+  if (!view.record || view.record.ended) {
     turnOn(view, signal);
     return;
   }
@@ -398,6 +400,14 @@ export function clearApprover(view: RoutineView, signal: AbortSignal): void {
 
 export function runNow(view: RoutineView, signal: AbortSignal): void {
   if (!isOn(view, signal)) return;
+  if (view.record?.ended) {
+    echo(
+      `${view.name} ended: give it a new by:, and turn it on`,
+      false,
+      signal,
+    );
+    return;
+  }
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
 }
 

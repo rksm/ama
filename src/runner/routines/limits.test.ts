@@ -15,6 +15,11 @@ import { readRun, routineStateDir, writeRun } from "./store.ts";
 
 const settings: RoutineSettings = {
   every: 5 * 60_000,
+  cron: null,
+  late: null,
+  tz: null,
+  once: false,
+  by: null,
   gate: { triage: null, batch: 0 },
   run: { profile: "routine", model: null, effort: null, maxMinutes: 10 },
   may: { write: [], run: [], askFirst: [] },

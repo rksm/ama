@@ -21,7 +21,9 @@ export type Verdict = (typeof VERDICTS)[number];
 /**
  * A routine's state (P14). `off` is a routine whose folder exists but that
  * Robert has not turned on yet, such as one that its keeper still builds:
- * it has no record, and the tick leaves it alone.
+ * it has no record, and the tick leaves it alone. `ended` is a once
+ * routine after its last run (SCHEDULES.org, step 2): the tick leaves it
+ * alone too, until Robert turns it on again.
  */
 export const ROUTINE_STATES = [
   "on",
@@ -31,6 +33,7 @@ export const ROUTINE_STATES = [
   "paused",
   "late",
   "broken",
+  "ended",
   "off",
 ] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
@@ -40,8 +43,35 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 
 /** The settings on top of a routine's ROUTINE.md (P1, "The repo and a routine's folder"). */
 export interface RoutineSettings {
-  /** How often the tick runs the watch script, or null for a routine that only has a listener or the inbox. */
+  /**
+   * How often the tick runs the watch script, or null for a routine with
+   * `cron` or one that only has a listener or the inbox. Never beside `cron`.
+   */
   every: number | null;
+  /**
+   * The routine's clock schedule (SCHEDULES.org): 5-field cron lines, each
+   * of which names times when the tick runs the watch script, or null.
+   * Absent in the view of a machine whose ama predates it.
+   */
+  cron: string[] | null;
+  /**
+   * How late a missed cron time may still run, or null when it runs only
+   * on time, within LATE_GRACE. Only beside `cron`.
+   */
+  late: number | null;
+  /**
+   * The time zone of `cron`, `by`, and the digest's time, such as
+   * "Europe/Berlin", or null for the machine's.
+   */
+  tz: string | null;
+  /**
+   * A once routine ends after a run whose verdict is not quiet, or after
+   * its deadline's run (SCHEDULES.org, step 2). Absent in the view of a
+   * machine whose ama predates it.
+   */
+  once: boolean;
+  /** A once routine's deadline, in ms, which `by:` names in `tz`; null for another routine. */
+  by: number | null;
   gate: {
     /** The triage, or null when every event that the script keeps passes. */
     triage: { ask: string; wakeOn: string[] } | null;
@@ -117,7 +147,7 @@ export interface EventLine {
 }
 
 /** Where an event came from. */
-export type EventSource = "watch" | "inbox" | "schedule";
+export type EventSource = "watch" | "inbox" | "schedule" | "deadline";
 
 /** What became of an event in the gate. */
 export type EventFate =
@@ -263,14 +293,26 @@ export interface RoutineRecord {
    * notification happens. Absent on records written before silent existed.
    */
   silent?: { since: number; until: number | null } | null;
-  /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
+  /** When the next check is due, or null for a routine without `every` or `cron`, which only takes pushed events. */
   nextCheck: number | null;
+  /**
+   * The schedule that nextCheck follows, as the tick wrote it (tick.ts,
+   * plannedFor): a change plans the next check anew (replanned in gate.ts),
+   * also when the field is absent, after the turn-on and on a record from
+   * before cron.
+   */
+  plannedFor?: string;
   /** When the last check ran, or null before the first. */
   lastCheck: number | null;
   /** Failed checks in a row (P11). */
   failures: number;
   /** Since when the checks fail 3 times or more in a row (D25), and why. */
   broken: { since: number; reason: string } | null;
+  /**
+   * When a once routine ended, and why, such as "run 3 ended done"; absent
+   * or null while it runs. A run cannot reach it, as it can ROUTINE.md.
+   */
+  ended?: { at: number; reason: string } | null;
   /** Events that passed the gate and wait for a run, oldest first (P6). */
   waiting: RoutineEvent[];
   /** Events that wait for the triage (P24), oldest first. */
@@ -473,6 +515,13 @@ export interface RoutineRun {
    * run again: its commit then shows as "Learned". Absent before one.
    */
   correction?: string;
+  /**
+   * Whether the run's end ends its once routine (SCHEDULES.org, step 2):
+   * set at the start of a once routine's run, so a ROUTINE.md that does
+   * not parse later changes nothing, and cleared when a pause stops the
+   * run. Absent for another routine's run.
+   */
+  endsOnce?: boolean;
 }
 
 /** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
@@ -564,6 +613,8 @@ export type LogEntry = {
     }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
+  /** A once routine ended, such as "run 3 ended done" (SCHEDULES.org, step 2). */
+  | { kind: "ended"; reason: string }
   | { kind: "works"; failures: number }
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
   | {
@@ -653,6 +704,8 @@ export function logEntryText(entry: LogEntry): string {
       return `broken: ${entry.reason}`;
     case "works":
       return `works again after ${entry.failures} failed checks`;
+    case "ended":
+      return `ended: ${entry.reason}`;
     case "change":
       return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
     case "undone":
@@ -717,6 +770,12 @@ export interface RoutineView {
    * ama predates the field does not say, until its live sync brings it.
    */
   approver?: ChosenApprover | null;
+  /**
+   * The zone of a routine with `cron` or `by` (its tz or the machine's) and
+   * its next cron times, at most NEXT_TIMES of them, or absent for another
+   * routine and from a machine whose ama predates it.
+   */
+  schedule?: { zone: string; next: number[] };
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**
@@ -769,8 +828,13 @@ export const BROKEN_AFTER = 3;
 export const FAILURE_WAITS = [2, 4, 8].map((m) => m * 60_000);
 /** The wait between the checks of a broken routine (D25). */
 export const BROKEN_WAIT = 60 * 60_000;
-/** How late a check may be before the routine is late (step 3). */
+/**
+ * How late a check may be before the routine is late (step 3), and how
+ * late the tick may reach a cron time that still runs on time.
+ */
 export const LATE_GRACE = 5 * 60_000;
+/** How many of a routine's next cron times its view carries. */
+export const NEXT_TIMES = 3;
 
 /**
  * The wait before the next check after `failures` failed checks in a row.
@@ -813,6 +877,7 @@ export function routineState(
   changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
+  if (record.ended) return "ended";
   if (isPaused(record, now)) return "paused";
   if (isSilent(record, now)) return "silent";
   if (record.broken || !settings) return "broken";

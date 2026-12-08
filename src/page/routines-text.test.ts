@@ -14,12 +14,15 @@ import {
   counts,
   dismissalsHeld,
   filterLog,
+  isReminder,
   localTimes,
   logBook,
+  nextTimes,
   richHtml,
   routineFiles,
   runOf,
   totalLine,
+  trigger,
   waitsFor,
   weekCost,
 } from "./routines-text.ts";
@@ -273,4 +276,38 @@ test("runOf finds a run from before a rename by its agent, under the routine's n
   expect(
     runOf(json(routines), mail.machine, { name: "mail-sorter", run: run.n }),
   ).toBeUndefined();
+});
+
+test("a cron routine's trigger names its first line, and its next times show in its zone", () => {
+  const routines = fixtureRoutines(now);
+  const brief = routines.find((r) => r.name === "morning-brief");
+  if (!brief) throw new Error("no morning-brief");
+  expect(trigger(brief)).toBe("cron 0 7 * * 1-5 +1");
+  const at = Date.parse("2026-12-11T06:00:00Z");
+  brief.schedule = {
+    zone: "Europe/Berlin",
+    next: [at, at + 2 * 3_600_000, at + 24 * 3_600_000],
+  };
+  expect(nextTimes(brief)).toBe(
+    "Fri 11 Dec 07:00, 09:00, Sat 12 Dec 07:00 (Europe/Berlin)",
+  );
+  // A machine whose ama predates cron sends no schedule.
+  const old = routines.find((r) => r.name === "backup-check");
+  if (!old) throw new Error("no backup-check");
+  expect(nextTimes(old)).toBe("");
+  expect(trigger(old)).toBe("every 15 min");
+});
+
+test("a once routine with only by: reads as a one-time reminder", () => {
+  const parcel = fixtureRoutines(now).find((r) => r.name === "parcel-wait");
+  if (!parcel?.settings) throw new Error("no parcel-wait");
+  expect(isReminder(parcel)).toBe(false);
+  parcel.settings.every = null;
+  // Its watch script still makes it a watch.
+  expect(isReminder(parcel)).toBe(false);
+  parcel.files = parcel.files.filter((f) => !f.endsWith("/watch"));
+  expect(isReminder(parcel)).toBe(true);
+  parcel.schedule = { zone: "Europe/Berlin", next: [] };
+  parcel.settings.by = Date.parse("2026-12-12T17:00:00Z");
+  expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
 });

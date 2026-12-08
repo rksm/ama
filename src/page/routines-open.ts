@@ -84,10 +84,14 @@ import {
 import { renameRoutine } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
+  byText,
   clock,
   dollars,
   funnel,
+  isReminder,
   next,
+  nextTimes,
+  schedule,
   span,
   sum,
   totalLine,
@@ -192,11 +196,12 @@ export function openRoutine(
       find("state").innerHTML = `${stateBadge(view)} · ${esc(view.machine)}`;
       const pause = find("pause");
       const now = Date.now();
-      const verb = !view.record
-        ? "turn on"
-        : isPaused(view.record, now) || isSilent(view.record, now)
-          ? "resume"
-          : "pause / silent";
+      const verb =
+        !view.record || view.record.ended
+          ? "turn on"
+          : isPaused(view.record, now) || isSilent(view.record, now)
+            ? "resume"
+            : "pause / silent";
       pause.innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
       body.innerHTML = page(view, now);
       showCommandKeys();
@@ -246,6 +251,8 @@ export function openRoutine(
     function modeBanner(view: RoutineView, now: number): string {
       const r = view.record;
       if (!r) return "";
+      if (r.ended)
+        return `<p class="notice mode-paused"><b>Ended ${esc(clock(r.ended.at, now))}:</b> ${esc(r.ended.reason)}. ${r.openRun !== null ? `Run ${r.openRun}, a correction, is open; once it ends, give` : "Nothing runs. Give"} it a by: in the future, and turn it on again.</p>`;
       if (isPaused(r, now)) {
         const until =
           r.paused?.until != null
@@ -277,8 +284,31 @@ export function openRoutine(
       const b = s.budget;
       // The tick counts them in the machine's day and week each minute.
       const use = view.record?.use;
+      const reminder = isReminder(view);
       const segs = [
-        seg(s.every === null ? "pushed events" : `every ${span(s.every)}`),
+        ...(reminder
+          ? [
+              seg(
+                `reminder at ${esc(byText(view))}`,
+                "It runs once, at its deadline",
+              ),
+            ]
+          : (s.cron?.map((line) => seg(`cron ${esc(line)}`)) ?? [
+              seg(esc(schedule(s))),
+            ])),
+        s.tz ? seg(esc(s.tz), "The zone of its cron times and its digest") : "",
+        s.late
+          ? seg(
+              `late ${span(s.late)}`,
+              "How late a missed cron time may still run",
+            )
+          : "",
+        s.once && !reminder
+          ? seg(
+              `once · by ${esc(byText(view))}`,
+              "It ends after a run that is not quiet, or after its deadline's run",
+            )
+          : "",
         s.gate.batch ? seg(`batch ${span(s.gate.batch)}`) : "",
         s.gate.triage
           ? seg(
@@ -311,7 +341,8 @@ export function openRoutine(
       ];
       const missing = missingLimits(s);
       const total = totalLine(view);
-      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      const times = nextTimes(view);
+      return `<div class="segments">${segs.join("")}</div>${times ? `<p class="total">Next: ${esc(times)}.</p>` : ""}${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
     }
 
     function trial(view: RoutineView, now: number): string {

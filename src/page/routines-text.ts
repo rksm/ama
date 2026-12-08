@@ -15,6 +15,7 @@ import {
   type QuietDay,
   quietDays,
   type RoutineRun,
+  type RoutineSettings,
   type RoutineView,
   routineKey,
   runMachine,
@@ -73,6 +74,8 @@ export function batchNote(view: RoutineView, now: number): string | null {
   const first = r?.waiting[0];
   const batch = view.settings?.gate.batch ?? 0;
   if (view.state !== "on" || !r || r.openRun !== null || !first) return null;
+  // No batch holds a deadline's event (tick.ts, whyWait).
+  if (r.waiting.some((e) => e.source === "deadline")) return null;
   const until = first.at + batch;
   if (until <= now) return null;
   const n = r.waiting.length;
@@ -144,11 +147,80 @@ export function dayTitle(day: string, now: number): string {
   return name;
 }
 
+/**
+ * When a routine checks: "every 5 min", its first cron line and how many
+ * more it has, or "pushed events". A view from a machine whose ama
+ * predates `cron` has none.
+ */
+export function schedule(s: RoutineSettings): string {
+  if (s.every !== null) return `every ${span(s.every)}`;
+  const [first, ...more] = s.cron ?? [];
+  if (first === undefined) return "pushed events";
+  return `cron ${first}${more.length ? ` +${more.length}` : ""}`;
+}
+
+/** The next cron times of a routine in its zone, such as "Wed 9 Dec 07:00, Thu 07:00 (Europe/Berlin)", or "". */
+export function nextTimes(view: RoutineView): string {
+  const s = view.schedule;
+  if (!s?.next.length) return "";
+  let day = "";
+  const times = s.next.map((at) => {
+    const [date, time] = zonedTime(at, s.zone);
+    // The day once, then only the clock on that day.
+    const shown = date === day ? time : `${date} ${time}`;
+    day = date;
+    return shown;
+  });
+  return `${times.join(", ")} (${s.zone})`;
+}
+
+/**
+ * Whether a routine is a one-time reminder (S14): a once routine with only
+ * by:, without a schedule, a watch script, or a listener, the files that
+ * files.ts names WATCH and LISTEN.
+ */
+export function isReminder(view: RoutineView): boolean {
+  const s = view.settings;
+  return (
+    s?.once === true &&
+    s.every === null &&
+    !s.cron &&
+    !view.files.some((f) => /\/(watch|listen)$/.test(f))
+  );
+}
+
+/** A once routine's deadline in its zone, such as "Sat 12 Dec 18:00 (Europe/Berlin)", or "". */
+export function byText(view: RoutineView): string {
+  const by = view.settings?.by;
+  const zone = view.schedule?.zone;
+  if (by == null || !zone) return "";
+  return `${zonedTime(by, zone).join(" ")} (${zone})`;
+}
+
+/** A time's day and clock in a zone, such as ["Wed 9 Dec", "07:00"]. */
+function zonedTime(at: number, zone: string): [string, string] {
+  const [date = "", time = ""] = new Date(at)
+    .toLocaleString("en-GB", {
+      timeZone: zone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+    .split(", ");
+  return [date, time];
+}
+
 /** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
 export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
-  const parts = [s.every === null ? "pushed events" : `every ${span(s.every)}`];
+  if (isReminder(view))
+    return byText(view) ? `reminder at ${byText(view)}` : "one-time reminder";
+  const parts = [schedule(s)];
+  // by goes with once only (files.ts).
+  if (s.once) parts.push(byText(view) ? `once by ${byText(view)}` : "once");
   if (s.gate.triage) parts.push("triage");
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
@@ -297,6 +369,7 @@ const unknownNote = (unpriced: string[]) =>
 export function next(view: RoutineView, now: number): string {
   const r = view.record;
   if (!r) return "off";
+  if (r.ended) return "ended";
   if (isPaused(r, now))
     return r.paused?.until == null
       ? "paused"
@@ -305,9 +378,15 @@ export function next(view: RoutineView, now: number): string {
     return r.silent?.until == null
       ? "silent"
       : `silent to ${clock(r.silent.until, now)}`;
-  // A routine without `every` has no next check (nextCheck null).
-  if (r.nextCheck === null || !view.settings || view.settings.every === null)
-    return "on events";
+  // A routine without `every` or `cron` has no next check (nextCheck null).
+  if (
+    r.nextCheck === null ||
+    !view.settings ||
+    (view.settings.every === null && !view.settings.cron)
+  )
+    return view.settings?.by != null
+      ? `deadline ${clock(view.settings.by, now)}`
+      : "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);
 }

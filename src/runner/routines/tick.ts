@@ -67,9 +67,13 @@ import {
 import {
   addNew,
   afterCheck,
+  afterPause,
   batchOver,
+  deadlineEvent,
+  deadlineWaits,
+  dueCheck,
   type GateItem,
-  missedChecks,
+  replanned,
   scheduleEvent,
   sortEvents,
   type Tell,
@@ -84,6 +88,7 @@ import {
   readMove,
 } from "./moves.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
+import { cronNext } from "./schedule.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
   addCheck,
@@ -95,6 +100,7 @@ import {
   LOG,
   listRecords,
   readRoutineRecord,
+  readRun,
   readRuns,
   readSeen,
   routineStateDir,
@@ -328,22 +334,21 @@ async function tickOn(
 ): Promise<void> {
   const name = ctx.name;
   let record = first;
+  // The record as the tick found it, before the steps change it in place.
+  const onDisk = JSON.stringify(first);
   const now = Date.now();
+  // The routine as of the repo's last commit (P27): its settings, and the
+  // copy of its scripts, which run there with the working folder's path.
+  const atStart = await readRoutineAtHead(m.repo, name, ctx.env);
   // Resolve expired pause and silent timers first so every step sees the
   // routine's current mode.
   const paused = isPaused(record, now);
   if (record.paused && !paused) {
     record.paused = null;
-    // Reset nextCheck after a pause so missedChecks does not falsely log
-    // that the machine was off while paused.
-    if (record.nextCheck !== null && record.nextCheck < now)
-      record.nextCheck = now;
+    record.nextCheck = afterPause(record.nextCheck, atStart.settings, now);
   }
   const silent = isSilent(record, now);
   if (record.silent && !silent) record.silent = null;
-  // The routine as of the repo's last commit (P27): its settings, and the
-  // copy of its scripts, which run there with the working folder's path.
-  const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
   const { sandbox } = await readSandbox(m.repo, name, ctx.env);
   const copy = await scriptCopy(m.repo, name, ctx.state, ctx.env);
   const { AMA_ROUTINE_SILENT: _silent, ...baseEnv } = ctx.env;
@@ -367,17 +372,68 @@ async function tickOn(
   record.unseen = [];
 
   // 1. The open run. A problem with it stops no check.
+  const openAtStart = record.openRun;
   try {
-    record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
+    record = await lookAtRun(
+      ctx,
+      record,
+      atStart.settings,
+      sandbox,
+      seams,
+      now,
+    );
   } catch (err) {
     ctx.problems.push(`run ${record.openRun}: ${errorMessage(err)}`);
   }
+  // A run that closed may have committed new settings, such as a later
+  // by:, which hold from here on.
+  const { settings, error } =
+    openAtStart !== null && record.openRun === null
+      ? await readRoutineAtHead(m.repo, name, ctx.env)
+      : atStart;
   await fromBook();
+  // An ended once routine waits for Robert to turn it on again (S13): no
+  // listener, check, or run, and no write when nothing changed. Only its
+  // newest run's cost counts, until countRun has priced it.
+  // lessismore: keep forgets no agents of an ended routine's runs. Revisit
+  // when ended routines pile up.
+  if (record.ended) {
+    const newest =
+      record.runs > 0 ? await readRun(ctx.state, record.runs) : null;
+    if (settings && newest?.dollars === null)
+      record = await checkLimits(ctx, record, settings, now);
+    // Before the listener stops, which may fail: a run that closed must
+    // not close again, and log the end again, at the next tick.
+    if (JSON.stringify(record) !== onDisk)
+      await writeRoutineRecord(ctx.state, record);
+    await seams.stopListener(ctx);
+    return;
+  }
   if (!settings) {
     // A file that does not parse stops the checks: the routine shows as broken with the file's error.
     ctx.problems.push(`the last commit's ${error}`);
     await writeRoutineRecord(ctx.state, record);
     return;
+  }
+
+  // A deadline's event whose by: changed since it came goes, also before
+  // a run that Robert starts during a pause.
+  const moved = record.waiting.filter(
+    (e) => e.source === "deadline" && e.planned !== settings.by,
+  );
+  if (moved.length > 0) {
+    record = {
+      ...record,
+      waiting: record.waiting.filter((e) => !moved.includes(e)),
+    };
+    await writeRoutineRecord(ctx.state, record);
+    await addEvents(
+      ctx.state,
+      moved.map((e) => ({
+        ...e,
+        fate: { kind: "dropped", reason: "its by: changed" },
+      })),
+    );
   }
 
   // A paused routine runs nothing: no listener, no watch script, no inbox
@@ -453,9 +509,10 @@ async function tickOn(
       failure !== null ||
       (listener === "runs" && !hasWatch && record.failures > 0)
     ) {
+      // A routine that has a watch script keeps the times of its checks.
       const after = afterCheck(
         record,
-        null,
+        hasWatch ? settings : null,
         now,
         failure === null ? null : `listener: ${failure}`,
         now,
@@ -469,25 +526,31 @@ async function tickOn(
   // to this copy, or ended, or the routine has none.
   if (copy && (!hasListen || waited)) await dropOldCopies(ctx.state, copy);
 
-  // 3. The check.
-  const checks = settings.every !== null && (hasWatch || !hasListen);
+  // 3. The check, at the routine's `every` or its cron times.
+  const { every, cron } = settings;
+  const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
+  const plan = plannedFor(settings);
+  if (record.plannedFor !== plan && record.nextCheck !== null)
+    record.nextCheck = replanned(record, every, now);
+  record.plannedFor = plan;
   const items: GateItem[] = [];
   let check: CheckLine | null = null;
-  if (
-    checks &&
-    settings.every !== null &&
-    record.nextCheck !== null &&
-    now >= record.nextCheck
-  ) {
-    const planned = record.nextCheck;
-    const missed = missedChecks(planned, settings.every, now);
-    if (missed) {
-      const line = skippedLine(planned, now, missed);
-      await addCheck(ctx.state, line);
-      said.push(checkText(line));
-    }
+  const due =
+    checks && record.nextCheck !== null && now >= record.nextCheck
+      ? dueCheck(settings, record.nextCheck, record.failures, now)
+      : null;
+  for (const { planned, why } of due?.skipped ?? []) {
+    const line = skippedLine(planned, now, why);
+    await addCheck(ctx.state, line);
+    said.push(checkText(line));
+  }
+  // No cron time runs: the next one is due.
+  if (due?.run === null && cron)
+    record.nextCheck = cronNext(cron, settings.tz, now);
+  const planned = due?.run ?? null;
+  if (planned !== null) {
     let failure: string | null = null;
     let ms = 0;
     if (hasWatch) {
@@ -520,7 +583,7 @@ async function tickOn(
       });
       check = checkLine(planned, now, 0);
     }
-    const after = afterCheck(record, settings.every, planned, failure, now);
+    const after = afterCheck(record, settings, planned, failure, now);
     record = after.record;
     log.push(...after.log);
     tells.push(...after.tell);
@@ -606,6 +669,28 @@ async function tickOn(
     if (manual)
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
   }
+  // A once routine's deadline wakes one run past the triage, however late
+  // (S15, S17). A run that is open goes first; it may end the routine.
+  if (
+    settings.by !== null &&
+    now >= settings.by &&
+    record.openRun === null &&
+    !deadlineWaits(record)
+  ) {
+    const [deadline] = sortEvents(
+      [
+        {
+          line: deadlineEvent(settings.by, settings.tz, now),
+          source: "deadline",
+          planned: settings.by,
+        },
+      ],
+      new Set(),
+      now,
+    ).fresh;
+    if (deadline)
+      passed.push({ ...deadline, fate: { kind: "waits", label: null } });
+  }
   record = {
     ...record,
     pending: [...pending, ...failed],
@@ -686,6 +771,11 @@ async function tickOn(
   }
 }
 
+/** The schedule of a routine as the record keeps it, to see a change. */
+function plannedFor({ every, cron, tz }: RoutineSettings): string {
+  return JSON.stringify(every !== null ? { every } : { cron, tz });
+}
+
 /**
  * Why the routine's events start no run at this tick, or null when a run
  * may start: the same rules as the start's, and the words that the tick's
@@ -709,7 +799,7 @@ async function whyWait(
   // Events that only wait for the triage's next tick need no reason.
   const first = record.waiting[0];
   if (!first) return null;
-  if (!batchOver(record, settings, now))
+  if (!batchOver(record, settings, now) && !deadlineWaits(record))
     return `the batch until ${clockOf(first.at + settings.gate.batch)}`;
   // No run starts by itself while the keeper is open: it edits the folder,
   // and ama counts each change in the folder at a run's end as the run's

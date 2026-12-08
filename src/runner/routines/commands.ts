@@ -33,6 +33,7 @@ import {
   type RemovedRoutine,
   type RoutineEvent,
   type RoutineRecord,
+  type RoutineSettings,
   type RoutineView,
   recentEvents,
   routineApprover,
@@ -73,6 +74,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
+import { afterPause, firstCheck } from "./gate.ts";
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
@@ -104,6 +106,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { stopRun } from "./runs.ts";
+import { machineZone, nextCronTimes } from "./schedule.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -236,7 +239,9 @@ export const USAGE = `Usage:
       Turns a routine on, on trial, or resumes a silent or paused one. With
       --skip, the waiting events and those in the inbox are dropped instead of
       caught up. A routine turns on only when its ROUTINE.md is a file that
-      parses and names its limits. ama then commits its folder.
+      parses and names its limits. ama then commits its folder. An ended
+      once routine turns on again the same way, with a by: in the future,
+      and keeps its seen-list.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
@@ -718,6 +723,8 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "silent", (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.silent = { since: now, until };
       record.paused = null;
       const span =
@@ -736,10 +743,16 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "pause", async (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.paused = { since: now, until };
       record.silent = null;
       await stopListener(m.session, name, ctx.state, m.env);
       const stopped = await stopRun(ctx, record, SEAMS, now);
+      // A run that had finished closes in stopRun, and may end a once routine.
+      const ended = (record as RoutineRecord).ended;
+      if (ended)
+        return `Run ${stopped} had finished, and ${name} ended: ${ended.reason}.`;
       const span =
         until === null ? "for good" : `until ${new Date(until).toISOString()}`;
       const note = stopped !== null ? ` (stopped run ${stopped})` : "";
@@ -750,21 +763,45 @@ const COMMANDS: Record<string, Command> = {
   async resume(m, values, positionals) {
     const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
-    const record = await readRoutineRecord(ctx.state);
-    if (!record) return turnOn(m, name);
-    return change(m, name, "resume", async (r, now) => {
+    if (!(await readRoutineRecord(ctx.state))) return turnOn(m, name);
+    return change(m, name, "resume", async (r) => {
+      const wasEnded = r.ended != null;
+      // An ended once routine turns on again with its folder as it is, as
+      // a new routine does, and keeps its seen-list (S16). A correction's
+      // run must end first: its edits are its own commit's.
+      if (wasEnded && r.openRun !== null)
+        throw new Error(
+          `${name} does not turn on: run ${r.openRun} is open, a correction`,
+        );
+      if (wasEnded)
+        await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
+          (err) => {
+            throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+          },
+        );
+      const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+      // The commit may have waited for the repo's lock.
+      const now = Date.now();
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
-      if (!wasPaused && !wasSilent)
+      if (!wasEnded && !wasPaused && !wasSilent)
         throw new Error(`${name} is not paused or silent`);
+      if (wasEnded) {
+        const refused = deadlineRefusal(name, settings, now);
+        if (refused) throw new Error(refused);
+        r.ended = null;
+        r.nextCheck = firstCheck(settings, now);
+      } else if (wasPaused)
+        r.nextCheck = afterPause(r.nextCheck, settings, now);
       r.paused = null;
       r.silent = null;
-      // Avoid logging false "the machine was off" missed checks after a pause.
-      if (wasPaused && r.nextCheck !== null && r.nextCheck < now)
-        r.nextCheck = now;
-      const from = wasSilent ? "silent mode" : "the pause";
+      const from = wasEnded
+        ? "its end"
+        : wasSilent
+          ? "silent mode"
+          : "the pause";
       if (!values.skip)
-        return `Resumed, and catches up on the events kept during ${from}.`;
+        return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and catches up on the events kept during ${from}.`;
       const dropped = [...r.pending, ...r.waiting].map((e) => ({
         ...e,
         at: now,
@@ -776,15 +813,20 @@ const COMMANDS: Record<string, Command> = {
       // The inbox's events have not passed the gate, so they leave no event line.
       const inbox = await takeInbox(ctx.state);
       await dropTaken(ctx.state);
-      return `Resumed, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
+      return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
     });
   },
 
   async run(m, _values, positionals, env) {
     const name = await oneName(m, positionals);
-    if (!(await readRoutineRecord(routineContext(m, name).state)))
+    const record = await readRoutineRecord(routineContext(m, name).state);
+    if (!record)
       throw new Error(
         `${name} is off: turn it on with ama routine resume ${name}`,
+      );
+    if (record.ended)
+      throw new Error(
+        `${name} ended: give it a new by:, and turn it on with ama routine resume ${name}`,
       );
     const at = new Date().toISOString();
     await tickRoutine(m, name, undefined, {
@@ -792,8 +834,10 @@ const COMMANDS: Record<string, Command> = {
       title: "Robert started this run",
       by: env.AMA_AGENT ?? "robert",
     });
-    const record = await readRoutineRecord(routineContext(m, name).state);
-    console.log(`${name}: run ${record?.openRun ?? "none"} is open`);
+    const after = await readRoutineRecord(routineContext(m, name).state);
+    // The tick may have closed a run that ended the routine.
+    if (after?.ended) throw new Error(`${name} ended: ${after.ended.reason}`);
+    console.log(`${name}: run ${after?.openRun ?? "none"} is open`);
     return 0;
   },
 
@@ -1548,6 +1592,20 @@ async function changeMay(
 }
 
 /**
+ * Why a once routine does not turn on at `now`, or null: its deadline has
+ * passed, and would wake its run at once (S16).
+ */
+function deadlineRefusal(
+  name: string,
+  settings: RoutineSettings | null,
+  now: number,
+): string | null {
+  return settings?.by != null && settings.by <= now
+    ? `${name} does not turn on: its by: has passed. Give it one in the future, and turn it on again.`
+    : null;
+}
+
+/**
  * Turns a routine on, on trial (D26): only when its file parses and names
  * its limits (D27). ama commits its folder as it is, so that a run's
  * changes stand apart.
@@ -1562,6 +1620,8 @@ async function turnOn(m: Machine, name: string): Promise<number> {
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
+    const refused = deadlineRefusal(name, read.settings, now);
+    if (refused) throw new Error(refused);
     const runs = await readRuns(ctx.state, 1);
     const record: RoutineRecord = {
       name,
@@ -1569,7 +1629,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
       trial: { since: now },
       paused: null,
-      nextCheck: read.settings?.every === null ? null : now,
+      nextCheck: firstCheck(read.settings, now),
       lastCheck: null,
       failures: 0,
       broken: null,
@@ -1719,6 +1779,14 @@ export async function routineView(
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
+    ...((read.settings?.cron || read.settings?.by != null) && {
+      schedule: {
+        zone: read.settings.tz ?? machineZone(),
+        next: read.settings.cron
+          ? nextCronTimes(read.settings.cron, read.settings.tz, now)
+          : [],
+      },
+    }),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,

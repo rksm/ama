@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** "each move of the log book's selection shows the whole entry under its head: M-< with the first day's heading, M-> at the very bottom, and a click"
+
+- File :: =test/keys-routines.ts=, in ~just keys~.
+- Seen :: [2026-12-08 Tue], once, in a full run of the file on the branch ~schedules-routines~ at 32191529, at a load of about 1.6, right after ~just routines~ and while another worker ran checks on storm: 28 of 29 passed. The branch adds the fixture routine parcel-wait, whose ended entry is one more entry in the log book of all routines. The test passed alone right after, and the whole file again, 29 of 29. The failing line was not kept.
+
 ** "a correction from the page reopens the run, u undoes what it learned, and Start routine opens the new keeper"
 
 - File :: =test/keys-routines-machine.ts=, in ~just keys~.

@@ -25,6 +25,7 @@ import {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { commitStaged, git } from "./git.ts";
+import { cronLineError, deadlineOf, zoneOf } from "./schedule.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -297,6 +298,9 @@ function routineOf(text: string | null): ReadRoutine {
     };
   }
 }
+
+/** A once routine's `by:`, as YAML gives it: a date and a time of day. */
+const BY = /^\d{4}-\d{2}-\d{2}[ T]([01]\d|2[0-3]):[0-5]\d$/;
 
 /** A problem in a file, at a line counted from 1. */
 class LineError extends Error {
@@ -596,6 +600,11 @@ function readSettings(data: unknown, at: At): RoutineSettings {
   const top = map(data ?? {}, () => 1);
   const settings: RoutineSettings = {
     every: null,
+    cron: null,
+    late: null,
+    tz: null,
+    once: false,
+    by: null,
     gate: { triage: null, batch: 0 },
     run: { profile: "routine", model: null, effort: null, maxMinutes: null },
     may: { write: [], run: [], askFirst: [] },
@@ -603,12 +612,51 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     budget: { runsPerDay: null, dollarsPerWeek: null, dollarsPerRun: null },
     keep: {},
   };
+  let by: string | null = null;
   for (const [key, value] of Object.entries(top)) {
     const line = at(key);
     if (key === "every") {
       settings.every = duration(value, line, "every");
       if (settings.every < 60_000)
         throw new LineError(line, "every is a minute or longer");
+    } else if (key === "cron") {
+      const lines = typeof value === "string" ? [value] : value;
+      if (
+        !Array.isArray(lines) ||
+        lines.length === 0 ||
+        !lines.every((l) => typeof l === "string")
+      )
+        throw new LineError(
+          line,
+          "cron is a cron line or a list of them, such as 0 7 * * 1-5",
+        );
+      settings.cron = lines.map((l) => l.trim());
+      for (const l of settings.cron) {
+        const error = cronLineError(l);
+        if (error) throw new LineError(line, error);
+      }
+    } else if (key === "late") {
+      settings.late = duration(value, line, "late");
+    } else if (key === "tz") {
+      const zone = typeof value === "string" ? zoneOf(value) : null;
+      if (zone === null)
+        throw new LineError(
+          line,
+          `tz must be a time zone, such as Europe/Berlin, not ${JSON.stringify(value)}`,
+        );
+      settings.tz = zone;
+    } else if (key === "once") {
+      if (typeof value !== "boolean")
+        throw new LineError(line, "once is true or false");
+      settings.once = value;
+    } else if (key === "by") {
+      // Its zone may come later in the file: the end reads it.
+      if (typeof value !== "string" || !BY.test(value))
+        throw new LineError(
+          line,
+          `by must be a date and time such as 2026-12-12 18:00, not ${JSON.stringify(value)}`,
+        );
+      by = value;
     } else if (key === "gate") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);
@@ -684,8 +732,32 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, gate, run, may, tell, budget, or keep`,
+        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, or keep`,
       );
+    }
+  }
+  // A routine's checks go by one schedule (S2), and late: applies to cron
+  // times only (S7).
+  if (settings.every !== null && settings.cron !== null)
+    throw new LineError(at("cron"), "give every or cron, not both");
+  if (settings.late !== null && settings.cron === null)
+    throw new LineError(
+      at("late"),
+      "late goes with cron only: after a time off, every runs one check",
+    );
+  // A once routine needs its deadline (S14), and only it has one.
+  if (settings.once && by === null)
+    throw new LineError(
+      at("once"),
+      "once needs by: its deadline, such as 2026-12-12 18:00",
+    );
+  if (by !== null && !settings.once)
+    throw new LineError(at("by"), "by goes with once: true");
+  if (by !== null) {
+    try {
+      settings.by = deadlineOf(by, settings.tz);
+    } catch {
+      throw new LineError(at("by"), `by names no day: ${by}`);
     }
   }
   return settings;

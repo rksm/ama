@@ -55,6 +55,11 @@ test("ROUTINE.md's settings and instructions", () => {
   const { settings, instructions } = parseRoutine(MAIL_FILER);
   expect(settings).toEqual({
     every: 300_000,
+    cron: null,
+    late: null,
+    tz: null,
+    once: false,
+    by: null,
     gate: {
       triage: {
         ask: "Does this mail carry a document worth keeping?",
@@ -112,6 +117,94 @@ test("an error in ROUTINE.md names the file's line", () => {
     error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
   ).toBe(
     'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
+  );
+});
+
+test("a clock schedule: cron lines, their zone, and their grace, with their errors", () => {
+  const read = (yaml: string) => parseRoutine(`---\n${yaml}\n---\n`).settings;
+  const error = (yaml: string) => {
+    try {
+      read(yaml);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(read("cron: 0 7 * * 1-5")).toMatchObject({
+    every: null,
+    cron: ["0 7 * * 1-5"],
+    late: null,
+    tz: null,
+  });
+  expect(
+    read(
+      "cron:\n  - 0 7 * * MON-FRI\n  - '@daily'\ntz: America/New_York\nlate: 2h",
+    ),
+  ).toMatchObject({
+    cron: ["0 7 * * MON-FRI", "@daily"],
+    late: 2 * 3_600_000,
+    tz: "America/New_York",
+  });
+  // The zone also goes with every, for the digest's time (S4).
+  expect(read("every: 5m\ntz: UTC")).toMatchObject({
+    every: 300_000,
+    tz: "UTC",
+  });
+  expect(error("every: 5m\ncron: 0 7 * * *")).toBe(
+    "line 3: give every or cron, not both",
+  );
+  expect(error("every: 5m\nlate: 1h")).toBe(
+    "line 3: late goes with cron only: after a time off, every runs one check",
+  );
+  expect(error("late: 1h")).toStartWith("line 2: late goes with cron only");
+  expect(error("cron: 0 7 * *")).toStartWith(
+    'line 2: the cron line "0 7 * *": Invalid cron expression',
+  );
+  expect(error("cron: 0 7 30 2 *")).toBe(
+    'line 2: the cron line "0 7 30 2 *" names no time',
+  );
+  expect(error("cron: []")).toBe(
+    "line 2: cron is a cron line or a list of them, such as 0 7 * * 1-5",
+  );
+  expect(error("cron: 7")).toStartWith("line 2: cron is a cron line or a list");
+  expect(read("cron: 0 7 * * *\ntz: europe/berlin").tz).toBe("Europe/Berlin");
+  expect(error("cron: 0 7 * * *\ntz: Mars/Olympus")).toBe(
+    'line 3: tz must be a time zone, such as Europe/Berlin, not "Mars/Olympus"',
+  );
+});
+
+test("a once routine's by: in its zone, with the errors of once and by", () => {
+  const read = (yaml: string) => parseRoutine(`---\n${yaml}\n---\n`).settings;
+  const error = (yaml: string) => {
+    try {
+      read(yaml);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(
+    read("once: true\nby: 2026-12-12 18:00\ntz: Europe/Berlin"),
+  ).toMatchObject({
+    once: true,
+    by: Date.parse("2026-12-12T17:00:00Z"),
+  });
+  // The zone may come after by:.
+  expect(read("tz: UTC\nonce: true\nby: 2026-12-12T18:00").by).toBe(
+    Date.parse("2026-12-12T18:00:00Z"),
+  );
+  expect(error("once: true")).toBe(
+    "line 2: once needs by: its deadline, such as 2026-12-12 18:00",
+  );
+  expect(error("by: 2026-12-12 18:00")).toBe("line 2: by goes with once: true");
+  expect(error("once: yes please\nby: 2026-12-12 18:00")).toBe(
+    "line 2: once is true or false",
+  );
+  expect(error("once: true\nby: tomorrow")).toBe(
+    'line 3: by must be a date and time such as 2026-12-12 18:00, not "tomorrow"',
+  );
+  expect(error("once: true\nby: 2026-02-30 18:00")).toBe(
+    "line 3: by names no day: 2026-02-30 18:00",
   );
 });
 

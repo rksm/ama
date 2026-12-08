@@ -3,6 +3,7 @@ import {
   dayOf,
   type EventLine,
   type RoutineRecord,
+  type RoutineRun,
   type RoutineSettings,
   weekOf,
 } from "../../view/routines.ts";
@@ -10,8 +11,10 @@ import {
   addNew,
   afterCheck,
   batchOver,
+  firstCheck,
   missedChecks,
   nextCheck,
+  onceEnd,
   sortEvents,
 } from "./gate.ts";
 
@@ -102,13 +105,15 @@ test("one check after a missed time, with the line of why the others did not run
   );
 });
 
+const EVERY_5M = { every: 5 * MIN, cron: null, tz: null };
+
 test("a failed check waits 2, 4, and 8 minutes, breaks at the third, then checks hourly", () => {
   let r = record({ nextCheck: now });
   const waits: number[] = [];
   const told: string[] = [];
   let t = now;
   for (let i = 0; i < 5; i++) {
-    const after = afterCheck(r, 5 * MIN, t, "exit 1: no login", t);
+    const after = afterCheck(r, EVERY_5M, t, "exit 1: no login", t);
     r = after.record;
     waits.push(((r.nextCheck ?? 0) - t) / MIN);
     told.push(...after.tell.map((m) => m.why));
@@ -118,7 +123,7 @@ test("a failed check waits 2, 4, and 8 minutes, breaks at the third, then checks
   expect(told).toEqual(["broken"]);
   expect(r.broken?.reason).toBe("exit 1: no login");
   expect(r.failures).toBe(5);
-  const works = afterCheck(r, 5 * MIN, t, null, t);
+  const works = afterCheck(r, EVERY_5M, t, null, t);
   expect(works.record.broken).toBeNull();
   expect(works.record.failures).toBe(0);
   expect(works.record.nextCheck).toBe(t + 5 * MIN);
@@ -126,4 +131,30 @@ test("a failed check waits 2, 4, and 8 minutes, breaks at the third, then checks
   expect(works.log).toEqual([
     { at: t, routine: "bike-watch", kind: "works", failures: 5 },
   ]);
+});
+
+test("a once routine ends after a run that is not quiet, after its deadline's run, and not after a pause", () => {
+  const run = (verdict: string, endsOnce?: true, deadline = false) =>
+    ({
+      n: 4,
+      verdict,
+      endsOnce,
+      events: deadline ? [{ id: "d", source: "deadline" }] : [],
+    }) as unknown as RoutineRun;
+  expect(onceEnd(run("quiet", true))).toBeNull();
+  expect(onceEnd(run("done", true))).toBe("run 4 ended done");
+  expect(onceEnd(run("quiet", true, true))).toBe(
+    "its deadline's run 4 ended quiet",
+  );
+  // A run of a routine without once, or one that Robert's pause stopped.
+  expect(onceEnd(run("failed"))).toBeNull();
+});
+
+test("a routine's first check: now for every, its next cron time, or none", () => {
+  const every = { every: 5 * MIN, cron: null, tz: null };
+  expect(firstCheck(every, now)).toBe(now);
+  expect(firstCheck({ ...every, every: null }, now)).toBeNull();
+  expect(
+    firstCheck({ every: null, cron: ["0 12 * * *"], tz: "UTC" }, now),
+  ).toBe(now);
 });
