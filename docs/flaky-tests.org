@@ -6,6 +6,11 @@ Before you suspect a change, rerun the failed test alone, and look at the load w
 
 * Open
 
+** The four checks of =test/keys-waits.ts=, late in the evening
+
+- File :: =test/keys-waits.ts=, in ~just keys~.
+- Seen :: [2026-12-08 Tue], in the full ~just checks~ run on =live= at f49455c1 (676 of 681 in ~just keys~) at about 21:35, and again alone right after at about 21:40, 0 of 4, at a load of about 4. Three checks expect a wait's time as =\d\d:\d\d= ("waits until 00:37"), and the page said "waits until Wed 9 Dec, 00:37": the file's waits end hours after its start, so from the evening on they end on the next day, and the page then names the day. So this is the clock, not the load, and the file fails each evening. The fourth, "the close of a scratch agent ends its waits with its folder, as the Close dialog says", timed out at "the scratch folder and its wait gone" (line 219) both times; its cause is not known. The file belongs to the schedules and waits work of the meta agent ~ama-rosy-iguana-guj6d~. The commit under test changed only the opened routine's page.
+
 ** "each move of the log book's selection shows the whole entry under its head: M-< with the first day's heading, M-> at the very bottom, and a click"
 
 - File :: =test/keys-routines.ts=, in ~just keys~.
