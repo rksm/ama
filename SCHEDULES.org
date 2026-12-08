@@ -136,15 +136,15 @@ ama wait --by 2h "Look at the deploy of storm."
 
 * Steps
 
-** TODO Step 1: clock schedules
-- Who: ~schedules-routines~
+** DOING Step 1: clock schedules
+- Who: ~schedules-routines~, 2026-12-08
 - Result:
 
-- [ ] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
-- [ ] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
-- [ ] the digest in each routine's ~tz:~
-- [ ] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
-- [ ] the keeper's and the run's skills
+- [X] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
+- [X] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
+- [X] the digest in each routine's ~tz:~
+- [X] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
+- [X] the keeper's and the run's skills
 - [ ] review-and-fix
 
 ** TODO Step 2: once routines
