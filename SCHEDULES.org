@@ -1,0 +1,182 @@
+#+TITLE: all-my-agents: clock schedules and one-time waits
+#+DATE: [2026-12-08 Tue]
+#+TODO: TODO DOING BLOCKED | DONE DROPPED
+#+STARTUP: overview
+
+* How to use this file
+
+This file is the spec and the plan of one change: routines get clock schedules and one-time waits, and an agent can set a wait on itself. It holds the goal, Robert's decisions, the design, and the steps. At the end, the meta agent folds the design into =ROUTINES.org= and =BRIEF.org=, moves open points to =docs/backlog.org=, and removes this file.
+
+To track progress:
+
+1. Before you start a step, set it to ~DOING~, and add your name and the date to its line "Who".
+2. Tick each box when its part works and its check passes.
+3. After the last box, set the step to ~DONE~. Write the commits and what you found into its line "Result", in a few sentences.
+4. When a step shows that the design cannot work, set it to ~BLOCKED~ and say why in "Result". Do not work around the design.
+5. A worker edits only its own step's block in this file. The meta agent writes everything else.
+
+* Where it stands
+
+On 2026-12-08 a comparison of our routines with OpenClaw, Hermes, rakazo, and Orca found that all four take clock schedules such as "weekdays at 7:00", while ours take only an interval, and that Orca has a one-time wait: its ~--once --by~ fires at the first matching event or at a deadline, then removes itself. Robert asked the meta agent ~ama-rosy-iguana-guj6d~ to build both, and went through the design in six rounds of questions. [[*Decisions]] holds his answers.
+
+He asked for workers in parallel (Claude Code, Opus, high effort), each of which runs a review-and-fix when its step is done:
+
+| Worker | Branch | Its part |
+|--------+--------+----------|
+| ~schedules-routines~ | ~schedules-routines~ | Steps 1 and 2: clock schedules and once routines. |
+| ~schedules-waits~ | ~schedules-waits~ | Step 3: agent waits. |
+
+The meta agent joins both branches on ~schedules~, runs the full checks once there, and shows Robert screenshots of the page changes. It applies on his word.
+
+* Terms
+
+- Clock schedule :: a routine's ~cron:~ setting, one cron line or a list of them.
+- Cron time :: one time that a routine's cron lines name, such as Wednesday 07:00.
+- Grace :: a routine's ~late:~, how late a missed cron time may still run.
+- Once routine :: a routine with ~once: true~. It ends after one run that is not quiet, or after its deadline run.
+- Deadline :: a once routine's ~by:~, or an agent wait's ~--by~.
+- Agent wait :: a wait that an agent sets on itself with ~ama wait~: a check command, a deadline, and a prompt. When it fires, ama prompts the agent.
+
+* Decisions
+
+| ID  | Decision |
+|-----+----------|
+| S1  | A clock schedule is a 5-field cron line, which Bun's ~Bun.cron.parse~ reads. No parser or library of ours. |
+| S2  | A routine has ~every:~ or ~cron:~, never both. ~cron:~ takes one line or a list. The next time is the earliest of the list. |
+| S3  | A routine may name its time zone with ~tz:~. The default is the machine's zone. |
+| S4  | ~tz:~ applies to ~cron:~, to ~by:~, and to the routine's ~tell: digest~ time. |
+| S5  | A cron time that the tick reaches within 5 minutes runs on time. |
+| S6  | A missed cron time (the machine was off or asleep) runs late only within the routine's ~late:~, such as ~late: 2h~. Without ~late:~ it does not run after its time. |
+| S7  | ~late:~ applies to ~cron:~ only. ~every:~ keeps its rule: after a time off, one check runs. |
+| S8  | A cron time inside a pause counts as missed: when the pause ends, it runs if it is within ~late:~. |
+| S9  | A failed check retries after 2, 4, and 8 minutes (P11), with or without ~late:~. |
+| S10 | A broken cron routine checks at whichever comes later: one hour from now, or its next cron time. |
+| S11 | Both kinds of one-time wait: a routine that runs once, and a wait that an agent sets on itself. |
+| S12 | A once routine ends after a run whose verdict is not ~quiet~. A ~quiet~ run means a false alarm, and the routine keeps waiting. |
+| S13 | An ended once routine stays listed, in the new state ~ended~, until Robert removes it. |
+| S14 | A once routine needs ~by:~. Without it the routine does not start. |
+| S15 | When the deadline comes and no event has passed the gate, one run starts with a ~deadline~ event, and its prompt says that the deadline came. That run ends the routine, whatever its verdict. |
+| S16 | An ended routine starts again when it gets a future ~by:~ and Robert turns it on. It keeps its seen-list. |
+| S17 | A deadline fires late when the machine was off at its time, however late, for once routines and agent waits alike. |
+| S18 | An agent wait's check says "found" with exit 0 and "not yet" with exit 1. Any other exit, or a timeout, fires the wait at once with the error. |
+| S19 | A wait whose agent is closed resumes the agent, and then prompts it. |
+| S20 | An agent wait needs ~--by~. |
+| S21 | Only the agent itself sets a wait on itself. |
+| S22 | Every close keeps an agent's waits, except close-and-cleanup, which cancels them. The close dialog says how many waits are open. |
+| S23 | The overview row, ~ama agents~, the closed list, and the conversation page's head show an agent's waits. A key on the page and ~ama wait cancel ID~ cancel one. |
+| S24 | Agents learn of ~ama wait~ from one sentence in the ama prompt that every agent gets, which points to ~ama wait --help~. |
+| S25 | A wait checks every 2 minutes by default, and once a minute at most. |
+| S26 | ~--by~ with a bare time that has passed today is refused, with a hint to give a date or a duration. |
+| S27 | Two workers build the steps in parallel, and each runs a review-and-fix when its step is done. |
+
+The meta agent's own picks, which Robert saw and may overrule:
+
+- A skipped cron time shows as a skipped check in the routine's log, with no message to Robert.
+- The routine's page shows the cron lines, the zone, and the next 3 times.
+- A once routine names its limits, as D27 asks of every routine.
+- A sandboxed run of a routine cannot set an agent wait: the tick runs a wait's check outside every sandbox. A run that needs a wait uses a once routine.
+- A wait's check runs in the agent's folder and may take 60 s, as a watch script may.
+- An agent may have several waits.
+
+* Facts
+
+- F1 :: ~Bun.cron.parse(line, from)~ returns the next matching time as a ~Date~, in the zone of ~process.env.TZ~, which it reads at each call. It takes ~@daily~ and names such as ~MON-FRI~, and moves a time that a clock change skips to the next valid minute (Bun 1.4.2, checked 2026-12-08). ~Temporal~ exists in Bun too.
+- F2 :: Every Linux machine of Robert's has ~time.timeZone = "Europe/Berlin"~ (=/etc/nixos/shared/linux/linux.nix=).
+- F3 :: A runner already queues a prompt that comes during a turn, and sends it when the turn ends (BRIEF.org, F33).
+
+* Design
+
+** Clock schedules (step 1)
+
+The settings of a routine that runs on weekdays at 7:00 and on weekends at 9:00:
+
+#+BEGIN_SRC yaml
+cron:
+  - 0 7 * * 1-5
+  - 0 9 * * 0,6
+tz: Europe/Berlin
+late: 2h
+#+END_SRC
+
+- ~cron:~ takes the place of ~every:~: at a cron time the tick runs the watch script, or, for a routine without a watch script and listener, makes one schedule event. A line that Bun cannot read, ~cron:~ beside ~every:~, ~late:~ beside ~every:~, and a ~tz:~ that is no time zone are errors of =ROUTINE.md=.
+- The tick runs a cron time when it reaches it within 5 minutes. When it reaches it later, the time runs only within ~late:~. Of several missed times, the tick runs at most one check, for the newest time within the grace, and shows each other missed time as a skipped check.
+- A pause works like a time off for ~cron:~ (S8). Silent mode runs the checks as before.
+- A failed check retries after 2, 4, and 8 minutes. Once broken, a cron routine checks at the later of one hour from now and its next cron time.
+- The machine's digest goes at the earliest of the routines' ~tell: digest~ times, each taken in its routine's ~tz:~.
+- The routine's page shows the lines, the zone, and the next 3 times. The keeper's and the run's skills learn ~cron:~, ~tz:~, and ~late:~.
+
+** Once routines (step 2)
+
+#+BEGIN_SRC yaml
+once: true
+by: 2026-12-12 18:00
+every: 10m
+#+END_SRC
+
+- A once routine checks as any routine does, until a run ends with a verdict other than ~quiet~. It then turns ~ended~. The record holds ~ended~, where a run cannot reach it, and the log book says why.
+- At ~by:~, in the routine's ~tz:~, a routine that has not ended gets one run with a ~deadline~ event. The run's prompt says that the deadline came and nothing passed the gate in time. Events that wait for a run go with it. The run ends the routine, whatever its verdict. A run that is open at the deadline goes first. The deadline run follows only when that run leaves the routine waiting.
+- The deadline run comes however late the tick reaches it, and says how late. A pause, silent mode, or a limit holds it as any run.
+- A once routine that has only ~by:~, without a watch script, a listener, or a schedule, is a one-time reminder that runs once at its deadline.
+- The tick skips an ended routine and stops its listener. Turning it on again needs a ~by:~ in the future, and keeps the seen-list.
+
+** Agent waits (step 3)
+
+#+BEGIN_SRC sh
+ama wait --by 18:00 --check 'gh pr checks 12 --required | grep -q pass' \
+  "CI of PR 12 has a result. Read it and go on with the merge."
+ama wait --by 2h "Look at the deploy of storm."
+#+END_SRC
+
+- ~ama wait --by TIME|DURATION [--check CMD] [--every DURATION] PROMPT~ sets a wait on the agent that runs it (~$AMA_AGENT~), on that agent's machine. A run of a routine, and any agent that runs in a sandbox, cannot set one. ~ama wait list~ shows the waits, and ~ama wait cancel ID~ cancels one.
+- The machine's tick runs each wait's check when it is due: in the agent's folder, for 60 s at most. Exit 0 fires the wait, with the tail of the check's output. Exit 1 checks again later. Any other exit, or a timeout, fires the wait with the error. A wait without ~--check~ fires at its deadline.
+- At the deadline, the wait fires with "the deadline came", however late.
+- When a wait fires, ama prompts its agent with the wait's text, why it fired, and the time that the agent set it. The runner queues the prompt for a working agent, and ama first resumes a closed agent.
+- Every close keeps the waits, except close-and-cleanup. The close dialog says how many waits are open.
+- The overview row, ~ama agents~, the closed list, and the conversation page's head show "waits until 18:00: …". The page has a key that cancels a wait.
+
+* Steps
+
+** TODO Step 1: clock schedules
+- Who: ~schedules-routines~
+- Result:
+
+- [ ] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
+- [ ] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
+- [ ] the digest in each routine's ~tz:~
+- [ ] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
+- [ ] the keeper's and the run's skills
+- [ ] review-and-fix
+
+** TODO Step 2: once routines
+- Who: ~schedules-routines~
+- Result:
+
+- [ ] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
+- [ ] the end after a run that is not quiet, and the state ~ended~
+- [ ] the deadline run
+- [ ] turning an ended routine on again
+- [ ] the pages, ~ama routine~, and the skills
+- [ ] review-and-fix
+
+** TODO Step 3: agent waits
+- Who: ~schedules-waits~
+- Result:
+
+- [ ] ~ama wait~, ~ama wait list~, ~ama wait cancel~, and the refusals
+- [ ] the tick: checks, deadlines, and firing into an open or a closed agent
+- [ ] close-and-cleanup cancels the waits, and the close dialog counts them
+- [ ] the overview row, ~ama agents~, the closed list, the page's head, and the cancel key
+- [ ] the sentence in the ama prompt, and =HARNESS-FEATURE-MATRIX.md=
+- [ ] review-and-fix
+
+** TODO Step 4: join, check, apply, fold
+- Who: ~ama-rosy-iguana-guj6d~
+- Result:
+
+- [ ] join both branches on ~schedules~ and run the full checks once
+- [ ] screenshots for Robert, and the apply on his word
+- [ ] fold this file into =ROUTINES.org= and =BRIEF.org=, and remove it
+
+* Open points
+
+None yet.
