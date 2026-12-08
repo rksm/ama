@@ -71,6 +71,7 @@ import {
   batchOver,
   dueCheck,
   type GateItem,
+  replanned,
   scheduleEvent,
   sortEvents,
   type Tell,
@@ -474,20 +475,9 @@ async function tickOn(
   const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
-  // A change of the schedule plans the next check anew: an `every`
-  // routine's comes within its new interval, and a cron routine looks for
-  // its new times from now on, or from a time that is due already; a
-  // failing one checks at once.
   const plan = plannedFor(settings);
-  if (
-    record.plannedFor !== undefined &&
-    record.plannedFor !== plan &&
-    record.nextCheck !== null
-  )
-    record.nextCheck =
-      every !== null
-        ? Math.min(Math.max(record.nextCheck, now), now + every)
-        : Math.min(record.nextCheck, now);
+  if (record.plannedFor !== plan && record.nextCheck !== null)
+    record.nextCheck = replanned(record, every, now);
   record.plannedFor = plan;
   const items: GateItem[] = [];
   let check: CheckLine | null = null;

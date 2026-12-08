@@ -4,7 +4,7 @@
 
 import { expect, test } from "bun:test";
 import type { RoutineRecord } from "../../view/routines.ts";
-import { afterCheck, afterPause, dueCheck } from "./gate.ts";
+import { afterCheck, afterPause, dueCheck, replanned } from "./gate.ts";
 import {
   cronDue,
   cronNext,
@@ -121,6 +121,27 @@ test("a broken cron routine checks at the later of an hour and its next cron tim
   expect(afterCheck(r, schedule, now, null, now).record.nextCheck).toBe(
     at("2026-12-09T07:00:00Z"),
   );
+});
+
+test("a schedule change plans the next check anew", () => {
+  const now = at("2026-12-08T09:00:00Z");
+  const weekAhead = { nextCheck: now + 7 * 24 * HOUR, failures: 0 };
+  // To every: within the new interval.
+  expect(replanned(weekAhead, 5 * MIN, now)).toBe(now + 5 * MIN);
+  // An every routine's check stays when it comes sooner, and never moves into the past.
+  expect(replanned({ nextCheck: now + MIN, failures: 0 }, 5 * MIN, now)).toBe(
+    now + MIN,
+  );
+  expect(replanned({ nextCheck: now - HOUR, failures: 0 }, 5 * MIN, now)).toBe(
+    now,
+  );
+  // A cron routine looks from now on, or from a time that is due already.
+  expect(replanned(weekAhead, null, now)).toBe(now);
+  expect(replanned({ nextCheck: now - HOUR, failures: 0 }, null, now)).toBe(
+    now - HOUR,
+  );
+  // A failing routine checks at once.
+  expect(replanned({ ...weekAhead, failures: 4 }, 24 * HOUR, now)).toBe(now);
 });
 
 test("a pause's end checks an every routine at once, and keeps a cron time inside it", () => {

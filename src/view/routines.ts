@@ -286,8 +286,9 @@ export interface RoutineRecord {
   nextCheck: number | null;
   /**
    * The schedule that nextCheck follows, as the tick wrote it (tick.ts,
-   * plannedFor): a change plans the next check anew. Absent on a record
-   * from before cron, which takes the schedule as it is.
+   * plannedFor): a change plans the next check anew (replanned in gate.ts),
+   * also when the field is absent, after the turn-on and on a record from
+   * before cron.
    */
   plannedFor?: string;
   /** When the last check ran, or null before the first. */

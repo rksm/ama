@@ -399,6 +399,19 @@ test("the digest goes at a routine's digest time in its tz", async () => {
     expect(sent).toEqual([]);
     await sendDigest(m, post(), at("2026-12-08T07:00:00Z"));
     expect(sent).toHaveLength(1);
+    // On 2027-03-28, 18:00 in New York falls on none of Berlin's 23 hours,
+    // and the digest waits for the next day, not for 18:00 in Berlin.
+    await setTell("tell: digest 18:00\ntz: America/New_York");
+    await tellRobert(
+      ctx,
+      { why: "tell", text: "found another", run: 2 },
+      post(),
+      at("2027-03-28T05:00:00Z"),
+    );
+    await sendDigest(m, post(), at("2027-03-28T21:00:00Z"));
+    expect(sent).toHaveLength(1);
+    await sendDigest(m, post(), at("2027-03-28T22:00:00Z"));
+    expect(sent).toHaveLength(2);
   } finally {
     if (before === undefined) delete process.env.TZ;
     else process.env.TZ = before;

@@ -127,6 +127,24 @@ export function afterPause(
   return Math.max(nextCheck, now);
 }
 
+/**
+ * The next check after a change of the schedule, or after the turn-on,
+ * before which no schedule was planned for (plannedFor): an `every`
+ * routine's comes within its new interval, never in the past; a cron
+ * routine looks for its new times from now on, or from a time that is due
+ * already; a failing routine checks at once.
+ */
+export function replanned(
+  record: Pick<RoutineRecord, "nextCheck" | "failures">,
+  every: number | null,
+  now: number,
+): number {
+  const next = record.nextCheck ?? now;
+  if (every !== null && record.failures === 0)
+    return Math.min(Math.max(next, now), now + every);
+  return Math.min(next, now);
+}
+
 /** When the check after the one planned at `planned` is due: one after a missed time, not one per missed time. */
 export function nextCheck(planned: number, every: number, now: number): number {
   const next = planned + every;
