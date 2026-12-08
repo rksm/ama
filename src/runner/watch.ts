@@ -7,7 +7,8 @@
 //
 //   {"type":"snapshot","proto":1,"session":…,"agents":[…],"workspaces":[…],
 //    "unreadable":[{"id":…,"reason":…}]}
-//   {"type":"agent","agent":{…}}         a new record, or one that shows closed
+//   {"type":"agent","agent":{…}}         a new record, one that shows closed,
+//                                        or one whose waits changed
 //   {"type":"unreadable","id":…,"reason":…}  a record that it cannot use
 //   {"type":"agent-gone","id":…}         a forgotten agent
 //   {"type":"workspace","workspace":{…}}
@@ -16,12 +17,15 @@
 // It looks at the folder twice a second, so it needs no file notifications
 // and cannot miss a change between its snapshot and its first look. A
 // runner that dies writes nothing, so the watch asks whether each open
-// agent's runner lives at its start and every 30 s.
+// agent's runner lives at its start and every 30 s. Each record that it
+// prints holds the agent's waits (src/runner/waits.ts), from the session's
+// folder of waits, which it looks at as often.
 
 import { type Stats, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../shared/errors.ts";
+import type { Wait } from "../view/waits.ts";
 import { type Env, sessionPaths } from "./paths.ts";
 import {
   type AgentRecord,
@@ -33,6 +37,7 @@ import {
   type Workspace,
 } from "./record.ts";
 import { asDead, runnerLives, shownRecord } from "./units.ts";
+import { readWaits, type StoredWait, shownWait, waitsDir } from "./waits.ts";
 
 /** The lines that the watch prints. */
 export type WatchLine =
@@ -176,12 +181,38 @@ export async function watch(
     return { changed, gone };
   }
 
+  /** The waits of each agent that has one, as JSON, and the folder's time when it read them. */
+  let waits = new Map<string, Wait[]>();
+  let waitsFolder = "";
+  /** Reads the waits when their folder changed, and returns the agents whose waits changed. */
+  async function lookAtWaits(): Promise<string[]> {
+    let folder = "none";
+    try {
+      const info = statSync(waitsDir(session, env));
+      folder = `${info.ino}:${info.mtimeMs}`;
+    } catch {
+      // No wait was ever set.
+    }
+    if (folder === waitsFolder) return [];
+    waitsFolder = folder;
+    const next = waitsByAgent(await readWaits(session, env));
+    const changed = [...new Set([...waits.keys(), ...next.keys()])].filter(
+      (id) => JSON.stringify(waits.get(id)) !== JSON.stringify(next.get(id)),
+    );
+    waits = next;
+    return changed;
+  }
+
   const shown = (seen: Seen) =>
-    shareable(
-      seen.dead ? asDead(seen.record, seen.lastWrite, env) : seen.record,
+    withWaits(
+      shareable(
+        seen.dead ? asDead(seen.record, seen.lastWrite, env) : seen.record,
+      ),
+      waits,
     );
 
   await lookAtAgents();
+  await lookAtWaits();
   await checkLives();
   const { changed: all } = await lookAtWorkspaces();
   print({
@@ -211,7 +242,8 @@ export async function watch(
       checked = Date.now();
     }
     const { changed, gone } = await lookAtAgents();
-    for (const id of new Set([...died, ...changed])) {
+    const waited = await lookAtWaits();
+    for (const id of new Set([...died, ...changed, ...waited])) {
       const seen = agents.get(id);
       const bad = unreadable.get(id);
       if (seen) print({ type: "agent", agent: shown(seen) });
@@ -235,14 +267,32 @@ export async function closedAgents(
   const ids = await readdir(sessionPaths(session, env).agents).catch(
     (): string[] => [],
   );
+  const waits = waitsByAgent(await readWaits(session, env));
   const closed: AgentRecord[] = [];
   for (const id of ids) {
     const record = await shownRecord(session, id, env).catch(() => null);
     if (record?.closed && record.closed.at >= since) {
-      closed.push(shareable(record));
+      closed.push(withWaits(shareable(record), waits));
     }
   }
   return closed.sort((a, b) => (b.closed?.at ?? 0) - (a.closed?.at ?? 0));
+}
+
+/** The waits of each agent that has one, as the watch shows them. */
+function waitsByAgent(all: StoredWait[]): Map<string, Wait[]> {
+  const by = new Map<string, Wait[]>();
+  for (const wait of all)
+    by.set(wait.agent, [...(by.get(wait.agent) ?? []), shownWait(wait)]);
+  return by;
+}
+
+/** The record with the agent's waits, as the watch shows it. */
+function withWaits(
+  record: AgentRecord,
+  waits: Map<string, Wait[]>,
+): AgentRecord {
+  const own = waits.get(record.id);
+  return own ? { ...record, waits: own } : record;
 }
 
 function print(line: WatchLine): void {

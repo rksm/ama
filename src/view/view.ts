@@ -28,6 +28,7 @@ import type {
   WorkspaceView,
 } from "../server/state.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { Wait } from "./waits.ts";
 
 export type Status =
   | "blocked"
@@ -973,6 +974,8 @@ export interface AgentJson {
   progress: Progress | null;
   /** Why the last refresh of the agent failed. */
   error: string | null;
+  /** The agent's waits, oldest first (src/view/waits.ts). */
+  waits: Wait[];
 }
 
 /** What a blocked agent asks: each question with its options, as "Merge it? (Yes / No)". */
@@ -1235,6 +1238,7 @@ function agentJson(row: Row): AgentJson {
     ...(record.runner.mcpIssues?.length && {
       mcpIssues: record.runner.mcpIssues,
     }),
+    waits: record.runner.waits ?? [],
   };
 }
 

@@ -127,7 +127,8 @@ export class ClosedList {
 
   /**
    * Adds the entry. An agent has one entry: a later close of it replaces the
-   * entry, and the same close again changes nothing.
+   * entry, and the same close again changes nothing but the agent's waits,
+   * which change while it is closed.
    */
   add(entry: ClosedEntry): void {
     const same = (e: ClosedEntry) =>
@@ -142,6 +143,15 @@ export class ClosedList {
       ) {
         existing.record.createdAt = entry.record.createdAt;
         this.save();
+      }
+      const { waits } = entry.record.runner;
+      if (
+        JSON.stringify(existing.record.runner.waits) !== JSON.stringify(waits)
+      ) {
+        existing.record.runner = { ...existing.record.runner, waits };
+        if (!waits) delete existing.record.runner.waits;
+        this.save();
+        this.notify();
       }
       return;
     }
@@ -762,6 +772,7 @@ async function entriesJson(
       cutOff: record.runner.closed?.turn
         ? { call: record.runner.closed.call }
         : null,
+      waits: record.runner.waits ?? [],
     };
   });
 }

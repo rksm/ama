@@ -33,6 +33,7 @@ import {
 } from "../runner/record.ts";
 import { errorMessage } from "../shared/errors.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { Wait } from "../view/waits.ts";
 import type { ClosedList } from "./closed.ts";
 import {
   connectMachine,
@@ -147,6 +148,8 @@ export interface RunnerFields {
   merges?: MergeNote[];
   /** The routine and run of an agent that a routine started (the record's routine). */
   routine?: RoutineLink;
+  /** The agent's waits, oldest first, which the watch adds to the record (src/runner/waits.ts). Absent without one. */
+  waits?: Wait[];
 }
 
 /** Starts following the target's machine, and returns its client for the actions. */
@@ -408,6 +411,7 @@ export function agentOf(record: AgentRecord): RecordView {
       ...(record.branch && { branch: record.branch }),
       ...(record.merges?.length && { merges: record.merges }),
       ...(record.routine && { routine: record.routine }),
+      ...(record.waits?.length && { waits: record.waits }),
     },
   };
 }

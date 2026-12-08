@@ -25,14 +25,19 @@ let
     tailnet-host = cfg.tailnet.host or null;
     tailnet-user = cfg.tailnet.user or null;
   };
-  # The tick of the routines (ROUTINES.org, "The tick"). It runs through the
-  # launcher, so a live apply changes it without a deploy.
+  # The tick of the routines (ROUTINES.org, "The tick") and of the agents'
+  # waits (`ama wait`). It runs through the launcher, so a live apply
+  # changes it without a deploy. A machine whose routines are off runs only
+  # the waits: the routines' repo syncs to every machine.
   tick = [
     (lib.getExe cfg.package)
     "routine"
     "tick"
   ]
-  ++ lib.cli.toCommandLineGNU { } { inherit (cfg) session; };
+  ++ lib.cli.toCommandLineGNU { } {
+    inherit (cfg) session;
+    waits-only = !cfg.routines.enable;
+  };
   # launchd does not load the shell's PATH or its session variables.
   launchdPath = lib.concatStringsSep ":" [
     "${config.home.profileDirectory}/bin"
@@ -83,7 +88,7 @@ in
     };
     # Apart from enable, so that a machine without a dashboard, such as
     # agent-1, can have routines.
-    routines.enable = lib.mkEnableOption "the routines' tick each minute";
+    routines.enable = lib.mkEnableOption "the routines in the tick each minute, which runs the agents' waits without them too";
     # `tailscale serve` needs root or the Tailscale operator, so the host's
     # NixOS config runs it, not this module.
     tailnet = lib.mkOption {
@@ -192,8 +197,8 @@ in
     # The routines' tick (ROUTINES.org, P2): one short process each minute that
     # does what is due and ends. A tick that runs when the next one is due
     # starts no second one: systemd starts no unit that runs, and launchd skips
-    # the interval.
-    (lib.mkIf cfg.routines.enable {
+    # the interval. Every machine with agents runs it, for their waits.
+    (lib.mkIf (cfg.enable || cfg.routines.enable) {
       # Lingering starts timers.target after a boot, without a login. A
       # calendar timer that elapsed during a sleep elapses once at the wake,
       # not once per missed minute (systemd.timer(5)). The tick checks once

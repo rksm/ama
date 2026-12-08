@@ -408,6 +408,7 @@ test("label names its route and body, with the names in lowercase", () => {
 });
 
 const agentJson = (patch: Partial<AgentJson>): AgentJson => ({
+  waits: [],
   id: "storm:w1:p1",
   machine: "storm",
   workspace: "storm:w1",
@@ -812,6 +813,7 @@ test("the server's errors and silence give clear messages and exit codes", async
 // closed
 
 const closedJson = (patch: Partial<ClosedAgentJson>): ClosedAgentJson => ({
+  waits: [],
   id: "c1",
   agentId: "porter-k7m2x",
   closedAt: new Date(2026, 10, 2, 9, 5).toISOString(),

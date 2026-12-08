@@ -12,6 +12,7 @@ import type { AgentRecord, ToolCall } from "../runner/record.ts";
 import type { ManualStatus } from "../server/state.ts";
 import type { Pin } from "./pins.ts";
 import { paramErrors, type SessionJson, unknownMachine } from "./view.ts";
+import type { Wait } from "./waits.ts";
 
 /** The API path of a closed agent, or one of its actions (`resume`, `refresh`, `forget`, `log`, `conversation`, `entry`). */
 export const closedApiPath = (
@@ -146,6 +147,8 @@ export interface ClosedAgentJson {
    * ran then, from its record. Null when no turn ran.
    */
   cutOff: { call: ToolCall | null } | null;
+  /** The agent's waits, which prompt it after a resume when they fire (src/view/waits.ts). */
+  waits: Wait[];
 }
 
 /**
