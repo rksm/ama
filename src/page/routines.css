@@ -554,10 +554,14 @@
 .routine-form fieldset[data-scheduled]:disabled {
   display: none;
 }
+.routine-form > form > .agent-fields,
 .routine-form fieldset[data-scheduled] .agent-fields {
   display: flex;
   gap: 1ch;
   margin: 0;
+}
+.routine-form > form > .agent-fields > label:first-child {
+  flex: 2;
 }
 .routine-form fieldset:has(input[value="new"]:not(:checked)) .agent-fields {
   display: none;

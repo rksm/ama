@@ -139,8 +139,12 @@ export interface NewRoutine {
   sandbox: boolean;
   task: string | null;
   schedule: {
-    /** As ROUTINE.md's every, such as 1d. */
-    every: string;
+    /** As ROUTINE.md takes each: every, such as 1d, or cron lines, and how late a missed cron time may run. */
+    every: string | null;
+    cron: string[];
+    late: string | null;
+    /** A once routine's deadline, such as 2026-12-12 18:00, or null. */
+    by: string | null;
     /** The hosts that its sandboxed runs reach. */
     domains: string[];
     trial: boolean;
@@ -294,27 +298,30 @@ export function machineRoutines(
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
     start: async (target, name, { sandbox, task, schedule }) => {
-      // The task is free text, so it goes on stdin.
-      const args = [
-        "create",
-        name,
-        ...(sandbox ? [] : ["--no-sandbox"]),
-        ...(task === null ? [] : ["--task", "-"]),
-      ];
-      if (schedule === null) return keeperOf(target, args, task ?? "");
-      const { every, domains, trial, model, effort } = schedule;
+      // A task and a cron line are no words for a machine's shell, so the
+      // flags' values go on stdin.
+      const args = ["create", name, "--stdin"];
+      const values = {
+        ...(sandbox ? {} : { "no-sandbox": true }),
+        ...(task === null ? {} : { task }),
+      };
+      if (schedule === null)
+        return keeperOf(target, args, JSON.stringify(values));
+      const { every, cron, late, by, domains, trial, model, effort } = schedule;
       await routine(
         target,
-        [
-          ...args,
-          "--every",
-          every,
-          ...(domains.length > 0 ? ["--domains", domains.join(",")] : []),
-          ...(trial ? [] : ["--no-trial"]),
-          ...(model === null ? [] : ["--model", model]),
-          ...(effort === null ? [] : ["--effort", effort]),
-        ],
-        task ?? "",
+        args,
+        JSON.stringify({
+          ...values,
+          ...(every === null ? {} : { every }),
+          ...(cron.length > 0 ? { cron } : {}),
+          ...(late === null ? {} : { late }),
+          ...(by === null ? {} : { by }),
+          ...(domains.length > 0 ? { domains: domains.join(",") } : {}),
+          ...(trial ? {} : { "no-trial": true }),
+          ...(model === null ? {} : { model }),
+          ...(effort === null ? {} : { effort }),
+        }),
       );
       return { keeper: null };
     },
@@ -494,17 +501,31 @@ const isWord = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(v);
 const WORD = `one word of letters, digits, and . _ : / @ + -`;
 
-/** The new routine in a start's body, or what is wrong with it. */
+/**
+ * The new routine in a start's body, or what is wrong with it. The form
+ * has one field for the schedule: a time such as 1d is `every`, and
+ * anything else is cron lines, one per line or between ";". The machine
+ * says what is wrong with a schedule's value.
+ */
 function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
-  const { sandbox, task = null, every = null } = body;
+  const { sandbox, task = null, schedule = null, by = null } = body;
   if (typeof sandbox !== "boolean") return "sandbox must be true or false";
   if (task !== null && !isText(task, 4000))
     return "the task must be a text of at most 4000 characters, or null";
-  if (every === null) return { sandbox, task, schedule: null };
-  if (!isWord(every)) return "every must be a time such as 1d";
+  if (schedule !== null && !isText(schedule, 500))
+    return "the schedule must be a time such as 1d, or cron lines, or null";
+  if (by !== null && !isText(by, 40))
+    return "by must be a date and time such as 2026-12-12 18:00, or null";
+  if (schedule === null && by === null)
+    return { sandbox, task, schedule: null };
   if (task === null) return "a routine with a schedule needs its task";
-  const { domains = [], trial = true, model = null, effort = null } = body;
-  // Each goes to the machine as a word of a command, as `ama routine create` takes it.
+  const {
+    late = null,
+    domains = [],
+    trial = true,
+    model = null,
+    effort = null,
+  } = body;
   if (
     !Array.isArray(domains) ||
     !domains.every(
@@ -515,9 +536,27 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   if (domains.length > 0 && !sandbox)
     return "domains are for a routine in the sandbox";
   if (typeof trial !== "boolean") return "trial must be true or false";
-  if (model !== null && !isWord(model)) return `the model must be ${WORD}`;
-  if (effort !== null && !isWord(effort)) return `the effort must be ${WORD}`;
-  return { sandbox, task, schedule: { every, domains, trial, model, effort } };
+  for (const [key, value] of Object.entries({ late, model, effort }))
+    if (value !== null && !isWord(value)) return `${key} must be ${WORD}`;
+  const lines = (schedule ?? "")
+    .split(/[;\n]/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const every = lines.length === 1 && /^\d+[smhd]$/.test(lines[0] ?? "");
+  return {
+    sandbox,
+    task,
+    schedule: {
+      every: every ? (lines[0] ?? null) : null,
+      cron: every ? [] : lines,
+      late: late as string | null,
+      by,
+      domains,
+      trial,
+      model: model as string | null,
+      effort: effort as string | null,
+    },
+  };
 }
 
 /** The correction in a request's body, or what is wrong with it. */

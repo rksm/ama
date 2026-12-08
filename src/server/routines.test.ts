@@ -248,14 +248,16 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   expect(started.keeper).toBe("tax-papers-keeper");
   expect(started.routines.some((r) => r.name === "tax-papers")).toBe(true);
   // With a schedule, ama makes the routine from its task, without a keeper.
-  const brief = { sandbox: true, every: "1d", task: "Sum up Hacker News." };
+  const brief = { sandbox: true, schedule: "1d", task: "Sum up Hacker News." };
   for (const bad of [
     { ...brief, task: null },
-    { ...brief, every: "1 d" },
+    { ...brief, schedule: 5 },
     { ...brief, domains: ["*.ycombinator.com"] },
     { ...brief, domains: ["x.org"], sandbox: false },
     { ...brief, model: "son net" },
+    { ...brief, late: "2 h" },
     { ...brief, trial: "no" },
+    { sandbox: true, by: "2026-12-12 18:00" },
   ])
     expect(await status("storm/hn-brief/start", bad)).toBe(400);
   const made = (await (
@@ -267,6 +269,22 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     })
   ).json()) as RoutinesJson & { keeper: string | null };
   expect(made.keeper).toBeNull();
+  // Anything but a time is cron lines; a deadline alone is a reminder.
+  expect(
+    await status("storm/am-brief/start", {
+      sandbox: true,
+      task: "Sum up the night.",
+      schedule: "0 7 * * 1-5; 0 9 * * 0,6",
+      late: "2h",
+    }),
+  ).toBe(200);
+  expect(
+    await status("storm/dentist/start", {
+      sandbox: true,
+      task: "Remind me of the dentist.",
+      by: "2026-12-12 18:00",
+    }),
+  ).toBe(200);
 
   // A correction to a new agent needs its profile (D19).
   const correction = { run: 30, line: "Kfz letters go to Auto/Versicherung" };
@@ -339,9 +357,48 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
         task: "Sum up Hacker News.",
         schedule: {
           every: "1d",
+          cron: [],
+          late: null,
+          by: null,
           domains: ["news.ycombinator.com"],
           trial: false,
           model: "haiku",
+          effort: null,
+        },
+      },
+    ],
+    [
+      "start",
+      "am-brief",
+      {
+        sandbox: true,
+        task: "Sum up the night.",
+        schedule: {
+          every: null,
+          cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+          late: "2h",
+          by: null,
+          domains: [],
+          trial: true,
+          model: null,
+          effort: null,
+        },
+      },
+    ],
+    [
+      "start",
+      "dentist",
+      {
+        sandbox: true,
+        task: "Remind me of the dentist.",
+        schedule: {
+          every: null,
+          cron: [],
+          late: null,
+          by: "2026-12-12 18:00",
+          domains: [],
+          trial: true,
+          model: null,
           effort: null,
         },
       },
@@ -469,7 +526,10 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       sandbox: true,
       task: "Sum up Hacker News.",
       schedule: {
-        every: "1d",
+        every: null,
+        cron: ["0 7 * * 1-5"],
+        late: "2h",
+        by: null,
         domains: ["news.ycombinator.com", "hn.algolia.com"],
         trial: false,
         model: "haiku",
@@ -509,30 +569,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "approver", "a", "opus", "high"],
     ["routine", "approver", "a", "none"],
     ["routine", "read", "a", "--until", "7"],
-    [
-      "routine",
-      "create",
-      "a",
-      "--no-sandbox",
-      "--task",
-      "-",
-      "--format",
-      "json",
-    ],
-    [
-      "routine",
-      "create",
-      "c",
-      "--task",
-      "-",
-      "--every",
-      "1d",
-      "--domains",
-      "news.ycombinator.com,hn.algolia.com",
-      "--no-trial",
-      "--model",
-      "haiku",
-    ],
+    ["routine", "create", "a", "--stdin", "--format", "json"],
+    ["routine", "create", "c", "--stdin"],
     ["routine", "keeper", "a", "--format", "json"],
     ["routine", "correct", "a", "3", "--to", "run", "-"],
     [
@@ -559,8 +597,15 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
   expect(stdins).toEqual([
-    "Watch my mail.",
-    "Sum up Hacker News.",
+    JSON.stringify({ "no-sandbox": true, task: "Watch my mail." }),
+    JSON.stringify({
+      task: "Sum up Hacker News.",
+      cron: ["0 7 * * 1-5"],
+      late: "2h",
+      domains: "news.ycombinator.com,hn.algolia.com",
+      "no-trial": true,
+      model: "haiku",
+    }),
     "it is; wrong",
     "again",
     "git log *",

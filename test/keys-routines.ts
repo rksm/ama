@@ -882,14 +882,17 @@ test("a start with a schedule asks for the task, opens the schedule's fields, an
   await type("hn-brief");
   // The schedule opens its fields, and needs the task.
   await press("TAB TAB");
-  await type("1d");
+  // The check's keys have no "*", so the lines go in as a paste would.
+  await js(
+    `(() => { const field = document.activeElement; field.value = "0 7 * * 1-5; 0 9 * * 0,6"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+  );
   expect(await js<boolean>(`${scheduled}.disabled`)).toBe(false);
   await press("RET");
   await until(
     `document.activeElement === document.querySelector("#routine-start-dialog [name=task]")`,
   );
   await type("Sum up Hacker News.");
-  await press("TAB TAB");
+  await press("TAB TAB TAB");
   await type("news.ycombinator.com, hn.algolia.com");
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
@@ -902,7 +905,10 @@ test("a start with a schedule asks for the task, opens the schedule's fields, an
         sandbox: true,
         task: "Sum up Hacker News.",
         schedule: {
-          every: "1d",
+          every: null,
+          cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+          late: null,
+          by: null,
           domains: ["news.ycombinator.com", "hn.algolia.com"],
           trial: true,
           model: null,

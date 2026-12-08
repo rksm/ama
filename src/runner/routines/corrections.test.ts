@@ -93,7 +93,10 @@ test("create with a schedule makes the routine from its task without a keeper, a
     await create("--every", "1d", "--domains", "x.org", "--no-sandbox"),
   ).toBe(2);
   expect(await create("--no-trial")).toBe(2);
+  expect(await create("--late", "2h")).toBe(2);
   expect(await create("--every", "30m")).toBe(1);
+  expect(await create("--every", "1d", "--cron", "0 7 * * *")).toBe(1);
+  expect(await create("--by", "2020-01-01 08:00")).toBe(1);
   expect(await Bun.file(join(m.repo, "brief", "ROUTINE.md")).exists()).toBe(
     false,
   );
@@ -124,17 +127,32 @@ test("create with a schedule makes the routine from its task without a keeper, a
   expect(record).toMatchObject({ trial: null, keeper: null, paused: null });
   expect(record?.nextCheck).toBeLessThanOrEqual(Date.now());
 
-  // On trial by default, in the default sandbox, which needs no entry.
+  // Cron lines, on trial by default, in the default sandbox, which needs
+  // no entry: its first check is the next cron time.
   expect(
     await routineCommand(
-      ["create", "plain", "--every", "1d", "--task", "Look."],
+      [
+        "create",
+        "plain",
+        "--task",
+        "Look.",
+        "--cron",
+        "0 7 * * 1-5",
+        "--cron",
+        "0 9 * * 0,6",
+        "--late",
+        "2h",
+      ],
       m.env,
     ),
   ).toBe(0);
-  expect(
-    (await readRoutineRecord(routineContext(m, "plain").state))?.trial,
-  ).not.toBeNull();
+  const plain = await readRoutineRecord(routineContext(m, "plain").state);
+  expect(plain?.trial).not.toBeNull();
+  expect(plain?.nextCheck).toBeGreaterThan(Date.now());
   expect(await sandbox()).not.toContain("plain");
+  expect(await Bun.file(join(m.repo, "plain", "ROUTINE.md")).text()).toContain(
+    'cron:\n  - "0 7 * * 1-5"\n  - "0 9 * * 0,6"\nlate: 2h\n',
+  );
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {

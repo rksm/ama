@@ -25,7 +25,7 @@ import {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { commitStaged, git } from "./git.ts";
-import { cronLineError, deadlineOf, zoneOf } from "./schedule.ts";
+import { cronLineError, cronTimes, deadlineOf, zoneOf } from "./schedule.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -223,10 +223,15 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
 /** A new routine's ROUTINE.md until its keeper writes it. */
 const UNWRITTEN = "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n";
 
-/** What ama makes a routine from without a keeper (`ama routine create --every`). */
+/** What ama makes a routine from without a keeper (`ama routine create` with a schedule). */
 export interface FreshRoutine {
-  /** The schedule, as ROUTINE.md's every takes it, such as 1d. */
-  every: string;
+  /** The schedule, as ROUTINE.md takes each: every, such as 1d, or cron lines, with their tz and late. */
+  every: string | null;
+  cron: string[];
+  tz: string | null;
+  late: string | null;
+  /** A once routine's deadline, such as 2026-12-12 18:00, or null for a routine that goes on. */
+  by: string | null;
   /** What a run does: the file's instructions. */
   task: string;
   /** The runs' profile, model, and effort, or null for the routine's default. */
@@ -243,54 +248,87 @@ export interface FreshRoutine {
 /**
  * The ROUTINE.md of a routine without a watch script, whose every due time
  * wakes a run (scheduleEvent): the settings that a keeper would write, and
- * the task as the instructions. Throws what is wrong with a value, and for
- * a schedule that is due more often than runsPerDay: each due time is a
- * model call, so a routine that checks more often needs a watch script and
- * its gate.
+ * the task as the instructions. Throws what is wrong with a value, for a
+ * deadline that has passed at `now`, and for a schedule that is due more
+ * often than runsPerDay: each due time is a model call, so a routine that
+ * checks more often needs a watch script and its gate.
  */
-export function freshRoutineText(given: FreshRoutine): string {
-  // Each value is one word, so that none adds a line to the settings.
-  for (const key of ["every", "profile", "model", "effort"] as const) {
+export function freshRoutineText(given: FreshRoutine, now: number): string {
+  // Each of these is one word, so that none adds a line to the settings.
+  // The cron lines and the deadline go in quotes.
+  for (const key of [
+    "every",
+    "tz",
+    "late",
+    "profile",
+    "model",
+    "effort",
+  ] as const) {
     const value = given[key];
-    if (value !== null && !/^[\w.:/-]+$/.test(value))
+    if (value !== null && !/^[\w.:/+-]+$/.test(value))
       throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
   }
   const task = given.task.trim();
   if (task === "") throw new Error("the task is empty");
-  const run = [
+  if (given.every === null && given.cron.length === 0 && given.by === null)
+    throw new Error("give a schedule: every, cron, or by");
+  const settings = [
+    given.every && `every: ${given.every}`,
+    given.cron.length > 0 &&
+      `cron:\n${given.cron.map((l) => `  - ${JSON.stringify(l)}`).join("\n")}`,
+    given.tz && `tz: ${given.tz}`,
+    given.late && `late: ${given.late}`,
+    given.by && `once: true\nby: ${JSON.stringify(given.by)}`,
+    "run:",
     given.profile && `  profile: ${given.profile}`,
     given.model && `  model: ${given.model}`,
     given.effort && `  effort: ${given.effort}`,
     `  max-minutes: ${given.maxMinutes}`,
+    "tell: now",
+    "budget:",
+    `  runs-per-day: ${given.runsPerDay}`,
+    `  dollars-per-week: ${given.dollarsPerWeek}`,
+    `  dollars-per-run: ${given.dollarsPerRun}`,
   ].filter(Boolean);
   const text = `---
-every: ${given.every}
-run:
-${run.join("\n")}
-tell: now
-budget:
-  runs-per-day: ${given.runsPerDay}
-  dollars-per-week: ${given.dollarsPerWeek}
-  dollars-per-run: ${given.dollarsPerRun}
+${settings.join("\n")}
 ---
 
 ${task}
 
 Tell Robert the result with \`ama routine tell\`, unless the lines above name another place for it.
 `;
-  let every: number | null;
+  let read: RoutineSettings;
   try {
-    every = parseRoutine(text).settings.every;
+    read = parseRoutine(text).settings;
   } catch (err) {
     // The line is one of a file that nobody wrote.
     throw new Error((err as Error).message.replace(/^line \d+: /, ""));
   }
-  const perDay = Math.ceil((24 * 3_600_000) / (every ?? Infinity));
+  if (read.by !== null && read.by <= now)
+    throw new Error(`by has passed: ${given.by}`);
+  const perDay = busiestDay(read, now);
   if (perDay > given.runsPerDay)
     throw new Error(
-      `every ${given.every} is due ${perDay} times a day, above the ${given.runsPerDay} runs a day of routines.new in config.yaml: a routine that checks more often needs a watch script, which a keeper builds`,
+      `the schedule is due ${perDay} times a day, above the ${given.runsPerDay} runs a day of routines.new in config.yaml: a routine that checks more often needs a watch script, which a keeper builds`,
     );
   return text;
+}
+
+/** How often the schedule is due on the busiest of the 7 days after `now`. */
+function busiestDay(settings: RoutineSettings, now: number): number {
+  const DAY = 24 * 3_600_000;
+  if (settings.every !== null) return Math.ceil(DAY / settings.every);
+  const cron = settings.cron;
+  if (cron === null) return 0;
+  // A day's count beyond a minute's times is as good as any other.
+  return Math.max(
+    ...[0, 1, 2, 3, 4, 5, 6].map(
+      (d) =>
+        cronTimes(cron, settings.tz, now + d * DAY, now + (d + 1) * DAY, 1441)
+          .length,
+    ),
+  );
 }
 
 /** A routine's settings and instructions, or why its file does not parse. */

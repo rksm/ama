@@ -664,6 +664,28 @@ test("a routine from a schedule and a task runs without a keeper, and gets one l
   expect(await prompts("brief-keeper")).toContain("If it runs already");
   expect((await record(name)).keeper).toBe("brief-keeper");
   await ok(["agent", "close", "brief-keeper"]);
+
+  // The dashboard sends the flags' values on stdin: a cron line and a
+  // deadline are no words for a machine's shell. A deadline alone is a
+  // reminder, a once routine whose first check is its deadline.
+  const by = `${new Date().getFullYear() + 1}-12-12 18:00`;
+  const made = await ama(
+    ["routine", "create", "dentist", "--stdin"],
+    {},
+    JSON.stringify({ task: "Remind me of the dentist.", by, "no-trial": true }),
+  );
+  expect(made).toMatchObject({ code: 0, stderr: "" });
+  expect(await Bun.file(join(repo, "dentist", "ROUTINE.md")).text()).toContain(
+    `once: true\nby: "${by}"\n`,
+  );
+  expect(await record("dentist")).toMatchObject({ trial: null, keeper: null });
+  const refused = await ama(
+    ["routine", "create", "bad", "--stdin"],
+    {},
+    JSON.stringify({ task: "x", every: "1d", session: "other" }),
+  );
+  expect(refused.code).toBe(2);
+  expect(refused.stderr).toContain("no flag's value: session");
 }, 120_000);
 
 test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {

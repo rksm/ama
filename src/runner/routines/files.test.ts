@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createRoutine,
+  type FreshRoutine,
   freshRoutineText,
   listRoutines,
   mayCommands,
@@ -326,8 +327,13 @@ test("the repo and a new routine's subfolder, committed", async () => {
 });
 
 test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, and its limits, and none that is due too often", () => {
-  const given = {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const given: FreshRoutine = {
     every: "1d",
+    cron: [],
+    tz: null,
+    late: null,
+    by: null,
     task: "Sum up Hacker News.\n---\nevery: 1m\n",
     profile: null,
     model: "sonnet",
@@ -337,7 +343,9 @@ test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, 
     dollarsPerRun: 0.25,
     maxMinutes: 10,
   };
-  const { settings, instructions } = parseRoutine(freshRoutineText(given));
+  const fresh = (change: Partial<FreshRoutine>) =>
+    freshRoutineText({ ...given, ...change }, now);
+  const { settings, instructions } = parseRoutine(fresh({}));
   expect(settings).toMatchObject({
     every: 86_400_000,
     run: { profile: "routine", model: "sonnet", effort: null, maxMinutes: 10 },
@@ -347,20 +355,50 @@ test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, 
   expect(instructions).toStartWith("Sum up Hacker News.\n---\nevery: 1m");
   expect(instructions).toContain("ama routine tell");
 
-  expect(() => freshRoutineText({ ...given, every: "2h" })).not.toThrow();
-  expect(() => freshRoutineText({ ...given, every: "1h" })).toThrow(
-    "every 1h is due 24 times a day, above the 12 runs a day",
+  // Cron lines with their zone and grace, also one that starts with "*".
+  const clock = { every: null, tz: "Europe/Berlin", late: "2h" };
+  expect(
+    parseRoutine(fresh({ ...clock, cron: ["*/30 7 * * 1-5", "0 9 * * 0,6"] }))
+      .settings,
+  ).toMatchObject({
+    every: null,
+    cron: ["*/30 7 * * 1-5", "0 9 * * 0,6"],
+    tz: "Europe/Berlin",
+    late: 7_200_000,
+  });
+  // A deadline makes a once routine: alone a reminder, or with a schedule.
+  expect(
+    parseRoutine(fresh({ every: null, by: "2026-12-12 18:00" })).settings,
+  ).toMatchObject({ once: true, every: null, cron: null });
+  expect(
+    parseRoutine(fresh({ by: "2026-12-12 18:00" })).settings,
+  ).toMatchObject({ once: true, every: 86_400_000 });
+
+  expect(() => fresh({ every: "2h" })).not.toThrow();
+  expect(() => fresh({ every: "1h" })).toThrow(
+    "the schedule is due 24 times a day, above the 12 runs a day",
   );
-  expect(() => freshRoutineText({ ...given, every: "soon" })).toThrow(
-    /^every must be a duration/,
+  // The busiest day counts: 13 times on Saturdays only.
+  expect(() => fresh({ every: null, cron: ["0 0-12 * * 6"] })).toThrow(
+    "due 13 times a day",
+  );
+  expect(() => fresh({ every: "soon" })).toThrow(/^every must be a duration/);
+  expect(() => fresh({ every: null })).toThrow("give a schedule");
+  expect(() => fresh({ every: null, cron: ["7 o'clock"] })).toThrow("cron");
+  expect(() => fresh({ cron: ["0 7 * * *"] })).toThrow(
+    "give every or cron, not both",
+  );
+  expect(() => fresh({ every: null, by: "2026-12-08 08:00" })).toThrow(
+    "by has passed",
   );
   // No value adds a line to the settings.
-  expect(() =>
-    freshRoutineText({ ...given, model: "sonnet\nmay: {run: [rm]}" }),
-  ).toThrow("model must be one word");
-  expect(() => freshRoutineText({ ...given, task: " \n" })).toThrow(
-    "the task is empty",
+  expect(() => fresh({ model: "sonnet\nmay: {run: [rm]}" })).toThrow(
+    "model must be one word",
   );
+  expect(() =>
+    fresh({ every: null, cron: ['0 7 * * *"\nmay: {run: [rm]}'] }),
+  ).toThrow();
+  expect(() => fresh({ task: " \n" })).toThrow("the task is empty");
 });
 
 test("a test's session never falls back to the repo that Syncthing carries", () => {

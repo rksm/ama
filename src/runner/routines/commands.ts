@@ -158,17 +158,23 @@ export const USAGE = `Usage:
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
       routine with Robert (ama skill keeper). Its first prompt holds TEXT,
-      what the routine should do; a TEXT of "-" reads it from stdin. With
-      --no-sandbox, it commits the routine's entry "sandbox: off" in
-      SANDBOX.yaml first. The keeper runs on the profile P, by default
-      claude.
-  ama routine create NAME --every TIME --task TEXT [--domains D,D...]
-                     [--no-sandbox] [--no-trial] [--profile P] [--model M]
-                     [--effort E] [--format json]
+      what the routine should do. With --no-sandbox, it commits the
+      routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper runs
+      on the profile P, by default claude.
+  ama routine create NAME --task TEXT
+                     (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
+                     [--by DATE-TIME] [--domains D,D...] [--no-sandbox]
+                     [--no-trial] [--profile P] [--model M] [--effort E]
+                     [--format json]
       With a schedule, makes the routine without a keeper, and turns it
       on: a routine without a watch script, whose every due time wakes a
-      run that does TEXT. TIME is as ROUTINE.md's every, such as 1d. Its
-      ROUTINE.md gets the limits and the runs' model and effort of
+      run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
+      --cron "0 7 * * 1-5", once per cron line, with --tz Europe/Berlin
+      for another zone than the machine's and --late 2h for a missed time
+      that may still run. --by "2026-12-12 18:00" makes a once routine,
+      which ends after its first run that is not quiet; --by alone is a
+      reminder that runs once at that time.
+      Its ROUTINE.md gets the limits and the runs' model and effort of
       routines.new in config.yaml; M and E win over those, and P names the
       runs' profile. It refuses a schedule that is due more often than
       those runs per day: such a routine needs a watch script, which a
@@ -176,6 +182,9 @@ export const USAGE = `Usage:
       reach, such as news.ycombinator.com, as its entry in SANDBOX.yaml.
       It starts on trial, and with --no-trial off trial. ama routine keeper
       NAME gives it a keeper later.
+      With --stdin, either form reads its flags' values from stdin, as a
+      JSON object such as {"task": "…", "cron": ["0 7 * * 1-5"]}, as the
+      dashboard sends them: a cron line is no word for a machine's shell.
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
@@ -392,7 +401,7 @@ $AMA_ROUTINES_DIR or ~/projects/ai/routines/SESSION. With --machine LABEL,
 the command runs on that machine of this machine's config.yaml over SSH.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 255 SSH failed.`;
 
-type Values = Record<string, string | boolean | undefined>;
+type Values = Record<string, string | boolean | string[] | undefined>;
 type Command = (
   m: Machine,
   values: Values,
@@ -416,8 +425,13 @@ const OPTIONS = {
   "no-sandbox": { type: "boolean" },
   task: { type: "string" },
   every: { type: "string" },
+  cron: { type: "string", multiple: true },
+  tz: { type: "string" },
+  late: { type: "string" },
+  by: { type: "string" },
   domains: { type: "string" },
   "no-trial": { type: "boolean" },
+  stdin: { type: "boolean" },
   profile: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
@@ -494,23 +508,32 @@ const COMMANDS: Record<string, Command> = {
     const json = jsonFormat(values);
     // routineDir refuses a bad name.
     const folder = routineDir(m.repo, name);
-    const sandbox = !values["no-sandbox"];
     const ctx = routineContext(m, name);
+    const given = values.stdin
+      ? { ...values, ...createValues(await Bun.stdin.text()) }
+      : values;
+    const sandbox = !given["no-sandbox"];
     const text = (v: unknown) => (typeof v === "string" ? v : null);
-    const task =
-      values.task === "-" ? await Bun.stdin.text() : text(values.task);
-    const every = text(values.every);
-    if (every === null) {
-      for (const flag of ["domains", "no-trial"])
-        if (values[flag] !== undefined)
+    const task = text(given.task)?.trim() || null;
+    const cron = [given.cron ?? []].flat().map(String);
+    const schedule = {
+      every: text(given.every),
+      cron,
+      tz: text(given.tz),
+      late: text(given.late),
+      by: text(given.by),
+    };
+    if (schedule.every === null && cron.length === 0 && schedule.by === null) {
+      for (const flag of ["tz", "late", "domains", "no-trial"])
+        if (given[flag] !== undefined)
           throw new UsageError(
-            `--${flag} is for a routine with a schedule: give --every`,
+            `--${flag} is for a routine with a schedule: give --every, --cron, or --by`,
           );
       const keeper = await createWithKeeper(
         ctx,
         sandbox,
-        keeperChoice(values, m.env),
-        task?.trim() || null,
+        keeperChoice(given, m.env),
+        task,
       );
       if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
       else
@@ -521,11 +544,11 @@ const COMMANDS: Record<string, Command> = {
     }
     // With a schedule: no keeper. ama writes what a keeper would.
     if (task === null)
-      throw new UsageError("--every needs --task: what a run does");
+      throw new UsageError("a schedule needs --task: what a run does");
     // lessismore: plain host names only, since a "*" is a glob to the shell
     // of a machine over SSH. Revisit when a routine needs a wildcard, which
     // SANDBOX.yaml takes by hand.
-    const domains = (text(values.domains) ?? "").split(",").filter(Boolean);
+    const domains = (text(given.domains) ?? "").split(",").filter(Boolean);
     const bad = domains.find((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(d));
     if (bad !== undefined)
       throw new UsageError(`${bad} is no host name, such as api.example.com`);
@@ -533,16 +556,19 @@ const COMMANDS: Record<string, Command> = {
       throw new UsageError(
         "--domains is for a routine in the sandbox: outside it, a run reaches every host",
       );
-    const trial = !values["no-trial"];
+    const trial = !given["no-trial"];
     const fresh = routinesConfig(m.env).fresh;
-    const file = freshRoutineText({
-      ...fresh,
-      every,
-      task,
-      profile: text(values.profile),
-      model: text(values.model) ?? fresh.model,
-      effort: text(values.effort) ?? fresh.effort,
-    });
+    const file = freshRoutineText(
+      {
+        ...fresh,
+        ...schedule,
+        task,
+        profile: text(given.profile),
+        model: text(given.model) ?? fresh.model,
+        effort: text(given.effort) ?? fresh.effort,
+      },
+      Date.now(),
+    );
     await makeRoutine(ctx, sandbox ? { sandbox, domains } : { sandbox }, file);
     const on = await turnOn(m, name, trial);
     if (json)
@@ -1901,6 +1927,45 @@ function jsonFormat(values: Values): boolean {
   if (values.format === undefined || values.format === "text") return false;
   if (values.format === "json") return true;
   throw new UsageError("--format is json or text");
+}
+
+/** The flags of `ama routine create` that --stdin may name, with the type of each. */
+const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
+  task: "string",
+  every: "string",
+  cron: "strings",
+  tz: "string",
+  late: "string",
+  by: "string",
+  domains: "string",
+  profile: "string",
+  model: "string",
+  effort: "string",
+  "no-sandbox": "boolean",
+  "no-trial": "boolean",
+};
+
+/** The values of create's flags in the JSON object `text`, as --stdin reads them. Throws a UsageError for anything else. */
+function createValues(text: string): Values {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data))
+    throw new UsageError("--stdin reads a JSON object of the flags' values");
+  const values: Values = {};
+  for (const [key, value] of Object.entries(data)) {
+    const type = Object.hasOwn(CREATE_FLAGS, key) ? CREATE_FLAGS[key] : null;
+    const fits =
+      type === "strings"
+        ? Array.isArray(value) && value.every((v) => typeof v === "string")
+        : type !== null && typeof value === type;
+    if (!fits) throw new UsageError(`--stdin: no flag's value: ${key}`);
+    values[key] = value as string | boolean | string[];
+  }
+  return values;
 }
 
 /**
