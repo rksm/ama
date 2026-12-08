@@ -21,6 +21,7 @@ import {
 import type { ModelChoice } from "./programs.ts";
 import { agentOf } from "./records.ts";
 import { runnerRoute } from "./requests.ts";
+import { scratchFolder } from "./scratch.ts";
 import { listSessions, type Session } from "./sessions.ts";
 import { Store } from "./state.ts";
 
@@ -264,6 +265,7 @@ test("the Close dialog names the agent alone, and close sends close", async () =
     work: null,
     workspaceLabel: "one",
     waits: 0,
+    waitsEnd: false,
   });
   // The agent's ID in the path is all that counts.
   expect((await route("close", {}))?.status).toBe(200);
@@ -321,6 +323,30 @@ test("close-and-cleanup cancels the agent's waits before it closes, and the Clos
   expect(runs.map((r) => r.args)).toEqual([
     ["wait", "cancel", "--agent", "a1"],
   ]);
+});
+
+test("the Close dialog says when a close ends the waits with a scratch agent's folder", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    fired: null,
+    error: null,
+  };
+  const cwd = join(scratchFolder(DEFAULT_CONFIG.scratchDir), "a1");
+  const { route } = setup({ waits: [wait], cwd });
+  expect(await (await route("close", {}, "GET"))?.json()).toMatchObject({
+    waits: 1,
+    waitsEnd: true,
+  });
+  const elsewhere = setup({ waits: [wait] });
+  expect(
+    await (await elsewhere.route("close", {}, "GET"))?.json(),
+  ).toMatchObject({ waits: 1, waitsEnd: false });
 });
 
 test("cancel-wait cancels one of the agent's own waits on its machine", async () => {

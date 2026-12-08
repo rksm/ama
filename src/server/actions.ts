@@ -28,6 +28,8 @@ export interface ClosePlan {
   workspaceLabel: string | null;
   /** How many waits the agent has open (src/view/waits.ts). */
   waits: number;
+  /** Whether the close removes the agent's folder, and so ends its waits (S28). */
+  waitsEnd: boolean;
 }
 
 export interface AgentPath {

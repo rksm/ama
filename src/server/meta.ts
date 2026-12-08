@@ -134,27 +134,45 @@ export async function allowEnvrc(folder: string, env: Env): Promise<void> {
 }
 
 /**
- * Removes the worktree <repo>.meta-<id> of a meta agent that closed on
- * request, and its branch meta-<id>, when nothing of it gets lost: the
- * worktree holds no changes, and live holds each commit of the branch, as
- * after an apply. Else both stay. An agent that closed in another way, such
- * as by a machine's restart, keeps them, since its resume needs the folder.
- * A failure only shows in the log: the folder stays as it was.
+ * Whether a close on request removes the meta agent's worktree
+ * <repo>.meta-<id>: when nothing of it gets lost, as the worktree holds no
+ * changes, and live holds each commit of its branch meta-<id>, as after an
+ * apply.
+ */
+export async function metaWorktreeGoes(
+  repo: string,
+  record: Pick<AgentRecord, "id" | "cwd">,
+  env: Env,
+): Promise<boolean> {
+  const branch = `meta-${record.id}`;
+  const folder = `${repo}.${branch}`;
+  if (record.cwd !== folder || !existsSync(folder)) return false;
+  const changes = await git(folder, ["status", "--porcelain"], env);
+  const ancestor = ["merge-base", "--is-ancestor", branch, "live"];
+  const merged = (await tryRun(["git", ...ancestor], repo, env)).code === 0;
+  return !changes.trim() && merged;
+}
+
+/**
+ * Removes the worktree and the branch of a meta agent that closed on
+ * request, when metaWorktreeGoes; else both stay. An agent that closed in
+ * another way, such as by a machine's restart, keeps them, since its resume
+ * needs the folder. `endWaits` runs first, since a wait could not resume
+ * the agent without its folder (S28); when it fails, the worktree stays. A
+ * failure only shows in the log: the folder stays as it was.
  */
 export async function removeMetaWorktree(
   repo: string,
   record: Pick<AgentRecord, "id" | "cwd" | "closed">,
   env: Env,
+  endWaits: () => Promise<void>,
 ): Promise<void> {
+  if (record.closed?.by !== "request") return;
   const branch = `meta-${record.id}`;
   const folder = `${repo}.${branch}`;
-  if (record.closed?.by !== "request" || record.cwd !== folder) return;
-  if (!existsSync(folder)) return;
   try {
-    const changes = await git(folder, ["status", "--porcelain"], env);
-    const ancestor = ["merge-base", "--is-ancestor", branch, "live"];
-    const merged = (await tryRun(["git", ...ancestor], repo, env)).code === 0;
-    if (changes.trim() || !merged) return;
+    if (!(await metaWorktreeGoes(repo, record, env))) return;
+    await endWaits();
     await git(repo, ["worktree", "remove", folder], env);
     await git(repo, ["branch", "-D", branch], env);
   } catch (err) {

@@ -187,9 +187,9 @@ export const USAGE = `Usage:
       Without --check, the wait is a reminder that fires at --by.
       A run of a routine, an agent under a guard, and a Codex agent in a
       mode with a sandbox cannot set a wait, since its check runs outside
-      every sandbox. An agent may
-      have several waits, and keeps them when it closes, except at a
-      close-and-cleanup. It prints the wait's ID.
+      every sandbox. An agent may have several waits, and keeps them when
+      it closes, except at a close-and-cleanup and at a close that removes
+      its folder, as of a scratch agent. It prints the wait's ID.
   ama wait list [--all] [--json]
       Lists the waits of the agent that runs it, or with --all or outside
       an agent all waits of the session.
@@ -440,7 +440,8 @@ async function cancelCommand(
 
 /**
  * Removes all waits of the agent, under one lock, and returns their IDs:
- * for a close-and-cleanup and for a forget.
+ * for a close-and-cleanup, a close that removes the agent's folder, and a
+ * forget.
  */
 export async function cancelAgentWaits(
   session: string,

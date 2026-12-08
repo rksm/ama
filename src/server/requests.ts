@@ -99,11 +99,13 @@ import {
   type Target,
   Unreachable,
 } from "./machine.ts";
+import { metaWorktreeGoes } from "./meta.ts";
 import { pickedModel, pickedProfile, switchable } from "./models.ts";
 import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { forkRunner, reopenRunner } from "./resume.ts";
+import { inScratchFolder } from "./scratch.ts";
 import { resumable, ID as SESSION_ID, type SessionLister } from "./sessions.ts";
 import { runnerProfile } from "./start.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -167,6 +169,10 @@ export async function runnerRoute(
   if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {
     const { record, summary } = found.agent;
+    const waits = runner.waits?.length ?? 0;
+    const { metaRepo, scratchDir } = store.getConfig();
+    const { ssh } = found.target;
+    const folder = { id: record.id, cwd: record.cwd ?? "" };
     const plan: ClosePlan = {
       agent: record.harness ?? null,
       session: record.conversation?.value ?? null,
@@ -174,7 +180,16 @@ export async function runnerRoute(
       name: record.name ?? null,
       work: summary?.summary.work ?? null,
       workspaceLabel: store.labels(found.target.id, record).workspace,
-      waits: runner.waits?.length ?? 0,
+      waits,
+      // As removeScratchFolder and removeMetaWorktree decide at the close.
+      waitsEnd:
+        waits > 0 &&
+        (inScratchFolder(scratchDir, folder, ssh) ||
+          (ssh === null &&
+            !!metaRepo &&
+            (await metaWorktreeGoes(metaRepo, folder, process.env).catch(
+              () => false,
+            )))),
     };
     return Response.json(plan);
   }

@@ -1,13 +1,15 @@
 // Browser check of agents' waits (SCHEDULES.org, "Agent waits"): the
 // overview's row, the conversation page's mode line and C-c w, the Close
-// dialog's count, and the Recently closed entry of an agent that closed
-// with a wait. Run it with `just keys ./test/keys-waits.ts`. With
+// dialog's count, the Recently closed entry of an agent that closed with a
+// wait, and the close of a scratch agent, which ends its waits with its
+// folder (S28). Run it with `just keys ./test/keys-waits.ts`. With
 // AMA_SHOTS=DIR, it saves a screenshot of each page into DIR.
 //
 // The waits are files in the session's waits folder, as `ama wait` writes
 // them; no tick runs, so none fires. It stops only its own units.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { writeWhole } from "../src/runner/record.ts";
@@ -27,6 +29,7 @@ import {
 import { CHECK_MS, fakeSession, waitFor } from "./fake-session.ts";
 
 const session = fakeSession("keys");
+const scratchFolder = join(session.dir, "scratch", "tmp");
 setDefaultTimeout(CHECK_MS);
 
 let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
@@ -70,6 +73,16 @@ beforeAll(async () => {
   const workspace = await session.workspace("w1", "schedules");
   await session.agent("waiter", workspace, { name: "merge PR 12" });
   await session.agent("sleeper", workspace, { name: "deploy storm" });
+  // A scratch agent: its folder is <scratch-dir>/<id>.
+  await Bun.write(
+    join(session.dir, "config.yaml"),
+    `scratch-dir: ${JSON.stringify(join(session.dir, "scratch"))}\n`,
+  );
+  await mkdir(scratchFolder, { recursive: true });
+  await session.agent("tmp", workspace, {
+    name: "quick question",
+    folder: scratchFolder,
+  });
   await addWait({
     id: "ci12ab",
     agent: "waiter",
@@ -81,6 +94,11 @@ beforeAll(async () => {
     agent: "waiter",
     by: Date.now() + 26 * 3_600_000,
     prompt: "Look at the deploy of storm.",
+  });
+  await addWait({
+    id: "tmp78f",
+    agent: "tmp",
+    prompt: "Look at the answer of the build.",
   });
   await addWait({
     id: "sl56de",
@@ -112,7 +130,7 @@ const waitLines = (selector: string) =>
 
 test("the overview's row shows each wait of its agent", async () => {
   await load(base);
-  await until(`document.querySelectorAll("tr.agent .wait").length === 3`);
+  await until(`document.querySelectorAll("tr.agent .wait").length === 4`);
   const lines = await waitLines(`tr.agent[data-key$="waiter"] .wait`);
   expect(lines[0]).toMatch(
     /^waits until \d\d:\d\d: CI of PR 12 has a result\. Read it and go on with the merge\.$/,
@@ -136,17 +154,17 @@ test("the conversation page's mode line shows the waits, and C-c w cancels one f
   await until(
     `document.getElementById("waits").textContent.startsWith("waits until") && !document.getElementById("waits").textContent.includes("+1")`,
   );
-  expect((await readWaits(session.name, process.env)).map((w) => w.id)).toEqual(
-    ["rem34c", "sl56de"],
-  );
+  expect(
+    (await readWaits(session.name, process.env)).map((w) => w.id).sort(),
+  ).toEqual(["rem34c", "sl56de", "tmp78f"]);
   await press("C-c w");
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
   await shot("conversation-cancel-confirm");
   await press("y");
   await until(`document.getElementById("waits").hidden`);
-  expect((await readWaits(session.name, process.env)).map((w) => w.id)).toEqual(
-    ["sl56de"],
-  );
+  expect(
+    (await readWaits(session.name, process.env)).map((w) => w.id).sort(),
+  ).toEqual(["sl56de", "tmp78f"]);
 });
 
 test("the Close dialog counts the waits, which a close keeps and Recently closed shows", async () => {
@@ -181,5 +199,27 @@ test("the Close dialog counts the waits, which a close keeps and Recently closed
   await until(`document.querySelector("dialog.confirm[open]") !== null`);
   await press("y");
   await until(`document.getElementById("waits").hidden`);
-  expect(await readWaits(session.name, process.env)).toEqual([]);
+  expect((await readWaits(session.name, process.env)).map((w) => w.id)).toEqual(
+    ["tmp78f"],
+  );
+});
+
+test("the close of a scratch agent ends its waits with its folder, as the Close dialog says", async () => {
+  await load(new URL("agents/local/tmp", base).href);
+  await until(`!document.getElementById("waits").hidden`);
+  await until(`document.activeElement?.matches("#dock textarea")`);
+  await press("ESC");
+  await press("k");
+  await until(`document.getElementById("close-dialog").open`);
+  expect(await text("#close-waits")).toBe(
+    "It has 1 open wait, which ends with this close, since the close removes its folder.",
+  );
+  await shot("close-dialog-scratch");
+  await press("y");
+  await waitFor(
+    async () =>
+      !existsSync(scratchFolder) &&
+      (await readWaits(session.name, process.env)).length === 0,
+    "the scratch folder and its wait gone",
+  );
 });

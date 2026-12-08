@@ -243,7 +243,7 @@ export async function watch(
     }
     // The waits first: the tick resumes an agent before it removes the
     // wait, so a wait that went never shows with the record of before, as
-    // closed without waits (which would remove a scratch agent's folder).
+    // closed without waits.
     const waited = await lookAtWaits();
     const { changed, gone } = await lookAtAgents();
     for (const id of new Set([...died, ...changed, ...waited])) {

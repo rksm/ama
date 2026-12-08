@@ -136,7 +136,7 @@ export async function askClose(
   const list = byId("close-list");
   list.replaceChildren();
   list.hidden = true;
-  showWaits(plan.waits, mode, forget, true);
+  showWaits(plan.waits, mode, forget, true, plan.waitsEnd);
   closeDialog.returnValue = "";
   closeDialog.showModal();
 }
@@ -210,6 +210,7 @@ export function askCloseWorkspace(
     mode,
     forget,
     one,
+    null,
   );
   byId("close-intro").textContent = cleanup
     ? one
@@ -240,11 +241,17 @@ const waitCount = (n: number) => `${n} open wait${n === 1 ? "" : "s"}`;
  * agents (S22): a close keeps them, a close-and-cleanup cancels them, and a
  * forget takes them with the agent.
  */
+/**
+ * The line of the agents' open waits. `end` says whether this close removes
+ * the agent's folder and so ends its waits (S28), or is null for several
+ * agents, where the line names the case.
+ */
 function showWaits(
   n: number,
   mode: CloseMode,
   forget: boolean,
   one: boolean,
+  end: boolean | null,
 ): void {
   const line = byId("close-waits");
   line.hidden = n === 0;
@@ -254,7 +261,9 @@ function showWaits(
       ? `${has}, which the cleanup cancels.`
       : forget
         ? `${has}, which ${n === 1 ? "goes" : "go"} with ${one ? "it" : "them"}.`
-        : `${has}, which ${n === 1 ? "stays" : "stay"}: when a wait fires, ama resumes its agent and prompts it.`;
+        : end
+          ? `${has}, which ${n === 1 ? "ends" : "end"} with this close, since the close removes its folder.`
+          : `${has}, which ${n === 1 ? "stays" : "stay"}: when a wait fires, ama resumes its agent and prompts it.${end === null ? " The waits of a scratch agent, and of a meta agent whose worktree goes, end with the close." : ""}`;
 }
 
 // The dialog's form closes it with the button's value: the mode from the
