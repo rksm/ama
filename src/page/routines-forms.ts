@@ -122,11 +122,12 @@ const startDialog = dialog(
     <span id="rs-runs">Runs on</span>
     <div>
       <div class="rs-line" role="group" aria-labelledby="rs-runs">
-        <label class="rs-under"><select name="profile"></select><span>harness</span></label>
+        <label class="rs-under"><select name="profile"></select><span>profile</span></label>
         <label class="rs-under"><input type="text" name="model" list="rs-models" spellcheck="false" autocomplete="off" /><span>model</span></label>
         <label class="rs-under"><select name="effort"></select><span>effort</span></label>
         <datalist id="rs-models"></datalist>
       </div>
+      <p class="rs-hint">A profile of config.yaml, as an agent's. The lean one is the routines' own: Claude Code without your CLAUDE.md, skills, plugins, hooks, and MCP servers, so a run costs less.</p>
       <p class="rs-warn" data-harness hidden></p>
     </div>
     <span id="rs-limits">Limits</span>
@@ -419,7 +420,7 @@ export function askStartRoutine(show: (address: string) => void): void {
   // The lean profile first, then config.yaml's, each with its harness
   // where the name does not say it.
   field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
-    `<option value="${LEAN}">Claude Code, lean</option>`,
+    `<option value="${LEAN}">lean (Claude Code)</option>`,
     ...Object.entries(store.config?.profiles ?? {}).map(
       ([name, { harness }]) =>
         `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
@@ -527,7 +528,7 @@ export function changeRoutine(view: RoutineView, signal: AbortSignal): void {
   const profile = form.profile ?? LEAN;
   // Its profile shows also when this dashboard's config.yaml has none of the name.
   field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
-    `<option value="${LEAN}">Claude Code, lean</option>`,
+    `<option value="${LEAN}">lean (Claude Code)</option>`,
     ...Object.entries({
       ...(profile !== LEAN && { [profile]: { harness: profile } }),
       ...store.config?.profiles,
