@@ -195,9 +195,9 @@ export const USAGE = `Usage:
       an agent all waits of the session.
   ama wait cancel ID... | --agent ID [--if-closed]
       Cancels the waits, or all waits of the agent. With --if-closed, it
-      cancels none and fails when the agent is open, or when one of its
-      waits fired, since the tick then resumes the agent: a close that
-      removes the agent's folder asks so.
+      cancels none and fails unless the agent closed on request, and when
+      one of its waits fired, since the tick then resumes the agent: a
+      close that removes the agent's folder asks so.
 
 This machine's routine tick runs the waits, each minute. A wait is set in
 $AMA_SESSION; list and cancel act on the session of --session, or else of
@@ -456,7 +456,7 @@ async function cancelCommand(
  * forget.
  *
  * With `ifClosed`, for a close that removes the folder (S28), it throws
- * when the agent is open or one of its waits fired, so that the removal
+ * when the agent is not closed on request, or one of its waits fired, so that the removal
  * cannot cross a wait's resume: the tick marks a wait fired under the
  * same lock before it resumes the agent, and removes the wait only after
  * the runner wrote its record as open.
@@ -469,8 +469,13 @@ export async function cancelAgentWaits(
 ): Promise<string[]> {
   const dir = waitsDir(session, env);
   const closed = async () => {
-    if (ifClosed && !(await shownRecord(session, agent, env))?.closed)
-      throw new Error(`the agent ${agent} is open`);
+    // Only a close on request removes the folder; another keeps it for
+    // the resume.
+    if (
+      ifClosed &&
+      (await shownRecord(session, agent, env))?.closed?.by !== "request"
+    )
+      throw new Error(`the agent ${agent} is open, or closed not on request`);
   };
   // An agent without waits, as most, needs no lock.
   const any = (await readWaits(session, env)).some((w) => w.agent === agent);
