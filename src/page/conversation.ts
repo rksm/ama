@@ -272,6 +272,12 @@ import {
   restartAgent,
   switchMode,
 } from "./runner-actions.ts";
+import {
+  isAtBottom,
+  type ScrollPlace,
+  scrolledDown,
+  scrollPlace,
+} from "./scroll-follow.ts";
 import { unrecorded, withoutSent } from "./sent.ts";
 import { exchangeText, sideExchangeOf, sideOpen } from "./side.ts";
 import {
@@ -2761,6 +2767,7 @@ export function openConversation(
         view.scrollTop = pinned
           ? view.scrollHeight
           : view.scrollHeight - fromBottom;
+        lastScroll = scrollPlace(view);
         watchTop();
       }
       if (hint === "page") startPage();
@@ -2805,11 +2812,13 @@ export function openConversation(
         // follows the bottom again, so each scroll to the place stops that.
         const place = () => {
           if (signal.aborted || !anchor.isConnected) return;
+          const before = view.scrollTop;
           pinned = false;
           view.scrollTop +=
             anchor.getBoundingClientRect().top -
             view.getBoundingClientRect().top -
             (from.anchor?.y ?? 0);
+          keyScrolled = view.scrollTop !== before;
         };
         place();
         if (!linked) requestAnimationFrame(() => requestAnimationFrame(place));
@@ -4610,8 +4619,10 @@ export function openConversation(
         return false;
       jumpBack = () => {
         if (from.key) select(from.key);
+        const before = view.scrollTop;
         view.scrollTop = from.top;
         pinned = false;
+        keyScrolled = view.scrollTop !== before;
         if (from.prompt) agentPanel.focus();
       };
       if (from.prompt) (document.activeElement as HTMLElement | null)?.blur();
@@ -4830,17 +4841,21 @@ export function openConversation(
     /** The marker of new entries below, which goes once the page follows the bottom again. */
     const newBelow = byId("new-below");
     newBelow.addEventListener("click", () => toBottom(), { signal });
-    const atBottom = () =>
-      view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
+    /** Last observed scroll position and range, so only downward scrolls re-pin. */
+    let lastScroll: ScrollPlace = scrollPlace(view);
+    const atBottom = () => isAtBottom(scrollPlace(view));
     view.addEventListener(
       "scroll",
       () => {
-        view.classList.toggle("scrolled", view.scrollTop > 0);
-        const bottom = atBottom();
+        const now = scrollPlace(view);
+        const down = scrolledDown(lastScroll, now);
+        lastScroll = now;
+        view.classList.toggle("scrolled", now.top > 0);
+        const bottom = isAtBottom(now);
         // Also a key move that reaches the bottom shows what came.
         if (bottom) newBelow.hidden = true;
         if (keyScrolled) keyScrolled = false;
-        else if (bottom) pinned = true;
+        else if (bottom && down) pinned = true;
       },
       { passive: true },
     );
@@ -4862,7 +4877,13 @@ export function openConversation(
     view.addEventListener(
       "wheel",
       (e) => {
-        if (e.deltaY < 0 && !inPanel(e)) pinned = false;
+        if (inPanel(e)) return;
+        if (e.deltaY < 0) pinned = false;
+        // Wheeling down when already at the bottom emits no scroll event.
+        else if (e.deltaY > 0 && atBottom()) {
+          pinned = true;
+          newBelow.hidden = true;
+        }
       },
       { passive: true },
     );
@@ -4995,6 +5016,8 @@ export function openConversation(
           top: view.scrollHeight,
           behavior: smooth ? "smooth" : "instant",
         });
+      } else {
+        lastScroll = scrollPlace(view);
       }
       glide = false;
     });
@@ -5051,6 +5074,7 @@ export function openConversation(
     // selected block clear of them, and fitDock shares the dock's height budget
     // so the conversation stays readable above it.
     const measure = new ResizeObserver(() => {
+      if (!pinned) lastScroll = scrollPlace(view);
       view.style.setProperty("--bar-height", `${bar.offsetHeight}px`);
       view.style.setProperty("--dock-height", `${dock.offsetHeight}px`);
       // The echo area sits above the panel, so it covers no part of the prompt box.
@@ -7308,9 +7332,10 @@ export function openConversation(
       const place = () => {
         const node = nodes.get(top.key)?.node;
         if (!node || started !== epoch || signal.aborted) return;
+        const before = view.scrollTop;
         pinned = false;
-        keyScrolled = true;
         view.scrollTop += node.getBoundingClientRect().top - top.y;
+        keyScrolled = view.scrollTop !== before;
       };
       place();
       requestAnimationFrame(() => requestAnimationFrame(place));

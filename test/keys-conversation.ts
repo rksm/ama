@@ -4043,6 +4043,67 @@ test("new entries below show a marker while the page does not follow the bottom,
   await motion("");
 }, 45_000);
 
+test("a small or smooth upward wheel stays unpinned across content growth, and scrolling down to the bottom follows again", async () => {
+  const marker = () =>
+    js<boolean>(`!document.getElementById("new-below").hidden`);
+  const top = () => js<number>(`${SCROLLER}.scrollTop`);
+  const gap = () =>
+    js<number>(
+      `${SCROLLER}.scrollHeight - ${SCROLLER}.scrollTop - ${SCROLLER}.clientHeight`,
+    );
+  const append = async (body: string) => {
+    appendFileSync(transcript, reply(body));
+    await waitFor(
+      async () => (await text("#entries"))?.includes(body) ?? false,
+      body,
+      5_000,
+    );
+    await nextFrames();
+  };
+  await js("document.activeElement?.blur()");
+  await press("M->");
+  await waitFor(async () => (await gap()) < 1, "the bottom");
+  await nextFrames();
+
+  // A small upward wheel stays inside atBottom()'s 40 px margin, yet stops
+  // following so later content growth does not snap the view back down.
+  const atEnd = await top();
+  await wheel(-20);
+  await waitFor(async () => (await top()) < atEnd, "the small upward wheel");
+  await nextFrames();
+  expect(await gap()).toBeLessThan(40);
+  const kept = await top();
+  await append("Small wheel kept.");
+  expect(Math.abs((await top()) - kept)).toBeLessThanOrEqual(1);
+  expect(await marker()).toBe(true);
+
+  // Scrolling back down to the bottom resumes following.
+  await wheel(1000);
+  await waitFor(async () => (await gap()) < 1, "back at the bottom");
+  await nextFrames();
+  expect(await marker()).toBe(false);
+  await append("Followed again after wheel down.");
+  expect(await gap()).toBeLessThan(1);
+  expect(await marker()).toBe(false);
+
+  // A single upward wheel followed by multi-frame smooth scroll steps (first
+  // frame still inside the 40 px margin, next frame past it) stays unpinned.
+  await js(
+    `(() => {
+      const s = ${SCROLLER};
+      s.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      s.scrollTop -= 15;
+    })()`,
+  );
+  await nextFrames();
+  await js(`${SCROLLER}.scrollTop -= 100`);
+  await nextFrames();
+  const smoothKept = await top();
+  await append("Smooth wheel kept.");
+  expect(Math.abs((await top()) - smoothKept)).toBeLessThanOrEqual(1);
+  expect(await marker()).toBe(true);
+}, 30_000);
+
 test("with config.yaml's conversation.scroll-to-bottom-on-send false, a send keeps a view that Robert scrolled up, and one at the bottom follows on", async () => {
   const top = () => js<number>(`${SCROLLER}.scrollTop`);
   const atBottom = () =>
