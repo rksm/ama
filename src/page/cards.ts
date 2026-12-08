@@ -440,9 +440,12 @@ export function createCards(options: {
         (a, b) => startOf(a.tie.range) - startOf(b.tie.range),
       );
       order.push(...here);
+      // A folded block hides its margin's cards, so it always says "noted".
       showNoted(
         entry,
-        showing ? 0 : here.filter((n) => !marked.has(keyOf(n))).length,
+        showing && !(entry instanceof HTMLDetailsElement)
+          ? 0
+          : here.filter((n) => !marked.has(keyOf(n))).length,
       );
       const withDraft = showing && draft !== null && drafted === address;
       let margin = entry.querySelector<HTMLElement>(":scope > .margin");
@@ -569,7 +572,7 @@ export function createCards(options: {
       : [
           (
             host.querySelector(
-              ":scope > .head > .noted, :scope > .card-line",
+              ":scope > :is(.head, summary) > .noted, :scope > .card-line",
             ) ?? host
           ).getBoundingClientRect(),
         ];
@@ -828,7 +831,10 @@ export function createCards(options: {
 
   /** Where the cards go, a block with notes that mark nothing says so under its time. */
   function showNoted(entry: HTMLElement, count: number): void {
-    const head = entry.querySelector<HTMLElement>(":scope > .head");
+    // A folded block's line is its summary, whose end an ellipsis can cut,
+    // so its mark goes first.
+    const summary = entry.querySelector<HTMLElement>(":scope > summary");
+    const head = summary ?? entry.querySelector<HTMLElement>(":scope > .head");
     let noted = head?.querySelector<HTMLElement>(":scope > .noted");
     if (!head || !count) {
       noted?.remove();
@@ -837,7 +843,8 @@ export function createCards(options: {
     if (!noted) {
       noted = document.createElement("span");
       noted.className = "noted";
-      head.append(noted);
+      if (summary) summary.prepend(noted);
+      else head.append(noted);
     }
     noted.title = shows
       ? "The block has notes. The notes page shows them"
@@ -1152,7 +1159,7 @@ export function createCards(options: {
     "click",
     (e) => {
       const target = e.target as Element;
-      const noted = target.closest(".head > .noted");
+      const noted = target.closest(":is(.head, summary) > .noted");
       if (noted && !shows) {
         setShows(true);
         return void enter();

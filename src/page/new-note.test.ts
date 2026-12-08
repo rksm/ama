@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseOrg } from "../shared/org.ts";
-import { draftText, newNoteOf, orgQuote } from "./new-note.ts";
+import { draftText, newNoteOf, orgQuote, pinNoteText } from "./new-note.ts";
 
 describe("orgQuote", () => {
   test("puts the text into a quote block", () => {
@@ -61,5 +61,57 @@ describe("newNoteOf", () => {
     expect(newNoteOf("")).toBeNull();
     expect(newNoteOf(" \n\n")).toBeNull();
     expect(newNoteOf(draftText(orgQuote("")))).toBeNull();
+  });
+});
+
+describe("pinNoteText", () => {
+  test("a reply goes into a Markdown source block, with org's comma before a star or #+ at a line's start", () => {
+    const text = pinNoteText({
+      kind: "entry",
+      key: "1 0",
+      entry: {
+        at: 1,
+        n: 0,
+        time: null,
+        kind: "reply",
+        text: "# Plan\n* one\n  #+begin\n,* kept\n- [ ] two\n\n",
+        final: true,
+      },
+    });
+    expect(text).toBe(
+      "#+begin_src markdown\n# Plan\n,* one\n  ,#+begin\n,,* kept\n- [ ] two\n#+end_src",
+    );
+    // The block stays one note, without headings of its own.
+    expect(parseOrg(`* Note\n${text}\n`).headings).toHaveLength(1);
+  });
+
+  test("a tool call and its result go into an example block, as w w copies them", () => {
+    const at = { n: 0, time: null };
+    expect(
+      pinNoteText({
+        kind: "call",
+        key: "2 0",
+        id: "c1",
+        call: {
+          ...at,
+          at: 2,
+          kind: "call",
+          id: "c1",
+          tool: "Bash",
+          title: "ls",
+          input: "ls",
+        },
+        result: {
+          ...at,
+          at: 3,
+          kind: "result",
+          id: "c1",
+          output: "a.txt",
+          error: false,
+          diff: null,
+          images: [],
+        },
+      }),
+    ).toBe("#+begin_example\nBash: ls\n\na.txt\n#+end_example");
   });
 });

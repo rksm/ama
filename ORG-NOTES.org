@@ -260,6 +260,7 @@ In a window of 1000 px and more, as today (F15):
 - Each note is a card in the margin right of the column, at the height of the text that it marks. Cards that would overlap move down. A note on a whole block stands at the block's top.
 - The notes on the whole conversation stand in a row above the first block. An agent's own notes are among them (D14).
 - A card shows the note's title, its TODO word, its tags, and its file's name, which links to the notes page. Under them it shows the text rendered: about ten lines, and a line that says how much more there is (D32). It shows all of it while the keys are in the card. A done note shows only its title.
+- A folded block, such as a tool call or thinking, hides its margin, so its notes on the whole block show as "noted" at the start of its line, and as cards while it is open. A note from a pin can tie to such a block (BRIEF.org, "Pins").
 
 A new note:
 

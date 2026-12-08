@@ -113,12 +113,12 @@ const PIN_ICON =
 /**
  * The pin box of agent `key` in one window. `changed` learns of each render
  * that changed the box, so the page can keep its selection on the pin's
- * block. `action` runs the line's buttons: go to the block (M-.) and unpin.
+ * block. `action` runs the line's buttons: go to the block (M-.), note, and unpin.
  */
 export function createPinBox(options: {
   key: string;
   changed: () => void;
-  action: (what: "go-to" | "unpin", block: string) => void;
+  action: (what: "go-to" | "unpin" | "note", block: string) => void;
   signal: AbortSignal;
 }): PinBox {
   const { key } = options;
@@ -176,6 +176,7 @@ export function createPinBox(options: {
     if (block)
       line.append(
         button("go to", "go-to", "Go to the block in the conversation (M-.)"),
+        button("note", "note", "Write a note from the block (C-x r N)"),
         button("unpin", "unpin", "Unpin the block (C-x r m)"),
       );
     line.append(button(block ? "▾ fold" : "▴ open", "toggle", line.title));
@@ -195,7 +196,7 @@ export function createPinBox(options: {
       if (action === "toggle") toggle();
       else if (action === "next" || action === "previous")
         step(action === "next" ? 1 : -1);
-      else if (action === "go-to" || action === "unpin")
+      else if (action === "go-to" || action === "unpin" || action === "note")
         options.action(action, pin.block);
     },
     { signal: options.signal },

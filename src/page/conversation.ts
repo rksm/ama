@@ -127,8 +127,12 @@ import { renderAnsi } from "./ansi.ts";
 import { startAvy } from "./avy-ui.ts";
 import {
   type ArtifactBlock,
+  blockAddress,
+  blockAt,
   blocks,
+  blockWhat,
   type CallBlock,
+  clock,
   copyText,
   countLabel,
   dropped,
@@ -247,6 +251,7 @@ import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
 import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
+import { notePin } from "./pin-note.ts";
 import {
   createPinBox,
   firstWords,
@@ -1843,17 +1848,6 @@ export function openConversation(
     // ---------------------------------------------------------------------------
     // The header
 
-    /** A time in the gutter: the clock today, and else the day and the clock. */
-    function clock(ms: number): string {
-      const date = new Date(ms);
-      const time = date.toLocaleTimeString("en-GB", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
-      if (date.toDateString() === new Date().toDateString()) return time;
-      return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
-    }
-
     /** The agent's model and the quota of its pool, or null without one (BRIEF.org, "Quota"). */
     function agentQuota(now: number) {
       const agent = gone || readOnly ? null : (agentMessage?.agent ?? null);
@@ -3099,46 +3093,6 @@ export function openConversation(
       return node;
     }
 
-    /**
-     * The block's address, which a quote's link and a pin name: its first
-     * entry's, with its line's stamp. A large line's time is the reader's
-     * guess (largeItem), and it holds nothing else, so it stamps nothing
-     * until it loads in full.
-     */
-    function blockAddress(block: ItemBlock): string | undefined {
-      const first =
-        block.kind === "entry"
-          ? block.entry.kind === "large"
-            ? { ...block.entry, time: null }
-            : block.entry
-          : block.kind === "artifact"
-            ? block.result
-            : (block.call ?? block.result);
-      return first ? blockPart(first) : undefined;
-    }
-
-    /** What a block is, for the line of a quote (quote.ts), such as "reply at 12:34". */
-    function blockWhat(block: ItemBlock): string {
-      const [kind, time] =
-        block.kind === "call"
-          ? [
-              `${block.call?.tool ?? "tool"} call`,
-              (block.call ?? block.result)?.time,
-            ]
-          : block.kind === "artifact"
-            ? ["page", block.result.time]
-            : [
-                block.entry.kind === "context" || block.entry.kind === "divider"
-                  ? block.entry.label
-                  : block.entry.kind === "large"
-                    ? "transcript line"
-                    : block.entry.kind,
-                block.entry.time,
-              ];
-      const ms = time ? Date.parse(time) : Number.NaN;
-      return Number.isNaN(ms) ? kind : `${kind} at ${clock(ms)}`;
-    }
-
     function callNode({ id, call, result }: CallBlock): HTMLElement {
       const line: HTMLElement[] = [el("span", "tool", call?.tool ?? "Result")];
       // Some calls have no title, such as AskUserQuestion and some MCP tools.
@@ -4006,6 +3960,7 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
+              else if (what === "note") notePinned(address, false);
               else
                 void changePin("unpin", address).then((ok) => {
                   if (ok) echo("Unpinned");
@@ -4385,11 +4340,7 @@ export function openConversation(
       const at = Number(address.split(".")[0]);
       const line = pinLines.get(at);
       if (line === undefined) void loadPinLine(at);
-      return (
-        (line ? blocks(line) : [])
-          .flatMap((b) => ("items" in b ? b.items : [b]))
-          .find((b) => blockAddress(b) === address) ?? null
-      );
+      return line ? blockAt(line, address) : null;
     }
 
     /** The pin box's block: the pin's address, the entries it shows, and its node, which stays while its entries do. */
@@ -4527,8 +4478,43 @@ export function openConversation(
       }
     }
 
-    /** C-x r l: the pins, to show one in the box, go to it, rename it, or unpin it, starting on the pin that the box shows. */
-    function listPins(): void {
+    /**
+     * C-x r N, the pin box's "note", and C-x r l's "Write a note": a note
+     * from the pinned block `address` (pin-note.ts). With `ask`, the picker
+     * of the file comes first.
+     */
+    function notePinned(address: string, ask: boolean): void {
+      const block = pinnedBlock(address);
+      if (!block) {
+        echo("The pinned block is not loaded yet");
+        return;
+      }
+      const name = agentPins().find((p) => p.block === address)?.name ?? null;
+      void notePin(
+        { agent: `${machine}:${pane}`, address, name, block },
+        ask,
+        signal,
+      );
+    }
+
+    /** C-x r N: a note from the selected block when it is pinned, or else from the pin box's pin. */
+    function notePinCommand(ask: boolean): void {
+      const node = selectedBlock();
+      const selected =
+        node?.dataset.key === PIN_KEY ? pinBox?.current() : node?.dataset.block;
+      const address = agentPins().some((p) => p.block === selected)
+        ? selected
+        : pinBox?.current();
+      if (address) notePinned(address, ask);
+      else echo("No pins. C-x r m pins the selected block");
+    }
+
+    /**
+     * C-x r l: the pins, to show one in the box, go to it, rename it, unpin
+     * it, or write a note from it, starting on the pin that the box shows.
+     * With `ask` (C-u), the note's file picker comes first.
+     */
+    function listPins(ask: boolean): void {
       const items = pinBox?.items() ?? [];
       if (!items.length) {
         echo("No pins. C-x r m pins the selected block");
@@ -4571,6 +4557,10 @@ export function openConversation(
                 }
               })();
             },
+          },
+          {
+            label: "Write a note",
+            run: ([e]) => e && notePinned(e.block, ask),
           },
         ],
         // The list starts on the pin that the box shows.
@@ -7068,7 +7058,8 @@ export function openConversation(
         else if (subagentId !== null) echo("A subagent's page has no pins");
         else echo("No pins. C-x r m pins the selected block");
       },
-      pins: listPins,
+      pins: (arg) => listPins(hasPrefixArg(arg)),
+      "note-pin": (arg) => notePinCommand(hasPrefixArg(arg)),
       "go-to-pinned": () => {
         const address = pinBox?.current();
         if (address) void goToPinned(address);
