@@ -942,7 +942,9 @@ export interface Keys {
   /**
    * Names the keys of the page's commands in each kbd[data-key] of the
    * root, as they bind now, and lets each button with data-command run its
-   * command as its key does. Call it once, after bindKeys.
+   * command as its key does. Call it after bindKeys, and again after a
+   * render that made new buttons: a button that it bound keeps its one
+   * listener.
    */
   showCommandKeys(): void;
 }
@@ -1149,6 +1151,8 @@ export function registerKeys<T extends Table>(
       kbd.textContent = keysOf(kbd.dataset.key ?? "")[0] ?? "";
   };
 
+  /** The buttons whose click runs their command already. */
+  const bound = new WeakSet<HTMLElement>();
   return {
     select,
     updateSelection,
@@ -1166,12 +1170,20 @@ export function registerKeys<T extends Table>(
     runCommand,
     showCommandKeys: () => {
       showKeys();
-      for (const button of root.querySelectorAll<HTMLElement>("[data-command]"))
+      // A page calls this at each render, and its buttons outside the
+      // rendered part stay: a second listener would run the command twice
+      // per click (2026-12-08: one "run now" sent 45 runs).
+      for (const button of root.querySelectorAll<HTMLElement>(
+        "[data-command]",
+      )) {
+        if (bound.has(button)) continue;
+        bound.add(button);
         button.addEventListener(
           "click",
           () => runCommand(button.dataset.command ?? ""),
           { signal },
         );
+      }
     },
   };
 }

@@ -1593,6 +1593,39 @@ test("e on an opened routine shows its settings in the form, which names what ch
   await until(`!${dialog}.open`);
 });
 
+test("a click on a mode line's button runs its command once, also after the page rendered again", async () => {
+  await load(new URL("routines/local/slack-watch", base).href);
+  await until(
+    `document.querySelector("${OPENED} #state")?.textContent.includes(" · ")`,
+  );
+  // Each switch of the trial brings the routines anew, and the page renders.
+  const trial = () =>
+    js<boolean>(
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on")`,
+    );
+  for (let i = 0; i < 2; i++) {
+    const before = await trial();
+    await press("t");
+    await press("t");
+    await until(
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on") === ${!before}`,
+    );
+  }
+  // The stand-in writes each asked run into the log book.
+  const runs = () =>
+    backend.views
+      .find((v) => v.name === "slack-watch")
+      ?.log.filter((e) => e.kind === "you" && e.action === "run").length ?? 0;
+  const before = runs();
+  await js(
+    `document.querySelector('${OPENED} [data-command="run-routine"]').click()`,
+  );
+  await until(
+    `document.getElementById("echo").textContent.includes("Asked slack-watch for a run")`,
+  );
+  expect(runs()).toBe(before + 1);
+});
+
 test("silencing warns when a run is open and lets it finish; pausing asks to confirm and stops it", async () => {
   // bike-watch has openRun 7 in the fixtures.
   await load(new URL("routines/local/bike-watch", base).href);
