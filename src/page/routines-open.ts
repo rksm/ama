@@ -84,6 +84,7 @@ import {
 import { renameRoutine } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
+  byText,
   clock,
   dollars,
   funnel,
@@ -194,11 +195,12 @@ export function openRoutine(
       find("state").innerHTML = `${stateBadge(view)} · ${esc(view.machine)}`;
       const pause = find("pause");
       const now = Date.now();
-      const verb = !view.record
-        ? "turn on"
-        : isPaused(view.record, now) || isSilent(view.record, now)
-          ? "resume"
-          : "pause / silent";
+      const verb =
+        !view.record || view.record.ended
+          ? "turn on"
+          : isPaused(view.record, now) || isSilent(view.record, now)
+            ? "resume"
+            : "pause / silent";
       pause.innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
       body.innerHTML = page(view, now);
       showCommandKeys();
@@ -248,6 +250,8 @@ export function openRoutine(
     function modeBanner(view: RoutineView, now: number): string {
       const r = view.record;
       if (!r) return "";
+      if (r.ended)
+        return `<p class="notice mode-paused"><b>Ended ${esc(clock(r.ended.at, now))}:</b> ${esc(r.ended.reason)}. Nothing runs. Give it a by: in the future, and turn it on again.</p>`;
       if (isPaused(r, now)) {
         const until =
           r.paused?.until != null
@@ -288,6 +292,12 @@ export function openRoutine(
           ? seg(
               `late ${span(s.late)}`,
               "How late a missed cron time may still run",
+            )
+          : "",
+        s.once
+          ? seg(
+              `once · by ${esc(byText(view))}`,
+              "It ends after a run that is not quiet, or after its deadline's run",
             )
           : "",
         s.gate.batch ? seg(`batch ${span(s.gate.batch)}`) : "",

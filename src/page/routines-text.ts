@@ -163,16 +163,8 @@ export function nextTimes(view: RoutineView): string {
   if (!s?.next.length) return "";
   let day = "";
   const times = s.next.map((at) => {
-    const parts = new Date(at).toLocaleString("en-GB", {
-      timeZone: s.zone,
-      weekday: "short",
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    // "Wed 9 Dec, 07:00": the day once, then only the clock on that day.
-    const [date = "", time = ""] = parts.split(", ");
+    const [date, time] = zonedTime(at, s.zone);
+    // The day once, then only the clock on that day.
     const shown = date === day ? time : `${date} ${time}`;
     day = date;
     return shown;
@@ -180,11 +172,35 @@ export function nextTimes(view: RoutineView): string {
   return `${times.join(", ")} (${s.zone})`;
 }
 
+/** A once routine's deadline in its zone, such as "Sat 12 Dec 18:00 (Europe/Berlin)", or "". */
+export function byText(view: RoutineView): string {
+  const by = view.settings?.by;
+  const zone = view.schedule?.zone;
+  if (by == null || !zone) return "";
+  return `${zonedTime(by, zone).join(" ")} (${zone})`;
+}
+
+/** A time's day and clock in a zone, such as ["Wed 9 Dec", "07:00"]. */
+function zonedTime(at: number, zone: string): [string, string] {
+  const [date = "", time = ""] = new Date(at)
+    .toLocaleString("en-GB", {
+      timeZone: zone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+    .split(", ");
+  return [date, time];
+}
+
 /** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
 export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
   const parts = [schedule(s)];
+  if (s.once) parts.push("once");
   if (s.gate.triage) parts.push("triage");
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
@@ -333,6 +349,7 @@ const unknownNote = (unpriced: string[]) =>
 export function next(view: RoutineView, now: number): string {
   const r = view.record;
   if (!r) return "off";
+  if (r.ended) return "ended";
   if (isPaused(r, now))
     return r.paused?.until == null
       ? "paused"

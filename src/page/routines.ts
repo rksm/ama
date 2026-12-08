@@ -142,6 +142,8 @@ function note(view: RoutineView): string {
   const r = view.record;
   if (view.error) return `<span class="bad">${esc(view.error)}</span>`;
   if (!r) return "off: P turns it on once its keeper is done";
+  if (r.ended)
+    return `ended: ${esc(r.ended.reason)} · P turns it on again with a new by:`;
   if (view.state === "silent") {
     const running = r.openRun !== null ? ` · run ${r.openRun} finishing` : "";
     const broken = r.broken ? ` · broken: ${r.broken.reason}` : "";

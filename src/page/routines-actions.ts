@@ -122,18 +122,20 @@ function turnOn(view: RoutineView, signal: AbortSignal): void {
     view,
     "resume",
     { catchUp: true },
-    `Turned ${view.name} on, on trial${held}`,
+    view.record
+      ? `Turned ${view.name} on again`
+      : `Turned ${view.name} on, on trial${held}`,
     signal,
   );
 }
 
 /**
- * Turns an off routine on, pauses or silences an active one (with a confirm
+ * Turns an off or ended routine on, pauses or silences an active one (with a confirm
  * dialog when pausing an open run, and a warning when silencing one), or
  * resumes/switches a silent or paused routine.
  */
 export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
-  if (!view.record) {
+  if (!view.record || view.record.ended) {
     turnOn(view, signal);
     return;
   }
