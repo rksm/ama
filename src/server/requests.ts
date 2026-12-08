@@ -172,6 +172,7 @@ export async function runnerRoute(
       name: record.name ?? null,
       work: summary?.summary.work ?? null,
       workspaceLabel: store.labels(found.target.id, record).workspace,
+      waits: runner.waits?.length ?? 0,
     };
     return Response.json(plan);
   }

@@ -24,6 +24,8 @@ export interface ClosePlan {
   /** The work line of the agent's summary, as the page shows it. */
   work: string | null;
   workspaceLabel: string | null;
+  /** How many waits the agent has open (src/view/waits.ts). */
+  waits: number;
 }
 
 export interface AgentPath {

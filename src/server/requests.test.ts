@@ -263,6 +263,7 @@ test("the Close dialog names the agent alone, and close sends close", async () =
     name: "agent a1",
     work: null,
     workspaceLabel: "one",
+    waits: 0,
   });
   // The agent's ID in the path is all that counts.
   expect((await route("close", {}))?.status).toBe(200);
@@ -294,6 +295,33 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     { type: "close" },
   ]);
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("close-and-cleanup cancels the agent's waits before it closes, and the Close dialog counts them", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    nextCheck: 1,
+    fired: null,
+    error: null,
+  };
+  const { calls, route, runs, store } = setup({ waits: [wait, wait] });
+  const plan = await route("close", {}, "GET");
+  expect(await plan?.json()).toMatchObject({ waits: 2 });
+  expect((await route("cleanup"))?.status).toBe(200);
+  store.applySnapshot(
+    "local",
+    snapshot({ activity: "idle", turns: 1, seq: 2, waits: [wait] }),
+  );
+  await until(() => calls.length === 2, "the close");
+  expect(runs.map((r) => r.args)).toEqual([
+    ["wait", "cancel", "--agent", "a1"],
+  ]);
 });
 
 test("close-and-cleanup reads an Antigravity transcript and closes once Codex reports CLEANUP_DONE", async () => {

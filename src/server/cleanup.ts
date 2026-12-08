@@ -7,7 +7,8 @@
 // does not mean done. Each end of a turn starts a check instead: Codex reads
 // the agent's recent messages and answers CLEANUP_DONE or
 // CLEANUP_IN_PROGRESS. On CLEANUP_DONE the runner's close request closes
-// the agent, if it did nothing during the check. The pending closes go into
+// the agent, if it did nothing during the check, and cancels its waits
+// first. The pending closes go into
 // the summaries file, so that a restart of the server keeps them: the new
 // server waits for them again (restore). A check that ran during the
 // restart runs again at the agent's next sight.
@@ -241,10 +242,16 @@ export class Cleaner {
     );
   }
 
-  /** Closes the agent through its runner. An agent is its ID for life, so this needs no check. */
+  /**
+   * Cancels the agent's waits, which a close-and-cleanup ends (S22), and
+   * closes the agent through its runner. An agent is its ID for life, so
+   * this needs no check.
+   */
   private async close(p: Pending): Promise<void> {
     const machine = this.machines.get(p.target.id);
     if (!machine) throw new Error("the machine has no client");
+    if (this.store.agent(p.target.id, p.pane)?.record.runner.waits?.length)
+      await machine.run(["wait", "cancel", "--agent", p.pane]);
     const answer = await machine.call(p.pane, {
       type: "close",
       id: crypto.randomUUID(),
