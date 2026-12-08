@@ -207,16 +207,24 @@ test("cancel --agent takes all of an agent's waits", async () => {
   expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual(["w3"]);
   // An agent whose waits went already, as at a close-and-cleanup.
   expect(await waitCommand(["cancel", "--agent", "a1"], env)).toBe(0);
-  // A close that removes the folder cancels none when one fired, as the
-  // tick then resumes the agent (S28).
-  await addWait({ id: "w4", agent: "a2", fired: { at: 1, why: "x" } });
-  expect(
-    await waitCommand(["cancel", "--agent", "a2", "--unless-fired"], env),
-  ).toBe(1);
-  expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual([
-    "w3",
-    "w4",
-  ]);
+});
+
+test("cancel --agent --if-closed cancels none while a fired wait resumes the agent (S28)", async () => {
+  const ifClosed = () =>
+    waitCommand(["cancel", "--agent", "a1", "--if-closed"], env);
+  await addWait({ id: "w1", fired: { at: 1, why: "its deadline came." } });
+  await addWait({ id: "w2" });
+  // No record to read: no closed agent.
+  expect(await ifClosed()).toBe(1);
+  await writeAgent({
+    activity: "closed",
+    closed: { at: 1, by: "request", reason: "", turn: false, call: null },
+  });
+  expect(await ifClosed()).toBe(1);
+  expect(await readWaits(SESSION, env)).toHaveLength(2);
+  await rm(join(waitsDir(SESSION, env), "w1.json"));
+  expect(await ifClosed()).toBe(0);
+  expect(await readWaits(SESSION, env)).toEqual([]);
 });
 
 test("a check that passes fires the wait and prompts the open agent", async () => {

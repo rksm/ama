@@ -205,13 +205,7 @@ export function followMachine(
     // when a wait fired, which resumes it.
     const endWaits = async () => {
       if (records.has(record.id)) throw new Error("the agent opened again");
-      await client.run([
-        "wait",
-        "cancel",
-        "--agent",
-        record.id,
-        "--unless-fired",
-      ]);
+      await client.run(["wait", "cancel", "--agent", record.id, "--if-closed"]);
       if (records.has(record.id)) throw new Error("the agent opened again");
     };
     // A wait's cancel makes the watch show the agent again: one removal at a time.

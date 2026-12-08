@@ -193,11 +193,11 @@ export const USAGE = `Usage:
   ama wait list [--all] [--json]
       Lists the waits of the agent that runs it, or with --all or outside
       an agent all waits of the session.
-  ama wait cancel ID... | --agent ID [--unless-fired]
-      Cancels the waits, or all waits of the agent. With --unless-fired,
-      it cancels none and fails when one of them fired, since the tick
-      then resumes the agent: a close that removes the agent's folder
-      asks so.
+  ama wait cancel ID... | --agent ID [--if-closed]
+      Cancels the waits, or all waits of the agent. With --if-closed, it
+      cancels none and fails when the agent is open, or when one of its
+      waits fired, since the tick then resumes the agent: a close that
+      removes the agent's folder asks so.
 
 This machine's routine tick runs the waits, each minute. A wait is set in
 $AMA_SESSION; list and cancel act on the session of --session, or else of
@@ -212,7 +212,7 @@ const OPTIONS = {
   all: { type: "boolean" },
   json: { type: "boolean" },
   agent: { type: "string" },
-  "unless-fired": { type: "boolean" },
+  "if-closed": { type: "boolean" },
   session: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -258,7 +258,7 @@ export async function waitCommand(args: string[], env: Env): Promise<number> {
       return await listCommand(session, values, env);
     }
     if (sub === "cancel") {
-      flags(["agent", "unless-fired"]);
+      flags(["agent", "if-closed"]);
       return await cancelCommand(session, values, positionals, env);
     }
     flags(["by", "check", "every", "json"]);
@@ -284,7 +284,7 @@ type Values = {
   all?: boolean;
   json?: boolean;
   agent?: string;
-  "unless-fired"?: boolean;
+  "if-closed"?: boolean;
 };
 
 async function setCommand(
@@ -418,14 +418,14 @@ async function cancelCommand(
   const { agent } = values;
   if ((agent === undefined) === (ids.length === 0))
     throw new UsageError("give the IDs of the waits, or --agent ID");
-  if (values["unless-fired"] && agent === undefined)
-    throw new UsageError("--unless-fired goes with --agent");
+  if (values["if-closed"] && agent === undefined)
+    throw new UsageError("--if-closed goes with --agent");
   if (agent !== undefined) {
     const gone = await cancelAgentWaits(
       session,
       env,
       agent,
-      values["unless-fired"],
+      values["if-closed"],
     );
     for (const id of gone) console.log(`Cancelled wait ${id}.`);
     if (gone.length === 0) console.log(`${agent} has no waits.`);
@@ -453,25 +453,37 @@ async function cancelCommand(
 /**
  * Removes all waits of the agent, under one lock, and returns their IDs:
  * for a close-and-cleanup, a close that removes the agent's folder, and a
- * forget. With `unlessFired`, it throws when one of them fired: the tick
- * marks a wait fired under the same lock before it resumes the agent, so
- * a close that removes the folder (S28) cannot cross that resume.
+ * forget.
+ *
+ * With `ifClosed`, for a close that removes the folder (S28), it throws
+ * when the agent is open or one of its waits fired, so that the removal
+ * cannot cross a wait's resume: the tick marks a wait fired under the
+ * same lock before it resumes the agent, and removes the wait only after
+ * the runner wrote its record as open.
  */
 export async function cancelAgentWaits(
   session: string,
   env: Env,
   agent: string,
-  unlessFired = false,
+  ifClosed = false,
 ): Promise<string[]> {
   const dir = waitsDir(session, env);
+  const closed = async () => {
+    if (ifClosed && !(await shownRecord(session, agent, env))?.closed)
+      throw new Error(`the agent ${agent} is open`);
+  };
   // An agent without waits, as most, needs no lock.
   const any = (await readWaits(session, env)).some((w) => w.agent === agent);
-  if (!any) return [];
+  if (!any) {
+    await closed();
+    return [];
+  }
   return withLock(dir, async () => {
+    await closed();
     const gone = (await readWaits(session, env)).filter(
       (w) => w.agent === agent,
     );
-    if (unlessFired && gone.some((w) => w.fired))
+    if (ifClosed && gone.some((w) => w.fired))
       throw new Error(
         `a wait of ${agent} fired, and the tick resumes the agent for it`,
       );
