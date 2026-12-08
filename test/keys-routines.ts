@@ -659,16 +659,16 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   expect(await text(`${OPENED} #title`)).toBe("bike-watch");
   const trial = () =>
     js<string | null>(
-      `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") ?? null`,
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") ?? null`,
     );
   expect(await trial()).toBe("true");
   await press("t t");
   await until(
-    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "false"`,
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
   );
   await press("t t");
   await until(
-    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "true"`,
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "true"`,
   );
   await press("q");
   await until(`document.querySelector(".window.active ${LEDGER}")`);
@@ -710,11 +710,11 @@ test("the Ledger marks a soft routine and names the limit that it passed, and t 
     ];
 });
 
-test("the approver's line picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
+test("the approver's row picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
   await load(new URL("routines/local/bike-watch", base).href);
-  await until(`document.querySelector("${OPENED} .approver-line")`);
-  const line = () => text(`${OPENED} .approver-line`);
-  expect(await line()).toContain("approver: the machine's (opus · high)");
+  const APPROVER = `${OPENED} [data-key="setup approver"]`;
+  await until(`document.querySelector('${APPROVER}')`);
+  expect(await text(APPROVER)).toContain("the machine's (opus · high)");
   await js(
     `document.querySelector('${OPENED} [data-command="pick-approver"]').click()`,
   );
@@ -740,12 +740,13 @@ test("the approver's line picks the routine's own approver by a click, and the p
     name: "bike-watch",
     args: [{ model: "opus", effort: "low" }],
   });
+  // The routine's own approver shows with its clear.
   await until(
-    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("approver: opus · low")`,
+    `document.querySelector('${OPENED} [data-command="pick-approver"]')?.textContent.startsWith("opus · low")`,
   );
   expect(
     await js<boolean>(
-      `document.querySelector('${OPENED} [data-command="pick-approver"]').classList.contains("on")`,
+      `!!document.querySelector('${OPENED} [data-command="clear-approver"]')`,
     ),
   ).toBe(true);
   await press("M-x");
@@ -753,7 +754,7 @@ test("the approver's line picks the routine's own approver by a click, and the p
   await type("routine-clear-approver");
   await press("RET");
   await until(
-    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("the machine's")`,
+    `document.querySelector('${APPROVER}')?.textContent.includes("the machine's")`,
   );
   expect(backend.sent.at(-1)).toEqual({
     action: "approver",
@@ -1249,7 +1250,8 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
     `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
   );
   const page = await text(OPENED);
-  expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
+  expect(page).toContain("2 of 2 runs today");
+  expect(page).toContain("$0.40 of $1.00 this week");
   expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });
 
@@ -1725,4 +1727,79 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   expect(
     backend.views.find((v) => v.name === "bike-watch")?.record?.openRun,
   ).toBeNull();
+});
+
+test("an opened routine leads with its open run, opens a run's agent and the form at a value's field, and cuts a long list of events", async () => {
+  const bike = backend.views.find((v) => v.name === "bike-watch");
+  const record = bike?.record;
+  const one = bike?.events[0];
+  if (!record || !one) throw new Error("the fixture lacks bike-watch");
+  const before = { waiting: record.waiting, openRun: record.openRun };
+  // A check above paused the routine, which stopped its run.
+  record.openRun = 7;
+  // As many clicks on "run now" leave them: one event each.
+  record.waiting = Array.from({ length: 10 }, (_, i) => ({
+    ...one,
+    id: `run-${i}`,
+    title: "Robert started this run",
+    planned: one.at,
+    line: { id: `run-${i}` },
+    fate: { kind: "waits" as const, label: null },
+  }));
+  try {
+    const address = new URL("routines/local/bike-watch", base).href;
+    await load(address);
+    await until(`document.querySelector("${OPENED} .now")`);
+    // The open run's question comes first, with the way to its agent.
+    expect(await text(`${OPENED} .now`)).toContain("Run 7 asks you");
+    expect(
+      await js<boolean>(
+        `!!(document.querySelector("${OPENED} .now").compareDocumentPosition(document.querySelector("${OPENED} .setup")) & Node.DOCUMENT_POSITION_FOLLOWING)`,
+      ),
+    ).toBe(true);
+    await js(`document.querySelector('${OPENED} .now button').click()`);
+    await until(`location.pathname.endsWith("/bike-watch-r7")`);
+    // Each of the newest runs has its row, whose button opens its agent.
+    await load(address);
+    await until(
+      `document.querySelector('${OPENED} .run[data-run="7"] button')`,
+    );
+    expect(await text(`${OPENED} .run[data-run="6"]`)).toContain("quiet");
+    // A value in a box opens "Change routine" at its field, by a click
+    // and by RET on its row.
+    const form = `document.getElementById("routine-start-dialog")`;
+    await js(
+      `document.querySelector('${OPENED} [data-field="model"]').click()`,
+    );
+    await until(`${form}.open`);
+    expect(await js<string>(`document.activeElement.name`)).toBe("model");
+    await press("C-g");
+    await js(
+      `document.querySelector('${OPENED} [data-key="setup limits"] .name').click()`,
+    );
+    await press("RET");
+    await until(`${form}.open`);
+    expect(await js<string>(`document.activeElement.name`)).toBe(
+      "runs-per-day",
+    );
+    await press("C-g");
+    // Three of the events that wait show, and a button shows them all.
+    const waits = () =>
+      js<number>(`document.querySelectorAll("${OPENED} .event.waits").length`);
+    expect(await waits()).toBe(3);
+    await js(
+      `document.querySelector('${OPENED} [data-key="events-rest waiting"] button').click()`,
+    );
+    await until(
+      `document.querySelectorAll("${OPENED} .event.waits").length === 10`,
+    );
+    await js(
+      `document.querySelector('${OPENED} [data-key="events-rest"] button').click()`,
+    );
+    await until(
+      `document.querySelectorAll("${OPENED} .event.waits").length === 3`,
+    );
+  } finally {
+    Object.assign(record, before);
+  }
 });

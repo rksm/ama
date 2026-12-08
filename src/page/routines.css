@@ -256,12 +256,55 @@
     background: var(--working);
   }
 
-  /* An opened routine. */
-  .segments {
+  /* An opened routine. The open run comes first, and is the one block
+     that the page raises: its tint and bar are the state's colour, and
+     what the run asks is the page's largest text. */
+  .now {
+    margin: 12px 2ch;
+    padding: 10px 1.5ch 11px;
+    border: 1px solid var(--hdr-sep);
+    border-left: 4px solid var(--working);
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--working) 7%, transparent);
+  }
+  .now.needs {
+    border-left-color: var(--needs);
+    background: color-mix(in oklab, var(--needs) 9%, transparent);
+  }
+  .now p {
+    margin: 0;
+  }
+  .now-head {
+    font: 13px / 20px var(--mono);
+  }
+  .now.needs .now-head b {
+    color: var(--needs);
+  }
+  .now-say {
+    max-width: 72ch;
+    padding: 3px 0 1px;
+    font: 16px / 24px var(--prose);
+  }
+  .now-acts {
+    padding-top: 8px;
+  }
+  /* The setup: a row per question. A value in a box opens "Change
+     routine" at its field, a pill flips at once, and plain text is a fact. */
+  .setup .note {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 12px 2ch 4px;
+    align-items: baseline;
+    gap: 5px 6px;
+  }
+  .setup .plain {
+    padding: 1px 0.5ch;
+    font: 13px / 20px var(--mono);
+    color: var(--text);
+  }
+  .setup .say {
+    flex: 1 1 30ch;
+    padding-left: 0.5ch;
+    font: 13px / 20px var(--prose);
   }
   .seg {
     display: inline-flex;
@@ -291,14 +334,7 @@
     border: 0;
     padding: 0;
   }
-  .total,
-  .trial-line {
-    margin: 10px 2ch;
-    font: 14px / 22px var(--prose);
-    color: var(--dim);
-  }
   .switch {
-    margin-right: 1ch;
     padding: 1px 1ch;
     font: 600 13px / 20px var(--mono);
     color: var(--dim);
@@ -317,7 +353,7 @@
     border-color: currentColor;
   }
   /* A command without a key, such as the approver's pick or rename until Robert binds one. */
-  :is(.switch, .mode-line) kbd:empty {
+  :is(.switch, .seg, .mode-line) kbd:empty {
     display: none;
   }
   .section {
@@ -370,6 +406,20 @@
   }
   .check.skipped {
     color: var(--dim);
+  }
+  /* A run: its verdict, its line, and the way to its agent at the edge,
+     where a finger finds it. */
+  .check.run {
+    grid-template-columns: 11ch 9ch minmax(0, 1fr) auto;
+  }
+  .check.run .what {
+    width: auto;
+  }
+  .run .what.bad {
+    color: var(--blocked);
+  }
+  .run .what.asks {
+    color: var(--needs);
   }
   /* What the events wait for, in the colours of the Ledger's third line:
      plain for the normal course, .asks for what holds them. */

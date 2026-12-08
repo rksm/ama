@@ -185,6 +185,12 @@ const LEAN_LABELS: Record<keyof typeof LEAN_PROFILES, string> = {
   "routine-codex": "lean (Codex)",
 };
 
+/** A profile's name as the pages show it: a lean one by what it is. */
+export const profileLabel = (name: string): string =>
+  Object.hasOwn(LEAN_LABELS, name)
+    ? LEAN_LABELS[name as keyof typeof LEAN_LABELS]
+    : name;
+
 /** A profile of config.yaml goes over a lean one of its name, as on the machine. */
 const profileHarness = (profile: string): string | undefined =>
   store.config?.profiles[profile]?.harness ??
@@ -578,7 +584,11 @@ function changedForm(before: RoutineForm): RoutineForm {
  * ROUTINE.md and SANDBOX.yaml in a commit that the log book shows. A
  * refusal shows in the form, which stays open.
  */
-export function changeRoutine(view: RoutineView, signal: AbortSignal): void {
+export function changeRoutine(
+  view: RoutineView,
+  signal: AbortSignal,
+  focus = "task",
+): void {
   const form = view.form;
   if (!form) {
     echo(
@@ -636,7 +646,8 @@ export function changeRoutine(view: RoutineView, signal: AbortSignal): void {
     if (changing?.signal === signal) startDialog.close();
   });
   startDialog.showModal();
-  field<HTMLInputElement>(startDialog, "task").focus();
+  // The field of the value that he pressed on the routine's page.
+  field<HTMLInputElement>(startDialog, focus).focus();
 }
 
 /** Sends the open form's changes of `ask`'s routine, and closes the form once its machine took them. */
