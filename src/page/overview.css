@@ -644,7 +644,7 @@
     justify-content: center;
     border-left: 1px solid var(--hdr-sep);
   }
-  .folded-more.empty {
+  .folded-more.no-more {
     border-left-color: transparent;
   }
   .folded-more .workspace-more {
@@ -670,7 +670,7 @@
   :scope.compact tr.group td > .ws-line {
     display: none;
   }
-  :scope.compact .folded-main {
+  :scope.compact .folded-head .folded-main {
     padding-block: 5px;
   }
   :scope.compact .folded-when {

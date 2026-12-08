@@ -1061,7 +1061,7 @@ export function openOverview(
         const line2 = hasLine2
           ? `<div class="folded-line2">${line ? `<span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span>` : `<span class="ws-line"></span>`}${labelsText ? `<span class="folded-labels clip" title="${esc(labelTitle)}">${labelsText}</span>` : ""}</div>`
           : "";
-        return `<tr class="group folded" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="heading head folded-head${hasLine2 ? "" : " single"}" data-accent="${accent}"><div class="folded-main"><div class="folded-line1">${toggle}<span class="counts">${progress}${counts.join("")}</span></div>${line2}</div><div class="folded-when when"${whenTitle ? ` title="${esc(whenTitle)}"` : ""}>${whenText}</div><div class="folded-more${moreButton ? "" : " empty"}">${moreButton}</div></div>${errorHtml}</td></tr>`;
+        return `<tr class="group folded" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="heading head folded-head${hasLine2 ? "" : " single"}" data-accent="${accent}"><div class="folded-main"><div class="folded-line1">${toggle}<span class="counts">${progress}${counts.join("")}</span></div>${line2}</div><div class="folded-when when"${whenTitle ? ` title="${esc(whenTitle)}"` : ""}>${whenText}</div><div class="folded-more${moreButton ? "" : " no-more"}">${moreButton}</div></div>${errorHtml}</td></tr>`;
       }
       const labels = labelsText
         ? `<span class="segment"><span class="clip" title="${esc(labelTitle)}">${labelsText}</span></span>`
