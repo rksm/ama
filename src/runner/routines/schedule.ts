@@ -1,6 +1,6 @@
 // A routine's clock schedule (SCHEDULES.org, "Clock schedules"): the times
 // that its `cron:` lines name in its `tz:`, which of them the tick runs
-// when it reaches them late, and the digest's time in a routine's zone.
+// when it reaches them late, and when a routine's digest time comes.
 // Bun.cron.parse reads the cron lines (S1), and Temporal the zones.
 
 import {
@@ -35,14 +35,7 @@ export function cronNext(
   tz: string | null,
   after: number,
 ): number | null {
-  return inZone(tz, () => {
-    let next: number | null = null;
-    for (const line of lines) {
-      const t = Bun.cron.parse(line, new Date(after))?.getTime() ?? null;
-      if (t !== null && (next === null || t < next)) next = t;
-    }
-    return next;
-  });
+  return inZone(tz, () => nextOf(lines, after));
 }
 
 /** The times after `after` and up to `upTo` that the lines name, oldest first, at most `most`. */
@@ -53,14 +46,34 @@ export function cronTimes(
   upTo: number,
   most: number,
 ): number[] {
-  const times: number[] = [];
-  let t = cronNext(lines, tz, after);
-  while (t !== null && t <= upTo && times.length < most) {
-    times.push(t);
-    t = cronNext(lines, tz, t);
-  }
-  return times;
+  return inZone(tz, () => {
+    const times: number[] = [];
+    let t = nextOf(lines, after);
+    while (t !== null && t <= upTo && times.length < most) {
+      times.push(t);
+      t = nextOf(lines, t);
+    }
+    return times;
+  });
 }
+
+/** cronNext in the process's zone, which inZone set. */
+function nextOf(lines: string[], after: number): number | null {
+  let next: number | null = null;
+  for (const line of lines) {
+    // Bun moves a time that a clock change skips, such as 02:30, to the
+    // next valid minute (F1), but finds it only when it looks from before
+    // the skipped hour: from the hour after it, it finds the next day's.
+    // So it looks from an hour earlier too.
+    const early = parse(line, after - 60 * 60_000);
+    const t = early !== null && early > after ? early : parse(line, after);
+    if (t !== null && (next === null || t < next)) next = t;
+  }
+  return next;
+}
+
+const parse = (line: string, after: number) =>
+  Bun.cron.parse(line, new Date(after))?.getTime() ?? null;
 
 /** The next NEXT_TIMES cron times after `now`, for the routine's page. */
 export const nextCronTimes = (cron: string[], tz: string | null, now: number) =>
@@ -77,13 +90,19 @@ export function cronLineError(line: string): string | null {
   }
 }
 
-/** Whether `tz` names a time zone, such as Europe/Berlin. */
-export function isZone(tz: string): boolean {
+/**
+ * The zone that `tz` names, as the tz database writes it, such as
+ * America/New_York for america/new_york, or null for none. An offset such
+ * as +02:00 is none: Bun.cron.parse reads only names from TZ.
+ */
+export function zoneOf(tz: string): string | null {
   try {
-    Temporal.Now.zonedDateTimeISO(tz);
-    return true;
+    const zone = new Intl.DateTimeFormat("en", {
+      timeZone: tz,
+    }).resolvedOptions().timeZone;
+    return /^[+-]/.test(zone) ? null : zone;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -132,15 +151,14 @@ export function cronDue(
   const at = (t: number) => stamp(t, clock.tz);
   const off =
     "the machine was off, the timer did not run, or the routine was paused";
-  const ago = `more than ${clock.late === null ? "5 minutes" : `late: ${span(clock.late)}`} ago`;
   const skipped: Skipped[] = tooLate.map((t) => ({
     planned: t,
-    why: `the cron time ${at(t)} did not run: ${off}, and it passed ${ago}`,
+    why: `the cron time ${at(t)} did not run: ${off}, and it passed more than ${span(grace)} ago`,
   }));
   if (rest !== undefined)
     skipped.push({
       planned: rest,
-      why: `the cron times from ${at(rest)} up to ${at(since)} did not run: ${off}, and each passed ${ago}`,
+      why: `the cron time ${at(rest)} and any later ones up to ${at(since)} did not run: ${off}, and each passed more than ${span(grace)} ago`,
     });
   for (const t of inGrace)
     skipped.push({
@@ -151,26 +169,39 @@ export function cronDue(
 }
 
 /**
- * The machine's clock time, as HH:MM, of the time `time` (HH:MM) of the
- * day of `now` in the zone `tz`, or `time` itself for null (S4): so a
- * routine's digest time compares with the machine's clock.
+ * When the digest's time `time` (HH:MM) of a routine in the zone `tz` or
+ * the machine's falls on the machine's day of `now` (S4), or null when it
+ * falls on none, as on a day that a clock change shortens. The earliest
+ * when it falls twice.
  */
-export function machineClock(
+export function digestAt(
   time: string,
   tz: string | null,
   now: number,
-): string {
-  if (tz === null) return time;
+): number | null {
+  const zone = tz ?? machineZone();
+  const zoned = (t: number) =>
+    Temporal.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO(zone);
   const day = Temporal.Instant.fromEpochMilliseconds(now)
-    .toZonedDateTimeISO(tz)
-    .toPlainDate();
-  const at = day.toZonedDateTime({
-    timeZone: tz,
-    plainTime: Temporal.PlainTime.from(time),
-  });
-  const local = at.toInstant().toZonedDateTimeISO(machineZone());
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(local.hour)}:${pad(local.minute)}`;
+    .toZonedDateTimeISO(machineZone())
+    .startOfDay();
+  const start = day.epochMilliseconds;
+  const end = day.add({ days: 1 }).epochMilliseconds;
+  const plainTime = Temporal.PlainTime.from(time);
+  const last = zoned(end - 1).toPlainDate();
+  // The routine's dates that the machine's day touches: one, two, or three.
+  for (
+    let date = zoned(start).toPlainDate();
+    Temporal.PlainDate.compare(date, last) <= 0;
+    date = date.add({ days: 1 })
+  ) {
+    const at = date.toZonedDateTime({
+      timeZone: zone,
+      plainTime,
+    }).epochMilliseconds;
+    if (at >= start && at < end) return at;
+  }
+  return null;
 }
 
 /** A time as YYYY-MM-DD HH:MM in the zone `tz` or the machine's. */
@@ -182,10 +213,13 @@ function stamp(t: number, tz: string | null): string {
     .replace("T", " ");
 }
 
-/** A duration as 2h, 90m, or 3d. */
+/** A duration as 2h, 90m, 3d, or 330s. */
 function span(ms: number): string {
-  const m = ms / 60_000;
-  if (m % 1440 === 0) return `${m / 1440}d`;
-  if (m % 60 === 0) return `${m / 60}h`;
-  return `${m}m`;
+  for (const [unit, size] of [
+    ["d", 86_400_000],
+    ["h", 3_600_000],
+    ["m", 60_000],
+  ] as const)
+    if (ms >= size && ms % size === 0) return `${ms / size}${unit}`;
+  return `${Math.round(ms / 1000)}s`;
 }

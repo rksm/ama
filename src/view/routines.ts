@@ -282,8 +282,14 @@ export interface RoutineRecord {
    * notification happens. Absent on records written before silent existed.
    */
   silent?: { since: number; until: number | null } | null;
-  /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
+  /** When the next check is due, or null for a routine without `every` or `cron`, which only takes pushed events. */
   nextCheck: number | null;
+  /**
+   * The schedule that nextCheck follows, as the tick wrote it (tick.ts,
+   * plannedFor): a change plans the next check anew. Absent on a record
+   * from before cron, which takes the schedule as it is.
+   */
+  plannedFor?: string;
   /** When the last check ran, or null before the first. */
   lastCheck: number | null;
   /** Failed checks in a row (P11). */

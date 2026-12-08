@@ -1574,7 +1574,9 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
       trial: { since: now },
       paused: null,
-      nextCheck: read.settings?.every === null ? null : now,
+      // A cron routine looks for its times from now on.
+      nextCheck:
+        read.settings?.every === null && !read.settings.cron ? null : now,
       lastCheck: null,
       failures: 0,
       broken: null,

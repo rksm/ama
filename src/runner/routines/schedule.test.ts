@@ -5,7 +5,14 @@
 import { expect, test } from "bun:test";
 import type { RoutineRecord } from "../../view/routines.ts";
 import { afterCheck, afterPause, dueCheck } from "./gate.ts";
-import { cronDue, cronNext, MOST_SKIPPED, machineClock } from "./schedule.ts";
+import {
+  cronDue,
+  cronNext,
+  cronTimes,
+  digestAt,
+  MOST_SKIPPED,
+  zoneOf,
+} from "./schedule.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -39,7 +46,7 @@ test("a cron time runs on time within 5 minutes, and later only within late", ()
   expect(missed.skipped).toEqual([
     {
       planned: seven,
-      why: "the cron time 2026-12-08 07:00 did not run: the machine was off, the timer did not run, or the routine was paused, and it passed more than 5 minutes ago",
+      why: "the cron time 2026-12-08 07:00 did not run: the machine was off, the timer did not run, or the routine was paused, and it passed more than 5m ago",
     },
   ]);
   const late = { late: 2 * HOUR, tz: "UTC" };
@@ -60,7 +67,7 @@ test("of several missed cron times, the newest within the grace runs, and the ot
   expect(due.skipped.map((s) => new Date(s.planned).getUTCHours())).toEqual([
     7, 8, 9, 10, 11,
   ]);
-  expect(due.skipped[0]?.why).toContain("it passed more than late: 2h ago");
+  expect(due.skipped[0]?.why).toContain("it passed more than 2h ago");
   expect(due.skipped.at(-1)?.why).toBe(
     "the cron time 2026-12-08 11:00 did not run: the check for 2026-12-08 12:00, a newer one, ran for it",
   );
@@ -74,7 +81,7 @@ test("of several missed cron times, the newest within the grace runs, and the ot
   expect(week.run).toBeNull();
   expect(week.skipped.length).toBe(MOST_SKIPPED + 1);
   expect(week.skipped.at(-1)?.why).toStartWith(
-    "the cron times from 2026-12-09 03:00 up to 2026-12-15 07:24 did not run",
+    "the cron time 2026-12-09 03:00 and any later ones up to 2026-12-15 07:24 did not run",
   );
 });
 
@@ -127,16 +134,65 @@ test("a pause's end checks an every routine at once, and keeps a cron time insid
   expect(afterPause(now + HOUR, every, now)).toBe(now + HOUR);
 });
 
-test("a routine's digest time in its zone is the machine's clock time of that moment", () => {
-  const now = at("2026-12-08T10:00:00Z");
-  expect(machineClock("18:00", null, now)).toBe("18:00");
+/** Runs `fn` with the machine's zone set to `tz`. */
+function onMachineIn<T>(tz: string, fn: () => T): T {
   const before = process.env.TZ;
-  process.env.TZ = "Europe/Berlin";
+  process.env.TZ = tz;
   try {
-    expect(machineClock("08:00", "America/New_York", now)).toBe("14:00");
-    expect(machineClock("18:00", "UTC", now)).toBe("19:00");
+    return fn();
   } finally {
     if (before === undefined) delete process.env.TZ;
     else process.env.TZ = before;
   }
+}
+
+test("a routine's digest time in its zone falls on the machine's day, also across clock changes", () => {
+  onMachineIn("Europe/Berlin", () => {
+    const now = at("2026-12-08T10:00:00Z");
+    expect(digestAt("18:00", null, now)).toBe(at("2026-12-08T17:00:00Z"));
+    expect(digestAt("08:00", "America/New_York", now)).toBe(
+      at("2026-12-08T13:00:00Z"),
+    );
+    // On 2026-03-29, Berlin's day is 23 hours long, from 23:00Z to 22:00Z,
+    // and 18:00 in New York is 22:00Z on the 28th and on the 29th: it
+    // falls on Berlin's days before and after, and on none that day.
+    expect(
+      digestAt("18:00", "America/New_York", at("2026-03-29T04:00:00Z")),
+    ).toBeNull();
+    // 01:00 UTC falls in Berlin's repeated hour on 2026-10-25, once.
+    expect(digestAt("01:00", "UTC", at("2026-10-25T00:00:00Z"))).toBe(
+      at("2026-10-25T01:00:00Z"),
+    );
+  });
+});
+
+test("a cron time that a clock change skips runs at the next valid minute, also beside another line", () => {
+  onMachineIn("UTC", () => {
+    // On 2026-03-29, Berlin's clocks go from 02:00 to 03:00 (01:00Z).
+    const half = at("2026-03-29T01:30:00Z"); // 02:30, moved to 03:30 CEST
+    const tz = "Europe/Berlin";
+    expect(cronNext(["30 2 * * *"], tz, at("2026-03-29T00:59:00Z"))).toBe(half);
+    // The tick reaches it on time after the jump.
+    expect(
+      cronDue(["30 2 * * *"], { late: null, tz }, half, half + 60_000).run,
+    ).toBe(half);
+    // 03:00 CEST comes first, and 02:30's moved time stays after it.
+    expect(
+      cronTimes(
+        ["30 2 * * *", "0 3 * * *"],
+        tz,
+        at("2026-03-29T00:59:00Z"),
+        Infinity,
+        2,
+      ),
+    ).toEqual([at("2026-03-29T01:00:00Z"), half]);
+  });
+});
+
+test("a zone's name is the tz database's, and an offset is none", () => {
+  expect(zoneOf("america/new_york")).toBe("America/New_York");
+  expect(zoneOf("Europe/Berlin")).toBe("Europe/Berlin");
+  expect(zoneOf("+02:00")).toBeNull();
+  expect(zoneOf("2026-03-01T10:00Z")).toBeNull();
+  expect(zoneOf("Mars/Olympus")).toBeNull();
 });

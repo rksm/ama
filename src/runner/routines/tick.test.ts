@@ -410,7 +410,7 @@ test("a cron routine checks at its times: on time, late only within late:, and a
       outcome: "ok",
       planned: at("2026-12-10T07:00:00Z"),
     });
-    // A change of the lines brings an earlier time forward.
+    // A change of the lines plans the next check anew.
     await writeFile(
       join(routineContext(m, "bike-watch").folder, "ROUTINE.md"),
       `---\ncron: 0 9 * * *\ntz: UTC\n${LIMITS}\n---\nWatch.\n`,
@@ -420,6 +420,24 @@ test("a cron routine checks at its times: on time, late only within late:, and a
     ).toBe(0);
     await tickRoutine(m, "bike-watch", seams);
     expect((await record()).nextCheck).toBe(at("2026-12-10T09:00:00Z"));
+    // A switch to every plans its next check within the interval.
+    await writeFile(
+      join(routineContext(m, "bike-watch").folder, "ROUTINE.md"),
+      `---\nevery: 5m\n${LIMITS}\n---\nWatch.\n`,
+    );
+    expect(
+      await routineCommand(["commit", "bike-watch", "-m", "every"], m.env),
+    ).toBe(0);
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).nextCheck).toBe(Date.now() + 5 * 60_000);
+    await writeFile(
+      join(routineContext(m, "bike-watch").folder, "ROUTINE.md"),
+      `---\ncron: 0 9 * * *\ntz: UTC\n${LIMITS}\n---\nWatch.\n`,
+    );
+    expect(
+      await routineCommand(["commit", "bike-watch", "-m", "at 9"], m.env),
+    ).toBe(0);
+    await tickRoutine(m, "bike-watch", seams);
     const view = await routineView(m, "bike-watch", Date.now());
     expect(view.schedule).toEqual({
       zone: "UTC",

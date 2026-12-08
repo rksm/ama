@@ -452,9 +452,10 @@ async function tickOn(
       failure !== null ||
       (listener === "runs" && !hasWatch && record.failures > 0)
     ) {
+      // A routine that has a watch script keeps the times of its checks.
       const after = afterCheck(
         record,
-        null,
+        hasWatch ? settings : null,
         now,
         failure === null ? null : `listener: ${failure}`,
         now,
@@ -473,12 +474,19 @@ async function tickOn(
   const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
-  // A cron time that a change of the lines brought, before the next check
-  // that the tick set, comes first. A retry's time stays.
-  if (cron && record.failures === 0 && record.nextCheck !== null) {
-    const time = cronNext(cron, settings.tz, now);
-    if (time !== null && time < record.nextCheck) record.nextCheck = time;
-  }
+  // A change of the schedule plans the next check anew: an `every`
+  // routine's comes within its new interval, and a cron routine looks for
+  // its times from now on. A failed check's retry stays.
+  const plan = plannedFor(settings);
+  if (
+    record.plannedFor !== undefined &&
+    record.plannedFor !== plan &&
+    record.failures === 0 &&
+    record.nextCheck !== null
+  )
+    record.nextCheck =
+      every !== null ? Math.min(record.nextCheck, now + every) : now;
+  record.plannedFor = plan;
   const items: GateItem[] = [];
   let check: CheckLine | null = null;
   const due =
@@ -691,6 +699,11 @@ async function tickOn(
     );
     await forgetOldRuns(ctx, settings, own, now);
   }
+}
+
+/** The schedule of a routine as the record keeps it, to see a change. */
+function plannedFor({ every, cron, tz }: RoutineSettings): string {
+  return JSON.stringify(every !== null ? { every } : { cron, tz });
 }
 
 /**

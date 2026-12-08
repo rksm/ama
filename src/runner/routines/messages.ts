@@ -70,7 +70,7 @@ import {
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
 import { readRoutineAtHead } from "./files.ts";
-import { machineClock } from "./schedule.ts";
+import { digestAt } from "./schedule.ts";
 import type { RoutineContext } from "./seams.ts";
 import {
   addLines,
@@ -379,7 +379,8 @@ export async function sendDigest(
   now = Date.now(),
 ): Promise<void> {
   const routines: { name: string; state: string }[] = [];
-  let time = "";
+  // The earliest digest time today of the routines that name one.
+  let at: number | null = null;
   for (const name of await listRecords(m.session, m.env)) {
     const state = routineStateDir(m.session, name, m.env);
     const record = await readRoutineRecord(state);
@@ -388,14 +389,15 @@ export async function sendDigest(
     routines.push({ name, state });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
-    // In the routine's zone (S4), as the machine's clock says it.
+    // In the routine's zone (S4).
     const named =
       settings?.tell.at === "digest"
-        ? machineClock(settings.tell.time, settings.tz, now)
-        : "";
-    if (named && (!time || named < time)) time = named;
+        ? digestAt(settings.tell.time, settings.tz, now)
+        : null;
+    if (named !== null && (at === null || named < at)) at = named;
   }
-  if (routines.length === 0 || clockOf(now) < (time || DEFAULT_DIGEST)) return;
+  const due = at ?? digestAt(DEFAULT_DIGEST, null, now);
+  if (routines.length === 0 || due === null || now < due) return;
 
   const dir = journalDir(m.session, m.env);
   await withLock(dir, async () => {

@@ -25,7 +25,7 @@ import {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { commitStaged, git } from "./git.ts";
-import { cronLineError, isZone } from "./schedule.ts";
+import { cronLineError, zoneOf } from "./schedule.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -615,9 +615,16 @@ function readSettings(data: unknown, at: At): RoutineSettings {
         throw new LineError(line, "every is a minute or longer");
     } else if (key === "cron") {
       const lines = typeof value === "string" ? [value] : value;
-      settings.cron = texts(lines, line, "cron");
-      if (settings.cron.length === 0)
-        throw new LineError(line, "cron needs a line, such as 0 7 * * 1-5");
+      if (
+        !Array.isArray(lines) ||
+        lines.length === 0 ||
+        !lines.every((l) => typeof l === "string")
+      )
+        throw new LineError(
+          line,
+          "cron is a cron line or a list of them, such as 0 7 * * 1-5",
+        );
+      settings.cron = lines.map((l) => l.trim());
       for (const l of settings.cron) {
         const error = cronLineError(l);
         if (error) throw new LineError(line, error);
@@ -625,12 +632,13 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else if (key === "late") {
       settings.late = duration(value, line, "late");
     } else if (key === "tz") {
-      if (typeof value !== "string" || !isZone(value))
+      const zone = typeof value === "string" ? zoneOf(value) : null;
+      if (zone === null)
         throw new LineError(
           line,
           `tz must be a time zone, such as Europe/Berlin, not ${JSON.stringify(value)}`,
         );
-      settings.tz = value;
+      settings.tz = zone;
     } else if (key === "gate") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);

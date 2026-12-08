@@ -236,7 +236,7 @@ export function afterCheck(
     tell: [
       {
         why: "broken",
-        text: `${record.name} broke: its check failed ${failures} times in a row. ${failure}. It checks once an hour now.`,
+        text: `${record.name} broke: its check failed ${failures} times in a row. ${failure}. ${schedule?.cron ? "It checks at its cron times now, an hour apart at least." : "It checks once an hour now."}`,
       },
     ],
   };

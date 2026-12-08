@@ -162,8 +162,10 @@ test("a clock schedule: cron lines, their zone, and their grace, with their erro
     'line 2: the cron line "0 7 30 2 *" names no time',
   );
   expect(error("cron: []")).toBe(
-    "line 2: cron needs a line, such as 0 7 * * 1-5",
+    "line 2: cron is a cron line or a list of them, such as 0 7 * * 1-5",
   );
+  expect(error("cron: 7")).toStartWith("line 2: cron is a cron line or a list");
+  expect(read("cron: 0 7 * * *\ntz: europe/berlin").tz).toBe("Europe/Berlin");
   expect(error("cron: 0 7 * * *\ntz: Mars/Olympus")).toBe(
     'line 3: tz must be a time zone, such as Europe/Berlin, not "Mars/Olympus"',
   );
