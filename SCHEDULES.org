@@ -147,16 +147,16 @@ ama wait --by 2h "Look at the deploy of storm."
 - [X] the keeper's and the run's skills
 - [X] review-and-fix
 
-** DOING Step 2: once routines
+** DONE Step 2: once routines
 - Who: ~schedules-routines~, 2026-12-08
-- Result:
+- Result: Built in 581ccd2b (the settings, the end, the deadline run, turning on again) and 32191529 (the pages, the fixture's parcel-wait, the skills). Five review rounds (agy gemini-4-neon high, checked by codex) found real bugs, fixed in aa1c82d0, dc3d2b80, 15e11a87, 11a20c0e, and 79c1d7d0. The tick had decided the end only where it closed a run itself, so runs that closed when starting or when a pause stopped them were missed. Now a once routine's run carries ~endsOnce~, a pause's stop and a correction clear it, and the end happens where every run closes. Further fixes: an ended routine kept its waiting events, pause, and silence; a deadline's event outlived a changed ~by:~; turning on again raced with corrections; and a run that moved ~by:~ fired the old deadline in the same tick (the tick now reads the settings again after a run closes). Choices of mine: the end drops the events that wait; a correction's run ends no once routine; an ended routine still counts its newest run's cost and forgets runs as ~keep~ says; ended routines do not steer the digest's time; pause, silent, and run now refuse an ended routine; a crash may log the end twice; a refused turn-on keeps its commit of the folder.
 
 - [X] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
 - [X] the end after a run that is not quiet, and the state ~ended~
 - [X] the deadline run
 - [X] turning an ended routine on again
 - [X] the pages, ~ama routine~, and the skills
-- [ ] review-and-fix
+- [X] review-and-fix
 
 ** TODO Step 3: agent waits
 - Who: ~schedules-waits~
