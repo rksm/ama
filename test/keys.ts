@@ -3564,10 +3564,12 @@ test("mode line unread count includes silenced unread agents only while Silenced
     js<number>(
       `Number(document.querySelector('[data-ctl="unread"]').textContent.match(/\\d+/)?.[0] ?? -1)`,
     );
+  await session.reportAgent(pane.closable, "omp", "idle");
+  await until(`!document.querySelector('${rowOf(pane.closable)} .unread')`);
   const before = await unreadCount();
-  await select(agentKey(pane.closable));
-  await press("S u");
+  await session.prompt(pane.closable, "hello");
   await until(`!!document.querySelector('${rowOf(pane.closable)} .unread')`);
+  await select(agentKey(pane.closable));
   await waitFor(
     async () => (await unreadCount()) === before + 1,
     "unread count +1",
