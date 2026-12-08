@@ -1,11 +1,15 @@
 // The three forms of the Routines pages (ROUTINES.org, "The pages"):
 //
-// - "Start routine", from the palette: the machine, the routine's name, what
-//   it should do, and whether its runs start in the sandbox (D9). Without a
-//   schedule, the server makes the routine and its keeper (D2), who gets the
-//   task and whose conversation then shows. With a schedule or a deadline,
-//   the machine makes the routine from it and the task and turns it on,
-//   without a keeper (D69), and the routine's page shows.
+// - "Start routine", from the palette: the machine, the routine's name, its
+//   task, and who makes it. ama makes it from a schedule or a deadline and
+//   the task, and turns it on without a keeper (D69): the form then takes
+//   the runs' profile, model, and effort, the four limits, the trial, and
+//   the sandbox with its hosts, and the routine's page shows. Or the server
+//   makes the routine and its keeper (D2), who gets the task and whose
+//   conversation then shows. The form holds no placeholder text: a default
+//   is a field's value, a hint is a line under its field, a constraint
+//   shows where it holds with the way past it, and a sentence above the
+//   buttons reads back what Start does.
 // - "Rename routine": its new name, by the same rule. The machine moves
 //   the routine (`ama routine rename`), and the window shows it at its new
 //   address.
@@ -17,6 +21,7 @@
 // ESC and C-g close a form, on any page. This module adds both dialogs
 // to the page once, so no buffer holds their markup.
 
+import type { ApproverModels } from "../server/models.ts";
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
@@ -27,11 +32,12 @@ import {
   routineNameError,
 } from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
-import { postJson } from "./agent-panel.ts";
+import { getJson, postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { routineAction } from "./routines-actions.ts";
+import { dueEachDay, startReadback } from "./routines-text.ts";
 import { apply, store } from "./store.ts";
 
 function dialog(id: string, html: string): HTMLDialogElement {
@@ -65,66 +71,269 @@ const field = <T extends HTMLElement>(node: HTMLElement, name: string) =>
 const startDialog = dialog(
   "routine-start-dialog",
   `<strong>Start routine</strong>
-  <p class="muted">A routine is a standing task that ama runs on the machine without a prompt from you.</p>
-  <label>Machine <select name="machine"></select></label>
-  <label>Name <input type="text" name="name" maxlength="24" placeholder="such as mail-filer" spellcheck="false" autocomplete="off" /></label>
-  <p class="muted" data-hint></p>
-  <label>What it should do <textarea name="task" rows="3" maxlength="4000" placeholder="such as: Sum up the top stories of Hacker News"></textarea></label>
-  <div class="agent-fields">
-    <label>Schedule <input type="text" name="schedule" maxlength="500" placeholder="1d, or 0 7 * * 1-5" spellcheck="false" autocomplete="off" /></label>
-    <label>Once, by <input type="text" name="by" maxlength="40" placeholder="2026-12-12 18:00" spellcheck="false" autocomplete="off" /></label>
+  <div class="rs-grid">
+    <label for="rs-name">Name</label>
+    <div>
+      <div class="rs-line">
+        <input type="text" id="rs-name" name="name" maxlength="24" spellcheck="false" autocomplete="off" />
+        <label class="rs-with">on <select name="machine"></select></label>
+      </div>
+      <p class="rs-warn" data-hint hidden></p>
+    </div>
+    <label for="rs-task">Task</label>
+    <div>
+      <textarea id="rs-task" name="task" rows="4" maxlength="4000"></textarea>
+      <p class="rs-hint" data-task></p>
+    </div>
+    <span id="rs-way">Made by</span>
+    <div role="radiogroup" aria-labelledby="rs-way">
+      <label class="check"><input type="radio" name="way" value="schedule" checked /> ama, from a schedule and the task</label>
+      <label class="check"><input type="radio" name="way" value="keeper" /> a keeper, an agent that builds it with you</label>
+      <p class="rs-hint" data-way></p>
+    </div>
   </div>
-  <p class="muted" data-way></p>
-  <fieldset data-scheduled>
-    <label>Hosts its runs reach <input type="text" name="domains" placeholder="none, or such as news.ycombinator.com, hn.algolia.com" spellcheck="false" autocomplete="off" /></label>
-    <div class="agent-fields">
-      <label>Model <input type="text" name="model" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
-      <label>Effort <input type="text" name="effort" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
-      <label>Late by <input type="text" name="late" title="How late a missed cron time may still run, such as 2h. Without it, 5 minutes." placeholder="5m, or such as 2h" spellcheck="false" autocomplete="off" /></label>
+  <fieldset data-scheduled class="rs-grid">
+    <label for="rs-schedule">Schedule</label>
+    <div>
+      <div class="rs-line">
+        <input type="text" id="rs-schedule" name="schedule" maxlength="500" spellcheck="false" autocomplete="off" />
+        <span class="rs-note" data-due></span>
+      </div>
+      <p class="rs-hint">A time between runs, or cron lines with ; between them:
+        <button type="button" tabindex="-1" data-fill="1h">1h</button>
+        <button type="button" tabindex="-1" data-fill="1d">1d</button>
+        <button type="button" tabindex="-1" data-fill="0 7 * * 1-5">0 7 * * 1-5</button></p>
     </div>
-    <p class="muted">Its limits, as routines.new in config.yaml has them. A schedule may be due at most "Runs a day" times a day: 1h needs 24.</p>
-    <div class="agent-fields">
-      <label>Runs a day <input type="text" name="runs-per-day" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
-      <label>Dollars a week <input type="text" name="dollars-per-week" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
-      <label>Dollars a run <input type="text" name="dollars-per-run" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
-      <label>Minutes a run <input type="text" name="max-minutes" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+    <label for="rs-by">Once, by</label>
+    <div>
+      <input type="text" id="rs-by" name="by" maxlength="40" spellcheck="false" autocomplete="off" />
+      <p class="rs-hint">Optional, as 2026-12-12 18:00: the routine ends after its first run that is not quiet. Alone, it is a reminder at that time.</p>
     </div>
-    <label class="check"><input type="checkbox" name="trial" checked /> Starts on trial: each outside action asks you first</label>
+    <span id="rs-runs">Runs on</span>
+    <div>
+      <div class="rs-line" role="group" aria-labelledby="rs-runs">
+        <label class="rs-under"><select name="profile"></select><span>harness</span></label>
+        <label class="rs-under"><input type="text" name="model" list="rs-models" spellcheck="false" autocomplete="off" /><span>model</span></label>
+        <label class="rs-under"><select name="effort"></select><span>effort</span></label>
+        <datalist id="rs-models"></datalist>
+      </div>
+      <p class="rs-warn" data-harness hidden></p>
+    </div>
+    <span id="rs-limits">Limits</span>
+    <div>
+      <div class="rs-line" role="group" aria-labelledby="rs-limits">
+        <label class="rs-under"><input type="text" name="runs-per-day" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>runs a day</span></label>
+        <label class="rs-under"><input type="text" name="dollars-per-week" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>dollars a week</span></label>
+        <label class="rs-under"><input type="text" name="dollars-per-run" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>dollars a run</span></label>
+        <label class="rs-under"><input type="text" name="max-minutes" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>minutes a run</span></label>
+      </div>
+      <p class="rs-warn" data-over hidden><span></span> <button type="button" data-allow></button></p>
+      <label class="check"><input type="checkbox" name="trial" checked /> On trial: each outside action asks you first</label>
+    </div>
   </fieldset>
-  <label class="check"><input type="checkbox" name="sandbox" checked /> Runs start in the sandbox</label>
-  <p class="muted">Outside it, a run has all your rights and may use any harness. You can change this later in SANDBOX.yaml.</p>
+  <div class="rs-grid">
+    <span id="rs-sandbox">Sandbox</span>
+    <div role="group" aria-labelledby="rs-sandbox">
+      <label class="check"><input type="checkbox" name="sandbox" checked /> Runs start in the sandbox</label>
+      <div data-hosts>
+        <input type="text" name="domains" aria-label="Hosts its runs reach" spellcheck="false" autocomplete="off" />
+        <p class="rs-hint">The hosts that its runs reach, such as news.ycombinator.com, with spaces between them. Empty for none.</p>
+        <p class="rs-warn" data-host hidden></p>
+      </div>
+      <p class="rs-hint" data-outside>Outside the sandbox, a run has all your rights and reaches every host.</p>
+    </div>
+  </div>
+  <p class="rs-readback" data-readback></p>
   <p data-refusal role="alert" hidden></p>
   <div class="panel-row">
-    <button type="submit" value="start">Start</button>
+    <button type="submit" value="start" class="primary">Start routine</button>
     <button type="submit" value="cancel">Cancel</button>
   </div>`,
 );
 
-/** The start form's hint: the name's rule, or what is wrong with the name. */
-const hint = startDialog.querySelector("[data-hint]") as HTMLElement;
-const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
-
-/** The start form's text in the field `name`, or null for none. */
+/** The start form's text in the field `name`, without the spaces around it. */
 const startText = (name: string) =>
-  field<HTMLInputElement>(startDialog, name).value.trim() || null;
+  field<HTMLInputElement>(startDialog, name).value.trim();
+const startPart = (selector: string) =>
+  startDialog.querySelector(selector) as HTMLElement;
+const startChecked = (name: string) =>
+  field<HTMLInputElement>(startDialog, name).checked;
+const startWay = () =>
+  (startDialog.querySelector('[name="way"]:checked') as HTMLInputElement)
+    .value as "schedule" | "keeper";
+
+/** The routines' own lean profile (D21), which a run gets without a profile's name. */
+const LEAN = "";
+
+/** The harness of the form's profile: the lean profile's is Claude Code. */
+function startHarness(): string {
+  const profile = startText("profile");
+  return profile === LEAN
+    ? "claude"
+    : (store.config?.profiles[profile]?.harness ?? "claude");
+}
+
+/** The model and the effort that the form gave by itself last, which a change of the harness may replace; what he typed stays. */
+let given = { model: "", effort: "" };
+/** Whether he wants the sandbox, also while a harness that has none holds the switch off. */
+let wantsSandbox = true;
+/** The machine's models with their efforts, as far as it listed them. */
+let models: { id: string; efforts: string[] }[] = [];
+
+/** The model and the effort that a run on the form's profile gets without a word from him: routines.new's on the lean profile, else the profile's own. */
+function startDefaults(): { model: string; effort: string } {
+  const fresh = store.config?.routines.fresh;
+  return startText("profile") === LEAN
+    ? { model: fresh?.model ?? "", effort: fresh?.effort ?? "" }
+    : { model: "", effort: "" };
+}
+
+/** Fills the effort's choices with those of the form's model, and keeps the chosen one. */
+function showEfforts(): void {
+  const select = field<HTMLSelectElement>(startDialog, "effort");
+  const chosen = select.value;
+  const known = models.find((m) => m.id === startText("model"))?.efforts;
+  const efforts = known?.length
+    ? known
+    : ["low", "medium", "high", "xhigh", "max"];
+  select.innerHTML = [
+    `<option value="">its own</option>`,
+    ...[...new Set([...efforts, chosen])]
+      .filter(Boolean)
+      .map((e) => `<option>${esc(e)}</option>`),
+  ].join("");
+  select.value = chosen;
+}
 
 /**
- * Says which way the start form makes the routine, and opens the fields
- * that only a routine with a schedule or a deadline takes: with a keeper,
- * or from the schedule and the task.
+ * Brings the start form's parts in line with its fields: the fields of
+ * the chosen way, the sandbox of the chosen harness, the count of a
+ * schedule's runs against the limit, and the sentence that reads back what
+ * Start does. Each constraint shows where it holds, with the way past it.
  */
-function showWay(): void {
-  const scheduled = startText("schedule") !== null || startText("by") !== null;
-  (startDialog.querySelector("[data-way]") as HTMLElement).textContent =
-    scheduled
-      ? "ama makes the routine from this and the task, with the limits of routines.new in config.yaml, and turns it on. It has no watch script: each due time wakes a run. With a deadline it ends after its first run that is not quiet, and a deadline alone is a reminder. Its page starts a keeper later."
-      : "Without a schedule, ama starts the routine's keeper, who builds it with you: a watch script, the gate, and the limits. It stays off until you turn it on. Or give a time such as 1d, cron lines such as 0 7 * * 1-5 with ; between them, or a deadline.";
-  (
-    startDialog.querySelector("[data-scheduled]") as HTMLFieldSetElement
-  ).disabled = !scheduled;
+function showStart(): void {
+  const scheduled = startWay() === "schedule";
+  // The name's rule shows once a name breaks it.
+  const bad = startText("name") ? routineNameError(startText("name")) : null;
+  startPart("[data-hint]").hidden = bad === null;
+  startPart("[data-hint]").textContent = bad ?? "";
+  startPart("[data-task]").textContent = scheduled
+    ? "What a run does, as you would ask an agent."
+    : "What the routine should do, as far as you know it. The keeper asks you about the rest.";
+  (startPart("[data-scheduled]") as HTMLFieldSetElement).disabled = !scheduled;
+  startPart("[data-way]").textContent = scheduled
+    ? "It turns on at once, and each due time wakes a run. Its page starts a keeper later."
+    : "For a routine that watches something, such as mail. The keeper writes the watch and proposes the limits. The routine stays off until you turn it on.";
+
+  // The sandbox is Claude Code's own (D13).
+  const harness = scheduled ? startHarness() : "claude";
+  const sandbox = field<HTMLInputElement>(startDialog, "sandbox");
+  sandbox.disabled = harness !== "claude";
+  sandbox.checked = harness === "claude" && wantsSandbox;
+  const outside = startPart("[data-harness]");
+  outside.hidden = harness === "claude";
+  outside.textContent = `The sandbox is Claude Code's own, so a run on ${harness} starts outside it, with all your rights.`;
+  startPart("[data-hosts]").hidden = !sandbox.checked || !scheduled;
+  startPart("[data-outside]").hidden = sandbox.checked;
+
+  // A host is a plain name, as the machine takes it.
+  const hosts = startText("domains")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const noHost = hosts.find((h) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(h));
+  startPart("[data-host]").hidden = noHost === undefined;
+  startPart("[data-host]").textContent =
+    `${noHost} is no host name: give the name alone, as news.ycombinator.com, without https:// or a path.`;
+
+  showEfforts();
+  const due = dueEachDay(startText("schedule"));
+  startPart("[data-due]").textContent =
+    due === null ? "" : `${due} ${due === 1 ? "run" : "runs"} a day`;
+  const limit = Number(startText("runs-per-day"));
+  const over = startPart("[data-over]");
+  over.hidden = !(scheduled && due !== null && limit > 0 && due > limit);
+  if (due !== null) {
+    (over.firstElementChild as HTMLElement).textContent =
+      `${startText("schedule")} is due ${due} times a day, and the limit is ${limit} runs a day.`;
+    const allow = startPart("[data-allow]");
+    allow.textContent = `Allow ${due}`;
+    allow.dataset.allow = String(due);
+  }
+
+  startPart("[data-readback]").textContent = startReadback({
+    machine: startText("machine"),
+    name: startText("name"),
+    way: startWay(),
+    schedule: startText("schedule"),
+    by: startText("by"),
+    profile: startText("profile") || "lean Claude Code",
+    model: startText("model"),
+    effort: startText("effort"),
+    sandbox: sandbox.checked,
+    hosts,
+    trial: startChecked("trial"),
+    limits: [
+      startText("runs-per-day"),
+      startText("dollars-per-week"),
+      startText("dollars-per-run"),
+      startText("max-minutes"),
+    ],
+  });
 }
-for (const name of ["schedule", "by"])
-  field<HTMLInputElement>(startDialog, name).addEventListener("input", showWay);
+
+startDialog.addEventListener("input", showStart);
+field(startDialog, "sandbox").addEventListener("change", () => {
+  wantsSandbox = startChecked("sandbox");
+});
+// Another harness runs another model: the form's own model and effort
+// follow it, and what he typed stays.
+field(startDialog, "profile").addEventListener("change", () => {
+  const next = startDefaults();
+  for (const name of ["model", "effort"] as const) {
+    const input = field<HTMLInputElement>(startDialog, name);
+    if (input.value === given[name]) input.value = next[name];
+  }
+  given = next;
+  showStart();
+});
+field(startDialog, "machine").addEventListener("change", () => {
+  void listModels();
+});
+startDialog.addEventListener("click", (e) => {
+  const button = (e.target as HTMLElement).closest("button");
+  if (button?.dataset.fill !== undefined) {
+    const schedule = field<HTMLInputElement>(startDialog, "schedule");
+    schedule.value = button.dataset.fill;
+    schedule.focus();
+  } else if (button?.dataset.allow !== undefined) {
+    const runs = field<HTMLInputElement>(startDialog, "runs-per-day");
+    runs.value = button.dataset.allow;
+    runs.focus();
+  } else return;
+  showStart();
+});
+
+/** Asks the form's machine for its models, for the model's list and the efforts. The form works without them. */
+async function listModels(): Promise<void> {
+  const machine = startText("machine");
+  let lists: ApproverModels = [];
+  try {
+    lists = await getJson<ApproverModels>(
+      `/api/routines/${encodeURIComponent(machine)}/models`,
+    );
+  } catch {
+    // Without the lists, the model is a text and the efforts are the usual ones.
+  }
+  if (startText("machine") !== machine) return;
+  models = lists.flatMap((list) => list.models);
+  startPart("#rs-models").innerHTML = models
+    .map((m) => `<option value="${esc(m.id)}"></option>`)
+    .join("");
+  showEfforts();
+}
+
+/** The rule of a routine's name, as the rename form shows it. */
+const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
 
 const renameDialog = dialog(
   "routine-rename-dialog",
@@ -165,8 +374,10 @@ const correctDialog = dialog(
 );
 
 /**
- * Opens "Start routine". After the start, `show` shows the keeper's
- * conversation where the caller wants it.
+ * Asks for a new routine: its machine, name, and task, and whether ama
+ * makes it from a schedule or a keeper builds it. `show` shows the
+ * conversation of the keeper that the server started, or the page of a
+ * routine that started without a keeper.
  */
 export function askStartRoutine(show: (address: string) => void): void {
   const machines = [...store.targets.values()].map((t) => t.info);
@@ -176,19 +387,22 @@ export function askStartRoutine(show: (address: string) => void): void {
         `<option value="${esc(m.label)}">${esc(m.label)}${m.status === "online" ? "" : ` (${esc(m.status)})`}</option>`,
     )
     .join("");
-  const name = field<HTMLInputElement>(startDialog, "name");
-  name.value = "";
-  hint.textContent = NAME_RULE;
-  for (const text of [
-    "task",
-    "schedule",
-    "by",
-    "domains",
-    "model",
-    "effort",
-    "late",
-  ])
+  // The lean profile first, then config.yaml's, each with its harness
+  // where the name does not say it.
+  field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
+    `<option value="${LEAN}">Claude Code, lean</option>`,
+    ...Object.entries(store.config?.profiles ?? {}).map(
+      ([name, { harness }]) =>
+        `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
+    ),
+  ].join("");
+  for (const text of ["name", "task", "schedule", "by", "domains"])
     field<HTMLInputElement>(startDialog, text).value = "";
+  given = startDefaults();
+  field<HTMLInputElement>(startDialog, "model").value = given.model;
+  // The effort's choices take a value that they do not list yet.
+  field<HTMLSelectElement>(startDialog, "effort").innerHTML =
+    `<option>${esc(given.effort)}</option>`;
   // The limits show as the routine would get them, so that none is news
   // to him later, and each is his to change.
   const fresh = store.config?.routines.fresh;
@@ -196,25 +410,32 @@ export function askStartRoutine(show: (address: string) => void): void {
     field<HTMLInputElement>(startDialog, limit).value = fresh
       ? String(fresh[key])
       : "";
+  (
+    startDialog.querySelector(
+      '[name="way"][value="schedule"]',
+    ) as HTMLInputElement
+  ).checked = true;
   field<HTMLInputElement>(startDialog, "trial").checked = true;
-  field<HTMLInputElement>(startDialog, "sandbox").checked = true;
-  showWay();
+  wantsSandbox = true;
   showRefusal("");
+  showStart();
+  void listModels();
   starting = show;
   startDialog.showModal();
-  name.focus();
+  field<HTMLInputElement>(startDialog, "name").focus();
 }
 
 /** The caller of the open "Start routine". */
 let starting: ((address: string) => void) | null = null;
 
-/** Why the machine did not make the routine, in the form, which stays open with what he typed. */
-function showRefusal(text: string): void {
-  const line = startDialog.querySelector("[data-refusal]") as HTMLElement;
+/** Why the routine did not start, in the form, which stays open with what he typed. The cursor goes to the field `at`. */
+function showRefusal(text: string, at?: string): void {
+  const line = startPart("[data-refusal]");
   line.textContent = text;
   line.hidden = text === "";
   // A small window scrolls the form, and the line is at its end.
   if (text) line.scrollIntoView({ block: "nearest" });
+  if (at) field<HTMLInputElement>(startDialog, at).focus();
 }
 
 startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
@@ -224,42 +445,46 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   // The form closes only once the machine made the routine: a refusal, as
   // of a schedule that is due too often, shows in it, next to what he typed.
   e.preventDefault();
-  const machine = field<HTMLSelectElement>(startDialog, "machine").value;
-  const name = field<HTMLInputElement>(startDialog, "name").value.trim();
+  const machine = startText("machine");
+  const name = startText("name");
   const bad = routineNameError(name);
-  if (bad) {
-    hint.textContent = bad;
-    return;
-  }
-  const schedule = startText("schedule");
-  const by = startText("by");
-  const task = startText("task");
-  if ((schedule !== null || by !== null) && task === null) {
-    // A routine without a keeper has only its task to go by.
-    field<HTMLTextAreaElement>(startDialog, "task").focus();
-    return;
-  }
-  const sandbox = field<HTMLInputElement>(startDialog, "sandbox").checked;
-  const body =
-    schedule === null && by === null
-      ? { sandbox, task }
-      : {
-          sandbox,
-          task,
-          schedule,
-          by,
-          late: startText("late"),
-          domains: (startText("domains") ?? "").split(/[\s,]+/).filter(Boolean),
-          trial: field<HTMLInputElement>(startDialog, "trial").checked,
-          model: startText("model"),
-          effort: startText("effort"),
-          // An empty field leaves its limit to the machine's routines.new.
-          limits: Object.fromEntries(
-            (Object.keys(ROUTINE_LIMITS) as RoutineLimit[])
-              .filter((limit) => startText(limit) !== null)
-              .map((limit) => [limit, Number(startText(limit))]),
-          ),
-        };
+  if (bad) return showRefusal(`The name: ${bad}`, "name");
+  const scheduled = startWay() === "schedule";
+  const task = startText("task") || null;
+  const sandbox = startChecked("sandbox");
+  if (scheduled && task === null)
+    return showRefusal(
+      "Say what a run does: without a keeper, the task is all that a run has.",
+      "task",
+    );
+  if (scheduled && !startText("schedule") && !startText("by"))
+    return showRefusal(
+      'Give a schedule, or a date and time under "Once, by".',
+      "schedule",
+    );
+  const body = scheduled
+    ? {
+        sandbox,
+        task,
+        schedule: startText("schedule") || null,
+        by: startText("by") || null,
+        domains: sandbox
+          ? startText("domains")
+              .split(/[\s,]+/)
+              .filter(Boolean)
+          : [],
+        trial: startChecked("trial"),
+        profile: startText("profile") || null,
+        model: startText("model") || null,
+        effort: startText("effort") || null,
+        // An empty field leaves its limit to the machine's routines.new.
+        limits: Object.fromEntries(
+          (Object.keys(ROUTINE_LIMITS) as RoutineLimit[])
+            .filter((limit) => startText(limit) !== "")
+            .map((limit) => [limit, Number(startText(limit))]),
+        ),
+      }
+    : { sandbox, task };
   const button = e.submitter as HTMLButtonElement;
   button.disabled = true;
   showRefusal("");

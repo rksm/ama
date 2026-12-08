@@ -843,24 +843,41 @@ async function sentNext(action: string) {
   return backend.sent.at(-1);
 }
 
-test("the palette's routine-start asks for the machine, a name, and the sandbox, and posts the start", async () => {
+test("the palette's routine-start asks for a name and who makes the routine, and with a keeper posts the start", async () => {
   await routinesPage();
   await press("M-x");
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
   await until(`document.getElementById("routine-start-dialog").open`);
-  // A name that createRoutine refuses keeps the form open with the rule.
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  // No field holds a placeholder: a default is a value, a hint a line.
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#routine-start-dialog [placeholder]").length`,
+    ),
+  ).toBe(0);
+  // The name's rule shows once a name breaks it, and RET keeps the form
+  // open with what is wrong.
+  expect(await js<boolean>(`${part("[data-hint]")}.hidden`)).toBe(true);
   await type("Tax");
+  await until(`${part("[data-hint]")}.textContent.includes("lowercase")`);
   await press("RET");
-  await until(
-    `document.querySelector("#routine-start-dialog [data-hint]").textContent.includes("lowercase")`,
-  );
+  await until(`${part("[data-refusal]")}.textContent.startsWith("The name: ")`);
   expect(
     await js<boolean>(`document.getElementById("routine-start-dialog").open`),
   ).toBe(true);
   await press("Backspace Backspace Backspace");
   await type("tax-papers");
+  expect(await js<boolean>(`${part("[data-hint]")}.hidden`)).toBe(true);
+  // With a keeper, the schedule's fields go, and the sentence above the
+  // buttons says what Start does.
+  await js(`${part('[name="way"][value="keeper"]')}.click()`);
+  expect(await js<boolean>(`${part("[data-scheduled]")}.disabled`)).toBe(true);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toBe(
+    "tax-papers's keeper starts on local and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.",
+  );
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
   await until(`location.pathname.includes("tax-papers-keeper")`);
@@ -871,50 +888,79 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
   });
 });
 
-test("a start with a schedule asks for the task, opens the schedule's fields, keeps a refused form open, and shows the routine without a keeper", async () => {
+test("a start from a schedule shows each constraint with its way out, keeps a refused form open, and shows the routine without a keeper", async () => {
   await routinesPage();
   await js(
     `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
   );
   await until(`document.getElementById("routine-start-dialog").open`);
-  const scheduled = `document.querySelector("#routine-start-dialog [data-scheduled]")`;
-  expect(await js<boolean>(`${scheduled}.disabled`)).toBe(true);
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  /** Puts text into a field as a paste would: the check's keys have no "*". */
+  const fill = (name: string, value: string) =>
+    js(
+      `(() => { const field = ${part(`[name="${name}"]`)}; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+    );
+  const shown = (selector: string) => js<boolean>(`!${part(selector)}.hidden`);
+  const value = (name: string) =>
+    js<string>(`${part(`[name="${name}"]`)}.value`);
+  // ama makes the routine from a schedule unless he picks a keeper, and
+  // the form says what it lacks.
+  expect(await js<boolean>(`${part("[data-scheduled]")}.disabled`)).toBe(false);
   await type("hn-brief");
-  // The schedule opens its fields, and needs the task.
-  await press("TAB TAB");
-  // The check's keys have no "*", so the lines go in as a paste would.
-  await js(
-    `(() => { const field = document.activeElement; field.value = "0 7 * * 1-5; 0 9 * * 0,6"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`,
-  );
-  expect(await js<boolean>(`${scheduled}.disabled`)).toBe(false);
   await press("RET");
   await until(
-    `document.activeElement === document.querySelector("#routine-start-dialog [name=task]")`,
+    `${part("[data-refusal]")}.textContent.startsWith("Say what a run does")`,
   );
+  expect(await js<string>(`document.activeElement.name`)).toBe("task");
   await type("Sum up Hacker News.");
-  await press("TAB TAB TAB");
-  // A refusal shows in the form, which stays open with what he typed.
-  await type("https://news.ycombinator.com");
+  // The limits and the runs' model show as the routine gets them.
+  expect(await value("runs-per-day")).toBe("12");
+  expect(await value("model")).toBe("sonnet");
+  expect(await value("effort")).toBe("low");
+  // A schedule that is due more often than the runs a day says so where
+  // the limit is, with the way past it.
+  await fill("schedule", "1h");
+  expect(await js<string>(`${part("[data-due]")}.textContent`)).toBe(
+    "24 runs a day",
+  );
+  expect(await js<string>(`${part("[data-over] span")}.textContent`)).toBe(
+    "1h is due 24 times a day, and the limit is 12 runs a day.",
+  );
+  await js(`${part("[data-allow]")}.click()`);
+  expect(await value("runs-per-day")).toBe("24");
+  expect(await shown("[data-over]")).toBe(false);
+  // Another harness than Claude Code has no sandbox, and runs its own
+  // model. Back on Claude Code, the form is as he left it.
+  await fill("profile", "codex");
+  expect(await shown("[data-harness]")).toBe(true);
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.disabled`)).toBe(true);
+  expect(await value("model")).toBe("");
+  await fill("profile", "");
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(true);
+  expect(await value("model")).toBe("sonnet");
+  // A host that is no name shows at its field, and the machine's refusal
+  // shows in the form, which stays open with what he typed.
+  await fill("schedule", "0 7 * * 1-5; 0 9 * * 0,6");
+  await fill("domains", "https://news.ycombinator.com");
+  expect(await js<string>(`${part("[data-host]")}.textContent`)).toStartWith(
+    "https://news.ycombinator.com is no host name",
+  );
+  await js(`${part('[name="domains"]')}.focus()`);
   await press("RET");
-  const refusal = `document.querySelector("#routine-start-dialog [data-refusal]")`;
-  await until(`!${refusal}.hidden`);
-  expect(await js<string>(`${refusal}.textContent`)).toBe(
-    "Could not start hn-brief: domains must be host names, such as api.example.com",
+  await until(
+    `${part("[data-refusal]")}.textContent === "Could not start hn-brief: domains must be host names, such as api.example.com"`,
   );
   expect(
     await js<boolean>(`document.getElementById("routine-start-dialog").open`),
   ).toBe(true);
-  expect(
-    await js<string>(
-      `document.querySelector("#routine-start-dialog [name=task]").value`,
-    ),
-  ).toBe("Sum up Hacker News.");
-  await js(
-    `document.querySelector("#routine-start-dialog [name=domains]").value = "news.ycombinator.com, hn.algolia.com"`,
+  expect(await value("task")).toBe("Sum up Hacker News.");
+  await fill("domains", "news.ycombinator.com hn.algolia.com");
+  expect(await shown("[data-host]")).toBe(false);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toBe(
+    "hn-brief runs at the cron times 0 7 * * 1-5; 0 9 * * 0,6 on local. Each run is on lean Claude Code with sonnet at low effort, in the sandbox, reaching news.ycombinator.com and hn.algolia.com, and on trial. Its limits: 24 runs a day, $5 a week, and $0.25 or 10 minutes a run.",
   );
-  const runs = `document.querySelector('#routine-start-dialog [name="runs-per-day"]')`;
-  expect(await js<string>(`${runs}.value`)).toBe("12");
-  await js(`${runs}.value = "24"`);
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
   await until(`location.pathname.endsWith("/routines/local/hn-brief")`);
@@ -932,9 +978,9 @@ test("a start with a schedule asks for the task, opens the schedule's fields, ke
           by: null,
           domains: ["news.ycombinator.com", "hn.algolia.com"],
           trial: true,
-          model: null,
-          effort: null,
-          // The form showed routines.new's limits, and he raised one.
+          profile: null,
+          model: "sonnet",
+          effort: "low",
           limits: {
             "runs-per-day": 24,
             "dollars-per-week": 5,

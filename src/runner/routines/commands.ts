@@ -54,6 +54,7 @@ import {
   sessionName,
   sessionPaths,
 } from "../paths.ts";
+import { withRoutineProfile } from "../profiles.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord, stopListener } from "../units.ts";
 import { tickWaits } from "../waits.ts";
@@ -179,7 +180,9 @@ export const USAGE = `Usage:
       Its ROUTINE.md gets the four limits and the runs' model and effort
       of routines.new in config.yaml: by default 12 runs a day, 5 dollars
       a week, 0.25 dollars a run, and 10 minutes a run. A limit's flag, M,
-      and E win over those, and P names the runs' profile. It refuses a
+      and E win over those. P names the runs' profile, which then runs its
+      own model and effort unless M and E name them; a profile of another
+      harness than Claude Code needs --no-sandbox. It refuses a
       schedule that is due more often than the runs a day, and names the
       --runs-per-day that allows it, as --every 1h needs 24. Each due time
       is a model call. --domains commits the hosts that its sandboxed runs
@@ -571,6 +574,19 @@ const COMMANDS: Record<string, Command> = {
         "--domains is for a routine in the sandbox: outside it, a run reaches every host",
       );
     const trial = !given["no-trial"];
+    // The sandbox is Claude Code's own (D13). Without this, the routine
+    // would be made, and its first run would break on its profile.
+    const profile = text(given.profile);
+    if (profile !== null) {
+      const profiles = withRoutineProfile(machineConfig(m.env).profiles);
+      const harness = profiles[profile]?.harness;
+      if (harness === undefined)
+        throw new UsageError(`config.yaml has no profile ${profile}`);
+      if (sandbox && harness !== "claude")
+        throw new UsageError(
+          `a sandboxed routine runs on Claude Code, and the profile ${profile} runs ${harness}: start it outside the sandbox, with --no-sandbox`,
+        );
+    }
     const fresh = { ...routinesConfig(m.env).fresh };
     for (const [flag, key] of Object.entries(ROUTINE_LIMITS)) {
       if (given[flag] === undefined) continue;
@@ -586,9 +602,11 @@ const COMMANDS: Record<string, Command> = {
         ...fresh,
         ...schedule,
         task,
-        profile: text(given.profile),
-        model: text(given.model) ?? fresh.model,
-        effort: text(given.effort) ?? fresh.effort,
+        profile,
+        // routines.new's model and effort are for the routines' own lean
+        // profile. Another profile runs its own, unless a flag names one.
+        model: text(given.model) ?? (profile === null ? fresh.model : null),
+        effort: text(given.effort) ?? (profile === null ? fresh.effort : null),
       },
       Date.now(),
     );
@@ -2021,15 +2039,18 @@ export function keeperChoice(values: Values, env: Env): AgentChoice {
   return agentChoice(values, routinesConfig(env).keeper);
 }
 
-/** The section routines of the machine's config.yaml, or its defaults without the file. */
-function routinesConfig(env: Env): Config["routines"] {
+/** The machine's config.yaml, or its defaults without the file. */
+function machineConfig(env: Env): Config {
   const file = configFile(env);
   try {
-    return readConfig(file).routines;
+    return readConfig(file);
   } catch (err) {
     throw new Error(`${file}: ${errorMessage(err)}`);
   }
 }
+
+/** The section routines of the machine's config.yaml. */
+const routinesConfig = (env: Env) => machineConfig(env).routines;
 
 /** A time in ms since 1970 or as a date. */
 function timeOf(value: string): number {

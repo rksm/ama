@@ -150,7 +150,9 @@ export interface NewRoutine {
     /** The hosts that its sandboxed runs reach. */
     domains: string[];
     trial: boolean;
-    /** The runs' model and effort, or null for those of routines.new. */
+    /** The runs' profile, or null for the routines' own lean one. */
+    profile: string | null;
+    /** The runs' model and effort, or null for those of routines.new, or of the profile that he named. */
     model: string | null;
     effort: string | null;
     /** Each limit that he set; routines.new of the machine's config.yaml has the others. */
@@ -312,6 +314,7 @@ export function machineRoutines(
       if (schedule === null)
         return keeperOf(target, args, JSON.stringify(values));
       const { every, cron, late, by, domains, trial, model, effort } = schedule;
+      const { profile } = schedule;
       // A flag's value is text.
       const limits = Object.fromEntries(
         Object.entries(schedule.limits).map(([k, v]) => [k, String(v)]),
@@ -327,6 +330,7 @@ export function machineRoutines(
           ...(by === null ? {} : { by }),
           ...(domains.length > 0 ? { domains: domains.join(",") } : {}),
           ...(trial ? {} : { "no-trial": true }),
+          ...(profile === null ? {} : { profile }),
           ...(model === null ? {} : { model }),
           ...(effort === null ? {} : { effort }),
           ...limits,
@@ -532,6 +536,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
     late = null,
     domains = [],
     trial = true,
+    profile = null,
     model = null,
     effort = null,
     limits = {},
@@ -553,7 +558,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
     if (!(typeof v === "number" && v > 0))
       return `${k} must be a number above 0`;
   }
-  for (const [key, value] of Object.entries({ late, model, effort }))
+  for (const [key, value] of Object.entries({ late, profile, model, effort }))
     if (value !== null && !isWord(value)) return `${key} must be ${WORD}`;
   const lines = (schedule ?? "")
     .split(/[;\n]/)
@@ -570,6 +575,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
       by,
       domains,
       trial,
+      profile: profile as string | null,
       model: model as string | null,
       effort: effort as string | null,
       limits: limits as Partial<Record<RoutineLimit, number>>,

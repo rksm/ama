@@ -97,6 +97,10 @@ test("create with a schedule makes the routine from its task without a keeper, a
   expect(await create("--every", "30m")).toBe(1);
   expect(await create("--every", "1d", "--runs-per-day", "many")).toBe(2);
   expect(await create("--runs-per-day", "24")).toBe(2);
+  // A profile that config.yaml lacks, and one of another harness than
+  // Claude Code in the sandbox, which only --no-sandbox allows.
+  expect(await create("--every", "1d", "--profile", "nope")).toBe(2);
+  expect(await create("--every", "1d", "--profile", "codex")).toBe(2);
   expect(await create("--every", "1d", "--cron", "0 7 * * *")).toBe(1);
   expect(await create("--by", "2020-01-01 08:00")).toBe(1);
   expect(await Bun.file(join(m.repo, "brief", "ROUTINE.md")).exists()).toBe(

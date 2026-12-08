@@ -611,3 +611,67 @@ export function runOf(
   }
   return undefined;
 }
+
+/** How often a time between runs, such as 1h, is due in a day, or null for cron lines, whose count the machine knows. */
+export function dueEachDay(schedule: string): number | null {
+  const [, n, unit] = /^(\d+)([smhd])$/.exec(schedule.trim()) ?? [];
+  const units: Record<string, number> = {
+    s: 1000,
+    m: 60_000,
+    h: 3_600_000,
+    d: DAY,
+  };
+  const ms = Number(n) * (units[unit ?? ""] ?? 0);
+  return ms > 0 ? Math.ceil(DAY / ms) : null;
+}
+
+/** What "Start routine" holds, as its fields have it. */
+export interface StartForm {
+  machine: string;
+  name: string;
+  /** From a schedule and the task, or with a keeper. */
+  way: "schedule" | "keeper";
+  schedule: string;
+  by: string;
+  /** The runs' profile as the form names it, such as "codex". */
+  profile: string;
+  model: string;
+  effort: string;
+  sandbox: boolean;
+  /** The hosts that its sandboxed runs reach. */
+  hosts: string[];
+  trial: boolean;
+  /** The four limits as typed: runs a day, dollars a week, dollars a run, minutes a run. */
+  limits: [string, string, string, string];
+}
+
+/**
+ * What Start does with the form, in a sentence or two: the form reads it
+ * back above its buttons, so that nothing about the new routine is news
+ * after the start. For a form that lacks something, it says what.
+ */
+export function startReadback(form: StartForm): string {
+  const name = form.name || "The routine";
+  if (form.way === "keeper")
+    return `${name}'s keeper starts on ${form.machine} and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.`;
+  if (!form.schedule && !form.by)
+    return 'Give a schedule, or a date and time under "Once, by".';
+  const cron = form.schedule && dueEachDay(form.schedule) === null;
+  const when = !form.schedule
+    ? `once, at ${form.by}`
+    : `${cron ? `at the cron times ${form.schedule}` : `every ${form.schedule}`}${form.by ? `, until its first run that is not quiet or ${form.by}` : ""}`;
+  const on = [
+    form.profile,
+    form.model && `with ${form.model}`,
+    form.effort && `at ${form.effort} effort`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const reach = !form.sandbox
+    ? "outside the sandbox with all your rights"
+    : form.hosts.length
+      ? `in the sandbox, reaching ${form.hosts.join(" and ")}`
+      : "in the sandbox, reaching no host";
+  const [runs, week, run, minutes] = form.limits;
+  return `${name} runs ${when} on ${form.machine}. Each run is on ${on}, ${reach}${form.trial ? ", and on trial" : ""}. Its limits: ${runs} runs a day, $${week} a week, and $${run} or ${minutes} minutes a run.`;
+}

@@ -289,6 +289,9 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await press("RET");
   await until(`document.getElementById("routine-start-dialog").open`);
   await type("chores");
+  await js(
+    `document.querySelector('#routine-start-dialog [name="way"][value="keeper"]').click()`,
+  );
   await press("RET");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(
