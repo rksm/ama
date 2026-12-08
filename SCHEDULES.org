@@ -136,19 +136,19 @@ ama wait --by 2h "Look at the deploy of storm."
 
 * Steps
 
-** DOING Step 1: clock schedules
+** DONE Step 1: clock schedules
 - Who: ~schedules-routines~, 2026-12-08
-- Result:
+- Result: Built in 6fb84680 (the settings, =schedule.ts=, the tick, the digest) and 50d1d971 (the pages, the fixture's morning-brief, the skills). Four review rounds (agy gemini-4-neon high, checked by codex) found real bugs, fixed in 428a721f, 67656574, and 9132edb9: a cron time in the hour that clocks skip in spring ran nowhere (the next time now walks from an hour earlier); ~tz:~ took offsets that Bun's TZ ignores (now only tz database names); the digest compared bare HH:MM and fired early across days (now the moment on the machine's day, and no 18:00 fallback once a routine names a time); a schedule edit kept the old next check (the record keeps ~plannedFor~, and ~replanned~ plans anew). Choices of mine: one skipped line per missed time, the oldest 20 of those too late one by one and the rest as one line; a time inside the grace that a newer one ran for is its own skipped line; a schedule change checks a failing routine at once; plain ~ama routine list~ stays as it was (the JSON and the pages show the schedule). Two times of one line inside the skipped hour run once (a ~lessismore~ note).
 
 - [X] ~cron:~, ~tz:~, and ~late:~ in =ROUTINE.md=, with their errors
 - [X] the tick: cron times, the 5 minutes, the grace, the pause, the retries, and the broken rule
 - [X] the digest in each routine's ~tz:~
 - [X] the routine's page, the overview, and ~ama routine~ show the schedule and the next times
 - [X] the keeper's and the run's skills
-- [ ] review-and-fix
+- [X] review-and-fix
 
-** TODO Step 2: once routines
-- Who: ~schedules-routines~
+** DOING Step 2: once routines
+- Who: ~schedules-routines~, 2026-12-08
 - Result:
 
 - [ ] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
