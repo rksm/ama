@@ -59,6 +59,7 @@ import {
 } from "../runner/record.ts";
 import type { AppSettings } from "../shared/app.ts";
 import { DEFAULT_TODO, type TodoWords, todoWords } from "../shared/org.ts";
+import { ROUTINE_LIMITS, type RoutineLimit } from "../view/routines.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -829,12 +830,6 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
         continue;
       }
       const words = { model: /^[\w.:/-]+$/, effort: /^\w+$/ };
-      const limits = {
-        "runs-per-day": "runsPerDay",
-        "dollars-per-week": "dollarsPerWeek",
-        "dollars-per-run": "dollarsPerRun",
-        "max-minutes": "maxMinutes",
-      } as const;
       for (const [k, w] of Object.entries(v)) {
         if (k === "model" || k === "effort") {
           if (w === null || (typeof w === "string" && words[k].test(w)))
@@ -843,9 +838,9 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
             problems.push(
               `routines.new.${k} must be one word or null, not ${JSON.stringify(w)}`,
             );
-        } else if (Object.hasOwn(limits, k)) {
+        } else if (Object.hasOwn(ROUTINE_LIMITS, k)) {
           if (typeof w === "number" && w > 0)
-            routines.fresh[limits[k as keyof typeof limits]] = w;
+            routines.fresh[ROUTINE_LIMITS[k as RoutineLimit]] = w;
           else
             problems.push(
               `routines.new.${k} must be a number above 0, not ${JSON.stringify(w)}`,

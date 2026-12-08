@@ -912,6 +912,9 @@ test("a start with a schedule asks for the task, opens the schedule's fields, ke
   await js(
     `document.querySelector("#routine-start-dialog [name=domains]").value = "news.ycombinator.com, hn.algolia.com"`,
   );
+  const runs = `document.querySelector('#routine-start-dialog [name="runs-per-day"]')`;
+  expect(await js<string>(`${runs}.value`)).toBe("12");
+  await js(`${runs}.value = "24"`);
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
   await until(`location.pathname.endsWith("/routines/local/hn-brief")`);
@@ -931,6 +934,13 @@ test("a start with a schedule asks for the task, opens the schedule's fields, ke
           trial: true,
           model: null,
           effort: null,
+          // The form showed routines.new's limits, and he raised one.
+          limits: {
+            "runs-per-day": 24,
+            "dollars-per-week": 5,
+            "dollars-per-run": 0.25,
+            "max-minutes": 10,
+          },
         },
       },
     ],

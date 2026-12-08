@@ -111,6 +111,19 @@ export interface RoutineSettings {
 }
 
 /** A routine's entry in the machine's SANDBOX.yaml (D10, P20). */
+/**
+ * The four limits of a routine (D27), by their names in ROUTINE.md, which
+ * are also the keys of routines.new in config.yaml, the flags of ama
+ * routine create, and the fields of "Start routine".
+ */
+export const ROUTINE_LIMITS = {
+  "runs-per-day": "runsPerDay",
+  "dollars-per-week": "dollarsPerWeek",
+  "dollars-per-run": "dollarsPerRun",
+  "max-minutes": "maxMinutes",
+} as const;
+export type RoutineLimit = keyof typeof ROUTINE_LIMITS;
+
 export interface SandboxEntry {
   /** False for `sandbox: off`: the runs have all of Robert's rights and may use any harness (D13). */
   sandbox: boolean;

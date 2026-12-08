@@ -257,6 +257,9 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     { ...brief, model: "son net" },
     { ...brief, late: "2 h" },
     { ...brief, trial: "no" },
+    { ...brief, limits: { "runs-per-day": 0 } },
+    { ...brief, limits: { "runs-per-day": null } },
+    { ...brief, limits: { "runs-a-day": 24 } },
     { sandbox: true, by: "2026-12-12 18:00" },
   ])
     expect(await status("storm/hn-brief/start", bad)).toBe(400);
@@ -266,6 +269,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       domains: ["news.ycombinator.com"],
       trial: false,
       model: "haiku",
+      limits: { "runs-per-day": 24, "dollars-per-week": 20 },
     })
   ).json()) as RoutinesJson & { keeper: string | null };
   expect(made.keeper).toBeNull();
@@ -364,6 +368,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
           trial: false,
           model: "haiku",
           effort: null,
+          limits: { "runs-per-day": 24, "dollars-per-week": 20 },
         },
       },
     ],
@@ -382,6 +387,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
           trial: true,
           model: null,
           effort: null,
+          limits: {},
         },
       },
     ],
@@ -400,6 +406,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
           trial: true,
           model: null,
           effort: null,
+          limits: {},
         },
       },
     ],
@@ -534,6 +541,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
         trial: false,
         model: "haiku",
         effort: null,
+        limits: { "runs-per-day": 24, "dollars-per-run": 0.5 },
       },
     }),
   ).toEqual({ keeper: null });
@@ -605,6 +613,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
       domains: "news.ycombinator.com,hn.algolia.com",
       "no-trial": true,
       model: "haiku",
+      "runs-per-day": "24",
+      "dollars-per-run": "0.5",
     }),
     "it is; wrong",
     "again",

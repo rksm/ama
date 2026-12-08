@@ -31,6 +31,7 @@ import {
   type LogEntry,
   logEntryText,
   type RemovedRoutine,
+  ROUTINE_LIMITS,
   type RoutineEvent,
   type RoutineRecord,
   type RoutineSettings,
@@ -165,7 +166,8 @@ export const USAGE = `Usage:
                      (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
                      [--by DATE-TIME] [--domains D,D...] [--no-sandbox]
                      [--no-trial] [--profile P] [--model M] [--effort E]
-                     [--format json]
+                     [--runs-per-day N] [--dollars-per-week N]
+                     [--dollars-per-run N] [--max-minutes N] [--format json]
       With a schedule, makes the routine without a keeper, and turns it
       on: a routine without a watch script, whose every due time wakes a
       run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
@@ -174,11 +176,13 @@ export const USAGE = `Usage:
       that may still run. --by "2026-12-12 18:00" makes a once routine,
       which ends after its first run that is not quiet; --by alone is a
       reminder that runs once at that time.
-      Its ROUTINE.md gets the limits and the runs' model and effort of
-      routines.new in config.yaml; M and E win over those, and P names the
-      runs' profile. It refuses a schedule that is due more often than
-      those runs per day: such a routine needs a watch script, which a
-      keeper builds. --domains commits the hosts that its sandboxed runs
+      Its ROUTINE.md gets the four limits and the runs' model and effort
+      of routines.new in config.yaml: by default 12 runs a day, 5 dollars
+      a week, 0.25 dollars a run, and 10 minutes a run. A limit's flag, M,
+      and E win over those, and P names the runs' profile. It refuses a
+      schedule that is due more often than the runs a day, and names the
+      --runs-per-day that allows it, as --every 1h needs 24. Each due time
+      is a model call. --domains commits the hosts that its sandboxed runs
       reach, such as news.ycombinator.com, as its entry in SANDBOX.yaml.
       It starts on trial, and with --no-trial off trial. ama routine keeper
       NAME gives it a keeper later.
@@ -431,6 +435,10 @@ const OPTIONS = {
   by: { type: "string" },
   domains: { type: "string" },
   "no-trial": { type: "boolean" },
+  "runs-per-day": { type: "string" },
+  "dollars-per-week": { type: "string" },
+  "dollars-per-run": { type: "string" },
+  "max-minutes": { type: "string" },
   stdin: { type: "boolean" },
   profile: { type: "string" },
   model: { type: "string" },
@@ -524,7 +532,13 @@ const COMMANDS: Record<string, Command> = {
       by: text(given.by),
     };
     if (schedule.every === null && cron.length === 0 && schedule.by === null) {
-      for (const flag of ["tz", "late", "domains", "no-trial"])
+      for (const flag of [
+        "tz",
+        "late",
+        "domains",
+        "no-trial",
+        ...Object.keys(ROUTINE_LIMITS),
+      ])
         if (given[flag] !== undefined)
           throw new UsageError(
             `--${flag} is for a routine with a schedule: give --every, --cron, or --by`,
@@ -557,7 +571,16 @@ const COMMANDS: Record<string, Command> = {
         "--domains is for a routine in the sandbox: outside it, a run reaches every host",
       );
     const trial = !given["no-trial"];
-    const fresh = routinesConfig(m.env).fresh;
+    const fresh = { ...routinesConfig(m.env).fresh };
+    for (const [flag, key] of Object.entries(ROUTINE_LIMITS)) {
+      if (given[flag] === undefined) continue;
+      const amount = Number(text(given[flag]) || Number.NaN);
+      if (!(amount > 0))
+        throw new UsageError(
+          `--${flag} must be a number above 0, not ${given[flag]}`,
+        );
+      fresh[key] = amount;
+    }
     const file = freshRoutineText(
       {
         ...fresh,
@@ -1943,6 +1966,10 @@ const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
   effort: "string",
   "no-sandbox": "boolean",
   "no-trial": "boolean",
+  "runs-per-day": "string",
+  "dollars-per-week": "string",
+  "dollars-per-run": "string",
+  "max-minutes": "string",
 };
 
 /** The values of create's flags in the JSON object `text`, as --stdin reads them. Throws a UsageError for anything else. */

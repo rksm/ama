@@ -375,8 +375,12 @@ test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, 
   ).toMatchObject({ once: true, every: 86_400_000 });
 
   expect(() => fresh({ every: "2h" })).not.toThrow();
+  // The refusal names the way to allow it, which then holds.
   expect(() => fresh({ every: "1h" })).toThrow(
-    "the schedule is due 24 times a day, above the 12 runs a day",
+    'the schedule is due 24 times a day, above the 12 runs a day that the routine gets: allow 24 with "Runs a day" in the form, or --runs-per-day 24, or change the schedule',
+  );
+  expect(fresh({ every: "1h", runsPerDay: 24 })).toContain(
+    "  runs-per-day: 24\n",
   );
   // The busiest day counts: 13 times on Saturdays only.
   expect(() => fresh({ every: null, cron: ["0 0-12 * * 6"] })).toThrow(

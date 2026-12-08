@@ -238,7 +238,7 @@ export interface FreshRoutine {
   profile: string | null;
   model: string | null;
   effort: string | null;
-  /** The four limits (D27), as routines.new of config.yaml names them. */
+  /** The four limits (D27): those of routines.new in config.yaml, or what Robert gave instead. */
   runsPerDay: number;
   dollarsPerWeek: number;
   dollarsPerRun: number;
@@ -250,8 +250,8 @@ export interface FreshRoutine {
  * wakes a run (scheduleEvent): the settings that a keeper would write, and
  * the task as the instructions. Throws what is wrong with a value, for a
  * deadline that has passed at `now`, and for a schedule that is due more
- * often than runsPerDay: each due time is a model call, so a routine that
- * checks more often needs a watch script and its gate.
+ * often than runsPerDay, with the way to allow it: each due time is a
+ * model call, and past the limit the routine's runs would wait each day.
  */
 export function freshRoutineText(given: FreshRoutine, now: number): string {
   // Each of these is one word, so that none adds a line to the settings.
@@ -310,7 +310,7 @@ Tell Robert the result with \`ama routine tell\`, unless the lines above name an
   const perDay = busiestDay(read, now);
   if (perDay > given.runsPerDay)
     throw new Error(
-      `the schedule is due ${perDay} times a day, above the ${given.runsPerDay} runs a day of routines.new in config.yaml: a routine that checks more often needs a watch script, which a keeper builds`,
+      `the schedule is due ${perDay} times a day, above the ${given.runsPerDay} runs a day that the routine gets: allow ${perDay} with "Runs a day" in the form, or --runs-per-day ${perDay}, or change the schedule`,
     );
   return text;
 }

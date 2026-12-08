@@ -16,6 +16,8 @@ import {
   isCommitId,
   type ModelEffort,
   type RemovedRoutine,
+  ROUTINE_LIMITS,
+  type RoutineLimit,
   type RoutineView,
   routineNameError,
   runAgentId,
@@ -151,6 +153,8 @@ export interface NewRoutine {
     /** The runs' model and effort, or null for those of routines.new. */
     model: string | null;
     effort: string | null;
+    /** Each limit that he set; routines.new of the machine's config.yaml has the others. */
+    limits: Partial<Record<RoutineLimit, number>>;
   } | null;
 }
 
@@ -308,6 +312,10 @@ export function machineRoutines(
       if (schedule === null)
         return keeperOf(target, args, JSON.stringify(values));
       const { every, cron, late, by, domains, trial, model, effort } = schedule;
+      // A flag's value is text.
+      const limits = Object.fromEntries(
+        Object.entries(schedule.limits).map(([k, v]) => [k, String(v)]),
+      );
       await routine(
         target,
         args,
@@ -321,6 +329,7 @@ export function machineRoutines(
           ...(trial ? {} : { "no-trial": true }),
           ...(model === null ? {} : { model }),
           ...(effort === null ? {} : { effort }),
+          ...limits,
         }),
       );
       return { keeper: null };
@@ -525,6 +534,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
     trial = true,
     model = null,
     effort = null,
+    limits = {},
   } = body;
   if (
     !Array.isArray(domains) ||
@@ -536,6 +546,13 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   if (domains.length > 0 && !sandbox)
     return "domains are for a routine in the sandbox";
   if (typeof trial !== "boolean") return "trial must be true or false";
+  if (limits === null || typeof limits !== "object" || Array.isArray(limits))
+    return "limits must hold limits, such as runs-per-day: 24";
+  for (const [k, v] of Object.entries(limits)) {
+    if (!Object.hasOwn(ROUTINE_LIMITS, k)) return `no limit: ${k}`;
+    if (!(typeof v === "number" && v > 0))
+      return `${k} must be a number above 0`;
+  }
   for (const [key, value] of Object.entries({ late, model, effort }))
     if (value !== null && !isWord(value)) return `${key} must be ${WORD}`;
   const lines = (schedule ?? "")
@@ -555,6 +572,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
       trial,
       model: model as string | null,
       effort: effort as string | null,
+      limits: limits as Partial<Record<RoutineLimit, number>>,
     },
   };
 }

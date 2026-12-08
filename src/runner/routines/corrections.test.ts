@@ -95,6 +95,8 @@ test("create with a schedule makes the routine from its task without a keeper, a
   expect(await create("--no-trial")).toBe(2);
   expect(await create("--late", "2h")).toBe(2);
   expect(await create("--every", "30m")).toBe(1);
+  expect(await create("--every", "1d", "--runs-per-day", "many")).toBe(2);
+  expect(await create("--runs-per-day", "24")).toBe(2);
   expect(await create("--every", "1d", "--cron", "0 7 * * *")).toBe(1);
   expect(await create("--by", "2020-01-01 08:00")).toBe(1);
   expect(await Bun.file(join(m.repo, "brief", "ROUTINE.md")).exists()).toBe(
@@ -110,6 +112,8 @@ test("create with a schedule makes the routine from its task without a keeper, a
       "--model",
       "haiku",
       "--no-trial",
+      "--dollars-per-week",
+      "20",
     ),
   ).toBe(0);
   expect(await sandbox()).toBe(
@@ -117,6 +121,10 @@ test("create with a schedule makes the routine from its task without a keeper, a
   );
   const file = await Bun.file(join(m.repo, "brief", "ROUTINE.md")).text();
   expect(file).toContain("every: 1d\nrun:\n  model: haiku\n  effort: low\n");
+  // A limit's flag wins over routines.new, which has the others.
+  expect(file).toContain(
+    "budget:\n  runs-per-day: 12\n  dollars-per-week: 20\n  dollars-per-run: 0.25\n",
+  );
   expect(file).toContain("\n---\n\nSum up HN.\n");
   expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
   expect(await git(m.repo, ["log", "--format=%s", "-2"], m.env)).toBe(

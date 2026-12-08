@@ -20,6 +20,8 @@
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  ROUTINE_LIMITS,
+  type RoutineLimit,
   type RoutineView,
   routineAddress,
   routineNameError,
@@ -79,6 +81,13 @@ const startDialog = dialog(
       <label>Model <input type="text" name="model" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
       <label>Effort <input type="text" name="effort" placeholder="routines.new's" spellcheck="false" autocomplete="off" /></label>
       <label>Late by <input type="text" name="late" title="How late a missed cron time may still run, such as 2h. Without it, 5 minutes." placeholder="5m, or such as 2h" spellcheck="false" autocomplete="off" /></label>
+    </div>
+    <p class="muted">Its limits, as routines.new in config.yaml has them. A schedule may be due at most "Runs a day" times a day: 1h needs 24.</p>
+    <div class="agent-fields">
+      <label>Runs a day <input type="text" name="runs-per-day" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+      <label>Dollars a week <input type="text" name="dollars-per-week" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+      <label>Dollars a run <input type="text" name="dollars-per-run" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
+      <label>Minutes a run <input type="text" name="max-minutes" inputmode="decimal" spellcheck="false" autocomplete="off" /></label>
     </div>
     <label class="check"><input type="checkbox" name="trial" checked /> Starts on trial: each outside action asks you first</label>
   </fieldset>
@@ -180,6 +189,13 @@ export function askStartRoutine(show: (address: string) => void): void {
     "late",
   ])
     field<HTMLInputElement>(startDialog, text).value = "";
+  // The limits show as the routine would get them, so that none is news
+  // to him later, and each is his to change.
+  const fresh = store.config?.routines.fresh;
+  for (const [limit, key] of Object.entries(ROUTINE_LIMITS))
+    field<HTMLInputElement>(startDialog, limit).value = fresh
+      ? String(fresh[key])
+      : "";
   field<HTMLInputElement>(startDialog, "trial").checked = true;
   field<HTMLInputElement>(startDialog, "sandbox").checked = true;
   showWay();
@@ -237,6 +253,12 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
           trial: field<HTMLInputElement>(startDialog, "trial").checked,
           model: startText("model"),
           effort: startText("effort"),
+          // An empty field leaves its limit to the machine's routines.new.
+          limits: Object.fromEntries(
+            (Object.keys(ROUTINE_LIMITS) as RoutineLimit[])
+              .filter((limit) => startText(limit) !== null)
+              .map((limit) => [limit, Number(startText(limit))]),
+          ),
         };
   const button = e.submitter as HTMLButtonElement;
   button.disabled = true;
