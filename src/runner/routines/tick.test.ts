@@ -502,6 +502,11 @@ test("a once routine waits on after a quiet run, ends after another, and turns o
     nextCheck: null,
     waiting: [],
   });
+  // Later ticks only stop its listener, and write nothing.
+  const file = join(ctx.state, "routine.json");
+  const written = (await stat(file)).mtimeMs;
+  await tickRoutine(m, "bike-watch", seams);
+  expect((await stat(file)).mtimeMs).toBe(written);
   expect((await readLines<LogEntry>(ctx.state, LOG)).at(-1)).toMatchObject({
     kind: "ended",
     reason: "run 2 ended done",

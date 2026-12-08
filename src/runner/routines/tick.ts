@@ -100,6 +100,7 @@ import {
   LOG,
   listRecords,
   readRoutineRecord,
+  readRun,
   readRuns,
   readSeen,
   routineStateDir,
@@ -333,6 +334,8 @@ async function tickOn(
 ): Promise<void> {
   const name = ctx.name;
   let record = first;
+  // The record as the tick found it, before the steps change it in place.
+  const onDisk = JSON.stringify(first);
   const now = Date.now();
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
@@ -390,18 +393,20 @@ async function tickOn(
       : atStart;
   await fromBook();
   // An ended once routine waits for Robert to turn it on again (S13): no
-  // listener, check, or run. Its newest run's cost still counts, and keep
-  // still forgets its runs' agents.
+  // listener, check, or run, and no write when nothing changed. Only its
+  // newest run's cost counts, until countRun has priced it.
+  // lessismore: keep forgets no agents of an ended routine's runs. Revisit
+  // when ended routines pile up.
   if (record.ended) {
-    // The end goes to disk first: a listener that does not stop must not
-    // close the run again at the next tick.
-    await writeRoutineRecord(ctx.state, record);
-    await seams.stopListener(ctx);
-    if (settings) {
+    const newest =
+      record.runs > 0 ? await readRun(ctx.state, record.runs) : null;
+    if (settings && newest?.dollars === null)
       record = await checkLimits(ctx, record, settings, now);
-      await forgetRuns(ctx, settings, record, now);
-    }
-    await writeRoutineRecord(ctx.state, record);
+    // Before the listener stops, which may fail: a run that closed must
+    // not close again, and log the end again, at the next tick.
+    if (JSON.stringify(record) !== onDisk)
+      await writeRoutineRecord(ctx.state, record);
+    await seams.stopListener(ctx);
     return;
   }
   if (!settings) {
@@ -755,24 +760,15 @@ async function tickOn(
     );
   }
 
-  await forgetRuns(ctx, settings, record, now);
-}
-
-/** Forgets the agents of the routine's closed runs that keep lets go (D24). */
-async function forgetRuns(
-  ctx: RoutineContext,
-  settings: RoutineSettings,
-  record: RoutineRecord,
-  now: number,
-): Promise<void> {
   // lessismore: reads every run's file at each tick of a routine with
   // keep. Revisit when a routine has thousands of runs.
-  if (Object.keys(settings.keep).length === 0) return;
-  // The agents of the runs from before a move stay on their machine.
-  const own = (await readRuns(ctx.state, Infinity)).filter(
-    (r) => runMachine(record, r.n) === null,
-  );
-  await forgetOldRuns(ctx, settings, own, now);
+  if (Object.keys(settings.keep).length > 0) {
+    // The agents of the runs from before a move stay on their machine.
+    const own = (await readRuns(ctx.state, Infinity)).filter(
+      (r) => runMachine(record, r.n) === null,
+    );
+    await forgetOldRuns(ctx, settings, own, now);
+  }
 }
 
 /** The schedule of a routine as the record keeps it, to see a change. */
