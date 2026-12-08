@@ -130,6 +130,7 @@ const startDialog = dialog(
       </div>
       <p class="rs-hint">A profile of config.yaml, as an agent's. The lean ones are the routines' own: Claude Code or Codex without your instructions file, skills, plugins, hooks, and MCP servers, so a run costs less.</p>
       <p class="rs-warn" data-harness hidden></p>
+      <p class="rs-warn" data-model hidden></p>
     </div>
     <span id="rs-limits">Limits</span>
     <div>
@@ -221,8 +222,8 @@ function showProfiles(also: string = LEAN): void {
 let given = { model: "", effort: "" };
 /** Whether he wants the sandbox, also while a harness that has none holds the switch off. */
 let wantsSandbox = true;
-/** The machine's models with their efforts, as far as it listed them. */
-let models: { id: string; efforts: string[] }[] = [];
+/** The machine's models by harness, with their efforts, as far as it listed them. */
+let lists: ApproverModels = [];
 
 /** The model and the effort that a run on the form's profile gets without a word from him: routines.new's on the lean profile, else the profile's own. */
 function startDefaults(): { model: string; effort: string } {
@@ -232,11 +233,26 @@ function startDefaults(): { model: string; effort: string } {
     : { model: "", effort: "" };
 }
 
+/** The listed models of the form's harness: one without a list has none, and its model is a text. */
+function harnessModels(): ApproverModels[number]["models"] {
+  return lists.find((l) => l.program === startHarness())?.models ?? [];
+}
+
+/** Fills the model's list with the models of the form's harness, since a run on another harness's model fails. */
+function showModels(): void {
+  startPart("#rs-models").innerHTML = harnessModels()
+    .map((m) => `<option value="${esc(m.id)}"></option>`)
+    .join("");
+  showEfforts();
+}
+
 /** Fills the effort's choices with those of the form's model, and keeps the chosen one. */
 function showEfforts(): void {
   const select = field<HTMLSelectElement>(startDialog, "effort");
   const chosen = select.value;
-  const known = models.find((m) => m.id === startText("model"))?.efforts;
+  const known = harnessModels().find(
+    (m) => m.id === startText("model"),
+  )?.efforts;
   const efforts = known?.length
     ? known
     : ["low", "medium", "high", "xhigh", "max"];
@@ -280,7 +296,15 @@ function showStart(): void {
   sandbox.checked = harness === "claude" && wantsSandbox;
   const outside = startPart("[data-harness]");
   outside.hidden = harness === "claude";
-  outside.textContent = `The sandbox is Claude Code's own, so a run on ${harness} starts outside it, with all your rights.`;
+  outside.textContent = `The sandbox is Claude Code's own, so a run on ${harness} starts outside it, with all your rights. It asks you nothing: the trial, the commands of may, and the dollars a run hold on Claude Code only.`;
+  // A model that only another harness lists fails the run at its start.
+  const model = startText("model");
+  const theirs = harnessModels().some((m) => m.id === model)
+    ? undefined
+    : lists.find((l) => l.models.some((m) => m.id === model))?.program;
+  const wrong = startPart("[data-model]");
+  wrong.hidden = !scheduled || theirs === undefined;
+  wrong.textContent = `${model} is a model of ${theirs}, and this profile runs ${harness}: such a run fails at its start. Pick a profile on ${theirs}, or another model.`;
   startPart("[data-hosts]").hidden = !sandbox.checked || !scheduled;
   startPart("[data-outside]").hidden = sandbox.checked;
 
@@ -362,6 +386,7 @@ field(startDialog, "profile").addEventListener("change", () => {
     if (input.value === given[name]) input.value = next[name];
   }
   given = next;
+  showModels();
   showStart();
 });
 field(startDialog, "machine").addEventListener("change", () => {
@@ -384,20 +409,18 @@ startDialog.addEventListener("click", (e) => {
 /** Asks the form's machine for its models, for the model's list and the efforts. The form works without them. */
 async function listModels(): Promise<void> {
   const machine = startText("machine");
-  let lists: ApproverModels = [];
+  let answer: ApproverModels = [];
   try {
-    lists = await getJson<ApproverModels>(
+    answer = await getJson<ApproverModels>(
       `/api/routines/${encodeURIComponent(machine)}/models`,
     );
   } catch {
     // Without the lists, the model is a text and the efforts are the usual ones.
   }
   if (startText("machine") !== machine) return;
-  models = lists.flatMap((list) => list.models);
-  startPart("#rs-models").innerHTML = models
-    .map((m) => `<option value="${esc(m.id)}"></option>`)
-    .join("");
-  showEfforts();
+  lists = answer;
+  showModels();
+  showStart();
 }
 
 /** The rule of a routine's name, as the rename form shows it. */

@@ -1213,6 +1213,8 @@ test("a run's first prompt holds the skill routine, without its front matter", (
   expect(text).toStartWith(`You are run 3 of the routine bike-watch`);
   expect(text).toContain("# A run of a routine");
   expect(text).toContain("ama routine tell bike-ad-4711 --file notes/tell.md");
+  // It holds on every harness: Codex, which has only the shell, once asked Robert for it.
+  expect(text).toContain("Never ask Robert whether you may run a command");
   expect(text).toContain('"title": "Cube"');
   expect(text).not.toContain("description:");
 });

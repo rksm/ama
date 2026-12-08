@@ -937,6 +937,22 @@ test("a start from a schedule shows each constraint with its way out, keeps a re
   expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
   expect(await js<boolean>(`${part('[name="sandbox"]')}.disabled`)).toBe(true);
   expect(await value("model")).toBe("");
+  // The model's list is the harness's own, and a model that only another
+  // harness lists warns, since such a run fails at its start.
+  const listed = () =>
+    js<string[]>(`[...${part("#rs-models")}.options].map((o) => o.value)`);
+  expect(await listed()).toEqual([]);
+  await fill("model", "opus");
+  expect(await js<string>(`${part("[data-model]")}.textContent`)).toBe(
+    "opus is a model of claude, and this profile runs codex: such a run fails at its start. Pick a profile on claude, or another model.",
+  );
+  expect(await shown("[data-model]")).toBe(true);
+  await fill("profile", "claude");
+  expect(await shown("[data-model]")).toBe(false);
+  expect(await listed()).toEqual(["opus"]);
+  await fill("profile", "codex");
+  await fill("model", "");
+  expect(await shown("[data-model]")).toBe(false);
   // The routines' own lean profiles come first, and Codex's is as codex here.
   expect(
     await js<string[]>(
