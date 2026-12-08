@@ -486,16 +486,6 @@
   #agents tr.group.folded + tr.group.folded td {
     padding-top: 0;
   }
-  /* When every group is folded, no agent rows show under the table's column
-     names, so hide the agent header and start the folded list flush. */
-  #agents:has(tr.group.folded):not(:has(tr.agent)) thead {
-    display: none;
-  }
-  #agents:has(tr.group.folded):not(:has(tr.agent))
-    tr.group.folded:first-child
-    td {
-    padding-top: 0;
-  }
   .heading .group-toggle {
     gap: 1ch;
     padding-left: 2ch;
