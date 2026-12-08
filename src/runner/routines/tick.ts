@@ -336,13 +336,13 @@ async function tickOn(
   const now = Date.now();
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
-  const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
+  const atStart = await readRoutineAtHead(m.repo, name, ctx.env);
   // Resolve expired pause and silent timers first so every step sees the
   // routine's current mode.
   const paused = isPaused(record, now);
   if (record.paused && !paused) {
     record.paused = null;
-    record.nextCheck = afterPause(record.nextCheck, settings, now);
+    record.nextCheck = afterPause(record.nextCheck, atStart.settings, now);
   }
   const silent = isSilent(record, now);
   if (record.silent && !silent) record.silent = null;
@@ -371,10 +371,23 @@ async function tickOn(
   // 1. The open run. A problem with it stops no check.
   const openAtStart = record.openRun;
   try {
-    record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
+    record = await lookAtRun(
+      ctx,
+      record,
+      atStart.settings,
+      sandbox,
+      seams,
+      now,
+    );
   } catch (err) {
     ctx.problems.push(`run ${record.openRun}: ${errorMessage(err)}`);
   }
+  // A run that closed may have committed new settings, such as a later
+  // by:, which hold from here on.
+  const { settings, error } =
+    openAtStart !== null && record.openRun === null
+      ? await readRoutineAtHead(m.repo, name, ctx.env)
+      : atStart;
   await fromBook();
   // An ended once routine waits for Robert to turn it on again (S13): no
   // listener, check, or run. Its newest run's cost still counts, and keep
@@ -652,13 +665,10 @@ async function tickOn(
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
   }
   // A once routine's deadline wakes one run past the triage, however late
-  // (S15, S17). A run that is open goes first; it may end the routine, or
-  // move by:, which the tick reads at its start: so a run that closed in
-  // this tick holds the deadline to the next one.
+  // (S15, S17). A run that is open goes first; it may end the routine.
   if (
     settings.by !== null &&
     now >= settings.by &&
-    openAtStart === null &&
     record.openRun === null &&
     !deadlineWaits(record)
   ) {

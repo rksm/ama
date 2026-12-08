@@ -251,7 +251,7 @@ export function openRoutine(
       const r = view.record;
       if (!r) return "";
       if (r.ended)
-        return `<p class="notice mode-paused"><b>Ended ${esc(clock(r.ended.at, now))}:</b> ${esc(r.ended.reason)}. Nothing runs. Give it a by: in the future, and turn it on again.</p>`;
+        return `<p class="notice mode-paused"><b>Ended ${esc(clock(r.ended.at, now))}:</b> ${esc(r.ended.reason)}. ${r.openRun !== null ? `Run ${r.openRun}, a correction, is open; once it ends, give` : "Nothing runs. Give"} it a by: in the future, and turn it on again.</p>`;
       if (isPaused(r, now)) {
         const until =
           r.paused?.until != null

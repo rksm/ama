@@ -544,8 +544,8 @@ test("at its deadline a once routine gets one run with a deadline event, after t
     await tickRoutine(m, "bike-watch", seams);
     expect((await record()).waiting).toEqual([]);
     // Three hours late, with run 1 still open: the run goes first, and
-    // when it ends quiet, the next tick's deadline event waits for its
-    // run, which the batch does not hold.
+    // when it ends quiet, the deadline's event waits for its run, which
+    // the batch does not hold.
     setSystemTime(new Date(start + 5 * 3_600_000));
     await writeRun(ctx.state, {
       n: 1,
@@ -559,8 +559,6 @@ test("at its deadline a once routine gets one run with a deadline event, after t
       openRun: 1,
       runs: 1,
     });
-    await tickRoutine(m, "bike-watch", seams);
-    expect((await record()).waiting).toEqual([]);
     await tickRoutine(m, "bike-watch", seams);
     const [deadline] = (await record()).waiting;
     expect(deadline).toMatchObject({

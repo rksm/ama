@@ -764,7 +764,7 @@ const COMMANDS: Record<string, Command> = {
     const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
     if (!(await readRoutineRecord(ctx.state))) return turnOn(m, name);
-    return change(m, name, "resume", async (r, now) => {
+    return change(m, name, "resume", async (r) => {
       const wasEnded = r.ended != null;
       // An ended once routine turns on again with its folder as it is, as
       // a new routine does, and keeps its seen-list (S16). A correction's
@@ -780,6 +780,8 @@ const COMMANDS: Record<string, Command> = {
           },
         );
       const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+      // The commit may have waited for the repo's lock.
+      const now = Date.now();
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
       if (!wasEnded && !wasPaused && !wasSilent)
