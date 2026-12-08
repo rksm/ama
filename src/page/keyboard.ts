@@ -1572,11 +1572,19 @@ function pushMark(field: TextField, at: number, active = true): void {
 /**
  * Sets the mark where text goes in, without the region, as Emacs's yank
  * does, so C-x C-x and C-u C-SPC go back there. The input listener below
- * keeps the mark at the start of the inserted text. For a paste and an
- * accepted Copilot suggestion.
+ * keeps the mark at the start of the inserted text.
  */
-export function markInsertion(field: TextField): void {
-  if (savedEmacsSelection()) pushMark(field, field.selectionStart ?? 0, false);
+export function markInsertion(
+  field: TextField,
+  at = field.selectionStart ?? 0,
+): void {
+  if (!savedEmacsSelection() || field.readOnly || field.disabled) return;
+  const old = marksOf(field);
+  if (old && old.marks[0] === at) {
+    old.active = false;
+    return;
+  }
+  pushMark(field, at, false);
 }
 
 // Each paste reaches its field as a paste event first: C-v, the browser's

@@ -2120,7 +2120,7 @@ Without ~emacs-selection~ in =config.yaml=, the page has no mark. So =C-w= and =
 - =C-SPC= and =C-@= set the mark at the cursor and push the old mark onto the ring (~set-mark-command~). Pressed again where they set it, they turn the region off.
 - While the mark is active, the selection runs from the mark to the cursor. These keys then select: the moves above, the arrows, =Home=, =End=, =C-←= and =C-→= (by words, as =M-b= and =M-f=), and =C-Home= and =C-End= (as =M-<= and =M->=).
 - =M-@=, =M-l=, =M-h=, =C-x h=, and the expand and the contract of the selection activate no mark. A move after them ends the selection, as in a browser: =←= goes to its start and =→= to its end. Only =C-SPC= and =C-x C-x= start the region. While the mark is active, they put it at the start of what they select, or at its end for an expand, so the moves after them go on selecting.
-- A paste, also by =C-y=, and an accepted Copilot suggestion set the mark at the start of the inserted text, without the region, as Emacs's =C-y= does. So =C-x C-x= selects that text.
+- Inserting text into the field — a paste (also by =C-y=), an accepted Copilot suggestion, a completion pick, a snippet, a link (=insert-conversation=, =insert-note-links=), today's date, a recommended reply, a history prompt, an attachment placeholder, or a quote (=w >=) — sets the mark at the start of the inserted text, without the region, as Emacs's =C-y= does. So =C-u C-SPC= jumps back there and =C-x C-x= selects that text.
 - =C-u C-SPC= and =C-u C-@= jump to the mark and take the next mark off the ring (~pop-to-mark-command~).
 - =C-x C-x= swaps the cursor and the mark and selects the region (~exchange-point-and-mark~).
 - With an active mark, =C-g= drops the region, and only then leaves the field.

@@ -2765,6 +2765,38 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await selection()).toEqual([13, 13, "forward"]);
     await press("C-x C-x");
     expect(await selection()).toEqual([0, 13, "backward"]);
+    // Inserting an agent link (C-x i) or a date sets the mark before the
+    // insertion, so C-u C-SPC jumps back there.
+    await press("C-g");
+    await at(2);
+    const beforeLink = await value();
+    await press("C-x i");
+    await waitFor(
+      () => js<boolean>(`document.querySelector("#palette")?.open === true`),
+      "insert-conversation palette",
+    );
+    await press("RET");
+    await waitFor(
+      async () => (await value()).length > beforeLink.length,
+      "inserted agent link",
+    );
+    const afterLink = (await value()).length - beforeLink.length;
+    expect((await selection()).slice(0, 2)).toEqual([
+      2 + afterLink,
+      2 + afterLink,
+    ]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
+    await press("M-x");
+    await type("edit-insert-date");
+    await press("RET");
+    await waitFor(
+      async () => (await value()).length === beforeLink.length + afterLink + 10,
+      "inserted date",
+    );
+    expect((await selection()).slice(0, 2)).toEqual([12, 12]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
