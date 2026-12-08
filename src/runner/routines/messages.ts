@@ -55,6 +55,8 @@ import {
 import {
   type Delivery,
   dayOf,
+  isPaused,
+  isSilent,
   type LogEntry,
   logAddress,
   type Named,
@@ -186,10 +188,11 @@ export async function tellRobert(
     await settleUnknown(ctx.session, ctx.env, lines, now);
     const decisions = lines.filter(isDecision);
     const failed = failedSends(lines);
+    const record = await readRoutineRecord(ctx.state);
     // The routine's names over time: a key that it used under a former
     // name counts as used.
     const own: Named = {
-      ...(await readRoutineRecord(ctx.state)),
+      ...record,
       name: ctx.name,
     };
     // A run fails once, also when the tick takes it again after a crash.
@@ -223,9 +226,11 @@ export async function tellRobert(
         countsToLimit(d) &&
         dayOf(d.at) === dayOf(now),
     ).length;
-    const to =
-      (message.why === "tell" && settings?.tell.at === "digest") ||
-      (!atOnce && sentToday >= post.settings.messagesPerDay)
+    const silenced = isSilent(record, now) || isPaused(record, now);
+    const to = silenced
+      ? "none"
+      : (message.why === "tell" && settings?.tell.at === "digest") ||
+          (!atOnce && sentToday >= post.settings.messagesPerDay)
         ? "digest"
         : post.send
           ? "chat"
@@ -245,7 +250,7 @@ export async function tellRobert(
       await logTold(
         ctx.state,
         decision,
-        to === "digest" ? "digest" : "not-sent",
+        silenced ? "silenced" : to === "digest" ? "digest" : "not-sent",
       );
       return;
     }
@@ -374,10 +379,11 @@ export async function sendDigest(
   const routines: { name: string; state: string }[] = [];
   let time = "";
   for (const name of await listRecords(m.session, m.env)) {
-    routines.push({
-      name,
-      state: routineStateDir(m.session, name, m.env),
-    });
+    const state = routineStateDir(m.session, name, m.env);
+    const record = await readRoutineRecord(state);
+    // Silent and paused routines send no external notifications, digests too.
+    if (isSilent(record, now) || isPaused(record, now)) continue;
+    routines.push({ name, state });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
     const named = settings?.tell.at === "digest" ? settings.tell.time : "";

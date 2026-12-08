@@ -33,6 +33,8 @@ import {
   EVENTS_LISTED,
   type EventLine,
   type EventRow,
+  isPaused,
+  isSilent,
   keeperId,
   missingLimits,
   overNote,
@@ -189,13 +191,14 @@ export function openRoutine(
       }
       find("state").innerHTML = `${stateBadge(view)} · ${esc(view.machine)}`;
       const pause = find("pause");
+      const now = Date.now();
       const verb = !view.record
         ? "turn on"
-        : view.record.paused
+        : isPaused(view.record, now) || isSilent(view.record, now)
           ? "resume"
-          : "pause";
+          : "pause / silent";
       pause.innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
-      body.innerHTML = page(view, Date.now());
+      body.innerHTML = page(view, now);
       showCommandKeys();
       updateSelection();
     }
@@ -225,6 +228,7 @@ export function openRoutine(
     function page(view: RoutineView, now: number): string {
       return [
         settings(view),
+        modeBanner(view, now),
         trial(view, now),
         limitsLine(view),
         approver(view),
@@ -237,6 +241,30 @@ export function openRoutine(
         files(view),
         keeper(view),
       ].join("");
+    }
+
+    function modeBanner(view: RoutineView, now: number): string {
+      const r = view.record;
+      if (!r) return "";
+      if (isPaused(r, now)) {
+        const until =
+          r.paused?.until != null
+            ? ` until ${esc(clock(r.paused.until, now))}`
+            : "";
+        return `<p class="notice mode-paused"><b>Paused${until}:</b> nothing runs — watch scripts and listeners are stopped, and no runs or external notifications happen.</p>`;
+      }
+      if (isSilent(r, now)) {
+        const until =
+          r.silent?.until != null
+            ? ` until ${esc(clock(r.silent.until, now))}`
+            : "";
+        const openNote =
+          r.openRun !== null
+            ? ` Run ${r.openRun} is still running and will finish.`
+            : "";
+        return `<p class="notice mode-silent"><b>Silent${until}:</b> watch scripts and listeners keep collecting events (with <code>AMA_ROUTINE_SILENT=1</code>), but no triage, runs, or external notifications happen.${esc(openNote)}</p>`;
+      }
+      return "";
     }
 
     const seg = (text: string, title = "") =>

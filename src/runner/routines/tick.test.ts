@@ -241,24 +241,135 @@ test("a failed check waits, and after the third the routine is broken and tells 
   ]);
 });
 
-test("a paused routine checks and keeps its events, but asks no triage", async () => {
-  await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
-  expect(await routineCommand(["pause", "bike-watch"], m.env)).toBe(0);
+test("a silent routine checks with AMA_ROUTINE_SILENT=1, keeps events, asks no triage, and sends no urgent or broken alerts", async () => {
+  await routine(
+    `every: 5m\ngate:\n  batch: 1h\n  triage:\n    ask: Is it urgent?\n    wake-on: [yes]\n${LIMITS}`,
+    `echo '{"id":"a","title":"DM from Blake","urgent":true,"silent":"'"$AMA_ROUTINE_SILENT"'"}'`,
+  );
+  const asked: string[] = [];
+  const listenerEnvs: (string | undefined)[] = [];
+  const silentSeams: Seams = {
+    ...seams,
+    async triage(_ctx, _triage, event) {
+      asked.push(event.id);
+      return "yes";
+    },
+    async ensureListener(r) {
+      listenerEnvs.push(r.env.AMA_ROUTINE_SILENT);
+      return "runs";
+    },
+  };
+  expect(await routineCommand(["silent", "bike-watch"], m.env)).toBe(0);
   const said = await captured(
-    () => tickRoutine(m, "bike-watch", seams),
+    () => tickRoutine(m, "bike-watch", silentSeams),
     "error",
   );
   expect(said).toContain(
-    "INFO bike-watch: 1 event waits: the routine is paused\n",
+    "INFO bike-watch: 1 event waits: the routine is silent\n",
   );
+  expect(told).toEqual([]);
+  expect(asked).toEqual([]);
   const r = await record();
   expect(r.pending.map((e) => e.id)).toEqual(["a"]);
+  expect(r.pending[0]?.line).toMatchObject({ silent: "1", urgent: true });
   expect(r.waiting).toEqual([]);
   expect(r.openRun).toBeNull();
+  // Resume without --skip catches up via triage without retroactively firing an urgent Telegram alert.
+  await writeSnapshot();
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  await tickRoutine(m, "bike-watch", silentSeams);
+  expect(asked).toEqual(["a"]);
+  expect(told).toEqual([]);
+  // Silence again, collect another event, and drop with --skip.
+  expect(await routineCommand(["silent", "bike-watch"], m.env)).toBe(0);
+  const folder = join(m.repo, "bike-watch");
+  await Bun.write(
+    join(folder, "watch"),
+    `#!/bin/sh\necho '{"id":"b","title":"Second","silent":"'"$AMA_ROUTINE_SILENT"'"}'\n`,
+  );
+  await chmod(join(folder, "watch"), 0o755);
+  expect(
+    await routineCommand(["commit", "bike-watch", "-m", "second event"], m.env),
+  ).toBe(0);
+  await writeRoutineRecord(state(), {
+    ...(await record()),
+    nextCheck: Date.now() - 1000,
+  });
+  await tickRoutine(m, "bike-watch", silentSeams);
+  expect((await record()).pending.map((e) => e.id)).toEqual(["b"]);
   expect(await routineCommand(["resume", "bike-watch", "--skip"], m.env)).toBe(
     0,
   );
   expect((await record()).pending).toEqual([]);
+});
+
+test("a silent routine passes AMA_ROUTINE_SILENT=1 to its listener and suppresses broken check alerts", async () => {
+  const folder = await routine(
+    `every: 5m\n${LIMITS}`,
+    `echo "no login" >&2; exit 1`,
+  );
+  await Bun.write(join(folder, "listen"), "#!/bin/sh\nsleep 60\n");
+  await chmod(join(folder, "listen"), 0o755);
+  expect(
+    await routineCommand(["commit", "bike-watch", "-m", "add listen"], m.env),
+  ).toBe(0);
+  const envs: (string | undefined)[] = [];
+  const watching: Seams = {
+    ...seams,
+    async ensureListener(r) {
+      envs.push(r.env.AMA_ROUTINE_SILENT);
+      return "runs";
+    },
+  };
+  expect(await routineCommand(["silent", "bike-watch"], m.env)).toBe(0);
+  for (let i = 0; i < 3; i++) {
+    const r = await record();
+    await writeRoutineRecord(state(), { ...r, nextCheck: Date.now() - 1000 });
+    await tickRoutine(m, "bike-watch", watching);
+  }
+  expect(envs[0]).toBe("1");
+  expect((await record()).broken).not.toBeNull();
+  // Broken is recorded in state/log, but no external alert is sent while silent.
+  expect(told).toEqual([]);
+});
+
+test("a paused routine runs nothing: stops its listener, skips watch and inbox, and resets nextCheck on resume", async () => {
+  const marker = join(dir, "watch-ran");
+  const folder = await routine(
+    `every: 5m\n${LIMITS}`,
+    `touch ${JSON.stringify(marker)}; echo '{"id":"a","urgent":true}'`,
+  );
+  await Bun.write(join(folder, "listen"), "#!/bin/sh\nsleep 60\n");
+  await chmod(join(folder, "listen"), 0o755);
+  expect(
+    await routineCommand(["commit", "bike-watch", "-m", "add listen"], m.env),
+  ).toBe(0);
+  let ensured = 0;
+  let stopped = 0;
+  const watching: Seams = {
+    ...seams,
+    async ensureListener() {
+      ensured++;
+      return "runs";
+    },
+    async stopListener() {
+      stopped++;
+    },
+  };
+  expect(await routineCommand(["pause", "bike-watch"], m.env)).toBe(0);
+  await writeRoutineRecord(state(), {
+    ...(await record()),
+    nextCheck: Date.now() - 60 * 60_000,
+  });
+  await tickRoutine(m, "bike-watch", watching);
+  expect(stopped).toBeGreaterThanOrEqual(1);
+  expect(ensured).toBe(0);
+  expect(await Bun.file(marker).exists()).toBe(false);
+  expect(told).toEqual([]);
+  expect((await record()).pending).toEqual([]);
+  // Resuming resets nextCheck so no false "machine was off" skipped check is logged.
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  expect((await record()).nextCheck).toBeGreaterThanOrEqual(Date.now() - 5000);
 });
 
 test("a routine that a limit stops waits, with the limit as its reason", async () => {

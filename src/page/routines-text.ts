@@ -9,6 +9,8 @@ import type { RoutinesJson } from "../server/routines.ts";
 import type { RichText, Span } from "../view/rich-text.ts";
 import {
   dayOf,
+  isPaused,
+  isSilent,
   type LogEntry,
   type QuietDay,
   quietDays,
@@ -98,8 +100,13 @@ export function waitsFor(
     n === 1 ? "1 event waits" : `${n} events wait`;
   const limit = waitNote(view);
   if (limit) return { text: limit, held: true };
-  if (r.paused)
+  if (isPaused(r, now))
     return { text: `${events(n)} for the pause's end`, held: false };
+  if (isSilent(r, now))
+    return {
+      text: `${events(n)} while silent (watching only; no runs or alerts)`,
+      held: false,
+    };
   const asks =
     view.runs.find((run) => run.n === r.openRun)?.verdict === "needs-you";
   const keeper = r.openRun === null && keeperOpen;
@@ -290,10 +297,14 @@ const unknownNote = (unpriced: string[]) =>
 export function next(view: RoutineView, now: number): string {
   const r = view.record;
   if (!r) return "off";
-  if (r.paused)
-    return r.paused.until === null
+  if (isPaused(r, now))
+    return r.paused?.until == null
       ? "paused"
       : `paused to ${clock(r.paused.until, now)}`;
+  if (isSilent(r, now))
+    return r.silent?.until == null
+      ? "silent"
+      : `silent to ${clock(r.silent.until, now)}`;
   // A routine without `every` has no next check (nextCheck null).
   if (r.nextCheck === null || !view.settings || view.settings.every === null)
     return "on events";

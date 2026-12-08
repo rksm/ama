@@ -2842,7 +2842,7 @@ export const ROUTINES = [
       },
       {
         name: "pause-routine",
-        label: "Turn on, pause, or resume routine",
+        label: "Turn on, silence, pause, or resume routine",
         keys: ["P"],
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },

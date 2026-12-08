@@ -41,11 +41,11 @@ test("GET names each routine's machine by its label, and an action reads them ag
   routines = new Routines(store, targets, fixtureRoutinesBackend());
   const res = await routines.respond(new Request("http://127.0.0.1/"));
   const json = (await res.json()) as RoutinesJson;
-  expect(json.routines.length).toBe(8);
+  expect(json.routines.length).toBe(9);
   expect(new Set(json.routines.map((r) => r.machine))).toEqual(
     new Set(["storm"]),
   );
-  expect(sent.at(-1)?.routines.length).toBe(8);
+  expect(sent.at(-1)?.routines.length).toBe(9);
 
   const params = { machine: "storm", name: "mail-filer", action: "trial" };
   const after = (await (
@@ -80,7 +80,7 @@ test("an action reads only its machine again, so a machine that hangs does not h
   const res = await routines.act(post("storm/mail-filer/run", {}), params);
   const json = (await res.json()) as RoutinesJson;
   // agent-1 hangs, and keeps the routine of its last read.
-  expect(json.routines.length).toBe(9);
+  expect(json.routines.length).toBe(10);
   expect(json.routines.find((r) => r.name === "far")?.machine).toBe("agent-1");
   expect(
     json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),
@@ -161,6 +161,8 @@ test("an action checks the machine, the routine, the action, and its body", asyn
   expect(await status("storm/mail-filer/delete", {})).toBe(404);
   expect(await status("storm/mail-filer/trial", { on: "yes" })).toBe(400);
   expect(await status("storm/mail-filer/pause", { until: "soon" })).toBe(400);
+  expect(await status("storm/mail-filer/silent", { until: "soon" })).toBe(400);
+  expect(await status("storm/mail-filer/silent", { until: null })).toBe(200);
   // JSON reads 1e999 as Infinity, which is no time.
   const infinite = new Request("http://127.0.0.1/", {
     method: "POST",
@@ -411,6 +413,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   expect(listed[0]?.cost.since).toBeNull();
   expect(listed[0]?.files).toEqual([]);
   expect(listed[0]?.events).toEqual([]);
+  await backend.silent(remote, "a", 5);
+  await backend.silent(remote, "a", null);
   await backend.pause(remote, "a", 5);
   await backend.pause(remote, "a", null);
   await backend.resume(remote, "a", false);
@@ -444,6 +448,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   });
   expect(await backend.diff(remote, "a", "4c1d7b2")).toBe("+a line\n");
   expect(calls.slice(1)).toEqual([
+    ["routine", "silent", "a", "--until", "5"],
+    ["routine", "silent", "a"],
     ["routine", "pause", "a", "--until", "5"],
     ["routine", "pause", "a"],
     ["routine", "resume", "a", "--skip"],

@@ -142,6 +142,51 @@ export async function startRun(
 }
 
 /**
+ * Stops the routine's open run immediately when Robert pauses the routine:
+ * marks it failed without sending an alert, interrupts and closes its live
+ * agent, and finishes committing if the agent is already closed. Returns the
+ * stopped run's number, or null when no run was open.
+ */
+export async function stopRun(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  seams: Seams,
+  now: number,
+): Promise<number | null> {
+  if (record.openRun === null) return null;
+  const n = record.openRun;
+  const run = await readRun(ctx.state, n);
+  if (!run) {
+    record.openRun = null;
+    return null;
+  }
+  const quiet: Seams = { ...seams, tell: async () => {} };
+  if (run.verdict === null || run.verdict === "needs-you") {
+    await setVerdict(
+      ctx,
+      run,
+      "failed",
+      "stopped when Robert paused the routine",
+      quiet,
+      now,
+    );
+  }
+  const agent = await shownRecord(ctx.session, run.agent, ctx.env);
+  if (agent && !agent.closed) {
+    await send(sessionPaths(ctx.session, ctx.env), run.agent, {
+      type: "interrupt",
+    }).catch(() => null);
+    await closeAgent(ctx, run.agent);
+    await writeRun(ctx.state, run);
+  } else {
+    const done = await finishRun(ctx, run, quiet, now);
+    await writeRun(ctx.state, run);
+    if (done) record.openRun = null;
+  }
+  return n;
+}
+
+/**
  * Looks at the open run and its agent, and does what the run needs
  * (ROUTINES.org, "What the tick does with an open run"). Returns the record,
  * with no open run once the run has its verdict and its agent closed.

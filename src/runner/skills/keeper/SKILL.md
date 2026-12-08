@@ -43,7 +43,8 @@ Only Robert renames, removes, or moves a routine to another machine, with `ama r
 - Start a script with `#!/usr/bin/env bash`, or `env` with another program such as `sh` or `python3`. NixOS has no `/bin/bash`, so `#!/bin/bash` fails on Robert's machines.
 - It prints one JSON object per line, one per event, and exits with 0. An exit with 0 and no line is a check that found nothing.
 - `id` is required: the same thing has the same ID at every check. ama drops an event whose ID it saw before, so print everything that is current; ama keeps the seen-list.
-- `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once. Every other field goes to the triage and to the run as it is.
+- `title` is what Robert sees. `drop` names the script's reason to drop an event: ama counts it and passes it no further. `urgent: true` sends the title to Robert at once while the routine is active (suppressed in silent mode). Every other field goes to the triage and to the run as it is.
+- Keep `watch` read-only: never send external notifications or take external actions from `watch` — ama handles notifications and runs handle actions. During silent mode, ama passes `AMA_ROUTINE_SILENT=1` to `watch` (unset otherwise). If a script must ever skip optional side effects or extra work while silent (such as marking items read), check `[ "${AMA_ROUTINE_SILENT:-}" = "1" ]`.
 - Another exit code, a line that is no JSON object, more than 60 s, more than 1 MB, or more than 500 events is a failed check. After 3 failed checks in a row the routine is broken.
 - Write warnings for Robert to stderr, such as a login that expires soon: each check keeps the last 500 characters, and the routine's page shows them on the check's row. Keep stderr for such warnings: run tools quietly, such as `curl -sS`, since a check with stderr shows as a line of its own.
 - It runs from a copy of the routine's last commit, not from your folder. `./state/` there is the scripts' own folder for notes, such as the time of the last check, and outlives the copy. `$AMA_ROUTINE_FOLDER` names the routine's working folder.
@@ -52,9 +53,16 @@ Only Robert renames, removes, or moves a routine to another machine, with `ama r
 
 - `listen` runs all the time, such as `journalctl -f` with a filter. Each line that it prints is an event, in the watch script's form.
 - Flush each line as you print it. A program that buffers its output, as Python does into a pipe, holds the events back: use `python3 -u`, `stdbuf -oL`, or the language's flush.
-- It runs from the same copy as the watch script, with `./state/` and `$AMA_ROUTINE_FOLDER`. A listener that ends counts as a failed check, and the tick starts it again after the wait.
+- It runs from the same copy as the watch script, with `./state/` and `$AMA_ROUTINE_FOLDER`. When the routine enters or leaves silent mode, ama restarts the listener with `AMA_ROUTINE_SILENT=1` set (or unset when active). Keep `listen` read-only too: never trigger external notifications or actions from it. A listener that ends counts as a failed check, and the tick starts it again after the wait.
 - For webhooks, `listen` is one line: `exec ama routine webhook --port PORT`. It takes POSTs on 127.0.0.1:PORT under a secret path, and prints each as an event whose ID is the body's hash. `ama routine webhook --help` says where the secret is. `tailscale serve` opens the port to the tailnet, on Robert's word.
 - A routine without `every` and with a listener only takes pushed events. Any program can also push events with `ama routine event NAME`.
+
+## Silent mode and pause
+
+Robert can put a routine into two quiet states (both ended with `ama routine resume NAME [--skip]`):
+
+- **Silent** (`ama routine silent NAME [--until TIME]`): observe only. `watch` and `listen` keep running with `AMA_ROUTINE_SILENT=1` and collect events, so Robert can catch up or `--skip` on resume, while ama runs no triage, starts no runs, and sends **no external notifications at all** (no `urgent` alerts, no `broken`/`works` alerts, no digests). An already-running run is left to finish (with external alerts silenced). Design `watch` and `listen` so they never act or notify externally on their own, and respect `AMA_ROUTINE_SILENT=1` for any optional side effects.
+- **Paused** (`ama routine pause NAME [--until TIME]`): completely stopped. ama stops any running agent and listener unit immediately, runs no `watch` scripts, drains no inbox, starts no runs, and sends no notifications until Robert resumes it.
 
 ## The settings of ROUTINE.md
 

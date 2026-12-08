@@ -514,12 +514,13 @@ export async function ensureListener(
   const unit = listenerName(session, routine);
   const state = await stateOf(unit, env);
   const ranFrom = join(record, LISTEN_FOLDER);
+  const stamp = env.AMA_ROUTINE_SILENT === "1" ? `${folder}\nsilent` : folder;
   // A unit that ends is failed at the next look.
   if (LIVE_STATES.includes(state) || state === "deactivating") {
     // The folder is a copy of the routine's scripts (P27), which moves when
-    // one of them changes, and a listener that runs an older copy starts
-    // again from the new one.
-    if ((await readFile(ranFrom, "utf8").catch(() => "")) === folder) {
+    // one of them changes, and silent mode changes AMA_ROUTINE_SILENT: a
+    // listener running an older copy or mode starts again cleanly.
+    if ((await readFile(ranFrom, "utf8").catch(() => "")) === stamp) {
       return "runs";
     }
     await endListener(unit, record, env);
@@ -536,7 +537,7 @@ export async function ensureListener(
     await killNamed(unit, env);
     return { ended: tail.trimEnd().split("\n").slice(-5).join("\n") };
   }
-  await writeFile(ranFrom, folder);
+  await writeFile(ranFrom, stamp);
   // The tick's PATH, which the launcher gives the tools of ama's package,
   // such as the flock of the event command. A unit's own PATH lacks them on
   // macOS (seen on airy). A tick that a shell started, such as `ama routine
@@ -550,6 +551,7 @@ export async function ensureListener(
     PATH: env.PATH ?? "",
   };
   if (env.AMA_ROUTINE_FOLDER) vars.AMA_ROUTINE_FOLDER = env.AMA_ROUTINE_FOLDER;
+  if (env.AMA_ROUTINE_SILENT === "1") vars.AMA_ROUTINE_SILENT = "1";
   // The errors of each start go to a log of their own, in place of the
   // journal, which loses the unit of a line whose process ended at once.
   // `listen` runs in a process group of its own (set -m), whose leader's PID

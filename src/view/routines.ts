@@ -27,6 +27,7 @@ export const ROUTINE_STATES = [
   "on",
   "asks",
   "waiting",
+  "silent",
   "paused",
   "late",
   "broken",
@@ -254,8 +255,14 @@ export interface RoutineRecord {
   createdAt: number;
   /** The trial's switch (D26, P5): since when it is on, or null when off. A run cannot reach it. */
   trial: { since: number } | null;
-  /** Robert's pause (P9): until a time, or for good with null. */
+  /** Robert's pause: nothing runs until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
+  /**
+   * Robert's silence: watch scripts and listeners still run (with
+   * AMA_ROUTINE_SILENT=1) and collect events, but no triage, run, or external
+   * notification happens. Absent on records written before silent existed.
+   */
+  silent?: { since: number; until: number | null } | null;
   /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
   nextCheck: number | null;
   /** When the last check ran, or null before the first. */
@@ -585,6 +592,7 @@ export type LogKind = LogEntry["kind"];
 
 export type YouAction =
   | "on"
+  | "silent"
   | "pause"
   | "resume"
   | "trial-on"
@@ -621,7 +629,13 @@ export type TellReason =
  * network answered; or unknown, since a crash came between the send and its
  * record, and ama never sends it again (F15).
  */
-export type Delivery = "sent" | "digest" | "not-sent" | "failed" | "unknown";
+export type Delivery =
+  | "sent"
+  | "digest"
+  | "not-sent"
+  | "silenced"
+  | "failed"
+  | "unknown";
 
 /**
  * A log book entry as plain text, without its time: what ama routine log
@@ -661,6 +675,8 @@ function deliveryText(d: Delivery | undefined, error: string | undefined) {
       return ` (not sent: ${error ?? "the send failed"})`;
     case "not-sent":
       return " (not sent: the machine has no bot)";
+    case "silenced":
+      return " (silenced)";
     case "unknown":
       return " (maybe not sent: a crash came during its send)";
     case "digest":
@@ -765,6 +781,26 @@ export function failureWait(failures: number): number {
   return FAILURE_WAITS[failures - 1] ?? (failures > 0 ? BROKEN_WAIT : 0);
 }
 
+/** Whether the routine is currently paused (nothing runs). */
+export function isPaused(
+  record: RoutineRecord | null | undefined,
+  now: number,
+): boolean {
+  return record?.paused != null && (record.paused.until ?? Infinity) > now;
+}
+
+/** Whether the routine is currently silent (watching only; no runs or alerts). */
+export function isSilent(
+  record: RoutineRecord | null | undefined,
+  now: number,
+): boolean {
+  return (
+    !isPaused(record, now) &&
+    record?.silent != null &&
+    (record.silent.until ?? Infinity) > now
+  );
+}
+
 /**
  * A routine's state, from its record, its settings, the time, the open
  * run's verdict, and the number of script changes that wait for Robert.
@@ -777,7 +813,8 @@ export function routineState(
   changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
-  if (record.paused && (record.paused.until ?? Infinity) > now) return "paused";
+  if (isPaused(record, now)) return "paused";
+  if (isSilent(record, now)) return "silent";
   if (record.broken || !settings) return "broken";
   // A run or a script change waits for Robert (P14).
   if (openVerdict === "needs-you" || changesAsking > 0) return "asks";

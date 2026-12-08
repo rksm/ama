@@ -8,8 +8,13 @@
 import type { ApproverModels } from "../server/models.ts";
 import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
-import type { RoutineView } from "../view/routines.ts";
-import { keeperId, routineKey } from "../view/routines.ts";
+import {
+  isPaused,
+  isSilent,
+  keeperId,
+  type RoutineView,
+  routineKey,
+} from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { logHref } from "./agent-links.ts";
 import { getJson, postJson } from "./agent-panel.ts";
@@ -122,13 +127,57 @@ function turnOn(view: RoutineView, signal: AbortSignal): void {
   );
 }
 
-/** Turns an off routine on, pauses one that runs, for a span that Robert picks, or resumes a paused one, with or without a catch-up (P9). */
+/**
+ * Turns an off routine on, pauses or silences an active one (with a confirm
+ * dialog when pausing an open run, and a warning when silencing one), or
+ * resumes/switches a silent or paused routine.
+ */
 export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
   if (!view.record) {
     turnOn(view, signal);
     return;
   }
-  if (view.record?.paused) {
+  const now = Date.now();
+  const paused = isPaused(view.record, now);
+  const silent = isSilent(view.record, now);
+  const running = view.record.openRun;
+
+  const doPause = async (until: number | null, what: string) => {
+    if (running !== null) {
+      const yes = await askConfirm(
+        {
+          question: `Pause ${view.name} and stop run ${running}?`,
+          title: `${view.name} on ${view.machine}`,
+          detail: `Run ${running} is currently running. Pausing stops it immediately, stops watch scripts and listeners, and sends no notifications.`,
+          yes: `Pause and stop run ${running}`,
+        },
+        signal,
+      );
+      if (!yes) return;
+    }
+    await routineAction(
+      view,
+      "pause",
+      { until },
+      running !== null
+        ? `Paused ${view.name} ${what} (stopped run ${running})`
+        : `Paused ${view.name} ${what}`,
+      signal,
+    );
+  };
+
+  const doSilent = (until: number | null, what: string) => () =>
+    void routineAction(
+      view,
+      "silent",
+      { until },
+      running !== null
+        ? `Silenced ${view.name} ${what} — warning: run ${running} is still running and will finish`
+        : `Silenced ${view.name} ${what} (watching only, no runs or alerts)`,
+      signal,
+    );
+
+  if (paused || silent) {
     const resume = (catchUp: boolean) => () =>
       void routineAction(
         view,
@@ -137,44 +186,93 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
         `Resumed ${view.name}`,
         signal,
       );
+    const items = [
+      {
+        label: "Resume, and catch up",
+        detail: silent
+          ? "A run takes the events collected while silent"
+          : "Start watching again and take any waiting events",
+        run: resume(true),
+      },
+      {
+        label: "Resume without a catch-up",
+        detail: silent
+          ? "Drop the events collected while silent"
+          : "Start watching again and drop any waiting events",
+        run: resume(false),
+      },
+      silent
+        ? {
+            label: "Switch to paused (for good)",
+            detail:
+              running !== null
+                ? `Stops run ${running} immediately; stops watch scripts and listeners`
+                : "Stop watch scripts and listeners too — nothing runs",
+            run: () => void doPause(null, "for good"),
+          }
+        : {
+            label: "Switch to silent (for good)",
+            detail:
+              "Watch scripts & listeners collect events (AMA_ROUTINE_SILENT=1); no runs or alerts",
+            run: doSilent(null, "for good"),
+          },
+    ];
     openPalette(
-      [
-        {
-          label: "Resume, and catch up",
-          detail: "A run takes the events that came while it was paused",
-          run: resume(true),
-        },
-        {
-          label: "Resume without a catch-up",
-          detail: "The events that came meanwhile go no further",
-          run: resume(false),
-        },
-      ],
-      `Resume ${view.name}`,
+      items,
+      silent
+        ? `${view.name} is silent (watching only; no runs or alerts)`
+        : `${view.name} is paused (nothing runs)`,
       { signal },
     );
     return;
   }
-  const pause = (until: number | null, what: string) => () =>
-    void routineAction(
-      view,
-      "pause",
-      { until },
-      `Paused ${view.name} ${what}`,
-      signal,
-    );
+
   const tomorrow = new Date();
   tomorrow.setHours(24 + 8, 0, 0, 0);
+  const pauseDetail =
+    running !== null
+      ? `Stops run ${running} immediately (asks first); stops watch scripts, listeners, and alerts`
+      : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
+  const silentDetail =
+    running !== null
+      ? `Watch scripts & listeners continue; no runs or alerts (warning: run ${running} will finish)`
+      : "Watch scripts & listeners keep collecting events; no runs or alerts";
   openPalette(
     [
-      { label: "For an hour", run: pause(Date.now() + HOUR, "for an hour") },
       {
-        label: "Until tomorrow 08:00",
-        run: pause(tomorrow.getTime(), "until tomorrow"),
+        label: "Pause for an hour",
+        detail: pauseDetail,
+        run: () => void doPause(Date.now() + HOUR, "for an hour"),
       },
-      { label: "For good", run: pause(null, "for good") },
+      {
+        label: "Pause until tomorrow 08:00",
+        detail: pauseDetail,
+        run: () => void doPause(tomorrow.getTime(), "until tomorrow"),
+      },
+      {
+        label: "Pause for good",
+        detail: pauseDetail,
+        run: () => void doPause(null, "for good"),
+      },
+      {
+        label: "Silence for an hour",
+        detail: silentDetail,
+        run: doSilent(Date.now() + HOUR, "for an hour"),
+      },
+      {
+        label: "Silence until tomorrow 08:00",
+        detail: silentDetail,
+        run: doSilent(tomorrow.getTime(), "until tomorrow"),
+      },
+      {
+        label: "Silence for good",
+        detail: silentDetail,
+        run: doSilent(null, "for good"),
+      },
     ],
-    `Pause ${view.name}: its script still checks, and no run starts`,
+    running !== null
+      ? `Pause or silence ${view.name} — warning: run ${running} is running`
+      : `Pause or silence ${view.name}`,
     { signal },
   );
 }

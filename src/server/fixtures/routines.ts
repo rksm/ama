@@ -143,17 +143,49 @@ export function fixtureRoutinesBackend(
         state: views.find((v) => v.name === rows.name)?.state ?? rows.state,
       }));
     },
+    silent: async (target, name, until) => {
+      const view = find(target, name);
+      if (view.record) {
+        view.record.silent = { since: Date.now(), until };
+        view.record.paused = null;
+      }
+      sent.push({ action: "silent", name, args: [until] });
+      did(
+        view,
+        "silent",
+        until === null
+          ? "Silenced for good (watching only, no runs or alerts)."
+          : "Silenced (watching only, no runs or alerts).",
+      );
+    },
     pause: async (target, name, until) => {
       const view = find(target, name);
-      if (view.record) view.record.paused = { since: Date.now(), until };
-      did(view, "pause", until === null ? "Paused for good." : "Paused.");
+      let stopped: number | null = null;
+      if (view.record) {
+        view.record.paused = { since: Date.now(), until };
+        view.record.silent = null;
+        if (view.record.openRun !== null) {
+          stopped = view.record.openRun;
+          view.record.openRun = null;
+        }
+      }
+      sent.push({ action: "pause", name, args: [until] });
+      const note = stopped !== null ? ` (stopped run ${stopped})` : "";
+      did(
+        view,
+        "pause",
+        until === null ? `Paused for good${note}.` : `Paused${note}.`,
+      );
     },
     // On the machine, a resume turns an off routine on; the stand-in only
     // writes it down.
     resume: async (target, name, catchUp) => {
       const view = find(target, name, true);
       sent.push({ action: "resume", name, args: [catchUp] });
-      if (view.record) view.record.paused = null;
+      if (view.record) {
+        view.record.paused = null;
+        view.record.silent = null;
+      }
       did(
         view,
         "resume",
