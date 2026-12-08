@@ -986,18 +986,34 @@ export function openOverview(
       return `<span class="square s-${status}${on ? "" : " off"}"></span><span>${count}<span class="wide-only"> ${STATUS[status].label.toLowerCase()}</span></span>`;
     }
 
+    /** Triage priority for a folded group's left status accent stripe. */
+    const FOLD_ACCENT_ORDER: readonly Status[] = [
+      "blocked",
+      "needs_you",
+      "working",
+      "in_progress",
+      "done",
+      "unsummarized",
+      "silenced",
+    ];
+
     /**
-     * A group's heading: a small mode line with the fold mark and the name, the
-     * machine, a count per status and of the unread agents, the workspace's
-     * labels, the last activity, and for a workspace its progress mark and ⋯
-     * actions button. Under it, the workspace's AI line and a failed refresh. A
-     * click anywhere on the heading, except on its buttons, folds or unfolds
-     * the group.
+     * A group's heading: when open, a small mode line with the fold mark and
+     * the name, the machine, a count per status and of the unread agents, the
+     * workspace's labels, the last activity, and for a workspace its progress
+     * mark and ⋯ actions button, with the workspace's AI line under it. When
+     * folded, a structured two-line row with a left status stripe so stacked
+     * collapsed workspaces align cleanly: line 1 holds the name on the left and
+     * the status counts on the right, line 2 holds the indented AI line on the
+     * left and Org-style right-aligned labels on the right, beside fixed
+     * last-activity and ⋯ columns. A click anywhere on the heading, except on
+     * its buttons, folds or unfolds the group.
      */
     function groupHtml(group: RowGroup, open: boolean): string {
       const { key, label, rows, date } = group;
       const workspace = workspaceRow(group);
-      const counts = Object.entries(countStatuses(rows))
+      const statusCounts = countStatuses(rows);
+      const counts = Object.entries(statusCounts)
         .filter(([, n]) => n)
         .map(
           ([s, n]) =>
@@ -1013,31 +1029,50 @@ export function openOverview(
         ? ` <span class="machine">${esc(workspace.target.label)}</span>`
         : "";
       const toggle = `<button type="button" class="segment group-toggle" data-act="toggle" data-id="${esc(key)}" aria-expanded="${open}" title="Fold or unfold. Alt-click: all groups."><span class="fold-mark" aria-hidden="true">${open ? "▼" : "▶"}</span><span class="title clip" title="${esc(name)}">${esc(name)}</span>${machine}</button>`;
-      const labels = workspace?.workspaceLabels.length
-        ? `<span class="segment"><span class="clip" title="${esc(`:${workspace.workspaceLabels.join(":")}:`)}">${labelTags(workspace.workspaceLabels)}</span></span>`
+      const labelTitle = workspace?.workspaceLabels.length
+        ? `:${workspace.workspaceLabels.join(":")}:`
         : "";
-      const last =
-        date === null
-          ? ""
-          : `<span class="segment when" title="last activity ${esc(age(date, Date.now()))}">${when(date)}</span>`;
-      let buttons = "";
-      let below = "";
-      // A folded workspace shows its AI line in the heading, so that folded
-      // workspaces stack one line each.
-      let inline = "";
+      const labelsText = workspace?.workspaceLabels.length
+        ? labelTags(workspace.workspaceLabels)
+        : "";
+      const whenTitle =
+        date === null ? "" : `last activity ${age(date, Date.now())}`;
+      const whenText = date === null ? "" : when(date);
+      let progress = "";
+      let moreButton = "";
+      let line = "";
+      let errorHtml = "";
       if (workspace) {
         const id = workspace.agent.record.workspaceId;
         const wsKey = `${workspace.target.id}/${id}`;
         const ids = `data-id="${esc(wsKey)}" data-machine="${esc(workspace.target.id)}" data-workspace="${esc(id)}"`;
         const { workspace: shown } = workspace;
-        const progress = progressMark(shown?.progress);
-        buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}<button type="button" class="segment workspace-more" title="Workspace actions: start an agent, silence" aria-label="Workspace actions" data-act="workspace-more" data-ctl="workspace-more ${esc(wsKey)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button>`;
-        const line = shown?.line?.line;
-        if (line && !open)
-          inline = `<span class="segment ws-segment"><span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span></span>`;
-        below = `${line && open ? `<div class="ws-line">${fmt(line)}</div>` : ""}${shown?.error ? `<div class="error">Refresh failed: ${esc(shown.error)}</div>` : ""}`;
+        progress = progressMark(shown?.progress);
+        moreButton = `<button type="button" class="segment workspace-more" title="Workspace actions: start an agent, silence" aria-label="Workspace actions" data-act="workspace-more" data-ctl="workspace-more ${esc(wsKey)}" ${ids} aria-haspopup="menu" aria-expanded="false">⋯</button>`;
+        line = shown?.line?.line ?? "";
+        if (shown?.error)
+          errorHtml = `<div class="error">Refresh failed: ${esc(shown.error)}</div>`;
       }
-      return `<tr class="group${open ? "" : " folded"}" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}${inline}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
+      if (!open) {
+        const accent =
+          FOLD_ACCENT_ORDER.find((s) => (statusCounts[s] ?? 0) > 0) ??
+          "unsummarized";
+        const hasLine2 = Boolean(line || labelsText);
+        const line2 = hasLine2
+          ? `<div class="folded-line2">${line ? `<span class="ws-line clip" title="${esc(line)}">${fmt(line)}</span>` : `<span class="ws-line"></span>`}${labelsText ? `<span class="folded-labels clip" title="${esc(labelTitle)}">${labelsText}</span>` : ""}</div>`
+          : "";
+        return `<tr class="group folded" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="heading head folded-head${hasLine2 ? "" : " single"}" data-accent="${accent}"><div class="folded-main"><div class="folded-line1">${toggle}<span class="counts">${progress}${counts.join("")}</span></div>${line2}</div><div class="folded-when when"${whenTitle ? ` title="${esc(whenTitle)}"` : ""}>${whenText}</div><div class="folded-more${moreButton ? "" : " empty"}">${moreButton}</div></div>${errorHtml}</td></tr>`;
+      }
+      const labels = labelsText
+        ? `<span class="segment"><span class="clip" title="${esc(labelTitle)}">${labelsText}</span></span>`
+        : "";
+      const last =
+        date === null
+          ? ""
+          : `<span class="segment when" title="${esc(whenTitle)}">${whenText}</span>`;
+      const buttons = `${progress ? `<span class="segment">${progress}</span>` : ""}${moreButton}`;
+      const below = `${line ? `<div class="ws-line">${fmt(line)}</div>` : ""}${errorHtml}`;
+      return `<tr class="group" data-group="${esc(key)}" data-key="${esc(`group ${key}`)}" data-header><td colspan="${columnCount()}"><div class="mode-line heading head">${toggle}<span class="segment counts">${counts.join("")}</span>${labels}<span class="spacer"></span>${last}${buttons}</div>${below}</td></tr>`;
     }
 
     /** The page of the row's conversation: a closed agent of the outline has the closed one's. */
