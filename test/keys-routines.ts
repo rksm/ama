@@ -943,6 +943,8 @@ test("a start from a schedule shows each constraint with its way out, keeps a re
     js<string[]>(`[...${part("#rs-models")}.options].map((o) => o.value)`);
   expect(await listed()).toEqual([]);
   await fill("model", "opus");
+  // The machine's lists come after the form opened.
+  await until(`!${part("[data-model]")}.hidden`);
   expect(await js<string>(`${part("[data-model]")}.textContent`)).toBe(
     "opus is a model of claude, and this profile runs codex: such a run fails at its start. Pick a profile on claude, or another model.",
   );
@@ -1104,6 +1106,40 @@ test("an opened routine applies a script change and takes a rule out of may.run"
     name: "mail-filer",
     args: ["notmuch search *"],
   });
+  // RET on "allow a command" asks for a rule. The form stays open without
+  // one and with the machine's refusal, and closes once the rule holds.
+  const form = `document.getElementById("routine-allow-dialog")`;
+  await js(`document.querySelector('${OPENED} [data-key="may-add"]').click()`);
+  await press("RET");
+  await until(`${form}.open`);
+  expect(
+    await js<string>(`${form}.querySelector("[data-title]").textContent`),
+  ).toBe("Allow a command for mail-filer");
+  await press("RET");
+  await until(
+    `${form}.querySelector("[data-hint]").textContent.startsWith("Give a command")`,
+  );
+  const rule = (text: string) =>
+    js(
+      `(() => { const f = ${form}.querySelector('[name="rule"]'); f.value = ${JSON.stringify(text)}; f.focus(); })()`,
+    );
+  await rule("git log *");
+  await press("RET");
+  await until(`!${form}.open`);
+  await until(`document.querySelector('${OPENED} [data-may="git log *"]')`);
+  expect(await sentNext("may")).toEqual({
+    action: "may",
+    name: "mail-filer",
+    args: ["git log *"],
+  });
+  await js(`${form}.showModal()`);
+  await rule("git log *");
+  await press("RET");
+  await until(
+    `${form}.querySelector("[data-hint]").textContent.includes("already")`,
+  );
+  expect(await js<boolean>(`${form}.open`)).toBe(true);
+  await press("C-g");
 });
 
 test("the log book asks whether an outside action of unknown outcome happened (P8)", async () => {

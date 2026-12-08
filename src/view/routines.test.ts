@@ -6,6 +6,7 @@ import {
   failureWait,
   formChanges,
   formDelta,
+  maySays,
   quietDays,
   ROUTINE_STATES,
   recentEvents,
@@ -183,4 +184,18 @@ test("a form's change holds the settings that differ, and names them", () => {
     [{ domains: ["https://a.org"] }, "domains must be host names"],
   ] as const)
     expect(asRoutineChange(bad)).toStartWith(why);
+});
+
+test("maySays tells whether the rules of may decide what a run asks", () => {
+  const says = (asks: { harness: string; asks: boolean } | null | undefined) =>
+    maySays({ asks });
+  expect(says({ harness: "claude", asks: true })).toBe("rules");
+  // The mode that asks nothing, on any harness.
+  expect(says({ harness: "claude", asks: false })).toBe("nothing");
+  expect(says({ harness: "codex", asks: false })).toBe("nothing");
+  // Another harness asks by its own mode.
+  expect(says({ harness: "codex", asks: true })).toBe("own");
+  // The machine has no such profile, or its ama predates the field.
+  expect(says(null)).toBeNull();
+  expect(says(undefined)).toBeNull();
 });

@@ -61,7 +61,11 @@ import {
   sessionName,
   sessionPaths,
 } from "../paths.ts";
-import { ROUTINE_PROFILE, withRoutineProfile } from "../profiles.ts";
+import {
+  asksPermission,
+  ROUTINE_PROFILE,
+  withRoutineProfile,
+} from "../profiles.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord, stopListener } from "../units.ts";
 import { tickWaits } from "../waits.ts";
@@ -302,7 +306,7 @@ export const USAGE = `Usage:
       other: for that run's end, the batch, the limits, and a pause's end.
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
-      quiet runs show in the log book, and every outside action asks first.
+      quiet runs show in the log book too.
   ama routine limits NAME soft|hard
       Switches the limits between runs of a routine that is on. Hard, as a
       new routine starts, holds it once it reached its runs per day, its
@@ -342,15 +346,20 @@ export const USAGE = `Usage:
       as a new routine's does.
       The log book names the keeper for its commits, and shows a commit
       with --learned, after a correction, as "Learned".
-  ama routine may NAME [--json]
+  ama routine may NAME [RULE] [--json]
       Prints the commands of may.run in the last commit's ROUTINE.md, one
-      per line, with the day when ama routine allow added each.
+      per line, with the day when Robert allowed each. With RULE, a rule of
+      Claude Code such as "git log *", puts it into may.run with today's
+      date, and commits it. A RULE of "-" reads the rule from stdin, as the
+      dashboard sends it. A run on Claude Code in a mode that asks runs
+      what a rule matches without a question, from the next run on (P27).
+      No other run takes the rules: it asks as its profile's mode says.
   ama routine allow AGENT [RULE] [--request REQUEST] [--json]
       Allows a run's command for its routine: puts RULE, or else the
       command that the run's agent AGENT asks about, into may.run of the
       routine's ROUTINE.md with today's date, commits it, and answers the
       question with Allow. RULE is a rule of Claude Code, such as
-      "git log *". It holds from the next run on (P27), and not on trial.
+      "git log *". It holds from the next run on (P27).
   ama routine disallow NAME RULE [--json]
       Takes RULE out of may.run of NAME's ROUTINE.md, and commits it. A RULE
       of "-" reads the rule from stdin, as the dashboard sends it.
@@ -1028,7 +1037,7 @@ const COMMANDS: Record<string, Command> = {
       if (mode === "off") record.trial = null;
       else record.trial ??= { since: now };
       return mode === "on"
-        ? "On trial: quiet runs show in the log book, and every outside action asks first."
+        ? "On trial: quiet runs show in the log book too."
         : "Off trial.";
     });
   },
@@ -1205,7 +1214,30 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async may(m, values, positionals) {
-    const name = await oneName(m, positionals);
+    const [given, ...words] = positionals;
+    const name = await oneName(m, given === undefined ? [] : [given]);
+    if (words.length > 0) {
+      const rule = await ruleOf(words);
+      const date = new Date().toISOString().slice(0, 10);
+      const result = await changeMay(
+        m,
+        name,
+        (may) => {
+          if (may.some((c) => c.rule === rule))
+            throw new Error(
+              `may.run of ${name} has ${JSON.stringify(rule)} already`,
+            );
+          return [...may, { rule, date }];
+        },
+        `Allow ${JSON.stringify(rule)} for ${name}`,
+      );
+      if (values.json) console.log(JSON.stringify({ ...result, rule }));
+      else
+        console.log(
+          `${name}: allowed ${JSON.stringify(rule)} in ${result.commit}. It holds from the next run on (P27).`,
+        );
+      return 0;
+    }
     const text = await atHead(m.repo, join(name, ROUTINE_FILE), m.env);
     if (text === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = mayCommands(text);
@@ -1239,8 +1271,7 @@ const COMMANDS: Record<string, Command> = {
             .join("\n\n")
         : "";
     const rule = words.join(" ").trim() || (command ?? "").trim();
-    if (!rule || rule.includes("\n"))
-      throw new UsageError("give the rule on one line, such as 'git log *'");
+    if (!rule || rule.includes("\n")) throw new UsageError(ONE_LINE_RULE);
     const date = new Date().toISOString().slice(0, 10);
     const result = await changeMay(
       m,
@@ -1254,9 +1285,7 @@ const COMMANDS: Record<string, Command> = {
       request: asked.id,
       answers: [{ picks: [0], text: "" }],
     });
-    const trial = (await readRoutineRecord(routineContext(m, name).state))
-      ?.trial;
-    const holds = `It holds from ${name}'s next run on (P27)${trial ? ", once its trial ends" : ""}.`;
+    const holds = `It holds from ${name}'s next run on (P27).`;
     if (values.json)
       console.log(JSON.stringify({ ...result, rule, holds, answer }));
     else
@@ -1274,10 +1303,7 @@ const COMMANDS: Record<string, Command> = {
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
     const name = await oneName(m, given === undefined ? [] : [given]);
-    const rule = (
-      words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
-    ).trim();
-    if (!rule) throw new UsageError("give the rule to take out");
+    const rule = await ruleOf(words);
     const result = await changeMay(
       m,
       name,
@@ -1728,6 +1754,17 @@ async function change(
   });
 }
 
+const ONE_LINE_RULE = "give the rule on one line, such as 'git log *'";
+
+/** A rule of may.run from a command's words, or from stdin for "-", as the dashboard sends it. */
+async function ruleOf(words: string[]): Promise<string> {
+  const rule = (
+    words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
+  ).trim();
+  if (!rule || rule.includes("\n")) throw new UsageError(ONE_LINE_RULE);
+  return rule;
+}
+
 /** Changes may.run of the routine's ROUTINE.md, and commits and logs it (commitEdit). */
 async function changeMay(
   m: Machine,
@@ -2079,6 +2116,11 @@ export async function routineView(
     readMove(ctx.state).catch(() => null),
   ]);
   const read = routineOf(head);
+  const profiles = withRoutineProfile(machineConfig(m.env).profiles);
+  const profile =
+    read.settings && Object.hasOwn(profiles, read.settings.run.profile)
+      ? profiles[read.settings.run.profile]
+      : undefined;
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
   // open run's may still run.
@@ -2128,6 +2170,15 @@ export async function routineView(
       head !== null && read.settings
         ? routineForm(head, sandbox.sandbox)
         : null,
+    asks: profile
+      ? {
+          harness: profile.harness,
+          // A sandboxed run starts in the mode that asks (runStart).
+          asks:
+            sandbox.sandbox.sandbox ||
+            asksPermission(profile.harness, profile.permissionMode),
+        }
+      : null,
   };
 }
 

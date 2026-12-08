@@ -343,6 +343,9 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   expect(
     after.routines.find((r) => r.name === "mail-filer")?.settings?.may.run,
   ).toEqual([]);
+  // A rule that Robert types goes into may.run, and needs one line.
+  expect(await status("storm/mail-filer/may", { rule: "a\nb" })).toBe(400);
+  expect(await status("storm/mail-filer/may", { rule: "git log *" })).toBe(200);
   // A change of the settings names settings only, each of its kind.
   expect(await status("storm/mail-filer/set", { model: "opus" })).toBe(400);
   expect(
@@ -447,6 +450,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     ["undo", "mail-filer", "4c1d7b2"],
     ["allow", "bike-watch", "bike-watch-r7", "call-1"],
     ["disallow", "mail-filer", "notmuch search *"],
+    ["may", "mail-filer", "git log *"],
     ["set", "mail-filer", { every: "1h", cron: [], model: "opus" }],
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
@@ -588,6 +592,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.answer(remote, "a", "r3-17", false);
   await backend.allow(remote, "a", "a-r3", "call-1");
   await backend.disallow(remote, "a", "git log *");
+  await backend.may(remote, "a", "git log *");
   await backend.set(remote, "a", { task: "Look; then tell.", model: null });
   await backend.mark(remote, "a", "mail-7", false);
   expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
@@ -627,6 +632,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "reject", "a", "r3-17"],
     ["routine", "allow", "a-r3", "--request", "call-1"],
     ["routine", "disallow", "a", "-"],
+    ["routine", "may", "a", "-"],
     ["routine", "set", "a"],
     ["routine", "mark", "a", "mail-7", "not-done"],
     ["routine", "show", "a", "--event", "-"],
@@ -648,6 +654,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     }),
     "it is; wrong",
     "again",
+    "git log *",
     "git log *",
     JSON.stringify({ task: "Look; then tell.", model: null }),
     "msg 1; rm",

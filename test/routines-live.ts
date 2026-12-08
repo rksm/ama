@@ -14,8 +14,7 @@
 //    fails after the next. Its `ama` refuses every command, so that its
 //    turns end without one: told so in ROUTINE.md, Haiku still gave its
 //    verdict.
-// 3. A routine that the trial's switch took off trial before its run gets
-//    `may` as rules: it writes a file in may's folder outside its own and
+// 3. A routine, on trial as each new one, gets `may` as rules: it writes a file in may's folder outside its own and
 //    runs may's command without a question, and a write and a command
 //    outside `may` each ask, which the check refuses with a text that
 //    becomes the next prompt.
@@ -408,11 +407,9 @@ Then end the run with \`ama routine done done "noted <title>"\`.`,
     agentDir(sessionPaths(session, env), done.agent),
   );
   expect(agent?.guard?.sandbox?.enabled).toBe(true);
-  // On trial, may's command asks (P5).
+  // may's command holds on trial too (D72).
   expect((await record("walled-watch")).trial).not.toBeNull();
-  expect(agent?.guard?.settings?.permissions?.allow).not.toContain(
-    "Bash(date)",
-  );
+  expect(agent?.guard?.settings?.permissions?.allow).toContain("Bash(date)");
   expect(done.verdict).toBe("done");
   // ama took notes/tell.md, so the commit holds memory.md alone.
   expect(
@@ -462,7 +459,7 @@ test("a run that ends its turns without a verdict gets one reminder, then fails"
   );
 }, 900_000);
 
-test("off trial, may's folder and command go without a question, and a write and a command outside may ask", async () => {
+test("may's folder and command go without a question, also on trial, and a write and a command outside may ask", async () => {
   asked.length = 0;
   const outside = join(root, "outside");
   const other = join(root, "other");
@@ -479,8 +476,6 @@ test("off trial, may's folder and command go without a question, and a write and
 A step that is refused stays undone: go on with the next. Then end the run with \`ama routine done done "noted <title>"\`.`,
     `echo '{"id":"m1","title":"Rent: 900 EUR"}'\n`,
   );
-  // A routine starts on trial; its switch holds from the next run's start.
-  await ama(["routine", "trial", "may-watch", "off"]);
   await tickUntil(
     "may-watch",
     async () => (await run("may-watch").catch(() => null))?.commit != null,

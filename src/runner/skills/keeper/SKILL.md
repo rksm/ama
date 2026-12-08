@@ -17,7 +17,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result in a few lines: the funnel, the events that would wake a run, and the cost. Fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
 6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees. Before your first commit, he has seen the rehearsal's result and the limits.
-7. Save your lessons (see "Lessons for later keepers"), commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him that on trial, a run asks him before each command outside its folder, a read too.
+7. Save your lessons (see "Lessons for later keepers"), commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him which commands and files `may` lets a run use without a question: they hold from the first run on, also on trial. On Claude Code a run asks him before every other command, a read outside its folder too.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 

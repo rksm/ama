@@ -493,7 +493,7 @@ export interface RoutineRecord {
   name: string;
   /** When Robert turned it on first. */
   createdAt: number;
-  /** The trial's switch (D26, P5): since when it is on, or null when off. A run cannot reach it. */
+  /** The trial's switch (D26): since when it is on, or null when off. On trial, quiet runs show in the log book. A run cannot reach it. */
   trial: { since: number } | null;
   /** Robert's pause: nothing runs until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
@@ -1016,6 +1016,27 @@ export interface RoutineView {
    * does not parse. Absent from a machine whose ama predates the field.
    */
   form?: RoutineForm | null;
+  /**
+   * How its runs ask Robert, by their profile on the machine: the harness,
+   * and whether its mode may stop a run for a permission. Only Claude Code
+   * takes the rules of `may` (maySays). Null when the machine has no such
+   * profile, and absent from a machine whose ama predates the field.
+   */
+  asks?: { harness: string; asks: boolean } | null;
+}
+
+/**
+ * What the rules of `may` do for a routine's runs: "rules" when they decide
+ * what runs without a question, "nothing" when the runs ask nothing anyway,
+ * and "own" when the harness asks by its own mode and takes no rules. Null
+ * when the machine did not say.
+ */
+export function maySays(
+  view: Pick<RoutineView, "asks">,
+): "rules" | "nothing" | "own" | null {
+  if (!view.asks) return null;
+  if (!view.asks.asks) return "nothing";
+  return view.asks.harness === "claude" ? "rules" : "own";
 }
 
 /**

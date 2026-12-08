@@ -315,6 +315,8 @@ function view(
     unknown: [],
     cost: cost(now, s, r, runs),
     form: s && form(name, s, rest.sandbox ?? DEFAULT_SANDBOX),
+    // As on a machine whose profile is Claude Code in a mode that asks.
+    asks: { harness: "claude", asks: true },
     ...rest,
   };
 }

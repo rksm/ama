@@ -220,6 +220,7 @@ D52 to D68 come from his six rounds of questions on clock schedules and one-time
 | D69  | On 2026-12-08 a comparison with OpenClaw, Hermes, rakazo, and Orca found that each of them makes a routine with one command or one form, while Robert's two keepers took 25 and 27 minutes, about 10 of them waiting for his answers. He asked for two changes. A routine with a schedule and a task needs no keeper: ~ama routine create NAME --every TIME --task TEXT~, or "Start routine" with a schedule, writes its =ROUTINE.md= and turns it on. "This can bypass the keeper. However, I might still want to attach a keeper later." And a keeper gets the routine's task with its first prompt, so that it explores before it asks. His picks for the routine without a keeper: a field for the hosts that its sandboxed runs reach, a switch that starts it off trial, and a field for the runs' model and effort over a default in =config.yaml=. This narrows D2: a keeper builds a routine that needs a watch script. |
 | D70  | On 2026-12-08 Robert asked: "Please also allow me to change the routine settings from the routine page." "Change routine" (=e=) shows a routine's settings in the start form, and saves only those that he changed (~ama routine set~). |
 | D71  | On 2026-12-08 Robert asked what "Claude Code, lean" and "claude" meant in the form, and then: "Please also make a codex profile." The routines get a second lean profile, ~routine-codex~: Codex with a bare config folder, as ~routine~ is for Claude Code (D21). |
+| D72  | On 2026-12-08 Robert asked how the permissions work, and whether he can see and change ~may~ on the routine's page. He read that the trial switched the lists off, and said: "It's fine if we use lists in the trial, to add something the agent can ask." So the lists of ~may~ hold on trial too: a command that he allows runs without a question from the next run on. The opened routine gets "allow a command", which puts a rule into ~may.run~ without a run's question, and says where the runs take no rules. |
 
 * Proposals
 
@@ -231,7 +232,7 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P2  | One timer per machine and session starts the tick each minute. The Nix module declares it, as a systemd user timer on Linux and a launchd job on the Macs. The dashboard server takes no part. |
 | P3  | The watch script prints one JSON line per event. A line with ~drop~ names the script's reason to drop the event. The rules are code in the script, and ama has no rule language. |
 | P4  | ama keeps a seen-list per routine. An event whose ID it saw before goes no further. |
-| P5  | On trial (D26), a quiet run shows in the log book too, and every outside action asks first, where the harness can ask. The switch is in ama's record of the routine, where a run cannot reach it. |
+| P5  | On trial (D26), a quiet run shows in the log book too. At first every outside action also asked first on trial, whatever ~may~ said; since D72 the lists of ~may~ hold on trial too. The switch is in ama's record of the routine, where a run cannot reach it. |
 | P6  | A routine has one open run at most. Events that pass the gate meanwhile wait for the next run. |
 | P7  | A run ends with a verdict that it gives through a command. The tick resumes a crashed run once, and then counts it as failed. |
 | P8  | An outside action goes through one command that writes its intent first. An action that a crash interrupted is ~unknown~: ama shows it to Robert and never repeats it. |
@@ -491,10 +492,11 @@ An outside action is anything that changes something outside the routine's folde
 
 - ~may~ in =ROUTINE.md= lists what the routine does without a question: the folders it writes into, and the commands it runs. Everything else asks first.
 - A question is a permission request of ama, as today. It survives restarts, any dashboard can answer it, and the waiting agent costs nothing.
-- "Allow for this routine" (P10) adds the command to ~may~ in the file. The opened routine lists these lines, each with its date, and Robert can take one out.
+- "Allow for this routine" (P10) adds the command to ~may~ in the file. The opened routine lists these lines, each with its date, and Robert can take one out. "allow a command" there (RET on its line) asks for a rule and adds it without a run's question, through ~ama routine may NAME RULE~ (D72). The form stays open with the machine's refusal, such as a rule that the list has.
 - ~ama routine once KEY -- COMMAND~ runs an outside action once per key. It writes the intent, runs the command, and writes the result. A key that has a result runs nothing again. A key with an intent and no result is ~unknown~ (P8).
 - ~ama routine tell~ sends Robert a message, once per key.
-- While the trial is on, every outside action asks, whatever ~may~ says, where the harness can ask (P5).
+- The lists of ~may~ hold on trial too (D72). Until 2026-12-08 every outside action asked while the trial was on, whatever ~may~ said, so a command that Robert allowed still asked until the trial's end.
+- The rules decide what asks only for a run on Claude Code in a mode that asks: in the sandbox, or on a profile such as the lean one. A run in the mode that asks nothing, on any harness, runs everything, and another harness asks by its own mode. The machine's view says which holds (~asks~, read by ~maySays~), and the opened routine's "asks first" line and the form of "allow a command" say it, where the form still takes the rule.
 
 Claude Code's permission rules enforce ~may~. On Pi and Antigravity, which ask no permissions, nothing enforces it. Only a routine outside the sandbox can run there (D13), and it has all of Robert's rights anyway.
 

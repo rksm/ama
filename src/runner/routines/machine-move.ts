@@ -639,7 +639,6 @@ export async function machineRefusals(
         },
         entry,
         settings,
-        false,
         profile.harness,
       );
     } catch (err) {

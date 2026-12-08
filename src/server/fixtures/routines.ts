@@ -287,6 +287,16 @@ export function fixtureRoutinesBackend(
         throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
       may.run = may.run.filter((r) => r !== rule);
     },
+    may: async (target, name, rule) => {
+      sent.push({ action: "may", name, args: [rule] });
+      const may = find(target, name).settings?.may;
+      if (!may) throw new Error(`${name}'s ROUTINE.md does not parse`);
+      if (may.run.includes(rule))
+        throw new Error(
+          `may.run of ${name} has ${JSON.stringify(rule)} already`,
+        );
+      may.run = [...may.run, rule];
+    },
     // As the machine: the form takes the change, and the log book its text.
     set: async (target, name, change) => {
       sent.push({ action: "set", name, args: [change] });

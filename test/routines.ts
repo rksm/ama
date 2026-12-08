@@ -329,7 +329,7 @@ test("allow for this routine commits its rule into may.run and answers the quest
     may: [{ rule: "git log *", date: day }],
     answer: { ok: true },
   });
-  expect(allowed.holds).toContain("once its trial ends");
+  expect(allowed.holds).toStartWith("It holds from");
   const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
   expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
   expect(head).not.toContain("A run's note.");
@@ -366,6 +366,11 @@ test("allow for this routine commits its rule into may.run and answers the quest
     routine: name,
     may: [],
   });
+  // Without a question, Robert names the routine and the rule.
+  expect(await ok(["routine", "may", name, "date"])).toContain(
+    `${name}: allowed "date" in `,
+  );
+  expect(await ok(["routine", "may", name])).toBe(`date  (allowed ${day})\n`);
   // No question waits now.
   expect((await ama(["routine", "allow", id, "date"])).stderr).toContain(
     "asks for no permission",

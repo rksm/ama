@@ -36,6 +36,7 @@ import {
   isPaused,
   isSilent,
   keeperId,
+  maySays,
   missingLimits,
   overNote,
   type RoutineView,
@@ -81,7 +82,11 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
-import { changeRoutine, renameRoutine } from "./routines-forms.ts";
+import {
+  allowCommand,
+  changeRoutine,
+  renameRoutine,
+} from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
   byText,
@@ -351,7 +356,7 @@ export function openRoutine(
       if (!r) return "";
       const key = `<kbd data-key="toggle-trial"></kbd>`;
       if (!r.trial)
-        return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-trial" aria-pressed="false">trial off ${key}</button> Turn it on, and quiet runs show in the log book, and every outside action asks first.</p>`;
+        return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-trial" aria-pressed="false">trial off ${key}</button> Turn it on, and quiet runs show in the log book too.</p>`;
       const days = Math.floor((now - r.trial.since) / DAY);
       const runs = view.runs.filter(
         (x) => x.startedAt >= (r.trial?.since ?? 0),
@@ -360,7 +365,7 @@ export function openRoutine(
         days >= TRIAL_DAYS && runs >= TRIAL_RUNS
           ? ` <b>It ran ${runs} times in ${days} days: turn the trial off?</b>`
           : "";
-      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-trial" aria-pressed="true">trial on ${key}</button> On trial since ${esc(clock(r.trial.since, now))} (${days} d, ${runs} runs): quiet runs show in the log book, and every outside action asks first.${suggest}</p>`;
+      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-trial" aria-pressed="true">trial on ${key}</button> On trial since ${esc(clock(r.trial.since, now))} (${days} d, ${runs} runs): quiet runs show in the log book too.${suggest}</p>`;
     }
 
     /** The switch of the limits between runs, and what a soft routine passed. */
@@ -611,8 +616,8 @@ export function openRoutine(
         ? `in the sandbox: its commands write only its own files${s.write.length ? ` and ${s.write.map((w) => `<code>${esc(w)}</code>`).join(", ")}` : ""}, and reach ${s.domains.length ? s.domains.map((d) => `<code>${esc(d)}</code>`).join(", ") : "no domain"}`
         : `<span class="bad">outside the sandbox</span>: its runs have all of Robert's rights, on any harness`;
       // The rules of may.run, which "allow for this routine" adds to (P10),
-      // with RET or its button to take one out. The writes come only from
-      // ROUTINE.md, which Robert or the keeper edits.
+      // with RET or its button to take one out, and a line that adds one.
+      // The writes come only from ROUTINE.md, which Robert or the keeper edits.
       const lines = [
         ...(may?.write ?? []).map(
           (w) =>
@@ -623,10 +628,22 @@ export function openRoutine(
             `<div class="fact line" data-key="may ${esc(r)}" data-may="${esc(r)}"><span class="name">run</span><span class="note"><code>${esc(r)}</code> <button type="button" class="seg" data-act="take-out" title="Take the rule out of may.run in ROUTINE.md">take out</button></span></div>`,
         ),
       ];
+      const add = may
+        ? `<div class="fact line" data-key="may-add"><span class="name">run</span><span class="note"><button type="button" class="seg" data-act="allow-command" title="Put a rule into may.run in ROUTINE.md">allow a command</button></span></div>`
+        : "";
+      // Only a run on Claude Code in a mode that asks takes the lines above.
+      const says = maySays(view);
+      const asks =
+        says === "nothing"
+          ? `<span class="bad">nothing</span>: its runs are on the profile <code>${esc(view.settings?.run.profile ?? "")}</code> in the mode that asks nothing, so they run every command and write every file with your rights, whatever the lines above say.`
+          : says === "own"
+            ? `as ${esc(view.asks?.harness ?? "")}'s own mode says: only Claude Code takes the lines above.`
+            : `${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else. "Allow for this routine" on a run's question adds a line here too.`;
       return `<h2 class="section">May do by itself</h2>
         <div class="fact"><span class="name">sandbox</span><span class="note">${box} <span class="dim">(SANDBOX.yaml)</span></span></div>
         ${lines.join("") || `<div class="fact"><span class="name">by itself</span><span class="note">nothing beyond its folder <span class="dim">(ROUTINE.md, may)</span></span></div>`}
-        <div class="fact"><span class="name">asks first</span><span class="note">${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else${view.record?.trial ? "; on trial, every outside action asks" : ""}. "Allow for this routine" on a run's question adds a line here.</span></div>`;
+        ${add}
+        <div class="fact"><span class="name">asks first</span><span class="note">${asks}</span></div>`;
     }
 
     /** The script changes that wait for Robert, with the approver's verdict and the diff (D14, P21). */
@@ -760,6 +777,7 @@ export function openRoutine(
         else if (el?.dataset.event !== undefined)
           echo("This event woke no run: TAB shows its line", false, signal);
         else if (el?.dataset.may) void takeOut(view, el.dataset.may);
+        else if (line === "may-add") allowCommand(view, signal);
         else if (el?.dataset.unknown) {
           const key = el.dataset.unknown;
           openPalette(
@@ -878,6 +896,7 @@ export function openRoutine(
           openRunOf(view, Number(el.dataset.run));
         else if (act === "take-out" && el.dataset.may)
           void takeOut(view, el.dataset.may);
+        else if (act === "allow-command") allowCommand(view, signal);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
           answerChange(view, el.dataset.change, act === "apply");
         else if (

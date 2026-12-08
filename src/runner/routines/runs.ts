@@ -257,7 +257,6 @@ export async function lookAtRun(
       agent,
       settings,
       sandbox,
-      record.trial !== null,
       seams,
       now,
       held,
@@ -362,7 +361,6 @@ async function lookAt(
   agent: AgentRecord | null,
   settings: RoutineSettings | null,
   sandbox: SandboxEntry,
-  trial: boolean,
   seams: Seams,
   now: number,
   held: boolean,
@@ -398,7 +396,7 @@ async function lookAt(
       return finish();
     }
     try {
-      await startAgent(ctx, run, settings, sandbox, trial);
+      await startAgent(ctx, run, settings, sandbox);
     } catch (err) {
       await fail(`its agent did not start: ${errorMessage(err)}`);
       return finish();
@@ -418,17 +416,7 @@ async function lookAt(
       );
       return finish();
     }
-    return lookAt(
-      ctx,
-      run,
-      started,
-      settings,
-      sandbox,
-      trial,
-      seams,
-      now,
-      held,
-    );
+    return lookAt(ctx, run, started, settings, sandbox, seams, now, held);
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
@@ -584,7 +572,6 @@ async function startAgent(
   run: RoutineRun,
   settings: RoutineSettings,
   sandbox: SandboxEntry,
-  trial: boolean,
 ): Promise<void> {
   const { harness } = await readProfile(settings.run.profile, ctx.env);
   const refusal = harnessRefusal(sandbox, harness);
@@ -600,7 +587,6 @@ async function startAgent(
     },
     sandbox,
     settings,
-    trial,
     harness,
   );
   await ensureWorkspace(ctx);

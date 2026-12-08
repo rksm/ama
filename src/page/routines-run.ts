@@ -103,7 +103,7 @@ export async function allowForRoutine(
     found.view,
     "allow",
     { run: found.run.n, request },
-    `Allowed it for ${found.view.name}: from its next run on${found.view.record?.trial ? ", once its trial ends" : ""}, runs do it without asking`,
+    `Allowed it for ${found.view.name}: from its next run on, runs do it without asking`,
     signal,
   );
 }

@@ -33,6 +33,7 @@ import {
   formDelta,
   HOST_NAME,
   LEAN_PROFILES,
+  maySays,
   ROUTINE_LIMITS,
   type RoutineForm,
   type RoutineLimit,
@@ -141,7 +142,7 @@ const startDialog = dialog(
         <label class="rs-under"><input type="text" name="max-minutes" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>minutes a run</span></label>
       </div>
       <p class="rs-warn" data-over hidden><span></span> <button type="button" data-allow></button></p>
-      <label class="check" data-new><input type="checkbox" name="trial" checked /> On trial: each outside action asks you first</label>
+      <label class="check" data-new><input type="checkbox" name="trial" checked /> On trial: quiet runs show in the log book too</label>
     </div>
   </fieldset>
   <div class="rs-grid">
@@ -296,7 +297,7 @@ function showStart(): void {
   sandbox.checked = harness === "claude" && wantsSandbox;
   const outside = startPart("[data-harness]");
   outside.hidden = harness === "claude";
-  outside.textContent = `The sandbox is Claude Code's own, so a run on ${harness} starts outside it, with all your rights. It asks you nothing: the trial, the commands of may, and the dollars a run hold on Claude Code only.`;
+  outside.textContent = `The sandbox is Claude Code's own, so a run on ${harness} starts outside it, with all your rights. It asks you nothing: the commands of may and the dollars a run hold on Claude Code only.`;
   // A model that only another harness lists fails the run at its start.
   const model = startText("model");
   const theirs = harnessModels().some((m) => m.id === model)
@@ -438,6 +439,19 @@ const renameDialog = dialog(
   </div>`,
 );
 const renameHint = renameDialog.querySelector("[data-hint]") as HTMLElement;
+
+const allowDialog = dialog(
+  "routine-allow-dialog",
+  `<strong data-title></strong>
+  <p class="muted">A run runs a command that the rule matches without asking you, from the next run on. A rule is a command as Claude Code's rules read it, and a * in it stands for any text: <code>git log *</code> is git log with any arguments.</p>
+  <label>Rule <input type="text" name="rule" maxlength="2000" spellcheck="false" autocomplete="off" /></label>
+  <p class="muted" data-hint></p>
+  <div class="panel-row">
+    <button type="submit" value="allow">Allow</button>
+    <button type="submit" value="cancel">Cancel</button>
+  </div>`,
+);
+const allowHint = allowDialog.querySelector("[data-hint]") as HTMLElement;
 
 const correctDialog = dialog(
   "routine-correct-dialog",
@@ -814,6 +828,66 @@ renameDialog.querySelector("form")?.addEventListener("submit", (e) => {
       go(root, routineAddress({ machine: view.machine, name: to }));
     } catch (err) {
       echo(`${view.name}: ${errorMessage(err)}`, false, signal);
+    }
+  })();
+});
+
+/** The routine that the open form allows a command for. */
+let allowing: { view: RoutineView; signal: AbortSignal } | null = null;
+
+/**
+ * Asks for a rule and puts it into may.run of the routine's ROUTINE.md.
+ * Where the routine's runs do not take the rules, the form says so and
+ * still takes the rule. It stays open, with the machine's refusal, until
+ * the machine took the rule.
+ */
+export function allowCommand(view: RoutineView, signal: AbortSignal): void {
+  const rule = field<HTMLInputElement>(allowDialog, "rule");
+  rule.value = "";
+  (allowDialog.querySelector("[data-title]") as HTMLElement).textContent =
+    `Allow a command for ${view.name}`;
+  const says = maySays(view);
+  allowHint.textContent =
+    says === "nothing"
+      ? `${view.name}'s runs ask nothing now, so the rule changes nothing until they run on a profile that asks, such as lean (Claude Code).`
+      : says === "own"
+        ? `${view.name}'s runs are on ${view.asks?.harness}, which takes no rules: the rule changes nothing until they run on Claude Code.`
+        : "";
+  allowing = { view, signal };
+  signal.addEventListener("abort", () => {
+    if (allowing?.signal === signal) allowDialog.close();
+  });
+  allowDialog.showModal();
+  rule.focus();
+}
+
+allowDialog.querySelector("form")?.addEventListener("submit", (e) => {
+  const ask = allowing;
+  if ((e.submitter as HTMLButtonElement | null)?.value !== "allow" || !ask)
+    return;
+  e.preventDefault();
+  const rule = field<HTMLInputElement>(allowDialog, "rule").value.trim();
+  if (!rule) {
+    allowHint.textContent = "Give a command, such as git log *.";
+    return;
+  }
+  void (async () => {
+    const { view, signal } = ask;
+    try {
+      const json = await postJson<RoutinesJson>(
+        `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/may`,
+        { rule },
+        signal,
+      );
+      apply({ type: "routines", routines: json });
+      allowDialog.close();
+      echo(
+        `Allowed ${rule} for ${view.name}: from its next run on`,
+        false,
+        signal,
+      );
+    } catch (err) {
+      allowHint.textContent = `Could not allow ${rule}: ${errorMessage(err)}`;
     }
   })();
 });

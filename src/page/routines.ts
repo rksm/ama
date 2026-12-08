@@ -123,7 +123,7 @@ const MARKUP = `
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
 export function stateBadge(view: RoutineView): string {
   const trial = view.record?.trial
-    ? `<span class="trial" title="On trial: quiet runs show in the log book, and every outside action asks">trial</span>`
+    ? `<span class="trial" title="On trial: quiet runs show in the log book too">trial</span>`
     : "";
   const soft = view.record?.soft
     ? `<span class="soft" title="Soft limits: past its runs per day, dollars per week, or share, its runs go on, and you hear of it">soft</span>`

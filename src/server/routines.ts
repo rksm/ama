@@ -131,6 +131,8 @@ export interface RoutinesBackend {
   move(target: Target, name: string, to: Target): Promise<void>;
   /** Takes a rule out of may.run (P10). */
   disallow(target: Target, name: string, rule: string): Promise<void>;
+  /** Puts a rule into may.run, as Robert types it on the opened routine (`ama routine may NAME RULE`). */
+  may(target: Target, name: string, rule: string): Promise<void>;
   /** "Change routine": the settings of its form that change (`ama routine set`). */
   set(target: Target, name: string, change: RoutineChange): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
@@ -371,6 +373,9 @@ export function machineRoutines(
     disallow: async (target, name, rule) => {
       await routine(target, ["disallow", name, "-"], rule);
     },
+    may: async (target, name, rule) => {
+      await routine(target, ["may", name, "-"], rule);
+    },
     // The texts go on stdin, as none is a word of a command.
     set: async (target, name, change) => {
       await routine(target, ["set", name], JSON.stringify(change));
@@ -504,6 +509,7 @@ export const ROUTINE_ACTIONS = [
   "undo",
   "allow",
   "disallow",
+  "may",
   "set",
   "mark",
   "rename",
@@ -953,9 +959,10 @@ export class Routines {
           body.request,
         );
       case "disallow":
+      case "may":
         if (!isText(body.rule, 2000) || body.rule.includes("\n"))
-          return "disallow needs a rule of one line";
-        return b.disallow(target, name, body.rule);
+          return `${action} needs a rule of one line`;
+        return b[action](target, name, body.rule);
       case "set": {
         // The body holds the request's ID too, which is no setting.
         const change = asRoutineChange(body.change);
