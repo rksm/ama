@@ -89,8 +89,10 @@ import {
 import {
   bindPaletteKeys,
   closePalette,
+  isPaletteInput,
   openActions,
   openPalette,
+  openSubPalette,
   type PaletteEntry,
   type PaletteState,
   paletteDialog,
@@ -820,9 +822,10 @@ const active = (): Registered | undefined =>
  * dialog that it opens. A command that the page lacks does nothing.
  */
 function run(page: Registered, command: string, arg?: PrefixArg): unknown {
-  const point = isTextField(document.activeElement)
-    ? undefined
-    : page.page.point?.commands[command];
+  const point =
+    isTextField(document.activeElement) || topModalDialog()
+      ? undefined
+      : page.page.point?.commands[command];
   // With other cursors, the keys of send start a new line at each, as RET
   // does in Emacs.
   const name = command === "send" && cursorsOf() ? "newline" : command;
@@ -1237,14 +1240,40 @@ function wireBackdropDismiss(dialog: HTMLDialogElement): void {
   });
 }
 
+/** Open modal dialogs in stacking order, topmost last. */
+const modalStack: HTMLDialogElement[] = [];
+
+/** The topmost open modal dialog, or null when none is open. */
+function topModalDialog(): HTMLDialogElement | null {
+  const open = [
+    ...document.querySelectorAll<HTMLDialogElement>("dialog:modal"),
+  ];
+  if (!open.length) {
+    modalStack.length = 0;
+    return null;
+  }
+  const openSet = new Set(open);
+  for (let i = modalStack.length - 1; i >= 0; i--)
+    if (!openSet.has(modalStack[i] as HTMLDialogElement))
+      modalStack.splice(i, 1);
+  for (const dialog of open)
+    if (!modalStack.includes(dialog)) modalStack.push(dialog);
+  return modalStack[modalStack.length - 1] ?? null;
+}
+
 new MutationObserver((records) => {
   for (const { target } of records) {
     if (target instanceof HTMLDialogElement && target.matches(":modal")) {
+      const idx = modalStack.indexOf(target);
+      if (idx >= 0) modalStack.splice(idx, 1);
+      modalStack.push(target);
       resetKeys(false);
       modalKeyState = EMPTY_KEY_STATE;
       opener = lastRun && { dialog: target.id, ...lastRun };
       wireBackdropDismiss(target);
     } else if (target instanceof HTMLDialogElement && !target.open) {
+      const idx = modalStack.indexOf(target);
+      if (idx >= 0) modalStack.splice(idx, 1);
       modalKeyState = EMPTY_KEY_STATE;
     }
   }
@@ -1274,7 +1303,7 @@ function decodeSavedArg(value: unknown): PrefixArg | undefined {
 }
 
 saveOnReload("dialog", (): SavedDialog | null => {
-  const open = document.querySelector<HTMLDialogElement>("dialog:modal");
+  const open = topModalDialog();
   if (!open || !opener || opener.dialog !== open.id) return null;
   const palette = open === paletteDialog;
   return {
@@ -2066,10 +2095,30 @@ function keepKill(kill: typeof killed, append: boolean): void {
  * copies before it. Rejects when the browser refuses the clipboard.
  */
 export function copyToClipboard(text: string): Promise<void> {
-  const { kills } = killRing();
+  const { kills, at } = killRing();
   if (!sameKill(textKill(text), kills[0]))
     saveKillRing([textKill(text), ...kills], 0);
+  else if (at !== 0) saveKillRing(kills, 0);
   return writeClipboard(text);
+}
+
+/**
+ * Copies any non-empty browser text selection to the kill ring and clipboard,
+ * collapses it, and echoes a confirmation. Returns whether text was selected.
+ */
+export function copyDomSelection(): boolean {
+  const selection = document.getSelection();
+  const text = selection && !selection.isCollapsed ? String(selection) : "";
+  if (!selection || !text) return false;
+  killed.start = -1;
+  void copyToClipboard(text).then(
+    () => echo(`Copied ${text.length.toLocaleString("en-US")} characters`),
+    (err) => echo(`Could not copy: ${errorMessage(err)}`),
+  );
+  if (selection.focusNode)
+    selection.collapse(selection.focusNode, selection.focusOffset);
+  else selection.removeAllRanges();
+  return true;
 }
 
 /**
@@ -2230,7 +2279,8 @@ async function yankPop(field: TextField): Promise<void> {
   if (document.activeElement !== field) return;
   const ring = killRing();
   if (!ring.kills.length) return echo("Kill ring is empty");
-  openPalette(
+  const open = isPaletteInput(field) ? openSubPalette : openPalette;
+  open(
     ring.kills.map((kill) => ({
       label: "[Image] ".repeat(kill.images.length) + kill.text,
       run: async () => {
@@ -3312,23 +3362,19 @@ const editing: Record<
   // comes between C-w and an earlier kill, so C-w starts a new kill, as in
   // Emacs.
   "kill-region": onCursor((at) => {
-    if (at.start === at.end) return;
+    if (at.start === at.end || at.field.readOnly || at.field.disabled) return;
     killed.start = -1;
     cursorKill = null;
     kill(at, at.start, at.end);
   }),
-  // A copy starts a new kill, and the selection goes, as the region does
-  // in Emacs.
-  "kill-ring-save": onCursor((at) => {
-    if (at.start === at.end) return;
-    const text = at.value.slice(at.start, at.end);
-    keepKill({ text, value: "", start: -1 }, false);
-    dropSelection(at.field);
-  }),
   yank: onCursor((at) => {
+    if (at.field.readOnly || at.field.disabled) return;
     yanking = yank(at.field);
   }),
-  "yank-pop": onCursor((at) => yankPop(at.field)),
+  "yank-pop": onCursor((at) => {
+    if (at.field.readOnly || at.field.disabled) return;
+    return yankPop(at.field);
+  }),
   // With selected text, the select commands keep its start and add one
   // more word, line, or paragraph after its end, as Emacs's M-@ and M-h do
   // when pressed again.
@@ -3459,9 +3505,10 @@ const RUN_ONCE: ReadonlySet<string> = new Set([
   "goto-window-top-center-down",
 ]);
 
-/** Whether a command runs at each cursor: an editing command (except prefixed set-mark-command), and the writing aids' newline. */
+/** Whether a command runs at each cursor: an editing command (except prefixed set-mark-command), kill-ring-save, and the writing aids' newline. */
 const atEachCursor = (command: string, arg?: PrefixArg) =>
-  ((Object.hasOwn(editing, command) && !RUN_ONCE.has(command)) ||
+  (((Object.hasOwn(editing, command) || command === "kill-ring-save") &&
+    !RUN_ONCE.has(command)) ||
     command === "newline") &&
   !(command === "set-mark-command" && hasPrefixArg(arg));
 
@@ -4237,6 +4284,27 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
     const leaves = isTextField(focus) || page?.panel?.contains(focus);
     if (focus instanceof HTMLElement && leaves) focus.blur();
   },
+  // Copies the focused text field's selection, or any selected text on the page
+  // (such as an interactive prompt, a modal dialog, or a text display), to the
+  // kill ring and clipboard.
+  "kill-ring-save": () => {
+    const focus = document.activeElement;
+    if (isCursorTextField(focus)) {
+      const start = focus.selectionStart ?? 0;
+      const end = focus.selectionEnd ?? 0;
+      if (start !== end) {
+        const text = focus.value.slice(start, end);
+        keepKill({ text, value: "", start: -1 }, false);
+        dropSelection(focus);
+        return;
+      }
+      if (replaying) return;
+      if (copyDomSelection()) return;
+      if (markActive()) dropSelection(focus);
+      return;
+    }
+    if (!copyDomSelection()) echo("No text selected");
+  },
   // In the Ama desktop app, new-tab goes through the bridge. In a browser:
   // on macOS, the menu of an installed Chrome app has no New Tab, so Cmd-T
   // does nothing there unless the page opens the tab. With noopener, the
@@ -4425,9 +4493,13 @@ function quits(name: string): boolean {
   return commandOf(name, ["everywhere"]) === "cancel";
 }
 
-/** Restricted table for modal text fields: only text editing, prefix args, and cancel. */
+/** Restricted table for modal dialogs: text editing, prefix args, cancel, and kill-ring-save. */
 function modalTableOf(table: Table): Table {
-  const allowed = new Set<string>([...ARG_COMMANDS, "cancel"]);
+  const allowed = new Set<string>([
+    ...ARG_COMMANDS,
+    "cancel",
+    "kill-ring-save",
+  ]);
   return table
     .map((section) =>
       section.context === "text"
@@ -4446,26 +4518,42 @@ function modalTableOf(table: Table): Table {
  * The keys of the open modal dialog. Returns whether the dialog took the key.
  * In the dialog's text field, the Emacs editing keys (including prefix
  * arguments) take keys the dialog leaves, and an active editing prefix
- * finishes or cancels before the dialog sees the key.
+ * finishes or cancels before the dialog sees the key. Outside a text field,
+ * M-w (kill-ring-save) still copies selected text in the dialog.
  */
 function modalKey(dialog: Element, name: string): boolean {
   if (hasPendingKeys(modalKeyState)) return editingKey(name);
-  if (dialog === paletteDialog) return paletteKey(name) || editingKey(name);
-  if (dialog !== help)
-    return (
-      staleDialogKey(name) ||
-      (active()?.page.dialogKey?.(name) ?? false) ||
-      editingKey(name)
-    );
-  return helpKey(name) || editingKey(name);
+  const took =
+    dialog === paletteDialog
+      ? paletteKey(name)
+      : dialog === help
+        ? helpKey(name)
+        : staleDialogKey(name) || (active()?.page.dialogKey?.(name) ?? false);
+  if (took) {
+    commandCount++;
+    return true;
+  }
+  return editingKey(name);
 }
 
-/** Runs editing keys and prefix arguments in a modal dialog's text field. Returns whether it took the key. */
+/** Runs editing keys and prefix arguments in a modal dialog's text field, and kill-ring-save anywhere in a modal dialog. Returns whether it took the key. */
 function editingKey(name: string): boolean {
   const page = active();
   const field = document.activeElement;
-  if (!page || !isTextField(field)) {
+  if (!page) {
     modalKeyState = EMPTY_KEY_STATE;
+    return false;
+  }
+  if (!isTextField(field)) {
+    modalKeyState = EMPTY_KEY_STATE;
+    const found = lookup(modalTableOf(page.table), EMPTY_KEY_STATE, name, [
+      "everywhere",
+    ]);
+    if (found.type === "run" && found.command === "kill-ring-save") {
+      commandCount++;
+      run(page, "kill-ring-save");
+      return true;
+    }
     return false;
   }
   const prev = modalKeyState;
@@ -4556,7 +4644,7 @@ document.addEventListener("keydown", (e) => {
   }
   // A modal dialog takes only its own keys. ESC stays with the browser,
   // which closes the dialog, except in the palette (see closePalette).
-  const dialog = document.querySelector("dialog:modal");
+  const dialog = topModalDialog();
   if (dialog) {
     if (modalKey(dialog, name)) e.preventDefault();
     return;

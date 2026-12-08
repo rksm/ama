@@ -254,6 +254,11 @@ export const EVERYWHERE = {
       keys: ["C-g", "ESC"],
     },
     {
+      name: "kill-ring-save",
+      label: "Copy selection to kill ring",
+      keys: ["M-w"],
+    },
+    {
       name: "new-tab",
       label: "Open new tab on overview",
       keys: ["s-T", "C-T", "C-x t 2"],
@@ -1257,11 +1262,6 @@ export const EDITING = {
     },
     { name: "kill-region", label: "Kill selection", keys: ["C-w"] },
     {
-      name: "kill-ring-save",
-      label: "Copy selection to kill ring",
-      keys: ["M-w"],
-    },
-    {
       name: "yank",
       label: "Yank from kill ring or clipboard",
       keys: ["C-y"],
@@ -1742,7 +1742,6 @@ const POINT: readonly string[] = [
   "backward-paragraph",
   "goto-window-top-center-up",
   "goto-window-top-center-down",
-  "kill-ring-save",
   "select-word",
   "select-line",
   "select-paragraph",

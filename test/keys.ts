@@ -4352,6 +4352,127 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
   expect(await text("#echo")).toBe("C-u z is undefined");
 });
 
+test("M-w copies from text displays, modal dialogs, and palette input, and C-w/C-y/M-y use the kill ring in palette and dialog inputs", async () => {
+  await js(`localStorage.removeItem("kill-ring")`);
+
+  // 1. Text display on the overview page: selecting DOM text and pressing M-w copies it to clipboard and kill ring.
+  const overviewText = await js<string>(`(() => {
+    const el = document.querySelector("#rows tr[data-key] td") ?? document.querySelector(".mode-line");
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.textContent && node.textContent.trim().length >= 3) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return String(sel);
+      }
+    }
+    return "";
+  })()`);
+  expect(overviewText.length).toBeGreaterThanOrEqual(3);
+  await press("M-w");
+  await untilClipboard(overviewText);
+  expect(await js<boolean>(`document.getSelection().isCollapsed`)).toBe(true);
+
+  // 2. Modal dialog static text (Help): M-w copies selected text even when focus is on #help-body (not a text field).
+  await press("?");
+  await until(`document.getElementById("help").open`);
+  const helpText = await js<string>(`(() => {
+    const body = document.getElementById("help-body");
+    body.focus();
+    const el = body.querySelector("dd");
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return String(sel);
+  })()`);
+  expect(helpText.length).toBeGreaterThan(0);
+  await press("M-w");
+  await untilClipboard(helpText);
+  await press("ESC");
+  await until(`!document.getElementById("help").open`);
+
+  // 3. Palette input (M-x): C-x h selects all, M-w copies, C-w kills, C-y yanks, M-y cycles and opens nested kill-ring picker.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  const palVal = () =>
+    js<string>(`document.getElementById("palette-input").value`);
+  await type("alpha beta");
+  expect(await palVal()).toBe("alpha beta");
+  // Select all with C-x h (not swallowed by mark-all-entries on non-acting M-x) and copy with M-w.
+  await press("C-x h");
+  await press("M-w");
+  await untilClipboard("alpha beta");
+  expect(await isOpen("palette")).toBe(true);
+  // Select "beta" and kill with C-w.
+  await js(`document.getElementById("palette-input").setSelectionRange(6, 10)`);
+  await press("C-w");
+  expect(await palVal()).toBe("alpha ");
+  await untilClipboard("beta");
+  // Yank with C-y, then cycle with M-y through the kill ring in place.
+  await press("C-y");
+  await until(
+    `document.getElementById("palette-input").value === "alpha beta"`,
+  );
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").value === "alpha alpha beta"`,
+  );
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").value === ${JSON.stringify(`alpha ${helpText}`)}`,
+  );
+  // Moving in the palette resets consecutive yank; M-y now opens the nested kill-ring picker inside the palette.
+  await press("C-x h Backspace");
+  await type("pick:");
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Yank from the kill ring"`,
+  );
+  // Cancelling the sub-picker with C-g restores the parent M-x palette and its typed text.
+  await press("C-g");
+  await until(`document.getElementById("palette-input").placeholder === "M-x"`);
+  expect(await palVal()).toBe("pick:");
+  // Opening the sub-picker again and picking a kill inserts it into the restored M-x input.
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Yank from the kill ring"`,
+  );
+  await type("alpha beta");
+  await press("RET");
+  await until(`document.getElementById("palette-input").placeholder === "M-x"`);
+  await until(
+    `document.getElementById("palette-input").value === "pick:alpha beta"`,
+  );
+  await press("ESC");
+  await until(`!document.getElementById("palette").open`);
+
+  // 4. Another modal dialog (Start dialog): M-y stacks paletteDialog above startDialog and inserts back into the input.
+  await press("a");
+  await until(`document.getElementById("start-dialog").open`);
+  await js(`(() => {
+    const f = document.getElementById("start-tab");
+    f.value = "ws:";
+    f.focus();
+    f.setSelectionRange(3, 3);
+  })()`);
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await type("beta");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  await until(
+    `document.getElementById("start-tab").value === "ws:beta" || document.getElementById("start-tab").value === "ws:alpha beta"`,
+  );
+  await press("C-g");
+  await until(`!document.getElementById("start-dialog").open`);
+});
+
 // Runs last: the other tests expect all four stand-ins.
 test("k asks before it closes an agent: n cancels, y closes", async () => {
   const key = agentKey(pane.closable);

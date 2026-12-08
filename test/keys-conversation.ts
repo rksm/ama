@@ -1758,6 +1758,68 @@ test("C-c b in the question form opens the side chat, whose prompt box asks it w
   ).toBe(true);
 });
 
+test("M-w copies selected text from an interactive prompt, and C-y/M-y/C-w work in its Other input", async () => {
+  const form = "#dock .question-form";
+  await js(`localStorage.removeItem("kill-ring")`);
+  await press("RET");
+  await type("ask choice");
+  await press("C-c C-c");
+  await until(`!document.querySelector("${form}").hidden`);
+  await waitFor(() => isFocused(`${form} input.pick`), "the focus in the form");
+
+  // 1. Focus is on a radio button inside .question-form; selecting text in .question-text and pressing M-w copies it.
+  const qText = await js<string>(`(() => {
+    const el = document.querySelector("${form} .question-text");
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return String(sel);
+  })()`);
+  expect(qText.length).toBeGreaterThan(0);
+  await press("M-w");
+  await untilClipboard(qText);
+  expect(await js<boolean>(`document.getSelection().isCollapsed`)).toBe(true);
+
+  // 2. Focus is on body (conversation point active); selecting text in .option-label (outside .block) and pressing M-w copies it.
+  const optText = await js<string>(`(() => {
+    document.activeElement?.blur();
+    const el = document.querySelector("${form} .option-label");
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return String(sel);
+  })()`);
+  expect(optText.length).toBeGreaterThan(0);
+  await press("M-w");
+  await untilClipboard(optText);
+
+  // 3. In the question form's Other input, C-y yanks the option label, M-y cycles to the question text, and C-w kills it.
+  await js(`document.querySelector("${form} input.other-text").focus()`);
+  await press("C-y");
+  await until(
+    `document.querySelector("${form} input.other-text").value === ${JSON.stringify(optText)}`,
+  );
+  await press("M-y");
+  await until(
+    `document.querySelector("${form} input.other-text").value === ${JSON.stringify(qText)}`,
+  );
+  await press("C-x h C-w");
+  expect(
+    await js<string>(
+      `document.querySelector("${form} input.other-text").value`,
+    ),
+  ).toBe("");
+
+  // Answer the question so the agent returns to idle.
+  await js(`document.querySelector("${form} input.pick").focus()`);
+  await press("1 RET");
+  await until(`document.querySelector("${form}").hidden`);
+});
+
 test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
   const answers = () => count("#dock .side-a");
   const sideShown = () =>

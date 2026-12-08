@@ -1512,18 +1512,30 @@ export function createPoint(options: {
       marked = true;
       settle();
     },
-    // Also text that the mouse selected.
+    // Also text that the mouse selected, including outside the blocks (such as
+    // in the question form, mode line, or tasks).
     "kill-ring-save": () => {
       const selection = inText();
       const text = selection ? String(selection) : "";
-      if (!selection?.focusNode || !text)
-        return options.echo("No text selected");
-      options.copy(text);
-      selection.collapse(selection.focusNode, selection.focusOffset);
+      if (selection?.focusNode && text) {
+        options.copy(text);
+        selection.collapse(selection.focusNode, selection.focusOffset);
+        marked = false;
+        return;
+      }
+      const dom = document.getSelection();
+      const domText = dom && !dom.isCollapsed ? String(dom) : "";
+      if (!dom || !domText) return options.echo("No text selected");
+      options.copy(domText);
+      if (dom.focusNode) dom.collapse(dom.focusNode, dom.focusOffset);
+      else dom.removeAllRanges();
       marked = false;
     },
   } satisfies Partial<
-    Record<Commands<[typeof EDITING]>, (arg?: PrefixArg) => unknown>
+    Record<
+      Commands<[typeof EDITING]> | "kill-ring-save",
+      (arg?: PrefixArg) => unknown
+    >
   >;
 
   const samePlace = (a: Place, b: Place): boolean =>

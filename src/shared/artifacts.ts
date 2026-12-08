@@ -52,7 +52,8 @@ export function artifactUrl(machine: string, ref: ArtifactRef): string {
  */
 export type FrameMessage =
   | { amaArtifact: "height"; height: number }
-  | { amaArtifact: "escape" };
+  | { amaArtifact: "escape" }
+  | { amaArtifact: "copy"; text: string };
 
 /**
  * What the server adds at the end of each artifact's page. The script posts
@@ -77,8 +78,40 @@ export const FRAME_SCRIPT = `<base target="_blank">
   sizes.observe(html);
   if (document.body) sizes.observe(document.body);
   addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented)
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") {
       parent.postMessage({ amaArtifact: "escape" }, "*");
+      return;
+    }
+    if (
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      (event.key.toLowerCase() === "w" || event.code === "KeyW")
+    ) {
+      const el = document.activeElement;
+      if (
+        (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+        el.selectionStart !== null &&
+        el.selectionEnd !== null &&
+        el.selectionStart !== el.selectionEnd
+      ) {
+        const text = el.value.slice(el.selectionStart, el.selectionEnd);
+        event.preventDefault();
+        el.setSelectionRange(el.selectionEnd, el.selectionEnd);
+        parent.postMessage({ amaArtifact: "copy", text }, "*");
+        return;
+      }
+      const sel = getSelection();
+      const text = sel && !sel.isCollapsed ? String(sel) : "";
+      if (sel && text) {
+        event.preventDefault();
+        if (sel.focusNode) sel.collapse(sel.focusNode, sel.focusOffset);
+        else sel.removeAllRanges();
+        parent.postMessage({ amaArtifact: "copy", text }, "*");
+      }
+    }
   });
 })();
 </script>
