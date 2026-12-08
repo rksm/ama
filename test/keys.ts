@@ -3225,6 +3225,76 @@ test("C-s and C-r search as you type, go on to the next or previous match, wrap 
   expect(await selection()).toEqual([19, 21, "backward"]);
   await press("ESC");
   expect(await value()).toBe(start);
+
+  // isearch C-w (yank word or char), M-s M-< / M-s M-> (first / last match), and C-y / M-y (kill ring).
+  // Text: "One two--bar one two three one"
+  //        0..3 4..7 7..12 13..16 17..20 21..26 27..30
+  const ext = "One two--bar one two three one";
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(ext)})`,
+  );
+  // C-s C-w on "One" yanks "one" (case-folded), matching "One" at 0..3 and then "one" at 13..16.
+  await at(0);
+  await press("C-s C-w");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // Second C-w yanks " two", third yanks "-" (punctuation followed by "-"), fourth yanks "-bar".
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two");
+  expect(await selection()).toEqual([0, 7, "forward"]);
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two-");
+  expect(await selection()).toEqual([0, 8, "forward"]);
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two--bar");
+  expect(await selection()).toEqual([0, 12, "forward"]);
+  // Backspace undoes each yanked chunk cleanly.
+  await press("Backspace Backspace Backspace");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // M-s M-> jumps to the last match (27..30), M-s M-< jumps to the first match (0..3).
+  await press("C-s");
+  expect(await selection()).toEqual([13, 16, "forward"]);
+  await press("M-s M->");
+  expect(await echoed()).toBe("I-search backward: one");
+  expect(await selection()).toEqual([27, 30, "backward"]);
+  await press("M-s M-<");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // M-s followed by C-g cancels only the M-s prefix and stays in isearch.
+  await press("M-s C-g");
+  expect(await echoed()).toBe("I-search: one");
+  await press("RET");
+
+  // C-y yanks the current kill into isearch, and M-y cycles older kills from the kill ring.
+  await js(`localStorage.removeItem("kill-ring")`);
+  await js(`${box}.setSelectionRange(17, 20)`); // "two"
+  await press("M-w");
+  await untilClipboard("two");
+  await js(`${box}.setSelectionRange(21, 26)`); // "three"
+  await press("M-w");
+  await untilClipboard("three");
+  await at(0);
+  await press("C-s C-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: three"`,
+  );
+  expect(await selection()).toEqual([21, 26, "forward"]);
+  await press("M-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: two"`,
+  );
+  expect(await selection()).toEqual([4, 7, "forward"]);
+  await press("M-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: three"`,
+  );
+  expect(await selection()).toEqual([21, 26, "forward"]);
+  // Backspace after C-y + M-y returns to the pre-yank search string.
+  await press("Backspace");
+  expect(await echoed()).toBe("I-search: ");
+  await press("RET");
+
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });

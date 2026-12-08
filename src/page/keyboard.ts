@@ -2586,6 +2586,12 @@ export function saveKill(text: string): void {
   keepKill({ text, value: "", start: -1 }, false);
 }
 
+interface IsearchYank {
+  /** The search step right before the yank, so M-y replaces only the yanked text. */
+  base: SearchStep;
+  kill: Kill;
+}
+
 interface Isearch {
   text: CursorText;
   /** The cursor when it started. */
@@ -2593,6 +2599,10 @@ interface Isearch {
   step: SearchStep;
   /** The steps before, newest last, which Backspace goes back to. */
   before: SearchStep[];
+  /** Pending isearch prefix key, such as "M-s" for M-s M-< and M-s M->. */
+  prefix?: string;
+  /** Active only right after C-y or M-y in this search, for M-y cycling. */
+  yank?: IsearchYank;
 }
 
 /**
@@ -2695,6 +2705,8 @@ function search(backward: boolean): void {
 let isearch: Isearch | undefined;
 /** The last search's string, which C-s or C-r searches again on an empty one. */
 let lastSearch = "";
+/** Serializes async C-y / M-y in isearch so a quick C-y M-y sees the yanked state. */
+let isearchYanking = Promise.resolve();
 
 /** Starts a search in a text, forward from its cursor or backward. */
 function startIsearch(text: CursorText, backward: boolean): void {
@@ -2735,7 +2747,7 @@ function endSearch(): void {
 }
 
 /** Selects the step's match, or puts the cursor back where the search started, and says the step in the echo area. */
-function showSearch(state: Isearch): void {
+function showSearch(state: Isearch, note?: string): void {
   const { text: searched, start, step } = state;
   const { text, backward, match, failing, wrapped } = step;
   if (match) searched.select(match, backward);
@@ -2746,7 +2758,8 @@ function showSearch(state: Isearch): void {
     wrapped ? (failing ? "wrapped" : "Wrapped") : "",
     backward ? "I-search backward:" : "I-search:",
   ];
-  echo(`${words.filter(Boolean).join(" ")} ${text}`, true);
+  const prompt = `${words.filter(Boolean).join(" ")} ${text}`;
+  echo(note ? `${prompt}  [${note}]` : prompt, true);
 }
 
 /**
@@ -2842,6 +2855,91 @@ function nextStep(
 }
 
 /**
+ * Downcases text yanked into isearch while case-fold search is active (no
+ * uppercase letter in the search string yet), as Emacs's isearch-yank-string.
+ */
+const isearchFold = (current: string, added: string): string =>
+  current === current.toLowerCase() ? added.toLowerCase() : added;
+
+/**
+ * The next word or character in `value` starting at `pos`, as Emacs's
+ * isearch-yank-word-or-char (C-w in isearch): a word when `pos` or the
+ * character right after it is a word character, else one character.
+ */
+function isearchWordOrChar(value: string, pos: number): string {
+  if (pos >= value.length) return "";
+  const end =
+    isWord(value[pos]) || isWord(value[pos + 1])
+      ? wordEnd(value, pos)
+      : charMove(value, pos, 1);
+  return value.slice(pos, end);
+}
+
+/** C-y in isearch: yanks the current kill (or new clipboard text) into the search string. */
+async function isearchYankKill(state: Isearch): Promise<void> {
+  await copying;
+  try {
+    await takeClipboard();
+  } catch {
+    // Without clipboard access, fall back to the kill ring.
+  }
+  if (isearch !== state || !state.text.here()) return;
+  const { kills, at } = killRing();
+  const kill = kills[at];
+  if (!kill?.text) {
+    showSearch(state, "Kill ring is empty");
+    return;
+  }
+  const base = state.step;
+  const add = isearchFold(base.text, kill.text);
+  state.before.push(base);
+  state.step = nextStep(
+    state.text.value,
+    state.start,
+    base,
+    add,
+    base.backward,
+  );
+  state.yank = { base, kill };
+  showSearch(state);
+}
+
+/** M-y in isearch: replaces the string just yanked into isearch with the previous kill in the ring. */
+function isearchYankPop(state: Isearch): void {
+  if (isearch !== state || !state.text.here()) return;
+  if (!state.yank) {
+    showSearch(state, "Previous command was not a yank");
+    return;
+  }
+  const { kills, at } = killRing();
+  let next = at;
+  let kill: Kill | undefined;
+  for (let i = 0; i < kills.length; i++) {
+    next = (next + 1) % kills.length;
+    if (kills[next]?.text) {
+      kill = kills[next];
+      break;
+    }
+  }
+  if (!kill) {
+    showSearch(state, "Kill ring is empty");
+    return;
+  }
+  saveKillRing(kills, next);
+  const { base } = state.yank;
+  const add = isearchFold(base.text, kill.text);
+  state.step = nextStep(
+    state.text.value,
+    state.start,
+    base,
+    add,
+    state.step.backward,
+  );
+  state.yank = { base, kill };
+  showSearch(state);
+}
+
+/**
  * A key while a search runs, as goToKey. Returns whether the search took
  * the key.
  */
@@ -2854,6 +2952,67 @@ function isearchKey(
   if (!state) return false;
   const { text, start, step, before } = state;
   const here = text.here();
+  if (here && state.prefix === "M-s") {
+    state.prefix = undefined;
+    state.yank = undefined;
+    if (quits) {
+      showSearch(state);
+      return true;
+    }
+    if (name === "M-<" || name === "M->") {
+      const backward = name === "M->";
+      const query = step.text || lastSearch;
+      if (!query) {
+        showSearch(state);
+        return true;
+      }
+      const from = backward ? text.value.length : 0;
+      const found = findText(text.value, query, from, backward);
+      before.push(step);
+      state.step = {
+        text: query,
+        backward,
+        match: found ?? step.match,
+        failing: !found,
+        wrapped: false,
+      };
+      showSearch(state);
+      return true;
+    }
+    showSearch(state, `M-s ${name} is undefined`);
+    return true;
+  }
+  if (here && name === "M-s") {
+    state.prefix = "M-s";
+    state.yank = undefined;
+    echo(
+      keyList("M-s-", [
+        { key: "M-<", label: "First match" },
+        { key: "M->", label: "Last match" },
+      ]),
+      true,
+    );
+    return true;
+  }
+  if (here && (name === "C-y" || command === "yank")) {
+    isearchYanking = isearchYanking.then(() => isearchYankKill(state));
+    return true;
+  }
+  if (here && (name === "M-y" || command === "yank-pop")) {
+    isearchYanking = isearchYanking.then(() => isearchYankPop(state));
+    return true;
+  }
+  state.yank = undefined;
+  if (here && (name === "C-w" || command === "kill-region")) {
+    const pos = step.match ? step.match[1] : start;
+    const raw = isearchWordOrChar(text.value, pos);
+    if (!raw) return true;
+    const add = isearchFold(step.text, raw);
+    before.push(step);
+    state.step = nextStep(text.value, start, step, add, step.backward);
+    showSearch(state);
+    return true;
+  }
   const char = typedChar(name);
   const turn = command === "isearch-forward" || command === "isearch-backward";
   if (here && (char !== undefined || turn)) {
@@ -5015,6 +5174,7 @@ addEventListener("blur", () => {
   resetKeys(true);
 });
 addEventListener("beforeunload", (e) => {
-  const killsHere = commandOf("C-w", contexts()) !== undefined;
+  const killsHere =
+    isearch !== undefined || commandOf("C-w", contexts()) !== undefined;
   if (control && killsHere) e.preventDefault();
 });
