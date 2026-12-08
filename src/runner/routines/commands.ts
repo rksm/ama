@@ -835,6 +835,8 @@ const COMMANDS: Record<string, Command> = {
       by: env.AMA_AGENT ?? "robert",
     });
     const after = await readRoutineRecord(routineContext(m, name).state);
+    // The tick may have closed a run that ended the routine.
+    if (after?.ended) throw new Error(`${name} ended: ${after.ended.reason}`);
     console.log(`${name}: run ${after?.openRun ?? "none"} is open`);
     return 0;
   },
