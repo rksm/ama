@@ -151,11 +151,11 @@ ama wait --by 2h "Look at the deploy of storm."
 - Who: ~schedules-routines~, 2026-12-08
 - Result:
 
-- [ ] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
-- [ ] the end after a run that is not quiet, and the state ~ended~
-- [ ] the deadline run
-- [ ] turning an ended routine on again
-- [ ] the pages, ~ama routine~, and the skills
+- [X] ~once:~ and ~by:~ in =ROUTINE.md=, with their errors
+- [X] the end after a run that is not quiet, and the state ~ended~
+- [X] the deadline run
+- [X] turning an ended routine on again
+- [X] the pages, ~ama routine~, and the skills
 - [ ] review-and-fix
 
 ** TODO Step 3: agent waits
