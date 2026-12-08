@@ -4470,7 +4470,7 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
   expect(await text("#echo")).toBe("C-u z is undefined");
 });
 
-test("M-w copies from text displays, modal dialogs, and palette input, and C-w/C-y/M-y use the kill ring in palette and dialog inputs", async () => {
+test("M-w copies from text displays, modal dialogs, and palette input, a field's line without a selection, and C-w/C-y/M-y use the kill ring in palette and dialog inputs", async () => {
   await js(`navigator.clipboard.writeText("")`);
   await js(`localStorage.removeItem("kill-ring")`);
 
@@ -4576,8 +4576,20 @@ test("M-w copies from text displays, modal dialogs, and palette input, and C-w/C
   await until(`document.getElementById("start-dialog").open`);
   await js(`(() => {
     const f = document.getElementById("start-tab");
-    f.value = "ws:";
+    f.value = "  ws:";
     f.focus();
+    f.setSelectionRange(5, 5);
+  })()`);
+  // Without a selection, M-w copies the field's line from its first
+  // character that is no space, and the cursor stays.
+  await press("M-w");
+  await untilClipboard("ws:");
+  expect(
+    await js<number>(`document.getElementById("start-tab").selectionStart`),
+  ).toBe(5);
+  await js(`(() => {
+    const f = document.getElementById("start-tab");
+    f.value = "ws:";
     f.setSelectionRange(3, 3);
   })()`);
   await press("M-y");

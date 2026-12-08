@@ -4445,7 +4445,9 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   },
   // Copies the focused text field's selection, or any selected text on the page
   // (such as an interactive prompt, a modal dialog, or a text display), to the
-  // kill ring and clipboard.
+  // kill ring and clipboard. In a text field without either, it copies the
+  // cursor's line from its first character that is no space, and leaves the
+  // cursor, as M-w does in Robert's Emacs (rk/kill-ring-save).
   "kill-ring-save": () => {
     const focus = document.activeElement;
     if (isCursorTextField(focus)) {
@@ -4460,6 +4462,12 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
       if (replaying) return;
       if (copyDomSelection()) return;
       if (markActive()) dropSelection(focus);
+      const from = focus.value.lastIndexOf("\n", start - 1) + 1;
+      const to = focus.value.indexOf("\n", start);
+      const line = focus.value.slice(from, to < 0 ? undefined : to).trimStart();
+      if (!line) return;
+      keepKill({ text: line, value: "", start: -1 }, false);
+      echo("Copied the line");
       return;
     }
     if (!copyDomSelection()) echo("No text selected");

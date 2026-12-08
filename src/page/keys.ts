@@ -255,7 +255,7 @@ export const EVERYWHERE = {
     },
     {
       name: "kill-ring-save",
-      label: "Copy selection to kill ring",
+      label: "Copy selection, or a text field's line, to kill ring",
       keys: ["M-w"],
     },
     {
