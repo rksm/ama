@@ -9,7 +9,9 @@
 //   conversation then shows. The form holds no placeholder text: a default
 //   is a field's value, a hint is a line under its field, a constraint
 //   shows where it holds with the way past it, and a sentence above the
-//   buttons reads back what Start does.
+//   buttons reads back what Start does. The schedule reads in words under
+//   its field, and "pick" beside it shows the helper that builds it from
+//   days and times (schedule-helper.ts, D74).
 // - "Change routine", from a routine's page: the same form with the
 //   routine's settings, without the parts that only a new routine has. Its
 //   sentence names what changed, and Save sends only that (`ama routine
@@ -50,6 +52,8 @@ import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { routineAction } from "./routines-actions.ts";
 import { dueEachDay, startReadback } from "./routines-text.ts";
+import { scheduleHelper } from "./schedule-helper.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 import { apply, store } from "./store.ts";
 
 function dialog(id: string, html: string): HTMLDialogElement {
@@ -109,8 +113,11 @@ const startDialog = dialog(
     <div>
       <div class="rs-line">
         <input type="text" id="rs-schedule" name="schedule" maxlength="500" spellcheck="false" autocomplete="off" />
+        <button type="button" class="rs-pick" data-pick aria-expanded="false" aria-controls="rs-helper" title="Pick days and times of day, or a time between checks">pick</button>
         <span class="rs-note" data-due></span>
       </div>
+      <p class="rs-says" data-says></p>
+      <div class="rs-helper" id="rs-helper" data-helper hidden></div>
       <p class="rs-hint"><span data-between></span>, or cron lines with ; between them:
         <button type="button" tabindex="-1" data-fill="1h">1h</button>
         <button type="button" tabindex="-1" data-fill="1d">1d</button>
@@ -172,6 +179,12 @@ const startPart = (selector: string) =>
   startDialog.querySelector(selector) as HTMLElement;
 const startChecked = (name: string) =>
   field<HTMLInputElement>(startDialog, name).checked;
+/** The panel that builds the schedule field's text (schedule-helper.ts). */
+const helper = scheduleHelper(
+  startPart("[data-helper]"),
+  field<HTMLInputElement>(startDialog, "schedule"),
+  startPart("[data-pick]"),
+);
 const startWay = () =>
   (startDialog.querySelector('[name="way"]:checked') as HTMLInputElement)
     .value as "schedule" | "keeper";
@@ -325,6 +338,8 @@ function showStart(): void {
     `${noHost} is no host name: give the name alone, as news.ycombinator.com, without https:// or a path.`;
 
   showEfforts();
+  // The schedule in words, as cron lines are hard to read.
+  startPart("[data-says]").textContent = scheduleSays(startText("schedule"));
   const due = dueEachDay(startText("schedule"));
   const what = checks ? "check" : "run";
   startPart("[data-due]").textContent =
@@ -405,6 +420,7 @@ startDialog.addEventListener("click", (e) => {
     const schedule = field<HTMLInputElement>(startDialog, "schedule");
     schedule.value = button.dataset.fill;
     schedule.focus();
+    helper.read();
   } else if (button?.dataset.allow !== undefined) {
     const runs = field<HTMLInputElement>(startDialog, "runs-per-day");
     runs.value = button.dataset.allow;
@@ -541,6 +557,7 @@ let changing: {
 /** Shows the form's parts for a new routine, or for a change of `ask`'s. */
 function showMode(ask: typeof changing): void {
   changing = ask;
+  helper.close();
   startPart("[data-title]").textContent = ask
     ? `Change ${ask.view.name}`
     : "Start routine";

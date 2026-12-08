@@ -1803,3 +1803,71 @@ test("an opened routine leads with its open run, opens a run's agent and the for
     Object.assign(record, before);
   }
 });
+
+test("the schedule reads in words, and its helper builds it from days and times or a time between checks", async () => {
+  // An opened routine says its cron lines in words.
+  await load(new URL("routines/local/morning-brief", base).href);
+  await until(`document.querySelector('${OPENED} [data-key="setup when"]')`);
+  expect(await text(`${OPENED} [data-key="setup when"]`)).toContain(
+    "Mon to Fri at 7am; Sat and Sun at 9am.",
+  );
+  // A press on a cron line opens the form at the schedule, with its words.
+  await js(
+    `document.querySelector('${OPENED} [data-field="schedule"]').click()`,
+  );
+  const form = `document.getElementById("routine-start-dialog")`;
+  const part = (selector: string) =>
+    `${form}.querySelector(${JSON.stringify(selector)})`;
+  await until(`${form}.open`);
+  const schedule = () => js<string>(`${part('[name="schedule"]')}.value`);
+  const says = () => js<string>(`${part("[data-says]")}.textContent`);
+  const set = (selector: string, value: string) =>
+    js(
+      `(() => { const f = ${part(selector)}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+    );
+  expect(await says()).toBe("Mon to Fri at 7am; Sat and Sun at 9am.");
+  // "pick" shows the helper with the field's lines as rows of days and times.
+  expect(await js<boolean>(`${part("[data-helper]")}.hidden`)).toBe(true);
+  await js(`${part("[data-pick]")}.click()`);
+  expect(await js<boolean>(`${part("[data-helper]")}.hidden`)).toBe(false);
+  const pressed = (rule: number) =>
+    js<string>(
+      `[...${form}.querySelectorAll('[data-rule="${rule}"] [aria-pressed="true"]')].map((b) => b.textContent).join(" ")`,
+    );
+  expect(await pressed(0)).toBe("Mon Tue Wed Thu Fri");
+  expect(await pressed(1)).toBe("Sat Sun");
+  // A day, a time, and one more time each write the field.
+  await js(`${part('[data-rule="0"] [data-day="4"]')}.click()`);
+  expect(await schedule()).toBe("0 7 * * 1-4; 0 9 * * 0,6");
+  await set('[data-rule="1"] [data-time="0"]', "10:30");
+  expect(await schedule()).toBe("0 7 * * 1-4; 30 10 * * 0,6");
+  await js(`${part('[data-rule="0"] [data-add-time]')}.click()`);
+  // The new time writes nothing until he gave it.
+  expect(await schedule()).toBe("0 7 * * 1-4; 30 10 * * 0,6");
+  await set('[data-rule="0"] [data-time="1"]', "18:00");
+  expect(await schedule()).toBe("0 7,18 * * 1-4; 30 10 * * 0,6");
+  expect(await says()).toBe(
+    "Mon to Thu at 7am and 6pm; Sat and Sun at 10:30am.",
+  );
+  await js(`${part('[data-rule="1"] [data-drop-rule]')}.click()`);
+  expect(await schedule()).toBe("0 7,18 * * 1-4");
+  // What he types shows in the helper, and a line that is no days at
+  // times stays as typed.
+  await set('[name="schedule"]', "*/15 9-17 * * 1-5; 0 0 * * *");
+  expect(await text("#routine-start-dialog [data-rule='0'] code")).toBe(
+    "*/15 9-17 * * 1-5",
+  );
+  expect(await pressed(1)).toBe("Mon Tue Wed Thu Fri Sat Sun");
+  expect(await says()).toBe(
+    "Every 15 minutes from 9am to 5:45pm, Mon to Fri; Every day at midnight.",
+  );
+  // The other kind is a time between checks, and a switch back restores the rows.
+  await js(`${part('[data-mode="every"]')}.click()`);
+  expect(await schedule()).toBe("1h");
+  await set("[data-n]", "2");
+  expect(await schedule()).toBe("2h");
+  expect(await says()).toBe("Every 2 hours, counted from the last check.");
+  await js(`${part('[data-mode="days"]')}.click()`);
+  expect(await schedule()).toBe("*/15 9-17 * * 1-5; 0 0 * * *");
+  await press("C-g");
+});

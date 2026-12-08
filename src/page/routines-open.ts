@@ -108,6 +108,7 @@ import {
   waitsFor,
   weekCost,
 } from "./routines-text.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -359,11 +360,17 @@ export function openRoutine(
               )
             : "",
         ],
-        times
-          ? `Next: ${esc(times)}.`
-          : r
-            ? `Next: ${esc(next(view, now))}.`
-            : "",
+        [
+          // Cron lines in words; `every` says itself.
+          s.cron ? esc(scheduleSays(s.cron.join("; "))) : "",
+          times
+            ? `Next: ${esc(times)}.`
+            : r
+              ? `Next: ${esc(next(view, now))}.`
+              : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       const on = row("runs on", [
         chip(
