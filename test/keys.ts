@@ -3559,6 +3559,53 @@ test("a workspace heading's ⋯ menu silences its agents, and Unsilence all brin
   await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
 });
 
+test("mode line unread count includes silenced unread agents only while Silenced is enabled", async () => {
+  const unreadCount = () =>
+    js<number>(
+      `Number(document.querySelector('[data-ctl="unread"]').textContent.match(/\\d+/)?.[0] ?? -1)`,
+    );
+  await session.reportAgent(pane.closable, "omp", "idle");
+  await until(`!document.querySelector('${rowOf(pane.closable)} .unread')`);
+  const before = await unreadCount();
+  await session.prompt(pane.closable, "hello");
+  await until(`!!document.querySelector('${rowOf(pane.closable)} .unread')`);
+  await select(agentKey(pane.closable));
+  await waitFor(
+    async () => (await unreadCount()) === before + 1,
+    "unread count +1",
+  );
+  // Silencing excludes it from the unread count while Silenced is off.
+  await press("S s");
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await waitFor(
+    async () => (await unreadCount()) === before,
+    "silenced unread excluded",
+  );
+  // Enabling Silenced (t h) includes it in the unread count again.
+  await press("t h");
+  await until(
+    `!!document.querySelector('${rowOf(pane.closable)} .s-silenced')`,
+  );
+  await waitFor(
+    async () => (await unreadCount()) === before + 1,
+    "silenced unread included",
+  );
+  // Disabling Silenced excludes it again.
+  await press("t h");
+  await until(`!document.querySelector('${rowOf(pane.closable)}')`);
+  await waitFor(
+    async () => (await unreadCount()) === before,
+    "silenced unread excluded again",
+  );
+  // Clean up: unsilence and mark read.
+  await press("M-x");
+  await type("unsilence all");
+  await press("RET");
+  await until(`!!document.querySelector('${rowOf(pane.closable)}')`);
+  await session.reportAgent(pane.closable, "omp", "idle");
+  await until(`!document.querySelector('${rowOf(pane.closable)} .unread')`);
+});
+
 test("l labels an agent and a workspace, M-j shows the labels, the label chip's menu and t l filter by label, and the palette renames and removes a label", async () => {
   const entries = () =>
     js<string[]>(
