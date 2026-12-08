@@ -85,6 +85,10 @@ Robert asked for a rename and a removal of a routine (D47, D48). Step 15 holds w
 
 What waits for Robert now: airy's switch; his push of =/etc/nixos=; O21, which he left as it is for now; a line to the keeper of ~test-routine~ that runs now tell through a file; and whether the keeper's skill should gain example scripts and the rehearsal side-by-side triage calls, both to make a new routine faster to build. Step 11, the move into =BRIEF.org=, is the only step left.
 
+The state on 2026-12-08:
+
+A comparison of the routines with OpenClaw, Hermes, rakazo, and Orca found that all four take clock schedules such as "weekdays at 7:00", while ours took only an interval, and that Orca has a one-time wait: it fires at the first matching event or at a deadline, and then removes itself. Robert asked the meta agent ~ama-rosy-iguana-guj6d~ to build both, and went through the design in six rounds of questions. D52 to D68 hold his answers on routines, and the design is in [[*Cron times]] and [[*Once routines]]. The other kind of one-time wait, a wait that an agent sets on itself with ~ama wait~, is in =BRIEF.org=, "Agent waits". Two workers built the change side by side, and each ran a review-and-fix after its step. Step 17 holds what the routines' worker built. All of it is live since 2026-12-08 (f940aa77). The change's own plan, =SCHEDULES.org=, went into this file and =BRIEF.org=, and its open points into =docs/backlog.org=. Git keeps the plan.
+
 * Goal
 
 Robert's words, on 2026-12-06:
@@ -114,6 +118,11 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 - Listener :: the routine's program that runs all the time and prints an event when one happens. It uses no model.
 - Inbox :: the place where pushed events wait for the next tick.
 - Check :: one run of the watch script.
+- Clock schedule :: a routine's ~cron:~ setting: one cron line or a list of them.
+- Cron time :: one time that a routine's cron lines name, such as Wednesday 07:00.
+- Grace :: a routine's ~late:~: how late a missed cron time may still run.
+- Once routine :: a routine with ~once: true~. It ends after one run that is not quiet, or after its deadline's run.
+- Deadline :: a once routine's ~by:~.
 - Gate :: everything between an event and an agent: the seen-list, the script's own rules, the triage, and the batch.
 - Triage :: one call of a cheap model without tools, which answers with one label from a fixed list.
 - Tick :: the short process that a timer starts each minute on a machine. It does everything that is due and ends.
@@ -131,6 +140,8 @@ The three examples appear in this file as ~mail-filer~, ~bike-watch~, and ~infra
 * Decisions
 
 Robert decided each row on 2026-12-06, and D39 to D46 on 2026-12-07. D1 to D8 come from three rounds of questions on the mockups. D9 to D27 come from the first rounds of questions on the open points, and D28 to D38 from the second. D39 comes from his use of the pages, D40 to D42 from his answers on the points that waited for him, D43 from a run that asked him before its own message, and D44 to D46 from his use of the log book. Where a row quotes him, he typed the answer himself.
+
+D52 to D68 come from his six rounds of questions on clock schedules and one-time waits, on 2026-12-08. Each of them names its number in that change's plan, S1 to S17, so the plan's history in git stays easy to follow. The plan's S18 to S26 and S28 are about agent waits and stand in =BRIEF.org='s decisions. S27 asked for two workers side by side, each with a review-and-fix ([[*Where it stands]]).
 
 | ID   | Decision |
 |------+----------|
@@ -185,10 +196,27 @@ Robert decided each row on 2026-12-06, and D39 to D46 on 2026-12-07. D1 to D8 co
 | D49  | "Can we move a routine from one machine to another easily?" It took hand work: a copy of the folder would fire every old event again, since the seen-list is in ama's record. Robert: "Yes, do that." ~ama routine move NAME --to MACHINE~ and the tool "move" of the opened routine move the folder, its SANDBOX.yaml entry, the record, and the repo's history. One machine at a time holds the routine: the source holds it under a mark, the target takes it only after its own checks pass, with one run of the watch script, and then the source lets go. Logins and tools do not move (F25). |
 | D50  | "On the routine details page, can we make `C-x C-j` go to the routine overview?" His config has that key for the conversation's ~back~, as Emacs's ~dired-jump~. The Routines page's ~quit~ takes =C-x C-j= beside =q=: from an opened routine to the Ledger, whose cursor then stands on that routine, and from the Ledger to the overview. |
 | D51  | On 2026-12-08, an urgent Slack alert still reached Telegram while ~slack-watcher~ was paused. Robert split the old pause into two states under one key (=P=): *silent* (~ama routine silent~), where watch scripts and listeners keep running (with ~AMA_ROUTINE_SILENT=1~) and collect events while ama runs no triage, starts no runs, sends no external notifications at all (urgent, broken, digests, or finishing run tells), and lets any open run finish with a warning; and *paused* (~ama routine pause~), which stops everything immediately — stopping any open run (after a confirmation dialog in the UI) and listener unit, running no watch scripts, and sending no notifications until resumed. Replaces P9 and adds ~silent~ to P14. |
+| D52  | A clock schedule is a 5-field cron line, which Bun's ~Bun.cron.parse~ reads. No parser or library of ours. (S1) |
+| D53  | A routine has ~every:~ or ~cron:~, never both. ~cron:~ takes one line or a list. The next time is the earliest of the list. (S2) |
+| D54  | A routine may name its time zone with ~tz:~. The default is the machine's zone. (S3) |
+| D55  | ~tz:~ applies to ~cron:~, to ~by:~, and to the routine's ~tell: digest~ time. (S4) |
+| D56  | A cron time that the tick reaches within 5 minutes runs on time. (S5) |
+| D57  | A missed cron time (the machine was off or asleep) runs late only within the routine's ~late:~, such as ~late: 2h~. Without ~late:~ it does not run after its time. (S6) |
+| D58  | ~late:~ applies to ~cron:~ only. ~every:~ keeps its rule: after a time off, one check runs. (S7) |
+| D59  | A cron time inside a pause counts as missed: when the pause ends, it runs if it is within ~late:~. (S8) |
+| D60  | A failed check retries after 2, 4, and 8 minutes (P11), with or without ~late:~. (S9) |
+| D61  | A broken cron routine checks at whichever comes later: one hour from now, or its next cron time. This refines D25 for ~cron:~. (S10) |
+| D62  | Both kinds of one-time wait: a routine that runs once, and a wait that an agent sets on itself (=BRIEF.org=, "Agent waits"). (S11) |
+| D63  | A once routine ends after a run whose verdict is not ~quiet~. A ~quiet~ run means a false alarm, and the routine keeps waiting. (S12) |
+| D64  | An ended once routine stays listed, in the new state ~ended~, until Robert removes it. (S13) |
+| D65  | A once routine needs ~by:~. Without it the routine does not start. (S14) |
+| D66  | When the deadline comes and no event has passed the gate, one run starts with a ~deadline~ event, and its prompt says that the deadline came. That run ends the routine, whatever its verdict. (S15) |
+| D67  | An ended routine starts again when it gets a future ~by:~ and Robert turns it on. It keeps its seen-list. (S16) |
+| D68  | A deadline fires late when the machine was off at its time, however late, for once routines and agent waits alike. (S17) |
 
 * Proposals
 
-The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P29 are new, from the build on 2026-12-06. Robert heard them on 2026-12-07: he accepted P25 (D40) and changed P28 (D41). He did not speak of P26, P27, and P29, so the build treats them as accepted until he does.
+The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they hold as decisions do, under their own IDs. P25 to P29 are new, from the build on 2026-12-06. Robert heard them on 2026-12-07: he accepted P25 (D40) and changed P28 (D41). He did not speak of P26, P27, and P29, so the build treats them as accepted until he does. P30 to P33 are the meta agent ~ama-rosy-iguana-guj6d~'s picks for clock schedules and once routines, which Robert saw on 2026-12-08 and may overrule.
 
 | ID  | Proposal |
 |-----+----------|
@@ -205,7 +233,7 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P11 | A failed check runs again after 2, 4, and 8 minutes. After the third failure in a row (D25), the routine checks once an hour. |
 | P12 | The limits that a routine names (D27) are runs per day, dollars per week, and minutes and dollars per run. |
 | P13 | Beside the share of D35, the routines start no run while a pool's forecast shows no quota left before its reset. An urgent event still tells Robert at once (D32). |
-| P14 | The states of a routine are ~on~, ~asks~, ~waiting~, ~silent~, ~paused~, ~late~, and ~broken~ (updated by D51). The trial is a mark beside the state, since it is a switch (D26). |
+| P14 | The states of a routine are ~on~, ~asks~, ~waiting~, ~silent~, ~paused~, ~late~, ~broken~ (updated by D51), and ~ended~ (added by D64). The trial is a mark beside the state, since it is a switch (D26). |
 | P15 | Messages to Robert have a limit per day. A message over the limit goes into a daily digest. Questions and urgent events always come through. |
 | P16 | The summary of an issue (D7) is text that ama puts together from its own data, without a model. |
 | P17 | ama stops nothing with the rule of two (F17). A routine's page shows which of the three the routine has: it reads untrusted text, it reaches private data, it acts outside. The page warns when it has all three. |
@@ -221,6 +249,10 @@ The agent proposed these. Robert accepted P1 to P24 on 2026-12-06 (D38), so they
 | P27 | The tick sees a routine only as of the repo's last commit. It copies the routine's subfolder as of that commit into ama's state folder, which no sandboxed run can write, and runs =watch= and =listen= there. The copy leaves out the files that a run may write, and its name comes from a hash of the rest. A run's commit then never moves the copy, and a listener starts again only when a script or a helper file changed. The tick reads =ROUTINE.md= as data from the last commit. The scripts' own notes, =state/=, move into ama's state folder and are linked into the copy. The reason: Claude Code's sandbox cannot keep a run from creating a new file in its working folder, and a planted file such as =json.py= would run outside the sandbox when the watch script next starts there. A check of the folder before each check could be raced by a run. The keeper's and Robert's changes take effect at their commit, for which ~ama routine commit~ exists. The meta agent decided this on 2026-12-06 from the sandbox worker's review, while Robert was away. It changes P1 (no =state/= in the subfolder) and D33's "ama commits each of its changes" into a commit that the keeper asks for. |
 | P28 | While a limit holds a routine (the state ~waiting~), the tick asks no model, as during a pause (P9). It still checks and keeps the events, and the triage waits until the limit lets go. An urgent event still tells Robert at once (D32). Without this rule the triage would go on calling a model, up to 20 times per tick (P24), after the share is used up. Changed by D41: a limit that a routine with soft limits passed does not hold it. |
 | P29 | Only the pools that a routine uses count for its share (D35): the pool of its run's model and the pool of its triage's model. A pool that serves neither leaves the routine alone. A machine that never got a quota snapshot from a dashboard starts no run, since it then knows no price and no pool. |
+| P30 | A cron time that did not run shows as a skipped check in the routine's checks and the tick's log, with no message to Robert. |
+| P31 | The opened routine shows the cron lines, the zone, and the next 3 cron times. |
+| P32 | A once routine names its limits, as D27 asks of every routine. |
+| P33 | A run of a routine cannot set an agent wait, since the tick runs a wait's check outside every sandbox. A run that needs a wait uses a once routine. |
 
 * Design
 
@@ -269,6 +301,26 @@ keep:
   quiet: 14d
 #+END_SRC
 
+A routine checks by ~every:~ or by ~cron:~, never both (D53). ~cron:~ takes one cron line or a list of them, with the 5 fields that ~Bun.cron.parse~ reads, also ~@daily~ and names such as ~MON-FRI~ (D52, F26). ~tz:~ names the zone of the cron lines, of ~by:~, and of the digest's time as a name of the tz database, such as ~Europe/Berlin~. Without it, the machine's zone holds (D54, D55). ~late:~ goes with ~cron:~ only, and says how late a missed cron time may still run ([[*Cron times]]). A routine that checks on weekdays at 7:00 and on weekends at 9:00:
+
+#+BEGIN_SRC yaml
+cron:
+  - 0 7 * * 1-5
+  - 0 9 * * 0,6
+tz: Europe/Berlin
+late: 2h
+#+END_SRC
+
+~once: true~ makes a once routine, and ~by:~ is its deadline: a date and a time of day in its ~tz:~ ([[*Once routines]]). A once routine needs ~by:~, and ~by:~ goes only with ~once: true~ (D65). A once routine that checks every 10 minutes until a deadline:
+
+#+BEGIN_SRC yaml
+once: true
+by: 2026-12-12 18:00
+every: 10m
+#+END_SRC
+
+These are errors of =ROUTINE.md=, which stop the checks as any error of the file does: a cron line that Bun cannot read, ~cron:~ beside ~every:~, ~late:~ without ~cron:~, a ~tz:~ that is no zone's name, ~once~ without ~by~, ~by~ without ~once~, and a ~by~ that is no date and time such as ~2026-12-12 18:00~. An offset such as ~+02:00~ is no zone's name, since Bun reads only names from ~TZ~.
+
 ama's own record of the routine is not in the repo. It is in the session's state folder on the machine, in =routines/<id>/=, next to =agents/=. It holds the routine's state, the trial's switch, the seen-list, the inbox, the events of the last weeks with what became of each, one line per check, one file per run, the outside actions, and the log book's entries. Several short processes write there: the tick, a run's commands, and Robert's actions. Each takes the routine's lock, and writes a file whole or adds a line.
 
 A routine's name is its folder's name. ~ama routine rename OLD NEW~ changes it, and ~ama routine remove NAME~ takes the routine out (D47, D48). Each is one commit of the folder and its SANDBOX.yaml entry, stops the listener, and moves the record: to the new name, or aside into =routines/.removed/<name>.<time>/=. Both refuse while a run or the keeper is open, while the folder has uncommitted changes, and for a run as the caller. A renamed record keeps its former names with the time and the runs of each, since the agents of its past runs and its old keeper keep their IDs. A mark in the record's folder makes both safe against a crash: a second call or the next tick finishes a cut one, and until then every other command refuses the names that it holds.
@@ -285,9 +337,9 @@ A routine's name is its folder's name. ~ama routine rename OLD NEW~ changes it, 
 - Every other field goes to the triage and to the run as it is.
 - An exit with 0 means that the check worked, also with no line.
 - What it writes to stderr is for Robert: the check's line keeps its last 500 characters, also of a check that worked, and the opened routine shows them. Another exit, a line that is no JSON, more than 60 s, more than 1 MB, or more than 500 events is a failed check.
-- A routine without a watch script and without a listener has only a schedule. Each due time is then one event.
+- A routine without a watch script and without a listener has only a schedule. Each due time is then one event. A once routine with only ~by:~, without a schedule, a watch script, or a listener, is a one-time reminder: its one run comes at its deadline.
 
-A failed check runs again after 2, 4, and 8 minutes (P11). After the third failure in a row the routine is ~broken~ and tells Robert once (D25). It then checks once an hour, and tells him when a check works again. A site that blocks the script is one such case (D22): the keeper changes the script, for another source or a slower pace.
+A failed check runs again after 2, 4, and 8 minutes (P11). After the third failure in a row the routine is ~broken~ and tells Robert once (D25). It then checks once an hour, and tells him when a check works again. A broken routine with ~cron:~ checks at the later of an hour from then and its next cron time (D61). A site that blocks the script is one such case (D22): the keeper changes the script, for another source or a slower pace.
 
 ** Pushed events
 
@@ -305,10 +357,10 @@ A timer starts ~ama routine tick~ each minute (P2). For each routine of the sess
 
 1. It looks at every open run and compares it with the run's agent ([[*A run]]).
 2. It starts the routine's listener when the routine has one and it does not run.
-3. When a check is due, it runs the watch script. After a time in which the machine was off, one check runs, not one per missed time.
+3. When a check is due, it runs the watch script: at the routine's ~every:~, or at a cron time ([[*Cron times]]). After a time in which the machine was off, an ~every:~ routine runs one check, not one per missed time.
 4. It takes the events of the check and of the inbox. It drops each whose ID is in the seen-list, and each that carries ~drop~. It sends the title of each urgent event that is left to Robert (D32).
 5. It asks the triage about each event that is left, when the routine has one. An event whose label is in ~wake-on~ passes. It asks about one event at a time, and about 20 per tick at most (P24).
-6. It holds the passed events until the batch's time since the first of them is over.
+6. It holds the passed events until the batch's time since the first of them is over. A once routine's deadline passes the triage and the batch ([[*Once routines]]).
 7. It starts a run with all waiting events, when no run of the routine is open and the limits allow one.
 8. It writes one line about the check: the counts, the reasons, or why the check did not run.
 
@@ -320,12 +372,39 @@ Every step can run again after a crash without harm:
 
 The tick depends on nothing but the machine: it runs without the dashboard server, which stops when Robert's desktop session ends (F2), and on a machine that has none.
 
+The same tick runs the agents' waits (=BRIEF.org=, "Agent waits"), beside the routines, so that neither holds up the other. The home-manager module runs it on every machine with ama, and with ~--waits-only~ where the routines are off.
+
+*** Cron times
+
+At a cron time, the tick runs the watch script, or makes one schedule event for a routine without a watch script and a listener. A cron time that the tick reaches within 5 minutes runs on time (D56). When the tick reaches it later, because the machine was off or asleep or the timer did not run, it runs only within the routine's ~late:~ (D57). Without ~late:~ it does not run after its time. Of several missed times, the tick runs one check, for the newest time within the grace. Each other missed time is a skipped check, with no message to Robert (P30): the oldest 20 of those that passed the grace one by one and the rest as one line, and each time within the grace that a newer time's check ran for.
+
+- A cron time inside a pause counts as missed: when the pause ends, it runs if it is within ~late:~ (D59). An ~every:~ routine checks at once after a pause. Silent mode runs the checks as before.
+- A failed check retries after 2, 4, and 8 minutes (D60, P11), when it is due, without a grace. A broken cron routine checks at the later of an hour from then and its next cron time (D61).
+- After a check, the next one is the first cron time after now.
+- ama's record keeps the schedule that its next check follows (~plannedFor~). A change of ~every~, ~cron~, or ~tz~ plans the next check again: an ~every:~ routine's comes within its new interval, a cron routine looks for its times from now on, and a failing routine checks at once. A routine that turns on checks first at its next cron time.
+- Bun finds the next time in the zone of ~TZ~ (F26), so the tick sets ~TZ~ to the routine's ~tz:~ while it asks (=src/runner/routines/schedule.ts=). Bun moves a time that a clock change skips, such as 02:30 in spring, to the next valid minute, but finds it only from before the skipped hour, so the tick looks from an hour earlier. Two times of one line inside the skipped hour then run once.
+- The opened routine and ~ama routine list --json~ show the zone and the next 3 cron times (~schedule~ in the view). The plain ~ama routine list~ does not show the schedule.
+
+*** Once routines
+
+A once routine waits for one thing, such as a parcel or a reply (D62). It checks as any routine does, until a run ends with a verdict other than ~quiet~ (D63). A ~quiet~ run means a false alarm, and the routine waits on. After any other verdict it turns ~ended~: ama's record holds ~ended~ with the time and the reason, such as "run 3 ended done", where a run cannot reach it, and the log book's entry says why. The end drops the events that wait, and clears the next check, the pause, and silent mode.
+
+- Each run of a once routine carries ~endsOnce~ from its start, so a =ROUTINE.md= that stops to parse later changes nothing. A pause that stops the run clears it, and so does a correction: Robert's acts end no once routine. The end comes where every run closes (~afterRun~ in =runs.ts=).
+- At ~by:~, in the routine's ~tz:~, a routine that has not ended gets one run with a ~deadline~ event (D66). The event's title says that the deadline came and that no run ended the routine before it, and how late the tick reached it when that was more than 5 minutes. The event passes the triage and the batch, and the events that wait go with it. That run ends the routine, whatever its verdict.
+- A run that is open at the deadline goes first, and may end the routine. The deadline's run follows only when that run leaves the routine waiting.
+- The deadline's run comes however late the tick reaches it (D68). A pause, silent mode, or a limit holds it as any run.
+- When ~by:~ changes, a deadline event that waits goes. After a run closes, the tick reads the settings again, so a ~by:~ that the run moved holds at once.
+- A once routine names its limits, as every routine does (P32).
+- The run's skill tells a run when it ends its routine, and that a ~deadline~ event means its last run.
+
+An ended routine stays listed until Robert removes it (D64). The tick only looks at its open run, counts its newest run's cost until that run has a price, and stops its listener. ~keep~ forgets no agents of its runs. ~pause~, ~silent~, and ~run~ refuse it, and its ~tell: digest~ time does not count for the digest. ~ama routine resume~ or =P= turns it on again as a new routine turns on: ama commits its folder, and refuses while a correction's run is open or when ~by:~ has passed (D67). A first turn-on refuses a past ~by:~ too. The routine keeps its seen-list.
+
 *** The tick's log
 
 Robert asked on 2026-12-07 where he can see what the routines' machinery does: the tick printed only problems, and ~ama logs~ had no entry for routines. Now the tick prints one line for each thing that it did for a routine, each line with the routine's name first:
 
 - the log book's entries that it wrote, in the words of ~ama routine log~: a run's end with its verdict, a message and what became of it (in the digest, not sent), a script change, a broken or working routine
-- its check: ~check: 12 events · 2 new · dropped: sold (1) · triaged: none (1) · 1 passed · woke run 4~, or ~check failed: timeout: …~, or ~check skipped: …~; the inbox's events that came without a check as ~inbox: …~
+- its check: ~check: 12 events · 2 new · dropped: sold (1) · triaged: none (1) · 1 passed · woke run 4~, or ~check failed: timeout: …~, or ~check skipped: …~, also once for each cron time that did not run; the inbox's events that came without a check as ~inbox: …~
 - why new events wait, once when they come: an open run, a pause, a limit, the batch until a time, an open keeper
 - a run that started, as ~run 4 started with 3 events~
 - each problem when it starts, and ~ended: …~ when it ends
@@ -463,6 +542,8 @@ One Telegram bot and one chat (D5). The machine that runs the routine sends the 
 - a routine that broke, and that it works again
 - a soft limit that a routine passed, once per limit and period (D41)
 
+The digest goes once per day and machine, at the earliest ~tell: digest HH:MM~ of the routines that are on, each in its routine's ~tz:~, on the machine's day (D55). When no routine names a time, it goes at 18:00 on the machine's clock. A paused, silent, or ended routine does not set the time.
+
 A run's ~ama routine tell~ text may hold a small subset of Markdown: a heading line (~#~ to ~######~) as a bold line, ~[title](url)~ with an http or https address as a link, ~**bold**~, ~*italic*~ and ~_italic_~, ~`code`~, and fenced code blocks. All else stays as typed. ama sends the text without the marks and the marked parts as Telegram's ~entities~, without a ~parse_mode~ (=src/view/rich-text.ts=), so nothing needs escaping and a cut only shortens the parts. When Telegram refuses a message with entities (answer 400), it goes once more as plain text. ama's own texts, a run's verdict line, and an urgent event's title stay plain text. The digest moves each held message's parts to its place, and the log book shows the same formatting.
 
 A run gives its text in a file, not on the command line (D43, F24): it writes the text into its =notes/= with its Write tool and calls ~ama routine tell KEY --file FILE~, or ~ama routine done VERDICT --file FILE~. The command takes a file only from =notes/= of the run's folder, which the runner names in ~AMA_ROUTINE_FOLDER~, also after ~..~ and links are resolved. It writes the request into the outbox and then removes the file, so a message leaves nothing for the run's commit (P18). Words on the command line stay for one short plain line. A tell's text holds up to 3,500 characters, so that it fits one Telegram message with the routine's name and the link, and a verdict's line up to 2,000. A sandboxed run calls the installed ~ama~, since the sandbox hides the state folder with the live code, so a change of a run's commands needs a deploy before the skill may name it.
@@ -473,14 +554,14 @@ Each carries a link to the dashboard's tailnet address (P23). Buttons in the cha
 
 =docs/routines/mockups/= holds the three rounds of mockups. Round 3 is the model of the pages. The folder's README lists where the decisions differ from the pages.
 
-- The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check. Its tools row's "Timer log" (~show-timer-log~, M-x ~routine-timer-log~, no default key) opens the tick's log of the selected routine's machine in the other window ([[*The tick's log]]).
+- The Ledger :: one row per routine: its state, name, machine, trigger, the week's funnel as "events → gate → runs" with a bar, the week's cost, and the next check. The trigger is ~every 5 min~, the first cron line with the count of the others (~cron 0 7 * * 1-5 +1~), or ~pushed events~, and ~once by~ with the deadline for a once routine, or ~reminder at~ with it for a one-time reminder. The next check says ~ended~ for an ended routine, and names the deadline for a once routine without a schedule. An ended routine's row says why it ended, and that =P= turns it on again, or names the correction's run that is open. Its tools row's "Timer log" (~show-timer-log~, M-x ~routine-timer-log~, no default key) opens the tick's log of the selected routine's machine in the other window ([[*The tick's log]]).
 - The log book :: the runs' lines by day, newest first, in a part of the Ledger's page and of an opened routine's (D39). A drag of the divider between the two parts, the frame's divider between windows, resizes them, side by side and stacked each with a size of its own that every Routines window keeps; a double click puts it back at 2:3 (2026-12-07, on Robert's word). A question shows its answers in place. A day's quiet work is one grey line. A result has "open run" and "wrong".
 - The log book's diffs :: an entry with a diff folds it, with the fold's mark ▸ or ▾ (D44): a change's commit, a Learned entry, and a script change that asks. =TAB= (~toggle-fold~), =RET=, or a click on the mark shows or folds it, and =S-TAB= (~toggle-fold-all~) all that the filter leaves. =RET= on a run's entry still opens the run. An entry that carries its diff starts shown. A run's or a keeper's commit starts folded, and its first unfold fetches the diff through ~GET /api/routines/<machine>/<name>/diff?commit=<ID>~, which runs ~ama routine show NAME --commit ID~ on the machine, at most four fetches at a time. The command prints the commit's diff for the routine's folder only, with paths from that folder and at most about 64 kB, takes only 7 to 40 hex characters, and refuses a commit that is unknown or that does not touch the folder. The view keeps the folds and the fetched diffs while it lives, and a fetch that failed says why and tries again at the next unfold.
 - The log book's filter :: =/= or =C-s= puts the cursor into the filter field of the log book's head, and the entries narrow as Robert types (D45). Each word must match, without regard to case, as in the palette: the entry's text without its diff, who made it, its files and commit, or the routine's name. A day without a match shows no heading, and a day's quiet line shows only when it matches. =RET= leaves the field and keeps the filter; =ESC= or =C-g= empties it first and then leaves. While a filter is on, the head says how many entries match and has a button that clears it, the counts of what waits and what is new stay those of the scope, and the log book marks nothing read.
 - The log book of all routines :: the scope in the log book's head is a button (D46). A click, =t a= in either part of the page, or M-x ~routine-log-toggle-all~ switches between the selected routine and all routines. While it shows all, each entry names its routine, and the log book does not follow the Ledger's cursor but remembers it, so a switch back shows the routine that is selected then. On an opened routine's page it switches to all and back to that routine. The window's memory keeps the switch and the filter with the log book's place.
 - A part's scroll :: each part of the page scrolls by itself under a head that sticks, so each part keeps its top scroll padding at its head's height (~padUnderHead~). After a move of the selection the whole entry is in view, an entry taller than the view shows its top, =M-<= shows the first day's heading, and =M->= reaches the very bottom.
 - How the page opens :: the command ~routines~ (the palette, the overview's segment) and the buffer menu's "Routines" (=C-x b=) show =/routines= in the active window, as any page: the Ledger with the log book as its other part (=routines-log.ts=, ~routinesPage~). The log book stands on the right while the window is 1100 px wide or more, and under the Ledger below that, so also in a split window and on a phone. Each part scrolls by itself and has its own selection and keys: the section ~routines~ of the keys for the Ledger and the opened routine, ~routines-log~ for the log book. =s-f= and =s-b= step between the parts side by side, =s-n= and =s-p= stacked, and at the page's edge the step goes on to the window beside. A click in a part gives it the keys. The part without the keys looks as a window without them: its mode line and its selection's bar go gray. The part that has the keys and the log book's place stay over a reload and while the window shows another buffer. =/routines/log=, the log book's old address, which a message's link, the run page's link "log book", the history, and saved layouts name, shows =/routines= with the log book's keys, and its =#routine=<machine>/<name>= puts the Ledger's cursor on that routine; without one the log book shows every routine (2026-12-07). =q= or =C-x C-j= (D50) in either part goes back as the page's own =q= does: from an opened routine to the Ledger, with the cursor on that routine, and from the Ledger to the overview.
-- A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, its events, the last checks with the reason for each that did not run and the end of each one's stderr, its sandbox entry, what it may do by itself, its file, its memory, and its keeper. The log book beside it or under it shows this routine.
+- A routine, opened :: =RET= on a row shows the routine in the Ledger's window: its settings as segments, the trial's switch, the funnel by stage with the reasons for each drop, its events, the last checks with the reason for each that did not run and the end of each one's stderr, its sandbox entry, what it may do by itself, its file, its memory, and its keeper. The log book beside it or under it shows this routine. The settings' segments name each cron line, the zone, ~late~, and ~once · by~ with the deadline in its zone, or ~reminder at~ for a one-time reminder, and a line under them names the next 3 cron times (P31). An ended routine shows a notice in place of the pause's, with why it ended, and its button turns it on.
 - Its events :: first the events that wait, each with its title, since when it waits, and its triage label, under a line that says what they wait for: a limit, the batch, the pause, the open run, the triage, or the next tick. Then the 20 newest events that the gate decided on, with what it made of each: dropped with the script's reason, triaged with the label, or the run that it woke. Events that the seen-list stopped only count in the checks. =TAB= on an event, or a click, shows its line as the script gave it, as highlighted JSON, and =S-TAB= shows all lines, or folds all when all show; each row has the fold's mark, as the stats page's rows (2026-12-07, on Robert's word: "Everywhere else we use =TAB=."). =RET= on an event that woke a run opens the run, and so does the line below it while it shows (2026-12-07, on Robert's question). The view's rows of the decided events carry no line, since =/api/routines= carries every routine at once and a line can be several kB. The page fetches each event's line, also of one that waits, from =GET /api/routines/<machine>/<name>/event?id=<ID>=, which runs ~ama routine show NAME --event -~ on the machine.
 - A run :: an ordinary conversation page with two blocks that ama adds: what woke the run on top, and the verdict at its end.
 - Its files :: =o= on the Ledger's row and on the opened routine offers what exists of the routine on its machine, to open with config.yaml's file-opener (2026-12-07, on Robert's word): =ROUTINE.md=, =watch=, =listen=, =memory.md=, the rest of its folder's top level by name, the repo's =SANDBOX.yaml=, ama's record (its folder, =log.jsonl=, =events.jsonl=, =checks.jsonl=, =usage.jsonl=, =routine.json=, =runs/=), and last the routine's folder. The machine lists them in the view's ~files~ (=store.ts=, ~routineFiles~), and the page orders them.
@@ -497,6 +578,7 @@ A routine's state (P14):
 | ~paused~ | Robert paused it, until a time or for good (P9). |
 | ~late~ | No check for longer than its interval and a grace time: the machine is off, or the timer does not run. |
 | ~broken~ | Its check failed 3 times in a row, or a login expired. It keeps checking once an hour (D25). |
+| ~ended~ | A once routine had its last run (D63, D66). The tick leaves it alone until Robert turns it on again (D64, D67). |
 
 The trial shows as a mark beside the state. Robert turns it on and off on the routine's page (D26).
 
@@ -560,6 +642,8 @@ Robert dropped ~infra-guard~ on 2026-12-07 (D42), so D17 and D28 to D31 no longe
 | F23 | agent-1 has ~kubectl~, lingering, and Robert's kubeconfig at =~/configs/.kube/config=, which Syncthing brings. Its =~/.kube= is a folder of its own, not the link that storm has, so a script there sets ~KUBECONFIG~ to the synced file and needs no change of =/etc/nixos=. No context of that file logs in today, from agent-1 or from storm: ~podwriter~ answers "Unauthorized", ~cluster-1~ and ~cluster-2~ name minikube files that are not there, ~greenesy~ has no route, and ~proxmox~ does not answer. agent-1 has no timer of ama's and no routines repo yet. | ~kubectl get --raw /readyz~ per context on agent-1 and on storm, 2026-12-06 |
 | F24 | Claude Code asks before a Bash command whose quoted argument has a line that starts with ~#~, and that check wins over allow rules. With an allow rule for the command, a text with the lines ~# GitHub PRs~ and ~## Julian~ was denied, and the same text with ~**GitHub PRs**~ lines or plain lines ran. A ~#~ in mid-line is fine. Double quotes also turn Markdown's backticks and ~$~ into shell substitution. With ~--file~, a sandboxed run on Claude Code told a text with a ~# Heading~ line and a ~`code`~ word and met no question. | The keeper of ~test-routine~ with ~claude -p~, and ~just routines-live~ by routines-tellfile, 2026-12-07 |
 | F25 | The logins of Robert's two routines on storm, checked 2026-12-07. Only the watch scripts use them, and the tick runs those outside the sandbox. ~test-routine~ calls ~slackcli~, whose tokens are in a file in =~/.config/slackcli/=. ~important-email~ calls ~gog~, whose token is in storm's desktop keyring, and reads Fastmail over IMAP with the app password in =~/.mbsyncrc=. agent-1 has none of ~slackcli~, ~gog~, ~fm~, ~secret-tool~, and ~mbsync~, no such files, and no keyring service, as a headless machine. So a move to agent-1 needs the tools from =/etc/nixos=, the two files, and a new login of ~gog~ with its file keyring. The move's check of the watch script refuses until then. |
+| F26 | ~Bun.cron.parse(line, from)~ returns the next matching time as a ~Date~, in the zone of ~process.env.TZ~, which it reads at each call. It takes ~@daily~ and names such as ~MON-FRI~, and moves a time that a clock change skips to the next valid minute. ~Temporal~ exists in Bun too. | Bun 1.4.2, checked by the meta agent ~ama-rosy-iguana-guj6d~, 2026-12-08 |
+| F27 | Every Linux machine of Robert's has ~time.timeZone = "Europe/Berlin"~. | =/etc/nixos/shared/linux/linux.nix=, 2026-12-08 |
 
 * Open points
 
@@ -833,3 +917,13 @@ How the work runs:
   - The review (opus, checked by a Codex agent) found one blocker, three medium, and eight low points, all fixed or marked. The blocker: the held routine's text told Robert to run ~move-out --undo~, which lets both machines run the routine once the target took it. The hint is gone.
   - Left as it is, each with a ~lessismore~ mark where it is in code: the watch check runs in the environment of the dashboard's call, not in the timer unit's. The listener is not tried on the target, since the next tick starts it and shows a failure. A routine that moves back to a machine treats its old runs there as another machine's. A move whose target is gone for good stays held on the source, and only ~move-out --undo~ by hand frees it, which is safe only when the target holds nothing of the move. Not checked on macOS.
 - [X] Move, with the record and the history.
+
+** DONE 17: Clock schedules and once routines [2/2]
+- Needs: D52 to D68
+- Who: schedules-routines, a worker of the meta agent ~ama-rosy-iguana-guj6d~, 2026-12-08
+- Result:
+  - Clock schedules (6fb84680, 50d1d971): the settings, =schedule.ts=, the tick, the digest, the pages, the fixture's morning-brief, and the keeper's and the run's skills. Four review rounds (agy gemini-4-neon high, checked by Codex) found real bugs, fixed in 428a721f, 67656574, and 9132edb9: a cron time in the hour that clocks skip in spring ran nowhere (the next time now comes from an hour earlier); ~tz:~ took offsets that Bun's ~TZ~ ignores (now only tz database names); the digest compared bare HH:MM and fired early across days (now the moment on the machine's day, and no 18:00 once a routine names a time); a schedule's change kept the old next check (the record keeps ~plannedFor~, and ~replanned~ plans anew). The worker chose one skipped line per missed time, with the oldest 20 of those too late one by one and the rest as one line. A time inside the grace that a newer one ran for is a skipped line of its own. A change of the schedule checks a failing routine at once. The plain ~ama routine list~ stays as it was, and its JSON and the pages show the schedule. Two times of one line inside the skipped hour run once (a ~lessismore~ note).
+  - Once routines (581ccd2b, 32191529, 94befb8e, 01e56668): the settings, the end, the deadline's run, turning on again, the pages, the fixture's parcel-wait, the skills, the one-time reminder's text on the pages, and an ended routine's tick that only stops its listener. Five review rounds (agy gemini-4-neon high, checked by Codex) found real bugs, fixed in aa1c82d0, dc3d2b80, 15e11a87, 11a20c0e, and 79c1d7d0. The tick had decided the end only where it closed a run itself, so it missed runs that closed when they started or when a pause stopped them. Now a once routine's run carries ~endsOnce~, a pause's stop and a correction clear it, and the end comes where every run closes. Further fixes: an ended routine kept its waiting events, pause, and silence; a deadline's event outlived a changed ~by:~; turning on again raced with corrections; and a run that moved ~by:~ fired the old deadline in the same tick (the tick now reads the settings again after a run closes). The worker chose these: the end drops the events that wait, and a correction's run ends no once routine. An ended routine counts its newest run's cost, and ~keep~ forgets none of its runs' agents. Ended routines do not steer the digest's time, and pause, silent, and run refuse an ended routine.
+  - What the step leaves open is in =docs/backlog.org=, "Clock schedules and once routines".
+- [X] Clock schedules: ~cron:~, ~tz:~, and ~late:~, the tick, the digest, the pages, and the skills.
+- [X] Once routines: ~once:~ and ~by:~, the state ~ended~, the deadline's run, turning on again, the pages, and the skills.

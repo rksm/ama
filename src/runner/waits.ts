@@ -1,4 +1,4 @@
-// Agent waits (SCHEDULES.org, "Agent waits"): `ama wait`, the waits'
+// Agent waits (BRIEF.org, "Agent waits"): `ama wait`, the waits'
 // files, and their part of the machine's routine tick.
 //
 // An agent sets a wait on itself, never on another agent: `ama wait` takes

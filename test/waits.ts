@@ -1,4 +1,4 @@
-// The check of agent waits (SCHEDULES.org, "Agent waits"): an agent on the
+// The check of agent waits (BRIEF.org, "Agent waits"): an agent on the
 // fake harness, as a real unit, sets waits with `ama wait`, and `ama
 // routine tick --waits-only` runs them: a check that says "not yet", one
 // that passes and prompts the open agent, and a deadline that resumes the

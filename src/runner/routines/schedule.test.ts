@@ -1,4 +1,4 @@
-// The clock schedule's times (SCHEDULES.org, step 1): which cron time runs
+// The clock schedule's times (ROUTINES.org, "Cron times"): which cron time runs
 // when the tick reaches it, which are skipped, the zone, and the digest's
 // time in a routine's zone.
 

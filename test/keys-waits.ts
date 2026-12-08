@@ -1,4 +1,4 @@
-// Browser check of agents' waits (SCHEDULES.org, "Agent waits"): the
+// Browser check of agents' waits (BRIEF.org, "Agent waits"): the
 // overview's row, the conversation page's mode line and C-c w, the Close
 // dialog's count, the Recently closed entry of an agent that closed with a
 // wait, and the close of a scratch agent, which ends its waits with its

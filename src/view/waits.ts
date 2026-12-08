@@ -1,4 +1,4 @@
-// Agent waits (SCHEDULES.org, "Agent waits"): a wait that an agent sets on
+// Agent waits (BRIEF.org, "Agent waits"): a wait that an agent sets on
 // itself with `ama wait`. The machine's routine tick runs its check and
 // watches its deadline, and when it fires, ama prompts the agent. This
 // module holds what the machine (src/runner/waits.ts), the server, the

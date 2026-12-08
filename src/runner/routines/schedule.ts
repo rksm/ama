@@ -1,4 +1,4 @@
-// A routine's clock schedule (SCHEDULES.org, "Clock schedules"): the times
+// A routine's clock schedule (ROUTINES.org, "Cron times"): the times
 // that its `cron:` lines name in its `tz:`, which of them the tick runs
 // when it reaches them late, and when a routine's digest time comes.
 // Bun.cron.parse reads the cron lines (S1), and Temporal the zones.

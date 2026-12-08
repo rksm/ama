@@ -22,7 +22,7 @@ export type Verdict = (typeof VERDICTS)[number];
  * A routine's state (P14). `off` is a routine whose folder exists but that
  * Robert has not turned on yet, such as one that its keeper still builds:
  * it has no record, and the tick leaves it alone. `ended` is a once
- * routine after its last run (SCHEDULES.org, step 2): the tick leaves it
+ * routine after its last run (ROUTINES.org, "Once routines"): the tick leaves it
  * alone too, until Robert turns it on again.
  */
 export const ROUTINE_STATES = [
@@ -49,7 +49,7 @@ export interface RoutineSettings {
    */
   every: number | null;
   /**
-   * The routine's clock schedule (SCHEDULES.org): 5-field cron lines, each
+   * The routine's clock schedule (ROUTINES.org, "Cron times"): 5-field cron lines, each
    * of which names times when the tick runs the watch script, or null.
    * Absent in the view of a machine whose ama predates it.
    */
@@ -66,7 +66,7 @@ export interface RoutineSettings {
   tz: string | null;
   /**
    * A once routine ends after a run whose verdict is not quiet, or after
-   * its deadline's run (SCHEDULES.org, step 2). Absent in the view of a
+   * its deadline's run (ROUTINES.org, "Once routines"). Absent in the view of a
    * machine whose ama predates it.
    */
   once: boolean;
@@ -516,7 +516,7 @@ export interface RoutineRun {
    */
   correction?: string;
   /**
-   * Whether the run's end ends its once routine (SCHEDULES.org, step 2):
+   * Whether the run's end ends its once routine (ROUTINES.org, "Once routines"):
    * set at the start of a once routine's run, so a ROUTINE.md that does
    * not parse later changes nothing, and cleared when a pause stops the
    * run. Absent for another routine's run.
@@ -613,7 +613,7 @@ export type LogEntry = {
     }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
-  /** A once routine ended, such as "run 3 ended done" (SCHEDULES.org, step 2). */
+  /** A once routine ended, such as "run 3 ended done" (ROUTINES.org, "Once routines"). */
   | { kind: "ended"; reason: string }
   | { kind: "works"; failures: number }
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
