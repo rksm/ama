@@ -542,6 +542,10 @@
 .routine-form [data-hint] {
   margin-top: -4px;
 }
+/* Why the machine did not make the routine (showRefusal). */
+.routine-form [data-refusal] {
+  color: var(--blocked);
+}
 .routine-form .agent-fields {
   margin: 4px 0 0 3ch;
 }

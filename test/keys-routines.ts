@@ -871,7 +871,7 @@ test("the palette's routine-start asks for the machine, a name, and the sandbox,
   });
 });
 
-test("a start with a schedule asks for the task, opens the schedule's fields, and shows the routine without a keeper", async () => {
+test("a start with a schedule asks for the task, opens the schedule's fields, keeps a refused form open, and shows the routine without a keeper", async () => {
   await routinesPage();
   await js(
     `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
@@ -893,7 +893,25 @@ test("a start with a schedule asks for the task, opens the schedule's fields, an
   );
   await type("Sum up Hacker News.");
   await press("TAB TAB TAB");
-  await type("news.ycombinator.com, hn.algolia.com");
+  // A refusal shows in the form, which stays open with what he typed.
+  await type("https://news.ycombinator.com");
+  await press("RET");
+  const refusal = `document.querySelector("#routine-start-dialog [data-refusal]")`;
+  await until(`!${refusal}.hidden`);
+  expect(await js<string>(`${refusal}.textContent`)).toBe(
+    "Could not start hn-brief: domains must be host names, such as api.example.com",
+  );
+  expect(
+    await js<boolean>(`document.getElementById("routine-start-dialog").open`),
+  ).toBe(true);
+  expect(
+    await js<string>(
+      `document.querySelector("#routine-start-dialog [name=task]").value`,
+    ),
+  ).toBe("Sum up Hacker News.");
+  await js(
+    `document.querySelector("#routine-start-dialog [name=domains]").value = "news.ycombinator.com, hn.algolia.com"`,
+  );
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
   await until(`location.pathname.endsWith("/routines/local/hn-brief")`);

@@ -84,6 +84,7 @@ const startDialog = dialog(
   </fieldset>
   <label class="check"><input type="checkbox" name="sandbox" checked /> Runs start in the sandbox</label>
   <p class="muted">Outside it, a run has all your rights and may use any harness. You can change this later in SANDBOX.yaml.</p>
+  <p data-refusal role="alert" hidden></p>
   <div class="panel-row">
     <button type="submit" value="start">Start</button>
     <button type="submit" value="cancel">Cancel</button>
@@ -182,6 +183,7 @@ export function askStartRoutine(show: (address: string) => void): void {
   field<HTMLInputElement>(startDialog, "trial").checked = true;
   field<HTMLInputElement>(startDialog, "sandbox").checked = true;
   showWay();
+  showRefusal("");
   starting = show;
   startDialog.showModal();
   name.focus();
@@ -190,16 +192,26 @@ export function askStartRoutine(show: (address: string) => void): void {
 /** The caller of the open "Start routine". */
 let starting: ((address: string) => void) | null = null;
 
+/** Why the machine did not make the routine, in the form, which stays open with what he typed. */
+function showRefusal(text: string): void {
+  const line = startDialog.querySelector("[data-refusal]") as HTMLElement;
+  line.textContent = text;
+  line.hidden = text === "";
+  // A small window scrolls the form, and the line is at its end.
+  if (text) line.scrollIntoView({ block: "nearest" });
+}
+
 startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const show = starting;
   if ((e.submitter as HTMLButtonElement | null)?.value !== "start" || !show)
     return;
+  // The form closes only once the machine made the routine: a refusal, as
+  // of a schedule that is due too often, shows in it, next to what he typed.
+  e.preventDefault();
   const machine = field<HTMLSelectElement>(startDialog, "machine").value;
   const name = field<HTMLInputElement>(startDialog, "name").value.trim();
   const bad = routineNameError(name);
   if (bad) {
-    // The dialog stays open with the rule.
-    e.preventDefault();
     hint.textContent = bad;
     return;
   }
@@ -208,7 +220,6 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const task = startText("task");
   if ((schedule !== null || by !== null) && task === null) {
     // A routine without a keeper has only its task to go by.
-    e.preventDefault();
     field<HTMLTextAreaElement>(startDialog, "task").focus();
     return;
   }
@@ -227,12 +238,16 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
           model: startText("model"),
           effort: startText("effort"),
         };
+  const button = e.submitter as HTMLButtonElement;
+  button.disabled = true;
+  showRefusal("");
   echo(`Starting the routine ${name} on ${machine}…`);
   try {
     const { keeper } = await postJson<{ keeper: string | null }>(
       `/api/routines/${encodeURIComponent(machine)}/${encodeURIComponent(name)}/start`,
       body,
     );
+    startDialog.close();
     if (keeper === null) {
       echo(`Started ${name}, without a keeper`);
       show(routineAddress({ machine, name }));
@@ -241,7 +256,10 @@ startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
     echo(`Started ${name}: its keeper ${keeper} builds it with you`);
     show(conversationAddress(machine, keeper));
   } catch (err) {
-    echo(`Could not start ${name}: ${errorMessage(err)}`);
+    echo("");
+    showRefusal(`Could not start ${name}: ${errorMessage(err)}`);
+  } finally {
+    button.disabled = false;
   }
 });
 
