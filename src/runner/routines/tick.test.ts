@@ -372,6 +372,68 @@ test("a paused routine runs nothing: stops its listener, skips watch and inbox, 
   expect((await record()).nextCheck).toBeGreaterThanOrEqual(Date.now() - 5000);
 });
 
+test("a cron routine checks at its times: on time, late only within late:, and a time inside a pause as missed", async () => {
+  const at = (iso: string) => Date.parse(iso);
+  try {
+    setSystemTime(new Date("2026-12-08T06:00:00Z"));
+    await routine(
+      `cron: 0 7 * * *\ntz: UTC\nlate: 2h\n${LIMITS}`,
+      `echo '{"id":"'$(date +%s)'"}'`,
+    );
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).nextCheck).toBe(at("2026-12-08T07:00:00Z"));
+    const checks = () => readLines<CheckLine>(state(), CHECKS);
+    expect(await checks()).toEqual([]);
+    // On time: the tick reaches 07:00 within 5 minutes.
+    setSystemTime(new Date("2026-12-08T07:03:00Z"));
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await checks()).map((c) => [c.outcome, c.planned])).toEqual([
+      ["ok", at("2026-12-08T07:00:00Z")],
+    ]);
+    expect((await record()).nextCheck).toBe(at("2026-12-09T07:00:00Z"));
+    // Three hours late, past late: 2h: skipped, and the next time is due.
+    setSystemTime(new Date("2026-12-09T10:00:00Z"));
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await checks()).at(-1)?.outcome).toBe("skipped");
+    expect((await record()).nextCheck).toBe(at("2026-12-10T07:00:00Z"));
+    // A pause over 07:00 that ends within late: the time runs then (S8).
+    setSystemTime(new Date("2026-12-10T06:00:00Z"));
+    expect(
+      await routineCommand(
+        ["pause", "bike-watch", "--until", "2026-12-10T08:00:00Z"],
+        m.env,
+      ),
+    ).toBe(0);
+    setSystemTime(new Date("2026-12-10T08:01:00Z"));
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await checks()).at(-1)).toMatchObject({
+      outcome: "ok",
+      planned: at("2026-12-10T07:00:00Z"),
+    });
+    // A change of the lines brings an earlier time forward.
+    await writeFile(
+      join(routineContext(m, "bike-watch").folder, "ROUTINE.md"),
+      `---\ncron: 0 9 * * *\ntz: UTC\n${LIMITS}\n---\nWatch.\n`,
+    );
+    expect(
+      await routineCommand(["commit", "bike-watch", "-m", "at 9"], m.env),
+    ).toBe(0);
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).nextCheck).toBe(at("2026-12-10T09:00:00Z"));
+    const view = await routineView(m, "bike-watch", Date.now());
+    expect(view.schedule).toEqual({
+      zone: "UTC",
+      next: [
+        at("2026-12-10T09:00:00Z"),
+        at("2026-12-11T09:00:00Z"),
+        at("2026-12-12T09:00:00Z"),
+      ],
+    });
+  } finally {
+    setSystemTime();
+  }
+});
+
 test("a routine that a limit stops waits, with the limit as its reason", async () => {
   await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
   await tickRoutine(m, "bike-watch", seams);

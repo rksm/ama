@@ -40,8 +40,27 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 
 /** The settings on top of a routine's ROUTINE.md (P1, "The repo and a routine's folder"). */
 export interface RoutineSettings {
-  /** How often the tick runs the watch script, or null for a routine that only has a listener or the inbox. */
+  /**
+   * How often the tick runs the watch script, or null for a routine with
+   * `cron` or one that only has a listener or the inbox. Never beside `cron`.
+   */
   every: number | null;
+  /**
+   * The routine's clock schedule (SCHEDULES.org): 5-field cron lines, each
+   * of which names times when the tick runs the watch script, or null.
+   * Absent in the view of a machine whose ama predates it.
+   */
+  cron: string[] | null;
+  /**
+   * How late a missed cron time may still run, or null when it runs only
+   * on time, within LATE_GRACE. Only beside `cron`.
+   */
+  late: number | null;
+  /**
+   * The time zone of `cron` and of the digest's time, such as
+   * "Europe/Berlin", or null for the machine's.
+   */
+  tz: string | null;
   gate: {
     /** The triage, or null when every event that the script keeps passes. */
     triage: { ask: string; wakeOn: string[] } | null;
@@ -717,6 +736,12 @@ export interface RoutineView {
    * ama predates the field does not say, until its live sync brings it.
    */
   approver?: ChosenApprover | null;
+  /**
+   * The zone of a routine with `cron` (its tz or the machine's) and its
+   * next cron times, at most NEXT_TIMES of them, or absent for a routine
+   * without `cron` and from a machine whose ama predates it.
+   */
+  schedule?: { zone: string; next: number[] };
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**
@@ -769,8 +794,13 @@ export const BROKEN_AFTER = 3;
 export const FAILURE_WAITS = [2, 4, 8].map((m) => m * 60_000);
 /** The wait between the checks of a broken routine (D25). */
 export const BROKEN_WAIT = 60 * 60_000;
-/** How late a check may be before the routine is late (step 3). */
+/**
+ * How late a check may be before the routine is late (step 3), and how
+ * late the tick may reach a cron time that still runs on time.
+ */
 export const LATE_GRACE = 5 * 60_000;
+/** How many of a routine's next cron times its view carries. */
+export const NEXT_TIMES = 3;
 
 /**
  * The wait before the next check after `failures` failed checks in a row.

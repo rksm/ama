@@ -102,13 +102,15 @@ test("one check after a missed time, with the line of why the others did not run
   );
 });
 
+const EVERY_5M = { every: 5 * MIN, cron: null, tz: null };
+
 test("a failed check waits 2, 4, and 8 minutes, breaks at the third, then checks hourly", () => {
   let r = record({ nextCheck: now });
   const waits: number[] = [];
   const told: string[] = [];
   let t = now;
   for (let i = 0; i < 5; i++) {
-    const after = afterCheck(r, 5 * MIN, t, "exit 1: no login", t);
+    const after = afterCheck(r, EVERY_5M, t, "exit 1: no login", t);
     r = after.record;
     waits.push(((r.nextCheck ?? 0) - t) / MIN);
     told.push(...after.tell.map((m) => m.why));
@@ -118,7 +120,7 @@ test("a failed check waits 2, 4, and 8 minutes, breaks at the third, then checks
   expect(told).toEqual(["broken"]);
   expect(r.broken?.reason).toBe("exit 1: no login");
   expect(r.failures).toBe(5);
-  const works = afterCheck(r, 5 * MIN, t, null, t);
+  const works = afterCheck(r, EVERY_5M, t, null, t);
   expect(works.record.broken).toBeNull();
   expect(works.record.failures).toBe(0);
   expect(works.record.nextCheck).toBe(t + 5 * MIN);

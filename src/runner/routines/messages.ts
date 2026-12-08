@@ -30,7 +30,8 @@
 // after the digest's time. Revisit when the journal passes a few MB.
 //
 // The digest goes once per day and machine, at the earliest `tell: digest
-// HH:MM` of the routines that are on, else at 18:00, when there is
+// HH:MM` of the routines that are on, each in its routine's `tz:`, else at
+// 18:00 on the machine's clock, when there is
 // something to tell: what each routine did since the last digest, what
 // still waits for Robert, the runs' cost, and the messages that waited.
 
@@ -69,6 +70,7 @@ import {
 import { conversationAddress } from "../../view/view.ts";
 import { configFile, type Env } from "../paths.ts";
 import { readRoutineAtHead } from "./files.ts";
+import { machineClock } from "./schedule.ts";
 import type { RoutineContext } from "./seams.ts";
 import {
   addLines,
@@ -386,7 +388,11 @@ export async function sendDigest(
     routines.push({ name, state });
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
-    const named = settings?.tell.at === "digest" ? settings.tell.time : "";
+    // In the routine's zone (S4), as the machine's clock says it.
+    const named =
+      settings?.tell.at === "digest"
+        ? machineClock(settings.tell.time, settings.tz, now)
+        : "";
     if (named && (!time || named < time)) time = named;
   }
   if (routines.length === 0 || clockOf(now) < (time || DEFAULT_DIGEST)) return;

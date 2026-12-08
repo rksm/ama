@@ -67,9 +67,10 @@ import {
 import {
   addNew,
   afterCheck,
+  afterPause,
   batchOver,
+  dueCheck,
   type GateItem,
-  missedChecks,
   scheduleEvent,
   sortEvents,
   type Tell,
@@ -84,6 +85,7 @@ import {
   readMove,
 } from "./moves.ts";
 import { forgetOldRuns, lookAtRun, startRun } from "./runs.ts";
+import { cronNext } from "./schedule.ts";
 import { type RoutineContext, SEAMS, type Seams } from "./seams.ts";
 import {
   addCheck,
@@ -329,21 +331,18 @@ async function tickOn(
   const name = ctx.name;
   let record = first;
   const now = Date.now();
+  // The routine as of the repo's last commit (P27): its settings, and the
+  // copy of its scripts, which run there with the working folder's path.
+  const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
   // Resolve expired pause and silent timers first so every step sees the
   // routine's current mode.
   const paused = isPaused(record, now);
   if (record.paused && !paused) {
     record.paused = null;
-    // Reset nextCheck after a pause so missedChecks does not falsely log
-    // that the machine was off while paused.
-    if (record.nextCheck !== null && record.nextCheck < now)
-      record.nextCheck = now;
+    record.nextCheck = afterPause(record.nextCheck, settings, now);
   }
   const silent = isSilent(record, now);
   if (record.silent && !silent) record.silent = null;
-  // The routine as of the repo's last commit (P27): its settings, and the
-  // copy of its scripts, which run there with the working folder's path.
-  const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
   const { sandbox } = await readSandbox(m.repo, name, ctx.env);
   const copy = await scriptCopy(m.repo, name, ctx.state, ctx.env);
   const { AMA_ROUTINE_SILENT: _silent, ...baseEnv } = ctx.env;
@@ -469,25 +468,33 @@ async function tickOn(
   // to this copy, or ended, or the routine has none.
   if (copy && (!hasListen || waited)) await dropOldCopies(ctx.state, copy);
 
-  // 3. The check.
-  const checks = settings.every !== null && (hasWatch || !hasListen);
+  // 3. The check, at the routine's `every` or its cron times.
+  const { every, cron } = settings;
+  const checks = (every !== null || cron !== null) && (hasWatch || !hasListen);
   if (!checks) record.nextCheck = null;
   else if (record.nextCheck === null) record.nextCheck = now;
+  // A cron time that a change of the lines brought, before the next check
+  // that the tick set, comes first. A retry's time stays.
+  if (cron && record.failures === 0 && record.nextCheck !== null) {
+    const time = cronNext(cron, settings.tz, now);
+    if (time !== null && time < record.nextCheck) record.nextCheck = time;
+  }
   const items: GateItem[] = [];
   let check: CheckLine | null = null;
-  if (
-    checks &&
-    settings.every !== null &&
-    record.nextCheck !== null &&
-    now >= record.nextCheck
-  ) {
-    const planned = record.nextCheck;
-    const missed = missedChecks(planned, settings.every, now);
-    if (missed) {
-      const line = skippedLine(planned, now, missed);
-      await addCheck(ctx.state, line);
-      said.push(checkText(line));
-    }
+  const due =
+    checks && record.nextCheck !== null && now >= record.nextCheck
+      ? dueCheck(settings, record.nextCheck, record.failures, now)
+      : null;
+  for (const { planned, why } of due?.skipped ?? []) {
+    const line = skippedLine(planned, now, why);
+    await addCheck(ctx.state, line);
+    said.push(checkText(line));
+  }
+  // No cron time runs: the next one is due.
+  if (due?.run === null && cron)
+    record.nextCheck = cronNext(cron, settings.tz, now);
+  const planned = due?.run ?? null;
+  if (planned !== null) {
     let failure: string | null = null;
     let ms = 0;
     if (hasWatch) {
@@ -520,7 +527,7 @@ async function tickOn(
       });
       check = checkLine(planned, now, 0);
     }
-    const after = afterCheck(record, settings.every, planned, failure, now);
+    const after = afterCheck(record, settings, planned, failure, now);
     record = after.record;
     log.push(...after.log);
     tells.push(...after.tell);

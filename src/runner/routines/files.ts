@@ -25,6 +25,7 @@ import {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { commitStaged, git } from "./git.ts";
+import { cronLineError, isZone } from "./schedule.ts";
 
 /**
  * The machine's repo of routines: $AMA_ROUTINES_DIR, or else
@@ -596,6 +597,9 @@ function readSettings(data: unknown, at: At): RoutineSettings {
   const top = map(data ?? {}, () => 1);
   const settings: RoutineSettings = {
     every: null,
+    cron: null,
+    late: null,
+    tz: null,
     gate: { triage: null, batch: 0 },
     run: { profile: "routine", model: null, effort: null, maxMinutes: null },
     may: { write: [], run: [], askFirst: [] },
@@ -609,6 +613,24 @@ function readSettings(data: unknown, at: At): RoutineSettings {
       settings.every = duration(value, line, "every");
       if (settings.every < 60_000)
         throw new LineError(line, "every is a minute or longer");
+    } else if (key === "cron") {
+      const lines = typeof value === "string" ? [value] : value;
+      settings.cron = texts(lines, line, "cron");
+      if (settings.cron.length === 0)
+        throw new LineError(line, "cron needs a line, such as 0 7 * * 1-5");
+      for (const l of settings.cron) {
+        const error = cronLineError(l);
+        if (error) throw new LineError(line, error);
+      }
+    } else if (key === "late") {
+      settings.late = duration(value, line, "late");
+    } else if (key === "tz") {
+      if (typeof value !== "string" || !isZone(value))
+        throw new LineError(
+          line,
+          `tz must be a time zone, such as Europe/Berlin, not ${JSON.stringify(value)}`,
+        );
+      settings.tz = value;
     } else if (key === "gate") {
       for (const [k, v] of Object.entries(map(value, () => line))) {
         if (k === "batch") settings.gate.batch = duration(v, at(key, k), k);
@@ -684,10 +706,19 @@ function readSettings(data: unknown, at: At): RoutineSettings {
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, gate, run, may, tell, budget, or keep`,
+        `no setting ${key}: use every, cron, late, tz, gate, run, may, tell, budget, or keep`,
       );
     }
   }
+  // A routine's checks go by one schedule (S2), and late: applies to cron
+  // times only (S7).
+  if (settings.every !== null && settings.cron !== null)
+    throw new LineError(at("cron"), "give every or cron, not both");
+  if (settings.late !== null && settings.cron === null)
+    throw new LineError(
+      at("late"),
+      "late goes with cron only: after a time off, every runs one check",
+    );
   return settings;
 
   function triage(v: unknown, at: At): { ask: string; wakeOn: string[] } {

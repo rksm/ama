@@ -73,6 +73,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
+import { afterPause } from "./gate.ts";
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
@@ -104,6 +105,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { stopRun } from "./runs.ts";
+import { machineZone, nextCronTimes } from "./schedule.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -759,9 +761,12 @@ const COMMANDS: Record<string, Command> = {
         throw new Error(`${name} is not paused or silent`);
       r.paused = null;
       r.silent = null;
-      // Avoid logging false "the machine was off" missed checks after a pause.
-      if (wasPaused && r.nextCheck !== null && r.nextCheck < now)
-        r.nextCheck = now;
+      if (wasPaused)
+        r.nextCheck = afterPause(
+          r.nextCheck,
+          (await readRoutineAtHead(m.repo, name, m.env)).settings,
+          now,
+        );
       const from = wasSilent ? "silent mode" : "the pause";
       if (!values.skip)
         return `Resumed, and catches up on the events kept during ${from}.`;
@@ -1719,6 +1724,12 @@ export async function routineView(
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
+    ...(read.settings?.cron && {
+      schedule: {
+        zone: read.settings.tz ?? machineZone(),
+        next: nextCronTimes(read.settings.cron, read.settings.tz, now),
+      },
+    }),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,
