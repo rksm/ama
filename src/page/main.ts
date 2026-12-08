@@ -1610,7 +1610,9 @@ export function openOverview(
       const ran = table.rows.flatMap((r) => r.agent.summary?.ranAt ?? []);
       shownState = {
         counts: countStatuses(table.rows),
-        unread: countUnread(table.rows),
+        unread: countUnread(table.rows, {
+          includeSilenced: view.statuses.includes("silenced"),
+        }),
         newest: ran.length ? Math.max(...ran) : null,
         running: table.rows.filter((r) => r.agent.progress === "running")
           .length,

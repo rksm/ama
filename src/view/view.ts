@@ -849,8 +849,14 @@ export function countStatuses(rows: readonly Row[]): Record<Status, number> {
   return counts;
 }
 
-export const countUnread = (rows: readonly Row[]) =>
-  rows.filter((row) => isUnread(row.agent)).length;
+export const countUnread = (
+  rows: readonly Row[],
+  { includeSilenced = true }: { includeSilenced?: boolean } = {},
+) =>
+  rows.filter(
+    (row) =>
+      isUnread(row.agent) && (includeSilenced || row.status !== "silenced"),
+  ).length;
 
 // ---------------------------------------------------------------------------
 // The JSON of GET /api/agents
