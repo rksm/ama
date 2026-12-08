@@ -16,7 +16,11 @@ export const DAYS = [
   { name: "Sun", cron: 0 },
 ] as const;
 
-/** Days at times of day: a flag per day in DAYS' order, and times such as "07:00". A time that he has not given yet is "". */
+/**
+ * Days at times of day: a flag per day in DAYS' order, and the times as he
+ * typed them, such as "07:00", "7", or "6:30pm" (timeOf). A text that is no
+ * time yet, such as "" or "7:", stays in the rule and says nothing.
+ */
 export interface DayRule {
   days: boolean[];
   times: string[];
@@ -44,6 +48,30 @@ export type Plan =
   | { kind: "days"; rules: Rule[] };
 
 const two = (n: number) => String(n).padStart(2, "0");
+
+/** A time of day as he types it: "7", "7:30", "0730", "18:45", "7am", or "6:30 pm". Null for any other text. */
+export function timeOf(text: string): { hour: number; minute: number } | null {
+  const [, h, m, half] =
+    /^(\d{1,2})(?::?(\d{2}))?\s*(am|pm)?$/i.exec(text.trim()) ?? [];
+  if (h === undefined) return null;
+  const minute = Number(m ?? 0);
+  let hour = Number(h);
+  if (half) {
+    if (hour < 1 || hour > 12) return null;
+    hour = (hour % 12) + (half.toLowerCase() === "pm" ? 12 : 0);
+  }
+  return hour <= 23 && minute <= 59 ? { hour, minute } : null;
+}
+
+/** A time as the helper writes it: "07:00". */
+export const timeText = (time: { hour: number; minute: number }) =>
+  `${two(time.hour)}:${two(time.minute)}`;
+
+/** A rule's times that are times, in the day's order, each once. */
+const timesOf = (rule: DayRule) =>
+  [...new Set(rule.times.flatMap((t) => timeOf(t) ?? []).map(timeText))]
+    .sort()
+    .map((t) => timeOf(t) as { hour: number; minute: number });
 
 const NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
@@ -113,7 +141,7 @@ export function planOf(text: string): Plan {
 
 /** Whether a rule says something: a day and a time. */
 const complete = (rule: DayRule) =>
-  rule.days.some(Boolean) && rule.times.some(Boolean);
+  rule.days.some(Boolean) && timesOf(rule).length > 0;
 
 /** Runs of 3 days or more as a range, between `to`, and the rest one by one. */
 function runs<T>(
@@ -153,12 +181,10 @@ export function planText(plan: Plan): string {
       : runs(byNumber, (a, b) => `${a}-${b}`).join(",");
     // A cron line has one minute: a line per minute, with its hours.
     const hours = new Map<number, number[]>();
-    for (const time of rule.times.filter(Boolean).sort()) {
-      const [h, m] = time.split(":").map(Number);
-      hours.set(m ?? 0, [...(hours.get(m ?? 0) ?? []), h ?? 0]);
-    }
+    for (const { hour, minute } of timesOf(rule))
+      hours.set(minute, [...(hours.get(minute) ?? []), hour]);
     for (const [minute, list] of hours)
-      lines.push(`${minute} ${[...new Set(list)].join(",")} * * ${dow}`);
+      lines.push(`${minute} ${list.join(",")} * * ${dow}`);
   }
   return lines.join("; ");
 }
@@ -306,13 +332,7 @@ export function planSays(plan: Plan): string {
   const parts = plan.rules.flatMap((rule) => {
     if ("raw" in rule) return [cronSays(rule.raw) ?? rule.raw];
     if (!complete(rule)) return [];
-    const times = rule.times
-      .filter(Boolean)
-      .sort()
-      .map((time) => {
-        const [h, m] = time.split(":").map(Number);
-        return timeSays(h ?? 0, m ?? 0);
-      });
+    const times = timesOf(rule).map((t) => timeSays(t.hour, t.minute));
     return [`${daysSay(rule.days)} at ${listed(times)}`];
   });
   return parts.length ? `${parts.join("; ")}.` : "";

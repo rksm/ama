@@ -5,7 +5,9 @@
 // writes it at each change, and reads it again when he types in the field.
 // A cron line that is no "days at times" shows as its own row and stays as
 // typed, and a rule without a day or a time waits in the panel and writes
-// nothing yet.
+// nothing yet. A time is a text field, and the rule holds what he typed:
+// the browser's time field holds nothing until its last part is in, so a
+// row drawn again lost a time that he had begun.
 
 import { esc } from "./html.ts";
 import {
@@ -15,9 +17,14 @@ import {
   planOf,
   planText,
   type Rule,
+  timeOf,
+  timeText,
   UNITS,
   type Unit,
 } from "./schedule-rules.ts";
+
+/** Whether a time's text is there and is no time of day, which its field then marks. */
+const badTime = (text: string) => text.trim() !== "" && timeOf(text) === null;
 
 /** A new rule: every day, at a time that he gives. */
 const freshRule = (): DayRule => ({ days: DAYS.map(() => true), times: [""] });
@@ -35,7 +42,7 @@ function ruleRow(rule: Rule, index: number, alone: boolean): string {
   const times = rule.times
     .map(
       (time, i) =>
-        `<input type="time" data-time="${i}" value="${esc(time)}" aria-label="Time of day" />${rule.times.length > 1 ? `<button type="button" class="sh-x" data-drop-time="${i}" title="Take this time out" aria-label="Take ${esc(time || "this time")} out">×</button>` : ""}`,
+        `<input type="text" data-time="${i}" value="${esc(time)}" maxlength="8" spellcheck="false" autocomplete="off" aria-label="Time of day" aria-invalid="${badTime(time)}" />${rule.times.length > 1 ? `<button type="button" class="sh-x" data-drop-time="${i}" title="Take this time out" aria-label="Take ${esc(time || "this time")} out">×</button>` : ""}`,
     )
     .join("");
   return `<div class="sh-rule" data-rule="${index}"><span class="sh-days" role="group" aria-label="Days">${days}</span><span class="sh-at">at</span><span class="sh-times">${times}<button type="button" data-add-time title="Another time on these days">+ time</button></span>${drop}</div>`;
@@ -56,7 +63,7 @@ function panelHtml(plan: Plan): string {
       .join("");
     return `${modes}<div class="sh-rule">every <input type="number" min="1" max="999" data-n value="${plan.n}" aria-label="How many" /> <select data-unit aria-label="Unit">${units}</select></div><p class="rs-hint">Counted from the last check, not by the clock. For a time of day, pick days and times.</p>`;
   }
-  return `${modes}${plan.rules.map((rule, i) => ruleRow(rule, i, plan.rules.length === 1)).join("")}<div class="sh-rule"><button type="button" data-add-rule title="Other days, with their own times">+ other days</button></div><p class="rs-hint">Times are in the routine's zone: tz in ROUTINE.md, else the machine's.</p>`;
+  return `${modes}${plan.rules.map((rule, i) => ruleRow(rule, i, plan.rules.length === 1)).join("")}<div class="sh-rule"><button type="button" data-add-rule title="Other days, with their own times">+ other days</button></div><p class="rs-hint">A time as 7, 7:30, or 18:45, in the routine's zone: tz in ROUTINE.md, else the machine's.</p>`;
 }
 
 /**
@@ -77,6 +84,14 @@ export function scheduleHelper(
   let writing = false;
 
   function render(focus?: string): void {
+    // A time that he finished shows as the helper writes it, 7 as 07:00.
+    // He types in no time field while the rows are drawn again.
+    for (const rule of plan.kind === "days" ? plan.rules : [])
+      if ("days" in rule)
+        rule.times = rule.times.map((text) => {
+          const time = timeOf(text);
+          return time ? timeText(time) : text;
+        });
     panel.innerHTML = panelHtml(plan);
     if (focus) panel.querySelector<HTMLElement>(focus)?.focus();
   }
@@ -179,9 +194,21 @@ export function scheduleHelper(
       const { rule } = ruleOf(input);
       if (!rule || !("days" in rule) || input.dataset.time === undefined)
         return;
+      // As typed, so a row drawn again shows it, also while it is no time yet.
       rule.times[Number(input.dataset.time)] = input.value;
+      input.setAttribute("aria-invalid", String(badTime(input.value)));
     }
     write();
+  });
+
+  // The same when he leaves a time's field.
+  panel.addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const time = timeOf(input.value);
+    const { rule } = ruleOf(input);
+    if (!time || !rule || !("days" in rule) || !input.dataset.time) return;
+    input.value = timeText(time);
+    rule.times[Number(input.dataset.time)] = input.value;
   });
 
   return { close: () => show(false), read };

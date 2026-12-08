@@ -797,6 +797,14 @@ fieldset.rs-grid:disabled {
 .rs-helper input[type="number"] {
   width: 7ch;
 }
+.rs-helper input[type="text"] {
+  display: inline-block;
+  width: 8ch;
+}
+.rs-helper input[aria-invalid="true"] {
+  border-color: var(--needs);
+  outline-color: var(--needs);
+}
 #routine-start-dialog
   :is(.rs-hint, .rs-warn, [data-hosts], [data-new])[hidden] {
   display: none;
