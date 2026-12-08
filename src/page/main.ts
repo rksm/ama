@@ -921,6 +921,7 @@ export function openOverview(
         summary?.work,
         asking,
         summary?.next && `Next: ${summary.next}`,
+        ...(record.runner.waits ?? []).map((w) => waitLine(w, now)),
       ]
         .filter(Boolean)
         .join("\n");
