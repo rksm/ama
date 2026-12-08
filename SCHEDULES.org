@@ -158,15 +158,15 @@ ama wait --by 2h "Look at the deploy of storm."
 - [ ] the pages, ~ama routine~, and the skills
 - [ ] review-and-fix
 
-** TODO Step 3: agent waits
-- Who: ~schedules-waits~
+** DOING Step 3: agent waits
+- Who: ~schedules-waits~, 2026-12-08
 - Result:
 
-- [ ] ~ama wait~, ~ama wait list~, ~ama wait cancel~, and the refusals
-- [ ] the tick: checks, deadlines, and firing into an open or a closed agent
-- [ ] close-and-cleanup cancels the waits, and the close dialog counts them
-- [ ] the overview row, ~ama agents~, the closed list, the page's head, and the cancel key
-- [ ] the sentence in the ama prompt, and =HARNESS-FEATURE-MATRIX.md=
+- [X] ~ama wait~, ~ama wait list~, ~ama wait cancel~, and the refusals
+- [X] the tick: checks, deadlines, and firing into an open or a closed agent
+- [X] close-and-cleanup cancels the waits, and the close dialog counts them
+- [X] the overview row, ~ama agents~, the closed list, the page's head, and the cancel key
+- [X] the sentence in the ama prompt, and =HARNESS-FEATURE-MATRIX.md=
 - [ ] review-and-fix
 
 ** TODO Step 4: join, check, apply, fold
