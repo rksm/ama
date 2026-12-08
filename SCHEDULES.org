@@ -159,16 +159,16 @@ ama wait --by 2h "Look at the deploy of storm."
 - [X] the pages, ~ama routine~, and the skills
 - [X] review-and-fix
 
-** TODO Step 3: agent waits
-- Who: ~schedules-waits~
-- Result:
+** DONE Step 3: agent waits
+- Who: ~schedules-waits~, 2026-12-08
+- Result: Built in 3f1ee591..9869a124, with review fixes in 850b50f4..3756379d (three rounds). Each wait is a file in the session's =waits= folder. The tick's wait part (=src/runner/waits.ts=) runs beside the routines. A crash costs at worst a second prompt, never a lost wake: each try of a prompt has a request ID that the file keeps, so the runner drops a repeat within ten minutes. The cancel key is ~C-c w~. S28 is in ed701919, with review fixes in 4eafcf7d..b16760da (three rounds). Before the server removes the folder of a scratch agent or a merged meta agent, it runs =ama wait cancel --agent ID --if-closed= on the machine. That cancel fails, and so keeps the folder, unless the agent closed on request and none of its waits fired. The tick marks a wait fired under the same lock before it resumes the agent. The Close dialog says when the close ends the waits.
 
-- [ ] ~ama wait~, ~ama wait list~, ~ama wait cancel~, and the refusals
-- [ ] the tick: checks, deadlines, and firing into an open or a closed agent
-- [ ] close-and-cleanup cancels the waits, and the close dialog counts them
-- [ ] the overview row, ~ama agents~, the closed list, the page's head, and the cancel key
-- [ ] the sentence in the ama prompt, and =HARNESS-FEATURE-MATRIX.md=
-- [ ] review-and-fix
+- [X] ~ama wait~, ~ama wait list~, ~ama wait cancel~, and the refusals
+- [X] the tick: checks, deadlines, and firing into an open or a closed agent
+- [X] close-and-cleanup cancels the waits, and the close dialog counts them
+- [X] the overview row, ~ama agents~, the closed list, the page's head, and the cancel key
+- [X] the sentence in the ama prompt, and =HARNESS-FEATURE-MATRIX.md=
+- [X] review-and-fix
 
 ** TODO Step 4: join, check, apply, fold
 - Who: ~ama-rosy-iguana-guj6d~

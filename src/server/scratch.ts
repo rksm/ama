@@ -6,8 +6,9 @@
 // with the next number. The first one makes the workspace, at the end, with
 // scratch-dir as its folder. The store labels each agent whose folder is under
 // scratch-dir scratch (Store.ruleLabels). When a scratch agent closes on
-// request, its folder goes (removeScratchFolder).
+// request, its folder goes (removeScratchFolder), and its waits with it.
 
+import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -123,26 +124,15 @@ export async function startScratchAgent(
   return answer.ok ? started(store, target, workspace, id) : answer;
 }
 
-/**
- * Removes the folder <scratch-dir>/<id> of a scratch agent that closed on
- * request, with all that the agent left in it. An agent that closed in
- * another way, such as by a machine's restart, keeps it, since its resume
- * needs the folder. A failure only shows in the log.
- */
-export async function removeScratchFolder(
+/** Whether the agent works in its scratch folder <scratch-dir>/<id> on its machine. */
+export function inScratchFolder(
   scratchDir: string,
-  record: Pick<AgentRecord, "id" | "cwd" | "closed">,
-  ssh: string[] | null = null,
-): Promise<void> {
-  if (record.closed?.by !== "request" || !record.cwd) return;
-  if (ssh === null) {
-    const folder = join(scratchFolder(scratchDir), record.id);
-    if (record.cwd !== folder) return;
-    await rm(folder, { recursive: true, force: true }).catch((err) =>
-      console.error(`removing ${folder}: ${errorMessage(err)}`),
-    );
-    return;
-  }
+  record: Pick<AgentRecord, "id" | "cwd">,
+  ssh: string[] | null,
+): boolean {
+  if (!record.cwd) return false;
+  if (ssh === null)
+    return record.cwd === join(scratchFolder(scratchDir), record.id);
   const trimmed = scratchDir.replace(/\/+$/, "");
   const matches =
     trimmed === "~"
@@ -150,9 +140,51 @@ export async function removeScratchFolder(
       : trimmed.startsWith("~/")
         ? record.cwd.endsWith(`/${trimmed.slice(2)}/${record.id}`)
         : record.cwd === `${trimmed}/${record.id}`;
-  if (!matches || !isName(record.id)) return;
-  const script = `folder=${remoteScratchBase(scratchDir)}/${shellQuote(record.id)}\n[ "$folder" = ${shellQuote(record.cwd)} ] && rm -rf -- "$folder"\n`;
-  await runScript(script, ssh, undefined, `removing ${record.cwd}`).catch(
-    (err) => console.error(`removing ${record.cwd}: ${errorMessage(err)}`),
-  );
+  return matches && isName(record.id);
+}
+
+/**
+ * Removes the folder <scratch-dir>/<id> of a scratch agent that closed on
+ * request, with all that the agent left in it. An agent that closed in
+ * another way, such as by a machine's restart, keeps it, since its resume
+ * needs the folder. `endWaits` runs first, since a wait could not resume
+ * the agent without its folder (S28); when it fails, the folder stays. A
+ * failure only shows in the log.
+ */
+export async function removeScratchFolder(
+  scratchDir: string,
+  record: Pick<AgentRecord, "id" | "cwd" | "closed">,
+  ssh: string[] | null,
+  endWaits: () => Promise<void>,
+): Promise<void> {
+  if (
+    record.closed?.by !== "request" ||
+    !inScratchFolder(scratchDir, record, ssh)
+  )
+    return;
+  const folder = `folder=${remoteScratchBase(scratchDir)}/${shellQuote(record.id)}\n[ "$folder" = ${shellQuote(record.cwd)} ] || exit 1\n`;
+  try {
+    if (ssh === null) {
+      if (!existsSync(record.cwd)) return;
+      await endWaits();
+      await rm(record.cwd, { recursive: true, force: true });
+      return;
+    }
+    const there = await runScript(
+      `${folder}[ -d "$folder" ] && echo yes\n`,
+      ssh,
+      undefined,
+      `looking at ${record.cwd}`,
+    );
+    if (there?.trim() !== "yes") return;
+    await endWaits();
+    await runScript(
+      `${folder}rm -rf -- "$folder"\n`,
+      ssh,
+      undefined,
+      `removing ${record.cwd}`,
+    );
+  } catch (err) {
+    console.error(`removing ${record.cwd}: ${errorMessage(err)}`);
+  }
 }

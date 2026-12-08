@@ -258,6 +258,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 | Close and clean up                             | yes    | not checked | not checked | not checked | `src/server/cleanup.ts`                             |
 | Restart an open agent                          | yes    | yes   | yes | not checked | `src/server/resume.ts`, `ama agent restart`                   |
 | Resume a closed agent                          | yes    | yes   | yes | yes         | `src/server/resume.ts`, `ama agent resume`                    |
+| Agent waits (`ama wait`): a fired wait prompts the agent, after a resume when it is closed | yes | yes | yes | yes | `src/runner/waits.ts`: the runner's `prompt` in queue mode and `ama agent resume`, so no harness code of its own |
 | Resume command of a closed agent               | yes    | yes   | yes | partial     | `RESUME_COMMANDS` in `src/server/closed.ts`                       |
 | The runner's log                               | yes    | yes   | yes | yes         | `show-log` on the Recently closed page, `ama agent log`       |
 | Forget a closed agent                          | yes    | yes   | yes | yes         | `src/server/closed.ts`, `forget` in `src/runner/commands.ts`, `antigravityOwnDataDirs` in `src/runner/antigravity.ts` |
@@ -271,6 +272,7 @@ Each adapter ran each of its rows once with a real harness, as a systemd user un
 - Forget: deletes the agent's folder on its machine. For an Antigravity agent whose record names its own `<Gemini folder>/ama/<agent ID>` data folder (including an earlier stint before a harness switch), Forget deletes that folder and its conversation too, never touching legacy `~/.gemini`.
 - Antigravity's resume command is `agy --conversation <ID>`. The top-level agy takes no Gemini folder and no data folder, also not from `ANTIGRAVITY_APP_DATA_DIR` (E4), so only an agent from before its own data folder, of a profile with the default Gemini folder, has one. So no Antigravity agent goes to a terminal and back.
 - Close and clean up: the server queues `/cleanup` as a prompt, which runs Claude's skill. Antigravity's `agy acp` lists `cleanup` in `available_commands_update` when the skill is in its Gemini folder, so `/cleanup` matches its command, and `readTranscript` reads its `transcript_full.jsonl`, though no live `/cleanup` turn ran. Codex takes a skill after `$`, and Pi as `/skill:<name>`, so the cleanup may not run there.
+- Agent waits: the routine tick fires a wait (SCHEDULES.org, "Agent waits") through the two rows that it relies on, "Send a prompt, queue it" and "Resume a closed agent", which every harness has. Its check runs with sh, outside the harness. `just routines` runs it on the fake harness only.
 - Rename and move: only an open agent. A workspace's rename writes only its own file, so the closed list takes the workspace's name from the workspace that the machine has, and the record's name only for a workspace that is gone.
 
 ### Small differences

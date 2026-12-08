@@ -892,6 +892,7 @@ keys:
     merge: [C-c C-c]
     cancel-merge: [C-c C-k]
     next-merge-way: [C-c C-t]
+    cancel-wait: [C-c w]
     pin-block: [C-x r m]
     pin-box: [C-x r b]
     next-pin: [C-x r n]

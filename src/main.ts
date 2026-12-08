@@ -21,6 +21,7 @@ import { quotaCommand } from "./runner/quota.ts";
 import { routineCommand } from "./runner/routines/commands.ts";
 import { runCommand } from "./runner/runner.ts";
 import { SKILLS } from "./runner/skills.ts";
+import { waitCommand } from "./runner/waits.ts";
 import { appCommand } from "./server/app.ts";
 import type { Tailnet } from "./server/checks.ts";
 import { readConfig } from "./server/config.ts";
@@ -56,6 +57,9 @@ if (args[0] === "routine" && args[1] === "move") {
 }
 if (args[0] === "routine") {
   await exit(await routineCommand(args.slice(1), process.env));
+}
+if (args[0] === "wait") {
+  await exit(await waitCommand(args.slice(1), process.env));
 }
 if (args[0] === "mcp") {
   await exit(await mcpCommand(args.slice(1), process.env));

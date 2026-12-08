@@ -55,6 +55,7 @@ import {
 } from "../paths.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord, stopListener } from "../units.ts";
+import { tickWaits } from "../waits.ts";
 import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
@@ -319,9 +320,10 @@ export const USAGE = `Usage:
       is open, while those files have changes that are not committed, and
       as commit does, a ROUTINE.md that the tick would not take. It takes
       back a script change that the approver or Robert applied, too.
-  ama routine tick
-      Does what is due for each routine that is on, and ends. A timer runs
-      it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
+  ama routine tick [--waits-only]
+      Does what is due for each routine that is on, and for each agent's
+      wait (ama wait --help), and ends. A timer runs it each minute, with
+      --waits-only on a machine whose routines are off. It reads ROUTINE.md and SANDBOX.yaml of the last
       commit, and runs watch and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
@@ -400,6 +402,7 @@ const OPTIONS = {
   from: { type: "string" },
   done: { type: "boolean" },
   undo: { type: "boolean" },
+  "waits-only": { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -1213,10 +1216,15 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async tick(m) {
+  async tick(m, values) {
     // The tick printed each problem that started; one that lasts is no new failure.
-    const started = await tick(m);
-    return started.length > 0 ? 1 : 0;
+    // The agents' waits (src/runner/waits.ts), also on a machine without
+    // routines, and beside the routines, so that neither holds up the other.
+    const started = await Promise.all([
+      tickWaits(m.session, m.env),
+      values["waits-only"] ? [] : tick(m),
+    ]);
+    return started.flat().length > 0 ? 1 : 0;
   },
 };
 

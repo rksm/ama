@@ -33,6 +33,11 @@
     width: 24ch;
     min-width: 16ch;
   }
+  /* An agent's waits under its next step, as the overview's lines under a cell. */
+  #closed td.note .wait {
+    color: var(--dim);
+    font: 13px / 1.5 var(--mono);
+  }
   #closed td.actions {
     width: 1%;
     white-space: nowrap;

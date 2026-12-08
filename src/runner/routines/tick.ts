@@ -260,7 +260,7 @@ export async function tickRoutine(
  * time and the level in the line, which the reader takes as they are
  * (parseLogLine and journalEntryLevel in src/runner/logs.ts).
  */
-function say(env: Env, text: string, problem = false): void {
+export function say(env: Env, text: string, problem = false): void {
   const line = text.replace(/\s+/g, " ").trim();
   if (journaled(env)) console.error(problem ? `<3>${line}` : line);
   else

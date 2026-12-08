@@ -134,6 +134,7 @@ import {
   unitRuns,
   unitState,
 } from "./units.ts";
+import { cancelAgentWaits } from "./waits.ts";
 import { closedAgents, watch } from "./watch.ts";
 
 export const USAGE = `Usage:
@@ -1396,6 +1397,8 @@ async function forgetAgent(
   await rm(dir, { recursive: true, force: true });
   // A runner that died leaves its socket file.
   await rm(socketFile(paths, id), { force: true });
+  // Its waits go with it, before a new agent of the same ID could get them.
+  await cancelAgentWaits(session, env, id);
 }
 
 const WORKSPACE_COMMANDS: Record<string, Command> = {

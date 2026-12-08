@@ -7,7 +7,8 @@
 // does not mean done. Each end of a turn starts a check instead: Codex reads
 // the agent's recent messages and answers CLEANUP_DONE or
 // CLEANUP_IN_PROGRESS. On CLEANUP_DONE the runner's close request closes
-// the agent, if it did nothing during the check. The pending closes go into
+// the agent, if it did nothing during the check, and cancels its waits
+// first. The pending closes go into
 // the summaries file, so that a restart of the server keeps them: the new
 // server waits for them again (restore). A check that ran during the
 // restart runs again at the agent's next sight.
@@ -200,10 +201,12 @@ export class Cleaner {
     this.mark(p.key, { checking: true, error: null });
     let error: string | null = null;
     try {
-      if ((await this.isDone(p, abort.signal)) && this.pending.get(id) === p) {
-        await this.close(p);
+      if (
+        (await this.isDone(p, abort.signal)) &&
+        this.pending.get(id) === p &&
+        (await this.close(p))
+      )
         return;
-      }
     } catch (err) {
       error = errorMessage(err);
     }
@@ -241,10 +244,26 @@ export class Cleaner {
     );
   }
 
-  /** Closes the agent through its runner. An agent is its ID for life, so this needs no check. */
-  private async close(p: Pending): Promise<void> {
+  /**
+   * Cancels the agent's waits, which a close-and-cleanup ends (S22), and
+   * closes the agent through its runner. An agent is its ID for life, so
+   * this needs no check. Returns false when the cleanup was cancelled or the
+   * agent got work during the cancel of its waits.
+   */
+  private async close(p: Pending): Promise<boolean> {
     const machine = this.machines.get(p.target.id);
     if (!machine) throw new Error("the machine has no client");
+    const record = this.store.agent(p.target.id, p.pane)?.record;
+    if (record?.runner.waits?.length) {
+      await machine.run(["wait", "cancel", "--agent", p.pane]);
+      // Cancelled, or the agent got work, during the cancel.
+      const now = this.store.agent(p.target.id, p.pane)?.record;
+      if (
+        this.pending.get(`${p.target.id} ${p.pane}`) !== p ||
+        now?.seq !== record.seq
+      )
+        return false;
+    }
     const answer = await machine.call(p.pane, {
       type: "close",
       id: crypto.randomUUID(),
@@ -252,5 +271,6 @@ export class Cleaner {
     });
     if (!answer.ok) throw new Error(`${answer.message ?? answer.error}`);
     this.drop(`${p.target.id} ${p.pane}`);
+    return true;
   }
 }

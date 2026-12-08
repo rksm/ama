@@ -82,6 +82,8 @@ test("a meta agent that closed on request loses its worktree and branch, unless 
     await git(repo, "worktree", "add", "--quiet", "-b", `meta-${id}`, folder);
     return folder;
   };
+  // The waits of an agent end just before its worktree goes (S28).
+  const ends: string[] = [];
   const close = (id: string, by: "request" | "shutdown") =>
     removeMetaWorktree(
       repo,
@@ -91,6 +93,9 @@ test("a meta agent that closed on request loses its worktree and branch, unless 
         closed: { at: 1, by, reason: "", turn: false, call: null },
       },
       gitEnv,
+      async () => {
+        ends.push(id);
+      },
     );
   const branches = async () =>
     (await git(repo, "branch", "--format=%(refname:short)")).trim().split("\n");
@@ -112,6 +117,7 @@ test("a meta agent that closed on request loses its worktree and branch, unless 
     true,
     true,
   ]);
+  expect(ends).toEqual(["done"]);
   expect((await branches()).sort()).toEqual([
     "live",
     "meta-ahead",

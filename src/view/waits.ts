@@ -1,0 +1,163 @@
+// Agent waits (SCHEDULES.org, "Agent waits"): a wait that an agent sets on
+// itself with `ama wait`. The machine's routine tick runs its check and
+// watches its deadline, and when it fires, ama prompts the agent. This
+// module holds what the machine (src/runner/waits.ts), the server, the
+// pages, and the CLI share: a wait's shape, the reading of --by and
+// --every, and the line that shows a wait. It imports nothing, so every
+// side imports it.
+//
+// Times are ms since the epoch, and durations ms. A time that a person gives
+// or reads is in the zone of the process: the machine's for `ama wait`, the
+// browser's on the pages.
+
+/** A wait as the machine keeps it and the watch shows it. */
+export interface Wait {
+  /** Its ID, unique in the machine's session. */
+  id: string;
+  /** The ID of the agent that set it, and that it prompts. */
+  agent: string;
+  /** When the agent set it. */
+  setAt: number;
+  /** The deadline: the wait fires then, however late the tick gets there. */
+  by: number;
+  /** The shell command that checks, or null for a reminder at `by`. */
+  check: string | null;
+  /** How often the check runs. */
+  every: number;
+  /** The agent's text, which its prompt gives back. */
+  prompt: string;
+  /** When and why the wait fired, until its prompt went out; else null. */
+  fired: { at: number; why: string } | null;
+  /** Why its last prompt or resume failed, which the next tick tries again; else null. */
+  error: string | null;
+}
+
+/** How often a check runs without --every, and at most (S25): the tick's pace. */
+export const DEFAULT_EVERY = 2 * 60_000;
+export const MIN_EVERY = 60_000;
+
+const UNITS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** A duration such as 90s, 5m, 2h, 1d, or 1h30m, in ms, or null when the text is none. */
+export function parseDuration(text: string): number | null {
+  if (!/^(\d+[smhd])+$/.test(text)) return null;
+  let ms = 0;
+  for (const [, n, unit] of text.matchAll(/(\d+)([smhd])/g))
+    ms += Number(n) * (UNITS[unit as string] ?? 0);
+  return ms > 0 && Number.isSafeInteger(ms) ? ms : null;
+}
+
+/**
+ * The deadline that --by names, in the zone of the process: a duration from
+ * `now`, such as 2h, a time today, such as 18:00, or a date and time, such
+ * as 2026-12-12 18:00. Throws with what to give instead, also for a time
+ * that has passed (S26).
+ */
+export function parseBy(text: string, now: number): number {
+  const given = text.trim();
+  const duration = parseDuration(given);
+  if (duration !== null) {
+    if (Number.isNaN(new Date(now + duration).getTime()))
+      throw new Error(`--by ${given} is too far off`);
+    return now + duration;
+  }
+  const today = /^(\d{1,2}):(\d{2})$/.exec(given);
+  const dated = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(given);
+  const day = new Date(now);
+  const [y, mo, d, h, mi] = dated
+    ? dated.slice(1).map(Number)
+    : today
+      ? [
+          day.getFullYear(),
+          day.getMonth() + 1,
+          day.getDate(),
+          ...today.slice(1).map(Number),
+        ]
+      : [];
+  if (y === undefined || mo === undefined || d === undefined)
+    throw new Error(
+      `--by takes a time today, such as 18:00, a date and time, such as 2026-12-12 18:00, or a duration, such as 2h, not ${JSON.stringify(given)}`,
+    );
+  const at = new Date(y, mo - 1, d, h, mi);
+  // new Date rolls 25:00 or February 30 over into the next day.
+  if (
+    at.getMonth() !== mo - 1 ||
+    at.getDate() !== d ||
+    h === undefined ||
+    h > 23 ||
+    mi === undefined ||
+    mi > 59
+  )
+    throw new Error(`--by ${given} names no time`);
+  if (at.getTime() <= now)
+    throw new Error(
+      today
+        ? `${given} has passed today: give a date and time, such as ${isoDay(now + 86_400_000)} ${given}, or a duration, such as 2h`
+        : `${given} has passed`,
+    );
+  return at.getTime();
+}
+
+/** The date of `ms` as 2026-12-12, in the zone of the process. */
+function isoDay(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** A deadline as a person reads it: "18:00" today, else "Wed 9 Dec, 18:00". */
+export function byText(by: number, now: number): string {
+  const time = new Date(by).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (isoDay(by) === isoDay(now)) return time;
+  return new Date(by).toLocaleString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** A duration as "2 min" or "1 h". */
+export function everyText(ms: number): string {
+  return ms % 3_600_000 === 0 ? `${ms / 3_600_000} h` : `${ms / 60_000} min`;
+}
+
+/** The longest text of a wait that its line shows. */
+const SHOWN = 80;
+
+/**
+ * A wait as one line, such as "waits until 18:00: CI of PR 12 has a result",
+ * with the first line of its text, cut at a word.
+ */
+export function waitLine(wait: Wait, now: number): string {
+  const first = wait.prompt.trim().split("\n")[0] ?? "";
+  const text =
+    first.length <= SHOWN
+      ? first
+      : `${first.slice(0, SHOWN).replace(/\s+\S*$/, "")}…`;
+  const head = wait.fired
+    ? "wait fired"
+    : `waits until ${byText(wait.by, now)}`;
+  return `${head}: ${text}`;
+}
+
+/** A wait's details, for a title: its line, its check, and when it was set. */
+export function waitTitle(wait: Wait, now: number): string {
+  return [
+    `${waitLine(wait, now)}`,
+    wait.check
+      ? `Checks every ${everyText(wait.every)}: ${wait.check}`
+      : "A reminder: it fires at its time.",
+    `Set ${byText(wait.setAt, now)}. Its ID: ${wait.id}.`,
+    ...(wait.error ? [`Its last prompt failed: ${wait.error}`] : []),
+  ].join("\n");
+}

@@ -263,6 +263,8 @@ test("the Close dialog names the agent alone, and close sends close", async () =
     name: "agent a1",
     work: null,
     workspaceLabel: "one",
+    waits: 0,
+    waitsEnd: false,
   });
   // The agent's ID in the path is all that counts.
   expect((await route("close", {}))?.status).toBe(200);
@@ -294,6 +296,83 @@ test("close-and-cleanup queues /cleanup, and closes through the runner once the 
     { type: "close" },
   ]);
   expect(store.agent("local", "a1")?.cleanup).toBeNull();
+});
+
+test("close-and-cleanup cancels the agent's waits before it closes, and the Close dialog counts them", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    fired: null,
+    error: null,
+  };
+  const { calls, route, runs, store } = setup({ waits: [wait, wait] });
+  const plan = await route("close", {}, "GET");
+  expect(await plan?.json()).toMatchObject({ waits: 2 });
+  expect((await route("cleanup"))?.status).toBe(200);
+  store.applySnapshot(
+    "local",
+    snapshot({ activity: "idle", turns: 1, seq: 2, waits: [wait] }),
+  );
+  await until(() => calls.length === 2, "the close");
+  expect(runs.map((r) => r.args)).toEqual([
+    ["wait", "cancel", "--agent", "a1"],
+  ]);
+});
+
+test("the Close dialog says when a close ends the waits with a scratch agent's folder", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    fired: null,
+    error: null,
+  };
+  const scratchDir = await mkdtemp(join(tmpdir(), "ama-scratch-"));
+  const cwd = join(scratchDir, "a1");
+  const { route, store } = setup({ waits: [wait], cwd });
+  store.setConfig({ ...DEFAULT_CONFIG, scratchDir }, null);
+  // A folder that went already ends nothing.
+  expect(await (await route("close", {}, "GET"))?.json()).toMatchObject({
+    waitsEnd: false,
+  });
+  await mkdir(cwd);
+  expect(await (await route("close", {}, "GET"))?.json()).toMatchObject({
+    waits: 1,
+    waitsEnd: true,
+  });
+  await rm(scratchDir, { recursive: true });
+  const elsewhere = setup({ waits: [wait] });
+  expect(
+    await (await elsewhere.route("close", {}, "GET"))?.json(),
+  ).toMatchObject({ waits: 1, waitsEnd: false });
+});
+
+test("cancel-wait cancels one of the agent's own waits on its machine", async () => {
+  const wait = {
+    id: "w1",
+    agent: "a1",
+    setAt: 1,
+    by: 2,
+    check: null,
+    every: 120_000,
+    prompt: "look",
+    fired: null,
+    error: null,
+  };
+  const { route, runs } = setup({ waits: [wait] });
+  expect((await route("cancel-wait", { wait: "w1" }))?.status).toBe(200);
+  expect((await route("cancel-wait", { wait: "w2" }))?.status).toBe(404);
+  expect((await route("cancel-wait", {}))?.status).toBe(404);
+  expect(runs.map((r) => r.args)).toEqual([["wait", "cancel", "w1"]]);
 });
 
 test("close-and-cleanup reads an Antigravity transcript and closes once Codex reports CLEANUP_DONE", async () => {

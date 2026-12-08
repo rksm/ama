@@ -818,6 +818,7 @@ test("GET /api/closed lists the entries with their actions", async () => {
     conversation: closedAddress("storm", kept.record.id),
     transcriptDeleted: false,
     cutOff: null,
+    waits: [],
   } satisfies ClosedAgentJson);
   const actions = answer.entries.map((e) => [
     e.id,

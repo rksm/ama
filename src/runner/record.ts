@@ -14,6 +14,7 @@ import { MARKER_ID, type MergeSource } from "../conversation/marker.ts";
 import type { PendingQuestion } from "../conversation/question.ts";
 import type { Stint as ReaderStint } from "../conversation/read.ts";
 import type { McpIssue } from "../shared/mcp.ts";
+import type { Wait } from "../view/waits.ts";
 import type { HarnessRequest } from "./adapter.ts";
 import type { HolderInfo } from "./holder.ts";
 
@@ -134,6 +135,13 @@ export interface AgentRecord {
    * the harness. Absent for any other agent.
    */
   guard?: Guard;
+  /**
+   * The agent's waits (src/runner/waits.ts), oldest first, which the watch,
+   * `ama agent list`, and `ama agent closed` add from the session's folder
+   * of waits. The runner never writes them into the record. Absent without
+   * a wait, and from an older ama.
+   */
+  waits?: Wait[];
   /** Null while the agent is open. */
   closed: Closed | null;
 }
@@ -696,6 +704,8 @@ const CHECKS: Record<keyof AgentRecord, Check> = {
       }),
     )(v),
   guard: (v) => v === undefined || isGuard(v),
+  // The watch adds them; a record's file holds none.
+  waits: (v) => isAbsent(v) || isList(isObject)(v),
   closed: orNull(
     hasFields({
       at: isTime,

@@ -45,6 +45,7 @@
 // gets the first answer. The server makes them for the rest, whose repeat
 // changes nothing more.
 
+import { existsSync } from "node:fs";
 import { newestOffset } from "../conversation/chain.ts";
 import { EditRefused, writeEditedCopy } from "../conversation/edited-copy.ts";
 import { rewindRanges } from "../conversation/entries.ts";
@@ -75,6 +76,7 @@ import { canMarkUnread, isUnread } from "../view/view.ts";
 import {
   type AgentPath,
   type ClosePlan,
+  cancelWait,
   findAgent,
   findFolder,
   isFolder,
@@ -98,11 +100,13 @@ import {
   type Target,
   Unreachable,
 } from "./machine.ts";
+import { metaWorktreeGoes } from "./meta.ts";
 import { pickedModel, pickedProfile, switchable } from "./models.ts";
 import type { ProgramAsker } from "./programs.ts";
 import { promptParts, readPrompt } from "./prompt.ts";
 import { codexOptions, SUMMARIES_OFF } from "./refresh.ts";
 import { forkRunner, reopenRunner } from "./resume.ts";
+import { inScratchFolder } from "./scratch.ts";
 import { resumable, ID as SESSION_ID, type SessionLister } from "./sessions.ts";
 import { runnerProfile } from "./start.ts";
 import type { AgentView, Store } from "./state.ts";
@@ -133,6 +137,7 @@ const ACTIONS = new Set([
   "harness",
   "cancel-cleanup",
   "cancel-switch",
+  "cancel-wait",
   "merge",
   "merge-draft",
 ]);
@@ -165,6 +170,10 @@ export async function runnerRoute(
   if (!found || !runner) return errorResponse(404, "no such agent");
   if (path.action === "close" && req.method === "GET") {
     const { record, summary } = found.agent;
+    const waits = runner.waits?.length ?? 0;
+    const { metaRepo, scratchDir } = store.getConfig();
+    const { ssh } = found.target;
+    const folder = { id: record.id, cwd: record.cwd ?? "" };
     const plan: ClosePlan = {
       agent: record.harness ?? null,
       session: record.conversation?.value ?? null,
@@ -172,6 +181,17 @@ export async function runnerRoute(
       name: record.name ?? null,
       work: summary?.summary.work ?? null,
       workspaceLabel: store.labels(found.target.id, record).workspace,
+      waits,
+      // As removeScratchFolder and removeMetaWorktree decide at the close.
+      waitsEnd:
+        waits > 0 &&
+        ((inScratchFolder(scratchDir, folder, ssh) &&
+          (ssh !== null || existsSync(folder.cwd))) ||
+          (ssh === null &&
+            !!metaRepo &&
+            (await metaWorktreeGoes(metaRepo, folder, process.env).catch(
+              () => false,
+            )))),
     };
     return Response.json(plan);
   }
@@ -310,6 +330,12 @@ export async function runnerRoute(
     switcher.cancel(found.target, found.agent);
     return Response.json({ ok: true });
   }
+  if (path.action === "cancel-wait")
+    return cancelWait(
+      found.agent.record,
+      machine,
+      await req.json().catch(() => null),
+    );
   // Each call that the page's request makes runs once per page ID, also
   // when the page sends the request again (postJson in agent-panel.ts). Its
   // time is the call's: a rewind's `at` names a prompt.

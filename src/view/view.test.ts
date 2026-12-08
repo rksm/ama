@@ -630,6 +630,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     summarizedAt: "2026-11-02T10:00:00.000Z",
     progress: null,
     error: null,
+    waits: [],
   });
 });
 
