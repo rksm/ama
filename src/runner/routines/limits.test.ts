@@ -18,6 +18,8 @@ const settings: RoutineSettings = {
   cron: null,
   late: null,
   tz: null,
+  once: false,
+  by: null,
   gate: { triage: null, batch: 0 },
   run: { profile: "routine", model: null, effort: null, maxMinutes: 10 },
   may: { write: [], run: [], askFirst: [] },

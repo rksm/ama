@@ -21,7 +21,9 @@ export type Verdict = (typeof VERDICTS)[number];
 /**
  * A routine's state (P14). `off` is a routine whose folder exists but that
  * Robert has not turned on yet, such as one that its keeper still builds:
- * it has no record, and the tick leaves it alone.
+ * it has no record, and the tick leaves it alone. `ended` is a once
+ * routine after its last run (SCHEDULES.org, step 2): the tick leaves it
+ * alone too, until Robert turns it on again.
  */
 export const ROUTINE_STATES = [
   "on",
@@ -31,6 +33,7 @@ export const ROUTINE_STATES = [
   "paused",
   "late",
   "broken",
+  "ended",
   "off",
 ] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
@@ -57,10 +60,18 @@ export interface RoutineSettings {
    */
   late: number | null;
   /**
-   * The time zone of `cron` and of the digest's time, such as
+   * The time zone of `cron`, `by`, and the digest's time, such as
    * "Europe/Berlin", or null for the machine's.
    */
   tz: string | null;
+  /**
+   * A once routine ends after a run whose verdict is not quiet, or after
+   * its deadline's run (SCHEDULES.org, step 2). Absent in the view of a
+   * machine whose ama predates it.
+   */
+  once: boolean;
+  /** A once routine's deadline, in ms, which `by:` names in `tz`; null for another routine. */
+  by: number | null;
   gate: {
     /** The triage, or null when every event that the script keeps passes. */
     triage: { ask: string; wakeOn: string[] } | null;
@@ -136,7 +147,7 @@ export interface EventLine {
 }
 
 /** Where an event came from. */
-export type EventSource = "watch" | "inbox" | "schedule";
+export type EventSource = "watch" | "inbox" | "schedule" | "deadline";
 
 /** What became of an event in the gate. */
 export type EventFate =
@@ -297,6 +308,11 @@ export interface RoutineRecord {
   failures: number;
   /** Since when the checks fail 3 times or more in a row (D25), and why. */
   broken: { since: number; reason: string } | null;
+  /**
+   * When a once routine ended, and why, such as "run 3 ended done"; absent
+   * or null while it runs. A run cannot reach it, as it can ROUTINE.md.
+   */
+  ended?: { at: number; reason: string } | null;
   /** Events that passed the gate and wait for a run, oldest first (P6). */
   waiting: RoutineEvent[];
   /** Events that wait for the triage (P24), oldest first. */
@@ -590,6 +606,8 @@ export type LogEntry = {
     }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
+  /** A once routine ended, such as "run 3 ended done" (SCHEDULES.org, step 2). */
+  | { kind: "ended"; reason: string }
   | { kind: "works"; failures: number }
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
   | {
@@ -679,6 +697,8 @@ export function logEntryText(entry: LogEntry): string {
       return `broken: ${entry.reason}`;
     case "works":
       return `works again after ${entry.failures} failed checks`;
+    case "ended":
+      return `ended: ${entry.reason}`;
     case "change":
       return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
     case "undone":
@@ -744,9 +764,9 @@ export interface RoutineView {
    */
   approver?: ChosenApprover | null;
   /**
-   * The zone of a routine with `cron` (its tz or the machine's) and its
-   * next cron times, at most NEXT_TIMES of them, or absent for a routine
-   * without `cron` and from a machine whose ama predates it.
+   * The zone of a routine with `cron` or `by` (its tz or the machine's) and
+   * its next cron times, at most NEXT_TIMES of them, or absent for another
+   * routine and from a machine whose ama predates it.
    */
   schedule?: { zone: string; next: number[] };
   /** The newest checks, newest last. */
@@ -850,6 +870,7 @@ export function routineState(
   changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
+  if (record.ended) return "ended";
   if (isPaused(record, now)) return "paused";
   if (isSilent(record, now)) return "silent";
   if (record.broken || !settings) return "broken";

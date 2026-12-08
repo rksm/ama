@@ -41,11 +41,11 @@ test("GET names each routine's machine by its label, and an action reads them ag
   routines = new Routines(store, targets, fixtureRoutinesBackend());
   const res = await routines.respond(new Request("http://127.0.0.1/"));
   const json = (await res.json()) as RoutinesJson;
-  expect(json.routines.length).toBe(9);
+  expect(json.routines.length).toBe(10);
   expect(new Set(json.routines.map((r) => r.machine))).toEqual(
     new Set(["storm"]),
   );
-  expect(sent.at(-1)?.routines.length).toBe(9);
+  expect(sent.at(-1)?.routines.length).toBe(10);
 
   const params = { machine: "storm", name: "mail-filer", action: "trial" };
   const after = (await (
@@ -80,7 +80,7 @@ test("an action reads only its machine again, so a machine that hangs does not h
   const res = await routines.act(post("storm/mail-filer/run", {}), params);
   const json = (await res.json()) as RoutinesJson;
   // agent-1 hangs, and keeps the routine of its last read.
-  expect(json.routines.length).toBe(10);
+  expect(json.routines.length).toBe(11);
   expect(json.routines.find((r) => r.name === "far")?.machine).toBe("agent-1");
   expect(
     json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),

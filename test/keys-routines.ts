@@ -152,6 +152,7 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
     "local/morning-brief",
     "local/rss-digest",
     "local/backup-check",
+    "local/parcel-wait",
     "local/photo-sorter",
     "local/feed-watch",
   ]);
@@ -511,7 +512,7 @@ test("the log book's scope switches between the selected routine and all routine
     /** Whether each entry names its routine. */
     const named = () =>
       js<boolean>(
-        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|slack-watch|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
+        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|slack-watch|morning-brief|rss-digest|backup-check|parcel-wait|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
       );
     await js(
       `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,

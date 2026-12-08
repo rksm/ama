@@ -33,6 +33,7 @@ import {
   type RemovedRoutine,
   type RoutineEvent,
   type RoutineRecord,
+  type RoutineSettings,
   type RoutineView,
   recentEvents,
   routineApprover,
@@ -238,7 +239,9 @@ export const USAGE = `Usage:
       Turns a routine on, on trial, or resumes a silent or paused one. With
       --skip, the waiting events and those in the inbox are dropped instead of
       caught up. A routine turns on only when its ROUTINE.md is a file that
-      parses and names its limits. ama then commits its folder.
+      parses and names its limits. ama then commits its folder. An ended
+      once routine turns on again the same way, with a by: in the future,
+      and keeps its seen-list.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
@@ -754,7 +757,25 @@ const COMMANDS: Record<string, Command> = {
     const ctx = routineContext(m, name);
     const record = await readRoutineRecord(ctx.state);
     if (!record) return turnOn(m, name);
+    // An ended once routine turns on again with its folder as it is, as a
+    // new routine does, and keeps its seen-list (S16).
+    if (record.ended)
+      await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
+        (err) => {
+          throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+        },
+      );
     return change(m, name, "resume", async (r, now) => {
+      if (r.ended) {
+        const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+        const refused = deadlineRefusal(name, settings, now);
+        if (refused) throw new Error(refused);
+        r.ended = null;
+        r.paused = null;
+        r.silent = null;
+        r.nextCheck = now;
+        return `Turned ${name} on again.`;
+      }
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
       if (!wasPaused && !wasSilent)
@@ -787,9 +808,14 @@ const COMMANDS: Record<string, Command> = {
 
   async run(m, _values, positionals, env) {
     const name = await oneName(m, positionals);
-    if (!(await readRoutineRecord(routineContext(m, name).state)))
+    const record = await readRoutineRecord(routineContext(m, name).state);
+    if (!record)
       throw new Error(
         `${name} is off: turn it on with ama routine resume ${name}`,
+      );
+    if (record.ended)
+      throw new Error(
+        `${name} ended: give it a new by:, and turn it on with ama routine resume ${name}`,
       );
     const at = new Date().toISOString();
     await tickRoutine(m, name, undefined, {
@@ -797,8 +823,8 @@ const COMMANDS: Record<string, Command> = {
       title: "Robert started this run",
       by: env.AMA_AGENT ?? "robert",
     });
-    const record = await readRoutineRecord(routineContext(m, name).state);
-    console.log(`${name}: run ${record?.openRun ?? "none"} is open`);
+    const after = await readRoutineRecord(routineContext(m, name).state);
+    console.log(`${name}: run ${after?.openRun ?? "none"} is open`);
     return 0;
   },
 
@@ -1553,6 +1579,20 @@ async function changeMay(
 }
 
 /**
+ * Why a once routine does not turn on at `now`, or null: its deadline has
+ * passed, and would wake its run at once (S16).
+ */
+function deadlineRefusal(
+  name: string,
+  settings: RoutineSettings | null,
+  now: number,
+): string | null {
+  return settings?.by != null && settings.by <= now
+    ? `${name} does not turn on: its by: has passed. Give it one in the future, and turn it on again.`
+    : null;
+}
+
+/**
  * Turns a routine on, on trial (D26): only when its file parses and names
  * its limits (D27). ama commits its folder as it is, so that a run's
  * changes stand apart.
@@ -1567,6 +1607,8 @@ async function turnOn(m: Machine, name: string): Promise<number> {
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
+    const refused = deadlineRefusal(name, read.settings, now);
+    if (refused) throw new Error(refused);
     const runs = await readRuns(ctx.state, 1);
     const record: RoutineRecord = {
       name,
@@ -1729,10 +1771,12 @@ export async function routineView(
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
-    ...(read.settings?.cron && {
+    ...((read.settings?.cron || read.settings?.by != null) && {
       schedule: {
         zone: read.settings.tz ?? machineZone(),
-        next: nextCronTimes(read.settings.cron, read.settings.tz, now),
+        next: read.settings.cron
+          ? nextCronTimes(read.settings.cron, read.settings.tz, now)
+          : [],
       },
     }),
     checks: withShownStderr(checks),

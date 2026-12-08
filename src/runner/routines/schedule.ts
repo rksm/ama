@@ -210,8 +210,18 @@ export function digestAt(
   return null;
 }
 
+/**
+ * A once routine's deadline in ms: `by`, a date and a time such as
+ * "2026-12-12 18:00", in the zone `tz` or the machine's.
+ */
+export function deadlineOf(by: string, tz: string | null): number {
+  return Temporal.PlainDateTime.from(by.replace(" ", "T")).toZonedDateTime(
+    tz ?? machineZone(),
+  ).epochMilliseconds;
+}
+
 /** A time as YYYY-MM-DD HH:MM in the zone `tz` or the machine's. */
-function stamp(t: number, tz: string | null): string {
+export function stamp(t: number, tz: string | null): string {
   return Temporal.Instant.fromEpochMilliseconds(t)
     .toZonedDateTimeISO(tz ?? machineZone())
     .toString()

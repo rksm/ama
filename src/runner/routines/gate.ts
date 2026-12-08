@@ -8,13 +8,15 @@ import {
   type EventLine,
   type EventSource,
   failureWait,
+  LATE_GRACE,
   type LogEntry,
   type RoutineEvent,
   type RoutineRecord,
+  type RoutineRun,
   type RoutineSettings,
   type TellReason,
 } from "../../view/routines.ts";
-import { cronDue, cronNext, type Skipped } from "./schedule.ts";
+import { cronDue, cronNext, type Skipped, stamp } from "./schedule.ts";
 
 /** What the seen-list and the script's rules make of a check's events. */
 export interface Sorted {
@@ -187,6 +189,51 @@ export function missedChecks(
     new Date(t).toISOString().slice(0, 16).replace("T", " ");
   return `${missed} ${missed === 1 ? "check" : "checks"} did not run from ${time(planned)} to ${time(now)}: the machine was off or the timer did not run. One check ran for them.`;
 }
+
+/**
+ * The event of a once routine's deadline (S15): its run's prompt says that
+ * the deadline came, and how late the tick reached it.
+ */
+export function deadlineEvent(
+  by: number,
+  tz: string | null,
+  now: number,
+): EventLine {
+  const at = new Date(by).toISOString();
+  const late =
+    now - by > LATE_GRACE
+      ? ` The tick reached it ${lateText(now - by)} late: the machine was off, the timer did not run, a run was open, or something held the run.`
+      : "";
+  return {
+    id: `deadline-${at}`,
+    title: `The deadline ${stamp(by, tz)} came, and no run ended this once routine before it.${late}`,
+    deadline: at,
+  };
+}
+
+/** How late, in round minutes, hours, or days. */
+function lateText(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 120) return `${minutes} minutes`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} hours`;
+  return `${Math.round(minutes / 1440)} days`;
+}
+
+/**
+ * Why a once routine ends after `run` closed, or null when it waits on:
+ * its deadline's run ends it, and any other run whose verdict is not quiet
+ * (S12, S15).
+ */
+export function onceEnd(run: RoutineRun): string | null {
+  if (run.events.some((e) => e.source === "deadline"))
+    return `its deadline's run ${run.n} ended ${run.verdict}`;
+  if (run.verdict === "quiet") return null;
+  return `run ${run.n} ended ${run.verdict}`;
+}
+
+/** Whether a deadline's event waits among the events: no batch holds it. */
+export const deadlineWaits = (record: RoutineRecord) =>
+  record.waiting.some((e) => e.source === "deadline");
 
 /** A message to Robert, which the tick hands to its tell. */
 export interface Tell {

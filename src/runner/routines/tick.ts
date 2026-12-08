@@ -69,8 +69,11 @@ import {
   afterCheck,
   afterPause,
   batchOver,
+  deadlineEvent,
+  deadlineWaits,
   dueCheck,
   type GateItem,
+  onceEnd,
   replanned,
   scheduleEvent,
   sortEvents,
@@ -98,6 +101,7 @@ import {
   LOG,
   listRecords,
   readRoutineRecord,
+  readRun,
   readRuns,
   readSeen,
   routineStateDir,
@@ -332,6 +336,11 @@ async function tickOn(
   const name = ctx.name;
   let record = first;
   const now = Date.now();
+  // An ended once routine waits for Robert to turn it on again (S13).
+  if (record.ended) {
+    await seams.stopListener(ctx);
+    return;
+  }
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
   const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
@@ -371,6 +380,22 @@ async function tickOn(
     record = await lookAtRun(ctx, record, settings, sandbox, seams, now);
   } catch (err) {
     ctx.problems.push(`run ${record.openRun}: ${errorMessage(err)}`);
+  }
+  // A once routine ends after a run that is not quiet, and after its
+  // deadline's run (S12, S15). Not while paused: the pause stopped the run.
+  const closed = record.openRun === null ? first.openRun : null;
+  const end =
+    settings?.once && closed !== null && !paused
+      ? await readRun(ctx.state, closed).then((r) => r && onceEnd(r))
+      : null;
+  if (end) {
+    record.ended = { at: now, reason: end };
+    await addLog(ctx.state, [
+      { at: now, routine: name, kind: "ended", reason: end },
+    ]);
+    await seams.stopListener(ctx);
+    await writeRoutineRecord(ctx.state, record);
+    return;
   }
   await fromBook();
   if (!settings) {
@@ -613,6 +638,28 @@ async function tickOn(
     if (manual)
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
   }
+  // A once routine's deadline wakes one run past the triage, however late
+  // (S15, S17). A run that is open goes first; it may end the routine.
+  if (
+    settings.by !== null &&
+    now >= settings.by &&
+    record.openRun === null &&
+    !deadlineWaits(record)
+  ) {
+    const [deadline] = sortEvents(
+      [
+        {
+          line: deadlineEvent(settings.by, settings.tz, now),
+          source: "deadline",
+          planned: settings.by,
+        },
+      ],
+      new Set(),
+      now,
+    ).fresh;
+    if (deadline)
+      passed.push({ ...deadline, fate: { kind: "waits", label: null } });
+  }
   record = {
     ...record,
     pending: [...pending, ...failed],
@@ -721,7 +768,7 @@ async function whyWait(
   // Events that only wait for the triage's next tick need no reason.
   const first = record.waiting[0];
   if (!first) return null;
-  if (!batchOver(record, settings, now))
+  if (!batchOver(record, settings, now) && !deadlineWaits(record))
     return `the batch until ${clockOf(first.at + settings.gate.batch)}`;
   // No run starts by itself while the keeper is open: it edits the folder,
   // and ama counts each change in the folder at a run's end as the run's

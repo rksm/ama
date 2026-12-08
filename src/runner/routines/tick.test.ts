@@ -452,6 +452,111 @@ test("a cron routine checks at its times: on time, late only within late:, and a
   }
 });
 
+test("a once routine waits on after a quiet run, ends after another, and turns on again only with a future by:", async () => {
+  const by = (t: number) =>
+    new Date(t).toISOString().slice(0, 16).replace("T", " ");
+  const folder = await routine(
+    `once: true\nby: ${by(Date.now() + 86_400_000)}\ntz: UTC\n${LIMITS}`,
+    "true",
+  );
+  const ctx = routineContext(m, "bike-watch");
+  // A run that closed, as the tick finds it: no agent, and its verdict.
+  const closedRun = async (n: number, verdict: string, deadline = false) => {
+    await writeRun(ctx.state, {
+      n,
+      agent: `bike-watch-r${n}`,
+      verdict,
+      line: "",
+      events: deadline ? [{ id: "deadline-x", source: "deadline" }] : [],
+    } as unknown as RoutineRun);
+    await writeRoutineRecord(ctx.state, {
+      ...(await record()),
+      openRun: n,
+      runs: n,
+    });
+    await tickRoutine(m, "bike-watch", seams);
+  };
+  await closedRun(1, "quiet");
+  expect((await record()).ended).toBeUndefined();
+  await closedRun(2, "done");
+  expect((await record()).ended?.reason).toBe("run 2 ended done");
+  expect((await readLines<LogEntry>(ctx.state, LOG)).at(-1)).toMatchObject({
+    kind: "ended",
+    reason: "run 2 ended done",
+  });
+  expect((await routineView(m, "bike-watch", Date.now())).state).toBe("ended");
+  // Robert's run now waits for a new by:.
+  expect(await routineCommand(["run", "bike-watch"], m.env)).toBe(1);
+  // A by: that passed does not turn it on; a future one does, and the
+  // seen-list stays.
+  await writeFile(join(ctx.state, "seen"), "old-event\n");
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    `---\nonce: true\nby: ${by(Date.now() - 60_000)}\ntz: UTC\n${LIMITS}\n---\nWait.\n`,
+  );
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(1);
+  expect((await record()).ended).not.toBeNull();
+  await writeFile(
+    join(folder, "ROUTINE.md"),
+    `---\nonce: true\nby: ${by(Date.now() + 3_600_000)}\ntz: UTC\n${LIMITS}\n---\nWait.\n`,
+  );
+  expect(await routineCommand(["resume", "bike-watch"], m.env)).toBe(0);
+  expect((await record()).ended).toBeNull();
+  expect(await readSeen(ctx.state)).toContain("old-event");
+  // Its deadline's run ends it, whatever the verdict.
+  await closedRun(3, "quiet", true);
+  expect((await record()).ended?.reason).toBe(
+    "its deadline's run 3 ended quiet",
+  );
+});
+
+test("at its deadline a once routine gets one run with a deadline event, after the open run, however late", async () => {
+  const start = Date.parse("2026-12-08T10:00:00Z");
+  try {
+    setSystemTime(new Date(start));
+    await routine(
+      `once: true\nby: 2026-12-08 12:00\ntz: UTC\ngate:\n  batch: 1h\n${LIMITS}`,
+      "true",
+    );
+    const ctx = routineContext(m, "bike-watch");
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).waiting).toEqual([]);
+    // Three hours late, with run 1 still open: the run goes first, and
+    // when it ends quiet, the deadline's event waits for its run, which
+    // the batch does not hold.
+    setSystemTime(new Date(start + 5 * 3_600_000));
+    await writeRun(ctx.state, {
+      n: 1,
+      agent: "bike-watch-r1",
+      verdict: "quiet",
+      line: "",
+      events: [],
+    } as unknown as RoutineRun);
+    await writeRoutineRecord(ctx.state, {
+      ...(await record()),
+      openRun: 1,
+      runs: 1,
+    });
+    await tickRoutine(m, "bike-watch", seams);
+    const [deadline] = (await record()).waiting;
+    expect(deadline).toMatchObject({
+      id: "deadline-2026-12-08T12:00:00.000Z",
+      source: "deadline",
+      planned: Date.parse("2026-12-08T12:00:00Z"),
+    });
+    expect(deadline?.title).toBe(
+      "The deadline 2026-12-08 12:00 came, and no run ended this once routine before it. The tick reached it 3 hours late: the machine was off, the timer did not run, a run was open, or something held the run.",
+    );
+    // Only the limit holds it, which the test's missing quota snapshot sets.
+    expect((await record()).limit).toStartWith("no quota snapshot yet");
+    // The next tick adds no second one.
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).waiting.length).toBe(1);
+  } finally {
+    setSystemTime();
+  }
+});
+
 test("a routine that a limit stops waits, with the limit as its reason", async () => {
   await routine(`every: 5m\n${LIMITS}`, `echo '{"id":"a"}'`);
   await tickRoutine(m, "bike-watch", seams);

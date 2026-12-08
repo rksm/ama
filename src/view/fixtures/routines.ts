@@ -32,6 +32,8 @@ function settings(over: Partial<RoutineSettings>): RoutineSettings {
     cron: null,
     late: null,
     tz: null,
+    once: false,
+    by: null,
     gate: { triage: null, batch: 0 },
     run: { profile: "routine", model: "sonnet", effort: "low", maxMinutes: 10 },
     may: { write: [], run: [], askFirst: [] },
@@ -779,6 +781,29 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     {},
   );
 
+  // ended: parcel-wait, a once routine whose run found the parcel.
+  const parcelBy = now + 2 * DAY;
+  const parcel = view(
+    "parcel-wait",
+    now,
+    settings({ once: true, by: parcelBy, tz: "Europe/Berlin" }),
+    record("parcel-wait", now, {
+      runs: 1,
+      ended: { at: now - 3 * HOUR, reason: "run 1 ended done" },
+    }),
+    {
+      schedule: { zone: "Europe/Berlin", next: [] },
+      log: [
+        {
+          at: now - 3 * HOUR,
+          routine: "parcel-wait",
+          kind: "ended",
+          reason: "run 1 ended done",
+        },
+      ],
+    },
+  );
+
   // off: photo-sorter, which its keeper still builds; its file names no limits.
   const photoSettings = settings({
     budget: { runsPerDay: null, dollarsPerWeek: null, dollarsPerRun: null },
@@ -791,7 +816,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
       'ROUTINE.md, line 3: every must be a duration such as 5m, not "often"',
   });
 
-  return [mail, bike, infra, slack, brief, rss, backup, photo, bad];
+  return [mail, bike, infra, slack, brief, rss, backup, parcel, photo, bad];
 }
 
 /**
