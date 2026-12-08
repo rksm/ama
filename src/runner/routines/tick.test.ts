@@ -479,8 +479,29 @@ test("a once routine waits on after a quiet run, ends after another, and turns o
   };
   await closedRun(1, "quiet");
   expect((await record()).ended).toBeUndefined();
+  // An event that waits when the routine ends goes with its end.
+  const now = Date.now();
+  await writeRoutineRecord(ctx.state, {
+    ...(await record()),
+    waiting: [
+      {
+        id: "a",
+        title: "a",
+        urgent: false,
+        source: "watch",
+        at: now,
+        planned: now,
+        line: { id: "a" },
+        fate: { kind: "waits", label: null },
+      },
+    ],
+  });
   await closedRun(2, "done");
-  expect((await record()).ended?.reason).toBe("run 2 ended done");
+  expect(await record()).toMatchObject({
+    ended: { reason: "run 2 ended done" },
+    nextCheck: null,
+    waiting: [],
+  });
   expect((await readLines<LogEntry>(ctx.state, LOG)).at(-1)).toMatchObject({
     kind: "ended",
     reason: "run 2 ended done",

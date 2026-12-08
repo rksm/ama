@@ -134,6 +134,8 @@ async function reopen(
     reminded: null,
     askedSeq: null,
     correction: line,
+    // A correction is Robert's, and so ends no once routine (onceEnd).
+    endsOnce: undefined,
   });
   // The run opens before its agent resumes, the record first: a crash
   // between the two writes leaves an open run with its old verdict, which

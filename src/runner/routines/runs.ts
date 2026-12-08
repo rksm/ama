@@ -52,6 +52,7 @@ import {
 } from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
+  addEvents,
   addLog,
   crashPoint,
   readRun,
@@ -193,7 +194,8 @@ export async function stopRun(
 /**
  * The record once its open run `run` closed: no open run, and its once
  * routine ended when the run ends it (onceEnd), with the log book's entry.
- * A crash before the record's write may add the entry twice.
+ * An ended routine has no next check, pause, or silence, and the events
+ * that wait go. A crash before the record's write may add the entry twice.
  */
 async function afterRun(
   ctx: RoutineContext,
@@ -206,7 +208,24 @@ async function afterRun(
   await addLog(ctx.state, [
     { at: now, routine: ctx.name, kind: "ended", reason },
   ]);
-  return { ...record, openRun: null, ended: { at: now, reason } };
+  await addEvents(
+    ctx.state,
+    [...record.pending, ...record.waiting].map((e) => ({
+      ...e,
+      at: now,
+      fate: { kind: "dropped", reason: "the routine ended" },
+    })),
+  );
+  return {
+    ...record,
+    openRun: null,
+    ended: { at: now, reason },
+    nextCheck: null,
+    paused: null,
+    silent: null,
+    pending: [],
+    waiting: [],
+  };
 }
 
 /**

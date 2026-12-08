@@ -749,6 +749,10 @@ const COMMANDS: Record<string, Command> = {
       record.silent = null;
       await stopListener(m.session, name, ctx.state, m.env);
       const stopped = await stopRun(ctx, record, SEAMS, now);
+      // A run that had finished closes in stopRun, and may end a once routine.
+      const ended = (record as RoutineRecord).ended;
+      if (ended)
+        return `Run ${stopped} had finished, and ${name} ended: ${ended.reason}.`;
       const span =
         until === null ? "for good" : `until ${new Date(until).toISOString()}`;
       const note = stopped !== null ? ` (stopped run ${stopped})` : "";
@@ -763,6 +767,10 @@ const COMMANDS: Record<string, Command> = {
     if (!record) return turnOn(m, name);
     // An ended once routine turns on again with its folder as it is, as a
     // new routine does, and keeps its seen-list (S16).
+    if (record.ended && record.openRun !== null)
+      throw new Error(
+        `${name} does not turn on: run ${record.openRun} is open, a correction`,
+      );
     if (record.ended)
       await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
         (err) => {
@@ -772,6 +780,12 @@ const COMMANDS: Record<string, Command> = {
     return change(m, name, "resume", async (r, now) => {
       const { settings } = await readRoutineAtHead(m.repo, name, m.env);
       const wasEnded = r.ended != null;
+      // Its folder went into a commit above only if it had ended then.
+      if (
+        wasEnded !== (record.ended != null) ||
+        (wasEnded && r.openRun !== null)
+      )
+        throw new Error(`${name} changed meanwhile: try again`);
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
       if (!wasEnded && !wasPaused && !wasSilent)

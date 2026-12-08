@@ -379,6 +379,9 @@ async function tickOn(
   // listener, check, or run. Its newest run's cost still counts, and keep
   // still forgets its runs' agents.
   if (record.ended) {
+    // The end goes to disk first: a listener that does not stop must not
+    // close the run again at the next tick.
+    await writeRoutineRecord(ctx.state, record);
     await seams.stopListener(ctx);
     if (settings) {
       record = await checkLimits(ctx, record, settings, now);
@@ -392,6 +395,26 @@ async function tickOn(
     ctx.problems.push(`the last commit's ${error}`);
     await writeRoutineRecord(ctx.state, record);
     return;
+  }
+
+  // A deadline's event whose by: changed since it came goes, also before
+  // a run that Robert starts during a pause.
+  const moved = record.waiting.filter(
+    (e) => e.source === "deadline" && e.planned !== settings.by,
+  );
+  if (moved.length > 0) {
+    record = {
+      ...record,
+      waiting: record.waiting.filter((e) => !moved.includes(e)),
+    };
+    await writeRoutineRecord(ctx.state, record);
+    await addEvents(
+      ctx.state,
+      moved.map((e) => ({
+        ...e,
+        fate: { kind: "dropped", reason: "its by: changed" },
+      })),
+    );
   }
 
   // A paused routine runs nothing: no listener, no watch script, no inbox
@@ -626,19 +649,6 @@ async function tickOn(
     ).fresh;
     if (manual)
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
-  }
-  // A deadline's event whose by: changed since it came goes.
-  const moved = record.waiting.filter(
-    (e) => e.source === "deadline" && e.planned !== settings.by,
-  );
-  if (moved.length > 0) {
-    record.waiting = record.waiting.filter((e) => !moved.includes(e));
-    decided.push(
-      ...moved.map((e) => ({
-        ...e,
-        fate: { kind: "dropped" as const, reason: "its by: changed" },
-      })),
-    );
   }
   // A once routine's deadline wakes one run past the triage, however late
   // (S15, S17). A run that is open goes first; it may end the routine.

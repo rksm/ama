@@ -241,8 +241,9 @@ export function firstCheck(
   settings: Schedule | null,
   now: number,
 ): number | null {
-  if (settings?.cron) return cronNext(settings.cron, settings.tz, now - 1);
-  return settings?.every === null ? null : now;
+  if (!settings) return null;
+  if (settings.cron) return cronNext(settings.cron, settings.tz, now - 1);
+  return settings.every === null ? null : now;
 }
 
 /** Whether a deadline's event waits among the events: no batch holds it. */
