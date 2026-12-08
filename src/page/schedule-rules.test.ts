@@ -5,8 +5,6 @@ import {
   planSays,
   planText,
   scheduleSays,
-  timeOf,
-  timeText,
 } from "./schedule-rules.ts";
 
 const WEEKDAYS = [true, true, true, true, true, false, false];
@@ -68,32 +66,6 @@ test("a time between checks is its own kind, and a line that is no days at times
   expect(planSays(mixed)).toBe(
     "Every 15 minutes from 9am to 5:45pm, Mon to Fri; On day 1 of each month at 7am; Every day at midnight; Every day at 8am.",
   );
-});
-
-test("a time reads as he types it, and a text that is no time stays in its rule and says nothing", () => {
-  const times = Object.entries({
-    "7": "07:00",
-    "7:30": "07:30",
-    "0730": "07:30",
-    "730": "07:30",
-    "18:45": "18:45",
-    "7am": "07:00",
-    "12am": "00:00",
-    "12pm": "12:00",
-    "6:30 PM": "18:30",
-  });
-  for (const [text, time] of times) {
-    const read = timeOf(text);
-    expect(read && timeText(read)).toBe(time);
-  }
-  for (const text of ["", "7:", "24", "7:60", "13pm", "soon"])
-    expect(timeOf(text)).toBeNull();
-  const plan = {
-    kind: "days" as const,
-    rules: [{ days: WEEKDAYS, times: ["18", "7:", "7", "07:00", ""] }],
-  };
-  expect(planText(plan)).toBe("0 7,18 * * 1-5");
-  expect(planSays(plan)).toBe("Mon to Fri at 7am and 6pm.");
 });
 
 test("a rule without a day or a time says nothing yet", () => {

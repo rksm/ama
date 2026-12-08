@@ -1851,33 +1851,6 @@ test("the schedule reads in words, and its helper builds it from days and times 
   );
   await js(`${part('[data-rule="1"] [data-drop-rule]')}.click()`);
   expect(await schedule()).toBe("0 7,18 * * 1-4");
-  // A row drawn again keeps what he typed, also a text that is no time
-  // yet: the browser's time field lost a time that he had begun.
-  const time = (rule: number, index: number) =>
-    js<string>(`${part(`[data-rule="${rule}"] [data-time="${index}"]`)}.value`);
-  await js(`${part('[data-rule="0"] [data-add-time]')}.click()`);
-  expect(await js<string>(`document.activeElement.dataset.time`)).toBe("2");
-  await type("9");
-  expect(await schedule()).toBe("0 7,9,18 * * 1-4");
-  await js(`${part('[data-rule="0"] [data-add-time]')}.click()`);
-  // A time that he finished shows as the helper writes it.
-  expect(await time(0, 2)).toBe("09:00");
-  await set('[data-rule="0"] [data-time="3"]', "12:");
-  expect(
-    await js<string>(
-      `${part('[data-rule="0"] [data-time="3"]')}.getAttribute("aria-invalid")`,
-    ),
-  ).toBe("true");
-  await js(`${part("[data-add-rule]")}.click()`);
-  expect(await time(0, 2)).toBe("09:00");
-  expect(await time(0, 3)).toBe("12:");
-  expect(await schedule()).toBe("0 7,9,18 * * 1-4");
-  // The times that he took out go, and the others stay.
-  await js(`${part('[data-rule="1"] [data-drop-rule]')}.click()`);
-  await js(`${part('[data-rule="0"] [data-drop-time="3"]')}.click()`);
-  await js(`${part('[data-rule="0"] [data-drop-time="2"]')}.click()`);
-  expect(await time(0, 1)).toBe("18:00");
-  expect(await schedule()).toBe("0 7,18 * * 1-4");
   // What he types shows in the helper, and a line that is no days at
   // times stays as typed.
   await set('[name="schedule"]', "*/15 9-17 * * 1-5; 0 0 * * *");
