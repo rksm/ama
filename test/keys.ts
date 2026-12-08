@@ -2765,6 +2765,38 @@ test("config.yaml's emacs-selection gives the prompt box a mark: C-SPC sets it, 
     expect(await selection()).toEqual([13, 13, "forward"]);
     await press("C-x C-x");
     expect(await selection()).toEqual([0, 13, "backward"]);
+    // Inserting an agent link (C-x i) or a date sets the mark before the
+    // insertion, so C-u C-SPC jumps back there.
+    await press("C-g");
+    await at(2);
+    const beforeLink = await value();
+    await press("C-x i");
+    await waitFor(
+      () => js<boolean>(`document.querySelector("#palette")?.open === true`),
+      "insert-conversation palette",
+    );
+    await press("RET");
+    await waitFor(
+      async () => (await value()).length > beforeLink.length,
+      "inserted agent link",
+    );
+    const afterLink = (await value()).length - beforeLink.length;
+    expect((await selection()).slice(0, 2)).toEqual([
+      2 + afterLink,
+      2 + afterLink,
+    ]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
+    await press("M-x");
+    await type("edit-insert-date");
+    await press("RET");
+    await waitFor(
+      async () => (await value()).length === beforeLink.length + afterLink + 10,
+      "inserted date",
+    );
+    expect((await selection()).slice(0, 2)).toEqual([12, 12]);
+    await press("C-u C-SPC");
+    expect((await selection()).slice(0, 2)).toEqual([2, 2]);
   } finally {
     await Bun.write(CONFIG_FILE, AGENT_COMMANDS);
   }
@@ -3193,6 +3225,77 @@ test("C-s and C-r search as you type, go on to the next or previous match, wrap 
   expect(await selection()).toEqual([19, 21, "backward"]);
   await press("ESC");
   expect(await value()).toBe(start);
+
+  // isearch C-w (yank word or char), M-s M-< / M-s M-> (first / last match), and C-y / M-y (kill ring).
+  // Text: "One two--bar one two three one"
+  //        0..3 4..7 7..12 13..16 17..20 21..26 27..30
+  const ext = "One two--bar one two three one";
+  await js(
+    `${box}.select(); document.execCommand("insertText", false, ${JSON.stringify(ext)})`,
+  );
+  // C-s C-w on "One" yanks "one" (case-folded), matching "One" at 0..3 and then "one" at 13..16.
+  await at(0);
+  await press("C-s C-w");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // Second C-w yanks " two", third yanks "-" (punctuation followed by "-"), fourth yanks "-bar".
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two");
+  expect(await selection()).toEqual([0, 7, "forward"]);
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two-");
+  expect(await selection()).toEqual([0, 8, "forward"]);
+  await press("C-w");
+  expect(await echoed()).toBe("I-search: one two--bar");
+  expect(await selection()).toEqual([0, 12, "forward"]);
+  // Backspace undoes each yanked chunk cleanly.
+  await press("Backspace Backspace Backspace");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // M-s M-> jumps to the last match (27..30), M-s M-< jumps to the first match (0..3).
+  await press("C-s");
+  expect(await selection()).toEqual([13, 16, "forward"]);
+  await press("M-s M->");
+  expect(await echoed()).toBe("I-search backward: one");
+  expect(await selection()).toEqual([27, 30, "backward"]);
+  await press("M-s M-<");
+  expect(await echoed()).toBe("I-search: one");
+  expect(await selection()).toEqual([0, 3, "forward"]);
+  // M-s followed by C-g cancels only the M-s prefix and stays in isearch.
+  await press("M-s C-g");
+  expect(await echoed()).toBe("I-search: one");
+  await press("RET");
+
+  // C-y yanks the current kill into isearch, and M-y cycles older kills from the kill ring.
+  await js(`navigator.clipboard.writeText("")`);
+  await js(`localStorage.removeItem("kill-ring")`);
+  await js(`${box}.setSelectionRange(17, 20)`); // "two"
+  await press("M-w");
+  await untilClipboard("two");
+  await js(`${box}.setSelectionRange(21, 26)`); // "three"
+  await press("M-w");
+  await untilClipboard("three");
+  await at(0);
+  await press("C-s C-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: three"`,
+  );
+  expect(await selection()).toEqual([21, 26, "forward"]);
+  await press("M-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: two"`,
+  );
+  expect(await selection()).toEqual([4, 7, "forward"]);
+  await press("M-y");
+  await until(
+    `document.getElementById("echo").textContent === "I-search: three"`,
+  );
+  expect(await selection()).toEqual([21, 26, "forward"]);
+  // Backspace after C-y + M-y returns to the pre-yank search string.
+  await press("Backspace");
+  expect(await echoed()).toBe("I-search: ");
+  await press("RET");
+
   await js(`${box}.select(); document.execCommand("delete")`);
   await press("ESC");
 });
@@ -4318,6 +4421,128 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
   expect(await isOpen("close-dialog")).toBe(false);
   await press("C-u z");
   expect(await text("#echo")).toBe("C-u z is undefined");
+});
+
+test("M-w copies from text displays, modal dialogs, and palette input, and C-w/C-y/M-y use the kill ring in palette and dialog inputs", async () => {
+  await js(`navigator.clipboard.writeText("")`);
+  await js(`localStorage.removeItem("kill-ring")`);
+
+  // 1. Text display on the overview page: selecting DOM text and pressing M-w copies it to clipboard and kill ring.
+  const overviewText = await js<string>(`(() => {
+    const el = document.querySelector("#rows tr[data-key] td") ?? document.querySelector(".mode-line");
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.textContent && node.textContent.trim().length >= 3) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return String(sel);
+      }
+    }
+    return "";
+  })()`);
+  expect(overviewText.length).toBeGreaterThanOrEqual(3);
+  await press("M-w");
+  await untilClipboard(overviewText);
+  expect(await js<boolean>(`document.getSelection().isCollapsed`)).toBe(true);
+
+  // 2. Modal dialog static text (Help): M-w copies selected text even when focus is on #help-body (not a text field).
+  await press("?");
+  await until(`document.getElementById("help").open`);
+  const helpText = await js<string>(`(() => {
+    const body = document.getElementById("help-body");
+    body.focus();
+    const el = body.querySelector("dd");
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = document.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return String(sel);
+  })()`);
+  expect(helpText.length).toBeGreaterThan(0);
+  await press("M-w");
+  await untilClipboard(helpText);
+  await press("ESC");
+  await until(`!document.getElementById("help").open`);
+
+  // 3. Palette input (M-x): C-x h selects all, M-w copies, C-w kills, C-y yanks, M-y cycles and opens nested kill-ring picker.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  const palVal = () =>
+    js<string>(`document.getElementById("palette-input").value`);
+  await type("alpha beta");
+  expect(await palVal()).toBe("alpha beta");
+  // Select all with C-x h (not swallowed by mark-all-entries on non-acting M-x) and copy with M-w.
+  await press("C-x h");
+  await press("M-w");
+  await untilClipboard("alpha beta");
+  expect(await isOpen("palette")).toBe(true);
+  // Select "beta" and kill with C-w.
+  await js(`document.getElementById("palette-input").setSelectionRange(6, 10)`);
+  await press("C-w");
+  expect(await palVal()).toBe("alpha ");
+  await untilClipboard("beta");
+  // Yank with C-y, then cycle with M-y through the kill ring in place.
+  await press("C-y");
+  await until(
+    `document.getElementById("palette-input").value === "alpha beta"`,
+  );
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").value === "alpha alpha beta"`,
+  );
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").value === ${JSON.stringify(`alpha ${helpText}`)}`,
+  );
+  // Moving in the palette resets consecutive yank; M-y now opens the nested kill-ring picker inside the palette.
+  await press("C-x h Backspace");
+  await type("pick:");
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Yank from the kill ring"`,
+  );
+  // Cancelling the sub-picker with C-g restores the parent M-x palette and its typed text.
+  await press("C-g");
+  await until(`document.getElementById("palette-input").placeholder === "M-x"`);
+  expect(await palVal()).toBe("pick:");
+  // Opening the sub-picker again and picking a kill inserts it into the restored M-x input.
+  await press("M-y");
+  await until(
+    `document.getElementById("palette-input").placeholder === "Yank from the kill ring"`,
+  );
+  await type("alpha beta");
+  await press("RET");
+  await until(`document.getElementById("palette-input").placeholder === "M-x"`);
+  await until(
+    `document.getElementById("palette-input").value === "pick:alpha beta"`,
+  );
+  await press("ESC");
+  await until(`!document.getElementById("palette").open`);
+
+  // 4. Another modal dialog (Start dialog): M-y stacks paletteDialog above startDialog and inserts back into the input.
+  await press("a");
+  await until(`document.getElementById("start-dialog").open`);
+  await js(`(() => {
+    const f = document.getElementById("start-tab");
+    f.value = "ws:";
+    f.focus();
+    f.setSelectionRange(3, 3);
+  })()`);
+  await press("M-y");
+  await until(`document.getElementById("palette").open`);
+  await type("beta");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  await until(
+    `document.getElementById("start-tab").value === "ws:beta" || document.getElementById("start-tab").value === "ws:alpha beta"`,
+  );
+  await press("C-g");
+  await until(`!document.getElementById("start-dialog").open`);
 });
 
 // Runs last: the other tests expect all four stand-ins.

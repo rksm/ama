@@ -49,6 +49,7 @@ export function createSnippetFields(options: {
   box: HTMLTextAreaElement;
   preview: HTMLElement;
   onMove: () => void;
+  mark?: () => void;
 }): SnippetFields {
   const { box, preview } = options;
   /**
@@ -198,6 +199,10 @@ export function createSnippetFields(options: {
       active = null;
       const { text, stops } = expand(snippet, start);
       box.focus();
+      if (!box.readOnly) {
+        box.setSelectionRange(start, end);
+        options.mark?.();
+      }
       replace(start, end, text);
       // A read-only box, as during an edit in $EDITOR, takes no text.
       if (box.value.slice(start, start + text.length) !== text) return;

@@ -5019,6 +5019,12 @@ export function openConversation(
         } else if (data.amaArtifact === "escape") {
           frame.blur();
           select(frame.closest<HTMLElement>("[data-key]")?.dataset.key);
+        } else if (
+          data.amaArtifact === "copy" &&
+          typeof data.text === "string" &&
+          data.text
+        ) {
+          void copyLong(data.text, "text");
         }
       },
       { signal },

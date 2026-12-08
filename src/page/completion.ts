@@ -384,6 +384,7 @@ export function createCompletion(options: {
   messages: () => readonly string[];
   others: () => readonly string[];
   fields: SnippetFields;
+  mark?: () => void;
 }): Completion {
   const { box } = options;
   const node = document.createElement("div");
@@ -593,6 +594,7 @@ export function createCompletion(options: {
     )
       opened = null;
     box.setSelectionRange(spot.start, spot.end);
+    options.mark?.();
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on, and that updates the list.
     document.execCommand("insertText", false, text);

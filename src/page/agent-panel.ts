@@ -1039,6 +1039,7 @@ export function createTextEditor(options: {
     box,
     preview: editor.preview,
     onMove: () => completion.update(),
+    mark: () => markInsertion(box),
   });
   const completion = createCompletion({
     box,
@@ -1074,6 +1075,7 @@ export function createTextEditor(options: {
       recentMessages(options.entries(), options.completion().messages),
     others: () => others.texts,
     fields,
+    mark: () => markInsertion(box),
   });
   const copilot = createCopilot({
     box,
@@ -1310,6 +1312,7 @@ export function createTextEditor(options: {
       // insertText keeps the undo history and sends the input event that
       // OverType redraws on.
       box.focus();
+      markInsertion(box);
       document.execCommand("insertText", false, date);
     },
     shiftLines(direction) {
@@ -1847,6 +1850,7 @@ export function createAgentPanel(options: {
     }
     promptBox.focus();
     promptBox.setSelectionRange(start, end);
+    markInsertion(promptBox);
     // insertText keeps the box's undo history and sends the input event
     // that OverType redraws on.
     document.execCommand("insertText", false, text);
@@ -1997,7 +2001,10 @@ export function createAgentPanel(options: {
     }
     const next = addText(loadDraft(key), text);
     storeDraft(key, next);
-    if (agentKey() === key) editor.setValue(next);
+    if (agentKey() === key) {
+      editor.setValue(next);
+      markInsertion(promptBox, next.length - text.length);
+    }
   }
 
   /**
@@ -2453,6 +2460,7 @@ export function createAgentPanel(options: {
       // ends up selected, so typing or a new reply replaces it.
       promptBox.focus();
       const start = promptBox.selectionStart;
+      markInsertion(promptBox);
       document.execCommand("insertText", false, reply.text);
       promptBox.setSelectionRange(start, promptBox.selectionEnd);
     }
@@ -2562,6 +2570,7 @@ export function createAgentPanel(options: {
     }
     promptBox.focus();
     promptBox.select();
+    markInsertion(promptBox);
     // As in the attachment row's click: insertText keeps the undo history.
     document.execCommand("insertText", false, text);
   }
@@ -2930,6 +2939,7 @@ export function createAgentPanel(options: {
               if (key !== agentKey() || promptForm.hidden || editing.has(key))
                 return;
               promptBox.focus();
+              markInsertion(promptBox);
               const links = chosen.map((item) =>
                 markdownLink(item.label, item.url),
               );

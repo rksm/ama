@@ -32,6 +32,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import {
   checkedCount,
+  copyDomSelection,
   copyToClipboard,
   echo,
   type Run,
@@ -1590,7 +1591,10 @@ export function openStatusLog(
           commands: {
             "select-all": () => viewer.selectAll(),
             "set-mark-command": () => viewer.toggleSelection(),
-            "kill-ring-save": () => void viewer.copyVisible(),
+            "kill-ring-save": () => {
+              if (copyDomSelection()) return;
+              void viewer.copyVisible();
+            },
             "goto-window-top-center-up": () => viewer.gotoWindowLine("up"),
             "goto-window-top-center-down": () => viewer.gotoWindowLine("down"),
           },

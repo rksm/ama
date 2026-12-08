@@ -197,6 +197,25 @@ let active = 0;
 let back:
   | { list: List; typed: string; active: number; earlier: typeof earlier }
   | undefined;
+/**
+ * While a sub-picker (such as M-y's kill ring) runs from inside an already-open
+ * palette: the parent palette's state, restored on pick or cancel.
+ */
+let nested:
+  | {
+      list: List;
+      typed: string;
+      start: number;
+      end: number;
+      direction: HTMLInputElement["selectionDirection"];
+      active: number;
+      earlier: typeof earlier;
+      back: typeof back;
+      current: typeof current;
+    }
+  | undefined;
+/** The element that had focus before the palette opened, restored if close() drops focus to body. */
+let returnFocus: HTMLElement | null = null;
 /** The keys of a sequence so far, such as C-x of C-x h. */
 let pending: KeyState = EMPTY_KEY_STATE;
 /** The lists that resume-list can open again, the latest first, one per placeholder. */
@@ -253,6 +272,39 @@ export function openPalette(
   return list;
 }
 
+/** Whether `el` is the palette's own input field. */
+export const isPaletteInput = (el: Element | null): boolean => el === input;
+
+/**
+ * Opens a temporary picker inside an already-open palette (such as M-y's kill
+ * ring list from inside M-x). Picking an entry or cancelling restores the
+ * parent palette's list, query, selection, and focus, and on pick runs the
+ * entry's callback against the restored palette input.
+ */
+export function openSubPalette(
+  all: PaletteEntry[],
+  placeholder: string,
+  options: Pick<ListOptions, "start"> = {},
+): void {
+  if (!paletteDialog.open) {
+    openPalette(all, placeholder, options);
+    return;
+  }
+  nested ??= {
+    list: shown,
+    typed: input.value,
+    start: input.selectionStart ?? input.value.length,
+    end: input.selectionEnd ?? input.value.length,
+    direction: input.selectionDirection ?? "none",
+    active,
+    earlier,
+    back,
+    current,
+  };
+  input.value = "";
+  openPalette(all, placeholder, { ...options, signal: nested.list.signal });
+}
+
 /** Lists a menu's choices in the palette, with the current one checked and active, as t g does on the overview and the notes page. */
 export function pickOption(
   items: MenuItem[],
@@ -282,6 +334,10 @@ export function pickOption(
  */
 export function updatePalette(list: PaletteList, all?: ShownEntry[]): boolean {
   if (!paletteDialog.open) return false;
+  if (nested?.list === list && all) {
+    nested.list.entries = all;
+    return true;
+  }
   if (back?.list === list && all) {
     back.list.entries = all;
     return true;
@@ -350,6 +406,10 @@ function open(next: List, start: number): void {
   input.placeholder = next.placeholder;
   showMatching();
   if (!paletteDialog.open) {
+    returnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     const selection = document.getSelection();
     pageSelection =
       selection?.rangeCount &&
@@ -612,6 +672,8 @@ function showMatching(): void {
       li.append(kbd);
     }
     li.addEventListener("click", () => {
+      const sel = document.getSelection();
+      if (sel && !sel.isCollapsed) return;
       active = i;
       runAction(shown.actions[0]);
     });
@@ -668,9 +730,25 @@ function activate(index: number): void {
   else input.removeAttribute("aria-activedescendant");
 }
 
+function restoreNested(): boolean {
+  const saved = nested;
+  if (!saved) return false;
+  nested = undefined;
+  open(saved.list, 0);
+  earlier = saved.earlier;
+  back = saved.back;
+  current = saved.current;
+  input.value = saved.typed;
+  showMatching();
+  activate(saved.active);
+  input.focus();
+  input.setSelectionRange(saved.start, saved.end, saved.direction ?? "none");
+  return true;
+}
+
 function run(action: () => void): void {
   // Closing first gives the focus back, so the entry acts where Robert was.
-  closePalette();
+  if (!restoreNested()) closePalette();
   action();
 }
 
@@ -684,14 +762,28 @@ function run(action: () => void): void {
 export function closePalette(only?: string): void {
   // A late caller closes only its own list, which its placeholder names.
   if (only !== undefined && input.placeholder !== only) return;
+  nested = undefined;
+  const restore = returnFocus;
+  returnFocus = null;
   closing?.abort();
   paletteDialog.close();
   input.blur();
   // The dialog gives the focus back to the element that had it, such as the
-  // prompt box. After a close inside a keydown, as on ESC, Chrome on Linux
-  // then sends that element the keys but types no text into it, until it
-  // gets the focus anew (AGENTS.md, "Lessons").
-  const back = document.activeElement;
+  // prompt box. When stacked over another modal dialog, closing can drop focus
+  // to body, so restore the field explicitly first. After a close inside a
+  // keydown, as on ESC, Chrome on Linux then sends that element the keys but
+  // types no text into it, until it gets the focus anew (AGENTS.md, "Lessons").
+  let back = document.activeElement;
+  if (
+    restore &&
+    restore !== document.body &&
+    back !== restore &&
+    restore.isConnected &&
+    !restore.closest("dialog:not([open])")
+  ) {
+    restore.focus();
+    back = document.activeElement;
+  }
   if (back instanceof HTMLElement && back !== document.body) {
     back.blur();
     back.focus();
@@ -829,11 +921,14 @@ function moveSection(step: 1 | -1): boolean {
   return true;
 }
 
-/** C-g: takes the marks off, or without marks closes the palette. */
+/** C-g: takes the marks off, or restores a nested parent palette, or closes the palette. */
 function quit(): void {
-  if (!shown.marked.size) closePalette();
-  shown.marked.clear();
-  showMarks();
+  if (shown.marked.size) {
+    shown.marked.clear();
+    showMarks();
+    return;
+  }
+  if (!restoreNested()) closePalette();
 }
 
 /** The palette's commands. One that returns false leaves its key to the field. */
@@ -863,11 +958,40 @@ const RUN: Record<Commands<typeof PALETTE>, () => unknown> = {
 };
 
 /**
+ * The palette commands that apply to the open list now. Commands that have no
+ * action on this list (and copy-entry while text is selected in the input or
+ * list) drop out so their keys fall through to the field's Emacs editing keys:
+ * M-w copies selected text, and in non-acting lists C-SPC and C-x h act on
+ * the palette input instead of doing nothing.
+ */
+function activeTable(): Table {
+  const hasAction = (cmd: ActionCommand): boolean =>
+    shown.actions.some((a) => a.command === cmd);
+  const selection = document.getSelection();
+  const textSelected =
+    input.selectionStart !== input.selectionEnd ||
+    Boolean(selection && !selection.isCollapsed && String(selection));
+  const inactive = new Set<string>();
+  if (!shown.acting) {
+    inactive.add("mark-entry");
+    inactive.add("mark-all-entries");
+  }
+  if (!hasAction("open-in-browser")) inactive.add("open-in-browser");
+  if (!hasAction("exclude-entry")) inactive.add("exclude-entry");
+  if (textSelected || !hasAction("copy-entry")) inactive.add("copy-entry");
+  if (!inactive.size) return table;
+  return table.map((section) => ({
+    ...section,
+    commands: section.commands.filter((c) => !inactive.has(c.name)),
+  }));
+}
+
+/**
  * Handles a key while the palette is open. Returns whether it took the key.
  * A key that no command takes goes to the field: C-v stays paste.
  */
 export function paletteKey(name: string): boolean {
-  const found = lookup(table, pending, name, ["everywhere"]);
+  const found = lookup(activeTable(), pending, name, ["everywhere"]);
   pending = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
   if (found.type === "run")
     return RUN[found.command as Commands<typeof PALETTE>]() !== false;

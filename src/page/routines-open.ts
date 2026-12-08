@@ -133,6 +133,8 @@ export function openRoutine(
     .split("/")
     .map(decodeURIComponent);
   const key = `${machine}/${name}`;
+  // The Ledger with its cursor on this routine, also when a link opened it.
+  const ledger = `/routines#routine=${encodeURIComponent(key)}`;
   const views = new Set<{
     changed(change?: Change): void;
     activated(): void;
@@ -169,6 +171,7 @@ export function openRoutine(
     const root = parts.main;
     root.classList.add("routine-open");
     root.innerHTML = MARKUP;
+    (root.querySelector("a.back") as HTMLAnchorElement).href = ledger;
     bindReferences(root);
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const body = find("body");
@@ -750,7 +753,7 @@ export function openRoutine(
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-timer-log": () => showTimerLog(root, routineOf(key)),
-      quit: () => go(root, "/routines"),
+      quit: () => go(root, ledger),
       pins: openAllPins,
       "list-notes": openAllNotes,
     };

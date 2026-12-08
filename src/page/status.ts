@@ -39,7 +39,13 @@ import {
   type ViewStart,
 } from "./frame.ts";
 import { bindReferences, esc } from "./html.ts";
-import { copyToClipboard, echo, type Run, registerKeys } from "./keyboard.ts";
+import {
+  copyDomSelection,
+  copyToClipboard,
+  echo,
+  type Run,
+  registerKeys,
+} from "./keyboard.ts";
 import { keyName, STATUS } from "./keys.ts";
 import { openActions } from "./palette.ts";
 import { savedKeys } from "./start.ts";
@@ -1962,7 +1968,9 @@ export function openStatus(
               else echo("Focus the log pane first (RET or s-n)");
             },
             "kill-ring-save": () => {
+              if (copyDomSelection()) return;
               if (viewer) void viewer.copyVisible();
+              else echo("No text selected");
             },
             "goto-window-top-center-up": () => {
               if (logFocused()) viewer?.gotoWindowLine("up");

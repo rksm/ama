@@ -1293,4 +1293,25 @@ describe("windowLineTarget (C-M-, and C-M-.)", () => {
       command: "goto-window-top-center-down",
     });
   });
+
+  test("M-w binds everywhere on every page, and C-w/C-y/M-y bind in text fields on every page", () => {
+    const list: Context[] = ["list", "everywhere"];
+    const text: Context[] = ["text", "everywhere"];
+    for (const [section, table] of Object.entries(TABLES)) {
+      if (section === "palette" || section.endsWith("-menu")) continue;
+      expect(feed(table, ["M-w"], list)).toMatchObject({
+        command: "kill-ring-save",
+      });
+      expect(feed(table, ["M-w"], text)).toMatchObject({
+        command: "kill-ring-save",
+      });
+      expect(feed(table, ["C-w"], text)).toMatchObject({
+        command: "kill-region",
+      });
+      expect(feed(table, ["C-y"], text)).toMatchObject({ command: "yank" });
+      expect(feed(table, ["M-y"], text)).toMatchObject({
+        command: "yank-pop",
+      });
+    }
+  });
 });

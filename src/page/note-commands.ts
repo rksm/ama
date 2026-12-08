@@ -12,7 +12,7 @@ import { noteLinkText } from "../view/agent-links.ts";
 import type { OrgFileTextJson, OrgHeading, OrgTreeJson } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
 import { pickFile } from "./card-draft.ts";
-import { echo } from "./keyboard.ts";
+import { echo, markInsertion } from "./keyboard.ts";
 import type { SavedEdit } from "./notes-edit.ts";
 import { addressOf } from "./notes-places.ts";
 import { sendChange } from "./org-change.ts";
@@ -168,6 +168,7 @@ export function insertNoteLink(
       // insertText keeps the undo history and sends the input event that
       // OverType redraws on.
       box.focus();
+      markInsertion(box);
       document.execCommand(
         "insertText",
         false,

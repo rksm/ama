@@ -254,6 +254,11 @@ export const EVERYWHERE = {
       keys: ["C-g", "ESC"],
     },
     {
+      name: "kill-ring-save",
+      label: "Copy selection to kill ring",
+      keys: ["M-w"],
+    },
+    {
       name: "new-tab",
       label: "Open new tab on overview",
       keys: ["s-T", "C-T", "C-x t 2"],
@@ -964,6 +969,17 @@ const TOGGLE_ALL_ROUTINES = {
   keys: ["t a"],
 } as const;
 
+/**
+ * One step up on the Routines page, in both of its parts: from an opened
+ * routine to the Ledger, and from the Ledger to the overview. C-x C-j is
+ * Emacs's dired-jump, from a file to the list that holds it.
+ */
+const QUIT_ROUTINES = {
+  name: "quit",
+  label: "Go back: to the Ledger, or from it to the overview",
+  keys: ["q", "C-x C-j"],
+} as const;
+
 /** Asks the providers for the quota now (POST /api/quota). The quota page binds it to g, the conversation page to no key. */
 const FETCH_QUOTA = {
   name: "fetch-quota",
@@ -1245,11 +1261,6 @@ export const EDITING = {
       keys: ["C-s-n"],
     },
     { name: "kill-region", label: "Kill selection", keys: ["C-w"] },
-    {
-      name: "kill-ring-save",
-      label: "Copy selection to kill ring",
-      keys: ["M-w"],
-    },
     {
       name: "yank",
       label: "Yank from kill ring or clipboard",
@@ -1731,7 +1742,6 @@ const POINT: readonly string[] = [
   "backward-paragraph",
   "goto-window-top-center-up",
   "goto-window-top-center-down",
-  "kill-ring-save",
   "select-word",
   "select-line",
   "select-paragraph",
@@ -2882,11 +2892,7 @@ export const ROUTINES = [
         label: "Show the routines' timer log of the row's machine",
         keys: [],
       },
-      {
-        name: "quit",
-        label: "Go back: to the Ledger, or from it to the overview",
-        keys: ["q"],
-      },
+      QUIT_ROUTINES,
       HELP,
     ],
   },
@@ -2963,11 +2969,7 @@ export const ROUTINES_LOG = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
-      {
-        name: "quit",
-        label: "Go back: to the Ledger, or from it to the overview",
-        keys: ["q"],
-      },
+      QUIT_ROUTINES,
       HELP,
     ],
   },
