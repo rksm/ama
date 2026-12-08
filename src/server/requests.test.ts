@@ -306,7 +306,6 @@ test("close-and-cleanup cancels the agent's waits before it closes, and the Clos
     check: null,
     every: 120_000,
     prompt: "look",
-    nextCheck: 1,
     fired: null,
     error: null,
   };
@@ -333,7 +332,6 @@ test("cancel-wait cancels one of the agent's own waits on its machine", async ()
     check: null,
     every: 120_000,
     prompt: "look",
-    nextCheck: 1,
     fired: null,
     error: null,
   };

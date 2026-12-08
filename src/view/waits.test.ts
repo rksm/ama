@@ -43,7 +43,6 @@ test("a wait's line names its deadline and the start of its text", () => {
     check: null,
     every: 120_000,
     prompt: "CI of PR 12\nRead it and go on.",
-    nextCheck: NOW,
     fired: null,
     error: null,
   };

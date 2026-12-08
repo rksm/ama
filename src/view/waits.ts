@@ -26,8 +26,6 @@ export interface Wait {
   every: number;
   /** The agent's text, which its prompt gives back. */
   prompt: string;
-  /** When the check runs next. */
-  nextCheck: number;
   /** When and why the wait fired, until its prompt went out; else null. */
   fired: { at: number; why: string } | null;
   /** Why its last prompt or resume failed, which the next tick tries again; else null. */
@@ -51,7 +49,7 @@ export function parseDuration(text: string): number | null {
   let ms = 0;
   for (const [, n, unit] of text.matchAll(/(\d+)([smhd])/g))
     ms += Number(n) * (UNITS[unit as string] ?? 0);
-  return ms > 0 ? ms : null;
+  return ms > 0 && Number.isSafeInteger(ms) ? ms : null;
 }
 
 /**
@@ -63,7 +61,11 @@ export function parseDuration(text: string): number | null {
 export function parseBy(text: string, now: number): number {
   const given = text.trim();
   const duration = parseDuration(given);
-  if (duration !== null) return now + duration;
+  if (duration !== null) {
+    if (Number.isNaN(new Date(now + duration).getTime()))
+      throw new Error(`--by ${given} is too far off`);
+    return now + duration;
+  }
   const today = /^(\d{1,2}):(\d{2})$/.exec(given);
   const dated = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/.exec(given);
   const day = new Date(now);

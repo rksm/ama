@@ -47,6 +47,7 @@ async function addWait(
     fired: null,
     error: null,
     path: null,
+    sent: null,
     ...over,
   };
   const dir = waitsDir(session.name, process.env);

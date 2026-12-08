@@ -15,12 +15,19 @@
 // fires the wait, exit 1 checks again after `every`, and any other end
 // fires it with the error (S18). Firing writes why into the file, then
 // prompts the agent, after a resume when it is closed, and then removes the
-// file. A crash between the prompt and the removal makes the next tick send
-// the prompt again, under the same request ID: the runner answers a repeat
-// of the last ten minutes without a second prompt, and a repeat after that
-// prompts again. So a crash costs at worst a second prompt, never a lost
-// wake: an agent that waits for a wake that never comes waits for good,
-// while a second prompt only tells it again.
+// file. One agent's waits go one after another, so that two never resume
+// it at once.
+//
+// Each try of a prompt has its own request ID, which the file keeps
+// (`sent`) before the prompt goes out. A crash between the prompt and the
+// removal makes the next tick send the prompt again under the same ID: the
+// runner answers a repeat of the last ten minutes without a second prompt,
+// and the tick sends a new try after that. A refusal of the runner, such as
+// a harness that failed to take the prompt, makes the next tick send a new
+// try too. So a crash costs at worst a second prompt, never a lost wake: an
+// agent that waits for a wake that never comes waits for good, while a
+// second prompt only tells it again. Once the runner took the prompt, its
+// queue holds it as any other prompt.
 
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,6 +44,7 @@ import {
   type Wait,
   waitLine,
 } from "../view/waits.ts";
+import { CODEX_ASKS_NOTHING } from "./codex.ts";
 import { machineFlag, onMachine, send, UsageError } from "./commands.ts";
 import {
   agentFolder,
@@ -57,9 +65,14 @@ import { withLock } from "./routines/store.ts";
 import { say } from "./routines/tick.ts";
 import { shownRecord } from "./units.ts";
 
-/** A wait as its file holds it: with the PATH of the agent that set it, which its check runs with. */
+/** A wait as its file holds it, with what only the tick reads. */
 export interface StoredWait extends Wait {
+  /** The PATH of the agent that set it, which its check runs with. */
   path: string | null;
+  /** When the check runs next. */
+  nextCheck: number;
+  /** The time and so the ID of the last try of its prompt, while its outcome is open; else null. */
+  sent: number | null;
 }
 
 /** How long a check may run (S18), as a watch script. */
@@ -91,8 +104,16 @@ export async function readWaits(
   return waits.sort((a, b) => a.setAt - b.setAt || a.id.localeCompare(b.id));
 }
 
-/** A wait as the watch and the dashboard show it, without the agent's PATH. */
-export function shownWait({ path: _, ...wait }: StoredWait): Wait {
+/**
+ * A wait as the watch and the dashboard show it: without the agent's PATH,
+ * and without the times of its checks, which would make each check a change.
+ */
+export function shownWait({
+  path: _,
+  nextCheck: __,
+  sent: ___,
+  ...wait
+}: StoredWait): Wait {
   return wait;
 }
 
@@ -115,7 +136,8 @@ function isWait(v: unknown): v is StoredWait {
     (fired === null ||
       (isObject(fired) && time(fired.at) && text(fired.why))) &&
     (v.error === null || text(v.error)) &&
-    (v.path === null || text(v.path))
+    (v.path === null || text(v.path)) &&
+    (v.sent === null || time(v.sent))
   );
 }
 
@@ -163,8 +185,9 @@ export const USAGE = `Usage:
       fires the wait, with the end of CMD's output. Exit 1 means not yet.
       Any other exit, or a timeout, fires the wait at once with the error.
       Without --check, the wait is a reminder that fires at --by.
-      A run of a routine and an agent in a sandbox or under a guard cannot
-      set a wait, since its check runs outside every sandbox. An agent may
+      A run of a routine, an agent under a guard, and a Codex agent in a
+      mode with a sandbox cannot set a wait, since its check runs outside
+      every sandbox. An agent may
       have several waits, and keeps them when it closes, except at a
       close-and-cleanup. It prints the wait's ID.
   ama wait list [--all] [--json]
@@ -173,10 +196,10 @@ export const USAGE = `Usage:
   ama wait cancel ID... | --agent ID
       Cancels the waits, or all waits of the agent.
 
-This machine's routine tick runs the waits, each minute. Each command acts
-on the session of --session, or else of $AMA_SESSION, or else on the
-session "default". With --machine LABEL, list and cancel run on that
-machine of this machine's config.yaml, over SSH.
+This machine's routine tick runs the waits, each minute. A wait is set in
+$AMA_SESSION; list and cancel act on the session of --session, or else of
+$AMA_SESSION, or else on the session "default". With --machine LABEL, list
+and cancel run on that machine of this machine's config.yaml, over SSH.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments.`;
 
 const OPTIONS = {
@@ -218,9 +241,27 @@ export async function waitCommand(args: string[], env: Env): Promise<number> {
       return given.length === 0 ? 2 : 0;
     }
     const session = sessionName(values.session, env);
-    if (sub === "list") return await listCommand(session, values, env);
-    if (sub === "cancel")
+    const flags = (allowed: string[]) => {
+      const other = Object.keys(values).find(
+        (key) => key !== "session" && !allowed.includes(key),
+      );
+      if (other) throw new UsageError(`${sub ?? "a wait"} takes no --${other}`);
+    };
+    if (sub === "list") {
+      flags(["all", "json"]);
+      if (positionals.length > 0)
+        throw new UsageError(`list takes no ${JSON.stringify(positionals[0])}`);
+      return await listCommand(session, values, env);
+    }
+    if (sub === "cancel") {
+      flags(["agent"]);
       return await cancelCommand(session, values, positionals, env);
+    }
+    flags(["by", "check", "every", "json"]);
+    if (values.session !== undefined)
+      throw new UsageError(
+        "a wait is for the agent that sets it, in $AMA_SESSION: give no --session",
+      );
     return await setCommand(session, values, positionals, env);
   } catch (err) {
     if (err instanceof UsageError) {
@@ -250,8 +291,6 @@ async function setCommand(
   const prompt = positionals.join(" ").trim();
   if (!prompt) throw new UsageError("give the prompt");
   if (values.by === undefined) throw new UsageError("--by is required");
-  if (values.all || values.agent !== undefined)
-    throw new UsageError("--all and --agent go with list and cancel");
   const now = Date.now();
   let by: number;
   try {
@@ -268,8 +307,10 @@ async function setCommand(
       throw new UsageError(
         `--every takes a duration, such as 5m, not ${JSON.stringify(values.every)}`,
       );
-    if (given < MIN_EVERY)
-      throw new UsageError("--every is 1m at least, the tick's pace");
+    if (given < MIN_EVERY || given % 60_000 !== 0)
+      throw new UsageError(
+        "--every takes whole minutes, 1m at least: the tick's pace",
+      );
     every = given;
   }
   const check = values.check?.trim() || null;
@@ -303,6 +344,7 @@ async function setCommand(
     fired: null,
     error: null,
     path: env.PATH ?? null,
+    sent: null,
   };
   await withLock(dir, async () => {
     const taken = new Set((await readWaits(session, env)).map((w) => w.id));
@@ -330,6 +372,12 @@ function setRefusal(
     return "a run of a routine cannot set a wait: the tick runs a wait's check outside every sandbox. Use a once routine instead";
   if (record.guard)
     return "an agent in a sandbox or under a guard cannot set a wait: the tick runs a wait's check outside every sandbox";
+  // Codex's other modes run commands in its sandbox (codex.ts).
+  if (
+    record.harness === "codex" &&
+    record.permissionMode !== CODEX_ASKS_NOTHING
+  )
+    return `a Codex agent in a mode with a sandbox cannot set a wait: the tick runs a wait's check outside every sandbox. Only the mode ${CODEX_ASKS_NOTHING} can`;
   return null;
 }
 
@@ -364,14 +412,14 @@ async function cancelCommand(
   const { agent } = values;
   if ((agent === undefined) === (ids.length === 0))
     throw new UsageError("give the IDs of the waits, or --agent ID");
-  const chosen =
-    agent === undefined
-      ? ids
-      : (await readWaits(session, env))
-          .filter((w) => w.agent === agent)
-          .map((w) => w.id);
+  if (agent !== undefined) {
+    const gone = await cancelAgentWaits(session, env, agent);
+    for (const id of gone) console.log(`Cancelled wait ${id}.`);
+    if (gone.length === 0) console.log(`${agent} has no waits.`);
+    return 0;
+  }
   let failed = false;
-  for (const id of chosen) {
+  for (const id of ids) {
     const gone = isName(id)
       ? await withLock(waitsDir(session, env), async () => {
           const file = join(waitsDir(session, env), `${id}.json`);
@@ -386,9 +434,29 @@ async function cancelCommand(
       failed = true;
     }
   }
-  if (agent !== undefined && chosen.length === 0)
-    console.log(`${agent} has no waits.`);
   return failed ? 1 : 0;
+}
+
+/**
+ * Removes all waits of the agent, under one lock, and returns their IDs:
+ * for a close-and-cleanup and for a forget.
+ */
+export async function cancelAgentWaits(
+  session: string,
+  env: Env,
+  agent: string,
+): Promise<string[]> {
+  const dir = waitsDir(session, env);
+  // An agent without waits, as most, needs no lock.
+  const any = (await readWaits(session, env)).some((w) => w.agent === agent);
+  if (!any) return [];
+  return withLock(dir, async () => {
+    const gone = (await readWaits(session, env)).filter(
+      (w) => w.agent === agent,
+    );
+    for (const w of gone) await rm(join(dir, `${w.id}.json`), { force: true });
+    return gone.map((w) => w.id);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -399,13 +467,17 @@ export interface WaitSeams {
   /** The agent's record as a reader shows it: closed also when its runner died. */
   record(session: string, agent: string, env: Env): Promise<AgentRecord | null>;
   resume(session: string, agent: string, env: Env): Promise<void>;
-  /** Puts the prompt into the agent's queue, under the request's ID and time. */
+  /**
+   * Puts the prompt into the agent's queue, under the request's ID and time.
+   * Returns null when the runner took it, and the runner's refusal when it
+   * did not; throws when the outcome is not known.
+   */
   prompt(
     session: string,
     agent: string,
     env: Env,
     request: { id: string; at: number; text: string },
-  ): Promise<void>;
+  ): Promise<string | null>;
   /** Runs the check in `cwd`. */
   check(
     command: string,
@@ -413,6 +485,9 @@ export interface WaitSeams {
     env: Env,
   ): Promise<{ code: number | null; output: string; timedOut: boolean }>;
 }
+
+/** How long the tick waits for a runner's answer to a prompt. */
+const PROMPT_MS = 30_000;
 
 export const WAIT_SEAMS: WaitSeams = {
   // Called late, as each seam: the watch imports this module, and the
@@ -422,18 +497,24 @@ export const WAIT_SEAMS: WaitSeams = {
     await amaCommand({ session, env }, ["agent", "resume", agent]);
   },
   async prompt(session, agent, env, { id, at, text }) {
-    const answer = await send(sessionPaths(session, env), agent, {
-      id,
-      at,
-      type: "prompt",
-      text,
-      mode: "queue",
-      images: [],
-    });
-    if (!answer.ok)
-      throw new Error(
-        `the prompt failed: ${String(answer.message ?? answer.error)}`,
-      );
+    // A runner that hangs must not hold up the tick; the socket's end
+    // comes with the tick's.
+    const answer = await Promise.race([
+      send(sessionPaths(session, env), agent, {
+        id,
+        at,
+        type: "prompt",
+        text,
+        mode: "queue",
+        images: [],
+      }),
+      Bun.sleep(PROMPT_MS).then(() => {
+        throw new Error(`the runner gave no answer in ${PROMPT_MS / 1000} s`);
+      }),
+    ]);
+    return answer.ok
+      ? null
+      : `the prompt failed: ${String(answer.message ?? answer.error)}`;
   },
   check: (command, cwd, env) => runWaitCheck(command, cwd, env),
 };
@@ -449,18 +530,25 @@ export async function tickWaits(
   env: Env,
   seams: WaitSeams = WAIT_SEAMS,
 ): Promise<string[]> {
-  const waits = await readWaits(session, env);
-  // One wait's check or resume does not hold up another's.
+  const agents = new Map<string, StoredWait[]>();
+  for (const w of await readWaits(session, env))
+    agents.set(w.agent, [...(agents.get(w.agent) ?? []), w]);
+  // One agent's waits go in turn; other agents' waits do not wait for them.
   const started = await Promise.all(
-    waits.map((w) =>
-      tickWait(session, env, seams, w).catch((err) => {
-        const line = `wait ${w.id} of ${w.agent}: ${errorMessage(err)}`;
-        say(env, line, true);
-        return line;
-      }),
-    ),
+    [...agents.values()].map(async (own) => {
+      const lines: string[] = [];
+      for (const w of own) {
+        const line = await tickWait(session, env, seams, w).catch((err) => {
+          const line = `wait ${w.id} of ${w.agent}: ${errorMessage(err)}`;
+          say(env, line, true);
+          return line;
+        });
+        if (line !== null) lines.push(line);
+      }
+      return lines;
+    }),
   );
-  return started.filter((line): line is string => line !== null);
+  return started.flat();
 }
 
 /** Ticks one wait. Returns the problem that started, or null. */
@@ -471,7 +559,7 @@ async function tickWait(
   first: StoredWait,
 ): Promise<string | null> {
   const name = `wait ${first.id} of ${first.agent}`;
-  const record = await seams.record(session, first.agent, env);
+  let record = await seams.record(session, first.agent, env);
   if (!record) {
     // A forget took the agent's folder: nothing is left to prompt.
     await changeWait(session, env, first.id, () => null);
@@ -482,33 +570,61 @@ async function tickWait(
   if (!wait.fired) {
     const why = await whyFire(session, wait, record.cwd, env, seams);
     if (why === null) return null;
-    wait = await changeWait(session, env, wait.id, (w) => ({
-      ...w,
-      fired: { at: Date.now(), why },
-    }));
+    // Another tick that ran at the same time may have fired it already.
+    wait = await changeWait(session, env, wait.id, (w) =>
+      w.fired ? w : { ...w, fired: { at: Date.now(), why } },
+    );
     if (!wait) return null; // cancelled during its check
     say(env, `${name}: fired: ${why.split("\n")[0]}`);
+    // The agent may have closed or opened during the check.
+    record = await seams.record(session, wait.agent, env);
+    if (!record) return null; // the next tick removes the wait
   }
   const fired = wait.fired as NonNullable<StoredWait["fired"]>;
+  const { id } = wait;
   try {
-    if (record.closed) await seams.resume(session, wait.agent, env);
-    const now = Date.now();
-    await seams.prompt(session, wait.agent, env, {
-      id: `wait ${wait.id}`,
-      // The runner refuses a request older than ten minutes, and drops a
-      // repeat within them: see the head of this file.
-      at: now - fired.at < REPEAT_MS ? fired.at : now,
+    if (record.closed) {
+      if (
+        session.startsWith("ama-test-") &&
+        record.harness !== "fake" &&
+        env.AMA_TEST_REAL_HARNESS !== "1"
+      )
+        throw new Error(
+          `the test session ${session} resumes only agents on the fake harness: set AMA_TEST_REAL_HARNESS=1 for a real one`,
+        );
+      // A cancel since the wait fired stops it before the resume.
+      if (!(await changeWait(session, env, id, (w) => w))) return null;
+      await seams.resume(session, wait.agent, env);
+    }
+    // A try within the runner's ten minutes repeats the last one (see the
+    // head of this file); the file's lock also catches a cancel.
+    const trying = await changeWait(session, env, id, (w) => ({
+      ...w,
+      sent:
+        w.sent !== null && Date.now() - w.sent < REPEAT_MS
+          ? w.sent
+          : Date.now(),
+    }));
+    if (!trying?.sent) return null;
+    const refusal = await seams.prompt(session, wait.agent, env, {
+      id: `wait ${id} ${trying.sent}`,
+      at: trying.sent,
       text: firedPrompt(wait, fired.why),
     });
+    if (refusal !== null) {
+      // The runner keeps its refusal for the ID: the next tick tries anew.
+      await changeWait(session, env, id, (w) => ({ ...w, sent: null }));
+      throw new Error(refusal);
+    }
   } catch (err) {
     const error = errorMessage(err);
     const before = wait.error;
-    await changeWait(session, env, wait.id, (w) => ({ ...w, error }));
+    await changeWait(session, env, id, (w) => ({ ...w, error }));
     if (error === before) return null;
     say(env, `${name}: ${error}`, true);
     return `${name}: ${error}`;
   }
-  await changeWait(session, env, wait.id, () => null);
+  await changeWait(session, env, id, () => null);
   say(
     env,
     `${name}: ${record.closed ? "resumed and prompted" : "prompted"} its agent`,
@@ -519,7 +635,7 @@ async function tickWait(
 /**
  * Why the wait fires now, or null when it waits on: its deadline, else its
  * check's end when the check is due. A check that says "not yet" sets its
- * next time.
+ * next time, from the time it was due, so that a slow check keeps its pace.
  */
 async function whyFire(
   session: string,
@@ -548,9 +664,10 @@ async function whyFire(
   if (ran.code === 0) return `its check passed (exit 0).${output}`;
   if (ran.code !== 1)
     return `its check failed with ${ran.code === null ? "a signal" : `exit ${ran.code}`}.${output}`;
+  const next = wait.nextCheck + wait.every;
   await changeWait(session, env, wait.id, (w) => ({
     ...w,
-    nextCheck: Date.now() + w.every,
+    nextCheck: next > now ? next : now + w.every,
   }));
   return null;
 }

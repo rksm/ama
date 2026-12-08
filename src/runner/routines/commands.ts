@@ -1174,12 +1174,13 @@ const COMMANDS: Record<string, Command> = {
 
   async tick(m, values) {
     // The tick printed each problem that started; one that lasts is no new failure.
-    const started = [
-      // The agents' waits (src/runner/waits.ts), also on a machine without routines.
-      ...(await tickWaits(m.session, m.env)),
-      ...(values["waits-only"] ? [] : await tick(m)),
-    ];
-    return started.length > 0 ? 1 : 0;
+    // The agents' waits (src/runner/waits.ts), also on a machine without
+    // routines, and beside the routines, so that neither holds up the other.
+    const started = await Promise.all([
+      tickWaits(m.session, m.env),
+      values["waits-only"] ? [] : tick(m),
+    ]);
+    return started.flat().length > 0 ? 1 : 0;
   },
 };
 

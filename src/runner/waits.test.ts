@@ -84,6 +84,7 @@ async function addWait(over: Partial<StoredWait> = {}): Promise<StoredWait> {
     fired: null,
     error: null,
     path: null,
+    sent: null,
     ...over,
   };
   await mkdir(waitsDir(SESSION, env), { recursive: true });
@@ -110,6 +111,7 @@ function fakeSeams(
     },
     prompt: async (_s, _a, _e, request) => {
       prompts.push(request);
+      return null;
     },
     check: async () => ({ code: 1, output: "", timedOut: false }),
     ...over,
@@ -152,6 +154,21 @@ test("ama wait refuses what the spec refuses", async () => {
     ),
   ).toBe(2);
   expect(await waitCommand(["--by", "1h", "--every", "5m", "t"], env)).toBe(2);
+  expect(
+    await waitCommand(
+      ["--by", "1h", "--check", "true", "--every", "90s", "t"],
+      env,
+    ),
+  ).toBe(2);
+  // A flag of another subcommand, words after list, a session of its own.
+  expect(await waitCommand(["list", "the", "PRs", "--by", "2h"], env)).toBe(2);
+  expect(
+    await waitCommand(["cancel", "--agent", "a1", "--by", "1h"], env),
+  ).toBe(2);
+  expect(await waitCommand(["--by", "1h", "--agent", "a2", "t"], env)).toBe(2);
+  expect(
+    await waitCommand(["--by", "1h", "--session", "other", "t"], env),
+  ).toBe(2);
   // No agent, a routine's run, an agent under a guard.
   expect(
     await waitCommand(["--by", "1h", "t"], { ...env, AMA_AGENT: undefined }),
@@ -167,7 +184,12 @@ test("ama wait refuses what the spec refuses", async () => {
     },
   });
   expect(await waitCommand(["--by", "1h", "t"], env)).toBe(1);
+  // A Codex agent in a mode with a sandbox; full-access has none.
+  await writeAgent({ harness: "codex", permissionMode: "auto" });
+  expect(await waitCommand(["--by", "1h", "t"], env)).toBe(1);
   expect(await readWaits(SESSION, env)).toEqual([]);
+  await writeAgent({ harness: "codex", permissionMode: "full-access" });
+  expect(await waitCommand(["--by", "1h", "t"], env)).toBe(0);
 });
 
 test("cancel --agent takes all of an agent's waits", async () => {
@@ -176,6 +198,8 @@ test("cancel --agent takes all of an agent's waits", async () => {
   await addWait({ id: "w3", agent: "a2" });
   expect(await waitCommand(["cancel", "--agent", "a1"], env)).toBe(0);
   expect((await readWaits(SESSION, env)).map((w) => w.id)).toEqual(["w3"]);
+  // An agent whose waits went already, as at a close-and-cleanup.
+  expect(await waitCommand(["cancel", "--agent", "a1"], env)).toBe(0);
 });
 
 test("a check that passes fires the wait and prompts the open agent", async () => {
@@ -186,20 +210,21 @@ test("a check that passes fires the wait and prompts the open agent", async () =
   expect(await tickWaits(SESSION, env, seams)).toEqual([]);
   expect(seams.resumes).toEqual([]);
   expect(seams.prompts).toHaveLength(1);
-  expect(seams.prompts[0]?.id).toBe("wait w1");
+  expect(seams.prompts[0]?.id).toStartWith("wait w1 ");
   expect(seams.prompts[0]?.text).toContain("its check passed (exit 0)");
   expect(seams.prompts[0]?.text).toContain("all green");
   expect(seams.prompts[0]?.text).toContain("CI of PR 12 has a result");
   expect(await readWaits(SESSION, env)).toEqual([]);
 });
 
-test("a check that says not yet waits for its next time", async () => {
-  await addWait({ check: "false", every: 300_000 });
+test("a check that says not yet waits for its next time, from when it was due", async () => {
+  const due = Date.now() - 30_000;
+  await addWait({ check: "false", every: 300_000, nextCheck: due });
   const seams = fakeSeams(record());
   await tickWaits(SESSION, env, seams);
   const [wait] = await readWaits(SESSION, env);
   expect(wait?.fired).toBeNull();
-  expect((wait?.nextCheck ?? 0) - Date.now()).toBeGreaterThan(290_000);
+  expect(wait?.nextCheck).toBe(due + 300_000);
   // Not due, so no check runs.
   let ran = 0;
   await tickWaits(
@@ -253,26 +278,62 @@ test("the deadline fires a closed agent's wait, late too, after a resume", async
   expect(await readWaits(SESSION, env)).toEqual([]);
 });
 
-test("a failed prompt keeps the fired wait, and the next tick sends it again under the same ID", async () => {
-  const wait = await addWait({ by: Date.now() - 1000 });
-  let fail = true;
+test("a prompt whose outcome is open goes again under its ID; one that the runner refused, under a new one", async () => {
+  await addWait({ by: Date.now() - 1000 });
+  let answer: "lost" | "refused" | "taken" = "lost";
   const seams = fakeSeams(record(), {
     prompt: async (_s, _a, _e, request) => {
       seams.prompts.push(request);
-      if (fail) throw new Error("not_open");
+      if (answer === "lost") throw new Error("no answer");
+      return answer === "refused" ? "the prompt failed: not_sent" : null;
     },
   });
   expect(await tickWaits(SESSION, env, seams)).toEqual([
-    "wait w1 of a1: not_open",
+    "wait w1 of a1: no answer",
   ]);
   const [kept] = await readWaits(SESSION, env);
-  expect(kept?.fired?.at).toBeGreaterThanOrEqual(wait.setAt);
-  expect(kept?.error).toBe("not_open");
-  // The same failure again is no new problem.
+  expect(kept?.fired).not.toBeNull();
+  expect(kept?.error).toBe("no answer");
+  // The same failure again is no new problem, and the same try.
   expect(await tickWaits(SESSION, env, seams)).toEqual([]);
-  fail = false;
+  expect(seams.prompts[1]).toEqual(seams.prompts[0] as never);
+  answer = "refused";
   await tickWaits(SESSION, env, seams);
-  expect(new Set(seams.prompts.map((p) => `${p.id} ${p.at}`)).size).toBe(1);
+  expect(seams.prompts[2]?.id).toBe(seams.prompts[0]?.id as string);
+  // The runner keeps its refusal for that ID, so the next try has its own.
+  await Bun.sleep(2);
+  answer = "taken";
+  await tickWaits(SESSION, env, seams);
+  expect(seams.prompts[3]?.id).not.toBe(seams.prompts[0]?.id as string);
+  expect(await readWaits(SESSION, env)).toEqual([]);
+});
+
+test("one agent's waits resume it one after another, and a cancel stops a fired wait", async () => {
+  const now = Date.now();
+  await addWait({ id: "w1", by: now - 1000 });
+  await addWait({ id: "w2", by: now - 1000 });
+  await addWait({ id: "w3", by: now - 1000, fired: { at: now, why: "x" } });
+  let running = 0;
+  let most = 0;
+  const seams = fakeSeams(
+    record({
+      activity: "closed",
+      closed: { at: now, by: "request", reason: "", turn: false, call: null },
+    }),
+    {
+      resume: async (_s, id) => {
+        most = Math.max(most, ++running);
+        // w3 is cancelled while w1 resumes the agent.
+        await rm(join(waitsDir(SESSION, env), "w3.json"), { force: true });
+        await Bun.sleep(20);
+        running--;
+        seams.resumes.push(id);
+      },
+    },
+  );
+  await tickWaits(SESSION, env, seams);
+  expect(most).toBe(1);
+  expect(seams.prompts.map((p) => p.id.split(" ")[1])).toEqual(["w1", "w2"]);
   expect(await readWaits(SESSION, env)).toEqual([]);
 });
 
