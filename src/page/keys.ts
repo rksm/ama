@@ -2882,6 +2882,12 @@ export const ROUTINES = [
         keys: [],
       },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      {
+        name: "change-routine",
+        label:
+          "Change routine's settings: task, schedule, harness, limits, sandbox",
+        keys: ["e"],
+      },
       { name: "rename-routine", label: "Rename routine", keys: [] },
       {
         name: "move-routine",

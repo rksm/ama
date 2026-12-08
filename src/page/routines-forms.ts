@@ -10,6 +10,10 @@
 //   is a field's value, a hint is a line under its field, a constraint
 //   shows where it holds with the way past it, and a sentence above the
 //   buttons reads back what Start does.
+// - "Change routine", from a routine's page: the same form with the
+//   routine's settings, without the parts that only a new routine has. Its
+//   sentence names what changed, and Save sends only that (`ama routine
+//   set`), so a setting that he left alone keeps its line in ROUTINE.md.
 // - "Rename routine": its new name, by the same rule. The machine moves
 //   the routine (`ama routine rename`), and the window shows it at its new
 //   address.
@@ -25,11 +29,17 @@ import type { ApproverModels } from "../server/models.ts";
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  formChanges,
+  formDelta,
+  HOST_NAME,
   ROUTINE_LIMITS,
+  type RoutineForm,
   type RoutineLimit,
   type RoutineView,
   routineAddress,
   routineNameError,
+  scheduleOf,
+  scheduleText,
 } from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
@@ -70,10 +80,10 @@ const field = <T extends HTMLElement>(node: HTMLElement, name: string) =>
 
 const startDialog = dialog(
   "routine-start-dialog",
-  `<strong>Start routine</strong>
+  `<strong data-title>Start routine</strong>
   <div class="rs-grid">
-    <label for="rs-name">Name</label>
-    <div>
+    <label for="rs-name" data-new>Name</label>
+    <div data-new>
       <div class="rs-line">
         <input type="text" id="rs-name" name="name" maxlength="24" spellcheck="false" autocomplete="off" />
         <label class="rs-with">on <select name="machine"></select></label>
@@ -85,8 +95,8 @@ const startDialog = dialog(
       <textarea id="rs-task" name="task" rows="4" maxlength="4000"></textarea>
       <p class="rs-hint" data-task></p>
     </div>
-    <span id="rs-way">Made by</span>
-    <div role="radiogroup" aria-labelledby="rs-way">
+    <span id="rs-way" data-new>Made by</span>
+    <div role="radiogroup" aria-labelledby="rs-way" data-new>
       <label class="check"><input type="radio" name="way" value="schedule" checked /> ama, from a schedule and the task</label>
       <label class="check"><input type="radio" name="way" value="keeper" /> a keeper, an agent that builds it with you</label>
       <p class="rs-hint" data-way></p>
@@ -99,7 +109,7 @@ const startDialog = dialog(
         <input type="text" id="rs-schedule" name="schedule" maxlength="500" spellcheck="false" autocomplete="off" />
         <span class="rs-note" data-due></span>
       </div>
-      <p class="rs-hint">A time between runs, or cron lines with ; between them:
+      <p class="rs-hint"><span data-between></span>, or cron lines with ; between them:
         <button type="button" tabindex="-1" data-fill="1h">1h</button>
         <button type="button" tabindex="-1" data-fill="1d">1d</button>
         <button type="button" tabindex="-1" data-fill="0 7 * * 1-5">0 7 * * 1-5</button></p>
@@ -128,7 +138,7 @@ const startDialog = dialog(
         <label class="rs-under"><input type="text" name="max-minutes" inputmode="decimal" spellcheck="false" autocomplete="off" /><span>minutes a run</span></label>
       </div>
       <p class="rs-warn" data-over hidden><span></span> <button type="button" data-allow></button></p>
-      <label class="check"><input type="checkbox" name="trial" checked /> On trial: each outside action asks you first</label>
+      <label class="check" data-new><input type="checkbox" name="trial" checked /> On trial: each outside action asks you first</label>
     </div>
   </fieldset>
   <div class="rs-grid">
@@ -146,7 +156,7 @@ const startDialog = dialog(
   <p class="rs-readback" data-readback></p>
   <p data-refusal role="alert" hidden></p>
   <div class="panel-row">
-    <button type="submit" value="start" class="primary">Start routine</button>
+    <button type="submit" value="start" class="primary" data-go>Start routine</button>
     <button type="submit" value="cancel">Cancel</button>
   </div>`,
 );
@@ -213,6 +223,10 @@ function showEfforts(): void {
  */
 function showStart(): void {
   const scheduled = startWay() === "schedule";
+  // A routine with a script checks at each due time, and its gate wakes the runs.
+  const checks = changing?.watches ?? false;
+  startPart("[data-between]").textContent =
+    `A time between ${checks ? "checks" : "runs"}`;
   // The name's rule shows once a name breaks it.
   const bad = startText("name") ? routineNameError(startText("name")) : null;
   startPart("[data-hint]").hidden = bad === null;
@@ -240,18 +254,25 @@ function showStart(): void {
   const hosts = startText("domains")
     .split(/[\s,]+/)
     .filter(Boolean);
-  const noHost = hosts.find((h) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(h));
+  const noHost = hosts.find((h) => !HOST_NAME.test(h));
   startPart("[data-host]").hidden = noHost === undefined;
   startPart("[data-host]").textContent =
     `${noHost} is no host name: give the name alone, as news.ycombinator.com, without https:// or a path.`;
 
   showEfforts();
   const due = dueEachDay(startText("schedule"));
+  const what = checks ? "check" : "run";
   startPart("[data-due]").textContent =
-    due === null ? "" : `${due} ${due === 1 ? "run" : "runs"} a day`;
+    due === null ? "" : `${due} ${due === 1 ? what : `${what}s`} a day`;
   const limit = Number(startText("runs-per-day"));
   const over = startPart("[data-over]");
-  over.hidden = !(scheduled && due !== null && limit > 0 && due > limit);
+  over.hidden = !(
+    scheduled &&
+    !checks &&
+    due !== null &&
+    limit > 0 &&
+    due > limit
+  );
   if (due !== null) {
     (over.firstElementChild as HTMLElement).textContent =
       `${startText("schedule")} is due ${due} times a day, and the limit is ${limit} runs a day.`;
@@ -260,6 +281,14 @@ function showStart(): void {
     allow.dataset.allow = String(due);
   }
 
+  if (changing) {
+    const changes = formChanges(changing.before, changedForm(changing.before));
+    startPart("[data-readback]").textContent =
+      changes.length === 0
+        ? "Nothing changed yet."
+        : `Changes: ${changes.join(", ")}. They hold from the next check and run on.`;
+    return;
+  }
   startPart("[data-readback]").textContent = startReadback({
     machine: startText("machine"),
     name: startText("name"),
@@ -396,6 +425,7 @@ export function askStartRoutine(show: (address: string) => void): void {
         `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
     ),
   ].join("");
+  showMode(null);
   for (const text of ["name", "task", "schedule", "by", "domains"])
     field<HTMLInputElement>(startDialog, text).value = "";
   given = startDefaults();
@@ -425,6 +455,178 @@ export function askStartRoutine(show: (address: string) => void): void {
   field<HTMLInputElement>(startDialog, "name").focus();
 }
 
+/** The routine that the form changes, with its settings as the form got them, or null for "Start routine". */
+let changing: {
+  view: RoutineView;
+  before: RoutineForm;
+  /** Whether a script of its folder makes its events. */
+  watches: boolean;
+  signal: AbortSignal;
+} | null = null;
+
+/** Shows the form's parts for a new routine, or for a change of `ask`'s. */
+function showMode(ask: typeof changing): void {
+  changing = ask;
+  startPart("[data-title]").textContent = ask
+    ? `Change ${ask.view.name}`
+    : "Start routine";
+  startPart("[data-go]").textContent = ask ? "Save changes" : "Start routine";
+  for (const part of startDialog.querySelectorAll<HTMLElement>("[data-new]"))
+    part.hidden = ask !== null;
+  // A keeper's instructions are longer than a task that he types here.
+  const task = field<HTMLTextAreaElement>(startDialog, "task");
+  task.rows = ask ? 9 : 4;
+  task.maxLength = ask ? 100_000 : 4000;
+}
+
+/** The form's fields as a routine's settings, on top of `before` for what the form does not show. */
+function changedForm(before: RoutineForm): RoutineForm {
+  const sandbox = startChecked("sandbox");
+  const limits = { ...before.limits };
+  // A field that holds no amount keeps the routine's: Save says so first.
+  for (const limit of Object.keys(ROUTINE_LIMITS) as RoutineLimit[])
+    if (Number(startText(limit)) > 0) limits[limit] = Number(startText(limit));
+  return {
+    task: startText("task"),
+    ...scheduleOf(startText("schedule")),
+    by: startText("by") || null,
+    profile: startText("profile") || null,
+    model: startText("model") || null,
+    effort: startText("effort") || null,
+    limits,
+    sandbox,
+    // Outside the sandbox the hosts do not show, and stay for a way back.
+    domains: sandbox
+      ? startText("domains")
+          .split(/[\s,]+/)
+          .filter(Boolean)
+      : before.domains,
+  };
+}
+
+/**
+ * Opens the form with the routine's settings, for a change of them. Save
+ * sends what differs to the routine's machine, which changes those lines of
+ * ROUTINE.md and SANDBOX.yaml in a commit that the log book shows. A
+ * refusal shows in the form, which stays open.
+ */
+export function changeRoutine(view: RoutineView, signal: AbortSignal): void {
+  const form = view.form;
+  if (!form) {
+    echo(
+      form === null
+        ? `${view.name}'s ROUTINE.md does not parse: its keeper or a hand mends it first`
+        : `${view.machine}'s ama sends no settings yet: its next live sync brings them`,
+      false,
+      signal,
+    );
+    return;
+  }
+  field<HTMLSelectElement>(startDialog, "machine").innerHTML =
+    `<option>${esc(view.machine)}</option>`;
+  const profile = form.profile ?? LEAN;
+  // Its profile shows also when this dashboard's config.yaml has none of the name.
+  field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
+    `<option value="${LEAN}">Claude Code, lean</option>`,
+    ...Object.entries({
+      ...(profile !== LEAN && { [profile]: { harness: profile } }),
+      ...store.config?.profiles,
+    }).map(
+      ([name, { harness }]) =>
+        `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
+    ),
+  ].join("");
+  const values: Record<string, string> = {
+    name: view.name,
+    task: form.task,
+    schedule: scheduleText(form),
+    by: form.by ?? "",
+    domains: form.domains.join(" "),
+    profile,
+    model: form.model ?? "",
+    ...Object.fromEntries(
+      Object.keys(ROUTINE_LIMITS).map((limit) => [
+        limit,
+        String(form.limits[limit as RoutineLimit] ?? ""),
+      ]),
+    ),
+  };
+  for (const [name, value] of Object.entries(values))
+    field<HTMLInputElement>(startDialog, name).value = value;
+  // The effort's choices take a value that they do not list yet.
+  field<HTMLSelectElement>(startDialog, "effort").innerHTML =
+    `<option>${esc(form.effort ?? "")}</option>`;
+  given = { model: form.model ?? "", effort: form.effort ?? "" };
+  (
+    startDialog.querySelector(
+      '[name="way"][value="schedule"]',
+    ) as HTMLInputElement
+  ).checked = true;
+  wantsSandbox = form.sandbox;
+  showMode({
+    view,
+    before: form,
+    watches: view.files.some((f) =>
+      [`${view.folder}/watch`, `${view.folder}/listen`].includes(f),
+    ),
+    signal,
+  });
+  showRefusal("");
+  showStart();
+  void listModels();
+  signal.addEventListener("abort", () => {
+    if (changing?.signal === signal) startDialog.close();
+  });
+  startDialog.showModal();
+  field<HTMLInputElement>(startDialog, "task").focus();
+}
+
+/** Sends the open form's changes of `ask`'s routine, and closes the form once its machine took them. */
+async function saveChange(
+  e: SubmitEvent,
+  ask: NonNullable<typeof changing>,
+): Promise<void> {
+  e.preventDefault();
+  const { view, before, signal } = ask;
+  if (!startText("task"))
+    return showRefusal("Say what a run does: its instructions.", "task");
+  for (const limit of Object.keys(ROUTINE_LIMITS) as RoutineLimit[])
+    if (startText(limit) !== "" && !(Number(startText(limit)) > 0))
+      return showRefusal(
+        `A limit is a number above 0, not ${startText(limit)}.`,
+        limit,
+      );
+  const after = changedForm(before);
+  const noHost = after.domains.find((h) => !HOST_NAME.test(h));
+  if (noHost !== undefined)
+    return showRefusal(`${noHost} is no host name.`, "domains");
+  const changes = formChanges(before, after);
+  if (changes.length === 0) {
+    startDialog.close();
+    echo(`${view.name}: nothing changed`, false, signal);
+    return;
+  }
+  const button = e.submitter as HTMLButtonElement;
+  button.disabled = true;
+  showRefusal("");
+  echo(`Changing ${view.name}…`, false, signal);
+  try {
+    const json = await postJson<RoutinesJson>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/set`,
+      { change: formDelta(before, after) },
+      signal,
+    );
+    apply({ type: "routines", routines: json });
+    startDialog.close();
+    echo(`Changed ${view.name}: ${changes.join(", ")}`, false, signal);
+  } catch (err) {
+    echo("", false, signal);
+    showRefusal(`Could not change ${view.name}: ${errorMessage(err)}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 /** The caller of the open "Start routine". */
 let starting: ((address: string) => void) | null = null;
 
@@ -440,8 +642,9 @@ function showRefusal(text: string, at?: string): void {
 
 startDialog.querySelector("form")?.addEventListener("submit", async (e) => {
   const show = starting;
-  if ((e.submitter as HTMLButtonElement | null)?.value !== "start" || !show)
-    return;
+  if ((e.submitter as HTMLButtonElement | null)?.value !== "start") return;
+  if (changing) return void saveChange(e, changing);
+  if (!show) return;
   // The form closes only once the machine made the routine: a refusal, as
   // of a schedule that is due too often, shows in it, next to what he typed.
   e.preventDefault();

@@ -17,13 +17,19 @@ import { join } from "node:path";
 import {
   DEFAULT_SANDBOX,
   missingLimits,
+  type RoutineChange,
+  type RoutineForm,
+  type RoutineLimit,
   type RoutineSettings,
   routineNameError,
   type SandboxEntry,
+  SETTING_WORD,
   VERDICTS,
   type Verdict,
+  withChange,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
+import { ROUTINE_PROFILE } from "../profiles.ts";
 import { commitStaged, git } from "./git.ts";
 import { cronLineError, cronTimes, deadlineOf, zoneOf } from "./schedule.ts";
 
@@ -265,7 +271,7 @@ export function freshRoutineText(given: FreshRoutine, now: number): string {
     "effort",
   ] as const) {
     const value = given[key];
-    if (value !== null && !/^[\w.:/+-]+$/.test(value))
+    if (value !== null && !SETTING_WORD.test(value))
       throw new Error(`${key} must be one word, not ${JSON.stringify(value)}`);
   }
   const task = given.task.trim();
@@ -307,12 +313,24 @@ Tell Robert the result with \`ama routine tell\`, unless the lines above name an
   }
   if (read.by !== null && read.by <= now)
     throw new Error(`by has passed: ${given.by}`);
-  const perDay = busiestDay(read, now);
-  if (perDay > given.runsPerDay)
+  const perDay = overDue(read, now);
+  if (perDay !== null)
     throw new Error(
       `the schedule is due ${perDay} times a day, above the ${given.runsPerDay} runs a day that the routine gets: allow ${perDay} with "Runs a day" in the form, or --runs-per-day ${perDay}, or change the schedule`,
     );
   return text;
+}
+
+/**
+ * How often a day the schedule is due at `now`, when that is above the
+ * settings' runs a day, or else null. For a routine without a watch script
+ * each due time wakes a run, which is a model call, and past its runs a
+ * day they would wait each day.
+ */
+export function overDue(settings: RoutineSettings, now: number): number | null {
+  const perDay = busiestDay(settings, now);
+  const most = settings.budget.runsPerDay;
+  return most !== null && perDay > most ? perDay : null;
 }
 
 /** How often the schedule is due on the busiest of the 7 days after `now`. */
@@ -389,7 +407,8 @@ export async function stagedRoutineError(
     : null;
 }
 
-function routineOf(text: string | null): ReadRoutine {
+/** What `text` holds as a ROUTINE.md, with null for a file that is missing. */
+export function routineOf(text: string | null): ReadRoutine {
   if (text === null) {
     return {
       settings: null,
@@ -513,6 +532,270 @@ export function withMayCommands(text: string, commands: MayCommand[]): string {
   if (JSON.stringify(got) !== JSON.stringify(commands.map((c) => c.rule)))
     throw new Error("may.run did not take the change: write it as a block");
   return changed;
+}
+
+/**
+ * ROUTINE.md's settings as the forms hold them (RoutineForm), with the
+ * routine's entry of SANDBOX.yaml. Throws as parseRoutine does.
+ */
+export function routineForm(
+  text: string,
+  entry: SandboxEntry = DEFAULT_SANDBOX,
+): RoutineForm {
+  const { settings, instructions } = parseRoutine(text);
+  const lines = text.split("\n");
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  // The schedule's two texts as the file has them: 90m stays 90m.
+  const data = (parseYaml(lines.slice(1, end), 1) ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const { run, budget } = settings;
+  const limits: RoutineForm["limits"] = {};
+  if (budget.runsPerDay !== null) limits["runs-per-day"] = budget.runsPerDay;
+  if (budget.dollarsPerWeek !== null)
+    limits["dollars-per-week"] = budget.dollarsPerWeek;
+  if (budget.dollarsPerRun !== null)
+    limits["dollars-per-run"] = budget.dollarsPerRun;
+  if (run.maxMinutes !== null) limits["max-minutes"] = run.maxMinutes;
+  return {
+    task: instructions,
+    every:
+      typeof data.every === "string" ? data.every.replace(/\s/g, "") : null,
+    cron: settings.cron ?? [],
+    by: typeof data.by === "string" ? data.by.replace("T", " ") : null,
+    profile: run.profile === ROUTINE_PROFILE ? null : run.profile,
+    model: run.model,
+    effort: run.effort,
+    limits,
+    sandbox: entry.sandbox,
+    domains: entry.domains,
+  };
+}
+
+/**
+ * ROUTINE.md's text with the change of its settings: the lines of each
+ * setting that gets another value, and no other line. A schedule without
+ * cron lines takes out `late`, which goes with them only. Throws when the
+ * text does not parse before or after, or when the result holds other
+ * settings than the change asks for, such as for settings in YAML's flow
+ * style: Robert or the keeper then changes the file.
+ *
+ * lessismore: a comment on a line of a list that changes, such as a cron
+ * line's, goes with the list. Revisit when one goes missing.
+ */
+export function withRoutineChange(text: string, change: RoutineChange): string {
+  const before = routineForm(text);
+  // The sandbox's two settings are another file's.
+  const { sandbox, domains, ...own } = change;
+  const want = withChange(before, own);
+  const lines = text.split("\n");
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  let yaml = lines.slice(1, end);
+  const fail = (why: string) =>
+    new Error(
+      `${ROUTINE_FILE} cannot take the change (${why}): change the file by hand, or with the routine's keeper`,
+    );
+  const set = (path: string[], value: Value, at?: number) => {
+    try {
+      yaml = withKey(yaml, path, value, at);
+    } catch (err) {
+      throw fail((err as Error).message);
+    }
+  };
+  const differs = (a: unknown, b: unknown) =>
+    JSON.stringify(a) !== JSON.stringify(b);
+  if (differs([before.every, before.cron], [want.every, want.cron])) {
+    // The new schedule takes the old one's place.
+    const old = ["every", "cron"]
+      .map((key) => blockOf(yaml, key, "", 0, yaml.length)?.start)
+      .filter((start) => start !== undefined);
+    const at = old.length > 0 ? Math.min(...old) : 0;
+    set(["every"], null);
+    set(["cron"], null);
+    if (want.every !== null) set(["every"], want.every, at);
+    else if (want.cron.length > 0) set(["cron"], want.cron, at);
+    if (want.cron.length === 0) set(["late"], null);
+  }
+  if (before.by !== want.by) {
+    set(["once"], want.by === null ? null : "true");
+    set(["by"], want.by === null ? null : JSON.stringify(want.by));
+  }
+  for (const key of ["profile", "model", "effort"] as const)
+    if (before[key] !== want[key]) set(["run", key], want[key]);
+  for (const limit of Object.keys(change.limits ?? {}) as RoutineLimit[])
+    if (before.limits[limit] !== want.limits[limit])
+      set(
+        [limit === "max-minutes" ? "run" : "budget", limit],
+        String(want.limits[limit]),
+      );
+  const rest =
+    before.task === want.task ? lines.slice(end + 1) : ["", want.task, ""];
+  const result = [lines[0], ...yaml, lines[end], ...rest].join("\n");
+  let got: RoutineForm;
+  try {
+    got = routineForm(result);
+  } catch (err) {
+    throw fail((err as Error).message);
+  }
+  if (differs(got, want)) throw fail("its settings are not written as a block");
+  // What the forms do not hold stays as it was.
+  const others = (t: string) => {
+    const { gate, may, tell, keep, tz, late } = parseRoutine(t).settings;
+    return { gate, may, tell, keep, tz, late: want.cron.length > 0 && late };
+  };
+  if (differs(others(text), others(result)))
+    throw fail("it would change another setting");
+  return result;
+}
+
+/**
+ * SANDBOX.yaml's text with the routine's `sandbox` and `domains` set, and
+ * every other line as it is. An entry that is left without a line goes.
+ * Throws when the result would not hold these and the text's other
+ * entries, such as for an entry in YAML's flow style.
+ */
+export function withSandboxSettings(
+  text: string,
+  name: string,
+  sandbox: boolean,
+  domains: string[],
+): string {
+  const before = parseSandbox(text);
+  const old = before[name] ?? DEFAULT_SANDBOX;
+  const body = text.replace(/\n*$/, "");
+  let lines = body === "" ? [] : body.split("\n");
+  try {
+    if (old.sandbox !== sandbox)
+      lines = withKey(lines, [name, "sandbox"], sandbox ? null : "off");
+    if (JSON.stringify(old.domains) !== JSON.stringify(domains))
+      lines = withKey(
+        lines,
+        [name, "domains"],
+        domains.length > 0 ? `[${domains.join(", ")}]` : null,
+      );
+    const result = lines.length > 0 ? `${lines.join("\n")}\n` : "";
+    // An entry that opens nothing is as good as none.
+    const open = (entries: Record<string, SandboxEntry>) =>
+      Object.fromEntries(
+        Object.entries(entries).filter(
+          ([, entry]) => !sameEntries(entry, DEFAULT_SANDBOX),
+        ),
+      );
+    const want = { ...before, [name]: { ...old, sandbox, domains } };
+    if (!sameEntries(open(parseSandbox(result)), open(want)))
+      throw new Error("its lines did not take it");
+    return result;
+  } catch (err) {
+    throw new Error(
+      `ama cannot change the entry ${name} of ${SANDBOX_FILE} (${(err as Error).message}): change it by hand, and commit it with ama routine commit ${name} --sandbox`,
+    );
+  }
+}
+
+/** A key's value for withKey: a word, a list's items, or null for no key. */
+type Value = string | string[] | null;
+
+/** A comment after a key's value on its line. */
+const COMMENT =
+  /^\s*[\w.-]+\s*:\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^'"#]*?)(\s+#.*)$/;
+
+/**
+ * Block YAML's `lines` with the key at `path`, one or two keys deep, set to
+ * `value`, or without the key, and with it without a parent that it leaves
+ * empty. Every other line stays, and a word's line keeps its comment. A new
+ * key goes to the line `at`, or else to the end of its parent or of the
+ * lines. Throws for a parent that is written on one line. This knows block
+ * style only, so the caller reads the result again.
+ */
+function withKey(
+  lines: string[],
+  path: string[],
+  value: Value,
+  at?: number,
+): string[] {
+  const out = [...lines];
+  const [top = "", child] = path;
+  let from = 0;
+  let to = out.length;
+  let indent = "";
+  let parent: Block | null = null;
+  if (child !== undefined) {
+    parent = blockOf(out, top, "", 0, out.length);
+    if (parent === null) {
+      if (value === null) return out;
+      out.push(`${top}:`);
+      parent = { start: out.length - 1, end: out.length };
+    } else if (!/^[^:]+:\s*(#.*)?$/.test(out[parent.start] ?? "")) {
+      throw new Error(`${top} is written on one line: write it as a block`);
+    }
+    from = parent.start + 1;
+    to = parent.end;
+    indent = childIndent(out, parent.start);
+  }
+  const key = child ?? top;
+  const old = blockOf(out, key, indent, from, to);
+  const comment =
+    old && old.end === old.start + 1
+      ? (COMMENT.exec(out[old.start] ?? "")?.[1] ?? "")
+      : "";
+  const written =
+    value === null
+      ? []
+      : typeof value === "string"
+        ? [`${indent}${key}: ${value}${comment}`]
+        : [
+            `${indent}${key}:`,
+            ...value.map((item) => `${indent}  - ${JSON.stringify(item)}`),
+          ];
+  if (old) out.splice(old.start, old.end - old.start, ...written);
+  else out.splice(at ?? to, 0, ...written);
+  // A parent without a key under it is no map to the parser.
+  if (parent && value === null && old) {
+    const left = blockOf(out, top, "", 0, out.length);
+    if (
+      left &&
+      out.slice(left.start + 1, left.end).every((l) => /^\s*(#.*)?$/.test(l))
+    )
+      out.splice(left.start, left.end - left.start);
+  }
+  return out;
+}
+
+/** A key's lines in block YAML: its own at `start`, and those under it up to `end`. */
+interface Block {
+  start: number;
+  end: number;
+}
+
+/**
+ * The block of `key` at the indent `indent`, among the lines from `from` up
+ * to `to`, or null. The blank lines and comments ahead of the next key stay
+ * with that one.
+ */
+function blockOf(
+  lines: string[],
+  key: string,
+  indent: string,
+  from: number,
+  to: number,
+): Block | null {
+  // A setting's key and a routine's name need no escape in a pattern.
+  const own = new RegExp(`^${indent}${key}\\s*:`);
+  const start = lines.findIndex((l, i) => i >= from && i < to && own.test(l));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < to) {
+    const line = lines[end] ?? "";
+    const depth = /^\s*/.exec(line)?.[0].length ?? 0;
+    const under =
+      depth > indent.length ||
+      (depth === indent.length && /^\s*-(\s|$)/.test(line));
+    if (!under && !/^\s*(#.*)?$/.test(line)) break;
+    end++;
+  }
+  while (end > start + 1 && /^\s*(#.*)?$/.test(lines[end - 1] ?? "")) end--;
+  return { start, end };
 }
 
 /** The indent of the first line below `at` that has one, or two spaces. */

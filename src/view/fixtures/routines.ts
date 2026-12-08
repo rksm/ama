@@ -10,6 +10,7 @@ import {
   type LogEntry,
   type RoutineCost,
   type RoutineEvent,
+  type RoutineForm,
   type RoutineRecord,
   type RoutineRun,
   type RoutineSettings,
@@ -17,6 +18,7 @@ import {
   recentEvents,
   routineApprover,
   routineState,
+  type SandboxEntry,
   weekOf,
 } from "../routines.ts";
 
@@ -312,7 +314,39 @@ function view(
     changes: [],
     unknown: [],
     cost: cost(now, s, r, runs),
+    form: s && form(name, s, rest.sandbox ?? DEFAULT_SANDBOX),
     ...rest,
+  };
+}
+
+/** The form of a routine with these settings, as its machine reads it from ROUTINE.md. */
+function form(
+  name: string,
+  s: RoutineSettings,
+  sandbox: SandboxEntry,
+): RoutineForm {
+  const limits: RoutineForm["limits"] = {};
+  if (s.budget.runsPerDay !== null)
+    limits["runs-per-day"] = s.budget.runsPerDay;
+  if (s.budget.dollarsPerWeek !== null)
+    limits["dollars-per-week"] = s.budget.dollarsPerWeek;
+  if (s.budget.dollarsPerRun !== null)
+    limits["dollars-per-run"] = s.budget.dollarsPerRun;
+  if (s.run.maxMinutes !== null) limits["max-minutes"] = s.run.maxMinutes;
+  return {
+    task: `What a run of ${name} does.`,
+    every: s.every === null ? null : `${s.every / MIN}m`,
+    cron: s.cron ?? [],
+    by:
+      s.by === null
+        ? null
+        : new Date(s.by).toISOString().slice(0, 16).replace("T", " "),
+    profile: s.run.profile === "routine" ? null : s.run.profile,
+    model: s.run.model,
+    effort: s.run.effort,
+    limits,
+    sandbox: sandbox.sandbox,
+    domains: sandbox.domains,
   };
 }
 

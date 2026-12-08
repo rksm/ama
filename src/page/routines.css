@@ -643,7 +643,8 @@ fieldset.rs-grid:disabled {
   margin-left: 0.5ch;
   font: 13px / 19px var(--mono);
 }
-#routine-start-dialog :is(.rs-hint, .rs-warn, [data-hosts])[hidden] {
+#routine-start-dialog
+  :is(.rs-hint, .rs-warn, [data-hosts], [data-new])[hidden] {
   display: none;
 }
 #routine-start-dialog [data-hosts] {

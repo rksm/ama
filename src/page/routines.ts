@@ -52,7 +52,7 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
-import { renameRoutine } from "./routines-forms.ts";
+import { changeRoutine, renameRoutine } from "./routines-forms.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
 import {
   batchNote,
@@ -313,6 +313,7 @@ export function openRoutines(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "change-routine": withRoutine((view) => changeRoutine(view, signal)),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
       ),

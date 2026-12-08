@@ -112,6 +112,192 @@ export interface RoutineSettings {
 
 /** A routine's entry in the machine's SANDBOX.yaml (D10, P20). */
 /**
+ * A routine's settings as the forms of the Routines pages hold them, each
+ * as ROUTINE.md or SANDBOX.yaml writes it: "Start routine" makes a routine
+ * from them, and "Change routine" shows them and writes a change of them
+ * back (`ama routine set`). A routine's other settings, such as its gate, are its
+ * keeper's and stay as they are.
+ */
+export interface RoutineForm {
+  /** The instructions under ROUTINE.md's settings. */
+  task: string;
+  /** The schedule: a time between two checks, such as 1h, or cron lines, or neither beside `by`. */
+  every: string | null;
+  cron: string[];
+  /** A once routine's deadline, such as 2026-12-12 18:00, or null. */
+  by: string | null;
+  /** The runs' profile, or null for the routines' own lean one. */
+  profile: string | null;
+  model: string | null;
+  effort: string | null;
+  /** Each limit that the file names. */
+  limits: Partial<Record<RoutineLimit, number>>;
+  /** SANDBOX.yaml's entry: whether its runs start in the sandbox, and the hosts that they reach. */
+  sandbox: boolean;
+  domains: string[];
+}
+
+/** One word of ROUTINE.md's settings, which adds no line to them. */
+export const SETTING_WORD = /^[\w.:/+-]+$/;
+/** A host's plain name. A wildcard goes into SANDBOX.yaml by hand. */
+export const HOST_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+/** A form's one schedule field as ROUTINE.md has it: a time such as 1d is `every`, and anything else is cron lines with ; or a line break between them. */
+export function scheduleOf(text: string): Pick<RoutineForm, "every" | "cron"> {
+  const lines = text
+    .split(/[;\n]/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const [first = ""] = lines;
+  return lines.length === 1 && /^\d+[smhd]$/.test(first)
+    ? { every: first, cron: [] }
+    : { every: null, cron: lines };
+}
+
+/** The schedule as a form's one field shows it. */
+export const scheduleText = (form: Pick<RoutineForm, "every" | "cron">) =>
+  form.every ?? form.cron.join("; ");
+
+/**
+ * The settings of a form that change, for `ama routine set`: each key that
+ * it holds gets its value, and every other setting stays. A schedule names
+ * both `every` and `cron`, of which one is empty.
+ */
+export type RoutineChange = Partial<RoutineForm>;
+
+/** The change in `data`, as a request's body or a command's stdin gives it, or what is wrong with it. */
+export function asRoutineChange(data: unknown): RoutineChange | string {
+  if (data === null || typeof data !== "object" || Array.isArray(data))
+    return 'the changes are an object, such as {"model": "sonnet"}';
+  const d = data as Record<string, unknown>;
+  const text = (v: unknown, most: number): v is string =>
+    typeof v === "string" && v.length <= most;
+  const change: RoutineChange = {};
+  for (const [key, v] of Object.entries(d)) {
+    if (key === "task") {
+      if (!text(v, 100_000) || !v.trim())
+        return "the task is a text, and not empty";
+      change.task = v.trim();
+    } else if (
+      key === "every" ||
+      key === "profile" ||
+      key === "model" ||
+      key === "effort"
+    ) {
+      if (v !== null && !(text(v, 200) && SETTING_WORD.test(v)))
+        return `${key} must be one word or null`;
+      change[key] = v;
+    } else if (key === "cron") {
+      if (!Array.isArray(v) || !v.every((l) => text(l, 200) && l.trim()))
+        return "cron is a list of cron lines";
+      change.cron = v.map((l: string) => l.trim());
+    } else if (key === "by") {
+      if (v !== null && !(text(v, 40) && v.trim()))
+        return "by must be a date and time such as 2026-12-12 18:00, or null";
+      change.by = v === null ? null : v.trim().replace("T", " ");
+    } else if (key === "limits") {
+      if (v === null || typeof v !== "object" || Array.isArray(v))
+        return "limits must hold limits, such as runs-per-day: 24";
+      for (const [k, amount] of Object.entries(v)) {
+        if (!Object.hasOwn(ROUTINE_LIMITS, k)) return `no limit: ${k}`;
+        if (!(typeof amount === "number" && amount > 0))
+          return `${k} must be a number above 0`;
+      }
+      change.limits = v as RoutineForm["limits"];
+    } else if (key === "sandbox") {
+      if (typeof v !== "boolean") return "sandbox must be true or false";
+      change.sandbox = v;
+    } else if (key === "domains") {
+      if (
+        !Array.isArray(v) ||
+        !v.every((h) => typeof h === "string" && HOST_NAME.test(h))
+      )
+        return "domains must be host names, such as api.example.com";
+      change.domains = v;
+    } else {
+      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, or domains`;
+    }
+  }
+  if ("every" in change !== "cron" in change)
+    return "a schedule names both every and cron, of which one is empty";
+  if (change.every != null && change.cron?.length)
+    return "give every or cron lines, not both";
+  return change;
+}
+
+/** The form with the change. */
+export function withChange(
+  form: RoutineForm,
+  change: RoutineChange,
+): RoutineForm {
+  return {
+    ...form,
+    ...change,
+    limits: { ...form.limits, ...change.limits },
+  };
+}
+
+/** The change that makes `after` of `before`: the settings in which they differ. */
+export function formDelta(
+  before: RoutineForm,
+  after: RoutineForm,
+): RoutineChange {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const change: RoutineChange = {};
+  if (before.task.trim() !== after.task.trim()) change.task = after.task;
+  if (before.every !== after.every || !same(before.cron, after.cron)) {
+    change.every = after.every;
+    change.cron = after.cron;
+  }
+  if (before.by !== after.by) change.by = after.by;
+  if (before.profile !== after.profile) change.profile = after.profile;
+  if (before.model !== after.model) change.model = after.model;
+  if (before.effort !== after.effort) change.effort = after.effort;
+  const limits = Object.fromEntries(
+    Object.entries(after.limits).filter(
+      ([limit, amount]) => before.limits[limit as RoutineLimit] !== amount,
+    ),
+  );
+  if (Object.keys(limits).length > 0) change.limits = limits;
+  if (before.sandbox !== after.sandbox) change.sandbox = after.sandbox;
+  if (!same(before.domains, after.domains)) change.domains = after.domains;
+  return change;
+}
+
+/**
+ * What differs between two forms, each as a few words such as "schedule 1h
+ * → 1d", for the commit's text, the log book, and the form's own line
+ * before a save. Empty when nothing does.
+ */
+export function formChanges(before: RoutineForm, after: RoutineForm): string[] {
+  const none = (v: string | number | null | undefined) =>
+    v === null || v === undefined || v === "" ? "none" : String(v);
+  const pairs: [string, string, string][] = [
+    ["schedule", none(scheduleText(before)), none(scheduleText(after))],
+    ["by", none(before.by), none(after.by)],
+    ["profile", before.profile ?? "routine", after.profile ?? "routine"],
+    ["model", none(before.model), none(after.model)],
+    ["effort", none(before.effort), none(after.effort)],
+    ...(Object.keys(ROUTINE_LIMITS) as RoutineLimit[]).map(
+      (limit): [string, string, string] => [
+        limit,
+        none(before.limits[limit]),
+        none(after.limits[limit]),
+      ],
+    ),
+    ["sandbox", before.sandbox ? "on" : "off", after.sandbox ? "on" : "off"],
+    ["hosts", none(before.domains.join(", ")), none(after.domains.join(", "))],
+  ];
+  return [
+    ...pairs
+      .filter(([, from, to]) => from !== to)
+      .map(([what, from, to]) => `${what} ${from} → ${to}`),
+    ...(before.task.trim() === after.task.trim() ? [] : ["instructions"]),
+  ];
+}
+
+/**
  * The four limits of a routine (D27), by their names in ROUTINE.md, which
  * are also the keys of routines.new in config.yaml, the flags of ama
  * routine create, and the fields of "Start routine".
@@ -814,6 +1000,11 @@ export interface RoutineView {
    * record's folder and files. A folder's path ends with "/".
    */
   files: string[];
+  /**
+   * Its settings as "Change routine" shows them, or null when ROUTINE.md
+   * does not parse. Absent from a machine whose ama predates the field.
+   */
+  form?: RoutineForm | null;
 }
 
 /**

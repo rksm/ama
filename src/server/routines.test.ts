@@ -343,6 +343,27 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   expect(
     after.routines.find((r) => r.name === "mail-filer")?.settings?.may.run,
   ).toEqual([]);
+  // A change of the settings names settings only, each of its kind.
+  expect(await status("storm/mail-filer/set", { model: "opus" })).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", { change: { color: "red" } }),
+  ).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", { change: { every: "1h" } }),
+  ).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", {
+      change: { limits: { "runs-per-day": 0 } },
+    }),
+  ).toBe(400);
+  const set = (await (
+    await act("storm/mail-filer/set", {
+      change: { every: "1h", cron: [], model: "opus" },
+    })
+  ).json()) as RoutinesJson;
+  expect(set.routines.find((r) => r.name === "mail-filer")?.form).toMatchObject(
+    { every: "1h", model: "opus", effort: "low" },
+  );
   expect(await status("storm/infra-guard/mark", { key: "restart-proxy" })).toBe(
     400,
   );
@@ -426,6 +447,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     ["undo", "mail-filer", "4c1d7b2"],
     ["allow", "bike-watch", "bike-watch-r7", "call-1"],
     ["disallow", "mail-filer", "notmuch search *"],
+    ["set", "mail-filer", { every: "1h", cron: [], model: "opus" }],
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
 
@@ -566,6 +588,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.answer(remote, "a", "r3-17", false);
   await backend.allow(remote, "a", "a-r3", "call-1");
   await backend.disallow(remote, "a", "git log *");
+  await backend.set(remote, "a", { task: "Look; then tell.", model: null });
   await backend.mark(remote, "a", "mail-7", false);
   expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
     id: "msg 1; rm",
@@ -604,6 +627,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "reject", "a", "r3-17"],
     ["routine", "allow", "a-r3", "--request", "call-1"],
     ["routine", "disallow", "a", "-"],
+    ["routine", "set", "a"],
     ["routine", "mark", "a", "mail-7", "not-done"],
     ["routine", "show", "a", "--event", "-"],
     ["routine", "show", "a", "--commit", "4c1d7b2"],
@@ -625,6 +649,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     "it is; wrong",
     "again",
     "git log *",
+    JSON.stringify({ task: "Look; then tell.", model: null }),
     "msg 1; rm",
   ]);
 

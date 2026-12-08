@@ -1466,6 +1466,119 @@ test("rename asks for the new name with the old one filled in and shows the rout
   );
 });
 
+test("e on an opened routine shows its settings in the form, which names what changed, keeps a refused form open, and saves only the changes", async () => {
+  const dialog = `document.getElementById("routine-start-dialog")`;
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  const fill = (name: string, value: string) =>
+    js(
+      `(() => { const field = ${part(`[name="${name}"]`)}; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+    );
+  const value = (name: string) =>
+    js<string>(`${part(`[name="${name}"]`)}.value`);
+  const readback = () => js<string>(`${part("[data-readback]")}.textContent`);
+  await load(new URL("routines/local/rss-digest", base).href);
+  // Its state shows before its machine once the page has the routine.
+  await until(
+    `document.querySelector("${OPENED} #state")?.textContent.includes(" · ")`,
+  );
+  await press("e");
+  await until(`${dialog}.open`);
+  // The form is the start form without a new routine's parts, with the
+  // routine's settings, and the cursor in its instructions.
+  expect(await js<string>(`${part("[data-title]")}.textContent`)).toBe(
+    "Change rss-digest",
+  );
+  expect(await js<string>(`${part("[data-go]")}.textContent`)).toBe(
+    "Save changes",
+  );
+  expect(
+    await js<boolean>(
+      `[...${dialog}.querySelectorAll("[data-new]")].every((part) => part.hidden)`,
+    ),
+  ).toBe(true);
+  expect(await js<string>(`document.activeElement.name`)).toBe("task");
+  expect(await value("task")).toBe("What a run of rss-digest does.");
+  expect(await value("schedule")).toBe("60m");
+  expect(await value("model")).toBe("sonnet");
+  expect(await value("effort")).toBe("low");
+  expect(await value("runs-per-day")).toBe("2");
+  expect(await value("dollars-per-run")).toBe("0.25");
+  // Its watch script makes the events, so a due time is a check, which
+  // the runs a day do not hold back.
+  expect(await js<string>(`${part("[data-due]")}.textContent`)).toBe(
+    "24 checks a day",
+  );
+  expect(await js<boolean>(`${part("[data-over]")}.hidden`)).toBe(true);
+  expect(await readback()).toBe("Nothing changed yet.");
+
+  // The sentence names each change, and a limit that is no number keeps
+  // the form open with what he typed.
+  await fill("schedule", "0 7 * * 1-5");
+  await fill("model", "opus");
+  await fill("runs-per-day", "many");
+  await js(`${part('[name="model"]')}.focus()`);
+  await press("RET");
+  await until(
+    `${part("[data-refusal]")}.textContent === "A limit is a number above 0, not many."`,
+  );
+  expect(await js<boolean>(`${dialog}.open`)).toBe(true);
+  expect(await js<string>(`document.activeElement.name`)).toBe("runs-per-day");
+  await fill("runs-per-day", "3");
+  // Another harness than Claude Code takes the routine out of the sandbox.
+  await fill("profile", "codex");
+  expect(await js<boolean>(`${part("[data-harness]")}.hidden`)).toBe(false);
+  await fill("profile", "");
+  expect(await readback()).toBe(
+    "Changes: schedule 60m → 0 7 * * 1-5, model sonnet → opus, runs-per-day 2 → 3. They hold from the next check and run on.",
+  );
+  await press("RET");
+  await until(`!${dialog}.open`);
+  // Only what changed goes to the machine.
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "rss-digest",
+    args: [
+      {
+        every: null,
+        cron: ["0 7 * * 1-5"],
+        model: "opus",
+        limits: { "runs-per-day": 3 },
+      },
+    ],
+  });
+  await until(
+    `document.getElementById("echo").textContent === "Changed rss-digest: schedule 60m → 0 7 * * 1-5, model sonnet → opus, runs-per-day 2 → 3"`,
+  );
+  // The form opens again with the new settings, also from the mode line.
+  await js(
+    `document.querySelector('${OPENED} [data-command="change-routine"]').click()`,
+  );
+  await until(`${dialog}.open`);
+  expect(await value("schedule")).toBe("0 7 * * 1-5");
+  expect(await value("model")).toBe("opus");
+  await press("ESC");
+  await until(`!${dialog}.open`);
+
+  // "Start routine" then shows a new routine's form again.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await until(`${dialog}.open`);
+  expect(await js<string>(`${part("[data-title]")}.textContent`)).toBe(
+    "Start routine",
+  );
+  expect(
+    await js<boolean>(
+      `[...${dialog}.querySelectorAll("[data-new]")].some((part) => part.hidden)`,
+    ),
+  ).toBe(false);
+  expect(await value("task")).toBe("");
+  await press("ESC");
+  await until(`!${dialog}.open`);
+});
+
 test("silencing warns when a run is open and lets it finish; pausing asks to confirm and stops it", async () => {
   // bike-watch has openRun 7 in the fixtures.
   await load(new URL("routines/local/bike-watch", base).href);

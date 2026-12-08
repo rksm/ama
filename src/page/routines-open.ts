@@ -81,7 +81,7 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
-import { renameRoutine } from "./routines-forms.ts";
+import { changeRoutine, renameRoutine } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
   byText,
@@ -114,6 +114,7 @@ const MARKUP = `
       <button type="button" class="segment" data-command="pause-routine" id="pause"></button>
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="talk-to-keeper">keeper <kbd data-key="talk-to-keeper"></kbd></button>
+      <button type="button" class="segment" data-command="change-routine">change <kbd data-key="change-routine"></kbd></button>
       <button type="button" class="segment" data-command="rename-routine">rename <kbd data-key="rename-routine"></kbd></button>
       <button type="button" class="segment" data-command="move-routine">move <kbd data-key="move-routine"></kbd></button>
       <button type="button" class="segment" data-command="remove-routine">remove <kbd data-key="remove-routine"></kbd></button>
@@ -805,6 +806,7 @@ export function openRoutine(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "change-routine": withRoutine((view) => changeRoutine(view, signal)),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
       ),

@@ -12,15 +12,19 @@
 
 import { errorMessage } from "../shared/errors.ts";
 import {
+  asRoutineChange,
   type EventLine,
+  HOST_NAME,
   isCommitId,
   type ModelEffort,
   type RemovedRoutine,
   ROUTINE_LIMITS,
+  type RoutineChange,
   type RoutineLimit,
   type RoutineView,
   routineNameError,
   runAgentId,
+  scheduleOf,
 } from "../view/routines.ts";
 import type {
   RoutineStatsJson,
@@ -127,6 +131,8 @@ export interface RoutinesBackend {
   move(target: Target, name: string, to: Target): Promise<void>;
   /** Takes a rule out of may.run (P10). */
   disallow(target: Target, name: string, rule: string): Promise<void>;
+  /** "Change routine": the settings of its form that change (`ama routine set`). */
+  set(target: Target, name: string, change: RoutineChange): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
   mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
 }
@@ -365,6 +371,10 @@ export function machineRoutines(
     disallow: async (target, name, rule) => {
       await routine(target, ["disallow", name, "-"], rule);
     },
+    // The texts go on stdin, as none is a word of a command.
+    set: async (target, name, change) => {
+      await routine(target, ["set", name], JSON.stringify(change));
+    },
     rename: (target, name, to) => action(target, ["rename", name, to]),
     remove: (target, name) => action(target, ["remove", name]),
     move: (target, name, to) =>
@@ -494,6 +504,7 @@ export const ROUTINE_ACTIONS = [
   "undo",
   "allow",
   "disallow",
+  "set",
   "mark",
   "rename",
   "remove",
@@ -543,9 +554,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   } = body;
   if (
     !Array.isArray(domains) ||
-    !domains.every(
-      (d) => typeof d === "string" && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(d),
-    )
+    !domains.every((d) => typeof d === "string" && HOST_NAME.test(d))
   )
     return "domains must be host names, such as api.example.com";
   if (domains.length > 0 && !sandbox)
@@ -560,17 +569,11 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   }
   for (const [key, value] of Object.entries({ late, profile, model, effort }))
     if (value !== null && !isWord(value)) return `${key} must be ${WORD}`;
-  const lines = (schedule ?? "")
-    .split(/[;\n]/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const every = lines.length === 1 && /^\d+[smhd]$/.test(lines[0] ?? "");
   return {
     sandbox,
     task,
     schedule: {
-      every: every ? (lines[0] ?? null) : null,
-      cron: every ? [] : lines,
+      ...scheduleOf(schedule ?? ""),
       late: late as string | null,
       by,
       domains,
@@ -953,6 +956,12 @@ export class Routines {
         if (!isText(body.rule, 2000) || body.rule.includes("\n"))
           return "disallow needs a rule of one line";
         return b.disallow(target, name, body.rule);
+      case "set": {
+        // The body holds the request's ID too, which is no setting.
+        const change = asRoutineChange(body.change);
+        if (typeof change === "string") return change;
+        return b.set(target, name, change);
+      }
       case "mark":
         if (!isWord(body.key) || typeof body.done !== "boolean")
           return `mark needs a key that is ${WORD}, and done true or false`;

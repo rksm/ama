@@ -1,14 +1,19 @@
 import { expect, test } from "bun:test";
 import { fixtureEvents, fixtureRoutines } from "./fixtures/routines.ts";
 import {
+  asRoutineChange,
   CHECKS_LISTED,
   failureWait,
+  formChanges,
+  formDelta,
   quietDays,
   ROUTINE_STATES,
   recentEvents,
   routineState,
   runAgentId,
   runMachine,
+  scheduleOf,
+  withChange,
   withShownStderr,
 } from "./routines.ts";
 
@@ -114,4 +119,68 @@ test("a run before a move ran on the machine that the routine left, under its na
   expect(runAgentId(routine, 2)).toBe("mail-r2");
   expect(runAgentId(routine, 5)).toBe("post-r5");
   expect(runMachine({ name: "post" }, 1)).toBeNull();
+});
+
+test("a form's change holds the settings that differ, and names them", () => {
+  const before = fixtureRoutines(Date.now()).find(
+    (r) => r.name === "rss-digest",
+  )?.form;
+  if (!before) throw new Error("no rss-digest");
+  expect(formDelta(before, before)).toEqual({});
+  expect(formChanges(before, before)).toEqual([]);
+  // A schedule is a time, or cron lines with ; or a line break between them.
+  expect(scheduleOf(" 1d ")).toEqual({ every: "1d", cron: [] });
+  expect(scheduleOf("0 7 * * 1-5; 0 9 * * 0,6")).toEqual({
+    every: null,
+    cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+  });
+  const after = {
+    ...before,
+    ...scheduleOf("0 7 * * 1-5"),
+    profile: "codex",
+    effort: null,
+    limits: { ...before.limits, "runs-per-day": 3 },
+    sandbox: false,
+    task: "Sum up the feeds.",
+  };
+  const change = formDelta(before, after);
+  expect(change).toEqual({
+    task: "Sum up the feeds.",
+    every: null,
+    cron: ["0 7 * * 1-5"],
+    profile: "codex",
+    effort: null,
+    limits: { "runs-per-day": 3 },
+    sandbox: false,
+  });
+  expect(withChange(before, change)).toEqual(after);
+  expect(formChanges(before, after)).toEqual([
+    "schedule 60m → 0 7 * * 1-5",
+    "profile routine → codex",
+    "effort low → none",
+    "runs-per-day 2 → 3",
+    "sandbox on → off",
+    "instructions",
+  ]);
+  // The change passes the check of a request's body, which names what is wrong.
+  expect(asRoutineChange(change)).toEqual(change);
+  expect(asRoutineChange({ by: "2026-12-12T18:00" })).toEqual({
+    by: "2026-12-12 18:00",
+  });
+  for (const [bad, why] of [
+    [[], "the changes are an object"],
+    [{ colour: "red" }, "no setting colour"],
+    [{ task: " " }, "the task is a text"],
+    [{ model: "a b" }, "model must be one word or null"],
+    [{ every: "1h" }, "a schedule names both every and cron"],
+    [{ every: "1h", cron: ["0 7 * * *"] }, "give every or cron lines"],
+    [
+      { limits: { "runs-per-day": 0 } },
+      "runs-per-day must be a number above 0",
+    ],
+    [{ limits: { runs: 1 } }, "no limit: runs"],
+    [{ sandbox: "off" }, "sandbox must be true or false"],
+    [{ domains: ["https://a.org"] }, "domains must be host names"],
+  ] as const)
+    expect(asRoutineChange(bad)).toStartWith(why);
 });

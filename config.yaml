@@ -969,6 +969,7 @@ keys:
     pick-approver: []
     clear-approver: []
     talk-to-keeper: [K]
+    change-routine: [e]
     rename-routine: []
     move-routine: []
     remove-routine: []

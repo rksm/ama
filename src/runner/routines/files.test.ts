@@ -13,9 +13,12 @@ import {
   parseSandbox,
   readRoutine,
   repoDir,
+  routineForm,
   sandboxEntryText,
   withAddedEntry,
   withMayCommands,
+  withRoutineChange,
+  withSandboxSettings,
 } from "./files.ts";
 import { git } from "./git.ts";
 
@@ -403,6 +406,162 @@ test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, 
     fresh({ every: null, cron: ['0 7 * * *"\nmay: {run: [rm]}'] }),
   ).toThrow();
   expect(() => fresh({ task: " \n" })).toThrow("the task is empty");
+});
+
+test("a change of the form's settings moves their lines only", () => {
+  const form = routineForm(MAIL_FILER);
+  expect(form).toMatchObject({
+    every: "5m",
+    cron: [],
+    by: null,
+    // The routines' own profile is the form's "none".
+    profile: null,
+    model: "sonnet",
+    effort: "low",
+  });
+  expect(form.task).toBe("File the documents of new mail.");
+  // No change, no other text.
+  expect(withRoutineChange(MAIL_FILER, {})).toBe(MAIL_FILER);
+  expect(withRoutineChange(MAIL_FILER, { model: "sonnet" })).toBe(MAIL_FILER);
+
+  const changed = withRoutineChange(MAIL_FILER, {
+    every: null,
+    cron: ["0 7 * * 1-5", "0 12 * * 6"],
+    model: "opus",
+    effort: null,
+    profile: "codex",
+    limits: { "runs-per-day": 30, "max-minutes": 5 },
+    task: "File the mail.",
+  });
+  // Each changed setting's lines differ, and the cron lines stand where every stood.
+  const lines = (text: string) => text.split("\n");
+  expect(lines(changed).slice(0, 5)).toEqual([
+    "---",
+    "cron:",
+    '  - "0 7 * * 1-5"',
+    '  - "0 12 * * 6"',
+    "gate:",
+  ]);
+  expect(routineForm(changed)).toMatchObject({
+    every: null,
+    cron: ["0 7 * * 1-5", "0 12 * * 6"],
+    profile: "codex",
+    model: "opus",
+    effort: null,
+    task: "File the mail.",
+  });
+  expect(routineForm(changed).limits).toEqual({
+    ...form.limits,
+    "runs-per-day": 30,
+    "max-minutes": 5,
+  });
+  const kept = (text: string) => {
+    const { gate, may, tell, keep } = parseRoutine(text).settings;
+    return { gate, may, tell, keep };
+  };
+  expect(kept(changed)).toEqual(kept(MAIL_FILER));
+  // Only the lines of those settings moved.
+  const gone = lines(MAIL_FILER).filter((l) => !lines(changed).includes(l));
+  expect(gone.map((l) => l.trim().split(":")[0]).slice(0, 6)).toEqual([
+    "every",
+    "profile",
+    "model",
+    "effort",
+    "max-minutes",
+    "runs-per-day",
+  ]);
+
+  // Back to every: late goes with the cron lines, and a deadline brings once.
+  const clock = `---
+cron: "0 7 * * *"  # each morning
+late: 2h
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 2 # low
+---
+
+Say hello.
+`;
+  const once = withRoutineChange(clock, {
+    every: "1d",
+    cron: [],
+    by: "2099-01-01 08:00",
+    limits: { "runs-per-day": 3 },
+    model: "haiku",
+  });
+  expect(once).toBe(`---
+every: 1d
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 3 # low
+once: true
+by: "2099-01-01 08:00"
+run:
+  model: haiku
+---
+
+Say hello.
+`);
+  // Without the deadline and the model, their lines and the empty run go.
+  expect(withRoutineChange(once, { by: null, model: null })).toBe(`---
+every: 1d
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 3 # low
+---
+
+Say hello.
+`);
+
+  // Settings on one line are for a hand.
+  const flow = "---\nevery: 1h\nrun: {model: sonnet}\n---\n\nSay hello.\n";
+  expect(() => withRoutineChange(flow, { model: "opus" })).toThrow(
+    "ROUTINE.md cannot take the change (run is written on one line: write it as a block): change the file by hand, or with the routine's keeper",
+  );
+  expect(() => withRoutineChange(flow, { every: "5s", cron: [] })).toThrow(
+    "ROUTINE.md cannot take the change (line 2: every is a minute or longer)",
+  );
+});
+
+test("a change of a routine's sandbox entry moves its lines only", () => {
+  const text = `# who reaches what
+mail-filer:
+  sandbox: off
+hn:
+  # the API
+  domains:
+    - hn.algolia.com
+  write: [~/notes]
+`;
+  // Into the sandbox: the line goes, and with it the entry that it leaves empty.
+  expect(withSandboxSettings(text, "mail-filer", true, [])).toBe(
+    text.replace("mail-filer:\n  sandbox: off\n", ""),
+  );
+  const hosts = withSandboxSettings(text, "hn", false, ["a.example.com"]);
+  expect(hosts).toBe(`# who reaches what
+mail-filer:
+  sandbox: off
+hn:
+  # the API
+  domains: [a.example.com]
+  write: [~/notes]
+  sandbox: off
+`);
+  expect(parseSandbox(hosts).hn).toEqual({
+    sandbox: false,
+    write: ["~/notes"],
+    domains: ["a.example.com"],
+  });
+  // A routine without an entry gets one, also in a file that does not exist.
+  expect(withSandboxSettings("", "fresh", true, ["a.example.com"])).toBe(
+    "fresh:\n  domains: [a.example.com]\n",
+  );
+  expect(withSandboxSettings(text, "fresh", true, [])).toBe(text);
+  expect(() =>
+    withSandboxSettings("hn: {sandbox: off}\n", "hn", true, []),
+  ).toThrow(
+    "ama cannot change the entry hn of SANDBOX.yaml (hn is written on one line: write it as a block): change it by hand, and commit it with ama routine commit hn --sandbox",
+  );
 });
 
 test("a test's session never falls back to the repo that Syncthing carries", () => {
