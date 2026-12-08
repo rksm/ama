@@ -220,15 +220,29 @@ function lateText(ms: number): string {
 }
 
 /**
- * Why a once routine ends after `run` closed, or null when it waits on:
- * its deadline's run ends it, and any other run whose verdict is not quiet
- * (S12, S15).
+ * Why a once routine ends after its run `run` closed, or null when it
+ * waits on: its deadline's run ends it, and any other run whose verdict is
+ * not quiet (S12, S15). A run that a pause stopped ends nothing.
  */
 export function onceEnd(run: RoutineRun): string | null {
+  if (!run.endsOnce) return null;
   if (run.events.some((e) => e.source === "deadline"))
     return `its deadline's run ${run.n} ended ${run.verdict}`;
   if (run.verdict === "quiet") return null;
   return `run ${run.n} ended ${run.verdict}`;
+}
+
+/**
+ * The first check of a routine that turns on, also again after its end:
+ * now for `every`, a cron routine's next time from now on, and none for a
+ * routine without either.
+ */
+export function firstCheck(
+  settings: Schedule | null,
+  now: number,
+): number | null {
+  if (settings?.cron) return cronNext(settings.cron, settings.tz, now - 1);
+  return settings?.every === null ? null : now;
 }
 
 /** Whether a deadline's event waits among the events: no batch holds it. */

@@ -389,6 +389,8 @@ export async function sendDigest(
     // Silent and paused routines send no external notifications, digests too.
     if (isSilent(record, now) || isPaused(record, now)) continue;
     routines.push({ name, state });
+    // An ended routine's held messages still go, at the others' time.
+    if (record?.ended) continue;
     // As the tick reads the settings: as of the repo's last commit (P27).
     const { settings } = await readRoutineAtHead(m.repo, name, m.env);
     if (settings?.tell.at !== "digest") continue;

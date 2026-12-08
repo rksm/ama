@@ -74,7 +74,7 @@ import {
   stagedRoutineError,
   withMayCommands,
 } from "./files.ts";
-import { afterPause } from "./gate.ts";
+import { afterPause, firstCheck } from "./gate.ts";
 import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
 import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
 import {
@@ -106,7 +106,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { stopRun } from "./runs.ts";
-import { cronNext, machineZone, nextCronTimes } from "./schedule.ts";
+import { machineZone, nextCronTimes } from "./schedule.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -723,6 +723,8 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "silent", (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.silent = { since: now, until };
       record.paused = null;
       const span =
@@ -741,6 +743,8 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "pause", async (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.paused = { since: now, until };
       record.silent = null;
       await stopListener(m.session, name, ctx.state, m.env);
@@ -766,31 +770,28 @@ const COMMANDS: Record<string, Command> = {
         },
       );
     return change(m, name, "resume", async (r, now) => {
-      if (r.ended) {
-        const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+      const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+      const wasEnded = r.ended != null;
+      const wasPaused = r.paused !== null;
+      const wasSilent = r.silent != null;
+      if (!wasEnded && !wasPaused && !wasSilent)
+        throw new Error(`${name} is not paused or silent`);
+      if (wasEnded) {
         const refused = deadlineRefusal(name, settings, now);
         if (refused) throw new Error(refused);
         r.ended = null;
-        r.paused = null;
-        r.silent = null;
-        r.nextCheck = now;
-        return `Turned ${name} on again.`;
-      }
-      const wasPaused = r.paused !== null;
-      const wasSilent = r.silent != null;
-      if (!wasPaused && !wasSilent)
-        throw new Error(`${name} is not paused or silent`);
+        r.nextCheck = firstCheck(settings, now);
+      } else if (wasPaused)
+        r.nextCheck = afterPause(r.nextCheck, settings, now);
       r.paused = null;
       r.silent = null;
-      if (wasPaused)
-        r.nextCheck = afterPause(
-          r.nextCheck,
-          (await readRoutineAtHead(m.repo, name, m.env)).settings,
-          now,
-        );
-      const from = wasSilent ? "silent mode" : "the pause";
+      const from = wasEnded
+        ? "its end"
+        : wasSilent
+          ? "silent mode"
+          : "the pause";
       if (!values.skip)
-        return `Resumed, and catches up on the events kept during ${from}.`;
+        return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and catches up on the events kept during ${from}.`;
       const dropped = [...r.pending, ...r.waiting].map((e) => ({
         ...e,
         at: now,
@@ -802,7 +803,7 @@ const COMMANDS: Record<string, Command> = {
       // The inbox's events have not passed the gate, so they leave no event line.
       const inbox = await takeInbox(ctx.state);
       await dropTaken(ctx.state);
-      return `Resumed, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
+      return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
     });
   },
 
@@ -1616,12 +1617,7 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
       trial: { since: now },
       paused: null,
-      // A cron routine looks for its times from now on.
-      nextCheck: read.settings?.cron
-        ? cronNext(read.settings.cron, read.settings.tz, now - 1)
-        : read.settings?.every === null
-          ? null
-          : now,
+      nextCheck: firstCheck(read.settings, now),
       lastCheck: null,
       failures: 0,
       broken: null,

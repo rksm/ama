@@ -400,6 +400,14 @@ export function clearApprover(view: RoutineView, signal: AbortSignal): void {
 
 export function runNow(view: RoutineView, signal: AbortSignal): void {
   if (!isOn(view, signal)) return;
+  if (view.record?.ended) {
+    echo(
+      `${view.name} ended: give it a new by:, and turn it on`,
+      false,
+      signal,
+    );
+    return;
+  }
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
 }
 

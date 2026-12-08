@@ -74,6 +74,8 @@ export function batchNote(view: RoutineView, now: number): string | null {
   const first = r?.waiting[0];
   const batch = view.settings?.gate.batch ?? 0;
   if (view.state !== "on" || !r || r.openRun !== null || !first) return null;
+  // No batch holds a deadline's event (tick.ts, whyWait).
+  if (r.waiting.some((e) => e.source === "deadline")) return null;
   const until = first.at + batch;
   if (until <= now) return null;
   const n = r.waiting.length;
@@ -200,7 +202,8 @@ export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
   const parts = [schedule(s)];
-  if (s.once) parts.push("once");
+  // by goes with once only (files.ts).
+  if (s.once) parts.push(byText(view) ? `once by ${byText(view)}` : "once");
   if (s.gate.triage) parts.push("triage");
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
@@ -364,7 +367,9 @@ export function next(view: RoutineView, now: number): string {
     !view.settings ||
     (view.settings.every === null && !view.settings.cron)
   )
-    return "on events";
+    return view.settings?.by != null
+      ? `deadline ${clock(view.settings.by, now)}`
+      : "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);
 }

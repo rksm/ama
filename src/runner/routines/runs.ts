@@ -40,6 +40,7 @@ import {
   RUN_WRITABLE_ENTRIES,
   stagedRoutineError,
 } from "./files.ts";
+import { onceEnd } from "./gate.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
 import { unknownOfRun, writeActionsView } from "./once.ts";
 import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
@@ -116,6 +117,7 @@ export async function startRun(
     askedSeq: null,
     commit: null,
     forgotten: null,
+    ...(settings.once && { endsOnce: true }),
   };
   await writeRun(ctx.state, run);
   // The one folder outside its own that the run writes (P26), with the
@@ -162,6 +164,8 @@ export async function stopRun(
   }
   const quiet: Seams = { ...seams, tell: async () => {} };
   if (run.verdict === null || run.verdict === "needs-you") {
+    // Robert's pause, not the run, ends it: its once routine waits on.
+    run.endsOnce = undefined;
     await setVerdict(
       ctx,
       run,
@@ -181,9 +185,28 @@ export async function stopRun(
   } else {
     const done = await finishRun(ctx, run, quiet, now);
     await writeRun(ctx.state, run);
-    if (done) record.openRun = null;
+    if (done) Object.assign(record, await afterRun(ctx, record, run, now));
   }
   return n;
+}
+
+/**
+ * The record once its open run `run` closed: no open run, and its once
+ * routine ended when the run ends it (onceEnd), with the log book's entry.
+ * A crash before the record's write may add the entry twice.
+ */
+async function afterRun(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  run: RoutineRun,
+  now: number,
+): Promise<RoutineRecord> {
+  const reason = record.ended ? null : onceEnd(run);
+  if (!reason) return { ...record, openRun: null };
+  await addLog(ctx.state, [
+    { at: now, routine: ctx.name, kind: "ended", reason },
+  ]);
+  return { ...record, openRun: null, ended: { at: now, reason } };
 }
 
 /**
@@ -220,7 +243,7 @@ export async function lookAtRun(
       now,
       held,
     );
-    return done ? { ...record, openRun: null } : record;
+    return done ? await afterRun(ctx, record, run, now) : record;
   } finally {
     // Also after a problem: the run's file keeps what the outbox gave.
     await writeRun(ctx.state, run);

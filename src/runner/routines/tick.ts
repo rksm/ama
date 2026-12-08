@@ -73,7 +73,6 @@ import {
   deadlineWaits,
   dueCheck,
   type GateItem,
-  onceEnd,
   replanned,
   scheduleEvent,
   sortEvents,
@@ -101,7 +100,6 @@ import {
   LOG,
   listRecords,
   readRoutineRecord,
-  readRun,
   readRuns,
   readSeen,
   routineStateDir,
@@ -336,11 +334,6 @@ async function tickOn(
   const name = ctx.name;
   let record = first;
   const now = Date.now();
-  // An ended once routine waits for Robert to turn it on again (S13).
-  if (record.ended) {
-    await seams.stopListener(ctx);
-    return;
-  }
   // The routine as of the repo's last commit (P27): its settings, and the
   // copy of its scripts, which run there with the working folder's path.
   const { settings, error } = await readRoutineAtHead(m.repo, name, ctx.env);
@@ -381,23 +374,19 @@ async function tickOn(
   } catch (err) {
     ctx.problems.push(`run ${record.openRun}: ${errorMessage(err)}`);
   }
-  // A once routine ends after a run that is not quiet, and after its
-  // deadline's run (S12, S15). Not while paused: the pause stopped the run.
-  const closed = record.openRun === null ? first.openRun : null;
-  const end =
-    settings?.once && closed !== null && !paused
-      ? await readRun(ctx.state, closed).then((r) => r && onceEnd(r))
-      : null;
-  if (end) {
-    record.ended = { at: now, reason: end };
-    await addLog(ctx.state, [
-      { at: now, routine: name, kind: "ended", reason: end },
-    ]);
+  await fromBook();
+  // An ended once routine waits for Robert to turn it on again (S13): no
+  // listener, check, or run. Its newest run's cost still counts, and keep
+  // still forgets its runs' agents.
+  if (record.ended) {
     await seams.stopListener(ctx);
+    if (settings) {
+      record = await checkLimits(ctx, record, settings, now);
+      await forgetRuns(ctx, settings, record, now);
+    }
     await writeRoutineRecord(ctx.state, record);
     return;
   }
-  await fromBook();
   if (!settings) {
     // A file that does not parse stops the checks: the routine shows as broken with the file's error.
     ctx.problems.push(`the last commit's ${error}`);
@@ -638,6 +627,19 @@ async function tickOn(
     if (manual)
       passed.push({ ...manual, fate: { kind: "waits", label: null } });
   }
+  // A deadline's event whose by: changed since it came goes.
+  const moved = record.waiting.filter(
+    (e) => e.source === "deadline" && e.planned !== settings.by,
+  );
+  if (moved.length > 0) {
+    record.waiting = record.waiting.filter((e) => !moved.includes(e));
+    decided.push(
+      ...moved.map((e) => ({
+        ...e,
+        fate: { kind: "dropped" as const, reason: "its by: changed" },
+      })),
+    );
+  }
   // A once routine's deadline wakes one run past the triage, however late
   // (S15, S17). A run that is open goes first; it may end the routine.
   if (
@@ -729,15 +731,24 @@ async function tickOn(
     );
   }
 
+  await forgetRuns(ctx, settings, record, now);
+}
+
+/** Forgets the agents of the routine's closed runs that keep lets go (D24). */
+async function forgetRuns(
+  ctx: RoutineContext,
+  settings: RoutineSettings,
+  record: RoutineRecord,
+  now: number,
+): Promise<void> {
   // lessismore: reads every run's file at each tick of a routine with
   // keep. Revisit when a routine has thousands of runs.
-  if (Object.keys(settings.keep).length > 0) {
-    // The agents of the runs from before a move stay on their machine.
-    const own = (await readRuns(ctx.state, Infinity)).filter(
-      (r) => runMachine(record, r.n) === null,
-    );
-    await forgetOldRuns(ctx, settings, own, now);
-  }
+  if (Object.keys(settings.keep).length === 0) return;
+  // The agents of the runs from before a move stay on their machine.
+  const own = (await readRuns(ctx.state, Infinity)).filter(
+    (r) => runMachine(record, r.n) === null,
+  );
+  await forgetOldRuns(ctx, settings, own, now);
 }
 
 /** The schedule of a routine as the record keeps it, to see a change. */

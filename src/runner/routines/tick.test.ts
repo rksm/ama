@@ -466,6 +466,7 @@ test("a once routine waits on after a quiet run, ends after another, and turns o
       n,
       agent: `bike-watch-r${n}`,
       verdict,
+      endsOnce: true,
       line: "",
       events: deadline ? [{ id: "deadline-x", source: "deadline" }] : [],
     } as unknown as RoutineRun);
@@ -552,6 +553,15 @@ test("at its deadline a once routine gets one run with a deadline event, after t
     // The next tick adds no second one.
     await tickRoutine(m, "bike-watch", seams);
     expect((await record()).waiting.length).toBe(1);
+    // A later by: drops the event of the deadline that it replaced.
+    const file = join(m.repo, "bike-watch", "ROUTINE.md");
+    await writeFile(
+      file,
+      (await Bun.file(file).text()).replace("12:00", "18:00"),
+    );
+    await git(m.repo, ["commit", "-qam", "later"], m.env);
+    await tickRoutine(m, "bike-watch", seams);
+    expect((await record()).waiting).toEqual([]);
   } finally {
     setSystemTime();
   }

@@ -515,6 +515,13 @@ export interface RoutineRun {
    * run again: its commit then shows as "Learned". Absent before one.
    */
   correction?: string;
+  /**
+   * Whether the run's end ends its once routine (SCHEDULES.org, step 2):
+   * set at the start of a once routine's run, so a ROUTINE.md that does
+   * not parse later changes nothing, and cleared when a pause stops the
+   * run. Absent for another routine's run.
+   */
+  endsOnce?: boolean;
 }
 
 /** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
