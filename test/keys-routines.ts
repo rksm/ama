@@ -937,6 +937,20 @@ test("a start from a schedule shows each constraint with its way out, keeps a re
   expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
   expect(await js<boolean>(`${part('[name="sandbox"]')}.disabled`)).toBe(true);
   expect(await value("model")).toBe("");
+  // The routines' own lean profiles come first, and Codex's is as codex here.
+  expect(
+    await js<string[]>(
+      `[...${part('[name="profile"]')}.options].slice(0, 2).map((o) => o.textContent)`,
+    ),
+  ).toEqual(["lean (Claude Code)", "lean (Codex)"]);
+  await fill("profile", "routine-codex");
+  expect(await js<string>(`${part("[data-harness]")}.textContent`)).toContain(
+    "a run on codex starts outside it",
+  );
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toContain(
+    "Each run is on lean Codex, outside the sandbox",
+  );
   await fill("profile", "");
   expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(true);
   expect(await value("model")).toBe("sonnet");

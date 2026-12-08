@@ -32,6 +32,7 @@ import {
   formChanges,
   formDelta,
   HOST_NAME,
+  LEAN_PROFILES,
   ROUTINE_LIMITS,
   type RoutineForm,
   type RoutineLimit,
@@ -127,7 +128,7 @@ const startDialog = dialog(
         <label class="rs-under"><select name="effort"></select><span>effort</span></label>
         <datalist id="rs-models"></datalist>
       </div>
-      <p class="rs-hint">A profile of config.yaml, as an agent's. The lean one is the routines' own: Claude Code without your CLAUDE.md, skills, plugins, hooks, and MCP servers, so a run costs less.</p>
+      <p class="rs-hint">A profile of config.yaml, as an agent's. The lean ones are the routines' own: Claude Code or Codex without your instructions file, skills, plugins, hooks, and MCP servers, so a run costs less.</p>
       <p class="rs-warn" data-harness hidden></p>
     </div>
     <span id="rs-limits">Limits</span>
@@ -176,12 +177,44 @@ const startWay = () =>
 /** The routines' own lean profile (D21), which a run gets without a profile's name. */
 const LEAN = "";
 
-/** The harness of the form's profile: the lean profile's is Claude Code. */
+/** The lean profiles' names in the form, by their names in ROUTINE.md. */
+const LEAN_LABELS: Record<keyof typeof LEAN_PROFILES, string> = {
+  routine: "lean (Claude Code)",
+  "routine-codex": "lean (Codex)",
+};
+
+/** A profile of config.yaml goes over a lean one of its name, as on the machine. */
+const profileHarness = (profile: string): string | undefined =>
+  store.config?.profiles[profile]?.harness ??
+  (Object.hasOwn(LEAN_PROFILES, profile)
+    ? LEAN_PROFILES[profile as keyof typeof LEAN_PROFILES]
+    : undefined);
+
+/** The harness of the form's profile: the default lean profile's is Claude Code. */
 function startHarness(): string {
-  const profile = startText("profile");
-  return profile === LEAN
-    ? "claude"
-    : (store.config?.profiles[profile]?.harness ?? "claude");
+  return profileHarness(startText("profile") || "routine") ?? "claude";
+}
+
+/**
+ * Fills the profile's choices: the lean ones first, then config.yaml's,
+ * each with its harness where the name does not say it, and `also`, a
+ * routine's profile that this dashboard's config.yaml may lack.
+ */
+function showProfiles(also: string = LEAN): void {
+  const own = Object.keys(store.config?.profiles ?? {});
+  const names = [...new Set([...own, ...(also === LEAN ? [] : [also])])].filter(
+    (name) => !Object.hasOwn(LEAN_LABELS, name),
+  );
+  field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
+    ...Object.entries(LEAN_LABELS).map(
+      ([name, label]) =>
+        `<option value="${name === "routine" ? LEAN : name}">${label}</option>`,
+    ),
+    ...names.map((name) => {
+      const harness = profileHarness(name) ?? name;
+      return `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`;
+    }),
+  ].join("");
 }
 
 /** The model and the effort that the form gave by itself last, which a change of the harness may replace; what he typed stays. */
@@ -296,7 +329,12 @@ function showStart(): void {
     way: startWay(),
     schedule: startText("schedule"),
     by: startText("by"),
-    profile: startText("profile") || "lean Claude Code",
+    profile:
+      startText("profile") === LEAN
+        ? "lean Claude Code"
+        : startText("profile") === "routine-codex"
+          ? "lean Codex"
+          : startText("profile"),
     model: startText("model"),
     effort: startText("effort"),
     sandbox: sandbox.checked,
@@ -417,15 +455,7 @@ export function askStartRoutine(show: (address: string) => void): void {
         `<option value="${esc(m.label)}">${esc(m.label)}${m.status === "online" ? "" : ` (${esc(m.status)})`}</option>`,
     )
     .join("");
-  // The lean profile first, then config.yaml's, each with its harness
-  // where the name does not say it.
-  field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
-    `<option value="${LEAN}">lean (Claude Code)</option>`,
-    ...Object.entries(store.config?.profiles ?? {}).map(
-      ([name, { harness }]) =>
-        `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
-    ),
-  ].join("");
+  showProfiles();
   showMode(null);
   for (const text of ["name", "task", "schedule", "by", "domains"])
     field<HTMLInputElement>(startDialog, text).value = "";
@@ -526,17 +556,7 @@ export function changeRoutine(view: RoutineView, signal: AbortSignal): void {
   field<HTMLSelectElement>(startDialog, "machine").innerHTML =
     `<option>${esc(view.machine)}</option>`;
   const profile = form.profile ?? LEAN;
-  // Its profile shows also when this dashboard's config.yaml has none of the name.
-  field<HTMLSelectElement>(startDialog, "profile").innerHTML = [
-    `<option value="${LEAN}">lean (Claude Code)</option>`,
-    ...Object.entries({
-      ...(profile !== LEAN && { [profile]: { harness: profile } }),
-      ...store.config?.profiles,
-    }).map(
-      ([name, { harness }]) =>
-        `<option value="${esc(name)}">${esc(name === harness ? name : `${name} (${harness})`)}</option>`,
-    ),
-  ].join("");
+  showProfiles(profile);
   const values: Record<string, string> = {
     name: view.name,
     task: form.task,

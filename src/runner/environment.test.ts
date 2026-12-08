@@ -35,7 +35,12 @@ async function setup(
   const result = await harnessSetup({
     cwd: dir,
     unitEnv: { PATH: bin, ...unitEnv },
-    harness: name === "routine" ? "claude" : "fake",
+    harness:
+      name === "routine"
+        ? "claude"
+        : name === "routine-codex"
+          ? "codex"
+          : "fake",
     profile: {
       name,
       command: "direnv",
@@ -93,11 +98,15 @@ test("an .envrc that is not allowed fails with the reason", async () => {
   );
 });
 
-test("the routine runs' lean profile gets a bare config folder in ama's state folder", async () => {
+test("the routine runs' lean profiles each get a bare config folder in ama's state folder", async () => {
   const state = join(dir, "state");
   const { env } = await setup({}, { AMA_STATE_DIR: state }, "routine");
   expect(env.CLAUDE_CONFIG_DIR).toBe(join(state, "routine-claude"));
   expect(await readdir(join(state, "routine-claude"))).toEqual([]);
+  const codex = await setup({}, { AMA_STATE_DIR: state }, "routine-codex");
+  expect(codex.env.CODEX_HOME).toBe(join(state, "routine-codex"));
+  expect(codex.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  expect(await readdir(join(state, "routine-codex"))).toEqual([]);
 });
 
 test("a command that is not in the unit's PATH fails", async () => {

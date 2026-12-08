@@ -137,6 +137,17 @@ export interface RoutineForm {
   domains: string[];
 }
 
+/**
+ * The routines' own lean profiles, each with its harness (D21, D71): every
+ * machine has them without a line in config.yaml, and each runs its harness
+ * with a bare config folder. A run whose ROUTINE.md names no profile gets
+ * `routine`.
+ */
+export const LEAN_PROFILES = {
+  routine: "claude",
+  "routine-codex": "codex",
+} as const;
+
 /** One word of ROUTINE.md's settings, which adds no line to them. */
 export const SETTING_WORD = /^[\w.:/+-]+$/;
 /** A host's plain name. A wildcard goes into SANDBOX.yaml by hand. */
