@@ -201,10 +201,12 @@ export class Cleaner {
     this.mark(p.key, { checking: true, error: null });
     let error: string | null = null;
     try {
-      if ((await this.isDone(p, abort.signal)) && this.pending.get(id) === p) {
-        await this.close(p);
+      if (
+        (await this.isDone(p, abort.signal)) &&
+        this.pending.get(id) === p &&
+        (await this.close(p))
+      )
         return;
-      }
     } catch (err) {
       error = errorMessage(err);
     }
@@ -245,13 +247,23 @@ export class Cleaner {
   /**
    * Cancels the agent's waits, which a close-and-cleanup ends (S22), and
    * closes the agent through its runner. An agent is its ID for life, so
-   * this needs no check.
+   * this needs no check. Returns false when the cleanup was cancelled or the
+   * agent got work during the cancel of its waits.
    */
-  private async close(p: Pending): Promise<void> {
+  private async close(p: Pending): Promise<boolean> {
     const machine = this.machines.get(p.target.id);
     if (!machine) throw new Error("the machine has no client");
-    if (this.store.agent(p.target.id, p.pane)?.record.runner.waits?.length)
+    const record = this.store.agent(p.target.id, p.pane)?.record;
+    if (record?.runner.waits?.length) {
       await machine.run(["wait", "cancel", "--agent", p.pane]);
+      // Cancelled, or the agent got work, during the cancel.
+      const now = this.store.agent(p.target.id, p.pane)?.record;
+      if (
+        this.pending.get(`${p.target.id} ${p.pane}`) !== p ||
+        now?.seq !== record.seq
+      )
+        return false;
+    }
     const answer = await machine.call(p.pane, {
       type: "close",
       id: crypto.randomUUID(),
@@ -259,5 +271,6 @@ export class Cleaner {
     });
     if (!answer.ok) throw new Error(`${answer.message ?? answer.error}`);
     this.drop(`${p.target.id} ${p.pane}`);
+    return true;
   }
 }

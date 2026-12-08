@@ -201,8 +201,12 @@ export function followMachine(
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
     // A wait resumes its agent in its folder: the folder stays while the
-    // agent has one, and goes at the watch's line after the last.
-    if (record.waits?.length) return;
+    // agent has one, and goes at the watch's line after the last, or at a
+    // forget.
+    if (!record.waits?.length) removeFolder(record);
+  };
+  /** Removes the folder of a closed scratch agent or merged meta agent. */
+  const removeFolder = (record: Pick<AgentRecord, "id" | "cwd" | "closed">) => {
     const { metaRepo, scratchDir } = store.getConfig();
     if (target.ssh === null && metaRepo)
       void removeMetaWorktree(metaRepo, record, process.env);
@@ -311,13 +315,22 @@ export function followMachine(
           unreadable.set(event.id, event.reason);
           showProblems();
           return apply();
-        case "agent-gone":
+        case "agent-gone": {
           // A forget, also by another dashboard.
           if (unreadable.delete(event.id)) showProblems();
           records.delete(event.id);
           for (const gone of listings) gone.add(event.id);
+          // The folder that stayed for the closed agent's waits goes with it.
+          const kept = closed.find(target.id, event.id)?.record;
+          if (kept?.cwd && kept.runner.waits?.length)
+            removeFolder({
+              id: event.id,
+              cwd: kept.cwd,
+              closed: kept.runner.closed,
+            });
           closed.forget(target.id, event.id);
           return apply();
+        }
         case "workspace":
           workspaces.set(event.workspace.id, event.workspace);
           return apply();
