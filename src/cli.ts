@@ -1370,7 +1370,7 @@ function nextCell(agent: AgentJson, now: number): string {
   for (const file of agent.files) parts.push(`\`${file}\``);
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);
-  for (const wait of agent.waits) parts.push(`(${waitLine(wait, now)})`);
+  for (const wait of agent.waits ?? []) parts.push(`(${waitLine(wait, now)})`);
   return parts.join(" ");
 }
 
@@ -1449,7 +1449,7 @@ export function closedMarkdown(
       for (const link of e.links) next.push(`[${link.label}](${link.url})`);
       for (const file of e.files) next.push(`\`${file}\``);
       if (e.outdated) next.push("(outdated)");
-      for (const wait of e.waits) next.push(`(${waitLine(wait, now)})`);
+      for (const wait of e.waits ?? []) next.push(`(${waitLine(wait, now)})`);
       const row = [
         `${time}, ${e.reason}`,
         [e.machine, e.workspaceLabel].filter(Boolean).join(" · "),

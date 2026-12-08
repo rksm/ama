@@ -200,6 +200,9 @@ export function followMachine(
       agentOf(record),
       workspaces.get(record.workspace.id)?.name ?? record.workspace.name,
     );
+    // A wait resumes its agent in its folder: the folder stays while the
+    // agent has one, and goes at the watch's line after the last.
+    if (record.waits?.length) return;
     const { metaRepo, scratchDir } = store.getConfig();
     if (target.ssh === null && metaRepo)
       void removeMetaWorktree(metaRepo, record, process.env);

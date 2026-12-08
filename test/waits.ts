@@ -23,7 +23,7 @@ import { readWaits, waitsDir } from "../src/runner/waits.ts";
 
 const MAIN = new URL("../src/main.ts", import.meta.url).pathname;
 const root = await mkdtemp(join(tmpdir(), "ama-waits-"));
-const session = `ama-test-${process.pid}-1`;
+const session = `ama-test-${process.pid}-2`;
 const config = join(root, "config.yaml");
 await writeFile(
   config,

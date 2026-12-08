@@ -7108,14 +7108,16 @@ export function openConversation(
             if (yes) void cancelWait(only);
           });
         else
-          showMenu(
-            byId("waits"),
-            waits.map((w) => ({
-              label: waitLine(w, now),
-              title: waitTitle(w, now),
-              run: () => void cancelWait(w),
-            })),
-            { note: "Cancel which wait?" },
+          toggleMenu("waits", () =>
+            showMenu(
+              byId("waits"),
+              waits.map((w) => ({
+                label: waitLine(w, now),
+                title: waitTitle(w, now),
+                run: () => void cancelWait(w),
+              })),
+              { note: "Cancel which wait?" },
+            ),
           );
       },
       "edit-block": () => onPinned(openEditor),
