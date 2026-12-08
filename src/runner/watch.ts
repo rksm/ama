@@ -241,8 +241,11 @@ export async function watch(
       died = await checkLives();
       checked = Date.now();
     }
-    const { changed, gone } = await lookAtAgents();
+    // The waits first: the tick resumes an agent before it removes the
+    // wait, so a wait that went never shows with the record of before, as
+    // closed without waits (which would remove a scratch agent's folder).
     const waited = await lookAtWaits();
+    const { changed, gone } = await lookAtAgents();
     for (const id of new Set([...died, ...changed, ...waited])) {
       const seen = agents.get(id);
       const bad = unreadable.get(id);

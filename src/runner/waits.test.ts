@@ -9,6 +9,7 @@ import {
   runWaitCheck,
   type StoredWait,
   tickWaits,
+  WAIT_SEAMS,
   type WaitSeams,
   waitCommand,
   waitsDir,
@@ -184,6 +185,12 @@ test("ama wait refuses what the spec refuses", async () => {
     },
   });
   expect(await waitCommand(["--by", "1h", "t"], env)).toBe(1);
+  // A closed agent, as for a shell that outlived it.
+  await writeAgent({
+    activity: "closed",
+    closed: { at: 1, by: "request", reason: "", turn: false, call: null },
+  });
+  expect(await waitCommand(["--by", "1h", "t"], env)).toBe(1);
   // A Codex agent in a mode with a sandbox; full-access has none.
   await writeAgent({ harness: "codex", permissionMode: "auto" });
   expect(await waitCommand(["--by", "1h", "t"], env)).toBe(1);
@@ -335,6 +342,18 @@ test("one agent's waits resume it one after another, and a cancel stops a fired 
   expect(most).toBe(1);
   expect(seams.prompts.map((p) => p.id.split(" ")[1])).toEqual(["w1", "w2"]);
   expect(await readWaits(SESSION, env)).toEqual([]);
+});
+
+test("a prompt to an agent without a runner has an open outcome, which keeps the try", async () => {
+  // A refusal would make the next tick send a new try, and so a second
+  // prompt when an earlier try reached the runner.
+  await expect(
+    WAIT_SEAMS.prompt(SESSION, "a1", env, {
+      id: "wait w1 1",
+      at: 1,
+      text: "t",
+    }),
+  ).rejects.toThrow("is not open");
 });
 
 test("a wait whose agent is gone goes", async () => {

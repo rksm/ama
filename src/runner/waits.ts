@@ -368,6 +368,7 @@ function setRefusal(
   env: Env,
 ): string | null {
   if (!record) return `no agent ${agent} in the session ${session}`;
+  if (record.closed) return `the agent ${agent} is closed`;
   if (record.routine || env.AMA_ROUTINE_OUTBOX)
     return "a run of a routine cannot set a wait: the tick runs a wait's check outside every sandbox. Use a once routine instead";
   if (record.guard)
@@ -499,6 +500,7 @@ export const WAIT_SEAMS: WaitSeams = {
   async prompt(session, agent, env, { id, at, text }) {
     // A runner that hangs must not hold up the tick; the socket's end
     // comes with the tick's.
+    let timer: Timer | undefined;
     const answer = await Promise.race([
       send(sessionPaths(session, env), agent, {
         id,
@@ -508,13 +510,21 @@ export const WAIT_SEAMS: WaitSeams = {
         mode: "queue",
         images: [],
       }),
-      Bun.sleep(PROMPT_MS).then(() => {
-        throw new Error(`the runner gave no answer in ${PROMPT_MS / 1000} s`);
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(`the runner gave no answer in ${PROMPT_MS / 1000} s`),
+            ),
+          PROMPT_MS,
+        );
       }),
-    ]);
-    return answer.ok
-      ? null
-      : `the prompt failed: ${String(answer.message ?? answer.error)}`;
+    ]).finally(() => clearTimeout(timer));
+    const failed = `the prompt failed: ${String(answer.message ?? answer.error)}`;
+    if (answer.ok) return null;
+    // No runner answered, so its answer to an earlier try may stand.
+    if (answer.error === "not_open") throw new Error(failed);
+    return failed;
   },
   check: (command, cwd, env) => runWaitCheck(command, cwd, env),
 };
@@ -538,6 +548,13 @@ export async function tickWaits(
     [...agents.values()].map(async (own) => {
       const lines: string[] = [];
       for (const w of own) {
+        // Cancelled while an earlier wait of its agent ran.
+        if (
+          !(await Bun.file(
+            join(waitsDir(session, env), `${w.id}.json`),
+          ).exists())
+        )
+          continue;
         const line = await tickWait(session, env, seams, w).catch((err) => {
           const line = `wait ${w.id} of ${w.agent}: ${errorMessage(err)}`;
           say(env, line, true);
