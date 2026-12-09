@@ -30,7 +30,7 @@ Ask with your harness's question tool, such as AskUserQuestion in Claude Code: a
 - `ROUTINE.md`: YAML settings between `---` lines, then the instructions for a run. A run reads them first.
 - `watch`: the watch script, any executable file. The tick runs it at each check.
 - `listen`: a program that runs all the time, for events that should not wait for a check.
-- `memory.md`: what runs learned. Runs add rules to it.
+- `memory.md`: what runs learned. Runs add rules to it. Put in rules and lasting facts, never snapshots such as open pull requests or what merged lately. A fact that ages carries "(as of DATE)", and a rule from Robert's words "(Robert, DATE)". Now and then ama tidies it shorter, and never changes a line of Robert's without asking him.
 - `notes/`: a run's own working files.
 - `test-events.jsonl`: your test events.
 
@@ -152,7 +152,7 @@ A run cannot change a script itself: its request goes to the routine's approver,
 
 ## A correction
 
-Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". When the fault taught you a lesson beyond this routine, save it. Before you close, tell Robert in one or two lines what you changed.
+Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. A rule from Robert's line goes into `memory.md` marked "(Robert, DATE)", in place of the rule that it corrects. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". When the fault taught you a lesson beyond this routine, save it. Before you close, tell Robert in one or two lines what you changed.
 
 ## Lessons for later keepers
 
