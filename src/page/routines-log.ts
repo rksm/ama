@@ -15,14 +15,15 @@
 // none of every routine. On a phone it shows what waits for Robert first.
 //
 // A run's question shows its answers in place, and a script change that
-// waits shows the approver's verdict, its diff, and apply and reject. An
-// outside action of unknown outcome asks whether it happened (P8). A
-// day's quiet work is one grey line. A result has "open run", and "wrong",
-// the correction's form with its three targets (routines-forms.ts, D7). A
-// change of the routine's folder, such as "Learned" after a correction,
-// shows its diff and an undo. The entries that were new when the view
-// showed them keep their dot, while the view tells the server that Robert
-// read them.
+// waits shows the approver's verdict, its diff, and apply and reject, as a
+// tidy of memory.md that waits shows why it asks (D75). An outside action
+// of unknown outcome asks whether it happened (P8). A day's quiet work is
+// one grey line. A result has "open run", and "wrong", the correction's
+// form with its three targets (routines-forms.ts, D7). A change of the
+// routine's folder, such as "Learned" after a correction or "Tidied
+// memory", shows its diff and an undo. The entries that were new when the
+// view showed them keep their dot, while the view tells the server that
+// Robert read them.
 //
 // An entry with a diff folds it: TAB, RET, or a click on its mark shows
 // or folds it, and S-TAB shows all, or folds all when all show. An entry
@@ -76,6 +77,7 @@ import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { dragDivider } from "./part-divider.ts";
 import {
+  answerChange,
   markAction,
   reloadRoutines,
   routineAction,
@@ -419,16 +421,10 @@ function mountLogBook(
     }));
   }
 
-  /** The answers of a script change that waits (P21). */
+  /** The answers of a script change or a tidy that waits (P21, D75). */
   function changeChoices(view: RoutineView, change: string): Choice[] {
     const send = (apply: boolean) => () =>
-      void routineAction(
-        view,
-        "answer",
-        { change, apply },
-        `${apply ? "Applied" : "Rejected"} the change of ${view.name}`,
-        signal,
-      );
+      void answerChange(view, change, apply, signal);
     return [
       { label: "apply", send: send(true) },
       { label: "reject", send: send(false) },
@@ -662,11 +658,15 @@ function mountLogBook(
       case "ended":
         return `<b>Ended:</b> ${esc(entry.reason)}. Give it a new by: and turn it on to start it again.`;
       case "change": {
+        const commit = `<span class="dim">commit ${esc(entry.commit)}</span>`;
+        // A tidy's text is its summary, such as "52 → 31 lines. …" (D75).
+        if (entry.by === "tidy")
+          return `<b>Tidied memory:</b> ${esc(entry.text ?? entry.files.join(", "))} ${commit}`;
         const files = entry.files.map((f) => `<code>${esc(f)}</code>`);
         // A Learned entry's text is its title.
         const text =
           entry.text && entry.by !== "correction" ? `: ${esc(entry.text)}` : "";
-        return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} <span class="dim">commit ${esc(entry.commit)}</span>`;
+        return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} ${commit}`;
       }
       case "undone":
         return `Undid run ${entry.run}'s change of <code>${esc(entry.file)}</code>, and made it a request.`;
@@ -674,15 +674,21 @@ function mountLogBook(
         const change = view.changes.find((c) => c.id === entry.change);
         // The machine keeps only the newest changes beside those that wait
         // (readChanges), so an old entry's change may be gone.
+        const state = !change
+          ? ""
+          : change.state === "dropped"
+            ? ` <span class="dim">dropped: memory.md changed before your answer</span>`
+            : change.state !== "asks"
+              ? ` <span class="dim">${change.state}</span>`
+              : "";
+        // No approver decides a tidy (D75): it says why it asks you.
+        if (change?.tidy)
+          return `<b>Asks to tidy <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)} Why it asks: ${esc(change.tidy.why)}${change.tidy.flagged.length ? ` Flagged: ${change.tidy.flagged.map((l) => `<code>${esc(l)}</code>`).join(", ")}` : ""}${state}`;
         const approver = !change
           ? ""
           : change.approver
             ? ` The approver (${esc(change.approver.model)}) said ${change.approver.yes ? "yes" : "no"}: ${esc(change.approver.reason)}`
             : " No approver answered.";
-        const state =
-          change && change.state !== "asks"
-            ? ` <span class="dim">${change.state}</span>`
-            : "";
         return `<b>Asks to change <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)}${approver}${state}`;
       }
       case "unknown":

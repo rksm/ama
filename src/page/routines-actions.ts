@@ -82,6 +82,27 @@ export async function routineAction(
   }
 }
 
+/**
+ * Robert's answer to a change that waits for him (P21, D75): a script change,
+ * or a tidy of memory.md, which the machine applies only while memory.md is
+ * still the file that the tidy read.
+ */
+export function answerChange(
+  view: RoutineView,
+  change: string,
+  apply: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const tidy = view.changes.some((c) => c.id === change && c.tidy);
+  return routineAction(
+    view,
+    "answer",
+    { change, apply },
+    `${apply ? "Applied" : "Rejected"} the ${tidy ? `tidy of ${view.name}'s memory.md` : `change of ${view.name}`}`,
+    signal,
+  );
+}
+
 /** Robert's word on an outside action of unknown outcome (P8): it happened, or it did not. */
 export function markAction(
   view: RoutineView,

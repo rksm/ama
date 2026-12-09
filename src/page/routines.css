@@ -460,6 +460,14 @@
   :is(.fact, .entry) code {
     font-size: 12px;
   }
+  /* The lines of memory.md that a tidy flagged as instructions to a model (D75). */
+  .flagged {
+    border-left: 3px solid var(--needs);
+  }
+  .fact .detail {
+    display: block;
+    margin-top: 4px;
+  }
   .memory,
   .diff,
   .entry pre {

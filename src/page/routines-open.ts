@@ -71,6 +71,7 @@ import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { stateBadge } from "./routines.ts";
 import {
+  answerChange,
   clearApprover,
   keeperOpen,
   markAction,
@@ -885,16 +886,38 @@ export function openRoutine(
         <div class="fact"><span class="name">asks first</span><span class="note">${asks}</span></div>`;
     }
 
-    /** The script changes that wait for Robert, with the approver's verdict and the diff (D14, P21). */
+    /**
+     * The changes that wait for Robert, each with its diff: a script change
+     * with the approver's verdict (D14, P21), and a tidy of memory.md with
+     * why it asks and the lines that it flagged as instructions to a model,
+     * which no approver decides (D75).
+     */
     function changes(view: RoutineView): string {
       const asks = view.changes.filter((c) => c.state === "asks");
       if (!asks.length) return "";
-      return `<h2 class="section">Script changes <span class="what">wait for you</span></h2>${asks
+      // At most one tidy waits: a newer one is due only once memory.md
+      // changed, and that change drops the one that waits.
+      const tidies = asks.filter((c) => c.tidy).length;
+      const head =
+        tidies === 0
+          ? 'Script changes <span class="what">wait for you</span>'
+          : tidies === asks.length
+            ? 'Memory tidy <span class="what">waits for you</span>'
+            : 'Script changes and memory tidy <span class="what">wait for you</span>';
+      return `<h2 class="section">${head}</h2>${asks
         .map((c) => {
-          const approver = c.approver
-            ? `The approver (${esc(c.approver.model)}) said ${c.approver.yes ? "yes" : "<b>no</b>"}: ${esc(c.approver.reason)}`
-            : "No approver answered.";
-          return `<div class="fact line" data-key="change ${esc(c.id)}" data-change="${esc(c.id)}"><span class="name">${esc(c.file)}</span><span class="note">${c.run === null ? "" : `run ${c.run}: `}${esc(c.reason)} ${approver}<pre class="diff">${esc(c.diff)}</pre><span class="segs"><button type="button" class="seg go" data-act="apply">apply</button> <button type="button" class="seg" data-act="reject">reject</button></span></span></div>`;
+          const what = c.tidy
+            ? `<b>Memory tidy:</b> ${esc(c.reason)} <span class="asks">Why it asks:</span> ${esc(c.tidy.why)}${
+                c.tidy.flagged.length
+                  ? `<span class="detail">Lines that it flagged as instructions to a model:</span><pre class="memory flagged">${esc(c.tidy.flagged.join("\n"))}</pre>`
+                  : ""
+              }`
+            : `${c.run === null ? "" : `run ${c.run}: `}${esc(c.reason)} ${
+                c.approver
+                  ? `The approver (${esc(c.approver.model)}) said ${c.approver.yes ? "yes" : "<b>no</b>"}: ${esc(c.approver.reason)}`
+                  : "No approver answered."
+              }`;
+          return `<div class="fact line" data-key="change ${esc(c.id)}" data-change="${esc(c.id)}"><span class="name">${esc(c.file)}</span><span class="note">${what}<pre class="diff">${esc(c.diff)}</pre><span class="segs"><button type="button" class="seg go" data-act="apply">apply</button> <button type="button" class="seg" data-act="reject">reject</button></span></span></div>`;
         })
         .join("")}`;
     }
@@ -908,16 +931,6 @@ export function openRoutine(
             `<div class="fact line" data-key="unknown ${esc(a.key)}" data-unknown="${esc(a.key)}"><span class="name">${esc(a.key)}</span><span class="note">run ${a.run}: <code>${esc(a.command.join(" "))}</code> may have run: a crash cut it. Check whether it happened. <span class="segs"><button type="button" class="seg go" data-act="happened">it happened</button> <button type="button" class="seg" data-act="not-happened">it did not</button></span></span></div>`,
         )
         .join("")}`;
-    }
-
-    function answerChange(view: RoutineView, change: string, apply: boolean) {
-      void routineAction(
-        view,
-        "answer",
-        { change, apply },
-        `${apply ? "Applied" : "Rejected"} the change of ${view.name}`,
-        signal,
-      );
     }
 
     async function takeOut(view: RoutineView, rule: string) {
@@ -1021,12 +1034,16 @@ export function openRoutine(
           );
         } else if (el?.dataset.change) {
           const change = el.dataset.change;
+          const answer = (apply: boolean) => () =>
+            void answerChange(view, change, apply, signal);
           openPalette(
             [
-              { label: "apply", run: () => answerChange(view, change, true) },
-              { label: "reject", run: () => answerChange(view, change, false) },
+              { label: "apply", run: answer(true) },
+              { label: "reject", run: answer(false) },
             ],
-            "The script change",
+            view.changes.find((c) => c.id === change)?.tidy
+              ? "The tidy of memory.md"
+              : "The script change",
             { signal },
           );
         } else {
@@ -1144,7 +1161,7 @@ export function openRoutine(
           void takeOut(view, el.dataset.may);
         else if (act === "allow-command") allowCommand(view, signal);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
-          answerChange(view, el.dataset.change, act === "apply");
+          void answerChange(view, el.dataset.change, act === "apply", signal);
         else if (
           el.dataset.unknown &&
           (act === "happened" || act === "not-happened")
