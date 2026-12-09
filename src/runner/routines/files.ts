@@ -27,6 +27,7 @@ import {
   VERDICTS,
   type Verdict,
   withChange,
+  workspaceProblem,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ROUTINE_PROFILE } from "../profiles.ts";
@@ -190,7 +191,7 @@ export async function createRoutine(
   repo: string,
   name: string,
   env: Env,
-  text = UNWRITTEN,
+  text = unwrittenText(),
 ): Promise<string> {
   const dir = routineDir(repo, name);
   if (existsSync(dir)) throw new Error(`the routine ${name} exists`);
@@ -226,8 +227,29 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
     .sort();
 }
 
-/** A new routine's ROUTINE.md until its keeper writes it. */
-const UNWRITTEN = "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n";
+/**
+ * A new routine's ROUTINE.md until its keeper writes it, with the workspace
+ * that Robert started it in (D78), or none.
+ */
+export function unwrittenText(workspace: string | null = null): string {
+  const line = workspace === null ? "" : `${workspaceLine(workspace)}\n`;
+  return `---\nevery: 1h\n${line}---\n\nWhat a run of this routine does.\n`;
+}
+
+/** ROUTINE.md's line of the workspace `name` (D78), quoted as YAML needs. */
+function workspaceLine(name: string): string {
+  return `workspace: ${yamlText(name)}`;
+}
+
+/** `text` as a YAML value: as it is where YAML reads it back so, else quoted. */
+function yamlText(text: string): string {
+  try {
+    const read = Bun.YAML.parse(`k: ${text}`) as { k?: unknown } | null;
+    if (read?.k === text) return text;
+  } catch {}
+  // JSON's string is one of YAML's double-quoted ones.
+  return JSON.stringify(text);
+}
 
 /** What ama makes a routine from without a keeper (`ama routine create` with a schedule). */
 export interface FreshRoutine {
@@ -240,6 +262,8 @@ export interface FreshRoutine {
   by: string | null;
   /** What a run does: the file's instructions. */
   task: string;
+  /** The workspace that groups it on the Ledger (D78), or null for none. */
+  workspace: string | null;
   /** The runs' profile, model, and effort, or null for the routine's default. */
   profile: string | null;
   model: string | null;
@@ -295,6 +319,7 @@ export function freshRoutineText(given: FreshRoutine, now: number): string {
     `  runs-per-day: ${given.runsPerDay}`,
     `  dollars-per-week: ${given.dollarsPerWeek}`,
     `  dollars-per-run: ${given.dollarsPerRun}`,
+    given.workspace !== null && workspaceLine(given.workspace),
   ].filter(Boolean);
   const text = `---
 ${settings.join("\n")}
@@ -347,6 +372,33 @@ function busiestDay(settings: RoutineSettings, now: number): number {
           .length,
     ),
   );
+}
+
+/** A workspace's name as ROUTINE.md has it (D78), trimmed, or null for none or one that is no name. */
+function workspaceIn(value: unknown): string | null {
+  return typeof value === "string" && workspaceProblem(value) === null
+    ? value.trim()
+    : null;
+}
+
+/**
+ * The workspace that ROUTINE.md's `text` names (D78), also when another of
+ * its settings is wrong, so that a broken routine stays in its workspace on
+ * the Ledger. Null without the line, for a line that is no name, and for
+ * settings that are no YAML.
+ */
+export function routineWorkspace(text: string | null): string | null {
+  const lines = text?.split("\n") ?? [];
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (lines[0]?.trim() !== "---" || end < 0) return null;
+  try {
+    const data = Bun.YAML.parse(lines.slice(1, end).join("\n"));
+    return typeof data === "object" && data !== null && !Array.isArray(data)
+      ? workspaceIn((data as Record<string, unknown>).workspace)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A routine's settings and instructions, or why its file does not parse. */
@@ -570,8 +622,8 @@ export function routineForm(
     limits,
     sandbox: entry.sandbox,
     domains: entry.domains,
-    workspace:
-      typeof data.workspace === "string" ? data.workspace.trim() : null,
+    // parseRoutine took it, so it is a name.
+    workspace: workspaceIn(data.workspace),
   };
 }
 
@@ -625,6 +677,11 @@ export function withRoutineChange(text: string, change: RoutineChange): string {
   }
   for (const key of ["profile", "model", "effort"] as const)
     if (before[key] !== want[key]) set(["run", key], want[key]);
+  if (before.workspace !== want.workspace)
+    set(
+      ["workspace"],
+      want.workspace === null ? null : yamlText(want.workspace),
+    );
   for (const limit of Object.keys(change.limits ?? {}) as RoutineLimit[])
     if (before.limits[limit] !== want.limits[limit])
       set(
@@ -1123,10 +1180,17 @@ function readSettings(data: unknown, at: At): RoutineSettings {
           );
         settings.keep[k as Verdict] = duration(v, at(key, k), k);
       }
+    } else if (key === "workspace") {
+      // Only the Ledger reads it (D78): settings hold no workspace.
+      const problem =
+        typeof value === "string"
+          ? workspaceProblem(value)
+          : `workspace must be a name, in quotes where YAML reads another value, not ${JSON.stringify(value)}`;
+      if (problem) throw new LineError(line, problem);
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, or keep`,
+        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, keep, or workspace`,
       );
     }
   }

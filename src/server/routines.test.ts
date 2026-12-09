@@ -260,6 +260,8 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     { ...brief, limits: { "runs-per-day": 0 } },
     { ...brief, limits: { "runs-per-day": null } },
     { ...brief, limits: { "runs-a-day": 24 } },
+    { ...brief, workspace: "No workspace" },
+    { ...brief, workspace: 5 },
     { sandbox: true, by: "2026-12-12 18:00" },
   ])
     expect(await status("storm/hn-brief/start", bad)).toBe(400);
@@ -271,6 +273,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       profile: null,
       model: "haiku",
       limits: { "runs-per-day": 24, "dollars-per-week": 20 },
+      workspace: " news ",
     })
   ).json()) as RoutinesJson & { keeper: string | null };
   expect(made.keeper).toBeNull();
@@ -388,7 +391,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       {
         sandbox: true,
         task: "Sum up Hacker News.",
-        workspace: null,
+        workspace: "news",
         schedule: {
           every: "1d",
           cron: [],
@@ -690,7 +693,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     await backend.start(remote, "a", {
       sandbox: false,
       task: "Watch my mail.",
-      workspace: null,
+      workspace: "Haus & Garten: 2",
       schedule: null,
     }),
   ).toEqual({ keeper: "a-keeper" });
@@ -777,7 +780,11 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
   expect(stdins).toEqual([
-    JSON.stringify({ "no-sandbox": true, task: "Watch my mail." }),
+    JSON.stringify({
+      "no-sandbox": true,
+      task: "Watch my mail.",
+      workspace: "Haus & Garten: 2",
+    }),
     JSON.stringify({
       task: "Sum up Hacker News.",
       cron: ["0 7 * * 1-5"],

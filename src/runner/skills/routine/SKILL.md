@@ -9,7 +9,7 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
 
 ## What you read and write
 
-- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first. `every:` or `cron:` (clock times, in the zone `tz:`, with `late:` for how late a missed time may still run) say when the routine checks. A routine has one of them or neither, never both; `late:` goes only with `cron:`. A once routine (`once: true`, with its deadline in `by:`) ends after your run unless your verdict is `quiet`. An event with a `deadline` field means that its deadline came before a run ended it: this is its last run, whatever your verdict.
+- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first. `every:` or `cron:` (clock times, in the zone `tz:`, with `late:` for how late a missed time may still run) say when the routine checks. A routine has one of them or neither, never both; `late:` goes only with `cron:`. A once routine (`once: true`, with its deadline in `by:`) ends after your run unless your verdict is `quiet`. An event with a `deadline` field means that its deadline came before a run ended it: this is its last run, whatever your verdict. `workspace:` groups the routine on Robert's Ledger: the line is his, so keep it as it is.
 - `memory.md` is what earlier runs learned. Read it before you act, and add a rule to it when you learn one. Keep it short and true:
   - When your events show that a line no longer holds, correct or remove it. Change a rule in place, and add no second one.
   - Mark a fact that ages with "(as of DATE)", such as "(as of 2026-12-09)".

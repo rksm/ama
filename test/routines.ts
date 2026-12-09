@@ -505,6 +505,8 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
       "Fix the thing when it breaks.",
       "--profile",
       "routine-fake",
+      "--workspace",
+      "Haus & Garten: 2",
       "--format",
       "json",
     ]),
@@ -525,6 +527,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   // Robert's task for the routine comes with the first prompt.
   expect(await prompts("fixer-keeper")).toContain(
     "Fix the thing when it breaks.",
+  );
+  // The folder that the keeper starts in names the workspace (D78).
+  expect(await git(repo, ["show", "HEAD:fixer/ROUTINE.md"], env)).toContain(
+    '\nworkspace: "Haus & Garten: 2"\n---\n',
   );
 
   // The keeper writes the routine and commits it, which the log book shows
@@ -677,12 +683,17 @@ test("a routine from a schedule and a task runs without a keeper, and gets one l
   const made = await ama(
     ["routine", "create", "dentist", "--stdin"],
     {},
-    JSON.stringify({ task: "Remind me of the dentist.", by, "no-trial": true }),
+    JSON.stringify({
+      task: "Remind me of the dentist.",
+      by,
+      "no-trial": true,
+      workspace: "health",
+    }),
   );
   expect(made).toMatchObject({ code: 0, stderr: "" });
-  expect(await Bun.file(join(repo, "dentist", "ROUTINE.md")).text()).toContain(
-    `once: true\nby: "${by}"\n`,
-  );
+  const dentist = await Bun.file(join(repo, "dentist", "ROUTINE.md")).text();
+  expect(dentist).toContain(`once: true\nby: "${by}"\n`);
+  expect(dentist).toContain("\nworkspace: health\n---\n");
   expect(await record("dentist")).toMatchObject({ trial: null, keeper: null });
   const refused = await ama(
     ["routine", "create", "bad", "--stdin"],

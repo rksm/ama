@@ -102,7 +102,7 @@ async function mail(): Promise<void> {
   const folder = await createRoutine(m.repo, "mail", m.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\n---\nFile the mail.\n",
+    "---\nevery: 1h\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nrun:\n  max-minutes: 5\nworkspace: mail\n---\nFile the mail.\n",
   );
   await writeFile(join(folder, ".gitignore"), "state/\n");
   await writeFile(join(folder, "watch"), "#!/bin/sh\n");
@@ -241,7 +241,10 @@ async function expectRenamed(): Promise<void> {
     log.filter((e) => e.text === "Renamed from mail to post."),
   ).toHaveLength(1);
   expect((await routineNames(m)).names).toEqual(["post"]);
-  expect((await routineView(m, "post", Date.now())).error).toBeNull();
+  const view = await routineView(m, "post", Date.now());
+  expect(view.error).toBeNull();
+  // A rename keeps the workspace (D78).
+  expect(view.workspace).toBe("mail");
 }
 
 test("a rename moves the folder with its ignored files, the SANDBOX.yaml entry, and the record, and old runs keep their agents", async () => {
