@@ -710,6 +710,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
+  "view-overview": { mx: "routine-view-overview", section: "Routines" },
+  "view-runs": { mx: "routine-view-runs", section: "Routines" },
+  "view-events": { mx: "routine-view-events", section: "Routines" },
+  "view-checks": { mx: "routine-view-checks", section: "Routines" },
+  "view-access": { mx: "routine-view-access", section: "Routines" },
+  "view-files": { mx: "routine-view-files", section: "Routines" },
+  "next-view": { mx: "routine-next-view", section: "Routines" },
+  "previous-view": { mx: "routine-previous-view", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
@@ -886,6 +894,8 @@ const PAGE_OVERRIDES: Partial<
   },
   routines: {
     quit: { mx: "routine-quit", section: "Routines" },
+    // The page's c, one M-x entry with the frame's routine-start.
+    "start-routine": { mx: "routine-start", section: "Routines" },
   },
   "routines-log": {
     quit: { mx: "routine-quit", section: "Routines" },

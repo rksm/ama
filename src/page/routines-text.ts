@@ -151,15 +151,14 @@ export function dayTitle(day: string, now: number): string {
 }
 
 /**
- * When a routine checks: "every 5 min", its first cron line and how many
- * more it has, or "pushed events". A view from a machine whose ama
- * predates `cron` has none.
+ * When a routine checks: "every 5 min", its cron lines in words, such as
+ * "Mon to Fri at 7am; Sat and Sun at 9am", or "pushed events". A view
+ * from a machine whose ama predates `cron` has none.
  */
 export function schedule(s: RoutineSettings): string {
   if (s.every !== null) return `every ${span(s.every)}`;
-  const [first, ...more] = s.cron ?? [];
-  if (first === undefined) return "pushed events";
-  return `cron ${first}${more.length ? ` +${more.length}` : ""}`;
+  if (!s.cron?.length) return "pushed events";
+  return scheduleSays(s.cron.join("; ")).replace(/\.$/, "");
 }
 
 /** The next cron times of a routine in its zone, such as "Wed 9 Dec 07:00, Thu 07:00 (Europe/Berlin)", or "". */

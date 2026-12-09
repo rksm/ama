@@ -44,6 +44,26 @@ const backend = fixtureRoutinesBackend();
 const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
 const LOG = ".routines-log";
 const OPENED = ".routine-open";
+/**
+ * Whether "Start routine" or "Change routine" shows.
+ * lessismore: today's dialog. Revisit when the question box (routine-ask)
+ * replaces it: test it here, the one place.
+ */
+const FORM_SHOWN = `!!document.getElementById("routine-start-dialog")?.open`;
+/** A setup row's value on the opened routine, such as the trial's "on, since …", without the line under it. */
+const setupValue = (name: string) =>
+  js<string>(
+    `[...(document.querySelector('${OPENED} [data-key="setup ${name}"] .v')?.childNodes ?? [])].filter((n) => n.nodeName !== "SMALL").map((n) => n.textContent).join("")`,
+  );
+/** Runs an item of the opened routine's "more ▾" by a click, such as "rename…". */
+async function fromMore(label: string): Promise<void> {
+  await js(`document.querySelector("${OPENED} #more").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  await js(
+    `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.includes(${JSON.stringify(label)})).click()`,
+  );
+}
+
 /** The classes of the active window's part that has the keys. */
 const active = () =>
   js<string>(
@@ -140,7 +160,7 @@ async function routinesPage(): Promise<void> {
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 }
 
-test("the palette opens the Ledger with the log book, which follows the cursor, and its button opens the start form", async () => {
+test("the palette opens the Ledger with the log book, which follows the cursor, and c and its button start a routine", async () => {
   await routinesPage();
   expect(await windowCount()).toBe(1);
   expect(await active()).not.toContain("routines-log");
@@ -165,13 +185,17 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
   );
   expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
 
-  // The Ledger's own button opens the start form, without the palette.
-  await js(
-    `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
-  );
-  await until(`document.getElementById("routine-start-dialog").open`);
+  // c and the Ledger's own button start a routine, without the palette.
+  await press("c");
+  await until(FORM_SHOWN);
   await press("ESC");
-  await until(`!document.getElementById("routine-start-dialog").open`);
+  await until(`!(${FORM_SHOWN})`);
+  await js(
+    `document.querySelector('${LEDGER} [data-command="start-routine"]').click()`,
+  );
+  await until(FORM_SHOWN);
+  await press("ESC");
+  await until(`!(${FORM_SHOWN})`);
 });
 
 test("C-x C-j goes one step up as q does: from a routine that a link opened to the Ledger with the cursor on it, and from there to the overview", async () => {
@@ -665,18 +689,15 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   await press("n n RET");
   await until(`document.querySelector("${OPENED} #title")`);
   expect(await text(`${OPENED} #title`)).toBe("bike-watch");
-  const trial = () =>
-    js<string | null>(
-      `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") ?? null`,
-    );
-  expect(await trial()).toBe("true");
+  expect(await setupValue("trial")).toStartWith("on, since");
+  expect(await text(`${OPENED} #state .trial`)).toBe("trial");
   await press("t t");
   await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
+    `document.querySelector('${OPENED} [data-key="setup trial"] .v')?.textContent.startsWith("off")`,
   );
   await press("t t");
   await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "true"`,
+    `document.querySelector('${OPENED} [data-key="setup trial"] .v')?.textContent.startsWith("on")`,
   );
   await press("q");
   await until(`document.querySelector(".window.active ${LEDGER}")`);
@@ -694,18 +715,23 @@ test("the Ledger marks a soft routine and names the limit that it passed, and t 
   );
   await load(new URL("routines/local/mail-filer", base).href);
   await until(`document.querySelector("${OPENED} #title")`);
-  const limits = `${OPENED} [data-command="toggle-limits"]`;
-  expect(
-    await js<string>(`document.querySelector('${limits}').ariaPressed`),
-  ).toBe("true");
-  expect(await text(`${OPENED} .notice.over`)).toContain("over: the machine's");
+  const limits = `document.querySelector('${OPENED} [data-key="setup limits"] .v')?.firstChild.textContent`;
+  expect(await setupValue("limits")).toEndWith("· soft");
+  // "Now" names what it passed, with the way out.
+  const over = `${OPENED} .now[data-key="now over"]`;
+  expect(await text(over)).toContain(
+    "The machine's routines took 31.0% of Claude, 7 days, their share is 30%",
+  );
+  expect(await text(`${over} [data-command="toggle-limits"]`)).toContain(
+    "make limits hard",
+  );
   await press("t l");
   await until(
-    `document.querySelector('${limits}')?.ariaPressed === "false" && !document.querySelector("${OPENED} .notice.over")`,
+    `${limits}?.endsWith("· hard") && !document.querySelector('${over}')`,
   );
   expect(await text(`${OPENED} #state`)).not.toContain("soft");
   await press("t l");
-  await until(`document.querySelector('${limits}')?.ariaPressed === "true"`);
+  await until(`${limits}?.endsWith("· soft")`);
   // The stand-in's switch to hard dropped what the routine passed; the
   // machine's next tick would name it again.
   const mail = backend.views.find((v) => v.name === "mail-filer");
@@ -718,14 +744,15 @@ test("the Ledger marks a soft routine and names the limit that it passed, and t 
     ];
 });
 
-test("the approver's row picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
+test("the palette's routine-pick-approver picks the routine's own approver, which its row shows, and routine-clear-approver gives the machine's back", async () => {
   await load(new URL("routines/local/bike-watch", base).href);
   const APPROVER = `${OPENED} [data-key="setup approver"]`;
   await until(`document.querySelector('${APPROVER}')`);
   expect(await text(APPROVER)).toContain("the machine's (opus · high)");
-  await js(
-    `document.querySelector('${OPENED} [data-command="pick-approver"]').click()`,
-  );
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-pick-approver");
+  await press("RET");
   // The stand-in program lists opus, and haiku without an effort, which
   // cannot approve.
   await until(`document.getElementById("palette").open`);
@@ -748,15 +775,11 @@ test("the approver's row picks the routine's own approver by a click, and the pa
     name: "bike-watch",
     args: [{ model: "opus", effort: "low" }],
   });
-  // The routine's own approver shows with its clear.
+  // The routine's own approver shows, and says that it is its own.
   await until(
-    `document.querySelector('${OPENED} [data-command="pick-approver"]')?.textContent.startsWith("opus · low")`,
+    `document.querySelector('${APPROVER} .v')?.textContent.startsWith("opus · low")`,
   );
-  expect(
-    await js<boolean>(
-      `!!document.querySelector('${OPENED} [data-command="clear-approver"]')`,
-    ),
-  ).toBe(true);
+  expect(await text(APPROVER)).toContain("the routine's own");
   await press("M-x");
   await until(`document.getElementById("palette").open`);
   await type("routine-clear-approver");
@@ -769,11 +792,7 @@ test("the approver's row picks the routine's own approver by a click, and the pa
     name: "bike-watch",
     args: [null],
   });
-  expect(
-    await js<number>(
-      `document.querySelectorAll('${OPENED} [data-command="clear-approver"]').length`,
-    ),
-  ).toBe(0);
+  expect(await text(APPROVER)).not.toContain("the routine's own");
 });
 
 test("an off routine says how to turn it on, and P turns it on", async () => {
@@ -908,7 +927,7 @@ test("the palette's routine-start asks for a name and who makes the routine, and
 test("a start from a schedule shows each constraint with its way out, keeps a refused form open, and shows the routine without a keeper", async () => {
   await routinesPage();
   await js(
-    `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
+    `document.querySelector('${LEDGER} [data-command="start-routine"]').click()`,
   );
   await until(`document.getElementById("routine-start-dialog").open`);
   const part = (selector: string) =>
@@ -1143,10 +1162,13 @@ test("an opened routine applies a script change and takes a rule out of may.run"
   await press("q");
   await until(`document.querySelector(".window.active ${LEDGER}")`);
   await press("p RET");
+  await until(
+    `document.querySelector("${OPENED} #title")?.textContent === "mail-filer"`,
+  );
+  // The Access view lists the rules of may.run; a click on one takes it out.
+  await press("5");
   await until(`document.querySelector("${OPENED} [data-may]")`);
-  expect(await text(`${OPENED} #title`)).toBe("mail-filer");
   await js(`document.querySelector("${OPENED} [data-may]").click()`);
-  await press("RET");
   await until(`document.querySelector("dialog:has(#confirm-question)").open`);
   await press("y");
   await until(`!document.querySelector("${OPENED} [data-may]")`);
@@ -1158,7 +1180,6 @@ test("an opened routine applies a script change and takes a rule out of may.run"
   // RET on "allow a command" asks for a rule in the palette. Without one,
   // or with one that may.run has, RET refuses and the box stays open.
   await js(`document.querySelector('${OPENED} [data-key="may-add"]').click()`);
-  await press("RET");
   await until(`document.getElementById("palette").open`);
   expect(
     await js<string>(`document.getElementById("palette-input").placeholder`),
@@ -1297,14 +1318,27 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
   await until(
     `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
   );
-  const page = await text(OPENED);
-  expect(page).toContain("2 of 2 runs today");
-  expect(page).toContain("$0.40 of $1.00 this week");
-  expect(page).toContain("4 events wait: 2 of 2 runs today.");
+  // "Now" says what holds it, with the way out; the meters what it used.
+  expect(await text(`${OPENED} .now[data-key="now held"]`)).toContain(
+    "4 events wait: 2 of 2 runs today.",
+  );
+  const meters = await js<string[]>(
+    `[...document.querySelectorAll("${OPENED} .meter p")].map((p) => p.textContent)`,
+  );
+  expect(meters).toContain("runs today 2 of 2");
+  expect(meters).toContain("this week $0.40 of $1.00");
 });
 
-test("an opened routine lists the events that wait and the newest decided, TAB and S-TAB show and fold events' lines with their marks, RET opens the run that an event woke, and a check shows its stderr", async () => {
+test("an opened routine's Events list those that wait and the newest decided, TAB and S-TAB show and fold events' lines with their marks, RET opens the run that an event woke, and a check shows its stderr", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  // The quiet check with stderr has a row of its own, in the Checks view.
+  await press("4");
+  await until(`document.querySelector("${OPENED} .check.line:has(.stderr)")`);
+  expect(await text(`${OPENED} .check.line:has(.stderr)`)).toContain(
+    "fastmail: token expires in 6 days",
+  );
+  await press("3");
   const events = `${OPENED} .event`;
   await until(`document.querySelectorAll("${events}").length === 7`);
   // Those that wait first, then the newest decided, newest first.
@@ -1336,11 +1370,6 @@ test("an opened routine lists the events that wait and the newest decided, TAB a
   );
   expect(await row("msg-8811")).toContain(
     "triaged Sparkasse Newsletter Dezember · triage: none",
-  );
-
-  // The quiet check with stderr has a row of its own.
-  expect(await text(`${OPENED} .check.line:has(.stderr)`)).toContain(
-    "fastmail: token expires in 6 days",
   );
 
   // A click fetches the event's line, highlighted, and shows the run that
@@ -1503,7 +1532,7 @@ test("rename asks for the new name with the old one filled in and shows the rout
   await until(
     `document.querySelector("${OPENED} #title")?.textContent === "infra-guard"`,
   );
-  await mx("routine-rename");
+  await fromMore("rename");
   await until(
     `document.querySelector("${input}").placeholder === "Rename infra-guard to:"`,
   );
@@ -1693,16 +1722,13 @@ test("a click on a mode line's button runs its command once, also after the page
     `document.querySelector("${OPENED} #state")?.textContent.includes(" · ")`,
   );
   // Each switch of the trial brings the routines anew, and the page renders.
-  const trial = () =>
-    js<boolean>(
-      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on")`,
-    );
+  const trial = async () => (await setupValue("trial")).startsWith("on");
   for (let i = 0; i < 2; i++) {
     const before = await trial();
     await press("t");
     await press("t");
     await until(
-      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on") === ${!before}`,
+      `document.querySelector('${OPENED} [data-key="setup trial"] .v')?.textContent.startsWith("on") === ${!before}`,
     );
   }
   // The stand-in writes each asked run into the log book.
@@ -1740,10 +1766,10 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   await until(
     `document.querySelector("${OPENED} .state")?.textContent === "silent"`,
   );
-  expect(await text(`${OPENED} .mode-silent`)).toContain(
-    "watch scripts and listeners keep collecting events",
+  expect(await text(`${OPENED} .now.mode-silent`)).toContain(
+    "Watch scripts and listeners keep collecting events",
   );
-  expect(await text(`${OPENED} .mode-silent`)).toContain(
+  expect(await text(`${OPENED} .now.mode-silent`)).toContain(
     "Run 7 is still running and will finish",
   );
   expect(
@@ -1763,13 +1789,13 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   await until(
     `document.querySelector("${OPENED} .state")?.textContent === "paused"`,
   );
-  expect(await text(`${OPENED} .mode-paused`)).toContain("nothing runs");
+  expect(await text(`${OPENED} .now.mode-paused`)).toContain("Nothing runs");
   expect(
     backend.views.find((v) => v.name === "bike-watch")?.record?.openRun,
   ).toBeNull();
 });
 
-test("an opened routine leads with its open run, opens a run's agent and the form at a value's field, and cuts a long list of events", async () => {
+test("an opened routine leads with its open run, opens a run's agent, opens Change from a setup row by a click and by RET, and cuts a long list of events", async () => {
   const bike = backend.views.find((v) => v.name === "bike-watch");
   const record = bike?.record;
   const one = bike?.events[0];
@@ -1805,25 +1831,30 @@ test("an opened routine leads with its open run, opens a run's agent and the for
       `document.querySelector('${OPENED} .run[data-run="7"] button')`,
     );
     expect(await text(`${OPENED} .run[data-run="6"]`)).toContain("quiet");
-    // A value in a box opens "Change routine" at its field, by a click
-    // and by RET on its row.
-    const form = `document.getElementById("routine-start-dialog")`;
+    // A setup row opens "Change routine" at its step, by a click and by
+    // RET, and says what RET does on it.
     await js(
-      `document.querySelector('${OPENED} [data-field="model"]').click()`,
+      `document.querySelector('${OPENED} [data-key="setup runs on"]').click()`,
     );
-    await until(`${form}.open`);
-    expect(await js<string>(`document.activeElement.name`)).toBe("model");
+    await until(FORM_SHOWN);
     await press("C-g");
-    await js(
-      `document.querySelector('${OPENED} [data-key="setup limits"] .name').click()`,
-    );
+    await until(`!(${FORM_SHOWN})`);
+    expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup runs on"]);
+    await press("n");
+    expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup limits"]);
+    expect(await text(`${OPENED} .selected .ret`)).toBe("RET changes");
     await press("RET");
-    await until(`${form}.open`);
-    expect(await js<string>(`document.activeElement.name`)).toBe(
-      "runs-per-day",
-    );
+    await until(FORM_SHOWN);
     await press("C-g");
-    // Three of the events that wait show, and a button shows them all.
+    await until(`!(${FORM_SHOWN})`);
+    // The Overview shows three of the events that wait; the Events view
+    // shows three too, and a button shows them all.
+    expect(
+      await js<number>(
+        `document.querySelectorAll("${OPENED} .event.waits").length`,
+      ),
+    ).toBe(3);
+    await press("3");
     const waits = () =>
       js<number>(`document.querySelectorAll("${OPENED} .event.waits").length`);
     expect(await waits()).toBe(3);
@@ -1844,7 +1875,71 @@ test("an opened routine leads with its open run, opens a run's agent and the for
   }
 });
 
-test("the memory row shows memory.md's lines and its tidy, tidy now echoes what the tidy came to, and the row sets the schedule and the mode", async () => {
+test("an opened routine's views switch by digits, ] and [, and a click, more ▾ lists its other commands, and RET on a file opens it", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} #title")`);
+  const pressed = () =>
+    js<string[]>(
+      `[...document.querySelectorAll('${OPENED} [data-view][aria-pressed="true"]')].map((b) => b.dataset.view)`,
+    );
+  expect(await pressed()).toEqual(["overview"]);
+  // The Overview: what needs Robert, the setup, the meters, and the last runs.
+  expect(await keysOf(`${OPENED} .setup`)).toEqual([
+    "setup when",
+    "setup runs on",
+    "setup limits",
+    "setup access",
+    "setup trial",
+    "setup tells you",
+    "setup task",
+    "setup approver",
+    "setup memory",
+    "setup keeper",
+  ]);
+  expect(await setupValue("when")).toBe("checks every 5 min");
+  await press("2");
+  expect(await pressed()).toEqual(["runs"]);
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["run 31"]);
+  await press("]");
+  expect(await pressed()).toEqual(["events"]);
+  await press("[ [");
+  expect(await pressed()).toEqual(["overview"]);
+  await js(`document.querySelector('${OPENED} [data-view="checks"]').click()`);
+  await until(
+    `document.querySelector('${OPENED} [data-view="checks"]').ariaPressed === "true"`,
+  );
+  expect(await text(`${OPENED} .stage`)).toContain("checks");
+
+  // more ▾ lists the commands that the mode line has no room for, with their keys.
+  await js(`document.querySelector("${OPENED} #more").click()`);
+  await until(`document.querySelector(".menu:popover-open")`);
+  const items = await js<string>(
+    `document.querySelector(".menu:popover-open").textContent`,
+  );
+  for (const item of ["keeper", "soft limits", "rename", "move", "remove"])
+    expect(items).toContain(item);
+  await press("ESC");
+  await until(`!document.querySelector(".menu:popover-open")`);
+
+  // RET on a file opens it on the routine's machine, where the made-up
+  // folder is not.
+  await press("6");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual([
+    "file /home/sample/projects/ai/routines/agent-1/mail-filer/ROUTINE.md",
+  ]);
+  await press("RET");
+  await until(`document.getElementById("echo").textContent.includes("failed")`);
+
+  // The Ledger has no views.
+  await press("q");
+  await until(`document.querySelector(".window.active ${LEDGER}")`);
+  await press("2");
+  await until(
+    `document.getElementById("echo").textContent.includes("Only an opened routine has views")`,
+  );
+});
+
+test("the memory row shows memory.md's lines and its tidy, tidy now echoes what the tidy came to, and the palette sets the schedule and the mode", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   const MEMORY = `${OPENED} [data-key="setup memory"]`;
   await until(`document.querySelector('${MEMORY}')`);
@@ -1852,11 +1947,19 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
   expect(await row()).toContain("10 lines");
   expect(await row()).toContain("tidies every 7 d");
   expect(await row()).toContain("Last tidied");
+  /** Runs a command of the page by its M-x name. */
+  const mx = async (command: string) => {
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type(command);
+    await press("RET");
+  };
   // The stand-in drops the line that aged and the repeated one, and
-  // commits, which the log book shows with its diff and its undo.
-  await js(
-    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
-  );
+  // commits, which the log book shows with its diff and its undo. The
+  // Files view has the tidy now as a row.
+  await press("6");
+  await until(`document.querySelector('${OPENED} [data-key="tidy now"]')`);
+  await js(`document.querySelector('${OPENED} [data-key="tidy now"]').click()`);
   await until(
     `document.querySelector("#echo")?.textContent.includes("Tidied mail-filer's memory.md: 10 → 8 lines")`,
   );
@@ -1879,9 +1982,7 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
     ),
   ).toBe(true);
   // A second tidy finds nothing to change.
-  await js(
-    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
-  );
+  await mx("routine-tidy-now");
   await until(
     `document.querySelector("#echo")?.textContent.includes("needs no tidy")`,
   );
@@ -1892,10 +1993,10 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
     js<string>(
       `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent).join(" | ")`,
     );
-  await js(
-    `document.querySelector('${OPENED} [data-command="pick-tidy-schedule"]').click()`,
+  await mx("routine-tidy-schedule");
+  await until(
+    `document.getElementById("palette").open && document.getElementById("palette").textContent.includes("every 7 d")`,
   );
-  await until(`document.getElementById("palette").open`);
   expect(await listed()).toContain("every 7 d · default");
   // "*" has no key to press, so the line goes into the field as typed text.
   await js(
@@ -1914,25 +2015,18 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
     args: [{ schedule: { cron: ["0 3 * * 0"] } }],
   });
   // M-x flips the mode to ask, and picks manual.
-  const mode = `${OPENED} [data-command="toggle-tidy-mode"]`;
-  expect(
-    await js<string>(`document.querySelector('${mode}').ariaPressed`),
-  ).toBe("false");
-  await press("M-x");
-  await until(`document.getElementById("palette").open`);
-  await type("routine-toggle-tidy-mode");
-  await press("RET");
-  await until(`document.querySelector('${mode}')?.ariaPressed === "true"`);
+  expect(await row()).toContain("· auto");
+  await mx("routine-toggle-tidy-mode");
+  await until(
+    `document.querySelector('${MEMORY}')?.textContent.includes("· ask")`,
+  );
   expect(backend.sent.at(-1)).toEqual({
     action: "memory",
     name: "mail-filer",
     args: [{ mode: "ask" }],
   });
   expect(await row()).toContain("Each tidy waits for you.");
-  await press("M-x");
-  await until(`document.getElementById("palette").open`);
-  await type("routine-tidy-schedule");
-  await press("RET");
+  await mx("routine-tidy-schedule");
   await until(
     `document.getElementById("palette").open && [...document.querySelectorAll("#palette-list li")].some((li) => li.textContent.includes("only on your word"))`,
   );
@@ -1954,9 +2048,7 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
   const view = backend.views.find((v) => v.name === "mail-filer");
   if (!view) throw new Error("no mail-filer");
   view.memory = `${view.memory}- A fact (as of 2026-12-01).\n`;
-  await js(
-    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
-  );
+  await mx("routine-tidy-now");
   await until(
     `document.querySelector("#echo")?.textContent.includes("waits for you")`,
   );
@@ -1979,9 +2071,9 @@ test("a tidy that waits shows why it asks, the lines that it flagged, and its di
   await load(new URL("routines/local/slack-watch", base).href);
   const TIDY = `${OPENED} [data-change="t-2"]`;
   await until(`document.querySelector('${TIDY}')`);
-  expect(await text(`${OPENED} h2.section`)).toBe("Memory tidy waits for you");
+  expect(await text(`${TIDY} .now-label`)).toBe("A tidy of memory.md asks");
   const shown = await text(TIDY);
-  expect(shown).toContain("Memory tidy: 17 → 12 lines.");
+  expect(shown).toContain("17 → 12 lines.");
   expect(shown).toContain(
     "Why it asks: It flagged a line that reads as an instruction to a model.",
   );

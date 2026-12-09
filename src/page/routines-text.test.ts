@@ -324,11 +324,11 @@ test("runOf finds a run from before a rename by its agent, under the routine's n
   ).toBeUndefined();
 });
 
-test("a cron routine's trigger names its first line, and its next times show in its zone", () => {
+test("a cron routine's trigger says its lines in words, and its next times show in its zone", () => {
   const routines = fixtureRoutines(now);
   const brief = routines.find((r) => r.name === "morning-brief");
   if (!brief) throw new Error("no morning-brief");
-  expect(trigger(brief)).toBe("cron 0 7 * * 1-5 +1");
+  expect(trigger(brief)).toBe("Mon to Fri at 7am; Sat and Sun at 9am");
   const at = Date.parse("2026-12-11T06:00:00Z");
   brief.schedule = {
     zone: "Europe/Berlin",
