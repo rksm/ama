@@ -44,21 +44,29 @@ export interface ModelUse extends CallTokens {
   model: string;
 }
 
-/** A line of usage.jsonl: a triage or approver call, or a run's calls of one model. */
+/** A line of usage.jsonl: a triage, approver, or tidy call, or a run's calls of one model. */
 export interface UsageLine extends ModelUse {
   at: number;
-  /** The run, or null for a triage or approver call. */
+  /** The run, or null for a triage, approver, or tidy call. */
   run: number | null;
   /**
    * True for the approver's call (change.ts). Lines from before this field
    * count as triage calls.
    */
   approver?: boolean;
+  /** True for the call of a tidy of memory.md (tidy.ts). */
+  tidy?: boolean;
 }
 
 /** The kind of call of a usage line. */
 export const callOf = (line: UsageLine): CallKind =>
-  line.run !== null ? "run" : line.approver ? "approver" : "triage";
+  line.run !== null
+    ? "run"
+    : line.approver
+      ? "approver"
+      : line.tidy
+        ? "tidy"
+        : "triage";
 
 /** The share of a pool's week that the machine's routines took. */
 export interface PoolShare {

@@ -77,28 +77,29 @@ const SCHEMA = {
 };
 
 /**
- * The approver that a routine or config.yaml names, or null for none. A
- * model that is neither Claude's nor OpenAI's gets a call that fails, so
- * its requests go to Robert.
+ * The model that a routine or config.yaml names for a call without
+ * tools, as the approver's and the tidy's (tidy.ts). A model that is
+ * neither Claude's nor OpenAI's gets a call that fails, so an approver's
+ * requests go to Robert.
  */
-export function approverOf(named: ModelEffort | null): Approver | null {
-  if (!named) return null;
-  const { model, effort } = named;
+export function approverOf({ model, effort }: ModelEffort): Approver {
   const program = approverProgram(model);
   if (program === "claude")
     return {
       model,
-      ask: (prompt, schema) => askClaude(model, effort, prompt, schema),
+      ask: (prompt, schema, signal) =>
+        askClaude(model, effort, prompt, schema, signal),
     };
   if (program === "codex")
     return {
       model,
-      ask: async (prompt, schema) => {
-        const { answer, tokens } = await runCodexCounted(prompt, schema, {
-          ...DEFAULT_CODEX,
-          model,
-          effort: effort as Effort,
-        });
+      ask: async (prompt, schema, signal) => {
+        const { answer, tokens } = await runCodexCounted(
+          prompt,
+          schema,
+          { ...DEFAULT_CODEX, model, effort: effort as Effort },
+          signal,
+        );
         return { answer, use: tokens && { model, ...tokens } };
       },
     };
@@ -116,6 +117,7 @@ async function askClaude(
   effort: string,
   prompt: string,
   schema: object,
+  signal?: AbortSignal,
 ): ReturnType<AskModel> {
   const proc = Bun.spawn(
     [
@@ -142,6 +144,7 @@ async function askClaude(
       stdout: "pipe",
       stderr: "pipe",
       timeout: 300_000,
+      signal,
     },
   );
   const [stdout, stderr, code] = await Promise.all([
@@ -385,7 +388,8 @@ export async function approverOfRoutine(
   ctx: RoutineContext,
 ): Promise<Approver | null> {
   const record = await readRoutineRecord(ctx.state);
-  return approverOf(routineApprover(record?.approver, machineApprover(ctx)));
+  const named = routineApprover(record?.approver, machineApprover(ctx));
+  return named && approverOf(named);
 }
 
 /** routines.approver of the machine's config.yaml, or null for none or a config that does not read. */
@@ -518,7 +522,7 @@ export async function applyChange(
  * runs, and a changed one keeps its mode. Empty when nothing changes. Its
  * files wait in .git, where no run reads them.
  */
-async function diffOf(
+export async function diffOf(
   repo: string,
   path: string,
   current: string | null,

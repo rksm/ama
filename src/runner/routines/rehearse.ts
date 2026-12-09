@@ -29,6 +29,7 @@ import {
 } from "./store.ts";
 import { TRIAGE_MODEL } from "./triage.ts";
 import {
+  callOf,
   dollarsOf,
   type ModelUse,
   machineSnapshot,
@@ -432,7 +433,7 @@ export function estimateCost(
     const { dollars, unpriced } = dollarsOf(use, snapshot);
     return snapshot && unpriced.length === 0 ? dollars : null;
   };
-  const triages = lines.filter((line) => line.run === null);
+  const triages = lines.filter((line) => callOf(line) === "triage");
   const runs = lines.filter((line) => line.run !== null);
   const perTriage = settings.gate.triage
     ? estimate(triages, triages.length, TRIAGE_MODEL, MEASURED_TRIAGE)

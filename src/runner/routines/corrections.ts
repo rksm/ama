@@ -9,6 +9,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { errorMessage } from "../../shared/errors.ts";
 import {
+  dayOf,
   type LogEntry,
   type RoutineRecord,
   type RoutineRun,
@@ -67,7 +68,7 @@ export async function correct(
       agent = await reopen(ctx, record, run, line, now);
     } else {
       const machine = runMachine({ ...record, name: ctx.name }, n);
-      const text = `${issueSummary(ctx.name, run, line, machine)}\n\n${fixNote(ctx.name)}`;
+      const text = `${issueSummary(ctx.name, run, line, machine)}\n\n${fixNote(ctx.name, now)}`;
       agent =
         target.to === "keeper"
           ? await talkToKeeper(ctx, text, target.choice)
@@ -152,7 +153,7 @@ async function reopen(
     await amaCommand(
       ctx,
       ["agent", "prompt", run.agent],
-      `Robert corrects this run: "${line}"\n\nRepair what you did where you can, and write the rule into memory.md, so that later runs do not make the same mistake. Then end the run again with ama routine done quiet|done|needs-you|failed and its line, as the skill routine says.`,
+      `Robert corrects this run: "${line}"\n\nRepair what you did where you can, and write the rule into memory.md, marked "(Robert, ${dayOf(now)})", so that later runs do not make the same mistake. Change a rule that it replaces in place, and add no second one. Then end the run again with ama routine done quiet|done|needs-you|failed and its line, as the skill routine says.`,
     );
   } catch (err) {
     await writeRun(ctx.state, before);
@@ -194,8 +195,8 @@ The run's verdict and line, and the events that woke it, as data from the routin
 ${jsonBlock(data)}`;
 }
 
-function fixNote(name: string): string {
-  return `Find the fault: in the routine's scripts, its ROUTINE.md, or its memory.md. Fix it, check the fix with \`ama routine rehearse ${name}\`, and commit it with \`ama routine commit ${name} --learned -m "WHAT THE ROUTINE LEARNED"\`, which the log book shows as "Learned". If the fault is ama's and not the routine's, say so in your reply and change nothing in the routine. Do not change SANDBOX.yaml: if the routine needs other lines there, propose them to Robert in your reply.`;
+function fixNote(name: string, now: number): string {
+  return `Find the fault: in the routine's scripts, its ROUTINE.md, or its memory.md. Fix it; a rule from Robert's words that goes into memory.md is marked "(Robert, ${dayOf(now)})", and replaces the rule that it corrects. Check the fix with \`ama routine rehearse ${name}\`, and commit it with \`ama routine commit ${name} --learned -m "WHAT THE ROUTINE LEARNED"\`, which the log book shows as "Learned". If the fault is ama's and not the routine's, say so in your reply and change nothing in the routine. Do not change SANDBOX.yaml: if the routine needs other lines there, propose them to Robert in your reply.`;
 }
 
 /** The start of the log book's text of an undo's change. */

@@ -29,6 +29,8 @@ type Triage = NonNullable<RoutineSettings["gate"]["triage"]>;
 export type AskModel = (
   prompt: string,
   schema: object,
+  /** Ends the call when it fires, such as a tidy's bound (tidy.ts). */
+  signal?: AbortSignal,
 ) => Promise<{ answer: unknown; use: ModelUse | null }>;
 
 const askCodex: AskModel = async (prompt, schema) => {

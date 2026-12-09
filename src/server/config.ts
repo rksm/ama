@@ -292,7 +292,8 @@ export interface Config {
    * (routines.new) is what a routine starts with that ama makes from a
    * schedule and a task, without a keeper (`ama routine create --every`):
    * its runs' model and effort, where a null key keeps the profile's own,
-   * and its four limits (D27).
+   * and its four limits (D27). tidy is the model and the effort of the
+   * tidy of a routine's memory.md (D75).
    */
   routines: {
     share: number;
@@ -313,6 +314,7 @@ export interface Config {
       dollarsPerRun: number;
       maxMinutes: number;
     };
+    tidy: { model: string; effort: string };
   };
 }
 
@@ -416,6 +418,7 @@ export const DEFAULT_CONFIG: Config = {
       dollarsPerRun: 0.25,
       maxMinutes: 10,
     },
+    tidy: { model: "sonnet", effort: "low" },
   },
 };
 
@@ -725,6 +728,7 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
     telegram: { ...defaults.telegram },
     keeper: { ...defaults.keeper },
     fresh: { ...defaults.fresh },
+    tidy: { ...defaults.tidy },
   };
   if (value === null) return routines;
   if (typeof value !== "object" || Array.isArray(value)) {
@@ -846,6 +850,26 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
               `routines.new.${k} must be a number above 0, not ${JSON.stringify(w)}`,
             );
         } else problems.push(`unknown key "routines.new.${k}"`);
+      }
+    } else if (key === "tidy") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.tidy must hold keys, such as model: sonnet and effort: low, or be null, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      // As an approver's: each one word, and none a flag (approverChoice).
+      const words = { model: /^\w[\w.:/-]*$/, effort: /^\w+$/ };
+      for (const [k, w] of Object.entries(v)) {
+        if (k !== "model" && k !== "effort")
+          problems.push(`unknown key "routines.tidy.${k}"`);
+        else if (typeof w === "string" && words[k].test(w))
+          routines.tidy[k] = w;
+        else
+          problems.push(
+            `routines.tidy.${k} must be one word, not ${JSON.stringify(w)}`,
+          );
       }
     } else problems.push(`unknown key "routines.${key}"`);
   }
