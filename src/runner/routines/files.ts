@@ -241,8 +241,13 @@ function workspaceLine(name: string): string {
   return `workspace: ${yamlText(name)}`;
 }
 
-/** `text` as a YAML value: as it is where YAML reads it back so, else quoted. */
+/**
+ * `text` as a YAML value: as it is where YAML reads it back so, else quoted.
+ * Text with `#`, `'`, or `"` is quoted too, so that COMMENT still finds a
+ * comment after it on its line.
+ */
 function yamlText(text: string): string {
+  if (/[#'"]/.test(text)) return JSON.stringify(text);
   try {
     const read = Bun.YAML.parse(`k: ${text}`) as { k?: unknown } | null;
     if (read?.k === text) return text;

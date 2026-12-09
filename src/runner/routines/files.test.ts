@@ -585,6 +585,19 @@ test("a routine's workspace: its line, its read also from a broken file, its cha
     mine.replace("workspace: mail # mine", "workspace: news # mine"),
   );
   expect(withRoutineChange(mine, { workspace: null })).toBe(MAIL_FILER);
+  // A name with #, ', or " is quoted, so the comment lives through two changes.
+  for (const [name, written] of [
+    ["it's", `"it's"`],
+    ["a#b", `"a#b"`],
+    ['a"b', `"a\\"b"`],
+  ] as const) {
+    const once = withRoutineChange(mine, { workspace: name });
+    expect(lines(once)[19]).toBe(`workspace: ${written} # mine`);
+    expect(routineForm(once).workspace).toBe(name);
+    expect(withRoutineChange(once, { workspace: "news" })).toBe(
+      mine.replace("workspace: mail # mine", "workspace: news # mine"),
+    );
+  }
 
   // A new routine gets its line, with a keeper and without one.
   expect(routineWorkspace(unwrittenText("Haus & Garten: 2"))).toBe(
