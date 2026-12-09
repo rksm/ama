@@ -318,13 +318,12 @@ export function headingMove(
   const { headings } = org;
   const forward = count > 0;
   function step(): Heading | null {
-    if (move === "visible")
-      return forward
-        ? (headings.find((h) => h.start > pos && shows(h)) ?? null)
-        : (headings.findLast(
-            (h) =>
-              h.start < org.text.lastIndexOf("\n", pos - 1) + 1 && shows(h),
-          ) ?? null);
+    if (move === "visible" && forward)
+      return headings.find((h) => h.start > pos && shows(h)) ?? null;
+    if (move === "visible") {
+      const lineStart = pos > 0 ? org.text.lastIndexOf("\n", pos - 1) + 1 : 0;
+      return headings.findLast((h) => h.start < lineStart && shows(h)) ?? null;
+    }
     const here = headings.findLast((h) => h.start <= pos);
     if (move === "up")
       return !forward || here?.parent == null

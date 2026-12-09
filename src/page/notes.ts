@@ -77,6 +77,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import {
   checkedCount,
+  checkedNonNegative,
   echo,
   openLink,
   type Run,
@@ -1186,13 +1187,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      * From the tree, as M-x runs it, the document takes the keys first.
      */
     function jumpToHeading(): void {
-      if (pane === "tree") intoDocument();
       const inEdit = edit.path() !== null;
       const org = inEdit ? edit.current() : place && files.get(place.file)?.org;
       if (!org?.headings.length) {
         say("The file has no headings");
         return;
       }
+      if (pane === "tree") intoDocument();
       // A parent comes before its children, so its path is there first.
       const paths: string[] = [];
       for (const h of org.headings)
@@ -1316,7 +1317,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         goHeading("level", checkedCount(arg)),
       "backward-heading-same-level": (arg) =>
         goHeading("level", -(checkedCount(arg) ?? 0)),
-      "up-heading": (arg) => goHeading("up", checkedCount(arg)),
+      "up-heading": (arg) =>
+        goHeading("up", checkedNonNegative(arg, "up-heading")),
       "jump-to-heading": jumpToHeading,
       "fold-heading": () => doc.fold(),
       "cycle-folds": () => doc.cycle(),

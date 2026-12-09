@@ -134,6 +134,8 @@ export function createDocument(options: {
   let rendered: Rendered | null = null;
   /** The cursor's blocks by their keys. */
   let blocks = new Map<string, HTMLElement>();
+  /** The section of each heading, in the file's order. */
+  let sections: HTMLElement[] = [];
   let selected: string | undefined;
 
   const visible = (el: Element) => el.checkVisibility();
@@ -235,6 +237,7 @@ export function createDocument(options: {
       shown = null;
       rendered = null;
       blocks = new Map();
+      sections = [];
       const p = document.createElement("p");
       p.className = "empty";
       p.textContent = message;
@@ -246,9 +249,10 @@ export function createDocument(options: {
     shown = file;
     rendered = renderFile(file.org);
     blocks = new Map();
-    for (const [n, section] of rendered.root
-      .querySelectorAll<HTMLElement>(":scope .org-section")
-      .entries()) {
+    sections = [
+      ...rendered.root.querySelectorAll<HTMLElement>(":scope .org-section"),
+    ];
+    for (const [n, section] of sections.entries()) {
       const key = file.keys[n];
       if (key === undefined) continue;
       section.dataset.key = key;
@@ -325,9 +329,8 @@ export function createDocument(options: {
     if (line) lineToTop(line);
   }
 
-  /** The section of a heading of the shown file, by its row's key. */
-  const sectionOf = (heading: Heading) =>
-    blocks.get(shown?.keys[heading.index] ?? "") ?? null;
+  /** The section of a heading of the shown file. */
+  const sectionOf = (heading: Heading) => sections[heading.index] ?? null;
 
   function moveHeading(move: HeadingMove, count: number): boolean {
     if (!shown) return false;
