@@ -16,9 +16,9 @@
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
 //
-// After every routine and the digest, it tidies each routine's memory.md
-// whose tidy is due (tickTidy, tidy.ts): a call that may take minutes holds
-// up no check.
+// After every routine and the digest, it tidies the memory.md of the first
+// routine whose tidy is due (tickTidy, tidy.ts): a call that may take
+// minutes holds up no check, and holds up the next tick once at most.
 //
 // The tick's log (ROUTINES.org, "The tick's log") says what it did for each
 // routine, one line each: the log book's entries that it wrote, such as a
@@ -221,6 +221,9 @@ export async function tick(
       const line = `${name}: ${result.text}`;
       say(m.env, line, result.outcome === "failed");
       if (result.outcome === "failed") started.push(line);
+      // One call per tick, so the next tick comes within minutes; another
+      // routine's due tidy waits for it.
+      break;
     } catch (err) {
       const line = `${name}: the tidy of memory.md: ${errorMessage(err)}`;
       say(m.env, line, true);

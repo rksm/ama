@@ -1146,12 +1146,13 @@ const COMMANDS: Record<string, Command> = {
 
   async memory(m, values, positionals, env) {
     const [given, ...words] = positionals;
-    const name = await oneName(m, [given ?? ""]);
+    const name = await oneName(m, given === undefined ? [] : [given]);
     let asked: Partial<TidySetting>;
     try {
+      const flags = [values.every, values.cron, values.manual];
       if (
         values.json &&
-        (words.length > 0 || values.every || values.cron || values.manual)
+        (words.length > 0 || flags.some((v) => v !== undefined))
       )
         throw new Error("with --json, give the changes on stdin");
       asked = values.json

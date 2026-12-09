@@ -2,7 +2,15 @@
 // model: no test here asks a real one.
 
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -18,6 +26,7 @@ import { commitRun } from "./runs.ts";
 import { SEAMS, type Seams } from "./seams.ts";
 import {
   LOG,
+  noRecord,
   readChanges,
   readLines,
   readRoutineRecord,
@@ -156,6 +165,13 @@ test("the guards: a tidy asks for Robert's lines, for a third of the lines and a
   expect(
     whyAsk(MEMORY, SHORTER.replace("dealers", "shops"), [], "auto"),
   ).toEqual([`it changes or drops a line of Robert's, such as "${ROBERT}"`]);
+  // Its indent is part of it, and so is each copy.
+  expect(
+    whyAsk(MEMORY, SHORTER.replace(ROBERT, `  ${ROBERT}`), [], "auto"),
+  ).toHaveLength(1);
+  expect(
+    whyAsk(`${MEMORY}## Shops\n${ROBERT}\n`, MEMORY, [], "auto"),
+  ).toHaveLength(1);
   const lines = (n: number) =>
     Array.from({ length: n }, (_, i) => `- rule ${i}`).join("\n");
   // 4 of 9 is more than a third, but fewer than 5; 5 of 15 is a third.
@@ -206,7 +222,12 @@ test("a tidy is due at its schedule's time after the last tidy, once memory.md c
     /^its tidy is due at /,
   );
   const due = await dueTidy(ctx(), await record(), null, late);
-  expect(due).toEqual({ memory: MEMORY, blob: await blob() });
+  expect(due).toEqual({
+    memory: MEMORY,
+    blob: await blob(),
+    routine: ROUTINE,
+    createdAt: (await record()).createdAt,
+  });
   const r = await record();
   for (const [skip, why] of [
     [{ ended: { at: 1, reason: "done" } }, "it ended"],
@@ -236,9 +257,21 @@ test("a tidy is due at its schedule's time after the last tidy, once memory.md c
   expect(await dueTidy(ctx(), r, null, late)).toBe(
     `its memory.md has changes that are not committed (ama routine commit ${NAME})`,
   );
+  // A link that a run committed in its place is no memory.
+  await rm(memoryFile());
+  await symlink("ROUTINE.md", memoryFile());
+  await git(m.repo, ["add", "-A"], m.env);
+  await git(m.repo, ["commit", "-qm", "a link"], m.env);
+  expect(await dueTidy(ctx(), r, null, late)).toBe("it has no memory.md file");
   await rm(memoryFile());
   await git(m.repo, ["commit", "-qam", "no memory"], m.env);
-  expect(await dueTidy(ctx(), r, null, late)).toBe("it has no memory.md");
+  expect(await dueTidy(ctx(), r, null, late)).toBe("it has no memory.md file");
+  // Nor does a routine tidy whose ROUTINE.md does not parse.
+  await writeFile(join(m.repo, NAME, "ROUTINE.md"), "no settings\n");
+  await git(m.repo, ["commit", "-qam", "broken"], m.env);
+  expect(await dueTidy(ctx(), r, null, late)).toMatch(
+    /^the last commit's ROUTINE.md, /,
+  );
   // The view says when, and nothing on manual.
   expect((await routineView(m, NAME, Date.now())).tidyDue).toBe(
     r.createdAt + 7 * DAY,
@@ -257,8 +290,8 @@ test("an auto tidy commits memory.md with its log entry, its cost, and record.ti
     outcome: "committed",
     text: "Tidied memory: 6 → 5 lines. Merged two rules on the price.",
   });
-  // The prompt holds the instructions, the file as data, and the day.
-  expect(model.prompts[0]).toContain("Watch for the bike.");
+  // The prompt holds ROUTINE.md, the file as data, and the day.
+  expect(model.prompts[0]).toContain(`<routine>\n${ROUTINE}\n</routine>`);
   expect(model.prompts[0]).toContain(`<memory>\n${MEMORY}\n</memory>`);
   expect(model.prompts[0]).toContain("Today is 2026-12-09.");
   expect(model.signals[0]).toBeInstanceOf(AbortSignal);
@@ -457,7 +490,7 @@ test("an unchanged tidy writes no log entry, a failed one keeps why, and a dropp
   );
   expect(changed).toEqual({
     outcome: "dropped",
-    text: "ama dropped the tidy, since memory.md changed during its call: a later tick tidies again",
+    text: "ama dropped the tidy, since memory.md changed during its call",
   });
   const opened = await tidyMemory(
     ctx(),
@@ -470,11 +503,78 @@ test("an unchanged tidy writes no log entry, a failed one keeps why, and a dropp
   expect((await record()).tidied).toEqual(before);
   expect(await readChanges(ctx().state)).toEqual([]);
   expect(await Bun.file(memoryFile()).text()).toBe(`${MEMORY}- late\n`);
+
+  // A routine removed during the call gets nothing, not even the call's
+  // usage line, which would make its freed name look taken.
+  await setRecord({ openRun: null });
+  const usage = (await readLines<UsageLine>(ctx().state, USAGE)).length;
+  expect(usage).toBeGreaterThan(0);
+  const printed = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const removed = await tidyMemory(
+      ctx(),
+      await readNow(),
+      tidier(answer(SHORTER), async () => {
+        expect(await routineCommand(["remove", NAME], m.env)).toBe(0);
+      }),
+      tell,
+      5,
+    );
+    expect(removed.text).toBe(
+      "ama dropped the tidy, since the routine was removed, renamed, or moved during its call",
+    );
+  } finally {
+    printed.mockRestore();
+  }
+  expect(await noRecord(ctx().state)).toBe(true);
+  expect(existsSync(join(ctx().state, USAGE))).toBe(false);
 });
 
-test("the tick tidies a due routine through its seam after the checks, and a test session asks no real model", async () => {
+test("a change file whose ID names another file is none, so no drop writes through it", async () => {
+  await mkdir(join(ctx().state, "changes"), { recursive: true });
+  const planted = {
+    id: "../routine",
+    run: null,
+    file: "memory.md",
+    reason: "x",
+    diff: "",
+    at: 1,
+    approver: null,
+    state: "asks",
+    commit: null,
+    tidy: { why: "x", flagged: [], base: "x" },
+  };
+  await writeFile(
+    join(ctx().state, "changes", "ok.json"),
+    JSON.stringify(planted),
+  );
+  const before = await Bun.file(join(ctx().state, "routine.json")).text();
+  expect(await readChanges(ctx().state)).toEqual([]);
   await commitMemory(MEMORY);
-  await setRecord({ createdAt: Date.now() - 8 * DAY });
+  await writeFile(memoryFile(), SHORTER);
+  await commitRun(
+    ctx(),
+    { n: 1, verdict: "done", line: "ok" } as RoutineRun,
+    1,
+  );
+  expect(await Bun.file(join(ctx().state, "routine.json")).text()).toBe(before);
+});
+
+test("the tick tidies one due routine through its seam after the checks, and a test session asks no real model", async () => {
+  // Two routines whose tidies are due: one call per tick.
+  const car = await createRoutine(m.repo, "car-watch", m.env);
+  await writeFile(join(car, "ROUTINE.md"), ROUTINE);
+  await writeFile(join(car, "watch"), "#!/bin/sh\ntrue\n");
+  await chmod(join(car, "watch"), 0o755);
+  expect(await routineCommand(["resume", "car-watch"], m.env)).toBe(0);
+  await writeFile(join(car, "memory.md"), MEMORY);
+  await commitMemory(MEMORY);
+  for (const name of [NAME, "car-watch"]) {
+    const state = routineContext(m, name).state;
+    const r = await readRoutineRecord(state);
+    if (!r) throw new Error("no record");
+    await writeRoutineRecord(state, { ...r, createdAt: Date.now() - 8 * DAY });
+  }
   // The limits let the routine go only with a dashboard's quota snapshot.
   await mkdir(join(dir, "run"), { recursive: true });
   await writeFile(
@@ -504,8 +604,10 @@ test("the tick tidies a due routine through its seam after the checks, and a tes
   }
   expect(model.prompts).toHaveLength(1);
   expect(await Bun.file(memoryFile()).text()).toBe(SHORTER);
-  // Not due again until memory.md changes.
+  expect(await Bun.file(join(car, "memory.md")).text()).toBe(MEMORY);
+  // Not due again until memory.md changes; the other one's turn comes.
   expect(await tickTidy(m, NAME, seams)).toBeNull();
+  expect((await tickTidy(m, "car-watch", seams))?.outcome).toBe("committed");
 
   const real = machineTidier(ctx());
   expect(real.model).toBe("sonnet");
@@ -605,9 +707,15 @@ test("ama routine tidy refuses while it cannot tidy and from a run, and prints t
         AMA_ROUTINE_OUTBOX: join(dir, "outbox"),
       }),
     ).toBe(1);
-    expect(refused.mock.calls.flat().join("\n")).toContain(
-      `${NAME} does not tidy now: run 3 is open`,
-    );
+    const said = refused.mock.calls.flat().join("\n");
+    for (const why of [
+      "its memory.md is empty",
+      `its memory.md has changes that are not committed (ama routine commit ${NAME})`,
+      "run 3 is open",
+    ]) {
+      expect(said).toContain(`${NAME} does not tidy now: ${why}`);
+    }
+    expect(said).toContain("a run cannot tidy its routine's memory.md");
     // On Robert's word, also on manual: the test session's model refuses
     // to answer, so the tidy fails, and says why.
     await setRecord({ tidy: { mode: "auto", schedule: "manual" } });
