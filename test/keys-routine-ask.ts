@@ -1206,10 +1206,7 @@ async function openWorkspaceRename(name: string): Promise<void> {
   await press("e");
 }
 
-// The Ledger's headings, with u and e on them, are ws-ledger's part of step
-// 20: this runs once both are in. It passed with renameWorkspace on the
-// opened routine's routine-rename in place of the Ledger's e.
-test.skip("the rename of a workspace sets the new name on each of its routines, says live what RET does, and a routine whose machine refuses keeps the old name until the same rename again", async () => {
+test("the rename of a workspace sets the new name on each of its routines, says live what RET does, and a routine whose machine refuses keeps the old name until the same rename again", async () => {
   await openWorkspaceRename("infra");
   await until(
     `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace infra to:"`,
