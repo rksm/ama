@@ -420,6 +420,108 @@ test("e lists a routine's settings, a step's RET comes back to the list, a leave
   expect(await open()).toBe(false);
 });
 
+test("a deadline typed in When wakes it by that deadline, limits typed go with C-c C-c, and the machine's refusal of Start keeps the box with every answer", async () => {
+  await startRoutine();
+  await type("Watch the sale.");
+  await press("RET");
+  await asks("What do we call it?");
+  await fill("sale-watch");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("1");
+  await asks("When should it run?");
+  await type("every 2h until fri 18:00");
+  expect(await active()).toContain("by: ");
+  await press("RET");
+  // The deadline made it a routine that checks until it, whose next
+  // step is the deadline, with the one he typed.
+  await asks("By when?");
+  expect(await active()).toContain("Now:");
+  await press("RET");
+  await asks("What should its runs use?");
+  await press("RET");
+  await asks("What may it spend?");
+  await js(`${BOX}.querySelector('[name="dollars-per-week"]').focus()`);
+  await fill("3");
+  const start = backend.start;
+  backend.start = async () => {
+    throw new Error("the machine is busy");
+  };
+  try {
+    await press("C-c C-c");
+    await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+    expect(await said()).toStartWith("Could not start sale-watch: ");
+    expect(await said()).toContain("the machine is busy");
+    expect(await open()).toBe(true);
+    expect(
+      await js<string>(
+        `${BOX}.querySelector('[name="dollars-per-week"]').value`,
+      ),
+    ).toBe("3");
+  } finally {
+    backend.start = start;
+  }
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  const sent = (await sentNext("start"))?.args[0] as {
+    schedule: { every: string; by: string | null; limits: object };
+  };
+  expect(sent.schedule.every).toBe("2h");
+  expect(sent.schedule.by).toMatch(/^\d{4}-\d\d-\d\d 18:00$/);
+  expect(sent.schedule.limits).toMatchObject({ "dollars-per-week": 3 });
+});
+
+test("a Change whose second action fails keeps the box with the change that the machine did not take, and C-c C-c sends only that one", async () => {
+  await load(new URL("routines/local/rss-digest", base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup when']")`,
+  );
+  await press("e");
+  await asks("Change rss-digest:");
+  // A limit typed and left with C-g is a change too.
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  await fill("4");
+  await press("C-g");
+  await asks("Change rss-digest:");
+  await type("trial");
+  await press("RET");
+  await asks("Should rss-digest be on trial?");
+  const on = (await active()).startsWith("1On");
+  await press(on ? "2" : "1");
+  await asks("Change rss-digest:");
+  expect(await active()).toContain("Save 2 changes");
+  const trial = backend.trial;
+  backend.trial = async () => {
+    throw new Error("the record is locked");
+  };
+  try {
+    await press("C-c C-c");
+    await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+    expect(await said()).toContain("the record is locked");
+    expect(await sentNext("set")).toEqual({
+      action: "set",
+      name: "rss-digest",
+      args: [{ limits: { "runs-per-day": 4 } }],
+    });
+    // The machine took the limit: only the trial waits.
+    expect(await open()).toBe(true);
+    await until(
+      `${BOX}.querySelector(".ask-list").textContent.includes("Save 1 change: trial")`,
+    );
+  } finally {
+    backend.trial = trial;
+  }
+  const sets = backend.sent.filter((s) => s.action === "set").length;
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Changed rss-digest: trial")`,
+  );
+  expect(backend.sent.filter((s) => s.action === "set").length).toBe(sets);
+});
+
 /** Clicks the middle of the element that `element` finds, as a mouse does. */
 async function clickOn(element: string): Promise<void> {
   const [x, y] = await js<[number, number]>(`(() => {
