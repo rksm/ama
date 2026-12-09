@@ -479,6 +479,15 @@ export function fixtureRoutinesBackend(
       const record = view.record as RoutineRecord;
       record.tidy = { ...(record.tidy ?? TIDY_DEFAULT), ...change };
       view.tidyDue = tidyDueOf(record);
+      // As the machine's ama routine memory logs it, in fewer words.
+      const { mode, schedule } = record.tidy;
+      const when =
+        schedule === "manual"
+          ? "only on your word"
+          : "every" in schedule
+            ? `every ${schedule.every}`
+            : `at ${schedule.cron.join(" and ")}`;
+      did(view, "memory", `The tidy of memory.md: ${mode}, ${when}.`);
     },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });
