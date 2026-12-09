@@ -1008,6 +1008,11 @@ function readWords(text: string): ScheduleDraft | { error: string } {
       const from = timeWord(word);
       const until = timeWord(end);
       if (from && until && /^(to|and|until|till)$/.test(to)) {
+        if (window)
+          return {
+            error:
+              "A time between runs takes one window: put ; between two, as every 15 min 9-12; every 15 min 14-17",
+          };
         // A window that ends at midnight ends at 24.
         window = {
           from,

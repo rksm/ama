@@ -224,6 +224,9 @@ test("what does not read says why, and what to type", () => {
   expect(error("every 7 min on weekdays")).toContain("divides the hour");
   expect(error("every 5 h from 8 to 18")).toContain("divides the day");
   expect(error("every 10 min from 9:30 to 17")).toContain("on the hour");
+  expect(error("every 15 min from 9 to 12 and from 14 to 17")).toContain(
+    "takes one window",
+  );
   expect(error("every 10 min from 17 to 9")).toBe(
     "The window ends before it starts",
   );
