@@ -53,11 +53,14 @@ import {
   keeperId,
   maySays,
   missingLimits,
+  NO_WORKSPACE,
   type RoutineRun,
   type RoutineView,
   routineAddress,
+  routineKey,
   runMachine,
   waitNote,
+  workspaceOf,
 } from "../view/routines.ts";
 import {
   closedAddress,
@@ -112,6 +115,7 @@ import {
   type ChangeStep,
   changeRoutine,
   profileLabel,
+  workspaces,
 } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
@@ -634,9 +638,9 @@ export function openRoutine(
 
     /**
      * The routine's setup, a row per question: its task, when it wakes,
-     * how it tells Robert, what its runs are on, its limits, its access,
-     * the trial, the approver of its script changes (P25), its memory with
-     * the tidy (D75), and its keeper.
+     * how it tells Robert, what its runs are on, its workspace (D78), its
+     * limits, its access, the trial, the approver of its script changes
+     * (P25), its memory with the tidy (D75), and its keeper.
      */
     function setupSection(view: RoutineView, now: number): Part {
       const s = view.settings;
@@ -671,6 +675,7 @@ export function openRoutine(
           esc(runCost(view)),
           { step: "runs-on" },
         ),
+        workspaceRow(view),
         row(
           "limits",
           esc(limitsWords(view)),
@@ -702,6 +707,21 @@ export function openRoutine(
         note: `<kbd>RET</kbd> on a row changes it · <kbd data-key="change-routine"></kbd> all`,
         body,
       };
+    }
+
+    /** Its workspace (D78), with the other routines in it. */
+    function workspaceRow(view: RoutineView): string {
+      const name = workspaceOf(view);
+      const others = (workspaces().get(name) ?? []).filter(
+        (r) => routineKey(r) !== routineKey(view),
+      );
+      const sub =
+        name === NO_WORKSPACE
+          ? "ROUTINE.md names none"
+          : others.length
+            ? `with ${others.map((r) => r.name).join(", ")}`
+            : "the only routine in it";
+      return row("workspace", esc(name), esc(sub), { step: "workspace" });
     }
 
     /** When it wakes, in words: "checks every 5 min", a cron line's words, a reminder's time, and a once routine's deadline. */
@@ -1452,7 +1472,13 @@ export function openRoutine(
       "view-files": () => goToSection("files"),
       "next-view": () => stepSection(1),
       "previous-view": () => stepSection(-1),
-      "start-routine": () => askStartRoutine((address) => go(root, address)),
+      "start-routine": () => {
+        const view = routineOf(key);
+        askStartRoutine(
+          (address) => go(root, address),
+          view ? workspaceOf(view) : undefined,
+        );
+      },
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),

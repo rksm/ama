@@ -157,6 +157,8 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
   expect(await js<string>("document.activeElement.value")).toBe("Tax");
   await fill("hn-brief");
   await press("RET");
+  await asks("Which workspace?");
+  await press("RET");
   await asks("How does it wake?");
   await press("RET");
   // When reads what he types, with its words, its cron line, its next
@@ -202,7 +204,7 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
   );
   await press("t");
   await shot("start-review-1400", 1400);
-  await press("6");
+  await press("7");
   await asks("What may it spend?");
   await press("RET");
   await asks("Start hn-brief?");
@@ -216,6 +218,7 @@ test("routine-start asks the task, the name, how it wakes, when, runs on, limits
       {
         sandbox: true,
         task: "Read the Hacker News front page.",
+        workspace: null,
         schedule: {
           every: null,
           cron: ["0 7 * * 1-5"],
@@ -249,6 +252,8 @@ test("a schedule over the runs a day offers Allow N where it holds, a refusal ke
   await press("RET");
   expect(await said()).toBe("The name: local has a routine mail-filer already");
   await fill("feed-check");
+  await press("RET");
+  await asks("Which workspace?");
   await press("RET");
   await asks("How does it wake?");
   await press("1");
@@ -314,6 +319,8 @@ test("a keeper's routine asks what it watches, and Start shows its keeper's conv
   await asks("What do we call it?");
   await fill("parcel-mail");
   await press("RET");
+  await asks("Which workspace?");
+  await press("RET");
   await asks("How does it wake?");
   await press("2");
   await asks("What does it watch?");
@@ -333,6 +340,7 @@ test("a keeper's routine asks what it watches, and Start shows its keeper's conv
       {
         sandbox: true,
         task: "Tell me when a parcel comes.\n\nIt watches mail.",
+        workspace: null,
         schedule: null,
       },
     ],
@@ -426,6 +434,8 @@ test("a deadline typed in When wakes it by that deadline, limits typed go with C
   await press("RET");
   await asks("What do we call it?");
   await fill("sale-watch");
+  await press("RET");
+  await asks("Which workspace?");
   await press("RET");
   await asks("How does it wake?");
   // An empty reminder says why RET waits.
@@ -590,6 +600,8 @@ test("a mouse starts a routine from the Ledger's button with clicks only: the ke
   await clickOn(keyButton("RET"));
   await asks("What do we call it?");
   await clickOn(keyButton("RET"));
+  await asks("Which workspace?");
+  await clickOn(keyButton("RET"));
   await asks("How does it wake?");
   await clickOn(choice("On a schedule"));
   await asks("When should it run?");
@@ -641,6 +653,8 @@ test("a click on Allow N, the trail's step, or the prompt keeps the field's focu
   await press("RET");
   await asks("What do we call it?");
   await fill("focus-check");
+  await press("RET");
+  await asks("Which workspace?");
   await press("RET");
   await asks("How does it wake?");
   await press("1");
@@ -890,6 +904,8 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
   await asks("What do we call it?");
   await fill("parcel-sort");
   await press("RET");
+  await asks("Which workspace?");
+  await press("RET");
   await asks("How does it wake?");
   await press("1");
   await asks("When should it run?");
@@ -916,7 +932,7 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
   await asks("Start parcel-sort?");
   expect(await active()).toContain("Allow 24 runs a day");
   // A keeper's routine runs on Claude Code: the sandbox that he picked holds.
-  await press("3");
+  await press("4");
   await asks("How does it wake?");
   await press("2");
   await asks("What does it watch?");
@@ -963,6 +979,7 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
       {
         sandbox: true,
         task: "Sort the parcels.\n\nIt watches mail.",
+        workspace: null,
         schedule: null,
       },
     ],
@@ -1011,4 +1028,249 @@ test("the task is written in the prompt box's editor: C-j and S-RET start a line
   );
   await press("C-c C-k");
   await until(`!${BOX}.open`);
+});
+
+/** The text of the trail's step `label`, with its answer. */
+const step = (label: string) =>
+  js<string>(
+    `[...${BOX}.querySelectorAll(".ask-trail > *")].find((s) => s.textContent.startsWith(${JSON.stringify(label)}))?.textContent ?? ""`,
+  );
+
+test("Start asks which workspace after the name, from the opened routine's workspace: a new name, a refused one, the review's digit, and answers that come back keep it", async () => {
+  await load(new URL("routines/local/rss-digest", base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup workspace']")`,
+  );
+  // c on the opened routine starts in its workspace.
+  await press("c");
+  await asks("What should it do?");
+  await type("Sum up the tech news.");
+  await press("RET");
+  await asks("What do we call it?");
+  await fill("tech-news");
+  await press("RET");
+  await asks("Which workspace?");
+  expect(await text("#routine-ask .ask-prompt small")).toBe(
+    "It groups the routine on the Ledger. Type a new name to start one.",
+  );
+  expect(await active()).toStartWith("news");
+  expect(await active()).toContain(
+    "morning-brief, rss-digest, feed-watch · local",
+  );
+  // The workspaces by name, and No workspace last.
+  expect(
+    await js<string[]>(
+      `[...${BOX}.querySelectorAll(".ask-list li .label")].map((l) => l.textContent.slice(0, -(l.querySelector("small")?.textContent.length ?? 0) || undefined))`,
+    ),
+  ).toEqual(["infra", "mail", "news", "No workspace"]);
+  await shot("ws-start-1366", 1366);
+  // A name that a workspace cannot have says why, and RET refuses it.
+  await type("no workspace");
+  expect(await active()).toContain(
+    '"No workspace" is where routines without a workspace are',
+  );
+  await press("RET");
+  expect(await said()).toBe(
+    'The workspace: "No workspace" is where routines without a workspace are',
+  );
+  // Typed words filter the list, and a name that no workspace has comes
+  // first as a new one.
+  await fill("travel");
+  expect(await active()).toStartWith("New workspace: travel");
+  await fill("ne");
+  expect(await active()).toStartWith("New workspace: ne");
+  expect(await text("#routine-ask .ask-list")).toContain("news");
+  expect(await text("#routine-ask .ask-list")).not.toContain("mail");
+  await fill("travel");
+  await shot("ws-start-new-1366", 1366);
+  await press("RET");
+  await asks("How does it wake?");
+  expect(await step("workspace")).toContain("travel");
+  // A leave keeps the answers, also when the next start comes from the
+  // Ledger, whose c may name another workspace.
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  await press("C-x C-j");
+  await until(
+    `document.querySelector(".window.active .routines #rows .routine.selected")`,
+  );
+  await press("c");
+  await asks("How does it wake?");
+  await press("RET");
+  await asks("When should it run?");
+  await type("weekdays 7");
+  await press("RET");
+  await asks("What should its runs use?");
+  await press("RET");
+  await asks("What may it spend?");
+  await press("RET");
+  await asks("What may its runs reach?");
+  await press("RET");
+  // The review lists the workspace, and its digit goes back to it.
+  await asks("Start tech-news?");
+  expect(await text("#routine-ask .ask-list")).toContain("workspacetravel");
+  await press("3");
+  await asks("Which workspace?");
+  expect(await active()).toStartWith("travel");
+  expect(await active()).toContain("a new workspace");
+  await fill("news");
+  expect(await active()).toStartWith("news");
+  await press("RET");
+  await asks("Start tech-news?");
+  await press("RET");
+  await until(`!${BOX}.open`);
+  await until(`location.pathname.endsWith("/routines/local/tech-news")`);
+  expect((await sentNext("start"))?.args[0]).toMatchObject({
+    workspace: "news",
+  });
+  await until(
+    `document.querySelector(".routine-open [data-key='setup workspace']")?.textContent.includes("news")`,
+  );
+});
+
+test("the opened routine's Setup row workspace opens Change at its step, whose list shows it after runs on, and Save sends it", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  const row = `document.querySelector(".routine-open [data-key='setup workspace']")`;
+  await until(row);
+  expect(await js<string>(`${row}.textContent`)).toContain("mail");
+  expect(await js<string>(`${row}.textContent`)).toContain("with parcel-wait");
+  await clickOn(row);
+  await asks("Which workspace?");
+  expect(await active()).toStartWith("mail");
+  await fill("news");
+  await press("RET");
+  await asks("Change mail-filer:");
+  const names = await js<string[]>(
+    `[...${BOX}.querySelectorAll(".ask-list li .name")].map((n) => n.textContent)`,
+  );
+  expect(
+    names.slice(names.indexOf("runs on"), names.indexOf("runs on") + 3),
+  ).toEqual(["runs on", "workspace", "limits"]);
+  expect(await text("#routine-ask .ask-list li.changed")).toContain(
+    "workspacenews",
+  );
+  expect(await text("#routine-ask .ask-list li.changed")).toContain("was mail");
+  expect(await active()).toContain("Save 1 change: workspace mail → news");
+  expect(await step("workspace")).toContain("news");
+  await shot("ws-change-1366", 1366);
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "mail-filer",
+    args: [{ workspace: "news" }],
+  });
+  await until(`${row}.textContent.includes("news")`);
+  // No workspace takes the line out.
+  await clickOn(row);
+  await asks("Which workspace?");
+  await fill("no work");
+  expect(await active()).toStartWith("New workspace: no work");
+  await press("C-n");
+  expect(await active()).toStartWith("No workspace");
+  await press("RET");
+  await asks("Change mail-filer:");
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "mail-filer",
+    args: [{ workspace: null }],
+  });
+});
+
+const PALETTE_INPUT = "#palette-input";
+const activeEntry = () =>
+  js<string>(
+    `document.querySelector("#palette-list li[aria-selected=true]")?.textContent ?? ""`,
+  );
+const entries = () =>
+  js<string>(`document.getElementById("palette-list")?.textContent ?? ""`);
+
+/**
+ * Opens the rename of the workspace `name` as the Ledger does: C-x C-j from
+ * one of its routines puts the cursor on it, u goes to its workspace's
+ * heading, and e there renames the workspace (D78).
+ */
+async function openWorkspaceRename(name: string): Promise<void> {
+  const routine = backend.views.find((v) => v.workspace === name)?.name;
+  await load(new URL(`routines/local/${routine}`, base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup workspace']")`,
+  );
+  await press("C-x C-j");
+  await until(
+    `document.querySelector(".window.active .routines #rows .routine.selected")`,
+  );
+  await press("u");
+  await press("e");
+}
+
+// The Ledger's headings, with u and e on them, are ws-ledger's part of step
+// 20: this runs once both are in. It passed with renameWorkspace on the
+// opened routine's routine-rename in place of the Ledger's e.
+test.skip("the rename of a workspace sets the new name on each of its routines, says live what RET does, and a routine whose machine refuses keeps the old name until the same rename again", async () => {
+  await openWorkspaceRename("infra");
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace infra to:"`,
+  );
+  // The name is filled in and selected, so typing replaces it.
+  expect(
+    await js<string>(`document.querySelector("${PALETTE_INPUT}").value`),
+  ).toBe("infra");
+  expect(await activeEntry()).toContain("infra is its name already");
+  expect(await entries()).toContain("No workspace: take the line out");
+  await type("x".repeat(41));
+  expect(await activeEntry()).toContain("at most 40 characters");
+  await js(`document.querySelector("${PALETTE_INPUT}").select()`);
+  // A name that a workspace has joins the two.
+  await type("mail");
+  expect(await activeEntry()).toContain("Join mail");
+  expect(await activeEntry()).toContain("parcel-wait · local");
+  await js(`document.querySelector("${PALETTE_INPUT}").select()`);
+  await type("ops");
+  expect(await activeEntry()).toContain("Rename to ops");
+  expect(await activeEntry()).toContain(
+    "its 2 routines (infra-guard, backup-check · local)",
+  );
+  await shot("ws-rename-1366", 1366);
+  // backup-check's machine does not answer: it keeps infra, and the echo
+  // area says so.
+  const set = backend.set;
+  backend.set = async (target, name, change) => {
+    if (name === "backup-check") throw new Error("ssh: connection refused");
+    return set(target, name, change);
+  };
+  try {
+    await press("RET");
+    await until(
+      `document.getElementById("echo").textContent.startsWith("Renamed 1 of 2")`,
+    );
+  } finally {
+    backend.set = set;
+  }
+  expect(await echoed()).toContain("backup-check on local");
+  expect(await echoed()).toContain("kept infra");
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "infra-guard",
+    args: [{ workspace: "ops" }],
+  });
+  const workspace = (name: string) =>
+    backend.views.find((v) => v.name === name)?.workspace;
+  expect(workspace("infra-guard")).toBe("ops");
+  expect(workspace("backup-check")).toBe("infra");
+  // The same rename again finishes it: ops is a workspace now, so it joins.
+  await openWorkspaceRename("infra");
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace infra to:"`,
+  );
+  await type("ops");
+  expect(await activeEntry()).toContain("Join ops");
+  expect(await activeEntry()).toContain("its routine (backup-check · local)");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === "Renamed the workspace infra to ops: 1 routine"`,
+  );
+  expect(workspace("backup-check")).toBe("ops");
 });

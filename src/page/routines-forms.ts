@@ -30,6 +30,7 @@ import {
   HOST_NAME,
   LEAN_PROFILES,
   type ModelEffort,
+  NO_WORKSPACE,
   ROUTINE_LIMITS,
   type RoutineForm,
   type RoutineLimit,
@@ -40,6 +41,8 @@ import {
   scheduleText,
   TIDY_DEFAULT,
   type TidySetting,
+  workspaceOf,
+  workspaceProblem,
 } from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
@@ -204,6 +207,7 @@ export type ChangeStep =
   | "when"
   | "by"
   | "runs-on"
+  | "workspace"
   | "limits"
   | "access"
   | "trial"
@@ -245,6 +249,13 @@ const SETTINGS: {
       a.form.profile !== b.form.profile ||
       a.form.model !== b.form.model ||
       a.form.effort !== b.form.effort,
+  },
+  {
+    step: "workspace",
+    name: "workspace",
+    words: (s) => s.form.workspace ?? NO_WORKSPACE,
+    short: (s) => s.form.workspace ?? "none",
+    differs: (a, b) => a.form.workspace !== b.form.workspace,
   },
   {
     step: "limits",
@@ -945,6 +956,103 @@ function runsOnQuestion(k: Asking): Question {
   );
 }
 
+/** The routines of each workspace that the store's routines name, NO_WORKSPACE among them, by name. */
+export function workspaces(): Map<string, RoutineView[]> {
+  const out = new Map<string, RoutineView[]>();
+  for (const view of store.routines.routines) {
+    const name = workspaceOf(view);
+    out.set(name, [...(out.get(name) ?? []), view]);
+  }
+  return out;
+}
+
+/** A workspace's routines and their machines, as "rss-digest, feed-watch · storm, agent-1". */
+export const workspaceWords = (views: RoutineView[]): string =>
+  `${views.map((v) => v.name).join(", ")} · ${[...new Set(views.map((v) => v.machine))].join(", ")}`;
+
+/**
+ * Which workspace groups the routine on the Ledger (D78): the workspaces by
+ * name and NO_WORKSPACE last; a typed name that none has comes first as a
+ * new one, and one that workspaceProblem refuses says why.
+ */
+function workspaceQuestion(k: Asking): Question {
+  const a = k.answers;
+  const form = a.setup.form;
+  const set = (workspace: string | null) => () => {
+    form.workspace = workspace;
+    k.done();
+  };
+  return question(
+    k,
+    {
+      id: "workspace",
+      prompt: "Which workspace?",
+      sub: "It groups the routine on the Ledger. Type a new name to start one.",
+      field: "line",
+      text: a.typed.workspace ?? "",
+      typed: (text) => {
+        a.typed.workspace = text;
+      },
+      marks: true,
+      choices: (text) => {
+        const all = workspaces();
+        const none = all.get(NO_WORKSPACE);
+        all.delete(NO_WORKSPACE);
+        // A new workspace that he took before is no routine's yet.
+        if (form.workspace && !all.has(form.workspace))
+          all.set(form.workspace, []);
+        const out: Choice[] = [...all.keys()]
+          .sort((x, y) => x.localeCompare(y))
+          .map((name) => {
+            const views = all.get(name) ?? [];
+            return {
+              label: name,
+              detail: views.length ? workspaceWords(views) : "a new workspace",
+              take: set(name),
+            };
+          });
+        out.push({
+          label: NO_WORKSPACE,
+          detail: `${none ? `${workspaceWords(none)}: ` : ""}routines without a workspace: line`,
+          take: set(null),
+        });
+        const named = out.filter((c) => matchesWords(c.label, text));
+        const typed = text.trim();
+        if (!typed || all.has(typed)) return named;
+        const problem = workspaceProblem(typed);
+        return [
+          problem
+            ? {
+                label: problem,
+                detail: "What you typed stays: keep typing.",
+                tone: "warn",
+                take: () => askSay(`The workspace: ${problem}`),
+              }
+            : {
+                label: `New workspace: ${typed}`,
+                detail: "ROUTINE.md names it, and the Ledger shows it",
+                take: set(typed),
+              },
+          ...named,
+        ];
+      },
+      start: (choices, text) =>
+        text.trim()
+          ? 0
+          : Math.max(
+              0,
+              choices.findIndex(
+                (c) => c.label === (form.workspace ?? NO_WORKSPACE),
+              ),
+            ),
+    },
+    [
+      ["↑/↓", "move"],
+      ["RET", "take"],
+    ],
+  );
+}
+
 /** The limits' names on the pages. */
 const LIMIT_WORDS: Record<RoutineLimit, string> = {
   "runs-per-day": "runs a day",
@@ -1413,6 +1521,7 @@ type Wakes = "schedule" | "watch" | "reminder" | "until";
 type StartStep =
   | "task"
   | "name"
+  | "workspace"
   | "wakes"
   | "when"
   | "by"
@@ -1463,6 +1572,7 @@ const WATCHES: [string, string][] = [
 const STEP_LABELS: Record<StartStep, string> = {
   task: "task",
   name: "name",
+  workspace: "workspace",
   wakes: "wakes",
   when: "when",
   by: "by",
@@ -1507,13 +1617,23 @@ function close(): void {
 
 const stepsOf = (wakes: Wakes): StartStep[] =>
   wakes === "watch"
-    ? ["task", "name", "wakes", "watches", "access", "review"]
+    ? ["task", "name", "workspace", "wakes", "watches", "access", "review"]
     : wakes === "reminder"
-      ? ["task", "name", "wakes", "by", "runs-on", "access", "review"]
+      ? [
+          "task",
+          "name",
+          "workspace",
+          "wakes",
+          "by",
+          "runs-on",
+          "access",
+          "review",
+        ]
       : wakes === "until"
         ? [
             "task",
             "name",
+            "workspace",
             "wakes",
             "when",
             "by",
@@ -1525,6 +1645,7 @@ const stepsOf = (wakes: Wakes): StartStep[] =>
         : [
             "task",
             "name",
+            "workspace",
             "wakes",
             "when",
             "runs-on",
@@ -1734,6 +1855,8 @@ function startQuestion(s: Start, step: StartStep, k: Asking): Question {
         },
         [["RET", "take"]],
       );
+    case "workspace":
+      return workspaceQuestion(k);
     case "wakes":
       return question(k, {
         id: "wakes",
@@ -1987,11 +2110,13 @@ async function startIt(): Promise<void> {
   const task = keeper
     ? `${form.task}${s.watch && s.watch !== "something else" ? `\n\nIt watches ${s.watch}.` : ""}${s.hint ? `\n\nA hint: ${s.hint}` : ""}`
     : form.task;
+  const { workspace } = form;
   const body = keeper
-    ? { sandbox, task }
+    ? { sandbox, task, workspace }
     : {
         sandbox,
         task,
+        workspace,
         schedule: schedule || null,
         by,
         domains: sandbox ? form.domains : [],
@@ -2063,7 +2188,7 @@ export function askStartRoutine(
   show: (address: string) => void,
   workspace?: string,
 ): void {
-  void workspace;
+  // Answers that come back keep their workspace.
   if (start) {
     start.show = show;
     echo(
@@ -2094,7 +2219,7 @@ export function askStartRoutine(
         )
       : {},
     sandbox: true,
-    workspace: null,
+    workspace: workspace === NO_WORKSPACE ? null : (workspace ?? null),
     domains: [],
   };
   const machine = [...store.targets.values()][0]?.info.label ?? "local";
@@ -2370,7 +2495,12 @@ function showChange(at: ChangeStep | "list"): void {
                         )
                       : at === "approver"
                         ? approverQuestion(k, c.view)
-                        : memoryQuestion(k, { view: c.view, signal: c.signal }),
+                        : at === "workspace"
+                          ? workspaceQuestion(k)
+                          : memoryQuestion(k, {
+                              view: c.view,
+                              signal: c.signal,
+                            }),
   );
 }
 
