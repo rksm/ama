@@ -26,7 +26,8 @@
   border-bottom: 1px solid var(--hdr-sep);
   font: 12px / 18px var(--mono);
 }
-.ask-trail button {
+/* .routine-ask outweighs the modal's buttons (.modal button in style.css). */
+.routine-ask .ask-trail button {
   padding: 1px 0.8ch;
   font: inherit;
   color: var(--dim);
@@ -44,7 +45,7 @@
   font-weight: 500;
   color: var(--text);
 }
-.ask-trail button[aria-current="step"] {
+.routine-ask .ask-trail button[aria-current="step"] {
   color: var(--ml-text);
   background: var(--ml);
 }
