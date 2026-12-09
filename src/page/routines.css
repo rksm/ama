@@ -175,15 +175,15 @@
     line-height: 22px;
     white-space: normal;
   }
-  #states .st-broken {
+  :is(#states, .ws .counts) .st-broken {
     color: var(--blocked);
     font-weight: 600;
   }
-  #states :is(.st-asks, .st-late, .st-waiting) {
+  :is(#states, .ws .counts) :is(.st-asks, .st-late, .st-waiting) {
     color: var(--needs);
     font-weight: 600;
   }
-  #states .st-silent {
+  :is(#states, .ws .counts) .st-silent {
     color: var(--working);
     font-weight: 600;
   }
@@ -229,6 +229,70 @@
   .routine .line3:empty {
     display: none;
   }
+  /* A workspace's heading (D78), a row that folds its routines, as an
+     opened routine's section heading: the fold's mark, the name, the
+     machines, and ⋯, then the counts by state, the week's dollars, and the
+     runs today. */
+  .ws {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 2ch;
+    margin-top: 14px;
+    padding: 6px 2ch 4px;
+    border-bottom: 1px solid var(--edge);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .ws:first-child {
+    margin-top: 4px;
+  }
+  .ws:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .ws .name {
+    font: 600 15px / 22px var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ws small {
+    margin-left: 0.5ch;
+    color: var(--dim);
+    font: 400 13px var(--mono);
+  }
+  .ws[aria-expanded="false"] .name b {
+    color: var(--dim);
+  }
+  .ws .fold {
+    display: inline-block;
+    width: 2ch;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+  .ws .ws-menu {
+    justify-self: end;
+    padding: 0 1ch;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px / 18px var(--mono);
+    cursor: pointer;
+  }
+  .ws .ws-menu:hover,
+  .ws .ws-menu[aria-expanded="true"] {
+    background: var(--sel);
+  }
+  .ws .counts {
+    color: var(--dim);
+  }
+  .ws .cost {
+    color: var(--dim);
+    text-align: right;
+    white-space: nowrap;
+  }
+
   /* The week's funnel as a bar: new events, those that passed, the runs. */
   .fbar {
     display: block;

@@ -2972,6 +2972,11 @@ export const ROUTINES = [
         label: "Recenter selected row (center, top, bottom)",
         keys: ["C-l"],
       },
+      {
+        name: "group-header",
+        label: "Jump to routine's workspace heading",
+        keys: ["u"],
+      },
     ],
   },
   {
@@ -2986,12 +2991,13 @@ export const ROUTINES = [
       },
       {
         name: "toggle-fold",
-        label: "Fold or unfold routine's section, or show or fold event's line",
+        label: "Fold or unfold workspace, routine's section, or event's line",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Fold all routine's sections (or unfold all if all folded)",
+        label:
+          "Fold all workspaces or routine's sections (or unfold all if all folded)",
         keys: ["S-TAB"],
       },
       {
@@ -3001,7 +3007,8 @@ export const ROUTINES = [
       },
       {
         name: "pause-routine",
-        label: "Turn on, silence, pause, or resume routine",
+        label:
+          "Turn on, silence, pause, or resume routine, or a workspace's routines",
         keys: ["P"],
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
@@ -3035,8 +3042,7 @@ export const ROUTINES = [
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "change-routine",
-        label:
-          "Change routine's settings: task, schedule, harness, limits, sandbox",
+        label: "Change routine's settings, or rename workspace on its heading",
         keys: ["e"],
       },
       { name: "rename-routine", label: "Rename routine", keys: [] },
@@ -3086,7 +3092,21 @@ export const ROUTINES = [
     title: "The page",
     context: "list",
     commands: [
-      { name: "start-routine", label: "Start routine", keys: ["c"] },
+      {
+        name: "start-routine",
+        label: "Start routine, in the cursor's workspace",
+        keys: ["c"],
+      },
+      {
+        name: "sort-routines",
+        label: "Pick the Ledger's sort and grouping",
+        keys: ["t o"],
+      },
+      {
+        name: "toggle-routine-grouping",
+        label: "Toggle the Ledger's grouping by workspace",
+        keys: ["G"],
+      },
       { name: "reload", label: "Read routines again", keys: ["g"] },
       TOGGLE_ALL_ROUTINES,
       {

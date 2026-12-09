@@ -19,25 +19,24 @@ export const ROUTINE_SORTS = [
 export type RoutineSort = (typeof ROUTINE_SORTS)[number];
 
 /** Each sort's name, and what it puts first, as the sort's pick shows them. */
-export const SORT_NAMES: Record<RoutineSort, { name: string; says: string }> =
-  {
-    "needs-you": {
-      name: "Needs you first",
-      says: "asks, broken, late, waiting, then the rest; a workspace by its most urgent routine",
-    },
-    activity: {
-      name: "Last activity",
-      says: "newest run, event, or log book entry first",
-    },
-    created: {
-      name: "Created",
-      says: "newest routine first; a workspace by its oldest",
-    },
-    name: { name: "Name", says: "a to z" },
-  };
+export const SORT_NAMES: Record<RoutineSort, { name: string; says: string }> = {
+  "needs-you": {
+    name: "Needs you first",
+    says: "asks, broken, late, waiting, then the rest; a workspace by its most urgent routine",
+  },
+  activity: {
+    name: "Last activity",
+    says: "newest run, event, or log book entry first",
+  },
+  created: {
+    name: "Created",
+    says: "newest routine first; a workspace by its oldest",
+  },
+  name: { name: "Name", says: "a to z" },
+};
 
 /** The states from the most urgent to the least, for "needs you first". */
-const URGENCY: readonly RoutineState[] = [
+export const URGENCY: readonly RoutineState[] = [
   "asks",
   "broken",
   "late",

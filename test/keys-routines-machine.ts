@@ -160,8 +160,13 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
   expect(await text(`${LEDGER} #rows .routine .state`)).toBe("on");
   expect(await text(`${LEDGER} #rows .routine .trial`)).toBe("trial");
 
+  // Under the heading of No workspace, errand is the second row.
+  expect(await keysOf(`${LEDGER} #rows > [data-key]`)).toEqual([
+    "workspace No workspace",
+    "local/errand",
+  ]);
   // The log book shows every routine: errand's turn-on and its quiet check.
-  await press("n");
+  await press("n n");
   await until(
     `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
   );
