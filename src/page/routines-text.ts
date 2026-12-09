@@ -25,7 +25,7 @@ import {
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
 import { matchesWords } from "./keys.ts";
-import { scheduleSays } from "./schedule-rules.ts";
+import { dueEachDay, scheduleSays } from "./schedule-rules.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -660,19 +660,6 @@ export function runOf(
     if (run) return { view, run };
   }
   return undefined;
-}
-
-/** How often a time between runs, such as 1h, is due in a day, or null for cron lines, whose count the machine knows. */
-export function dueEachDay(schedule: string): number | null {
-  const [, n, unit] = /^(\d+)([smhd])$/.exec(schedule.trim()) ?? [];
-  const units: Record<string, number> = {
-    s: 1000,
-    m: 60_000,
-    h: 3_600_000,
-    d: DAY,
-  };
-  const ms = Number(n) * (units[unit ?? ""] ?? 0);
-  return ms > 0 ? Math.ceil(DAY / ms) : null;
 }
 
 /** What "Start routine" holds, as its fields have it. */

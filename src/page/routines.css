@@ -701,9 +701,9 @@ fieldset.rs-grid:disabled {
   margin-left: 0.5ch;
   font: 13px / 19px var(--mono);
 }
-/* The schedule in words, under its field, and the helper that builds it
-   (schedule-helper.ts): a panel in the form's flow, so it hides nothing.
-   A week is a strip of seven days, with the weekend set apart. */
+/* The schedule in words, under its field, and the segment builder that
+   builds it (schedule-builder.ts): a panel in the form's flow, so it hides
+   nothing. */
 .rs-says {
   margin: 5px 0 0;
   font: 14px / 20px var(--prose);
@@ -711,7 +711,7 @@ fieldset.rs-grid:disabled {
 .rs-says:empty {
   display: none;
 }
-#routine-start-dialog :is(.rs-pick, .rs-helper button) {
+#routine-start-dialog .rs-pick {
   flex: none;
   padding: 1px 1ch;
   font: 13px / 20px var(--mono);
@@ -732,78 +732,6 @@ fieldset.rs-grid:disabled {
 }
 .rs-helper[hidden] {
   display: none;
-}
-.sh-modes,
-.sh-days {
-  display: flex;
-}
-.sh-modes {
-  margin-bottom: 10px;
-}
-.sh-rule {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 1ch;
-  margin-top: 6px;
-  font: 13px / 20px var(--mono);
-}
-/* The two kinds and the week's days: joined strips, dim until chosen. */
-#routine-start-dialog :is(.sh-modes, .sh-days) button {
-  border-radius: 0;
-  color: var(--dim);
-}
-#routine-start-dialog .sh-days button {
-  min-width: 5ch;
-  background: transparent;
-}
-#routine-start-dialog :is(.sh-modes, .sh-days) button + button {
-  border-left: 0;
-}
-/* The weekend, set apart. */
-#routine-start-dialog .sh-days button:nth-child(6) {
-  margin-left: 6px;
-  border-left: 1px solid var(--hdr-sep);
-}
-#routine-start-dialog .sh-modes button[aria-checked="true"] {
-  color: var(--text);
-  background: var(--sel);
-}
-#routine-start-dialog .sh-days button[aria-pressed="true"] {
-  color: var(--bg);
-  background: var(--focus);
-  border-color: var(--focus);
-  font-weight: 600;
-}
-#routine-start-dialog .rs-helper button:is(.sh-x, .sh-drop) {
-  color: var(--dim);
-}
-.sh-x {
-  margin-left: -4px;
-}
-.sh-drop {
-  margin-left: auto;
-}
-.sh-at,
-.sh-note {
-  color: var(--dim);
-}
-.sh-note {
-  font-family: var(--prose);
-}
-.sh-times {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.rs-helper :is(input, select) {
-  width: auto;
-  margin: 0;
-  font: 13px / 20px var(--mono);
-}
-.rs-helper input[type="number"] {
-  width: 7ch;
 }
 #routine-start-dialog
   :is(.rs-hint, .rs-warn, [data-hosts], [data-new])[hidden] {
