@@ -290,6 +290,62 @@ export function headingLevel(text: string, at: number): number {
   return text.charCodeAt(end) === SPACE ? end - at : 0;
 }
 
+/**
+ * A move between headings, as org's keys make it: "visible" to the next
+ * heading that shows (org-next-visible-heading), "level" to the next one at
+ * the same level, which stops at the parent's end
+ * (org-forward-heading-same-level), and "up" to the parent
+ * (outline-up-heading).
+ */
+export type HeadingMove = "visible" | "level" | "up";
+
+/**
+ * The heading that `count` moves from the place `pos` reach, backward for a
+ * negative count, or null when the first move finds none. A move starts
+ * from the heading that holds `pos`, so a "visible" move back from inside a
+ * heading goes to its own line first, as org's does. `shows` says whether a
+ * heading's line shows: the moves pass the hidden ones by.
+ */
+export function headingMove(
+  org: Org,
+  pos: number,
+  move: HeadingMove,
+  count: number,
+  shows: (heading: Heading) => boolean = () => true,
+): Heading | null {
+  const { headings } = org;
+  const forward = count > 0;
+  function step(): Heading | null {
+    if (move === "visible")
+      return forward
+        ? (headings.find((h) => h.start > pos && shows(h)) ?? null)
+        : (headings.findLast((h) => h.start < pos && shows(h)) ?? null);
+    const here = headings.findLast((h) => h.start <= pos);
+    if (move === "up")
+      return here?.parent == null ? null : (headings[here.parent] ?? null);
+    // Before the first heading, org goes forward to it.
+    if (!here) return forward ? (headings[0] ?? null) : null;
+    for (
+      let i = here.index + (forward ? 1 : -1);
+      i >= 0 && i < headings.length;
+      i += forward ? 1 : -1
+    ) {
+      const h = headings[i] as Heading;
+      if (h.level < here.level) return null;
+      if (h.level === here.level && shows(h)) return h;
+    }
+    return null;
+  }
+  let reached: Heading | null = null;
+  for (let n = Math.abs(count); n > 0; n--) {
+    const next = step();
+    if (!next) break;
+    reached = next;
+    pos = next.start;
+  }
+  return reached;
+}
+
 /** Whether the line ends a block of the kind, which is in small letters. */
 const endsBlock = (line: string, kind: string): boolean =>
   line.trim().toLowerCase() === `#+end_${kind}`;
