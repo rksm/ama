@@ -441,9 +441,10 @@ export function perDay(value: ScheduleValue, from = new Date()): number | null {
   if (!value.cron.length) return null;
   const crons = value.cron.map(parseCron);
   if (crons.some((c) => typeof c === "string")) return null;
-  // The due times of the 8 days that the 7 spans touch.
+  // The due times of the days that the 7 spans touch: 9 at most, as a
+  // day of a change to summer time has 23 hours.
   const times = new Set<number>();
-  for (let i = 0; i <= 7; i++) {
+  for (let i = 0; i <= 8; i++) {
     const day = new Date(
       from.getFullYear(),
       from.getMonth(),
@@ -501,13 +502,47 @@ const MACRO_LINES: Record<string, string> = {
   "@hourly": "0 * * * *",
 };
 
+// The machine's cron (Bun.cron) also takes the names in full, as Monday.
 const FIELDS = [
-  { name: "minute", lo: 0, hi: 59, names: null },
-  { name: "hour", lo: 0, hi: 23, names: null },
-  { name: "day of the month", lo: 1, hi: 31, names: null },
-  { name: "month", lo: 1, hi: 12, names: MONTHS.map((m) => m.toLowerCase()) },
+  { name: "minute", lo: 0, hi: 59, names: null, full: null },
+  { name: "hour", lo: 0, hi: 23, names: null, full: null },
+  { name: "day of the month", lo: 1, hi: 31, names: null, full: null },
+  {
+    name: "month",
+    lo: 1,
+    hi: 12,
+    names: MONTHS.map((m) => m.toLowerCase()),
+    full: [
+      "january",
+      "february",
+      "march",
+      "april",
+      "may",
+      "june",
+      "july",
+      "august",
+      "september",
+      "october",
+      "november",
+      "december",
+    ],
+  },
   // 7 is Sunday too.
-  { name: "weekday", lo: 0, hi: 7, names: NAMES },
+  {
+    name: "weekday",
+    lo: 0,
+    hi: 7,
+    names: NAMES,
+    full: [
+      "sunday",
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+    ],
+  },
 ] as const;
 
 /** One field of a cron line as the numbers it names, or why it does not read. */
@@ -515,7 +550,9 @@ function cronField(text: string, at: number): Set<number> | string {
   const f = FIELDS[at] as (typeof FIELDS)[number];
   const value = (word: string): number => {
     if (/^\d+$/.test(word)) return Number(word);
-    const named = f.names?.indexOf(word.toLowerCase()) ?? -1;
+    const w = word.toLowerCase();
+    const named =
+      f.names?.findIndex((name, i) => w === name || w === f.full?.[i]) ?? -1;
     return named < 0 ? Number.NaN : named + (f.lo === 1 ? 1 : 0);
   };
   const out = new Set<number>();

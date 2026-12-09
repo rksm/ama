@@ -175,6 +175,10 @@ test("what he types reads as a schedule, with its words", () => {
     // Five fields that read as cron are a cron line, and five times are none.
     "0 9 1 1 1": cron("0 9 1 1 1"),
     "0 9 1 JAN MON": cron("0 9 1 JAN MON"),
+    // Names in full, as the machine's cron takes them.
+    "0 9 1 1 Monday": cron("0 9 1 1 Monday"),
+    "0 9 * * MONDAY": cron("0 9 * * MONDAY"),
+    "0 9 1 January *": cron("0 9 1 January *"),
     "7 9 12 15 18": cron("0 7,9,12,15,18 * * *"),
   };
   for (const [text, value] of Object.entries(reads)) {
