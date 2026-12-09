@@ -748,6 +748,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     section: "Text Editing",
   },
   "open-line": { mx: "open-line", section: "Text Editing" },
+  "open-space": { mx: "open-space", section: "Text Editing" },
   "delete-char": { mx: "delete-char", section: "Text Editing" },
   "transpose-chars": { mx: "transpose-chars", section: "Text Editing" },
   "kill-line": { mx: "kill-line", section: "Text Editing" },

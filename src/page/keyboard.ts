@@ -3436,16 +3436,8 @@ const editing: Record<
   "goto-window-top-center-down": onCursor(({ field }) =>
     gotoWindowLineField(field, "down"),
   ),
-  "open-line": (arg) => {
-    const field = document.activeElement;
-    if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
-    const n = checkedNonNegative(arg, "open-line");
-    if (n === undefined || n === 0) return;
-    const point = pointOf(field);
-    field.setSelectionRange(point, point);
-    document.execCommand("insertText", false, "\n".repeat(n));
-    field.setSelectionRange(point, point);
-  },
+  "open-line": (arg) => openText("\n", "open-line", arg),
+  "open-space": (arg) => openText(" ", "open-space", arg),
   // With selected text, deletes that first; negative count deletes backward.
   "delete-char": onCursor((at, arg) => {
     const n = checkedCount(arg);
@@ -5072,6 +5064,18 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
  * inner scroller only after a real click inside it.
  * A screen is 87.5 % of the root's height, Chrome's own step.
  */
+/** Inserts N copies of `text` after the cursor and keeps the cursor before them, as C-o does with newlines. */
+function openText(text: string, command: string, arg?: PrefixArg) {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
+  const n = checkedNonNegative(arg, command);
+  if (n === undefined || n === 0) return;
+  const point = pointOf(field);
+  field.setSelectionRange(point, point);
+  document.execCommand("insertText", false, text.repeat(n));
+  field.setSelectionRange(point, point);
+}
+
 const scrollStep =
   (dir: 1 | -1) =>
   (root: HTMLElement, arg?: PrefixArg): void => {

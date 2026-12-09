@@ -1236,6 +1236,11 @@ export const EDITING = {
       keys: ["C-o"],
     },
     {
+      name: "open-space",
+      label: "Insert space after cursor",
+      keys: ["S-SPC"],
+    },
+    {
       name: "delete-char",
       label: "Delete character after cursor",
       keys: ["C-d"],
@@ -4090,13 +4095,13 @@ export function digitOf(key: string): number | undefined {
 /**
  * Whether a key types a character in a text field: SPC or a printable
  * character, without C-, M-, and s-. A named key such as RET or PgDn types
- * none, so a section that applies in text fields may bind it.
+ * none, and neither does S-SPC, which inserts a space after the cursor, so a
+ * section that applies in text fields may bind them.
  */
 export function typesText(key: string): boolean {
-  const bare = key.replace(/^S-/, "");
   return (
-    bare === "SPC" ||
-    ([...bare].length === 1 && !Object.values(NAMED).includes(bare))
+    key === "SPC" ||
+    ([...key].length === 1 && !Object.values(NAMED).includes(key))
   );
 }
 
