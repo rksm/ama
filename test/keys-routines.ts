@@ -1826,7 +1826,7 @@ test("an opened routine leads with its open run, opens a run's agent, opens Chan
     await press("C-g");
     await until(`!(${FORM_SHOWN})`);
     expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup runs on"]);
-    await press("n");
+    await press("n n");
     expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup limits"]);
     expect(await text(`${OPENED} .selected .ret`)).toBe("RET changes");
     await press("RET");
@@ -1879,6 +1879,7 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
     "setup when",
     "setup tells you",
     "setup runs on",
+    "setup workspace",
     "setup limits",
     "setup access",
     "setup trial",
