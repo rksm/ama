@@ -8,6 +8,19 @@
 //
 // Times are ms since the epoch, and durations ms.
 
+const UNITS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** A duration such as 30s, 5m, 2h, or 14d, in ms, as ROUTINE.md and config.yaml take it, or null for none. */
+export function durationMs(value: unknown): number | null {
+  const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
+  return m?.[1] && m[2] ? Number(m[1]) * (UNITS[m[2]] ?? 0) : null;
+}
+
 /** How a run ended (ROUTINES.org, "A run"). */
 export const VERDICTS = [
   "quiet",
@@ -105,7 +118,8 @@ export interface RoutineSettings {
   };
   /**
    * How long ama keeps a closed run's agent, by its verdict (D24). A verdict
-   * that is missing keeps its agents for good.
+   * that is missing takes the machine's routines.keep (D81), and one missing
+   * there too keeps its agents for good.
    */
   keep: Partial<Record<Verdict, number>>;
 }

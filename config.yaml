@@ -519,6 +519,17 @@ routines:
   tidy:
     model: sonnet
     effort: low
+  # How long ama keeps the agent of a routine's closed run, by its verdict,
+  # before it forgets it: the agent leaves the past agents, and the run's
+  # line stays in the log book. A routine's own keep in its ROUTINE.md wins
+  # for each verdict that it names. A run that needs you is never forgotten,
+  # and a verdict left out here keeps its agents for good: keep: {} keeps
+  # them all.
+  keep:
+    quiet: 7d
+    done: 30d
+    failed: 30d
+    unknown: 30d
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
@@ -963,6 +974,7 @@ keys:
     show-log: []
     conversation: [v, RET]
     forget: [k y]
+    show-runs: [t r]
     search: [/, C-s]
   # The stats page at /stats.
   stats:

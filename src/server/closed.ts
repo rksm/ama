@@ -249,12 +249,14 @@ export class ClosedList {
   /**
    * The newest PAGE_SIZE entries on the machine (`target`, or all for null)
    * that match the search and come after the cursor, and the cursor of the
-   * next page, or null after the last.
+   * next page, or null after the last. The agents of routines' runs count
+   * only with `runs`.
    */
   query(
     target: string | null,
     search: string,
     before: Cursor | null,
+    runs = false,
   ): { entries: ClosedEntry[]; before: Cursor | null } {
     const text = search.trim().toLowerCase();
     const cursorOf = (e: ClosedEntry): Cursor => ({
@@ -267,6 +269,8 @@ export class ClosedList {
           // Sub-agents stay in closed.json for persistent links and stats,
           // but do not clutter the Recently closed list.
           e.record.runner.parent === null &&
+          // A routine keeps its runs on its own page (ROUTINES.org, D81).
+          (runs || !e.record.runner.routine) &&
           (target === null || e.target === target) &&
           (!text || searchText(e).includes(text)) &&
           (before === null || newestFirst(cursorOf(e), before) > 0),
@@ -595,7 +599,7 @@ export async function listClosed(
     query.machine === "all"
       ? null
       : (findMachine(targets, query.machine)?.id ?? null);
-  const page = closed.query(target, query.search, query.before);
+  const page = closed.query(target, query.search, query.before, query.runs);
   const answer: ClosedAgentsJson = {
     machines: targets.map((t) => t.label),
     entries: await entriesJson(

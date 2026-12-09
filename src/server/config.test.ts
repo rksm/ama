@@ -1103,6 +1103,7 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     keeper: { profile: null, model: null, effort: null },
     fresh: DEFAULT_CONFIG.routines.fresh,
     tidy: DEFAULT_CONFIG.routines.tidy,
+    keep: DEFAULT_CONFIG.routines.keep,
   });
   expect(() =>
     parseConfig(
@@ -1129,6 +1130,32 @@ test("routines.new names what a routine without a keeper starts with, each key o
     ),
   ).toThrow(
     /routines\.new\.model must be one word.*routines\.new\.dollars-per-run must be a number above 0.*unknown key "routines\.new\.profile"/,
+  );
+});
+
+test("routines.keep names how long a closed run's agent stays by its verdict, and replaces the defaults as a whole", () => {
+  const keep = (text: string) =>
+    parseConfig(`routines:\n  keep:${text}\n`).routines.keep;
+  const day = 86_400_000;
+  expect(DEFAULT_CONFIG.routines.keep).toEqual({
+    quiet: 7 * day,
+    done: 30 * day,
+    failed: 30 * day,
+    unknown: 30 * day,
+  });
+  // A verdict left out keeps its agents for good.
+  expect(keep("\n    quiet: 2d\n    done: 12h")).toEqual({
+    quiet: 2 * day,
+    done: day / 2,
+  });
+  expect(keep(" {}")).toEqual({});
+  expect(keep(" null")).toEqual(DEFAULT_CONFIG.routines.keep);
+  expect(() =>
+    parseConfig(
+      "routines:\n  keep:\n    quiet: a week\n    needs-you: 1d\n    fine: 1d\n",
+    ),
+  ).toThrow(
+    /routines\.keep\.quiet must be a duration.*routines\.keep\.needs-you: a run that needs you is never forgotten.*unknown key "routines\.keep\.fine"/,
   );
 });
 

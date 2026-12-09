@@ -124,10 +124,11 @@ export const USAGE = `Usage:
       the summaries are done, or after 5 minutes. Without --workspace and
       --agent, it refreshes the agents that the filters show.
 
-  ama closed [--machine NAME] [--search TEXT] [--format md|json]
+  ama closed [--machine NAME] [--search TEXT] [--runs] [--format md|json]
              [--url URL]
       Prints the newest 100 closed agents that match, with a resume
-      command for each, in a table per day.
+      command for each, in a table per day. The agents of routines' runs
+      count only with --runs.
 
   ama branches MACHINE:ID [--format md|json] [--url URL]
       Prints the family of the agent, open or closed: the agent that is no
@@ -437,13 +438,14 @@ export function parseCommand(
   }
   if (name === "closed") {
     const other = Object.keys(values).find(
-      (key) => !["machine", "search", "format", "url"].includes(key),
+      (key) => !["machine", "search", "runs", "format", "url"].includes(key),
     );
     if (other)
       throw new Failure(
-        `closed takes only --machine, --search, --format, and --url, not --${other}`,
+        `closed takes only --machine, --search, --runs, --format, and --url, not --${other}`,
         2,
       );
+    if (values.runs) command.query.set("runs", "1");
     return command;
   }
   if (name === "agents") {
@@ -865,6 +867,7 @@ function parseFlags(args: string[]) {
       force: { type: "boolean" },
       wait: { type: "boolean" },
       fetch: { type: "boolean" },
+      runs: { type: "boolean" },
     },
   });
 }

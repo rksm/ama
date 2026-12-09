@@ -40,6 +40,7 @@
 import { existsSync, fstatSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   type CheckLine,
@@ -55,7 +56,7 @@ import {
   routineNameError,
   runMachine,
 } from "../../view/routines.ts";
-import type { Env } from "../paths.ts";
+import { configFile, type Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { failureText, runCheck } from "./check.ts";
 import {
@@ -809,14 +810,28 @@ async function tickOn(
     );
   }
 
-  // lessismore: reads every run's file at each tick of a routine with
-  // keep. Revisit when a routine has thousands of runs.
-  if (Object.keys(settings.keep).length > 0) {
+  // The routine's keep wins over the machine's for each verdict it names
+  // (D81). lessismore: reads every run's file at each tick of a routine
+  // with keep. Revisit when a routine has thousands of runs.
+  const keep = { ...machineKeep(ctx.env), ...settings.keep };
+  if (Object.keys(keep).length > 0) {
     // The agents of the runs from before a move stay on their machine.
     const own = (await readRuns(ctx.state, Infinity)).filter(
       (r) => runMachine(record, r.n) === null,
     );
-    await forgetOldRuns(ctx, settings, own, now);
+    await forgetOldRuns(ctx, keep, own, now);
+  }
+}
+
+/**
+ * The machine's routines.keep, or none while config.yaml does not read:
+ * then no run is forgotten, rather than by a rule that Robert did not set.
+ */
+function machineKeep(env: Env): RoutineSettings["keep"] {
+  try {
+    return readConfig(configFile(env)).routines.keep;
+  } catch {
+    return {};
   }
 }
 

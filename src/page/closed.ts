@@ -1,7 +1,8 @@
 // The Recently closed page, the frame's buffer at /closed (frame.ts). It
 // shows the answers of GET /api/closed (src/view/closed.ts), grouped by day,
 // week, or workspace, and does not update live. The search box, machine select,
-// and grouping live in the address's query, as on the overview; filter
+// routine runs toggle, and grouping live in the address's query, as on the
+// overview; filter
 // changes fetch the first page again. Keys drive it as BRIEF.org's "Keyboard"
 // says; the selected item is an entry or a group header.
 //
@@ -88,6 +89,7 @@ const MARKUP = `
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
+      <button type="button" class="segment toggle" id="runs" aria-pressed="false" title="List the agents of routines' runs too (t r)">routine runs</button>
       <button type="button" class="segment" id="machine" aria-haspopup="menu" aria-expanded="false" title="Show the agents of one machine"></button>
     </span>
   </nav>
@@ -341,9 +343,15 @@ export function openClosed(
   // update(), which renders every view.
 
   /** The filters, under the names that the address and GET /api/closed use. */
-  const filters: { machine: string; search: string; group: ClosedGroup } = {
+  const filters: {
+    machine: string;
+    search: string;
+    runs: boolean;
+    group: ClosedGroup;
+  } = {
     machine: address.searchParams.get("machine") ?? "all",
     search: address.searchParams.get("search") ?? "",
+    runs: address.searchParams.get("runs") === "1",
     group: readClosedGroup(address),
   };
   /** Folded group keys across day, week, and workspace groupings. */
@@ -390,6 +398,7 @@ export function openClosed(
     const query = new URLSearchParams();
     if (filters.machine !== "all") query.set("machine", filters.machine);
     if (filters.search) query.set("search", filters.search);
+    if (filters.runs) query.set("runs", "1");
     return query;
   }
 
@@ -403,6 +412,12 @@ export function openClosed(
   /** Sets a filter and fetches the first page again. Each view puts the filters into its window's address. */
   function setFilter(name: "machine" | "search", value: string): void {
     filters[name] = value;
+    void load(false);
+  }
+
+  /** Lists the agents of routines' runs too, or leaves them out again. */
+  function toggleRuns(): void {
+    filters.runs = !filters.runs;
     void load(false);
   }
 
@@ -628,6 +643,7 @@ export function openClosed(
       root.querySelector(`#${id}`) as T;
     const searchBox = find<HTMLInputElement>("q");
     const machineButton = find<HTMLButtonElement>("machine");
+    const runsButton = find<HTMLButtonElement>("runs");
     const groupButton = find<HTMLButtonElement>("group");
     const foldAllButton = find<HTMLButtonElement>("fold-all");
     const foldAllLabel = find("fold-all-label");
@@ -728,6 +744,7 @@ export function openClosed(
             `button[data-act="${CSS.escape(focused.act)}"][data-group="${CSS.escape(focused.group)}"]`,
           )
           ?.focus();
+      runsButton.setAttribute("aria-pressed", String(filters.runs));
       machineButton.innerHTML = `${filters.machine === "all" ? "all machines" : `${esc(filters.machine)} only`} <span class="drop">▾</span>`;
       groupButton.innerHTML = `<span class="word">group:</span>${esc(filters.group)} <span class="drop">▾</span>`;
       const fold = foldState();
@@ -821,6 +838,7 @@ export function openClosed(
       { signal },
     );
 
+    runsButton.addEventListener("click", toggleRuns, { signal });
     machineButton.addEventListener(
       "click",
       () => {
@@ -1298,6 +1316,7 @@ export function openClosed(
 
       reload: () => load(false),
       "group-by": () => pickGroup(),
+      "show-runs": toggleRuns,
       search: () => searchBox.select(),
       overview: () => go(root, "/"),
       pins: openAllPins,

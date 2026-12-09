@@ -2737,6 +2737,11 @@ export const CLOSED = [
     commands: [
       { name: "reload", label: "Reload closed agents", keys: ["g"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
+      {
+        name: "show-runs",
+        label: "Toggle listing routines' runs",
+        keys: ["t r"],
+      },
       { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Open overview", keys: ["q"] },
       SUB_AGENTS,

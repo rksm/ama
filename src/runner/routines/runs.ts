@@ -895,18 +895,18 @@ async function removeInside(root: string, path: string): Promise<void> {
 }
 
 /**
- * Forgets the agents of closed runs after the time that the routine's keep
- * names for their verdict (D24). The run's file and its line stay.
+ * Forgets the agents of closed runs after the time that `keep` names for
+ * their verdict (D24, D81). The run's file and its line stay.
  */
 export async function forgetOldRuns(
   ctx: RoutineContext,
-  settings: RoutineSettings,
+  keeps: RoutineSettings["keep"],
   runs: RoutineRun[],
   now: number,
 ): Promise<number[]> {
   const forgotten: number[] = [];
   for (const run of runs) {
-    const keep = run.verdict ? settings.keep[run.verdict] : undefined;
+    const keep = run.verdict ? keeps[run.verdict] : undefined;
     if (keep === undefined || run.forgotten !== null || run.endedAt === null)
       continue;
     if (now < run.endedAt + keep || run.verdict === "needs-you") continue;

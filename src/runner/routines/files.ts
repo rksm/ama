@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_SANDBOX,
+  durationMs,
   missingLimits,
   type RoutineChange,
   type RoutineForm,
@@ -1310,19 +1311,6 @@ function map(value: unknown, at: () => number): Record<string, unknown> {
     throw new LineError(at(), "this needs keys, such as every: 5m");
   }
   return value as Record<string, unknown>;
-}
-
-const UNITS: Record<string, number> = {
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-};
-
-/** A duration such as 30s, 5m, 2h, or 14d, in ms, as ROUTINE.md takes it, or null for none. */
-export function durationMs(value: unknown): number | null {
-  const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
-  return m?.[1] && m[2] ? Number(m[1]) * (UNITS[m[2]] ?? 0) : null;
 }
 
 /** A duration of a setting in ms, or throws with the line. */

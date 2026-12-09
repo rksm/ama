@@ -94,7 +94,7 @@ budget:
   dollars-per-week: 5
   dollars-per-run: 1
 keep:
-  quiet: 14d           # how long ama keeps a closed run's agent, by verdict
+  quiet: 14d           # how long ama keeps a closed run's agent, by verdict; config.yaml's routines.keep fills the rest
 workspace: news        # Robert's: groups the routine on his Ledger; keep it as it is
 ---
 
