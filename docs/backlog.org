@@ -62,6 +62,15 @@ Carried over from the routines' clock schedules and once routines, which went li
 - [ ] *Old runs of an ended routine:* ~keep~ forgets no agents of an ended routine's runs (a ~lessismore~ note in =tick.ts=). Revisit when ended routines pile up.
 - [ ] *Two times in the skipped hour:* two times of one cron line inside the hour that clocks skip in spring, such as =0,30 2 * * *=, run once that night (a ~lessismore~ note in =schedule.ts=).
 
+* The tidy of memory.md
+
+Carried over from the tidy of a routine's =memory.md= (see =ROUTINES.org=, "The tidy of memory.md", D75, and step 18):
+
+- [ ] *A resent action runs twice:* no routine action of the dashboard ignores a resent request, so a resend after a dropped connection can start a second tidy, as it can a second "run now" or keeper. This was so before the tidy.
+- [ ] *A JSON array as an action's body:* ~act()~ in =src/server/routines.ts= takes an array where it checks for an object. This was so before the tidy.
+- [ ] *Untested paths:* the refusal while the keeper is open needs a live runner, and ~ama routine memory --json~ reads stdin only through the CLI; neither has a unit test.
+- [ ] *A rename during a wait:* a tidy that waits for Robert cannot be applied after the routine's rename, as a waiting script change cannot.
+
 * Harness switch
 
 Deferred until the harness switch holds in use (see =BRIEF.org=, "Out of scope"):
