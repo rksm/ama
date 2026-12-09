@@ -5,14 +5,19 @@ import {
   buildLane,
   buildLoadStrip,
   buildTimeline,
+  CHECKS_SNAPSHOT_CAP,
   classifyCheck,
   collidingRoutines,
   computeTicks,
   DAY,
   formatRelative,
   HOUR,
+  itemSummary,
   MINUTE,
+  RUNS_SNAPSHOT_CAP,
+  shortSpan,
   ZOOM_CONFIG,
+  zonedClock,
 } from "./routines-timeline-data.ts";
 
 const NOW = Date.UTC(2026, 11, 9, 14, 54, 0); // Wed 9 Dec 2026 15:54 +01:00
@@ -219,5 +224,404 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     expect(formatRelative(NOW + 10_000, NOW)).toBe("now");
     expect(formatRelative(NOW + 15 * MINUTE, NOW)).toBe("in 15m");
     expect(formatRelative(NOW - 2 * DAY, NOW)).toBe("2d ago");
+  });
+
+  test("computeTicks handles non-zero seconds and DST spans monotonically with in-range pct", () => {
+    const offsets = [
+      Date.UTC(2026, 2, 28, 22, 0, 35), // around EU spring DST
+      Date.UTC(2026, 9, 24, 22, 30, 15), // around EU fall DST
+      Date.UTC(2026, 11, 9, 12, 25, 42),
+    ];
+    for (const start of offsets) {
+      for (const zoom of ["6h", "24h", "7d"] as const) {
+        const end = start + ZOOM_CONFIG[zoom].spanMs;
+        const ticks = computeTicks(start, end, zoom);
+        expect(ticks.length).toBeGreaterThan(2);
+        for (let i = 0; i < ticks.length; i++) {
+          const t = ticks[i];
+          expect(t?.at).toBeGreaterThanOrEqual(start);
+          expect(t?.at).toBeLessThanOrEqual(end);
+          expect(t?.pct).toBeGreaterThanOrEqual(0);
+          expect(t?.pct).toBeLessThanOrEqual(100);
+          if (i > 0) {
+            expect(t?.at).toBeGreaterThan(ticks[i - 1]?.at ?? 0);
+          }
+          const d = new Date(t?.at ?? 0);
+          if (zoom === "24h") {
+            expect(d.getMinutes()).toBe(0);
+            expect(d.getHours() % 2).toBe(0);
+          } else if (zoom === "7d") {
+            expect(d.getMinutes()).toBe(0);
+            expect(d.getHours() === 0 || d.getHours() === 12).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  test("high-frequency cron spans full 7d and forward-panned windows without 96-cap truncation", () => {
+    const base = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    if (base.settings) {
+      base.settings.every = null;
+      base.settings.cron = ["*/5 * * * *"];
+      base.settings.tz = "UTC";
+    }
+    base.schedule = { zone: "UTC", next: [] };
+    if (base.record) base.record.nextCheck = null;
+
+    // 7d window: 3 future days = 864 occurrences of */5, thinned to <= 36 markers
+    const lane7d = buildLane(base, NOW, NOW - 4 * DAY, NOW + 3 * DAY, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const futures = lane7d.items.filter((i) => i.kind === "future");
+    expect(futures.length).toBeLessThanOrEqual(36);
+    expect(lane7d.futurePeerTimes.length).toBeGreaterThan(800);
+    // Markers must reach near the end of the 3-day future span, not stop after 8 hours
+    expect(futures.at(-1)?.at ?? 0).toBeGreaterThan(NOW + 2.5 * DAY);
+
+    // Forward-panned window (+2d .. +3d) still populates cron occurrences
+    const panned = buildLane(base, NOW, NOW + 2 * DAY, NOW + 3 * DAY, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    expect(
+      panned.items.filter((i) => i.kind === "future").length,
+    ).toBeGreaterThan(0);
+    expect(panned.futurePeerTimes.length).toBe(288);
+  });
+
+  test("cron projects in routine timezone and zonedClock formats in that zone", () => {
+    const base = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    if (base.settings) {
+      base.settings.every = null;
+      base.settings.cron = ["0 9 * * *"];
+      base.settings.tz = "America/New_York";
+    }
+    base.schedule = { zone: "America/New_York", next: [] };
+    if (base.record) base.record.nextCheck = null;
+
+    // Dec 9 2026 is EST (UTC-5): 09:00 America/New_York == 14:00 UTC.
+    // NOW is 14:54 UTC, so next 09:00 EST is Dec 10 14:00 UTC.
+    const lane = buildLane(base, NOW, NOW - HOUR, NOW + 26 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const future = lane.items.find((i) => i.kind === "future");
+    expect(future?.at).toBe(Date.UTC(2026, 11, 10, 14, 0, 0));
+    expect(
+      zonedClock(Date.UTC(2026, 11, 10, 14, 0, 0), NOW, "America/New_York"),
+    ).toContain("09:00");
+  });
+
+  test("future hold rules respect pause/silent expiry, soft limits, keeperOpen, once deadlines, and broken retries", () => {
+    // 1. Temporary pause expiring mid-window holds early fires and unholds later ones
+    const tempPaused = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    if (tempPaused.settings) {
+      tempPaused.settings.every = HOUR;
+      tempPaused.settings.cron = null;
+    }
+    if (tempPaused.record) {
+      tempPaused.record.nextCheck = NOW + 30 * MINUTE;
+      tempPaused.record.paused = {
+        since: NOW - HOUR,
+        until: NOW + 90 * MINUTE,
+      };
+    }
+    const pausedLane = buildLane(tempPaused, NOW, NOW - HOUR, NOW + 4 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const pFutures = pausedLane.items.filter((i) => i.kind === "future");
+    expect(pFutures[0]?.held).toBe(true);
+    expect(pFutures[0]?.heldReason).toBe("paused");
+    expect(pFutures.some((f) => !f.held)).toBe(true);
+
+    // 2. Broken + paused stays on retry branch (held) and steps cron retries by max(1h, nextCron)
+    const broken = structuredClone(
+      fixtures.find((r) => r.name === "infra-guard") as RoutineView,
+    );
+    if (broken.settings) {
+      broken.settings.every = null;
+      broken.settings.cron = ["0 18 * * *", "0 16 * * *"]; // unsorted crons
+      broken.settings.tz = "UTC";
+    }
+    broken.schedule = { zone: "UTC", next: [] };
+    if (broken.record) {
+      broken.record.broken = {
+        since: NOW - HOUR,
+        reason: "exit: boom",
+      };
+      broken.record.paused = { since: NOW - 10 * MINUTE, until: null };
+      broken.record.nextCheck = NOW + 30 * MINUTE; // 15:24 UTC
+    }
+    const brokenLane = buildLane(broken, NOW, NOW - HOUR, NOW + 6 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const retries = brokenLane.items.filter((i) => i.kind === "future");
+    expect(retries.length).toBeGreaterThanOrEqual(2);
+    expect(retries.every((f) => f.futureKind === "retry" && f.held)).toBe(true);
+    // First retry at 15:24 UTC; next cron is 16:00 UTC (< +1h), so second retry is max(16:24, 16:00) = 16:24 UTC.
+    expect(retries[0]?.at).toBe(NOW + 30 * MINUTE);
+    expect(retries[1]?.at).toBe(NOW + 90 * MINUTE);
+
+    // 3. Soft-mode limit & keeperOpen & once deadline held rules
+    const soft = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    if (soft.settings) {
+      soft.settings.once = true;
+      soft.settings.by = NOW + 2 * HOUR;
+    }
+    if (soft.record) {
+      soft.record.limit = "quota low";
+    }
+    const softLane = buildLane(soft, NOW, NOW - HOUR, NOW + 4 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const deadline = softLane.items.find(
+      (i) => i.kind === "future" && i.futureKind === "deadline",
+    );
+    expect(deadline?.kind === "future" && deadline.held).toBe(true);
+    expect(deadline?.kind === "future" && deadline.heldReason).toContain(
+      "quota low",
+    );
+
+    if (soft.record) soft.record.limit = null;
+    const keeperLane = buildLane(soft, NOW, NOW - HOUR, NOW + 4 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+      keeperOpen: () => true,
+    });
+    const keeperDeadline = keeperLane.items.find(
+      (i) => i.kind === "future" && i.futureKind === "deadline",
+    );
+    expect(keeperDeadline?.kind === "future" && keeperDeadline.heldReason).toBe(
+      "held while keeper is open",
+    );
+  });
+
+  test("contiguous quiet clustering never spans over an intervening run or failure", () => {
+    const base = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    base.runs = [];
+    base.events = [];
+    // All 7 checks fall inside the same 14:00 UTC hour bucket (NOW is 14:54 UTC)
+    base.checks = [
+      check({ at: NOW - 50 * MINUTE }),
+      check({ at: NOW - 45 * MINUTE }),
+      check({ at: NOW - 40 * MINUTE }),
+      check({
+        at: NOW - 35 * MINUTE,
+        outcome: "failed",
+        failure: { kind: "exit", detail: "err" },
+      }),
+      check({ at: NOW - 30 * MINUTE }),
+      check({ at: NOW - 25 * MINUTE }),
+      check({ at: NOW - 20 * MINUTE }),
+    ];
+    const lane = buildLane(base, NOW, NOW - 2 * HOUR, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "all",
+      showFuture: false,
+      clusterMs: HOUR,
+    });
+    const clusters = lane.items.filter((i) => i.kind === "cluster");
+    const failed = lane.items.find(
+      (i) => i.kind === "check" && i.checkKind === "failed",
+    );
+    expect(clusters.length).toBe(2);
+    expect(failed).toBeDefined();
+    for (const cl of clusters) {
+      if (cl.kind === "cluster" && failed) {
+        // Neither cluster may straddle the failure timestamp
+        expect(cl.start <= failed.at && cl.end >= failed.at).toBe(false);
+      }
+    }
+  });
+
+  test("collision detection uses unsampled futurePeerTimes and ignores held peers", () => {
+    const fast = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    const peer = structuredClone(fast);
+    const heldPeer = structuredClone(fast);
+    fast.name = "fast-cron";
+    peer.name = "peer-cron";
+    heldPeer.name = "held-cron";
+
+    const hit = Date.UTC(2026, 11, 10, 12, 0, 0);
+    if (fast.settings) {
+      fast.settings.every = null;
+      fast.settings.cron = ["*/5 * * * *"];
+      fast.settings.tz = "UTC";
+    }
+    fast.schedule = { zone: "UTC", next: [] };
+    if (fast.record) fast.record.nextCheck = null;
+
+    for (const r of [peer, heldPeer]) {
+      if (r.settings) {
+        r.settings.every = null;
+        r.settings.cron = ["0 12 * * *"];
+        r.settings.tz = "UTC";
+      }
+      r.schedule = { zone: "UTC", next: [hit] };
+      if (r.record) r.record.nextCheck = hit;
+    }
+    if (heldPeer.record) {
+      heldPeer.record.paused = { since: NOW - HOUR, until: null };
+    }
+
+    const lanes = [fast, peer, heldPeer].map((v) =>
+      buildLane(v, NOW, NOW - DAY, NOW + 2 * DAY, {
+        showRuns: false,
+        watchMode: "off",
+        showFuture: true,
+        clusterMs: 0,
+      }),
+    );
+    const cols = collidingRoutines(lanes, lanes[1]?.key ?? "", hit);
+    expect(cols).toEqual(["fast-cron"]);
+    const strip = buildLoadStrip(lanes, NOW - DAY, NOW + 2 * DAY, HOUR);
+    const hitBucket = strip.find((b) => hit >= b.start && hit < b.end);
+    expect(hitBucket?.collision).toBe(true);
+    expect(hitBucket?.futureRoutines).toEqual(["fast-cron", "peer-cron"]);
+  });
+
+  test("computes historyFloor at snapshot caps and preserves overlapping BatchItem", () => {
+    const capped = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    capped.checks = Array.from({ length: CHECKS_SNAPSHOT_CAP }, (_, i) =>
+      check({ at: NOW - (CHECKS_SNAPSHOT_CAP - i) * MINUTE }),
+    );
+    const laneCapped = buildLane(capped, NOW, NOW - 6 * HOUR, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "all",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    expect(laneCapped.historyFloor).toBe(NOW - CHECKS_SNAPSHOT_CAP * MINUTE);
+
+    const runCapped = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    runCapped.checks = [];
+    const sampleRun = runCapped.runs[0];
+    if (sampleRun) {
+      runCapped.runs = Array.from({ length: RUNS_SNAPSHOT_CAP }, (_, i) => ({
+        ...sampleRun,
+        n: i + 1,
+        startedAt: NOW - (RUNS_SNAPSHOT_CAP - i) * HOUR,
+        endedAt: NOW - (RUNS_SNAPSHOT_CAP - i) * HOUR + 5 * MINUTE,
+      }));
+    }
+    const laneRunCapped = buildLane(runCapped, NOW, NOW - DAY, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "off",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    expect(laneRunCapped.historyFloor).toBe(NOW - RUNS_SNAPSHOT_CAP * HOUR);
+
+    // Batch whose first event is before rangeStart and flushAt is after rangeEnd still renders
+    const batched = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    if (batched.settings) batched.settings.gate.batch = 2 * HOUR;
+    if (batched.record) {
+      batched.record.waiting = [
+        {
+          id: "ev-1",
+          at: NOW - 30 * MINUTE,
+          planned: NOW - 30 * MINUTE,
+          title: "Item 1",
+          urgent: false,
+          source: "watch",
+          line: { id: "ev-1", title: "Item 1" },
+          fate: { kind: "waits", label: null },
+        },
+      ];
+    }
+    const batchLane = buildLane(batched, NOW, NOW - 10 * MINUTE, NOW + HOUR, {
+      showRuns: false,
+      watchMode: "filtered",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    const batchItem = batchLane.items.find((i) => i.kind === "batch");
+    expect(batchItem?.kind).toBe("batch");
+    if (batchItem?.kind === "batch") {
+      expect(batchItem.flushAt).toBe(NOW - 30 * MINUTE + 2 * HOUR);
+    }
+  });
+
+  test("shortSpan handles boundary rounding and itemSummary notes woke runs", () => {
+    expect(shortSpan(59_600)).toBe("1m");
+    expect(shortSpan(59.6 * MINUTE)).toBe("1h");
+    expect(shortSpan(HOUR + 59.6 * MINUTE)).toBe("2h");
+    expect(shortSpan(DAY + 23.6 * HOUR)).toBe("2d");
+
+    const wokeCheck = check({
+      events: 8,
+      seen: 5,
+      dropped: { noise: 1 },
+      triageFailed: 1,
+      passed: 1,
+      woke: 12,
+    });
+    const summary = itemSummary(
+      {
+        kind: "check",
+        id: "local/mail-filer:check:1:0",
+        routineKey: "local/mail-filer",
+        at: wokeCheck.at,
+        checkKind: "filtered",
+        check: wokeCheck,
+        matchedEvents: [],
+      },
+      "mail-filer",
+      NOW,
+    );
+    expect(summary).toContain("woke run 12");
+    expect(summary).toContain("1 triage failed");
+    expect(summary).not.toContain("no run");
+
+    // Asking run separates workEnd from end so tether has positive span
+    const bike = fixtures.find((r) => r.name === "bike-watch") as RoutineView;
+    const bikeLane = buildLane(bike, NOW, NOW - 4 * HOUR, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "off",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    const asking = bikeLane.items.find((i) => i.kind === "run" && i.asks);
+    expect(asking?.kind).toBe("run");
+    if (asking?.kind === "run") {
+      expect(asking.workEnd).toBeLessThan(asking.end);
+    }
   });
 });

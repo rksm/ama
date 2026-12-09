@@ -6,6 +6,7 @@
 
 @scope (.routines-timeline) {
   :scope {
+    position: relative;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -17,6 +18,7 @@
       rgb(26 101 168 / 0.055),
       rgb(108 182 255 / 0.065)
     );
+    --cap-hatch: light-dark(rgb(95 104 116 / 0.08), rgb(134 143 155 / 0.1));
   }
 
   .top {
@@ -154,6 +156,33 @@
     cursor: pointer;
   }
 
+  /* Machine read error / staleness banner */
+  .tl-errors {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px;
+    background: color-mix(in srgb, var(--needs) 12%, var(--bg));
+    border-bottom: 1px solid color-mix(in srgb, var(--needs) 45%, transparent);
+    color: var(--needs);
+    font: 400 12.5px / 18px var(--prose);
+  }
+  .tl-errors[hidden] {
+    display: none;
+  }
+  .tl-errors .dismiss {
+    padding: 0 7px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 400 14px / 1 var(--mono);
+    cursor: pointer;
+  }
+  .tl-errors .dismiss:hover {
+    background: var(--sel);
+  }
+
   /* Compact visual legend */
   .tl-legend {
     display: flex;
@@ -235,6 +264,7 @@
     overflow-x: hidden;
     position: relative;
     user-select: none;
+    scroll-padding-top: 52px;
   }
 
   /* Sticky ruler + fleet load strip */
@@ -261,7 +291,7 @@
   }
   .tl-gutter-head small {
     font: 400 11px / 14px var(--mono);
-    color: var(--dim);
+    color: var(--dim-raised);
   }
 
   .tl-ruler-wrap {
@@ -294,10 +324,6 @@
     font: 400 11px / 14px var(--mono);
     color: var(--dim-raised);
     white-space: nowrap;
-  }
-  .rtick.day .rtick-lbl {
-    color: var(--text);
-    font-weight: 600;
   }
   .rtick-day-pill {
     position: absolute;
@@ -347,7 +373,6 @@
     border: 1px solid color-mix(in srgb, var(--needs) 50%, transparent);
     font: 600 10px / 14px var(--mono);
     white-space: nowrap;
-    pointer-events: none;
   }
 
   /* NOW playhead pill on the ruler */
@@ -359,7 +384,7 @@
     padding: 0 6px;
     border-radius: 3px;
     background: var(--unread);
-    color: #fff;
+    color: light-dark(#ffffff, #0f1a26);
     font: 600 11px / 16px var(--mono);
     white-space: nowrap;
     pointer-events: none;
@@ -477,7 +502,8 @@
     overflow: hidden;
     cursor: grab;
   }
-  .lane-track.dragging {
+  .tl-lanes.dragging,
+  .tl-lanes.dragging .lane-track {
     cursor: grabbing;
   }
   .lane-baseline {
@@ -488,6 +514,32 @@
     height: 1px;
     background: var(--rule);
     pointer-events: none;
+  }
+
+  /* Bounded snapshot history limit shading */
+  .history-cap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    background: repeating-linear-gradient(
+      45deg,
+      transparent,
+      transparent 5px,
+      var(--cap-hatch) 5px,
+      var(--cap-hatch) 7px
+    );
+    border-right: 1px dashed var(--edge);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .history-cap-lbl {
+    position: absolute;
+    bottom: 2px;
+    right: 4px;
+    font: 400 9.5px / 12px var(--mono);
+    color: var(--dim);
+    white-space: nowrap;
   }
 
   /* Future shaded overlay + grid lines inside each track */
@@ -565,7 +617,7 @@
     font: 600 10px / 13px var(--mono);
     text-transform: uppercase;
     letter-spacing: 0.03em;
-    opacity: 0.8;
+    opacity: 0.85;
   }
   .status-band.silent .status-band-lbl {
     color: var(--working);
@@ -588,12 +640,6 @@
   .tl-mark:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
-  }
-  .tl-mark.active {
-    z-index: 3;
-    box-shadow:
-      0 0 0 2px var(--bg),
-      0 0 0 4px var(--focus);
   }
 
   /* Agent Run capsules */
@@ -811,11 +857,18 @@
     pointer-events: none;
   }
 
-  /* Hover tooltip */
+  /* Selection ring kept last with outline so marker-type box-shadows never overwrite it. */
+  .tl-mark.active {
+    z-index: 3;
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Hover tooltip positioned relative to :scope so split windows never clip it */
   .tl-tip {
-    position: fixed;
+    position: absolute;
     z-index: 20;
-    max-width: 340px;
+    max-width: min(340px, calc(100% - 16px));
     padding: 5px 8px;
     border-radius: 3px;
     background: var(--menu);
@@ -879,7 +932,7 @@
   }
   .insp-meta {
     font: 400 12.5px / 18px var(--mono);
-    color: var(--dim);
+    color: var(--dim-raised);
   }
   .insp-acts {
     margin-left: auto;
@@ -935,8 +988,17 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
     cursor: pointer;
     font: 400 12.5px / 18px var(--mono);
+  }
+  .insp-event-head:hover {
+    color: var(--working);
   }
   .insp-pre {
     margin: 6px 0 2px;

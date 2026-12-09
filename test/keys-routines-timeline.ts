@@ -224,3 +224,194 @@ test("navigates lanes and items, inspects filtered watch check JSON on TAB, zoom
     "/routines/local/mail-filer",
   );
 });
+
+test("initial lane selection, kbd hints, double-click on run, drag-to-pan release, and reload persistence", async () => {
+  await load(`${base}routines/timeline`);
+  await js(`localStorage.removeItem("ama:routines-timeline")`);
+  await load(`${base}routines/timeline`);
+  await until(`document.querySelectorAll("${TL} .tl-lane").length > 1`);
+
+  // First lane is selected on load, and pressing n immediately moves to the second lane
+  const laneKeys = await js<string[]>(
+    `[...document.querySelectorAll("${TL} .tl-lane")].map((el) => el.dataset.key)`,
+  );
+  expect(
+    await js<string>(
+      `document.querySelector("${TL} .tl-lane.selected")?.dataset.key ?? ""`,
+    ),
+  ).toBe(laneKeys[0] ?? "");
+
+  await press("n");
+  expect(
+    await js<string>(
+      `document.querySelector("${TL} .tl-lane.selected")?.dataset.key ?? ""`,
+    ),
+  ).toBe(laneKeys[1] ?? "");
+
+  // Inspector <kbd data-key> hints stay populated after lane stepping and marker clicks
+  await js(
+    `[...document.querySelectorAll('${TL} [data-lane="local/mail-filer"].mk-filtered')].at(-1).click()`,
+  );
+  await until(
+    `document.querySelector("${TL} #inspector").textContent.includes("no run started")`,
+  );
+  const kbdTexts = await js<string[]>(
+    `[...document.querySelectorAll("${TL} #inspector kbd[data-key]")].map((k) => k.textContent.trim())`,
+  );
+  expect(kbdTexts.length).toBeGreaterThan(0);
+  expect(kbdTexts.every((t) => t.length > 0)).toBe(true);
+
+  // Drag-to-pan across lanes pans range and releasing outside #lanes does not stick
+  const beforeRange = await text(`${TL} #range-summary`);
+  const trackRect = await js<{ x: number; y: number; w: number; h: number }>(
+    `(() => { const r = document.querySelector("${TL} .lane-track").getBoundingClientRect(); return { x: r.left + r.width * 0.3, y: r.top + 4, w: r.width, h: r.height }; })()`,
+  );
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: trackRect.x,
+    y: trackRect.y,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: trackRect.x + 140,
+    y: trackRect.y,
+    button: "left",
+    buttons: 1,
+  });
+  // Release pointer outside the lanes element (near top of viewport)
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: trackRect.x + 140,
+    y: 4,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  const afterDragRange = await text(`${TL} #range-summary`);
+  expect(afterDragRange).not.toBe(beforeRange);
+
+  // Hovering afterwards must NOT keep panning
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: trackRect.x - 100,
+    y: trackRect.y,
+    buttons: 0,
+  });
+  expect(await text(`${TL} #range-summary`)).toBe(afterDragRange);
+  expect(
+    await js<boolean>(
+      `document.querySelector("${TL} #lanes").classList.contains("dragging")`,
+    ),
+  ).toBe(false);
+
+  // Reload preserves zoom, pan, and watch mode (load() clears storage, so reload directly)
+  await press("1");
+  await press("w");
+  await until(`document.querySelector("${TL} #z-6h.on")`);
+  const savedRange = await text(`${TL} #range-summary`);
+  await js("window.old = true; location.reload()");
+  await until(
+    `!window.old && document.querySelectorAll("${TL} .tl-lane").length > 0`,
+  );
+  expect(
+    await js<boolean>(`Boolean(document.querySelector("${TL} #z-6h.on"))`),
+  ).toBe(true);
+  expect(await text(`${TL} #watch-lbl`)).toBe("Watch: filtered");
+  expect(await text(`${TL} #range-summary`)).toBe(savedRange);
+
+  // Reset to 24h & now so a past run marker is visible for real double-click navigation
+  await press("2");
+  await press(".");
+  await until(`document.querySelectorAll("${TL} .mk-run").length > 0`);
+  const runRect = await js<{ x: number; y: number }>(
+    `(() => { const r = document.querySelector("${TL} .mk-run").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+  );
+  for (const clickCount of [1, 2]) {
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: runRect.x,
+      y: runRect.y,
+      button: "left",
+      buttons: 1,
+      clickCount,
+    });
+    await cdp("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: runRect.x,
+      y: runRect.y,
+      button: "left",
+      buttons: 0,
+      clickCount,
+    });
+  }
+  await until(
+    `location.pathname.startsWith("/agents/") || location.pathname.startsWith("/closed/")`,
+  );
+});
+
+test("split-window tooltip stays within right pane, M-x exposes timeline commands, and machine errors show a banner", async () => {
+  await load(`${base}routines/timeline`);
+  await js(`localStorage.removeItem("ama:routines-timeline")`);
+  await load(`${base}routines/timeline`);
+  await until(`document.querySelectorAll("${TL} .tl-lane").length > 0`);
+
+  // M-x lists canonical routine-timeline-* commands with checked state on active zoom
+  await press("M-x");
+  await until(`document.querySelector("#palette")?.open === true`);
+  const paletteText = await text("#palette-list");
+  expect(paletteText).toContain("routine-timeline-zoom-24h");
+  expect(paletteText).toContain("routine-timeline-cycle-watch");
+  await press("C-g");
+  await until(`document.querySelector("#palette")?.open === false`);
+
+  // Machine read error banner renders and can be dismissed until error changes
+  try {
+    backend.fails = "ssh: connection timed out";
+    await press("g");
+    await until(
+      `document.querySelector("${TL} #errors:not([hidden])")?.textContent.includes("connection timed out")`,
+    );
+    await js(`document.querySelector("${TL} #dismiss-errors").click()`);
+    await until(`document.querySelector("${TL} #errors").hidden`);
+  } finally {
+    backend.fails = null;
+    await press("g");
+  }
+
+  // Split side-by-side (C-x 3) and hover a marker in the right pane: tooltip stays inside right pane
+  await press("C-x 3");
+  await until(
+    `document.querySelector('.window[data-window="2"] ${TL} .tl-mark')`,
+  );
+  const tipBounds = await js<{
+    ok: boolean;
+    tipLeft: number;
+    tipRight: number;
+    paneLeft: number;
+    paneRight: number;
+  }>(`(() => {
+    const rightWin = document.querySelector('.window[data-window="2"]');
+    const mark = rightWin.querySelector(".tl-mark");
+    const mr = mark.getBoundingClientRect();
+    mark.dispatchEvent(new PointerEvent("pointermove", {
+      bubbles: true,
+      clientX: mr.left + mr.width / 2,
+      clientY: mr.top + mr.height / 2,
+    }));
+    const tip = rightWin.querySelector("#tip");
+    const tr = tip.getBoundingClientRect();
+    const wr = rightWin.getBoundingClientRect();
+    return {
+      ok: tip.classList.contains("on") && tr.left >= wr.left && tr.right <= wr.right + 1,
+      tipLeft: tr.left,
+      tipRight: tr.right,
+      paneLeft: wr.left,
+      paneRight: wr.right,
+    };
+  })()`);
+  expect(tipBounds.ok).toBe(true);
+  await press("C-x 1");
+});

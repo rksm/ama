@@ -1,6 +1,7 @@
 // The Routines timeline page, the frame's buffer at /routines/timeline:
 // swimlanes per routine across past activations, non-run watch/gate checks,
-// silent/paused bands, and projected future schedules around a live NOW line.
+// silent/paused bands, snapshot history floor, and projected future schedules
+// around a live NOW line.
 //
 // Follows frame.ts's buffer contract: no mutable module-level state, all DOM
 // lookups scoped to `root`, all listeners/timers/fetches ended by `signal`.
@@ -9,9 +10,14 @@ import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   type EventLine,
+  type EventRow,
+  ROUTINE_STATES,
+  type RoutineState,
   type RoutineView,
   routineAddress,
   runMachine,
+  VERDICTS,
+  type Verdict,
 } from "../view/routines.ts";
 import {
   closedAddress,
@@ -33,6 +39,7 @@ import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES_TIMELINE } from "./keys.ts";
 import { highlight } from "./markdown.ts";
 import {
+  keeperOpen,
   pauseOrResume,
   reloadRoutines,
   routineOf,
@@ -41,7 +48,7 @@ import {
 } from "./routines-actions.ts";
 import { changeRoutine } from "./routines-forms.ts";
 import { askCorrection } from "./routines-prompts.ts";
-import { clock, dollars, sum } from "./routines-text.ts";
+import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
 import {
   buildLoadStrip,
   buildTimeline,
@@ -51,6 +58,7 @@ import {
   itemSummary,
   type LoadBucket,
   type RulerTick,
+  routineZone,
   shortSpan,
   type TimelineItem,
   type TimelineLane,
@@ -59,12 +67,22 @@ import {
   ZOOM_CONFIG,
   ZOOMS,
   type ZoomLevel,
+  zonedClock,
 } from "./routines-timeline-data.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
 /** Refresh NOW line and relative timestamps every 30s, as quota.ts does. */
 const TICK_MS = 30_000;
+
+const SAFE_STATES = new Set<string>(ROUTINE_STATES);
+const SAFE_VERDICTS = new Set<string>(VERDICTS);
+
+const safeStateClass = (s: RoutineState): string =>
+  SAFE_STATES.has(s) ? `st-${s}` : "st-off";
+
+const safeVerdictClass = (v: Verdict | null): string =>
+  v && SAFE_VERDICTS.has(v) ? `v-${v}` : "v-done";
 
 /** What a view keeps across reloads and window switches. */
 interface Kept {
@@ -77,6 +95,7 @@ interface Kept {
   activeOnly: boolean;
   laneKey: string | null;
   itemId: string | null;
+  scrollY: number;
 }
 
 function readKept(value: unknown): Kept {
@@ -98,6 +117,12 @@ function readKept(value: unknown): Kept {
     activeOnly: v.activeOnly === true,
     laneKey: typeof v.laneKey === "string" ? v.laneKey : null,
     itemId: typeof v.itemId === "string" ? v.itemId : null,
+    scrollY:
+      typeof v.scrollY === "number" &&
+      Number.isFinite(v.scrollY) &&
+      v.scrollY >= 0
+        ? v.scrollY
+        : 0,
   };
 }
 
@@ -120,9 +145,9 @@ const MARKUP = `
   </nav>
   <div class="tl-bar" role="toolbar" aria-label="Timeline controls">
     <span class="tl-seg-group" role="group" aria-label="Zoom">
-      <button type="button" id="z-6h" data-command="zoom-6h">6h <kbd data-key="zoom-6h"></kbd></button>
-      <button type="button" id="z-24h" data-command="zoom-24h">24h <kbd data-key="zoom-24h"></kbd></button>
-      <button type="button" id="z-7d" data-command="zoom-7d">7d <kbd data-key="zoom-7d"></kbd></button>
+      <button type="button" id="z-6h" data-command="zoom-6h" aria-pressed="false">6h <kbd data-key="zoom-6h"></kbd></button>
+      <button type="button" id="z-24h" data-command="zoom-24h" aria-pressed="true">24h <kbd data-key="zoom-24h"></kbd></button>
+      <button type="button" id="z-7d" data-command="zoom-7d" aria-pressed="false">7d <kbd data-key="zoom-7d"></kbd></button>
     </span>
     <span class="tl-seg-group" role="group" aria-label="Pan">
       <button type="button" data-command="pan-earlier" title="Pan earlier">‹ <kbd data-key="pan-earlier"></kbd></button>
@@ -131,15 +156,19 @@ const MARKUP = `
     </span>
     <span class="tl-sep"></span>
     <span class="tl-group">
-      <button type="button" class="tl-btn" id="btn-runs" data-command="toggle-runs"><span class="swatch runs"></span>Runs <kbd data-key="toggle-runs"></kbd></button>
-      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch"><span class="swatch watch"></span><span id="watch-lbl">Watch: all</span> <kbd data-key="cycle-watch"></kbd></button>
-      <button type="button" class="tl-btn" id="btn-future" data-command="toggle-future"><span class="swatch future"></span>Future <kbd data-key="toggle-future"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-runs" data-command="toggle-runs" aria-pressed="true"><span class="swatch runs"></span>Runs <kbd data-key="toggle-runs"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-watch" data-command="cycle-watch" aria-pressed="true"><span class="swatch watch"></span><span id="watch-lbl">Watch: all</span> <kbd data-key="cycle-watch"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-future" data-command="toggle-future" aria-pressed="true"><span class="swatch future"></span>Future <kbd data-key="toggle-future"></kbd></button>
     </span>
     <span class="tl-spacer"></span>
     <span class="tl-group">
       <select class="tl-select" id="machine-filter" aria-label="Filter by machine"></select>
-      <button type="button" class="tl-btn" id="btn-active" data-command="toggle-active-only">Active only <kbd data-key="toggle-active-only"></kbd></button>
+      <button type="button" class="tl-btn" id="btn-active" data-command="toggle-active-only" aria-pressed="false">Active only <kbd data-key="toggle-active-only"></kbd></button>
     </span>
+  </div>
+  <div class="tl-errors" id="errors" role="status" hidden>
+    <span id="errors-text"></span>
+    <button type="button" class="dismiss" id="dismiss-errors" title="Hide these errors until one changes" aria-label="Dismiss errors">×</button>
   </div>
   <div class="tl-legend" aria-hidden="true">
     <span class="lg-item"><span class="lg-pill done"></span>Run done</span>
@@ -191,12 +220,12 @@ export function openRoutinesTimeline(
   /** Lazily fetched event payloads, keyed by "<machine>/<name>:<eventId>". */
   const fetchedEvents = new Map<string, FetchedEvent>();
 
-  function fetchEventLine(view: RoutineView, eventId: string): void {
-    const cacheKey = `${view.machine}/${view.name}:${eventId}`;
+  function fetchEventLine(rv: RoutineView, eventId: string): void {
+    const cacheKey = `${rv.machine}/${rv.name}:${eventId}`;
     const existing = fetchedEvents.get(cacheKey);
     if (existing && !("error" in existing)) return;
     fetchedEvents.set(cacheKey, { reading: true });
-    const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/event?id=${encodeURIComponent(eventId)}`;
+    const url = `/api/routines/${encodeURIComponent(rv.machine)}/${encodeURIComponent(rv.name)}/event?id=${encodeURIComponent(eventId)}`;
     getJson<{ line: EventLine } | undefined>(url, bufferSignal)
       .then(
         (reply) =>
@@ -222,13 +251,23 @@ export function openRoutinesTimeline(
       root.querySelector(`#${id}`) as T;
 
     const kept = readKept(start.saved ?? start.memory);
-    const openedEventIds = new Set<string>();
+    /** Expanded event payloads, keyed by `${machine}/${name}:${eventId}` so IDs never collide across routines. */
+    const openedEventKeys = new Set<string>();
+    let dismissedErrors: Record<string, string> = {};
     let currentLanes: TimelineLane[] = [];
     let currentNow = Date.now();
     let currentRangeStart = 0;
     let currentRangeEnd = 0;
+    let lastMachineListKey = "";
+    let restoredScroll = false;
 
-    const save = () => remember(root, { ...kept });
+    const eventKey = (rv: RoutineView, id: string) =>
+      `${rv.machine}/${rv.name}:${id}`;
+
+    const save = () => {
+      kept.scrollY = find("body").scrollTop;
+      remember(root, { ...kept });
+    };
 
     const activeLane = (): TimelineLane | undefined =>
       currentLanes.find((l) => l.key === kept.laneKey) ?? currentLanes[0];
@@ -245,7 +284,7 @@ export function openRoutinesTimeline(
       return found ? { lane, item: found } : null;
     };
 
-    /** Picks the most informative default item on a lane (asking run -> filtered check -> nearest item to now). */
+    /** Picks the most informative default item on a lane (asking run -> failed -> filtered -> nearest to now). */
     function pickDefaultItem(
       lane: TimelineLane,
       now: number,
@@ -275,6 +314,10 @@ export function openRoutinesTimeline(
         echo(`Run ${n} is not among the newest runs`, false, signal);
         return;
       }
+      if (run.forgotten !== null) {
+        echo(`Run ${n}'s agent was forgotten`, false, signal);
+        return;
+      }
       const ran = (rv.record && runMachine(rv.record, n)) ?? rv.machine;
       const infos = [...store.targets.values()].map((t) => t.info);
       const target = store.targets.get(findMachine(infos, ran)?.id ?? "");
@@ -292,7 +335,30 @@ export function openRoutinesTimeline(
       return ((t - currentRangeStart) / span) * 100;
     }
 
-    function render(): void {
+    /** Updates `.tl-lane.selected` and `.tl-mark.active` in place without rebuilding DOM. */
+    function syncSelectionDom(): void {
+      const lanesEl = find("lanes");
+      for (const el of lanesEl.querySelectorAll<HTMLElement>(
+        ".tl-lane[data-key]",
+      )) {
+        const on = el.dataset.key === kept.laneKey;
+        el.classList.toggle("selected", on);
+        if (on) el.setAttribute("aria-current", "true");
+        else el.removeAttribute("aria-current");
+      }
+      for (const mk of lanesEl.querySelectorAll<HTMLElement>("[data-item]")) {
+        const on =
+          mk.dataset.lane === kept.laneKey && mk.dataset.item === kept.itemId;
+        mk.classList.toggle("active", on);
+      }
+    }
+
+    function render(fromTimer = false): void {
+      if (fromTimer && drag !== null) return;
+      const bodyEl = find("body");
+      const inspectorEl = find("inspector");
+      const prevInspectorScroll = inspectorEl.scrollTop;
+
       currentNow = Date.now();
       const cfg = ZOOM_CONFIG[kept.zoom];
       currentRangeStart = currentNow - cfg.pastMs + kept.panMs;
@@ -311,30 +377,81 @@ export function openRoutinesTimeline(
       find("range-summary").textContent =
         `${clock(currentRangeStart, currentNow)} – ${clock(currentRangeEnd, currentNow)}`;
 
-      // Sync toolbar states
+      // Sync toolbar states & aria-pressed
       for (const z of ZOOMS) {
-        find(`z-${z}`).classList.toggle("on", kept.zoom === z);
+        const btn = find(`z-${z}`);
+        const on = kept.zoom === z;
+        btn.classList.toggle("on", on);
+        btn.setAttribute("aria-pressed", String(on));
       }
-      find("btn-runs").classList.toggle("on", kept.showRuns);
-      find("btn-runs").classList.toggle("dimmed", !kept.showRuns);
-      find("btn-watch").classList.toggle("on", kept.watchMode !== "off");
-      find("btn-watch").classList.toggle("dimmed", kept.watchMode === "off");
-      find("watch-lbl").textContent = WATCH_LABELS[kept.watchMode];
-      find("btn-future").classList.toggle("on", kept.showFuture);
-      find("btn-future").classList.toggle("dimmed", !kept.showFuture);
-      find("btn-active").classList.toggle("on", kept.activeOnly);
+      const btnRuns = find("btn-runs");
+      btnRuns.classList.toggle("on", kept.showRuns);
+      btnRuns.classList.toggle("dimmed", !kept.showRuns);
+      btnRuns.setAttribute("aria-pressed", String(kept.showRuns));
 
-      // Machine filter options
+      const btnWatch = find("btn-watch");
+      btnWatch.classList.toggle("on", kept.watchMode !== "off");
+      btnWatch.classList.toggle("dimmed", kept.watchMode === "off");
+      btnWatch.setAttribute("aria-pressed", String(kept.watchMode !== "off"));
+      find("watch-lbl").textContent = WATCH_LABELS[kept.watchMode];
+
+      const btnFuture = find("btn-future");
+      btnFuture.classList.toggle("on", kept.showFuture);
+      btnFuture.classList.toggle("dimmed", !kept.showFuture);
+      btnFuture.setAttribute("aria-pressed", String(kept.showFuture));
+
+      const btnActive = find("btn-active");
+      btnActive.classList.toggle("on", kept.activeOnly);
+      btnActive.setAttribute("aria-pressed", String(kept.activeOnly));
+
+      // Machine read error / staleness banner
+      if (store.routines.at) {
+        dismissedErrors = dismissalsHeld(
+          store.routines.errors,
+          dismissedErrors,
+        );
+        const errText = store.routines.errors
+          .filter((e) => dismissedErrors[e.machine] === undefined)
+          .map(
+            (e) =>
+              `${e.machine}: ${e.error}${e.since ? ` (showing data as of ${clock(e.since, currentNow)})` : ""}`,
+          )
+          .join(" · ");
+        find("errors-text").textContent = errText;
+        find("errors").hidden = !errText;
+      } else {
+        find("errors").hidden = true;
+      }
+
+      // Machine filter options: never clear a saved machine filter before initial SSE load or while that machine errored.
       const machines = [...new Set(routines.map((r) => r.machine))].sort();
-      const sel = find<HTMLSelectElement>("machine-filter");
-      if (kept.machine && !machines.includes(kept.machine)) kept.machine = null;
-      sel.innerHTML = [
-        `<option value="">All machines (${machines.length})</option>`,
-        ...machines.map(
-          (m) =>
-            `<option value="${esc(m)}"${m === kept.machine ? " selected" : ""}>${esc(m)}</option>`,
-        ),
-      ].join("");
+      const erroredMachine =
+        kept.machine !== null &&
+        store.routines.errors.some((e) => e.machine === kept.machine);
+      if (
+        store.routines.at > 0 &&
+        kept.machine &&
+        !machines.includes(kept.machine) &&
+        !erroredMachine
+      ) {
+        kept.machine = null;
+      }
+      const optionMachines =
+        kept.machine && !machines.includes(kept.machine)
+          ? [...machines, kept.machine].sort()
+          : machines;
+      const listKey = `${optionMachines.join("\0")}|${kept.machine ?? ""}`;
+      if (listKey !== lastMachineListKey) {
+        lastMachineListKey = listKey;
+        const sel = find<HTMLSelectElement>("machine-filter");
+        sel.innerHTML = [
+          `<option value="">All machines (${machines.length})</option>`,
+          ...optionMachines.map(
+            (m) =>
+              `<option value="${esc(m)}"${m === kept.machine ? " selected" : ""}>${esc(m)}</option>`,
+          ),
+        ].join("");
+      }
 
       currentLanes = buildTimeline(
         routines,
@@ -346,6 +463,7 @@ export function openRoutinesTimeline(
           watchMode: kept.watchMode,
           showFuture: kept.showFuture,
           clusterMs: cfg.clusterMs,
+          keeperOpen,
           machine: kept.machine,
           activeOnly: kept.activeOnly,
         },
@@ -356,7 +474,6 @@ export function openRoutinesTimeline(
         !currentLanes.some((l) => l.key === kept.laneKey) &&
         currentLanes.length
       ) {
-        // Default to first lane that has items, else first lane.
         const rich =
           currentLanes.find((l) => l.items.length > 0) ?? currentLanes[0];
         kept.laneKey = rich?.key ?? null;
@@ -380,9 +497,19 @@ export function openRoutinesTimeline(
       renderRuler(ticks);
       renderLoad(load);
       renderLanes(ticks);
-      renderInspector();
       updateSelection();
-      showCommandKeys();
+      // Ensure keyboard.ts selection stays in sync with our defaulted lane on first load.
+      if (kept.laneKey && selectedItem()?.key !== kept.laneKey) {
+        select(kept.laneKey);
+      }
+      syncSelectionDom();
+      renderInspector();
+      if (fromTimer) inspectorEl.scrollTop = prevInspectorScroll;
+
+      if (!restoredScroll && currentLanes.length && kept.scrollY > 0) {
+        bodyEl.scrollTop = kept.scrollY;
+        restoredScroll = true;
+      }
     }
 
     function renderRuler(ticks: RulerTick[]): void {
@@ -443,8 +570,11 @@ export function openRoutinesTimeline(
             );
             if (b.collision) {
               const mid = left + width / 2;
+              const title = esc(
+                `Scheduled overlap (${b.futureCount}): ${b.futureRoutines.join(", ")}`,
+              );
               parts.push(
-                `<span class="collision-tag" style="left:${mid.toFixed(3)}%">${b.futureCount}×</span>`,
+                `<span class="collision-tag" style="left:${mid.toFixed(3)}%" title="${title}">${b.futureCount}×</span>`,
               );
             }
           }
@@ -465,19 +595,21 @@ export function openRoutinesTimeline(
     ): string {
       const selCls = isSelected ? " active" : "";
       const attrs = `data-item="${esc(item.id)}" data-lane="${esc(lane.key)}"`;
-      const tip = esc(itemSummary(item, lane.view.name, currentNow));
+      const zone = routineZone(lane.view);
+      const tip = esc(itemSummary(item, lane.view.name, currentNow, zone));
 
       switch (item.kind) {
         case "run": {
           const left = Math.max(0, pctOf(item.start));
-          const right = Math.min(100, pctOf(item.end));
+          const right = Math.min(100, pctOf(item.workEnd));
           const width = Math.max(0.8, right - left);
           const tone = item.open
             ? item.asks
               ? "v-asks"
               : "v-working"
-            : `v-${item.run.verdict ?? "done"}`;
-          const lbl = width > 3.5 ? `r${item.run.n}` : "";
+            : safeVerdictClass(item.run.verdict);
+          const runN = Number(item.run.n) || 0;
+          const lbl = width > 3.5 ? `r${runN}` : "";
           let tether = "";
           if (item.asks && item.waitingSince !== null) {
             const tLeft = Math.min(100, Math.max(0, pctOf(item.waitingSince)));
@@ -486,47 +618,47 @@ export function openRoutinesTimeline(
               tether = `<div class="asks-tether" style="left:${tLeft.toFixed(3)}%;width:${(tRight - tLeft).toFixed(3)}%"></div>`;
             }
           }
-          return `${tether}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>`;
+          return `${tether}<button type="button" class="tl-mark mk-run ${tone}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${lbl}</button>`;
         }
         case "check": {
           const left = pctOf(item.at);
           if (item.checkKind === "failed") {
-            return `<button type="button" class="tl-mark mk-failed${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%">×</button>`;
+            return `<button type="button" class="tl-mark mk-failed${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%">×</button>`;
           }
           if (item.checkKind === "skipped") {
-            return `<button type="button" class="tl-mark mk-skipped${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%">/</button>`;
+            return `<button type="button" class="tl-mark mk-skipped${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%">/</button>`;
           }
           if (item.checkKind === "filtered") {
             const triage = sum(item.check.triaged) > 0 ? " triage" : "";
-            return `<button type="button" class="tl-mark mk-filtered${triage}${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+            return `<button type="button" class="tl-mark mk-filtered${triage}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
           }
-          return `<button type="button" class="tl-mark mk-quiet${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+          return `<button type="button" class="tl-mark mk-quiet${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
         }
         case "cluster": {
           const left = Math.max(0, pctOf(item.start));
           const right = Math.min(100, pctOf(item.end));
           const width = Math.max(1.2, right - left);
-          return `<button type="button" class="tl-mark mk-cluster${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${item.count}</button>`;
+          return `<button type="button" class="tl-mark mk-cluster${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%">${item.count}</button>`;
         }
         case "batch": {
-          const left = pctOf(item.at);
+          const left = Math.max(0, Math.min(100, pctOf(item.at)));
           let bracket = "";
           if (item.flushAt !== null) {
-            const right = Math.min(100, pctOf(item.flushAt));
+            const right = Math.max(0, Math.min(100, pctOf(item.flushAt)));
             if (right > left) {
               bracket = `<div class="batch-bracket" style="left:${left.toFixed(3)}%;width:${(right - left).toFixed(3)}%"></div>`;
             }
           }
-          return `${bracket}<button type="button" class="tl-mark mk-batch${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+          return `${bracket}<button type="button" class="tl-mark mk-batch${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
         }
         case "pushed": {
           const left = pctOf(item.at);
-          return `<button type="button" class="tl-mark mk-pushed${item.silent ? " silent" : ""}${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+          return `<button type="button" class="tl-mark mk-pushed${item.silent ? " silent" : ""}${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
         }
         case "future": {
           const left = pctOf(item.at);
           if (item.futureKind === "deadline") {
-            return `<button type="button" class="tl-mark mk-deadline${selCls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+            return `<button type="button" class="tl-mark mk-deadline${selCls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
           }
           let grace = "";
           if (item.graceMs && item.graceMs > 0) {
@@ -543,7 +675,7 @@ export function openRoutinesTimeline(
           ]
             .filter(Boolean)
             .join(" ");
-          return `${grace}<button type="button" class="${cls}" ${attrs} data-tip="${tip}" style="left:${left.toFixed(3)}%" aria-label="${tip}"></button>`;
+          return `${grace}<button type="button" class="${cls}" ${attrs} data-tip="${tip}" aria-label="${tip}" style="left:${left.toFixed(3)}%"></button>`;
         }
       }
     }
@@ -551,13 +683,15 @@ export function openRoutinesTimeline(
     function renderLanes(ticks: RulerTick[]): void {
       const container = find("lanes");
       if (!currentLanes.length) {
-        container.innerHTML = `<p class="empty">${
-          store.routines.at
-            ? kept.activeOnly || kept.machine
+        const msg = !store.routines.at
+          ? "Reading the routines…"
+          : store.routines.errors.length > 0 &&
+              store.routines.routines.length === 0
+            ? "Could not read routines from any machine (see error banner above)."
+            : kept.activeOnly || kept.machine
               ? "No routines match the current timeline filter."
-              : "No machine has routines yet."
-            : "Reading the routines…"
-        }</p>`;
+              : "No machine has routines yet.";
+        container.innerHTML = `<p class="empty">${esc(msg)}</p>`;
         return;
       }
 
@@ -582,6 +716,21 @@ export function openRoutinesTimeline(
       container.innerHTML = currentLanes
         .map((lane) => {
           const isSelectedLane = lane.key === kept.laneKey;
+          const cap =
+            lane.historyFloor !== null && lane.historyFloor > currentRangeStart
+              ? (() => {
+                  const w = Math.min(
+                    100,
+                    Math.max(0, pctOf(lane.historyFloor)),
+                  );
+                  if (w <= 0.5) return "";
+                  const lbl =
+                    w > 9
+                      ? `<span class="history-cap-lbl">snapshot starts ${esc(clock(lane.historyFloor, currentNow))}</span>`
+                      : "";
+                  return `<div class="history-cap" style="width:${w.toFixed(3)}%" title="Older checks/runs before ${esc(clock(lane.historyFloor, currentNow))} are outside the machine snapshot">${lbl}</div>`;
+                })()
+              : "";
           const bands = lane.bands
             .map((b) => {
               const left = Math.max(0, pctOf(b.start));
@@ -599,16 +748,18 @@ export function openRoutinesTimeline(
               ),
             )
             .join("");
+          const stateCls = safeStateClass(lane.view.state);
           return `<div class="tl-row tl-lane${isSelectedLane ? " selected" : ""}" role="listitem" data-key="${esc(lane.key)}">
             <div class="lane-label" data-open-lane="${esc(lane.key)}" title="Click to select, double-click or press o to open ${esc(lane.view.name)}">
               <div class="lane-head">
-                <span class="lane-dot st-${lane.view.state}" title="${esc(lane.view.state)}"></span>
+                <span class="lane-dot ${stateCls}" title="${esc(lane.view.state)}"></span>
                 <span class="lane-name">${esc(lane.view.name)}</span>
                 <span class="lane-machine">${esc(lane.view.machine)}</span>
               </div>
               <div class="lane-sub">${esc(lane.scheduleSummary)}</div>
             </div>
             <div class="lane-track" data-track="${esc(lane.key)}">
+              ${cap}
               ${futureShade}
               ${gridLines}
               <div class="lane-baseline"></div>
@@ -622,23 +773,15 @@ export function openRoutinesTimeline(
         .join("");
     }
 
-    function renderEventCard(
-      rv: RoutineView,
-      e: {
-        id: string;
-        title: string;
-        fate: { kind: string; reason?: string; label?: string | null };
-        urgent?: boolean;
-      },
-    ): string {
-      const open = openedEventIds.has(e.id);
-      const cacheKey = `${rv.machine}/${rv.name}:${e.id}`;
-      const fetched = open ? fetchedEvents.get(cacheKey) : undefined;
+    function renderEventCard(rv: RoutineView, e: EventRow): string {
+      const k = eventKey(rv, e.id);
+      const open = openedEventKeys.has(k);
+      const fetched = open ? fetchedEvents.get(k) : undefined;
       const fateText =
         e.fate.kind === "dropped"
-          ? `dropped: ${e.fate.reason ?? ""}`
+          ? `dropped: ${e.fate.reason}`
           : e.fate.kind === "triaged"
-            ? `triaged: ${e.fate.label ?? ""}`
+            ? `triaged: ${e.fate.label}`
             : e.fate.kind;
       const payload = !open
         ? ""
@@ -648,11 +791,11 @@ export function openRoutinesTimeline(
             ? `<p class="insp-meta">${esc(fetched.error)}</p>`
             : `<pre class="insp-pre">${highlight(JSON.stringify(fetched.line, null, 2), "json")}</pre>`;
       return `<div class="insp-event">
-        <div class="insp-event-head" data-toggle-event="${esc(e.id)}">
-          <span>${open ? "▾" : "▸"}</span>
+        <button type="button" class="insp-event-head" data-toggle-event="${esc(e.id)}" aria-expanded="${open}">
+          <span aria-hidden="true">${open ? "▾" : "▸"}</span>
           <span>${e.urgent ? "<strong>urgent</strong> " : ""}${esc(e.title)}</span>
           <span class="insp-meta">· ${esc(fateText)}</span>
-        </div>
+        </button>
         ${payload}
       </div>`;
     }
@@ -662,11 +805,16 @@ export function openRoutinesTimeline(
       const lane = activeLane();
       if (!lane) {
         el.innerHTML = `<p class="insp-meta">Select a routine lane or activation to inspect details.</p>`;
+        showCommandKeys();
         return;
       }
       const rv = lane.view;
       const picked = activeItem();
       if (!picked) {
+        const floorNote =
+          lane.historyFloor !== null && currentRangeStart < lane.historyFloor
+            ? `Snapshot history starts at ${clock(lane.historyFloor, currentNow)} (older checks/runs are not loaded).`
+            : "";
         const bandNote = lane.bands.length
           ? lane.bands
               .map(
@@ -674,7 +822,7 @@ export function openRoutinesTimeline(
                   `${b.kind}${b.until ? ` until ${clock(b.until, currentNow)}` : ""}${b.heldCount ? ` (${b.heldCount} held)` : ""}`,
               )
               .join(" · ")
-          : "No activations in the current time window.";
+          : floorNote || "No activations in the current time window.";
         el.innerHTML = `<div class="insp-head">
           <span class="insp-title">${esc(rv.name)}</span>
           <span class="insp-pill">${esc(rv.state)}</span>
@@ -686,6 +834,7 @@ export function openRoutinesTimeline(
           </span>
         </div>
         <div class="insp-body"><p>${esc(bandNote)}</p></div>`;
+        showCommandKeys();
         return;
       }
 
@@ -695,6 +844,7 @@ export function openRoutinesTimeline(
       switch (item.kind) {
         case "run": {
           const run = item.run;
+          const runN = Number(run.n) || 0;
           const dur = shortSpan(Math.max(1000, item.end - item.start));
           const verdict = item.open
             ? item.asks
@@ -710,18 +860,19 @@ export function openRoutinesTimeline(
                   ? "bad"
                   : "";
           const cost = run.dollars !== null ? ` · ${dollars(run.dollars)}` : "";
-          const model = rv.settings?.run.model
-            ? ` · ${rv.settings.run.model}${rv.settings.run.effort ? ` (${rv.settings.run.effort})` : ""}`
-            : "";
+          const forgotten = run.forgotten !== null;
+          const openBtn = forgotten
+            ? `<span class="insp-meta">agent forgotten</span>`
+            : `<button type="button" class="insp-btn go" data-act="open-run" data-run="${runN}">${item.asks ? "Open run to answer" : "Open run"} <kbd data-key="open-item"></kbd></button>`;
           const wrongBtn = !item.open
-            ? `<button type="button" class="insp-btn" data-act="correct-run" data-run="${run.n}">Wrong…</button>`
+            ? `<button type="button" class="insp-btn" data-act="correct-run" data-run="${runN}">Wrong…</button>`
             : "";
           el.innerHTML = `<div class="insp-head">
-            <span class="insp-title">${esc(rv.name)} · Run ${run.n}</span>
+            <span class="insp-title">${esc(rv.name)} · Run ${runN}</span>
             <span class="insp-pill ${pillCls}">${esc(verdict)}</span>
-            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)})${esc(cost)}${esc(model)}</span>
+            <span class="insp-meta">${esc(clock(item.start, currentNow))} – ${item.open ? "now" : esc(clock(item.end, currentNow))} (${esc(dur)})${esc(cost)}</span>
             <span class="insp-acts">
-              <button type="button" class="insp-btn go" data-act="open-run" data-run="${run.n}">${item.asks ? "Open run to answer" : "Open run"} <kbd data-key="open-item"></kbd></button>
+              ${openBtn}
               ${wrongBtn}
               ${commonActs}
             </span>
@@ -730,10 +881,12 @@ export function openRoutinesTimeline(
             ${run.line ? `<p>${esc(run.line)}</p>` : `<p class="insp-meta">No summary line recorded for this run.</p>`}
             ${run.events.length ? `<p class="insp-meta">Woken by ${run.events.length} ${run.events.length === 1 ? "event" : "events"}: ${esc(run.events.map((e) => e.title).join(", "))}</p>` : ""}
           </div>`;
-          return;
+          break;
         }
         case "check": {
           const c = item.check;
+          const ms = Number(c.ms) || 0;
+          const wokeRun = c.woke !== null ? Number(c.woke) || 0 : null;
           const fresh = Math.max(0, c.events - c.seen);
           const dropped = sum(c.dropped);
           const triaged = sum(c.triaged);
@@ -748,7 +901,9 @@ export function openRoutinesTimeline(
               ? `<span class="insp-pill bad">check failed</span>`
               : item.checkKind === "skipped"
                 ? `<span class="insp-pill">skipped</span>`
-                : `<span class="insp-pill norun">no run started</span>`;
+                : wokeRun !== null
+                  ? `<span class="insp-pill done">woke run ${wokeRun}</span>`
+                  : `<span class="insp-pill norun">no run started</span>`;
           const why =
             item.checkKind === "failed"
               ? `${c.failure?.kind ?? "error"}: ${c.failure?.detail ?? "watch script failed"}`
@@ -763,38 +918,37 @@ export function openRoutinesTimeline(
                         ? `${c.triageFailed} triage call failed`
                         : "",
                       c.passed ? `${c.passed} passed gate` : "",
+                      wokeRun !== null ? `woke run ${wokeRun}` : "",
                     ]
                       .filter(Boolean)
                       .join(" · ") || "No run was started.";
+          const runCell =
+            wokeRun !== null
+              ? `<span><b>1</b> run (r${wokeRun})</span>`
+              : `<span><b>0</b> runs</span>`;
           const funnelHtml =
             c.outcome === "ok"
               ? `<div class="insp-funnel">
-                  <span><b>${c.events}</b> seen</span> →
+                  <span><b>${Number(c.events) || 0}</b> seen</span> →
                   <span><b>${fresh}</b> new</span> →
                   <span><b>${dropped}</b> script dropped</span> →
                   <span><b>${triaged}</b> triaged out</span> →
-                  <span><b>${c.passed}</b> passed</span> →
-                  <span><b>0</b> runs</span>
+                  <span><b>${Number(c.passed) || 0}</b> passed</span> →
+                  ${runCell}
                 </div>`
               : "";
           const stderrHtml = c.stderr
             ? `<pre class="insp-pre err">${esc(c.stderr)}</pre>`
             : "";
-          const eventsHtml = item.matchedEvents.length
-            ? item.matchedEvents
-                .map((e) =>
-                  renderEventCard(
-                    rv,
-                    e as unknown as Parameters<typeof renderEventCard>[1],
-                  ),
-                )
-                .join("")
-            : "";
+          const eventsHtml = item.matchedEvents
+            .map((e) => renderEventCard(rv, e))
+            .join("");
           el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Watch check</span>
             ${badge}
-            <span class="insp-meta">${esc(clock(c.at, currentNow))} (${esc(formatRelative(c.at, currentNow))}) · ${c.ms} ms</span>
+            <span class="insp-meta">${esc(clock(c.at, currentNow))} (${esc(formatRelative(c.at, currentNow))}) · ${ms} ms</span>
             <span class="insp-acts">
+              ${wokeRun !== null ? `<button type="button" class="insp-btn go" data-act="open-run" data-run="${wokeRun}">Open run ${wokeRun}</button>` : ""}
               ${item.checkKind === "failed" ? `<button type="button" class="insp-btn" data-act="talk-to-keeper">Keeper <kbd data-key="talk-to-keeper"></kbd></button>` : ""}
               <button type="button" class="insp-btn" data-act="run-routine">Run now <kbd data-key="run-routine"></kbd></button>
               ${commonActs}
@@ -806,7 +960,7 @@ export function openRoutinesTimeline(
             ${stderrHtml}
             ${eventsHtml}
           </div>`;
-          return;
+          break;
         }
         case "cluster": {
           el.innerHTML = `<div class="insp-head">
@@ -819,12 +973,16 @@ export function openRoutinesTimeline(
             </span>
           </div>
           <div class="insp-body">
-            <p>${item.count} consecutive quiet watch checks found no new events. Press <kbd>RET</kbd> to zoom into 6h centered on this interval.</p>
+            <p>${item.count} contiguous quiet watch checks found no new events. Press <kbd data-key="open-item"></kbd> to zoom into 6h centered on this interval.</p>
           </div>`;
-          return;
+          break;
         }
         case "batch": {
           const all = [...item.waiting, ...item.pending];
+          const extra =
+            all.length > 4
+              ? `<p class="insp-meta">+${all.length - 4} more waiting events</p>`
+              : "";
           el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Waiting in gate</span>
             <span class="insp-pill warn">${all.length} waiting</span>
@@ -837,15 +995,11 @@ export function openRoutinesTimeline(
           <div class="insp-body">
             ${all
               .slice(0, 4)
-              .map((e) =>
-                renderEventCard(
-                  rv,
-                  e as unknown as Parameters<typeof renderEventCard>[1],
-                ),
-              )
+              .map((e) => renderEventCard(rv, e))
               .join("")}
+            ${extra}
           </div>`;
-          return;
+          break;
         }
         case "pushed": {
           el.innerHTML = `<div class="insp-head">
@@ -855,31 +1009,38 @@ export function openRoutinesTimeline(
             <span class="insp-acts">${commonActs}</span>
           </div>
           <div class="insp-body">
-            ${renderEventCard(
-              rv,
-              item.event as unknown as Parameters<typeof renderEventCard>[1],
-            )}
+            ${renderEventCard(rv, item.event)}
           </div>`;
-          return;
+          break;
         }
         case "future": {
-          const peers = collidingRoutines(currentLanes, lane.key, item.at);
+          const cfg = ZOOM_CONFIG[kept.zoom];
+          const peers = collidingRoutines(
+            currentLanes,
+            lane.key,
+            item.at,
+            Math.max(5 * 60_000, Math.round(cfg.bucketMs / 2)),
+          );
           const kindLabel =
             item.futureKind === "deadline"
               ? "once deadline"
               : item.futureKind === "retry"
-                ? "broken hourly retry"
+                ? "broken retry"
                 : item.futureKind === "cron"
                   ? "scheduled (cron)"
                   : "scheduled (interval)";
           const pillCls =
             item.futureKind === "retry" ? "bad" : item.held ? "warn" : "norun";
           const grace = item.graceMs
-            ? ` · late grace ${shortSpan(item.graceMs)}`
+            ? item.customGrace
+              ? ` · late grace ${shortSpan(item.graceMs)}`
+              : ` · default ${shortSpan(item.graceMs)} grace`
             : "";
-          const zone = rv.schedule?.zone ? ` (${rv.schedule.zone})` : "";
+          const zone = routineZone(rv);
+          const when = zonedClock(item.at, currentNow, zone);
+          const zoneNote = zone ? ` (${zone})` : "";
           el.innerHTML = `<div class="insp-head">
-            <span class="insp-title">${esc(rv.name)} · ${esc(clock(item.at, currentNow))}${esc(zone)}</span>
+            <span class="insp-title">${esc(rv.name)} · ${esc(when)}${esc(zoneNote)}</span>
             <span class="insp-pill ${pillCls}">${esc(kindLabel)}</span>
             <span class="insp-meta">${esc(formatRelative(item.at, currentNow))} · ${esc(item.label)}${esc(grace)}</span>
             <span class="insp-acts">
@@ -891,11 +1052,13 @@ export function openRoutinesTimeline(
           </div>
           <div class="insp-body">
             ${item.heldReason ? `<p class="insp-meta">Currently ${esc(item.heldReason)}.</p>` : ""}
-            ${item.stepCount > 1 ? `<p class="insp-meta">Represents ${item.stepCount} interval ticks at this zoom level.</p>` : ""}
+            ${item.stepCount > 1 ? `<p class="insp-meta">Represents ${item.stepCount} scheduled activations at this zoom level.</p>` : ""}
             ${peers.length ? `<p>Also scheduled near this time: <strong>${esc(peers.join(", "))}</strong>.</p>` : ""}
           </div>`;
+          break;
         }
       }
+      showCommandKeys();
     }
 
     function setZoom(zoom: ZoomLevel): void {
@@ -936,7 +1099,8 @@ export function openRoutinesTimeline(
       if (!item) return;
       kept.itemId = item.id;
       save();
-      render();
+      syncSelectionDom();
+      renderInspector();
     }
 
     function zoomIntoCluster(item: TimelineItem): void {
@@ -955,24 +1119,42 @@ export function openRoutinesTimeline(
       const picked = activeItem();
       if (!picked) return;
       const rv = picked.lane.view;
-      let targetId = eventId;
-      if (!targetId) {
-        if (picked.item.kind === "check")
-          targetId = picked.item.matchedEvents[0]?.id;
-        else if (picked.item.kind === "batch")
-          targetId = picked.item.waiting[0]?.id ?? picked.item.pending[0]?.id;
-        else if (picked.item.kind === "pushed") targetId = picked.item.event.id;
-      }
-      if (!targetId) {
-        echo("No event payload on this item", false, signal);
-        return;
-      }
-      if (openedEventIds.delete(targetId)) {
+      if (eventId) {
+        const k = eventKey(rv, eventId);
+        if (openedEventKeys.delete(k)) {
+          renderInspector();
+          return;
+        }
+        openedEventKeys.add(k);
+        fetchEventLine(rv, eventId);
         renderInspector();
         return;
       }
-      openedEventIds.add(targetId);
-      fetchEventLine(rv, targetId);
+      // On TAB with no specific event clicked, toggle all events on the selected item
+      // (open all if any is closed, else fold all).
+      const ids: string[] =
+        picked.item.kind === "check"
+          ? picked.item.matchedEvents.map((e) => e.id)
+          : picked.item.kind === "batch"
+            ? [...picked.item.waiting, ...picked.item.pending]
+                .slice(0, 4)
+                .map((e) => e.id)
+            : picked.item.kind === "pushed"
+              ? [picked.item.event.id]
+              : [];
+      if (!ids.length) {
+        echo("No event payload on this item", false, signal);
+        return;
+      }
+      const allOpen = ids.every((id) => openedEventKeys.has(eventKey(rv, id)));
+      for (const id of ids) {
+        const k = eventKey(rv, id);
+        if (allOpen) openedEventKeys.delete(k);
+        else {
+          openedEventKeys.add(k);
+          fetchEventLine(rv, id);
+        }
+      }
       renderInspector();
     }
 
@@ -1052,6 +1234,11 @@ export function openRoutinesTimeline(
         if (picked.item.kind === "run")
           openRunOf(picked.lane.view, picked.item.run.n);
         else if (picked.item.kind === "cluster") zoomIntoCluster(picked.item);
+        else if (
+          picked.item.kind === "check" &&
+          picked.item.check.woke !== null
+        )
+          openRunOf(picked.lane.view, picked.item.check.woke);
         else go(root, routineAddress(picked.lane.view));
       },
       "open-routine": withLane((rv) => go(root, routineAddress(rv))),
@@ -1070,6 +1257,7 @@ export function openRoutinesTimeline(
       bindKeys,
       moveSelection,
       select,
+      selectedItem,
       showCommandKeys,
       updateSelection,
     } = registerKeys(
@@ -1077,10 +1265,17 @@ export function openRoutinesTimeline(
       {
         table: ROUTINES_TIMELINE,
         place: kept.laneKey
-          ? { selected: kept.laneKey, scrollY: 0 }
+          ? { selected: kept.laneKey, scrollY: kept.scrollY }
           : start.place,
         run: RUN,
         items: "#lanes .tl-lane[data-key]",
+        scrollTarget: () => find("body"),
+        checked: (name) => {
+          if (name === "toggle-runs") return kept.showRuns;
+          if (name === "toggle-future") return kept.showFuture;
+          if (name === "toggle-active-only") return kept.activeOnly;
+          return undefined;
+        },
         onSelect: (key) => {
           if (!key || key === kept.laneKey) return;
           kept.laneKey = key;
@@ -1089,16 +1284,35 @@ export function openRoutinesTimeline(
             ? (pickDefaultItem(lane, currentNow)?.id ?? null)
             : null;
           save();
-          renderLanes(
-            computeTicks(currentRangeStart, currentRangeEnd, kept.zoom),
-          );
+          // Update markers & inspector in place (never call updateSelection() inside onSelect).
+          syncSelectionDom();
           renderInspector();
-          updateSelection();
         },
       },
       signal,
     );
     bindKeys(savedKeys("routines-timeline"), savedKeys("palette"));
+
+    // Persist inner scroll position
+    find("body").addEventListener(
+      "scroll",
+      () => {
+        kept.scrollY = find("body").scrollTop;
+      },
+      { signal, passive: true },
+    );
+
+    // Dismiss machine read errors until they change
+    find("dismiss-errors").addEventListener(
+      "click",
+      () => {
+        dismissedErrors = Object.fromEntries(
+          store.routines.errors.map((e) => [e.machine, e.error]),
+        );
+        render();
+      },
+      { signal },
+    );
 
     // Toolbar select change
     find<HTMLSelectElement>("machine-filter").addEventListener(
@@ -1117,21 +1331,32 @@ export function openRoutinesTimeline(
     const tipEl = find("tip");
     const scrubTag = find("scrub-tag");
 
+    let drag: {
+      pointerId: number;
+      startX: number;
+      startPan: number;
+      width: number;
+      moved: boolean;
+    } | null = null;
+    let suppressClick = false;
+
     lanesEl.addEventListener(
       "click",
       (e) => {
+        if (suppressClick) {
+          suppressClick = false;
+          return;
+        }
         const target = e.target as Element;
         const mark = target.closest<HTMLElement>("[data-item]");
         if (mark?.dataset.item && mark.dataset.lane) {
           kept.laneKey = mark.dataset.lane;
           kept.itemId = mark.dataset.item;
           save();
-          select(kept.laneKey);
-          renderLanes(
-            computeTicks(currentRangeStart, currentRangeEnd, kept.zoom),
-          );
+          if (selectedItem()?.key !== kept.laneKey) select(kept.laneKey);
+          // Update selection classes in place so the clicked <button> stays mounted for dblclick!
+          syncSelectionDom();
           renderInspector();
-          updateSelection();
           return;
         }
         const laneEl = target.closest<HTMLElement>(".tl-lane[data-key]");
@@ -1147,7 +1372,9 @@ export function openRoutinesTimeline(
       (e) => {
         const target = e.target as Element;
         const mark = target.closest<HTMLElement>("[data-item]");
-        if (mark?.dataset.item) {
+        if (mark?.dataset.item && mark.dataset.lane) {
+          kept.laneKey = mark.dataset.lane;
+          kept.itemId = mark.dataset.item;
           RUN["open-item"]();
           return;
         }
@@ -1160,7 +1387,7 @@ export function openRoutinesTimeline(
       { signal },
     );
 
-    // Crosshair scrubber + hover tooltip
+    // Crosshair scrubber + split-window-safe hover tooltip
     const updateScrub = (clientX: number | null) => {
       const rulerWrap = find("ruler-wrap");
       const rect = rulerWrap.getBoundingClientRect();
@@ -1188,12 +1415,22 @@ export function openRoutinesTimeline(
       }
     };
 
-    let drag: {
-      startX: number;
-      startPan: number;
-      width: number;
-      moved: boolean;
-    } | null = null;
+    const endDrag = (pointerId?: number) => {
+      if (!drag) return;
+      if (pointerId !== undefined && drag.pointerId !== pointerId) return;
+      const { moved, pointerId: id } = drag;
+      drag = null;
+      lanesEl.classList.remove("dragging");
+      try {
+        if (lanesEl.hasPointerCapture(id)) lanesEl.releasePointerCapture(id);
+      } catch {
+        // Capture already released by browser.
+      }
+      if (moved) {
+        suppressClick = true;
+        save();
+      }
+    };
 
     lanesEl.addEventListener(
       "pointerdown",
@@ -1206,14 +1443,20 @@ export function openRoutinesTimeline(
         if (!track) return;
         const width = track.getBoundingClientRect().width;
         if (width <= 0) return;
+        suppressClick = false;
         drag = {
+          pointerId: e.pointerId,
           startX: e.clientX,
           startPan: kept.panMs,
           width,
           moved: false,
         };
-        track.classList.add("dragging");
-        track.setPointerCapture(e.pointerId);
+        lanesEl.classList.add("dragging");
+        try {
+          lanesEl.setPointerCapture(e.pointerId);
+        } catch {
+          // Synthetic pointer events in tests may not support capture.
+        }
       },
       { signal },
     );
@@ -1222,9 +1465,14 @@ export function openRoutinesTimeline(
       "pointermove",
       (e) => {
         if (drag) {
+          if ((e.buttons & 1) === 0) {
+            endDrag(drag.pointerId);
+            return;
+          }
           const dx = e.clientX - drag.startX;
           if (Math.abs(dx) > 3) drag.moved = true;
           if (drag.moved) {
+            tipEl.classList.remove("on");
             const cfg = ZOOM_CONFIG[kept.zoom];
             kept.panMs =
               drag.startPan - Math.round((dx / drag.width) * cfg.spanMs);
@@ -1240,10 +1488,21 @@ export function openRoutinesTimeline(
         if (mark?.dataset.tip) {
           tipEl.textContent = mark.dataset.tip;
           tipEl.classList.add("on");
-          const x = Math.min(window.innerWidth - 350, e.clientX + 12);
-          const y = Math.max(8, e.clientY - 34);
-          tipEl.style.left = `${Math.max(8, x)}px`;
-          tipEl.style.top = `${y}px`;
+          // Position relative to root so split .window layout containment never clips the tooltip.
+          const box = root.getBoundingClientRect();
+          const tipW = tipEl.offsetWidth || 240;
+          const tipH = tipEl.offsetHeight || 28;
+          const relX = e.clientX - box.left + 12;
+          const relY = e.clientY - box.top - tipH - 8;
+          const clampedX = Math.max(8, Math.min(box.width - tipW - 8, relX));
+          const clampedY = Math.max(
+            8,
+            relY < 8
+              ? Math.min(box.height - tipH - 8, e.clientY - box.top + 16)
+              : relY,
+          );
+          tipEl.style.left = `${clampedX}px`;
+          tipEl.style.top = `${clampedY}px`;
         } else {
           tipEl.classList.remove("on");
         }
@@ -1251,16 +1510,19 @@ export function openRoutinesTimeline(
       { signal },
     );
 
-    const endDrag = () => {
-      if (!drag) return;
-      const moved = drag.moved;
-      drag = null;
-      for (const t of lanesEl.querySelectorAll(".lane-track.dragging"))
-        t.classList.remove("dragging");
-      if (moved) save();
-    };
-    lanesEl.addEventListener("pointerup", endDrag, { signal });
-    lanesEl.addEventListener("pointercancel", endDrag, { signal });
+    lanesEl.addEventListener("pointerup", (e) => endDrag(e.pointerId), {
+      signal,
+    });
+    lanesEl.addEventListener("pointercancel", (e) => endDrag(e.pointerId), {
+      signal,
+    });
+    lanesEl.addEventListener(
+      "lostpointercapture",
+      (e) => endDrag(e.pointerId),
+      {
+        signal,
+      },
+    );
     lanesEl.addEventListener(
       "pointerleave",
       () => {
@@ -1324,28 +1586,28 @@ export function openRoutinesTimeline(
       { signal },
     );
 
-    const timer = setInterval(() => render(), TICK_MS);
+    const timer = setInterval(() => render(true), TICK_MS);
     signal.addEventListener("abort", () => clearInterval(timer), {
       once: true,
     });
 
     const hooks = {
       changed(change?: Change) {
-        if (change?.type === "routines") render();
+        if (change?.type === "routines" || change?.type === "agents") render();
         if (change?.type === "config")
           bindKeys(
             change.config.keys["routines-timeline"],
             change.config.keys.palette,
           );
       },
-      render,
+      render: () => render(),
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
     render();
 
     return {
-      snapshot: () => ({ ...kept }),
+      snapshot: () => ({ ...kept, scrollY: find("body").scrollTop }),
       restored: Promise.resolve(),
     };
   }

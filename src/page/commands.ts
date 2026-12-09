@@ -17,6 +17,7 @@ import {
   QUOTA,
   ROUTINES,
   ROUTINES_LOG,
+  ROUTINES_TIMELINE,
   SEARCH,
   STATS,
   STATUS,
@@ -102,6 +103,7 @@ export type PageTableName =
   | "quota"
   | "routines"
   | "routines-log"
+  | "routines-timeline"
   | "search"
   | "notes"
   | "status"
@@ -126,6 +128,7 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   quota: "Quota",
   routines: "Routines",
   "routines-log": "Routines",
+  "routines-timeline": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -213,6 +216,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   stats: { mx: "stats-open", section: "Pages" },
   quota: { mx: "quota-open", section: "Pages" },
   routines: { mx: "routines-open", section: "Pages" },
+  "routines-timeline": { mx: "routines-timeline-open", section: "Pages" },
   status: { mx: "status-open", section: "Pages" },
   "search-sessions": { mx: "search-open", section: "Pages" },
 
@@ -710,6 +714,31 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
+  "show-timeline": { mx: "routines-timeline-open", section: "Routines" },
+  "next-item": { mx: "routine-timeline-next-item", section: "Routines" },
+  "previous-item": {
+    mx: "routine-timeline-previous-item",
+    section: "Routines",
+  },
+  "zoom-6h": { mx: "routine-timeline-zoom-6h", section: "Routines" },
+  "zoom-24h": { mx: "routine-timeline-zoom-24h", section: "Routines" },
+  "zoom-7d": { mx: "routine-timeline-zoom-7d", section: "Routines" },
+  "zoom-in": { mx: "routine-timeline-zoom-in", section: "Routines" },
+  "zoom-out": { mx: "routine-timeline-zoom-out", section: "Routines" },
+  "pan-earlier": { mx: "routine-timeline-pan-earlier", section: "Routines" },
+  "pan-later": { mx: "routine-timeline-pan-later", section: "Routines" },
+  "jump-now": { mx: "routine-timeline-jump-now", section: "Routines" },
+  "cycle-watch": { mx: "routine-timeline-cycle-watch", section: "Routines" },
+  "toggle-future": {
+    mx: "routine-timeline-toggle-future",
+    section: "Routines",
+  },
+  "toggle-runs": { mx: "routine-timeline-toggle-runs", section: "Routines" },
+  "toggle-active-only": {
+    mx: "routine-timeline-toggle-active-only",
+    section: "Routines",
+  },
+  "open-item": { mx: "routine-timeline-open-item", section: "Routines" },
   "sort-routines": { mx: "routine-sort", section: "Routines" },
   "toggle-routine-grouping": {
     mx: "routine-toggle-grouping",
@@ -909,6 +938,9 @@ const PAGE_OVERRIDES: Partial<
   "routines-log": {
     quit: { mx: "routine-quit", section: "Routines" },
   },
+  "routines-timeline": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
   notes: {
     // On /notes, a heading's commands are primary to the page, so drop the "note" scope tag.
     "toggle-task": { mx: "note-toggle-task", section: "Notes" },
@@ -940,6 +972,7 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [QUOTA, "quota"],
   [ROUTINES, "routines"],
   [ROUTINES_LOG, "routines-log"],
+  [ROUTINES_TIMELINE, "routines-timeline"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],

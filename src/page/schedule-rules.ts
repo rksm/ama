@@ -483,7 +483,7 @@ export function perDay(value: ScheduleValue, from = new Date()): number | null {
 // machine still checks each line when the routine saves.
 
 /** A cron line's times: the minutes and hours it names, and its days, null for "*". */
-interface Cron {
+export interface Cron {
   minutes: number[];
   hours: number[];
   dom: Set<number> | null;
@@ -571,7 +571,7 @@ function cronField(text: string, at: number): Set<number> | string {
 }
 
 /** A cron line's times, or why it does not read. */
-function parseCron(line: string): Cron | string {
+export function parseCron(line: string): Cron | string {
   const text = MACRO_LINES[line.trim().toLowerCase()] ?? line.trim();
   const fields = text.split(/\s+/);
   if (fields.length !== 5)

@@ -4,9 +4,10 @@
 //
 // Each routine becomes one swimlane spanning [rangeStart, rangeEnd] around
 // `now`: past runs, non-run watch/gate checks (quiet, filtered/triaged,
-// failed, skipped, batched), silent/paused bands, and projected future
-// activations (cron, interval, broken retries, and once deadlines). Dense
-// quiet checks coalesce into clusters on wider zooms.
+// failed, skipped, batched), silent/paused bands, snapshot history floor,
+// and projected future activations (cron in the routine's timezone, interval,
+// broken retries, and once deadlines). Contiguous quiet checks coalesce into
+// clusters on wider zooms without spanning over intervening runs or failures.
 
 import { sortRoutines } from "../view/routine-order.ts";
 import {
@@ -14,6 +15,7 @@ import {
   type EventRow,
   isPaused,
   isSilent,
+  LATE_GRACE,
   type RoutineEvent,
   type RoutineRun,
   type RoutineView,
@@ -26,12 +28,19 @@ import {
   isReminder,
   schedule,
   sum,
+  waitsFor,
 } from "./routines-text.ts";
-import { dueTimes, scheduleSays } from "./schedule-rules.ts";
+import { type Cron, parseCron, scheduleSays } from "./schedule-rules.ts";
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
+
+/** Snapshot caps from src/runner/routines/commands.ts (readLines 200 / newest 20 runs). */
+export const CHECKS_SNAPSHOT_CAP = 200;
+export const RUNS_SNAPSHOT_CAP = 20;
+/** Runner retry backoff once a routine is broken (D25 / D61, gate.ts). */
+const BROKEN_WAIT = HOUR;
 
 /** Supported timeline zoom levels. */
 export const ZOOMS = ["6h", "24h", "7d"] as const;
@@ -88,6 +97,8 @@ export interface TimelineOptions {
   watchMode: WatchMode;
   showFuture: boolean;
   clusterMs: number;
+  /** Optional predicate telling whether a routine's keeper agent is currently open. */
+  keeperOpen?: (view: RoutineView) => boolean;
 }
 
 /** A past or currently running agent wake on a lane. */
@@ -97,6 +108,9 @@ export interface RunItem {
   routineKey: string;
   at: number;
   start: number;
+  /** Visual end of the work capsule (for asking runs, ends at waitingSince so tether is visible). */
+  workEnd: number;
+  /** True end of the run (or `now` while open). */
   end: number;
   open: boolean;
   asks: boolean;
@@ -106,7 +120,7 @@ export interface RunItem {
 
 export type CheckKind = "quiet" | "filtered" | "failed" | "skipped";
 
-/** A single watch/gate check that did not start a run (or failed/skipped). */
+/** A single watch/gate check that did not start a run (or failed/skipped/filtered alongside a wake). */
 export interface CheckItem {
   kind: "check";
   id: string;
@@ -117,7 +131,7 @@ export interface CheckItem {
   matchedEvents: EventRow[];
 }
 
-/** Dense quiet/filtered checks collapsed into one marker on wider zooms. */
+/** Contiguous quiet checks collapsed into one marker on wider zooms. */
 export interface ClusterItem {
   kind: "cluster";
   id: string;
@@ -126,9 +140,6 @@ export interface ClusterItem {
   start: number;
   end: number;
   count: number;
-  quietCount: number;
-  filteredCount: number;
-  checks: CheckLine[];
 }
 
 /** Events that passed the gate and wait for a batch window or run. */
@@ -162,10 +173,13 @@ export interface FutureItem {
   routineKey: string;
   at: number;
   futureKind: FutureKind;
+  /** Effective late grace in ms (at least LATE_GRACE when cron), or null. */
   graceMs: number | null;
+  /** Whether grace came from an explicit `late:` setting in ROUTINE.md. */
+  customGrace: boolean;
   held: boolean;
   heldReason: string | null;
-  /** Number of interval checks represented when coalesced on wide zooms. */
+  /** Number of scheduled occurrences represented when coalesced on wide zooms. */
   stepCount: number;
   label: string;
 }
@@ -194,6 +208,10 @@ export interface TimelineLane {
   scheduleSummary: string;
   bands: StatusBand[];
   items: TimelineItem[];
+  /** Unsampled, unheld cron/deadline timestamps in [rangeStart, rangeEnd] for exact collision detection. */
+  futurePeerTimes: number[];
+  /** Oldest loaded timestamp when the machine's snapshot hit its check/run cap, else null. */
+  historyFloor: number | null;
   /** Number of items in this lane that represent real activity or upcoming work. */
   activityCount: number;
 }
@@ -220,12 +238,192 @@ export interface RulerTick {
 
 /** Cap on projected future items per lane so high-frequency schedules stay crisp. */
 const MAX_FUTURE_PER_LANE = 36;
-/** Maximum future items requested from dueTimes before coalescing. */
-const MAX_CRON_PROJECTIONS = 96;
-/** Threshold at which quiet checks coalesce inside a cluster bucket. */
+/** Generous safety cap on unsampled cron occurrences per window before display thinning. */
+const MAX_UNSAMPLED_CRON = 4096;
+/** Threshold at which contiguous quiet checks coalesce inside a cluster bucket. */
 const CLUSTER_MIN = 3;
 
-/** Classifies a CheckLine that did not wake a run. */
+const WEEKDAY_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormatter(zone: string | null): Intl.DateTimeFormat {
+  const key = zone ?? "__local__";
+  let fmt = FORMATTERS.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      ...(zone ? { timeZone: zone } : {}),
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+      hour: "numeric",
+      minute: "numeric",
+      hourCycle: "h23",
+    });
+    FORMATTERS.set(key, fmt);
+  }
+  return fmt;
+}
+
+interface WallClock {
+  year: number;
+  month: number;
+  day: number;
+  dow: number;
+  hour: number;
+  minute: number;
+}
+
+/** Reads wall-clock components of `ms` in IANA `zone` (or local zone when null). */
+function wallClockOf(ms: number, zone: string | null): WallClock {
+  const parts = zoneFormatter(zone).formatToParts(new Date(ms));
+  let year = 0;
+  let month = 1;
+  let day = 1;
+  let dow = 0;
+  let hour = 0;
+  let minute = 0;
+  for (const p of parts) {
+    if (p.type === "year") year = Number(p.value);
+    else if (p.type === "month") month = Number(p.value);
+    else if (p.type === "day") day = Number(p.value);
+    else if (p.type === "weekday") dow = WEEKDAY_INDEX[p.value] ?? 0;
+    else if (p.type === "hour") hour = Number(p.value) % 24;
+    else if (p.type === "minute") minute = Number(p.value);
+  }
+  return { year, month, day, dow, hour, minute };
+}
+
+/** Converts wall-clock `(year, month, day, hour, minute)` in `zone` to epoch ms. */
+function wallToEpoch(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  zone: string | null,
+): number {
+  if (!zone)
+    return new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+  const target = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  let guess = target;
+  for (let i = 0; i < 3; i++) {
+    const wc = wallClockOf(guess, zone);
+    const asUtc = Date.UTC(
+      wc.year,
+      wc.month - 1,
+      wc.day,
+      wc.hour,
+      wc.minute,
+      0,
+      0,
+    );
+    const diff = target - asUtc;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return guess;
+}
+
+/** Formats `at` in an IANA `zone` (matching `clock` style: HH:MM today, else weekday + HH:MM). */
+export function zonedClock(
+  at: number,
+  now: number,
+  zone: string | null,
+): string {
+  if (!zone) return clock(at, now);
+  try {
+    const a = wallClockOf(at, zone);
+    const b = wallClockOf(now, zone);
+    const time = `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}`;
+    if (a.year === b.year && a.month === b.month && a.day === b.day) {
+      return time;
+    }
+    const days = Math.abs(now - at) / DAY;
+    const day = new Date(at).toLocaleDateString("en-GB", {
+      timeZone: zone,
+      weekday: "short",
+      ...(days > 6 && { day: "numeric", month: "short" }),
+    });
+    return `${day} ${time}`;
+  } catch {
+    return clock(at, now);
+  }
+}
+
+/** Whether a parsed cron line matches the wall-clock calendar day `(month, day, dow)`. */
+function cronOnDay(c: Cron, month: number, day: number, dow: number): boolean {
+  if (c.month && !c.month.has(month)) return false;
+  const domHit = c.dom?.has(day);
+  const dowHit = c.dow?.has(dow);
+  if (c.dom && c.dow) return domHit === true || dowHit === true;
+  return domHit !== false && dowHit !== false;
+}
+
+/** Generates all cron occurrences of `crons` in `(afterMs, upperMs]` in `zone` (or local zone). */
+function cronTimesInWindow(
+  crons: Cron[],
+  afterMs: number,
+  upperMs: number,
+  zone: string | null,
+  maxCount = MAX_UNSAMPLED_CRON,
+): number[] {
+  if (!crons.length || upperMs <= afterMs) return [];
+  const startWc = wallClockOf(afterMs, zone);
+  // Start 1 calendar day earlier to stay safe across DST/offset edges.
+  const baseDate = new Date(
+    Date.UTC(startWc.year, startWc.month - 1, startWc.day - 1),
+  );
+  const totalDays = Math.min(400, Math.ceil((upperMs - afterMs) / DAY) + 3);
+  const times = new Set<number>();
+
+  for (let d = 0; d <= totalDays; d++) {
+    const cur = new Date(baseDate.getTime() + d * DAY);
+    const y = cur.getUTCFullYear();
+    const m = cur.getUTCMonth() + 1;
+    const day = cur.getUTCDate();
+    const dow = cur.getUTCDay();
+
+    for (const c of crons) {
+      if (!cronOnDay(c, m, day, dow)) continue;
+      let hitThisCron = false;
+      for (const h of c.hours) {
+        for (const min of c.minutes) {
+          const t = wallToEpoch(y, m, day, h, min, zone);
+          if (t > afterMs && t <= upperMs) {
+            times.add(t);
+            hitThisCron = true;
+            if (maxCount === 1) break;
+          }
+        }
+        if (maxCount === 1 && hitThisCron) break;
+      }
+    }
+    if (times.size >= maxCount) break;
+  }
+  return [...times].sort((a, b) => a - b);
+}
+
+/** First cron occurrence strictly after `afterMs` in `zone`, looking up to 60 days ahead. */
+function nextCronAfter(
+  crons: Cron[],
+  afterMs: number,
+  zone: string | null,
+): number | null {
+  const hits = cronTimesInWindow(crons, afterMs, afterMs + 60 * DAY, zone, 1);
+  return hits[0] ?? null;
+}
+
+/** Classifies a CheckLine that did not wake a run (or had extra filter/failure info). */
 export function classifyCheck(c: CheckLine): CheckKind {
   if (c.outcome === "failed") return "failed";
   if (c.outcome === "skipped") return "skipped";
@@ -264,19 +462,25 @@ export function laneScheduleSummary(view: RoutineView): string {
   return parts.join(" · ");
 }
 
-/** Compact span such as "5m", "2h", "3d". */
+/** Compact span such as "5m", "2h", "3d", carrying overflows cleanly (never "60s" or "1h 60m"). */
 export function shortSpan(ms: number): string {
   const abs = Math.abs(ms);
-  if (abs < MINUTE) return `${Math.max(1, Math.round(abs / 1000))}s`;
-  if (abs < HOUR) return `${Math.max(1, Math.round(abs / MINUTE))}m`;
-  if (abs < DAY) {
-    const h = Math.floor(abs / HOUR);
-    const m = Math.round((abs % HOUR) / MINUTE);
-    return m > 0 && h < 6 ? `${h}h ${m}m` : `${Math.round(abs / HOUR)}h`;
+  const secs = Math.max(1, Math.round(abs / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.round(abs / MINUTE);
+  if (mins < 60) return `${mins}m`;
+  const totalHours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (totalHours < 24) {
+    if (totalHours < 6 && remMins > 0) return `${totalHours}h ${remMins}m`;
+    const roundedH = Math.round(mins / 60);
+    return roundedH >= 24 ? `${Math.round(roundedH / 24)}d` : `${roundedH}h`;
   }
-  const d = Math.floor(abs / DAY);
-  const h = Math.round((abs % DAY) / HOUR);
-  return h > 0 && d < 3 ? `${d}d ${h}h` : `${Math.round(abs / DAY)}d`;
+  const hours = Math.round(abs / HOUR);
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  if (days < 3 && remHours > 0) return `${days}d ${remHours}h`;
+  return `${Math.round(hours / 24)}d`;
 }
 
 /** Relative time string from `now`, such as "in 12m", "2h ago", or "now". */
@@ -286,39 +490,47 @@ export function formatRelative(at: number, now: number): string {
   return diff > 0 ? `in ${shortSpan(diff)}` : `${shortSpan(-diff)} ago`;
 }
 
-/** Matches decided/waiting EventRows that arrived near a check's timestamp. */
-function eventsNearCheck(check: CheckLine, allEvents: EventRow[]): EventRow[] {
+/** Matches decided/waiting EventRows that belong to a check (exact tick timestamp first, tight 5s fallback). */
+function eventsForCheck(check: CheckLine, allEvents: EventRow[]): EventRow[] {
+  const eligible = (e: EventRow) =>
+    e.fate.kind === "dropped" ||
+    e.fate.kind === "triaged" ||
+    e.fate.kind === "waits" ||
+    e.fate.kind === "triage";
+  const exact = allEvents.filter((e) => e.at === check.at && eligible(e));
+  if (exact.length) return exact;
   return allEvents.filter(
-    (e) =>
-      Math.abs(e.at - check.at) <= 65_000 &&
-      (e.fate.kind === "dropped" ||
-        e.fate.kind === "triaged" ||
-        e.fate.kind === "waits" ||
-        e.fate.kind === "triage"),
+    (e) => Math.abs(e.at - check.at) <= 5_000 && eligible(e),
   );
 }
 
-/** Converts RoutineSettings.every ms into a short duration string for dueTimes. */
-function everyText(ms: number): string {
+/** Formats `RoutineSettings.every` ms into a compact display string (e.g. "5m", "2h", "1d"). */
+function everyLabel(ms: number): string {
   if (ms % DAY === 0) return `${ms / DAY}d`;
   if (ms % HOUR === 0) return `${ms / HOUR}h`;
   if (ms % MINUTE === 0) return `${ms / MINUTE}m`;
   return `${Math.max(1, Math.round(ms / 1000))}s`;
 }
 
-/** Why future triggers of a routine are currently held, or null. */
-function futureHeldReason(view: RoutineView, now: number): string | null {
+/** Why a projected occurrence at timestamp `at` is held, or null if it will run. */
+function heldReasonAt(
+  view: RoutineView,
+  at: number,
+  isKeeperOpen: boolean,
+): string | null {
   const r = view.record;
   if (!r) return null;
-  if (isPaused(r, now)) return "paused";
-  if (isSilent(r, now)) return "silent (watching only, no runs)";
+  if (isPaused(r, at)) return "paused";
+  if (isSilent(r, at)) return "silent (watching only, no runs)";
   if (r.openRun !== null) {
     const open = view.runs.find((x) => x.n === r.openRun);
     if (open?.verdict === "needs-you")
       return `held while run ${r.openRun} asks`;
     return `run ${r.openRun} is open`;
   }
-  if (r.limit && !r.soft) return `held by limit: ${r.limit}`;
+  if (isKeeperOpen) return "held while keeper is open";
+  // record.limit holds both hard limits and non-counted limits on soft routines (limits.ts).
+  if (r.limit) return `held by limit: ${r.limit}`;
   return null;
 }
 
@@ -362,100 +574,123 @@ function buildBands(
   return bands;
 }
 
-/** Projects future activations for a routine within (now, rangeEnd]. */
+/** Computes effective timezone for a routine, or null for browser local. */
+export function routineZone(view: RoutineView): string | null {
+  const z = view.schedule?.zone ?? view.settings?.tz ?? null;
+  if (!z) return null;
+  try {
+    zoneFormatter(z);
+    return z;
+  } catch {
+    return null;
+  }
+}
+
+/** Projects future activations and unsampled collision timestamps within [rangeStart, rangeEnd]. */
 function projectFuture(
   view: RoutineView,
   key: string,
   now: number,
   rangeStart: number,
   rangeEnd: number,
-): FutureItem[] {
+  isKeeperOpen: boolean,
+): { items: FutureItem[]; peerTimes: number[] } {
   const s = view.settings;
   const r = view.record;
-  if (!s || !r || r.ended) return [];
+  if (!s || !r || r.ended) return { items: [], peerTimes: [] };
 
   const items: FutureItem[] = [];
+  const peerTimes: number[] = [];
   const windowStart = Math.max(now, rangeStart);
-  const heldReason = futureHeldReason(view, now);
-  const held = heldReason !== null;
-
-  // Once-routine deadline flag (shown even if before/after other checks).
+  const zone = routineZone(view);
   const deadline = s.once && s.by !== null ? s.by : null;
   const upper = deadline !== null ? Math.min(rangeEnd, deadline) : rangeEnd;
 
-  // 1. Broken routine retries (D25 / D61: once an hour or next cron time).
-  if (r.broken && !isPaused(r, now)) {
-    const first =
-      r.nextCheck !== null && r.nextCheck > now ? r.nextCheck : now + HOUR;
-    const span = Math.max(0, upper - first);
-    const rawCount = first <= upper ? Math.floor(span / HOUR) + 1 : 0;
-    const stride = Math.max(1, Math.ceil(rawCount / MAX_FUTURE_PER_LANE));
-    for (
-      let t = first, i = 0;
-      t <= upper && items.length < MAX_FUTURE_PER_LANE;
-      t += HOUR * stride, i++
-    ) {
-      if (t < windowStart) continue;
+  const parsedCrons: Cron[] = (s.cron ?? [])
+    .map(parseCron)
+    .filter((c): c is Cron => typeof c !== "string");
+
+  // 1. Broken routine retries (D25 / D61: keep broken routines on retry branch even while paused).
+  if (r.broken) {
+    let t =
+      r.nextCheck !== null && r.nextCheck > now
+        ? r.nextCheck
+        : now + BROKEN_WAIT;
+    const retries: number[] = [];
+    while (t <= upper && retries.length < MAX_UNSAMPLED_CRON) {
+      if (t >= windowStart) retries.push(t);
+      if (parsedCrons.length) {
+        const nextCron = nextCronAfter(parsedCrons, t, zone);
+        t =
+          nextCron !== null
+            ? Math.max(t + BROKEN_WAIT, nextCron)
+            : t + BROKEN_WAIT;
+      } else {
+        t += BROKEN_WAIT;
+      }
+    }
+    const stride = Math.max(1, Math.ceil(retries.length / MAX_FUTURE_PER_LANE));
+    for (let i = 0; i < retries.length; i += stride) {
+      const at = retries[i] as number;
+      const heldReason = heldReasonAt(view, at, isKeeperOpen);
+      const count = Math.min(stride, retries.length - i);
       items.push({
         kind: "future",
-        id: `${key}:retry:${t}:${i}`,
+        id: `${key}:retry:${at}`,
         routineKey: key,
-        at: t,
+        at,
         futureKind: "retry",
         graceMs: null,
-        held,
+        customGrace: false,
+        held: heldReason !== null,
         heldReason,
-        stepCount: stride,
-        label:
-          stride > 1
-            ? `broken retry (every ${stride}h shown)`
-            : "broken hourly retry",
+        stepCount: count,
+        label: parsedCrons.length ? "broken cron retry" : "broken hourly retry",
       });
     }
-  } else if (s.cron?.length && upper > windowStart) {
-    // 2. Clock schedule (cron): seed with machine's exact next times, then
-    // continue with browser-side dueTimes for the rest of the window.
+  } else if (parsedCrons.length && upper > windowStart) {
+    // 2. Clock schedule (cron): evaluate in routine's zone across [windowStart, upper].
     const times: number[] = [];
     const seen = new Set<number>();
     const addTime = (t: number) => {
       const rounded = Math.floor(t / MINUTE) * MINUTE;
-      if (t <= now || t > upper || seen.has(rounded)) return;
+      if (t <= now || t < windowStart || t > upper || seen.has(rounded)) return;
       seen.add(rounded);
       times.push(t);
     };
     for (const t of view.schedule?.next ?? []) addTime(t);
-    if (r.nextCheck !== null && r.nextCheck > now && r.nextCheck <= upper) {
-      addTime(r.nextCheck);
-    }
-    const seedAfter = times.length ? Math.max(...times) : now;
-    if (seedAfter < upper) {
-      const projected = dueTimes(
-        { every: null, cron: s.cron, by: null },
-        new Date(seedAfter),
-        MAX_CRON_PROJECTIONS,
-      );
-      for (const d of projected) {
-        const t = d.getTime();
-        if (t > upper) break;
-        addTime(t);
-      }
-    }
+    if (r.nextCheck !== null) addTime(r.nextCheck);
+    const walked = cronTimesInWindow(
+      parsedCrons,
+      Math.max(now, windowStart - MINUTE),
+      upper,
+      zone,
+    );
+    for (const t of walked) addTime(t);
     times.sort((a, b) => a - b);
-    const inRange = times.filter((t) => t >= windowStart && t <= upper);
-    const stride = Math.max(1, Math.ceil(inRange.length / MAX_FUTURE_PER_LANE));
-    for (let i = 0; i < inRange.length; i += stride) {
-      const t = inRange[i] as number;
+
+    // Record unsampled unheld occurrences for accurate fleet load & peer collision checks.
+    for (const t of times) {
+      if (heldReasonAt(view, t, isKeeperOpen) === null) peerTimes.push(t);
+    }
+
+    const effectiveGrace = Math.max(LATE_GRACE, s.late ?? 0);
+    const stride = Math.max(1, Math.ceil(times.length / MAX_FUTURE_PER_LANE));
+    for (let i = 0; i < times.length; i += stride) {
+      const at = times[i] as number;
+      const heldReason = heldReasonAt(view, at, isKeeperOpen);
       items.push({
         kind: "future",
-        id: `${key}:cron:${t}`,
+        id: `${key}:cron:${at}`,
         routineKey: key,
-        at: t,
+        at,
         futureKind: "cron",
-        graceMs: s.late,
-        held,
+        graceMs: effectiveGrace,
+        customGrace: s.late !== null && s.late > LATE_GRACE,
+        held: heldReason !== null,
         heldReason,
-        stepCount: Math.min(stride, inRange.length - i),
-        label: s.cron.join("; "),
+        stepCount: Math.min(stride, times.length - i),
+        label: (s.cron ?? []).join("; "),
       });
     }
   } else if (s.every !== null && s.every > 0 && upper > windowStart) {
@@ -475,29 +710,31 @@ function projectFuture(
     if (first <= upper) {
       const total = Math.floor((upper - first) / s.every) + 1;
       const stride = Math.max(1, Math.ceil(total / MAX_FUTURE_PER_LANE));
-      for (
-        let t = first, count = 0;
-        t <= upper && count < MAX_FUTURE_PER_LANE;
-        t += s.every * stride, count++
-      ) {
+      for (let i = 0; i < total; i += stride) {
+        const at = first + i * s.every;
+        if (at > upper) break;
+        const heldReason = heldReasonAt(view, at, isKeeperOpen);
         items.push({
           kind: "future",
-          id: `${key}:every:${t}`,
+          id: `${key}:every:${at}`,
           routineKey: key,
-          at: t,
+          at,
           futureKind: "interval",
           graceMs: null,
-          held,
+          customGrace: false,
+          held: heldReason !== null,
           heldReason,
-          stepCount: stride,
-          label: `every ${everyText(s.every)}`,
+          stepCount: Math.min(stride, total - i),
+          label: `every ${everyLabel(s.every)}`,
         });
       }
     }
   }
 
-  // 4. Once-routine deadline flag.
+  // 4. Once-routine deadline flag (applies full hold checks at deadline).
   if (deadline !== null && deadline >= rangeStart && deadline <= rangeEnd) {
+    const heldReason = heldReasonAt(view, deadline, isKeeperOpen);
+    if (heldReason === null) peerTimes.push(deadline);
     items.push({
       kind: "future",
       id: `${key}:deadline:${deadline}`,
@@ -505,57 +742,99 @@ function projectFuture(
       at: deadline,
       futureKind: "deadline",
       graceMs: null,
-      held: isPaused(r, now),
-      heldReason: isPaused(r, now) ? "paused" : null,
+      customGrace: false,
+      held: heldReason !== null,
+      heldReason,
       stepCount: 1,
       label: byText(view) || "deadline",
     });
   }
 
-  return items;
+  return { items, peerTimes };
 }
 
-/** Coalesces quiet checks into compact clusters when zoomed out. */
-function coalesceQuietChecks(
+/**
+ * Coalesces contiguous sequences of quiet checks into clusters on wider zooms,
+ * never spanning over an intervening run, failure, or filtered check.
+ */
+function coalesceContiguousQuiet(
   key: string,
   checks: CheckItem[],
+  interruptTimes: number[],
   clusterMs: number,
 ): (CheckItem | ClusterItem)[] {
   if (clusterMs <= 0 || checks.length < CLUSTER_MIN) return checks;
+  const sorted = [...checks].sort((a, b) => a.at - b.at);
+  const interrupts = [...interruptTimes].sort((a, b) => a - b);
   const out: (CheckItem | ClusterItem)[] = [];
-  const buckets = new Map<number, CheckItem[]>();
-  for (const item of checks) {
+  let quietRun: CheckItem[] = [];
+  let runIdx = 0;
+
+  const flushRun = () => {
+    if (!quietRun.length) return;
+    const buckets = new Map<number, CheckItem[]>();
+    for (const item of quietRun) {
+      const b = Math.floor(item.at / clusterMs);
+      const list = buckets.get(b) ?? [];
+      list.push(item);
+      buckets.set(b, list);
+    }
+    for (const [bucket, list] of buckets) {
+      if (list.length < CLUSTER_MIN) {
+        out.push(...list);
+        continue;
+      }
+      const first = list[0] as CheckItem;
+      const last = list.at(-1) as CheckItem;
+      out.push({
+        kind: "cluster",
+        id: `${key}:cluster:${bucket}:${runIdx++}`,
+        routineKey: key,
+        at: Math.round((first.at + last.at) / 2),
+        start: first.at,
+        end: last.at,
+        count: list.length,
+      });
+    }
+    quietRun = [];
+  };
+
+  for (const item of sorted) {
     if (item.checkKind !== "quiet") {
+      flushRun();
       out.push(item);
       continue;
     }
-    const bucket = Math.floor(item.at / clusterMs);
-    const list = buckets.get(bucket) ?? [];
-    list.push(item);
-    buckets.set(bucket, list);
-  }
-  for (const [bucket, list] of buckets) {
-    if (list.length < CLUSTER_MIN) {
-      out.push(...list);
-      continue;
+    const prev = quietRun.at(-1);
+    if (prev && interrupts.some((t) => t > prev.at && t < item.at)) {
+      flushRun();
     }
-    list.sort((a, b) => a.at - b.at);
-    const first = list[0] as CheckItem;
-    const last = list.at(-1) as CheckItem;
-    out.push({
-      kind: "cluster",
-      id: `${key}:cluster:${bucket}`,
-      routineKey: key,
-      at: Math.round((first.at + last.at) / 2),
-      start: first.at,
-      end: last.at,
-      count: list.length,
-      quietCount: list.length,
-      filteredCount: 0,
-      checks: list.map((x) => x.check),
-    });
+    quietRun.push(item);
   }
+  flushRun();
   return out;
+}
+
+/** Computes the oldest covered timestamp when a routine's snapshot hit the check or run cap. */
+function computeHistoryFloor(view: RoutineView): number | null {
+  let floor: number | null = null;
+  if (view.checks.length >= CHECKS_SNAPSHOT_CAP) {
+    const oldestCheck = view.checks.reduce(
+      (min, c) => (c.at < min ? c.at : min),
+      Infinity,
+    );
+    if (Number.isFinite(oldestCheck)) floor = oldestCheck;
+  }
+  if (view.runs.length >= RUNS_SNAPSHOT_CAP) {
+    const oldestRun = view.runs.reduce(
+      (min, r) => (r.startedAt < min ? r.startedAt : min),
+      Infinity,
+    );
+    if (Number.isFinite(oldestRun)) {
+      floor = floor === null ? oldestRun : Math.max(floor, oldestRun);
+    }
+  }
+  return floor;
 }
 
 /** Builds one swimlane for `view` over [rangeStart, rangeEnd]. */
@@ -569,6 +848,8 @@ export function buildLane(
   const key = routineKey(view);
   const items: TimelineItem[] = [];
   const bands = buildBands(view, now, rangeStart, rangeEnd);
+  const isKeeperOpen = opts.keeperOpen?.(view) ?? false;
+  const runStarts: number[] = [];
 
   // 1. Runs (past & open).
   if (opts.showRuns) {
@@ -578,67 +859,113 @@ export function buildLane(
       const end =
         run.endedAt ?? (open ? Math.max(now, start + MINUTE) : start + MINUTE);
       if (end < rangeStart || start > rangeEnd) continue;
-      const asks = run.verdict === "needs-you";
+      const asks = open && run.verdict === "needs-you";
+      const waitingSince = asks ? (run.askedAt ?? start) : null;
+      // End the opaque capsule at waitingSince so the dotted amber tether is visible to `now`.
+      const workEnd =
+        asks && waitingSince !== null ? Math.max(start, waitingSince) : end;
+      runStarts.push(start);
       items.push({
         kind: "run",
         id: `${key}:run:${run.n}`,
         routineKey: key,
         at: start,
         start,
+        workEnd,
         end,
         open,
         asks,
-        waitingSince: asks ? (run.askedAt ?? start) : null,
+        waitingSince,
         run,
       });
     }
   }
 
-  // 2. Non-run watch/gate checks, batched waiting events, and silent pushed events.
+  // 2. Non-run watch/gate checks, batched waiting events, and standalone pushed events.
   if (opts.watchMode !== "off") {
     const allEvents: EventRow[] = [
       ...(view.record?.waiting ?? []),
       ...(view.record?.pending ?? []),
       ...view.events,
     ];
+    const attachedEventIds = new Set<string>();
     const checkItems: CheckItem[] = [];
-    for (const c of view.checks) {
+
+    for (const [idx, c] of view.checks.entries()) {
       if (c.at < rangeStart || c.at > rangeEnd) continue;
-      // Checks that woke a run are already represented by the run itself,
-      // unless they also failed or dropped/triaged other events.
       const checkKind = classifyCheck(c);
+      // Skip checks that only woke a run without dropping, triaging, failing triage, or writing stderr.
       if (c.woke !== null && checkKind === "quiet") continue;
       if (
         c.woke !== null &&
         checkKind === "filtered" &&
         sum(c.dropped) === 0 &&
         sum(c.triaged) === 0 &&
+        c.triageFailed === 0 &&
         !c.stderr
       ) {
         continue;
       }
       if (opts.watchMode === "filtered" && checkKind === "quiet") continue;
+      const matched =
+        checkKind === "filtered" ? eventsForCheck(c, allEvents) : [];
+      for (const e of matched) attachedEventIds.add(e.id);
       checkItems.push({
         kind: "check",
-        id: `${key}:check:${c.at}:${c.planned}`,
+        id: `${key}:check:${c.at}:${idx}`,
         routineKey: key,
         at: c.at,
         checkKind,
         check: c,
-        matchedEvents:
-          checkKind === "filtered" ? eventsNearCheck(c, allEvents) : [],
+        matchedEvents: matched,
       });
     }
-    items.push(...coalesceQuietChecks(key, checkItems, opts.clusterMs));
+    items.push(
+      ...coalesceContiguousQuiet(key, checkItems, runStarts, opts.clusterMs),
+    );
 
-    // Pushed/inbox events that arrived without a matching check nearby (e.g. listener in silent mode).
-    const checkTimes = view.checks.map((c) => c.at);
+    // Waiting / batched events currently held in the gate.
+    const r = view.record;
+    if (r && (r.waiting.length > 0 || r.pending.length > 0)) {
+      const first = r.waiting[0] ?? r.pending[0];
+      const batchMs = view.settings?.gate.batch ?? 0;
+      const canBatchFlush =
+        r.waiting.length > 0 &&
+        batchMs > 0 &&
+        !isPaused(r, now) &&
+        !isSilent(r, now) &&
+        !r.waiting.some((e) => e.source === "deadline");
+      const rawFlush = canBatchFlush && first ? first.at + batchMs : null;
+      const batchEnd = Math.max(now, rawFlush ?? now);
+      if (first && batchEnd >= rangeStart && first.at <= rangeEnd) {
+        for (const e of r.waiting) attachedEventIds.add(e.id);
+        for (const e of r.pending) attachedEventIds.add(e.id);
+        const wait = waitsFor(view, now, isKeeperOpen);
+        const reason =
+          batchNote(view, now) ??
+          wait?.text ??
+          (r.pending.length > 0
+            ? `${r.pending.length} waiting for triage`
+            : `${r.waiting.length} waiting for next tick`);
+        items.push({
+          kind: "batch",
+          id: `${key}:batch:${first.at}`,
+          routineKey: key,
+          at: first.at,
+          flushAt: rawFlush,
+          waiting: r.waiting,
+          pending: r.pending,
+          reason,
+        });
+      }
+    }
+
+    // Standalone pushed (inbox) events not already attached to a rendered check or batch.
     const silentBand = bands.find((b) => b.kind === "silent");
     for (const e of allEvents) {
       if (e.source !== "inbox") continue;
       if (e.at < rangeStart || e.at > rangeEnd) continue;
-      if (e.fate.kind === "woke") continue;
-      if (checkTimes.some((t) => Math.abs(t - e.at) <= 65_000)) continue;
+      if (e.fate.kind === "woke" || attachedEventIds.has(e.id)) continue;
       const inSilent =
         silentBand !== undefined &&
         e.at >= silentBand.start &&
@@ -652,37 +979,21 @@ export function buildLane(
         silent: inSilent,
       });
     }
-
-    // Waiting / batched events currently held in the gate.
-    const r = view.record;
-    if (r && (r.waiting.length > 0 || r.pending.length > 0)) {
-      const first = r.waiting[0] ?? r.pending[0];
-      if (first && first.at >= rangeStart && first.at <= rangeEnd) {
-        const batchMs = view.settings?.gate.batch ?? 0;
-        const flushAt =
-          r.waiting.length > 0 && batchMs > 0 ? first.at + batchMs : null;
-        const reason =
-          batchNote(view, now) ??
-          (r.pending.length > 0
-            ? `${r.pending.length} waiting for triage`
-            : `${r.waiting.length} waiting for next tick`);
-        items.push({
-          kind: "batch",
-          id: `${key}:batch:${first.at}`,
-          routineKey: key,
-          at: first.at,
-          flushAt: flushAt && flushAt <= rangeEnd ? flushAt : null,
-          waiting: r.waiting,
-          pending: r.pending,
-          reason,
-        });
-      }
-    }
   }
 
   // 3. Future scheduled activations.
+  let futurePeerTimes: number[] = [];
   if (opts.showFuture) {
-    items.push(...projectFuture(view, key, now, rangeStart, rangeEnd));
+    const projected = projectFuture(
+      view,
+      key,
+      now,
+      rangeStart,
+      rangeEnd,
+      isKeeperOpen,
+    );
+    items.push(...projected.items);
+    futurePeerTimes = projected.peerTimes;
   }
 
   items.sort((a, b) => a.at - b.at);
@@ -693,6 +1004,8 @@ export function buildLane(
     scheduleSummary: laneScheduleSummary(view),
     bands,
     items,
+    futurePeerTimes,
+    historyFloor: computeHistoryFloor(view),
     activityCount: items.length,
   };
 }
@@ -721,7 +1034,7 @@ export function buildTimeline(
   );
 }
 
-/** Computes fleet-wide concurrency & upcoming schedule collision buckets. */
+/** Computes fleet-wide concurrency & upcoming schedule collision buckets from unsampled times. */
 export function buildLoadStrip(
   lanes: TimelineLane[],
   rangeStart: number,
@@ -751,14 +1064,11 @@ export function buildLoadStrip(
           Math.floor((Math.max(item.start, item.end) - rangeStart) / step),
         );
         for (let i = i0; i <= i1; i++) runHit.add(i);
-      } else if (
-        item.kind === "future" &&
-        !item.held &&
-        (item.futureKind === "cron" || item.futureKind === "deadline")
-      ) {
-        const idx = Math.floor((item.at - rangeStart) / step);
-        if (idx >= 0 && idx < count) futureHit.add(idx);
       }
+    }
+    for (const t of lane.futurePeerTimes) {
+      const idx = Math.floor((t - rangeStart) / step);
+      if (idx >= 0 && idx < count) futureHit.add(idx);
     }
     for (const i of runHit) {
       const b = buckets[i];
@@ -776,7 +1086,7 @@ export function buildLoadStrip(
   return buckets;
 }
 
-/** Other routines scheduled within `windowMs` (default 5 min) of `at`. */
+/** Other unheld routines scheduled within `windowMs` of `at`, using unsampled occurrences. */
 export function collidingRoutines(
   lanes: TimelineLane[],
   routineKeySelf: string,
@@ -786,18 +1096,14 @@ export function collidingRoutines(
   const names: string[] = [];
   for (const lane of lanes) {
     if (lane.key === routineKeySelf) continue;
-    const hit = lane.items.some(
-      (item) =>
-        item.kind === "future" &&
-        (item.futureKind === "cron" || item.futureKind === "deadline") &&
-        Math.abs(item.at - at) <= windowMs,
-    );
-    if (hit) names.push(lane.view.name);
+    if (lane.futurePeerTimes.some((t) => Math.abs(t - at) <= windowMs)) {
+      names.push(lane.view.name);
+    }
   }
   return names;
 }
 
-/** Computes major & minor ruler ticks across [rangeStart, rangeEnd]. */
+/** Computes major & minor ruler ticks across [rangeStart, rangeEnd] with DST-safe local stepping. */
 export function computeTicks(
   rangeStart: number,
   rangeEnd: number,
@@ -805,32 +1111,36 @@ export function computeTicks(
 ): RulerTick[] {
   const span = Math.max(MINUTE, rangeEnd - rangeStart);
   const ticks: RulerTick[] = [];
-  const stepMs =
-    zoom === "6h" ? 30 * MINUTE : zoom === "24h" ? 2 * HOUR : 12 * HOUR;
-  const majorMs = zoom === "6h" ? HOUR : zoom === "24h" ? 4 * HOUR : DAY;
 
-  // Align to local wall clock so labels land cleanly on :00 / 00:00.
-  const first = new Date(rangeStart);
-  first.setSeconds(0, 0);
+  const cursor = new Date(rangeStart);
+  cursor.setSeconds(0, 0);
+
   if (zoom === "6h") {
-    const rem = first.getMinutes() % 30;
-    if (rem) first.setMinutes(first.getMinutes() + (30 - rem));
+    const rem = cursor.getMinutes() % 30;
+    if (rem) cursor.setMinutes(cursor.getMinutes() + (30 - rem));
+    while (cursor.getTime() < rangeStart) {
+      cursor.setMinutes(cursor.getMinutes() + 30);
+    }
   } else if (zoom === "24h") {
-    first.setMinutes(0);
-    if (first.getTime() < rangeStart) first.setHours(first.getHours() + 1);
-    if (first.getHours() % 2 !== 0) first.setHours(first.getHours() + 1);
+    cursor.setMinutes(0);
+    if (cursor.getHours() % 2 !== 0) cursor.setHours(cursor.getHours() + 1);
+    while (cursor.getTime() < rangeStart) {
+      cursor.setHours(cursor.getHours() + 2);
+    }
   } else {
-    first.setMinutes(0);
-    const h = first.getHours();
-    if (h === 0 && first.getTime() < rangeStart) first.setHours(12);
-    else if (h > 0 && h <= 12) first.setHours(12);
+    cursor.setMinutes(0);
+    const h = cursor.getHours();
+    if (h > 0 && h < 12) cursor.setHours(12);
     else if (h > 12) {
-      first.setDate(first.getDate() + 1);
-      first.setHours(0);
+      cursor.setDate(cursor.getDate() + 1);
+      cursor.setHours(0);
+    }
+    while (cursor.getTime() < rangeStart) {
+      cursor.setHours(cursor.getHours() + 12);
     }
   }
 
-  let cur = first.getTime();
+  let cur = cursor.getTime();
   while (cur <= rangeEnd) {
     const d = new Date(cur);
     const h = d.getHours();
@@ -840,7 +1150,7 @@ export function computeTicks(
       zoom === "6h"
         ? m === 0
         : zoom === "24h"
-          ? h % (majorMs / HOUR) === 0 && m === 0
+          ? h % 4 === 0 && m === 0
           : dayStart;
     const hhmm = d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
@@ -859,14 +1169,29 @@ export function computeTicks(
       label: zoom === "7d" && dayStart ? dayLabel : hhmm,
       dayLabel,
     });
-    // Advance via Date arithmetic for 7d so DST transitions keep midnight aligned.
-    if (zoom === "7d") {
-      const next = new Date(cur);
-      next.setHours(next.getHours() + 12);
-      cur = next.getTime();
+
+    const next = new Date(cur);
+    if (zoom === "6h") {
+      next.setMinutes(next.getMinutes() + 30);
+    } else if (zoom === "24h") {
+      next.setHours(next.getHours() + 2, 0, 0, 0);
+      // Re-align onto even local hours after a DST spring-forward/fall-back.
+      if (next.getHours() % 2 !== 0)
+        next.setHours(next.getHours() + 1, 0, 0, 0);
     } else {
-      cur += stepMs;
+      next.setHours(next.getHours() + 12, 0, 0, 0);
+      const nh = next.getHours();
+      if (nh !== 0 && nh !== 12) {
+        if (nh < 12) next.setHours(12, 0, 0, 0);
+        else {
+          next.setDate(next.getDate() + 1);
+          next.setHours(0, 0, 0, 0);
+        }
+      }
     }
+    const nextMs = next.getTime();
+    // Monotonic guard across fall-back repeated hours.
+    cur = nextMs > cur ? nextMs : cur + (zoom === "6h" ? 30 * MINUTE : HOUR);
   }
   return ticks;
 }
@@ -876,6 +1201,7 @@ export function itemSummary(
   item: TimelineItem,
   routineName: string,
   now: number,
+  zone: string | null = null,
 ): string {
   switch (item.kind) {
     case "run": {
@@ -898,11 +1224,12 @@ export function itemSummary(
       if (item.checkKind === "filtered") {
         const dropped = sum(c.dropped);
         const triaged = sum(c.triaged);
-        const parts = [`${c.events - c.seen} new`];
+        const parts = [`${Math.max(0, c.events - c.seen)} new`];
         if (dropped) parts.push(`${dropped} dropped by rules`);
         if (triaged) parts.push(`${triaged} triaged out`);
         if (c.triageFailed) parts.push(`${c.triageFailed} triage failed`);
-        return `${routineName} watch (${clock(c.at, now)}): ${parts.join(", ")} · no run`;
+        const outcome = c.woke !== null ? `woke run ${c.woke}` : "no run";
+        return `${routineName} watch (${clock(c.at, now)}): ${parts.join(", ")} · ${outcome}`;
       }
       return `${routineName} quiet check (${clock(c.at, now)}): ${c.events} seen, 0 new`;
     }
@@ -921,7 +1248,7 @@ export function itemSummary(
             ? "broken retry"
             : "scheduled";
       const held = item.heldReason ? ` (${item.heldReason})` : "";
-      return `${routineName} ${kind} ${clock(item.at, now)} (${rel})${held}`;
+      return `${routineName} ${kind} ${zonedClock(item.at, now, zone)} (${rel})${held}`;
     }
   }
 }
