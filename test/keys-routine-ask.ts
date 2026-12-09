@@ -864,6 +864,8 @@ test("Change: a taken choice and an emptied limit leave nothing to keep, C-c C-c
   await until(
     `document.querySelector('.routine-open [data-key="setup trial"] .v').textContent !== ${JSON.stringify(trial)}`,
   );
+  // t t's own echo, which may come after the page shows the switch.
+  await until(`document.getElementById("echo").textContent.includes("trial")`);
   await press("e");
   await asks("Change mail-filer:");
   expect(await echoed()).toContain("came back, on top of its settings now");
