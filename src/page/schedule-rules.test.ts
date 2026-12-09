@@ -224,6 +224,10 @@ test("what does not read says why, and what to type", () => {
   expect(error("every 7 min on weekdays")).toContain("divides the hour");
   expect(error("every 5 h from 8 to 18")).toContain("divides the day");
   expect(error("every 10 min from 9:30 to 17")).toContain("on the hour");
+  // A window's end after until: the window's error, not a deadline's.
+  expect(error("every 15 min from 9 until 17:30")).toContain("on the hour");
+  expect(error("every 7 min from 9 until 17")).toContain("divides the hour");
+  expect(error("every 15 min until fri 25:00")).toContain(`"25:00"`);
   expect(error("every 15 min from 9 to 12 and from 14 to 17")).toContain(
     "takes one window",
   );

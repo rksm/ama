@@ -1117,7 +1117,12 @@ export function readSchedule(
   const until = /^(.*)\s+(?:until|till|by)\s+(.+)$/i.exec(t);
   const deadline = until && readDeadline(until[2] ?? "", now);
   const read = readParts(deadline && "by" in deadline ? (until?.[1] ?? "") : t);
-  if ("error" in read) return deadline && "error" in deadline ? deadline : read;
+  // When neither reads, a time of day after "until" was a window's end, as
+  // from 9 until 17:30, and the window's error says more.
+  if ("error" in read)
+    return deadline && "error" in deadline && !timeWord(until?.[2] ?? "")
+      ? deadline
+      : read;
   return done({
     ...read,
     by: deadline && "by" in deadline ? deadline.by : null,

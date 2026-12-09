@@ -1067,8 +1067,9 @@ export function openRoutine(
     function accessView(view: RoutineView): string {
       const s = view.sandbox;
       const may = view.settings?.may;
-      const fact = (name: string, value: string, attrs = "") =>
-        `<div class="setup line" data-key="access ${esc(name)}"${attrs}><span class="k">${esc(name)}</span><span class="v">${value}</span><span class="ret"></span></div>`;
+      // A row's key is unique, as a move by keys goes by it.
+      const fact = (name: string, value: string, key = name) =>
+        `<div class="setup line" data-key="access ${esc(key)}"><span class="k">${esc(name)}</span><span class="v">${value}</span><span class="ret"></span></div>`;
       const sandbox = row(
         "sandbox",
         s.sandbox
@@ -1087,7 +1088,7 @@ export function openRoutine(
       );
       // The writes come only from ROUTINE.md, which Robert or the keeper edits.
       const writes = (may?.write ?? []).map((w) =>
-        fact("write", `<code>${esc(w)}</code>`),
+        fact("write", `<code>${esc(w)}</code>`, `write ${w}`),
       );
       const runs = (may?.run ?? []).map(
         (r) =>
