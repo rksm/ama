@@ -175,7 +175,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
-import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import {
   type DockManual,
@@ -252,7 +252,7 @@ import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
 import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
-import { notePin } from "./pin-note.ts";
+import { notePins } from "./pin-note.ts";
 import {
   createPinBox,
   firstWords,
@@ -4007,7 +4007,7 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
-              else if (what === "note") notePinned(address, false);
+              else if (what === "note") notePinned([address], false);
               else
                 void changePin("unpin", address).then((ok) => {
                   if (ok) echo("Unpinned");
@@ -4527,21 +4527,21 @@ export function openConversation(
 
     /**
      * C-x r N, the pin box's "note", and C-x r l's "Write a note": a note
-     * from the pinned block `address` (pin-note.ts). With `ask`, the picker
-     * of the file comes first.
+     * from each pinned block of `addresses` (pin-note.ts). With `ask`, the
+     * picker of the file comes first.
      */
-    function notePinned(address: string, ask: boolean): void {
-      const block = pinnedBlock(address);
-      if (!block) {
-        echo("The pinned block is not loaded yet");
-        return;
+    function notePinned(addresses: string[], ask: boolean): void {
+      const pins = [];
+      for (const block of addresses) {
+        const item = pinnedBlock(block);
+        if (!item) {
+          echo("The pinned block is not loaded yet");
+          return;
+        }
+        const name = agentPins().find((p) => p.block === block)?.name ?? null;
+        pins.push({ machine, agentId: pane, block, name, item });
       }
-      const name = agentPins().find((p) => p.block === address)?.name ?? null;
-      void notePin(
-        { agent: `${machine}:${pane}`, address, name, block },
-        ask,
-        signal,
-      );
+      void notePins(pins, ask, signal);
     }
 
     /** C-x r N: a note from the selected block when it is pinned, or else from the pin box's pin. */
@@ -4552,13 +4552,14 @@ export function openConversation(
       const address = agentPins().some((p) => p.block === selected)
         ? selected
         : pinBox?.current();
-      if (address) notePinned(address, ask);
+      if (address) notePinned([address], ask);
       else echo("No pins. C-x r m pins the selected block");
     }
 
     /**
      * C-x r l: the pins, to show one in the box, go to it, rename it, unpin
-     * it, or write a note from it, starting on the pin that the box shows.
+     * them, or write notes from them, starting on the pin that the box
+     * shows. Unpin and Write a note run on all marked pins.
      * With `ask` (C-u), the note's file picker comes first.
      */
     function listPins(ask: boolean): void {
@@ -4607,7 +4608,11 @@ export function openConversation(
           },
           {
             label: "Write a note",
-            run: ([e]) => e && notePinned(e.block, ask),
+            run: (chosen) =>
+              notePinned(
+                chosen.map((e) => e.block),
+                ask,
+              ),
           },
         ],
         // The list starts on the pin that the box shows.
@@ -7328,7 +7333,7 @@ export function openConversation(
             return true;
           },
         }),
-        // The Rewind, Close, Switch, and note's Delete dialogs: y confirms,
+        // The Rewind, Close, and Switch dialogs: y confirms,
         // n and C-g cancel, as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {
           if (!rewindDialog.open)
@@ -7336,8 +7341,7 @@ export function openConversation(
               envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
-              switchDialogKey(name) ||
-              confirmDialogKey(name)
+              switchDialogKey(name)
             );
           const answer =
             name === "y"

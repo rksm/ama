@@ -53,7 +53,7 @@ import {
   findMachine,
 } from "../view/view.ts";
 import { getJson } from "./agent-panel.ts";
-import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   go,
@@ -1045,7 +1045,6 @@ export function openRoutine(
         place: start.place,
         run: RUN,
         items: ".line[data-key]",
-        dialogKey: confirmDialogKey,
         ...parts.keys,
       },
       signal,

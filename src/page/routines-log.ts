@@ -50,7 +50,7 @@ import {
 } from "../view/view.ts";
 import { act, getJson } from "./agent-panel.ts";
 import { type Place, readPlace } from "./buffers.ts";
-import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import {
   go,
   inActiveWindow,
@@ -978,7 +978,6 @@ function mountLogBook(
       place,
       run: RUN,
       items: "#rows .entry[data-key]",
-      dialogKey: confirmDialogKey,
       hasKeys: part.hasKeys,
       stepPart: part.stepPart,
       // onSelect runs before the selection changes.

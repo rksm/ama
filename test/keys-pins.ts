@@ -904,7 +904,7 @@ test("horizontal resizers above the prompt, side chat, and pin box resize them a
   await dblclickHandle("pin");
 });
 
-test("C-x r N on a pinned block and Write a note in C-x r L write notes from it, in a Markdown block, and the pin stays", async () => {
+test("C-x r N on a pinned block and Write a note in C-x r L on marked pins write notes, in a Markdown block, and then ask whether the pins go", async () => {
   await load(new URL("/agents/local/work", base).href);
   await until(`${box} === document.activeElement`);
   await until(
@@ -916,8 +916,14 @@ test("C-x r N on a pinned block and Write a note in C-x r L write notes from it,
   await press("p");
   expect(await selected()).toEqual([await keyWith("Here is the list")]);
   await press("C-x r N");
+  // The dialog asks whether the pin goes, and n keeps it.
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] [data-question]")).toBe(
+    "Unpin the block too?",
+  );
+  await press("n");
   await until(
-    `document.getElementById("echo").textContent.startsWith("Noted in inbox.org: Here is the list.")`,
+    `document.getElementById("echo").textContent === "Noted in inbox.org: Here is the list."`,
   );
   expect(
     await js<string | null>(
@@ -945,13 +951,22 @@ test("C-x r N on a pinned block and Write a note in C-x r L write notes from it,
   );
   expect(note?.text.trimEnd()).toEndWith("12. Move the money\n#+end_src");
 
-  // The list of all pins writes another note from the same pin.
+  // The list of all pins writes a note from each marked pin, and y unpins them.
   await press("C-x r L");
   await until(`document.getElementById("palette").open`);
-  await type("Here is the list");
-  await until(
-    `document.querySelector("#palette-list li .label")?.textContent.startsWith("Here is the list.")`,
+  const labels = await js<string[]>(
+    `[...document.querySelectorAll("#palette-list li .label")].map((l) => l.firstChild.textContent)`,
   );
+  const at = labels.indexOf("Here is the list.");
+  expect(labels[at + 1]).toBe("The oldest answer");
+  for (let i = 0; i < at; i++) await press("<down>");
+  await press("C-SPC");
+  await press("C-SPC");
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#palette-list li[data-marked]").length`,
+    ),
+  ).toBe(2);
   await press("TAB");
   await until(
     `[...document.querySelectorAll("#palette-list li")].some((l) => l.textContent.includes("Write a note"))`,
@@ -959,12 +974,18 @@ test("C-x r N on a pinned block and Write a note in C-x r L write notes from it,
   await press("<down>");
   await press("<down>");
   await press("RET");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] [data-question]")).toBe(
+    "Unpin the 2 blocks too?",
+  );
+  await press("y");
   await until(
-    `document.getElementById("echo").textContent.startsWith("Noted in inbox.org")`,
+    `document.getElementById("echo").textContent === "Noted in inbox.org: Here is the list., The oldest answer. Unpinned"`,
   );
   await waitFor(async () => (await notes()).length === 2, "the second note");
   const pins = (await (await fetch(new URL("api/pins", base))).json()) as {
     pins: { block: string }[];
   };
-  expect(pins.pins.map((p) => p.block)).toContain(address);
+  expect(pins.pins.map((p) => p.block)).not.toContain(address);
+  expect(pins.pins.map((p) => p.block)).not.toContain(addressOf(WORK, 1));
 });

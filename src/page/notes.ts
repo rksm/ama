@@ -55,7 +55,6 @@ import {
   readOrgFilters,
 } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
-import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   followLink,
@@ -1299,7 +1298,6 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           has: () => pane === "document" && edit.path() === null,
         },
         placeState: () => ({ text: doc.point.save() }),
-        dialogKey: confirmDialogKey,
         // s-f from the tree goes into the document, and s-b back.
         stepPart: (direction) => {
           if (direction === "right" && pane === "tree") intoDocument();
