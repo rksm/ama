@@ -428,6 +428,13 @@ test("a deadline typed in When wakes it by that deadline, limits typed go with C
   await fill("sale-watch");
   await press("RET");
   await asks("How does it wake?");
+  // An empty reminder says why RET waits.
+  await press("3");
+  await asks("When should it remind you?");
+  await press("RET");
+  expect(await said()).toStartWith("Give a day and a time");
+  await press("M-p");
+  await asks("How does it wake?");
   await press("1");
   await asks("When should it run?");
   await type("every 2h until fri 18:00");
@@ -437,6 +444,19 @@ test("a deadline typed in When wakes it by that deadline, limits typed go with C
   // step is the deadline, with the one he typed.
   await asks("By when?");
   expect(await active()).toContain("Now:");
+  await press("RET");
+  await asks("What should its runs use?");
+  // On a schedule again, it has no deadline.
+  await press("M-p M-p M-p");
+  await asks("How does it wake?");
+  await press("1");
+  await asks("When should it run?");
+  await fill("");
+  expect(await active()).toContain("Now:");
+  expect(await active()).not.toContain("by: ");
+  await fill("every 2h until fri 18:00");
+  await press("RET");
+  await asks("By when?");
   await press("RET");
   await asks("What should its runs use?");
   await press("RET");
@@ -652,6 +672,126 @@ test("a click on Allow N, the trail's step, or the prompt keeps the field's focu
   await js(`document.activeElement.blur()`);
   await press("M-p");
   await asks("When should it run?");
+  await press("C-c C-k");
+  await until(`!${BOX}.open`);
+});
+
+test("Change takes back what it changed by the way: Keep: on Claude Code puts the sandbox back, When reaches back from a reminder to Keep:, a limit that is no number keeps the others, and a save that ends while he types keeps the box and his text", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup when']")`,
+  );
+  await press("e");
+  await asks("Change mail-filer:");
+  // A run on Codex takes it out of the sandbox; Keep: on Claude Code puts
+  // it back.
+  await type("runs on");
+  await press("RET");
+  await asks("What should its runs use?");
+  await type("lean codex");
+  await press("RET");
+  await asks("Change mail-filer:");
+  expect(await text("#routine-ask .ask-list")).toContain("outside the sandbox");
+  await type("runs on");
+  await press("RET");
+  await asks("What should its runs use?");
+  await fill("");
+  await press("C-n");
+  expect(await active()).toContain("Keep:");
+  await press("RET");
+  await asks("Change mail-filer:");
+  expect(await text("#routine-ask .ask-list")).not.toContain("Save");
+  // A reminder has no segments to build, and When stays reachable after
+  // it, with Keep: back to the schedule without a deadline.
+  await type("when");
+  await press("RET");
+  await asks("When should mail-filer");
+  await type("once fri 18:00");
+  expect(await active()).toContain("Your reading:");
+  expect(
+    await js<boolean>(
+      `${BOX}.querySelector('.ask-list li[aria-selected="true"] button.tab') === null`,
+    ),
+  ).toBe(true);
+  await press("RET");
+  await asks("By when?");
+  await press("RET");
+  await asks("Change mail-filer:");
+  await type("when");
+  await press("RET");
+  await asks("When should mail-filer");
+  await fill("");
+  await press("C-n");
+  expect(await active()).toContain("Keep:");
+  await press("RET");
+  await asks("Change mail-filer:");
+  expect(await text("#routine-ask .ask-list")).not.toContain("Save");
+  // A field that is no number keeps the box's other limits.
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  await fill("3");
+  await js(`${BOX}.querySelector('[name="dollars-per-week"]').focus()`);
+  await fill("abc");
+  await press("C-g");
+  await asks("Change mail-filer:");
+  expect(await text("#routine-ask .ask-list")).toContain(
+    "Save 1 change: runs-per-day",
+  );
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  expect(await js<string>("document.activeElement.name")).toBe(
+    "dollars-per-week",
+  );
+  await fill("");
+  await press("C-g");
+  await asks("Change mail-filer:");
+  // A save that ends while he types in When keeps the box, and a leave
+  // keeps what he typed.
+  const set = backend.set;
+  let release = () => {};
+  let held = false;
+  backend.set = async (...args) => {
+    held = true;
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    return set(...args);
+  };
+  try {
+    await press("C-c C-c");
+    for (let i = 0; i < 100 && !held; i++) await Bun.sleep(50);
+    expect(held).toBe(true);
+    await type("when");
+    await press("RET");
+    await asks("When should mail-filer");
+    await type("weekdays 7");
+    release();
+    await until(
+      `${BOX}.querySelector(".ask-say").textContent.startsWith("Changed mail-filer")`,
+    );
+  } finally {
+    backend.set = set;
+  }
+  expect(await open()).toBe(true);
+  expect(await js<string>("document.activeElement.value")).toBe("weekdays 7");
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "mail-filer",
+    args: [{ limits: { "runs-per-day": 3 } }],
+  });
+  await press("C-g");
+  await asks("Change mail-filer:");
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  expect(await echoed()).toStartWith("Your changes of mail-filer stay");
+  await press("e");
+  await asks("Change mail-filer:");
+  await type("when");
+  await press("RET");
+  await asks("When should mail-filer");
+  expect(await js<string>("document.activeElement.value")).toBe("weekdays 7");
   await press("C-c C-k");
   await until(`!${BOX}.open`);
 });
