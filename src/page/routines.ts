@@ -393,13 +393,11 @@ export function openRoutines(
         ? ledger(routines, now)
         : `<p class="empty">${store.routines.at ? "No machine has routines yet. “Start routine” makes one, and its keeper builds it with you." : "Reading the routines…"}</p>`;
       updateSelection();
+      // lessismore: a link whose machine failed the first read selects
+      // nothing, also once the machine answers. Revisit when links to such
+      // machines matter: a later select must not move a cursor that he moved.
       if (link) {
-        // A machine whose read failed may still bring the routine, and the
-        // cursor then goes to it.
-        const waiting =
-          !shown &&
-          store.routines.errors.some((e) => link.startsWith(`${e.machine}/`));
-        if (!waiting) linked = null;
+        linked = null;
         if (shown) select(link, true);
       }
       if (menuOf) {
