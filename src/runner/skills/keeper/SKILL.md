@@ -30,11 +30,11 @@ Ask with your harness's question tool, such as AskUserQuestion in Claude Code: a
 - `ROUTINE.md`: YAML settings between `---` lines, then the instructions for a run. A run reads them first.
 - `watch`: the watch script, any executable file. The tick runs it at each check.
 - `listen`: a program that runs all the time, for events that should not wait for a check.
-- `memory.md`: what runs learned. Runs add rules to it.
+- `memory.md`: what runs learned. Runs add rules to it. Put in rules and lasting facts, never snapshots such as open pull requests or what merged lately. A fact that ages carries "(as of DATE)", and a rule from Robert's words "(Robert, DATE)". Now and then ama tidies it shorter, and never changes a line of Robert's without asking him.
 - `notes/`: a run's own working files.
 - `test-events.jsonl`: your test events.
 
-A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit.
+A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit. While the folder has changes that are not committed, no run starts by itself, and a run's end takes every change in the folder as the run's own. So commit or undo your work before you hand back to Robert, and leave the folder alone while a run is open.
 
 Only Robert renames, removes, or moves a routine to another machine, with `ama routine rename OLD NEW`, `ama routine remove NAME`, or `ama routine move NAME --to MACHINE`, or on its page; never with `git mv`, `rm`, or a copy. All three refuse while you are open, so when he asks, tell him how instead of trying it.
 
@@ -94,7 +94,8 @@ budget:
   dollars-per-week: 5
   dollars-per-run: 1
 keep:
-  quiet: 14d           # how long ama keeps a closed run's agent, by verdict
+  quiet: 14d           # how long ama keeps a closed run's agent, by verdict; config.yaml's routines.keep fills the rest
+workspace: news        # Robert's: groups the routine on his Ledger; keep it as it is
 ---
 
 What a run does, in plain words: what it looks at, what it does, and when it asks Robert.
@@ -142,7 +143,7 @@ infra-guard:
   sandbox: off
 ```
 
-Propose the fewest lines that the routine needs, and say why. Write them with your file tools, never with a shell command. On Claude Code, Robert gets a permission question with the diff for each write, whatever your mode, and answers it; a shell command that names the file asks him too, also one that only reads it, but shows no diff. So read it with your Read tool. On another harness nothing asks him: show him the lines and get his yes before you write them. Then commit with `ama routine commit NAME --sandbox`.
+Propose the fewest lines that the routine needs, and say why. Show Robert the lines and get his yes before you write them (with your file tools). Then commit with `ama routine commit NAME --sandbox`.
 
 ## Commit
 
@@ -150,9 +151,11 @@ Propose the fewest lines that the routine needs, and say why. Write them with yo
 
 A run cannot change a script itself: its request goes to the routine's approver, or to Robert without one. `ama routine approver NAME MODEL EFFORT` sets the routine's own approver, such as `opus high`, and `ama routine approver NAME none` clears it. Set or clear it only on Robert's word.
 
+`ama routine memory NAME` prints how the tidy of `memory.md` lands and when it is due, and sets both, such as `ama routine memory NAME ask --every 14d`. `ama routine tidy NAME` tidies at once. Use both only on Robert's word.
+
 ## A correction
 
-Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". When the fault taught you a lesson beyond this routine, save it. Before you close, tell Robert in one or two lines what you changed.
+Robert may send you a correction of a run: his line, a summary of the run, and a link to its conversation. Read the run's conversation (`ama agent read ID --turns 5`), find the fault, and fix the scripts, `ROUTINE.md`, or `memory.md`. A rule from Robert's line goes into `memory.md` marked "(Robert, DATE)", in place of the rule that it corrects. Rehearse, also when you changed only the instructions, then commit with `ama routine commit NAME --learned -m "WHAT THE ROUTINE LEARNED"`, which the log book shows as "Learned". When the fault taught you a lesson beyond this routine, save it. Before you close, tell Robert in one or two lines what you changed.
 
 ## Lessons for later keepers
 

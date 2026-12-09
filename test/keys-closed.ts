@@ -205,6 +205,8 @@ const ENTRIES = [
     if (i === 97) return entry(`older-${i}`, 11 * 1440);
     return entry(`older-${i}`, 10 + i);
   }),
+  // A routine's run, which the list leaves out until t r.
+  entry("hn-r1", 3, { routine: { name: "hn", run: 1 } }),
 ];
 
 const rows = () => keysOf("#rows tr.agent[data-key]");
@@ -748,6 +750,21 @@ test("rename-tab names the browser tab on each page of the tab, and an empty nam
   await press("q");
   await until(`location.pathname === "/closed"`);
   await until(`document.title === "Recently closed agents"`);
+});
+
+test("t r lists the agents of routines' runs too, and again leaves them out", async () => {
+  const run = `#rows tr[data-key="local:hn-r1"]`;
+  const pressed = () =>
+    js<string>(`document.getElementById("runs").ariaPressed`);
+  expect(await js<boolean>(`!!document.querySelector('${run}')`)).toBe(false);
+  expect(await pressed()).toBe("false");
+  await press("t r");
+  await until(`location.search.includes("runs=1")`);
+  await until(`document.querySelector('${run}')`);
+  expect(await pressed()).toBe("true");
+  await press("t r");
+  await until(`!location.search.includes("runs=")`);
+  await until(`!document.querySelector('${run}')`);
 });
 
 test("q goes back to the overview", async () => {

@@ -10,6 +10,35 @@ import type { Env } from "../paths.ts";
 import { withLock } from "./store.ts";
 
 /**
+ * The paths under `path`, named from the repo, that differ from the last
+ * commit, untracked files included.
+ */
+export async function uncommitted(
+  repo: string,
+  path: string,
+  env: Env,
+): Promise<string[]> {
+  const out = await git(
+    repo,
+    [
+      "status",
+      "--porcelain",
+      "-z",
+      "--no-renames",
+      "--untracked-files=all",
+      "--",
+      path,
+    ],
+    env,
+  );
+  // Each entry is "XY path".
+  return out
+    .split("\0")
+    .filter(Boolean)
+    .map((e) => e.slice(3));
+}
+
+/**
  * Runs git in `repo` and returns its output. Throws with git's message on
  * a failure. `input` goes to git's stdin, and `index` replaces the repo's index.
  */

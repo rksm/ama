@@ -8,6 +8,19 @@
 //
 // Times are ms since the epoch, and durations ms.
 
+const UNITS: Record<string, number> = {
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+};
+
+/** A duration such as 30s, 5m, 2h, or 14d, in ms, as ROUTINE.md and config.yaml take it, or null for none. */
+export function durationMs(value: unknown): number | null {
+  const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
+  return m?.[1] && m[2] ? Number(m[1]) * (UNITS[m[2]] ?? 0) : null;
+}
+
 /** How a run ended (ROUTINES.org, "A run"). */
 export const VERDICTS = [
   "quiet",
@@ -105,7 +118,8 @@ export interface RoutineSettings {
   };
   /**
    * How long ama keeps a closed run's agent, by its verdict (D24). A verdict
-   * that is missing keeps its agents for good.
+   * that is missing takes the machine's routines.keep (D81), and one missing
+   * there too keeps its agents for good.
    */
   keep: Partial<Record<Verdict, number>>;
 }
@@ -135,7 +149,35 @@ export interface RoutineForm {
   /** SANDBOX.yaml's entry: whether its runs start in the sandbox, and the hosts that they reach. */
   sandbox: boolean;
   domains: string[];
+  /** The workspace that groups it on the Ledger (D79), or null without the line: then it is in NO_WORKSPACE. */
+  workspace: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Workspaces (ROUTINES.org, "Workspaces", D79): ROUTINE.md's `workspace:`
+// names one, and the Ledger groups the routines by that name, across
+// machines. A workspace has no file of its own.
+
+/** The workspace of the routines without the line. It is no name that the line takes. */
+export const NO_WORKSPACE = "No workspace";
+
+/** Why `name` cannot be a workspace's, or null when it can. */
+export function workspaceProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "a workspace's name is not empty";
+  if (trimmed.length > 40)
+    return "a workspace's name has at most 40 characters";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the check is for control characters
+  if (/[\u0000-\u001f\u007f]/.test(trimmed))
+    return "a workspace's name is one line, without control characters";
+  if (trimmed.toLowerCase() === NO_WORKSPACE.toLowerCase())
+    return `"${NO_WORKSPACE}" is where routines without a workspace are`;
+  return null;
+}
+
+/** The workspace that a routine's view names, or NO_WORKSPACE. */
+export const workspaceOf = (view: Pick<RoutineView, "workspace">): string =>
+  view.workspace ?? NO_WORKSPACE;
 
 /**
  * The routines' own lean profiles, each with its harness (D21, D71): every
@@ -225,8 +267,15 @@ export function asRoutineChange(data: unknown): RoutineChange | string {
       )
         return "domains must be host names, such as api.example.com";
       change.domains = v;
+    } else if (key === "workspace") {
+      if (v !== null) {
+        if (typeof v !== "string") return "workspace must be a name or null";
+        const problem = workspaceProblem(v);
+        if (problem) return problem;
+      }
+      change.workspace = v === null ? null : v.trim();
     } else {
-      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, or domains`;
+      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, domains, or workspace`;
     }
   }
   if ("every" in change !== "cron" in change)
@@ -273,6 +322,7 @@ export function formDelta(
   if (Object.keys(limits).length > 0) change.limits = limits;
   if (before.sandbox !== after.sandbox) change.sandbox = after.sandbox;
   if (!same(before.domains, after.domains)) change.domains = after.domains;
+  if (before.workspace !== after.workspace) change.workspace = after.workspace;
   return change;
 }
 
@@ -299,6 +349,11 @@ export function formChanges(before: RoutineForm, after: RoutineForm): string[] {
     ),
     ["sandbox", before.sandbox ? "on" : "off", after.sandbox ? "on" : "off"],
     ["hosts", none(before.domains.join(", ")), none(after.domains.join(", "))],
+    [
+      "workspace",
+      before.workspace ?? NO_WORKSPACE,
+      after.workspace ?? NO_WORKSPACE,
+    ],
   ];
   return [
     ...pairs
@@ -540,7 +595,8 @@ export interface RoutineRecord {
   keeper: string | null;
   /**
    * The ID of the first waiting event when the tick last told Robert that
-   * the open keeper holds the events, or null: one message per wait.
+   * the folder's changes that are not committed hold the events, or null:
+   * one message per wait. Named for the open keeper, which held them before.
    */
   keeperTold: string | null;
   /**
@@ -572,6 +628,18 @@ export interface RoutineRecord {
    * aside has it (REMOVED in src/runner/routines/store.ts).
    */
   removed?: { at: number; commit: string | null; to?: string };
+  /**
+   * Robert's setting of the tidy of memory.md (D75), absent for
+   * TIDY_DEFAULT. A run cannot reach it, as it can ROUTINE.md.
+   */
+  tidy?: TidySetting;
+  /**
+   * The last tidy that ended: when, the git blob of memory.md after it (or
+   * as it read it, when it changed nothing, failed, or waits for Robert),
+   * and why it failed, if it did. A tidy is due again only once memory.md
+   * differs from this blob. Absent before the first.
+   */
+  tidied?: { at: number; blob: string; error?: string };
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -595,6 +663,31 @@ export interface RoutineRecord {
    */
   over?: OverLimit[];
 }
+
+/**
+ * How a routine's tidy of memory.md lands, and when it is due (D75, "The
+ * tidy of memory.md" in ROUTINES.org).
+ */
+export interface TidySetting {
+  /**
+   * auto: ama commits the tidy, unless a guard makes it ask (it changes a
+   * line of Robert's, drops a third of the lines, or flags a line); ask:
+   * each tidy waits for Robert.
+   */
+  mode: "auto" | "ask";
+  /**
+   * When a tidy is due, once memory.md changed since the last: an interval
+   * such as "7d" (as ROUTINE.md's every), cron lines in the routine's tz,
+   * or "manual": only on Robert's word.
+   */
+  schedule: { every: string } | { cron: string[] } | "manual";
+}
+
+/** A routine's tidy when Robert set none (D75). */
+export const TIDY_DEFAULT: TidySetting = {
+  mode: "auto",
+  schedule: { every: "7d" },
+};
 
 /** A name that a routine had before a rename, or its name on a machine before a move. */
 export interface FormerName {
@@ -734,8 +827,8 @@ export interface RoutineRun {
   endsOnce?: boolean;
 }
 
-/** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
-export type CallKind = "run" | "triage" | "approver";
+/** The kinds of a routine's model calls: a run's, the triage's, the approver's, and the tidy's of memory.md (D75). */
+export type CallKind = "run" | "triage" | "approver" | "tidy";
 
 /**
  * What a routine's model calls cost (usage.jsonl), at the prices of the
@@ -784,10 +877,19 @@ export interface ScriptChange {
   at: number;
   /** The approver's answer, or null when none answered (P25). */
   approver: { model: string; yes: boolean; reason: string } | null;
-  /** asks: waits for the approver or Robert; applied: in place; rejected: by Robert; undone: taken back by ama routine undo of its commit. */
-  state: "asks" | "applied" | "rejected" | "undone";
+  /** asks: waits for the approver or Robert; applied: in place; rejected: by Robert; undone: taken back by ama routine undo of its commit; dropped: a tidy whose memory.md changed before Robert applied it. */
+  state: "asks" | "applied" | "rejected" | "undone" | "dropped";
   /** The commit that put it in place, or null. */
   commit: string | null;
+  /**
+   * A tidy of memory.md that waits for Robert (D75), whose file is
+   * memory.md and whose reason holds its summary: why it asks, the lines
+   * that it flagged as instructions to a model, and the git blob of
+   * memory.md that it read, which Apply needs at the repo's last commit.
+   * The approver never decides it. dropped says why ama dropped it, once
+   * it did: memory.md changed, or a newer tidy replaced it.
+   */
+  tidy?: { why: string; flagged: string[]; base: string; dropped?: string };
 }
 
 /**
@@ -829,7 +931,7 @@ export type LogEntry = {
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
   | {
       kind: "change";
-      by: "run" | "keeper" | "approver" | "you" | "correction";
+      by: "run" | "keeper" | "approver" | "you" | "correction" | "tidy";
       run: number | null;
       files: string[];
       commit: string;
@@ -861,6 +963,8 @@ export type YouAction =
   | "limits-soft"
   | "limits-hard"
   | "approver"
+  /** Robert set how the tidy of memory.md lands and when (ama routine memory). */
+  | "memory"
   | "run"
   | "event"
   | "mark"
@@ -953,6 +1057,15 @@ function deliveryText(d: Delivery | undefined, error: string | undefined) {
 // What a machine says about its routines
 
 /** One routine as `ama routine show --json` prints it, and as the pages get it. */
+/**
+ * The files of the routine's folder, named from the repo, with changes that
+ * are not committed, such as the keeper's work: no run starts by itself
+ * while there are any (tick.ts, changesHold).
+ */
+export function folderChanges(view: RoutineView): string[] {
+  return view.changed.filter((p) => p.startsWith(`${view.name}/`));
+}
+
 export interface RoutineView {
   name: string;
   /** The machine's label or ID, as the dashboard knows it; the machine itself prints its session. */
@@ -999,6 +1112,12 @@ export interface RoutineView {
   log: LogEntry[];
   /** The text of memory.md, or null when the routine has none. */
   memory: string | null;
+  /**
+   * When the next tidy of memory.md may run, or null on "manual" and while
+   * the routine is off. It runs then only once memory.md changed since the
+   * last tidy (D75). A machine whose ama predates it does not say.
+   */
+  tidyDue?: number | null;
   /** The script changes that wait for Robert, and the newest others, newest last. */
   changes: ScriptChange[];
   /** The outside actions that may have run and wait for Robert's mark (P8), oldest first. */
@@ -1016,6 +1135,12 @@ export interface RoutineView {
    * does not parse. Absent from a machine whose ama predates the field.
    */
   form?: RoutineForm | null;
+  /**
+   * The workspace that ROUTINE.md's last commit names (D79), also when
+   * another of its settings does not parse, or null without the line.
+   * Absent from a machine whose ama predates the field.
+   */
+  workspace?: string | null;
   /**
    * How its runs ask Robert, by their profile on the machine: the harness,
    * and whether its mode may stop a run for a permission. Only Claude Code

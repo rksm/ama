@@ -14,7 +14,9 @@ import {
   readRoutine,
   repoDir,
   routineForm,
+  routineWorkspace,
   sandboxEntryText,
+  unwrittenText,
   withAddedEntry,
   withMayCommands,
   withRoutineChange,
@@ -338,6 +340,7 @@ test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, 
     late: null,
     by: null,
     task: "Sum up Hacker News.\n---\nevery: 1m\n",
+    workspace: null,
     profile: null,
     model: "sonnet",
     effort: null,
@@ -521,6 +524,104 @@ Say hello.
   expect(() => withRoutineChange(flow, { every: "5s", cron: [] })).toThrow(
     "ROUTINE.md cannot take the change (line 2: every is a minute or longer)",
   );
+});
+
+test("a routine's workspace: its line, its read also from a broken file, its change, and a new routine's", () => {
+  const error = (text: string) => {
+    try {
+      parseRoutine(text);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  const named = MAIL_FILER.replace("keep:", "workspace: ' news '\nkeep:");
+  expect(error(named)).toBeNull();
+  expect(routineForm(named).workspace).toBe("news");
+  expect(routineWorkspace(named)).toBe("news");
+  expect(routineForm(MAIL_FILER).workspace).toBeNull();
+  expect(routineWorkspace(MAIL_FILER)).toBeNull();
+  // A workspace that is no name stops the routine, at its line.
+  const bad = (value: string) =>
+    MAIL_FILER.replace("keep:", `workspace: ${value}\nkeep:`);
+  expect(error(bad("''"))).toBe("line 20: a workspace's name is not empty");
+  expect(error(bad("No Workspace"))).toBe(
+    'line 20: "No workspace" is where routines without a workspace are',
+  );
+  expect(error(bad("2026"))).toStartWith("line 20: workspace must be a name");
+  expect(routineWorkspace(bad("2026"))).toBeNull();
+  // Another wrong setting leaves the workspace to the Ledger.
+  const broken = named.replace("every: 5m", "every: often");
+  expect(error(broken)).toStartWith("line 2: every must be");
+  expect(routineWorkspace(broken)).toBe("news");
+  expect(routineWorkspace("---\nworkspace: [news\n---\n")).toBeNull();
+  expect(routineWorkspace(null)).toBeNull();
+
+  // A change adds, replaces, or takes out its line and no other.
+  const lines = (text: string) => text.split("\n");
+  for (const name of [
+    "news",
+    "Haus & Garten: 2",
+    "'quoted",
+    '"double',
+    "a #b",
+    "true",
+    "- x",
+  ]) {
+    const set = withRoutineChange(MAIL_FILER, { workspace: name });
+    expect(routineForm(set).workspace).toBe(name);
+    expect(routineWorkspace(set)).toBe(name);
+    expect(lines(set).filter((l) => !lines(MAIL_FILER).includes(l))).toEqual([
+      expect.stringMatching(/^workspace: /),
+    ]);
+  }
+  // A new line goes after the other settings, quoted only where YAML needs it.
+  const line = (name: string) =>
+    lines(withRoutineChange(MAIL_FILER, { workspace: name }))[21];
+  expect(line("news")).toBe("workspace: news");
+  expect(line("Haus & Garten: 2")).toBe('workspace: "Haus & Garten: 2"');
+  const mine = MAIL_FILER.replace("keep:", "workspace: mail # mine\nkeep:");
+  expect(withRoutineChange(mine, { workspace: "news" })).toBe(
+    mine.replace("workspace: mail # mine", "workspace: news # mine"),
+  );
+  expect(withRoutineChange(mine, { workspace: null })).toBe(MAIL_FILER);
+  // A name with #, ', or " is quoted, so the comment lives through two changes.
+  for (const [name, written] of [
+    ["it's", `"it's"`],
+    ["a#b", `"a#b"`],
+    ['a"b', `"a\\"b"`],
+  ] as const) {
+    const once = withRoutineChange(mine, { workspace: name });
+    expect(lines(once)[19]).toBe(`workspace: ${written} # mine`);
+    expect(routineForm(once).workspace).toBe(name);
+    expect(withRoutineChange(once, { workspace: "news" })).toBe(
+      mine.replace("workspace: mail # mine", "workspace: news # mine"),
+    );
+  }
+
+  // A new routine gets its line, with a keeper and without one.
+  expect(routineWorkspace(unwrittenText("Haus & Garten: 2"))).toBe(
+    "Haus & Garten: 2",
+  );
+  expect(unwrittenText()).not.toContain("workspace");
+  const fresh: FreshRoutine = {
+    every: "1d",
+    cron: [],
+    tz: null,
+    late: null,
+    by: null,
+    task: "Sum up Hacker News.",
+    workspace: "news",
+    profile: null,
+    model: null,
+    effort: null,
+    runsPerDay: 12,
+    dollarsPerWeek: 5,
+    dollarsPerRun: 0.25,
+    maxMinutes: 10,
+  };
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  expect(routineForm(freshRoutineText(fresh, now)).workspace).toBe("news");
 });
 
 test("a change of a routine's sandbox entry moves its lines only", () => {

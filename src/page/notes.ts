@@ -30,7 +30,9 @@
 // go to the server (POST /api/org/note, /api/org/file). The page goes on
 // with the texts of each answer, since the stream brings them only later.
 // A link that the document follows gets a history entry of its own, so the
-// browser's Back comes back to the note that held it (D20).
+// browser's Back comes back to the note that held it (D20). Org's keys of
+// structure, TODO words, priorities, and dates (org-keys.ts) run on the
+// file's text at the document's cursor, and write it as an accept does.
 //
 // The edit (notes-edit.ts, e and C-c ') shows the file's org source in the
 // place of the document, which stays as it was underneath, and is the
@@ -49,7 +51,7 @@ import {
   type Org,
   parseOrg,
 } from "../shared/org.ts";
-import { ticked } from "../shared/org-edit.ts";
+import { lineStart, ticked } from "../shared/org-edit.ts";
 import { noteOfLink } from "../view/agent-links.ts";
 import {
   type Name,
@@ -62,6 +64,7 @@ import {
   readOrgFilters,
 } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
+import { appBridge } from "./app-bridge.ts";
 import {
   type BufferHandle,
   followLink,
@@ -80,6 +83,7 @@ import {
   checkedNonNegative,
   echo,
   openLink,
+  PASS,
   type Run,
   registerKeys,
 } from "./keyboard.ts";
@@ -116,7 +120,14 @@ import {
   sendChange,
   type Taken,
 } from "./org-change.ts";
-import { type OutlineCommand, runOutline } from "./org-editor.ts";
+import {
+  fieldTarget,
+  HEADING_LINE_KEYS,
+  type OutlineCommand,
+  type OutlineHere,
+  type OutlineTarget,
+  runOutline,
+} from "./org-keys.ts";
 import { openPalette, pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -900,6 +911,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         edit.focus();
         return;
       }
+      // The edit starts from the text that a write on its way gives.
+      if (writing) {
+        whenIdle(startEdit);
+        return;
+      }
       const file = place && files.get(place.file);
       if (!file) {
         say("Pick a file first");
@@ -1158,11 +1174,173 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ]);
     }
 
-    /** M-←, M-→, M-↑, M-↓, and M-RET in the edit (D46). */
-    function outline(command: OutlineCommand): void {
-      const box = edit.text()?.box;
-      const why = box && runOutline(box, command, todo());
-      if (why) say(why);
+    /**
+     * The document's write of its file, by an org key or a tick, while one
+     * is on its way. One runs at a time: a key, a tick, or e that comes
+     * meanwhile waits for its end (whenIdle), and so runs on the text that
+     * it wrote, at the cursor that it left.
+     */
+    let writing: Promise<void> | null = null;
+
+    /** Whether the view may act on its own, as after a wait: it lives in the active window, and no modal dialog is open. */
+    const free = () =>
+      !viewSignal.aborted &&
+      inActiveWindow(root) &&
+      !document.querySelector("dialog:modal");
+
+    /** Runs `act` now, or once the write on its way ended, while the view is free and shows the same file. */
+    function whenIdle(act: () => void): void {
+      if (!writing) {
+        act();
+        return;
+      }
+      const path = place?.file;
+      void writing.then(() => {
+        if (free() && place?.file === path) whenIdle(act);
+      });
+    }
+
+    /**
+     * Writes `edited` over `start`, the text of the file `path` that it came
+     * from, as an accept of the edit does: merged by lines with changes on
+     * disk. `landed` gets the file's text after a done write. After one that
+     * failed, the file reads again before the next key runs.
+     */
+    function write(
+      path: string,
+      start: string,
+      edited: string,
+      landed: (text: string) => void = () => {},
+    ): void {
+      writing = (async () => {
+        const answer = await change("file", path, { path, start, edited });
+        const now = files.get(path);
+        if (typeof answer !== "string" && answer.kind === "done") {
+          if (now && !viewSignal.aborted && place?.file === path)
+            landed(now.text);
+          return;
+        }
+        if (typeof answer !== "string")
+          say(`Not written: ${path} changed at the same lines`);
+        await readFile(path);
+      })().finally(() => {
+        writing = null;
+      });
+    }
+
+    /** A key's place in the document, with the file that it shows. */
+    type DocumentHere = OutlineHere & { path: string };
+
+    /**
+     * The document as the org keys' target (ORG-NOTES.org, "Keys"). A key's
+     * edit runs on the file's text at the cursor's place in the source, and
+     * goes to the file as an accept: `start` is the text that it ran on, and
+     * `edited` the new text. The new text shows with the folds and the line
+     * at the top kept, and the cursor goes where the edit put it.
+     */
+    const documentTarget: OutlineTarget<DocumentHere> = {
+      now() {
+        const file = place && files.get(place.file);
+        const at = doc.cursorPos();
+        if (!file || at === null) return null;
+        const selected = !(document.getSelection()?.isCollapsed ?? true);
+        return { path: file.path, text: file.text, at, selected };
+      },
+      run(make, here) {
+        // A paste's read of the clipboard may outlast a key's write.
+        whenIdle(() => {
+          const { path } = here;
+          const file = files.get(path);
+          if (!file || !documentTarget.has() || place?.file !== path) return;
+          // A prompt's pick may come after a change on disk.
+          const done = make(
+            file.text,
+            movePlace(here.text, file.text)(here.at),
+          );
+          if (!done) return;
+          const edited =
+            file.text.slice(0, done.from) +
+            done.text +
+            file.text.slice(done.to);
+          const landed = (text: string) => {
+            if (!documentTarget.has()) return;
+            // The merge with changes on disk may have moved the place.
+            const at = movePlace(edited, text)(done.cursor);
+            doc.putAt(at, null);
+            // The document shows no cursor in the empty title of a heading,
+            // as a new one's: the edit opens there, where it gets typed, at
+            // about the height of the line that has the cursor.
+            const heading = files
+              .get(path)
+              ?.org.headings.find((h) => h.start === lineStart(text, at));
+            const near = doc.anchor();
+            if (heading?.title === "")
+              edit.start(path, {
+                text,
+                cursor: at,
+                anchor: near && { pos: at, y: near.y },
+              });
+          };
+          if (edited === file.text) landed(edited);
+          else write(path, file.text, edited, landed);
+        });
+      },
+      has: () => free() && pane === "document" && edit.path() === null,
+    };
+
+    /** In the document, M-← and M-→ act only on a heading's line: elsewhere they stay the app's Back and Forward. */
+    const DOCUMENT_LINE_KEYS: ReadonlySet<string> = new Set([
+      ...HEADING_LINE_KEYS,
+      "promote-heading",
+      "demote-heading",
+    ]);
+    const HISTORY: Partial<Record<OutlineCommand, string>> = {
+      "promote-heading": "history-back",
+      "demote-heading": "history-forward",
+    };
+
+    /**
+     * The org keys (D46, ORG-NOTES.org "Keys"): in the edit on its text,
+     * and else in the document on its file. The tree has none.
+     */
+    function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
+      if (writing) {
+        whenIdle(() => outline(command, arg));
+        return undefined;
+      }
+      if (edit.path() !== null) {
+        const box = edit.text()?.box;
+        if (box)
+          return runOutline(fieldTarget(box), command, {
+            todo: todo(),
+            arg,
+            say,
+          });
+        finishFirst();
+        return undefined;
+      }
+      if (pane !== "document") {
+        say("The org keys act at the document's cursor: RET goes there");
+        return undefined;
+      }
+      // M-x's palette took the selection along.
+      if (doc.cursorPos() === null) doc.point.restore();
+      const passed = runOutline(documentTarget, command, {
+        todo: todo(),
+        arg,
+        say,
+        lineKeys: DOCUMENT_LINE_KEYS,
+        pasteOnLine: true,
+      });
+      // In the app, Back and Forward; in a browser, the key goes on to the
+      // browser's own Back.
+      // lessismore: M-x of the command, or another key bound to it, off a
+      // heading's line goes Back too. Revisit when a page's command learns
+      // which key ran it.
+      const history = HISTORY[command];
+      if (passed !== PASS || !history || !appBridge()) return passed;
+      keys.runCommand(history);
+      return undefined;
     }
 
     /**
@@ -1239,12 +1417,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** C-c C-c or a click on a task's box: ticks it or clears it, as an accept of the one character (D33). */
     function tick(at: number): void {
-      const file = place && files.get(place.file);
-      if (!file) return;
-      void change("file", file.path, {
-        path: file.path,
-        start: file.text,
-        edited: ticked(file.text, at),
+      const text = place && files.get(place.file)?.text;
+      whenIdle(() => {
+        const file = place && files.get(place.file);
+        if (!file || edit.path() !== null) return;
+        // A write on its way may have moved the box.
+        if (file.text !== text) say("The file changed: tick the box again");
+        else write(file.path, file.text, ticked(file.text, at));
       });
     }
 
@@ -1306,6 +1485,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "into-document": intoDocument,
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
+      // C-l: the document's cursor line, or else the tree's selected row.
+      recenter: () => {
+        const inDocument = pane === "document" && edit.path() === null;
+        if (!(inDocument && doc.point.recenter())) keys.recenter();
+      },
       "page-up": (arg) => scrollScreen(-1, arg),
       "next-heading": (arg) => goHeading("visible", checkedCount(arg)),
       "previous-heading": (arg) =>
@@ -1361,8 +1545,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),
       ...(Object.fromEntries(
-        OUTLINE.map(({ name }) => [name, () => outline(name)]),
-      ) as Record<OutlineCommand, () => unknown>),
+        OUTLINE.map(({ name }) => [
+          name,
+          (arg?: PrefixArg) => outline(name, arg),
+        ]),
+      ) as Record<OutlineCommand, (arg?: PrefixArg) => unknown>),
       "move-note": moveHeading,
       search: () => {
         searchEl.focus();

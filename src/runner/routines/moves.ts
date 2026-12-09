@@ -314,7 +314,7 @@ export async function refuseMove(
     throw new Error(
       `run ${record.openRun} of ${name} is open: ${what} it after the run's end`,
     );
-  // Open as the tick sees it (keeperHolds): the keeper works in the folder.
+  // An open keeper works in the folder, which the rename or move takes away.
   const keeper = await shownRecord(m.session, keeperId(name), m.env);
   if (keeper && !keeper.closed)
     throw new Error(

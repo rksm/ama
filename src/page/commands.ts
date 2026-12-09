@@ -12,10 +12,12 @@ import {
   type Context,
   LOG,
   NOTES,
+  OUTLINE,
   OVERVIEW,
   QUOTA,
   ROUTINES,
   ROUTINES_LOG,
+  ROUTINES_TIMELINE,
   SEARCH,
   STATS,
   STATUS,
@@ -101,6 +103,7 @@ export type PageTableName =
   | "quota"
   | "routines"
   | "routines-log"
+  | "routines-timeline"
   | "search"
   | "notes"
   | "status"
@@ -125,6 +128,7 @@ const PAGE_PRIMARY: Record<PageTableName, CommandSection> = {
   quota: "Quota",
   routines: "Routines",
   "routines-log": "Routines",
+  "routines-timeline": "Routines",
   search: "Search",
   notes: "Notes",
   status: "Status & Logs",
@@ -212,6 +216,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   stats: { mx: "stats-open", section: "Pages" },
   quota: { mx: "quota-open", section: "Pages" },
   routines: { mx: "routines-open", section: "Pages" },
+  "routines-timeline": { mx: "routines-timeline-open", section: "Pages" },
   status: { mx: "status-open", section: "Pages" },
   "search-sessions": { mx: "search-open", section: "Pages" },
 
@@ -389,6 +394,68 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "insert-heading": {
     mx: "note-insert-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "promote-subtree": {
+    mx: "note-promote-subtree",
+    section: "Notes",
+    tag: "editor",
+  },
+  "demote-subtree": {
+    mx: "note-demote-subtree",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-heading-after": {
+    mx: "note-insert-heading-after-subtree",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-todo-heading": {
+    mx: "note-insert-todo-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "insert-todo-heading-after": {
+    mx: "note-insert-todo-heading-after-subtree",
+    section: "Notes",
+    tag: "editor",
+  },
+  "toggle-heading": {
+    mx: "note-toggle-heading",
+    section: "Notes",
+    tag: "editor",
+  },
+  "next-todo-word": {
+    mx: "note-next-todo-word",
+    section: "Notes",
+    tag: "editor",
+  },
+  "previous-todo-word": {
+    mx: "note-previous-todo-word",
+    section: "Notes",
+    tag: "editor",
+  },
+  "priority-up": { mx: "note-priority-up", section: "Notes", tag: "editor" },
+  "priority-down": {
+    mx: "note-priority-down",
+    section: "Notes",
+    tag: "editor",
+  },
+  "set-priority": { mx: "note-set-priority", section: "Notes", tag: "editor" },
+  schedule: { mx: "note-schedule", section: "Notes", tag: "editor" },
+  deadline: { mx: "note-deadline", section: "Notes", tag: "editor" },
+  timestamp: { mx: "note-timestamp", section: "Notes", tag: "editor" },
+  "timestamp-inactive": {
+    mx: "note-timestamp-inactive",
+    section: "Notes",
+    tag: "editor",
+  },
+  "cut-subtree": { mx: "note-cut-subtree", section: "Notes", tag: "editor" },
+  "copy-subtree": { mx: "note-copy-subtree", section: "Notes", tag: "editor" },
+  "paste-subtree": {
+    mx: "note-paste-subtree",
     section: "Notes",
     tag: "editor",
   },
@@ -605,6 +672,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   // Closed
   "show-log": { mx: "closed-show-log", section: "Closed" },
   forget: { mx: "closed-forget", section: "Closed" },
+  "show-runs": { mx: "closed-toggle-runs", section: "Closed" },
 
   // Stats
   range: { mx: "stats-range", section: "Stats" },
@@ -629,6 +697,9 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   "toggle-limits": { mx: "routine-toggle-limits", section: "Routines" },
   "pick-approver": { mx: "routine-pick-approver", section: "Routines" },
   "clear-approver": { mx: "routine-clear-approver", section: "Routines" },
+  "tidy-memory": { mx: "routine-tidy-now", section: "Routines" },
+  "toggle-tidy-mode": { mx: "routine-toggle-tidy-mode", section: "Routines" },
+  "pick-tidy-schedule": { mx: "routine-tidy-schedule", section: "Routines" },
   "talk-to-keeper": { mx: "routine-talk-to-keeper", section: "Routines" },
   "change-routine": { mx: "routine-change", section: "Routines" },
   "rename-routine": { mx: "routine-rename", section: "Routines" },
@@ -642,8 +713,58 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "routine-log-toggle-all",
     section: "Routines",
   },
+  "toggle-log-book": {
+    mx: "routine-toggle-log-book",
+    section: "Routines",
+  },
+  "toggle-timeline": {
+    mx: "routine-toggle-timeline",
+    section: "Routines",
+  },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
+  "show-timeline": { mx: "routines-timeline-open", section: "Routines" },
+  "next-item": { mx: "routine-timeline-next-item", section: "Routines" },
+  "previous-item": {
+    mx: "routine-timeline-previous-item",
+    section: "Routines",
+  },
+  "zoom-6h": { mx: "routine-timeline-zoom-6h", section: "Routines" },
+  "zoom-24h": { mx: "routine-timeline-zoom-24h", section: "Routines" },
+  "zoom-7d": { mx: "routine-timeline-zoom-7d", section: "Routines" },
+  "zoom-in": { mx: "routine-timeline-zoom-in", section: "Routines" },
+  "zoom-out": { mx: "routine-timeline-zoom-out", section: "Routines" },
+  "pan-earlier": { mx: "routine-timeline-pan-earlier", section: "Routines" },
+  "pan-later": { mx: "routine-timeline-pan-later", section: "Routines" },
+  "jump-now": { mx: "routine-timeline-jump-now", section: "Routines" },
+  "cycle-watch": { mx: "routine-timeline-cycle-watch", section: "Routines" },
+  "toggle-future": {
+    mx: "routine-timeline-toggle-future",
+    section: "Routines",
+  },
+  "toggle-runs": { mx: "routine-timeline-toggle-runs", section: "Routines" },
+  "toggle-active-only": {
+    mx: "routine-timeline-toggle-active-only",
+    section: "Routines",
+  },
+  "open-item": { mx: "routine-timeline-open-item", section: "Routines" },
+  "sort-routines": { mx: "routine-sort", section: "Routines" },
+  "toggle-routine-grouping": {
+    mx: "routine-toggle-grouping",
+    section: "Routines",
+  },
+  "toggle-event-lines": {
+    mx: "routine-toggle-event-lines",
+    section: "Routines",
+  },
+  "view-overview": { mx: "routine-section-setup", section: "Routines" },
+  "view-runs": { mx: "routine-section-runs", section: "Routines" },
+  "view-events": { mx: "routine-section-events", section: "Routines" },
+  "view-checks": { mx: "routine-section-checks", section: "Routines" },
+  "view-access": { mx: "routine-section-access", section: "Routines" },
+  "view-files": { mx: "routine-section-files", section: "Routines" },
+  "next-view": { mx: "routine-next-section", section: "Routines" },
+  "previous-view": { mx: "routine-previous-section", section: "Routines" },
 
   // Search
   "toggle-regex": { mx: "search-toggle-regex", section: "Search" },
@@ -820,8 +941,13 @@ const PAGE_OVERRIDES: Partial<
   },
   routines: {
     quit: { mx: "routine-quit", section: "Routines" },
+    // The page's c, one M-x entry with the frame's routine-start.
+    "start-routine": { mx: "routine-start", section: "Routines" },
   },
   "routines-log": {
+    quit: { mx: "routine-quit", section: "Routines" },
+  },
+  "routines-timeline": {
     quit: { mx: "routine-quit", section: "Routines" },
   },
   notes: {
@@ -834,6 +960,13 @@ const PAGE_OVERRIDES: Partial<
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
     "move-note": { mx: "note-move", section: "Notes" },
     search: { mx: "note-search-tree", section: "Notes" },
+    // The org keys work in the document too, so they drop the "editor" tag.
+    ...Object.fromEntries(
+      OUTLINE.map(({ name }) => {
+        const { tag: _, ...spec } = BASE_SPECS[name] as CommandSpec;
+        return [name, spec];
+      }),
+    ),
   },
 };
 
@@ -848,6 +981,7 @@ const PAGE_TABLES: ReadonlyMap<Table, PageTableName> = new Map<
   [QUOTA, "quota"],
   [ROUTINES, "routines"],
   [ROUTINES_LOG, "routines-log"],
+  [ROUTINES_TIMELINE, "routines-timeline"],
   [SEARCH, "search"],
   [NOTES, "notes"],
   [STATUS, "status"],

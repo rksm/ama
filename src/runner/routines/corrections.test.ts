@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DIFF_MOST, type LogEntry } from "../../view/routines.ts";
-import { routineCommand } from "./commands.ts";
+import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine, SANDBOX_FILE } from "./files.ts";
 import { commitStaged, git } from "./git.ts";
 import {
@@ -268,6 +268,63 @@ test("set changes the settings' lines in one commit, and refuses what the routin
   } finally {
     stdin.mockRestore();
   }
+});
+
+test("a routine's workspace: create writes its line, set adds, replaces, and takes it out, and the view names it also when the file is broken", async () => {
+  const create = (name: string, ...args: string[]) =>
+    routineCommand(
+      ["create", name, "--task", "Sum up HN.", "--every", "1d", ...args],
+      m.env,
+    );
+  expect(await create("brief", "--workspace", "No workspace")).toBe(2);
+  expect(await create("brief", "--workspace", " ")).toBe(2);
+  expect(await create("brief", "--workspace", " Haus & Garten: 2 ")).toBe(0);
+  const file = join(m.repo, "brief", "ROUTINE.md");
+  expect(await Bun.file(file).text()).toContain(
+    '\nworkspace: "Haus & Garten: 2"\n---\n',
+  );
+  const view = () => routineView(m, "brief", Date.now());
+  expect((await view()).workspace).toBe("Haus & Garten: 2");
+  expect((await view()).form?.workspace).toBe("Haus & Garten: 2");
+
+  const stdin = spyOn(Bun.stdin, "text");
+  const set = (change: unknown) => {
+    stdin.mockResolvedValueOnce(JSON.stringify(change));
+    return routineCommand(["set", "brief"], m.env);
+  };
+  const subject = () => git(m.repo, ["log", "--format=%s", "-1"], m.env);
+  try {
+    expect(await set({ workspace: "No workspace" })).toBe(2);
+    expect(await set({ workspace: "news" })).toBe(0);
+    expect(await subject()).toBe(
+      "Change brief: workspace Haus & Garten: 2 → news\n",
+    );
+    expect((await view()).workspace).toBe("news");
+    const log = await readLines<LogEntry>(
+      routineContext(m, "brief").state,
+      LOG,
+    );
+    expect(log.at(-1)).toMatchObject({ kind: "change", by: "you" });
+    expect(await set({ workspace: null })).toBe(0);
+    expect(await subject()).toBe(
+      "Change brief: workspace news → No workspace\n",
+    );
+    expect(await Bun.file(file).text()).not.toContain("workspace");
+    expect((await view()).workspace).toBeNull();
+    expect(await set({ workspace: "news" })).toBe(0);
+  } finally {
+    stdin.mockRestore();
+  }
+
+  // A routine whose other setting is wrong stays in its workspace.
+  const text = await Bun.file(file).text();
+  await writeFile(file, text.replace("every: 1d", "every: often"));
+  await git(m.repo, ["commit", "-am", "Break brief"], m.env);
+  const broken = await view();
+  expect(broken.error).toContain("every must be a duration");
+  expect(broken.settings).toBeNull();
+  expect(broken.form).toBeNull();
+  expect(broken.workspace).toBe("news");
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {

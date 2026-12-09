@@ -484,6 +484,11 @@ export const WINDOWS = {
       keys: [],
     },
     {
+      name: "routines-timeline",
+      label: "Open routines timeline",
+      keys: [],
+    },
+    {
       name: "routine-start",
       label: "Start routine with its keeper",
       keys: [],
@@ -979,6 +984,24 @@ const TOGGLE_ALL_ROUTINES = {
   name: "toggle-all-routines",
   label: "Toggle log book between routine and all routines",
   keys: ["t a"],
+} as const;
+
+const TOGGLE_LOG_BOOK = {
+  name: "toggle-log-book",
+  label: "Toggle log book pane on Routines page",
+  keys: ["t b"],
+} as const;
+
+const TOGGLE_TIMELINE = {
+  name: "toggle-timeline",
+  label: "Toggle timeline pane on Routines page",
+  keys: ["t i"],
+} as const;
+
+const SHOW_TIMELINE = {
+  name: "show-timeline",
+  label: "Open full-page routines timeline",
+  keys: ["T"],
 } as const;
 
 /**
@@ -1802,10 +1825,12 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
- * The outline keys in the edit of a note's org source (ORG-NOTES.org, D46),
- * as org-mode has them (org-editor.ts, runOutline). The notes page's edit and
- * a card's edit bind them. Outside an edit, M-← and M-→ stay the browser's
- * Back and Forward.
+ * The org keys of a note's org source (ORG-NOTES.org, D46 and "Keys"), as
+ * org-mode has them (org-keys.ts, runOutline). The notes page's edit, a
+ * card's edit, and the notes page's rendered document bind them. Off a
+ * heading's line, S-← and S-→ select as in any text field, and S-↑ and S-↓
+ * do what the page has them do. In the document, M-← and M-→ off a
+ * heading's line stay the app's Back and Forward, as outside the notes.
  */
 export const OUTLINE = [
   {
@@ -1832,6 +1857,98 @@ export const OUTLINE = [
     name: "insert-heading",
     label: "Start a new heading at the level of the cursor's heading",
     keys: ["M-RET"],
+  },
+  {
+    name: "promote-subtree",
+    label: "Move the heading on the cursor's line and its children up a level",
+    keys: ["M-S-←"],
+  },
+  {
+    name: "demote-subtree",
+    label:
+      "Move the heading on the cursor's line and its children down a level",
+    keys: ["M-S-→"],
+  },
+  {
+    name: "insert-heading-after",
+    label: "Start a new heading after the subtree of the cursor's heading",
+    keys: ["C-RET"],
+  },
+  {
+    name: "insert-todo-heading",
+    label: "Start a new heading with the file's first TODO word",
+    keys: ["M-S-RET"],
+  },
+  {
+    name: "insert-todo-heading-after",
+    label:
+      "Start a new heading with the file's first TODO word after the subtree",
+    keys: ["C-S-RET"],
+  },
+  {
+    name: "toggle-heading",
+    label: "Turn the line into a heading, or the heading into a line",
+    keys: ["C-c *"],
+  },
+  {
+    name: "next-todo-word",
+    label: "On a heading's line: the file's next TODO word, or none",
+    keys: ["S-→"],
+  },
+  {
+    name: "previous-todo-word",
+    label: "On a heading's line: the file's previous TODO word, or none",
+    keys: ["S-←"],
+  },
+  {
+    name: "priority-up",
+    label: "On a heading's line: raise the priority",
+    keys: ["S-↑"],
+  },
+  {
+    name: "priority-down",
+    label: "On a heading's line: lower the priority",
+    keys: ["S-↓"],
+  },
+  {
+    name: "set-priority",
+    label: "Set the heading's priority: A, B, C, or none",
+    keys: ["C-c ,"],
+  },
+  {
+    name: "schedule",
+    label: "Set the heading's SCHEDULED date. With C-u: remove it",
+    keys: ["C-c C-s"],
+  },
+  {
+    name: "deadline",
+    label: "Set the heading's DEADLINE. With C-u: remove it",
+    keys: ["C-c C-d"],
+  },
+  {
+    name: "timestamp",
+    label: "Insert an active timestamp, or change the one at the cursor",
+    keys: ["C-c ."],
+  },
+  {
+    name: "timestamp-inactive",
+    label: "Insert an inactive timestamp, or change the one at the cursor",
+    keys: ["C-c !"],
+  },
+  {
+    name: "cut-subtree",
+    label: "Cut the heading's subtree into the kill ring",
+    keys: ["C-c C-x C-w"],
+  },
+  {
+    name: "copy-subtree",
+    label: "Copy the heading's subtree into the kill ring",
+    keys: ["C-c C-x M-w"],
+  },
+  {
+    name: "paste-subtree",
+    label: "Paste the kill as a subtree, at the level of its place",
+    keys: ["C-c C-x C-y"],
   },
 ] as const;
 
@@ -2638,6 +2755,11 @@ export const CLOSED = [
     commands: [
       { name: "reload", label: "Reload closed agents", keys: ["g"] },
       { name: "group-by", label: "Pick grouping mode", keys: ["t g"] },
+      {
+        name: "show-runs",
+        label: "Toggle listing routines' runs",
+        keys: ["t r"],
+      },
       { name: "search", label: "Focus search field", keys: ["/", "C-s"] },
       { name: "overview", label: "Open overview", keys: ["q"] },
       SUB_AGENTS,
@@ -2878,6 +3000,11 @@ export const ROUTINES = [
         label: "Recenter selected row (center, top, bottom)",
         keys: ["C-l"],
       },
+      {
+        name: "group-header",
+        label: "Jump to routine's workspace heading",
+        keys: ["u"],
+      },
     ],
   },
   {
@@ -2886,22 +3013,30 @@ export const ROUTINES = [
     commands: [
       {
         name: "open-routine",
-        label: "Open routine, or the run or keeper that the line names",
+        label:
+          "Open routine, or what the line names: a run, a setting's change, a file",
         keys: ["RET"],
       },
       {
         name: "toggle-fold",
-        label: "Show or fold event's line",
+        label: "Fold or unfold workspace, routine's section, or event's line",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Show all events' lines (or fold all if all shown)",
+        label:
+          "Fold all workspaces or routine's sections (or unfold all if all folded)",
         keys: ["S-TAB"],
       },
       {
+        name: "toggle-event-lines",
+        label: "Show all events' lines (or fold all if all shown)",
+        keys: [],
+      },
+      {
         name: "pause-routine",
-        label: "Turn on, silence, pause, or resume routine",
+        label:
+          "Turn on, silence, pause, or resume routine, or a workspace's routines",
         keys: ["P"],
       },
       { name: "run-routine", label: "Run routine now", keys: ["r"] },
@@ -2921,11 +3056,21 @@ export const ROUTINES = [
         label: "Clear routine's own approver",
         keys: [],
       },
+      { name: "tidy-memory", label: "Tidy routine's memory.md now", keys: [] },
+      {
+        name: "toggle-tidy-mode",
+        label: "Toggle routine's memory tidy between auto and ask",
+        keys: [],
+      },
+      {
+        name: "pick-tidy-schedule",
+        label: "Pick when routine tidies its memory.md",
+        keys: [],
+      },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "change-routine",
-        label:
-          "Change routine's settings: task, schedule, harness, limits, sandbox",
+        label: "Change routine's settings, or rename workspace on its heading",
         keys: ["e"],
       },
       { name: "rename-routine", label: "Rename routine", keys: [] },
@@ -2947,16 +3092,174 @@ export const ROUTINES = [
     ],
   },
   {
+    // An opened routine's sections, which these go to and unfold. The
+    // Ledger has none. The names are those of the views that the sections
+    // replaced, which Robert's config.yaml may bind.
+    title: "The routine's sections",
+    context: "list",
+    commands: [
+      { name: "view-overview", label: "Go to routine's setup", keys: ["1"] },
+      { name: "view-runs", label: "Go to routine's runs", keys: ["2"] },
+      { name: "view-events", label: "Go to routine's events", keys: ["3"] },
+      { name: "view-checks", label: "Go to routine's checks", keys: ["4"] },
+      {
+        name: "view-access",
+        label: "Go to what routine may do by itself",
+        keys: ["5"],
+      },
+      { name: "view-files", label: "Go to routine's files", keys: ["6"] },
+      { name: "next-view", label: "Go to routine's next section", keys: ["]"] },
+      {
+        name: "previous-view",
+        label: "Go to routine's previous section",
+        keys: ["["],
+      },
+    ],
+  },
+  {
     title: "The page",
     context: "list",
     commands: [
+      {
+        name: "start-routine",
+        label: "Start routine, in the cursor's workspace",
+        keys: ["c"],
+      },
+      {
+        name: "sort-routines",
+        label: "Pick the Ledger's sort and grouping",
+        keys: ["t o"],
+      },
+      {
+        name: "toggle-routine-grouping",
+        label: "Toggle the Ledger's grouping by workspace",
+        keys: ["G"],
+      },
       { name: "reload", label: "Read routines again", keys: ["g"] },
       TOGGLE_ALL_ROUTINES,
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
       {
         name: "show-timer-log",
         label: "Show the routines' timer log of the row's machine",
         keys: [],
       },
+      SHOW_TIMELINE,
+      QUIT_ROUTINES,
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The bindings of the routines' timeline page (routines-timeline.ts,
+ * /routines/timeline). The selected item is a routine's swimlane, and
+ * left/right step across past activations and upcoming schedules on it.
+ */
+export const ROUTINES_TIMELINE = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Select next routine lane",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Select previous routine lane",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first lane", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last lane", keys: ["M->", "End"] },
+      {
+        name: "next-item",
+        label: "Select next activation on lane",
+        keys: ["f", "→"],
+      },
+      {
+        name: "previous-item",
+        label: "Select previous activation on lane",
+        keys: ["b", "←"],
+      },
+    ],
+  },
+  {
+    title: "Timeline",
+    context: "list",
+    commands: [
+      { name: "zoom-6h", label: "Zoom to 6 hours", keys: ["1"] },
+      { name: "zoom-24h", label: "Zoom to 24 hours", keys: ["2"] },
+      { name: "zoom-7d", label: "Zoom to 7 days", keys: ["3"] },
+      { name: "zoom-in", label: "Zoom in", keys: ["+"] },
+      { name: "zoom-out", label: "Zoom out", keys: ["-"] },
+      { name: "pan-earlier", label: "Pan timeline earlier", keys: ["["] },
+      { name: "pan-later", label: "Pan timeline later", keys: ["]"] },
+      { name: "jump-now", label: "Center timeline on now", keys: ["."] },
+      {
+        name: "cycle-watch",
+        label: "Cycle watch & gate layer (all, filtered, off)",
+        keys: ["w"],
+      },
+      {
+        name: "toggle-future",
+        label: "Toggle scheduled future activations",
+        keys: ["u"],
+      },
+      { name: "toggle-runs", label: "Toggle agent runs layer", keys: ["R"] },
+      {
+        name: "toggle-active-only",
+        label: "Toggle active lanes only",
+        keys: ["a"],
+      },
+    ],
+  },
+  {
+    title: "Selected item & routine",
+    context: "list",
+    commands: [
+      {
+        name: "open-item",
+        label: "Open run, zoom cluster, or open routine",
+        keys: ["RET"],
+      },
+      {
+        name: "open-routine",
+        label: "Open selected routine's page",
+        keys: ["o"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Show or fold event payload in inspector",
+        keys: ["TAB"],
+      },
+      { name: "run-routine", label: "Run routine now", keys: ["r"] },
+      {
+        name: "pause-routine",
+        label: "Turn on, silence, pause, or resume routine",
+        keys: ["P"],
+      },
+      {
+        name: "change-routine",
+        label: "Change routine's settings",
+        keys: ["e"],
+      },
+      { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
+      SHOW_TIMELINE,
       QUIT_ROUTINES,
       HELP,
     ],
@@ -3027,6 +3330,9 @@ export const ROUTINES_LOG = [
     commands: [
       { name: "search", label: "Focus filter field", keys: ["/", "C-s"] },
       TOGGLE_ALL_ROUTINES,
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
+      SHOW_TIMELINE,
     ],
   },
   {
@@ -3279,6 +3585,8 @@ export const NOTES = [
         keys: ["C-c C-c"],
       },
       ...HEADING_MOVES,
+      // Each writes the file at once, as an accept of the edit does.
+      ...OUTLINE,
     ],
   },
   {
@@ -3341,6 +3649,12 @@ export const NOTES = [
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label:
+          "Scroll the cursor's line, or the tree's selected row, to the middle, top, or bottom in turn",
+        keys: ["C-l"],
+      },
     ],
   },
   {
@@ -3384,7 +3698,7 @@ export const NOTES = [
         name: "delete-note",
         label:
           "Move the heading into trash.org, after a question. With C-u: erase it for good",
-        keys: ["k", "C-c C-d"],
+        keys: ["k"],
       },
       MOVE_NOTE,
       {
@@ -3999,6 +4313,50 @@ export const PALETTE = [
   },
 ] as const satisfies Table;
 
+/**
+ * The keys of the question box that starts and changes a routine
+ * (routine-ask.ts), the same on every page. Like the palette's, they apply
+ * in its text field, so none may type a character. A key that the box
+ * leaves goes to its field, as S-RET's new line in the task does.
+ */
+export const ROUTINE_ASK = [
+  {
+    title: "In a routine's questions",
+    context: "everywhere",
+    commands: [
+      { name: "next-choice", label: "Select next answer", keys: ["↓", "C-n"] },
+      {
+        name: "previous-choice",
+        label: "Select previous answer",
+        keys: ["↑", "C-p"],
+      },
+      { name: "take-choice", label: "Take the answer", keys: ["RET"] },
+      {
+        name: "edit-choice",
+        label: "Edit the answer (the schedule in segments)",
+        keys: ["TAB"],
+      },
+      { name: "previous-step", label: "Previous question", keys: ["M-p"] },
+      { name: "next-step", label: "Next question", keys: ["M-n"] },
+      {
+        name: "commit-answers",
+        label: "Start the routine, or save the changes",
+        keys: ["C-c C-c"],
+      },
+      {
+        name: "drop-answers",
+        label: "Drop the answers or the changes",
+        keys: ["C-c C-k"],
+      },
+      {
+        name: "leave-ask",
+        label: "Close the editor, or leave (the answers stay)",
+        keys: ["C-g", "ESC"],
+      },
+    ],
+  },
+] as const satisfies Table;
+
 // ---------------------------------------------------------------------------
 // Configured keys. config.yaml's keys section rebinds each page's commands,
 // and the palette's, by name. src/server/config.ts checks it with these
@@ -4013,6 +4371,7 @@ export const TABLES = {
   quota: QUOTA,
   routines: ROUTINES,
   "routines-log": ROUTINES_LOG,
+  "routines-timeline": ROUTINES_TIMELINE,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,

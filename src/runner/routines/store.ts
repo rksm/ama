@@ -396,7 +396,12 @@ export async function readChanges(
     await Promise.all(
       names
         .filter((n) => n.endsWith(".json"))
-        .map((n) => readJson<ScriptChange>(join(dir, CHANGES, n))),
+        .map(async (n) => {
+          const change = await readJson<ScriptChange>(join(dir, CHANGES, n));
+          // writeChange writes a change by its ID: one whose ID names
+          // another file, such as from a moved routine's bundle, is none.
+          return change && `${change.id}.json` === n ? change : null;
+        }),
     )
   )
     .filter((c): c is ScriptChange => c !== null)

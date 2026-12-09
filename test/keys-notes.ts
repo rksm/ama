@@ -635,52 +635,62 @@ test("the tree hides the headings that the document's folds hide, and TAB and S-
   );
 });
 
+/** Waits until the tree selects the row `key`, as a move in the document makes it, wherever the document scrolled. */
+const untilRow = (key: string) =>
+  until(
+    `document.querySelector("#rows .row.selected")?.dataset.key === ${JSON.stringify(key)}`,
+  );
+
 test("n and p step through the headings in the document, and the tree follows", async () => {
   await press("n");
-  await untilShows("h:journal.org::*The relay", "The relay");
+  await untilRow("h:journal.org::*The relay");
   await press("n");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   expect(await cursor()).toBe(await sourceAt("journal.org", "Links"));
   await press("C-n p");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
+  expect(await cursor()).toBe(await sourceAt("journal.org", "Links"));
   await press("p p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
 });
 
-test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds", async () => {
+test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds, without a scroll while the heading shows, and C-l recenters", async () => {
   const RELAY = "h:journal.org::*The relay";
   const PLAIN = "h:journal.org::*Plain heading";
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  // The headings of the journal show at once, so no move scrolls.
+  const scroll = await docScroll();
   await press("C-c C-f");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("C-c C-f");
-  await untilShows(PLAIN, "Plain heading");
+  await untilRow(PLAIN);
   await press("C-c C-f");
   expect(await echoText()).toBe("No heading there");
   await press("C-u 2 C-c C-b");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
   await press("C-c C-n");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   // C-c C-p from inside a heading's text goes to its line first.
   await putCursor("It clicks", 3);
   await press("C-c C-p");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
   await press("C-c C-u");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   await press("C-c C-u");
   expect(await echoText()).toBe("No parent heading");
   // A folded Kiln timer hides the relay, and C-c C-n passes it by.
   await press("TAB");
   await press("C-c C-n");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("C-c C-p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
   // M-j lists the headings by their outline paths, and its pick opens the
   // fold that hides the relay.
   await press("C-c C-f");
-  await untilShows(LINKS, "Links");
+  await untilRow(LINKS);
   await press("M-j");
   await until(`document.getElementById("palette").open`);
   expect(await paletteLabels()).toEqual([
@@ -694,11 +704,27 @@ test("org's moves go between the headings in the document: C-c C-f and C-c C-b a
   );
   await type("relay");
   await press("RET");
-  await untilShows(RELAY, "The relay");
+  await untilRow(RELAY);
   expect(await js<string>(`${section(KILN)}.dataset.fold`)).toBe("open");
   expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
   await press("p");
-  await untilShows(KILN, "TODOKiln timer");
+  await untilRow(KILN);
+  expect(await docScroll()).toBe(scroll);
+  // C-l puts the cursor's line in the middle of the document.
+  await press("C-c C-f");
+  await untilRow(LINKS);
+  await press("C-l");
+  await waitFor(async () => {
+    const top = await placeShown(LINKS);
+    const height = await js<number>(
+      `document.querySelector("#doc").clientHeight`,
+    );
+    return top !== null && Math.abs(top.y + 12 - height / 2) < 25;
+  }, "Links in the middle");
+  // Back to Kiln at the top, where the next test starts.
+  await press("C-c C-b");
+  await untilRow(KILN);
+  await js(`document.querySelector("#doc").scrollTop = 0`);
 });
 
 test("C-c C-c and a click on a box tick a task or clear it, in the file on disk", async () => {
@@ -1089,7 +1115,7 @@ test("k moves the heading into trash.org after the dialog's question, and n keep
   await press("n");
   await until(`!document.querySelector("dialog.confirm[open]")`);
   expect(await disk("journal.org")).toContain("* Links\n");
-  await press("C-c C-d");
+  await press("k");
   await until(`!!document.querySelector("dialog.confirm[open]")`);
   await press("y");
   await waitFor(
@@ -1523,7 +1549,9 @@ test("the outline keys change a heading's level, move its subtree, and start a h
       (await disk("edit.org")).endsWith("The end of the file.\n* Added\n"),
     "the new heading on disk",
   );
-  // Outside an edit, the page leaves M-← to the browser, as Back.
+  // Outside an edit and off a heading's line, the page leaves M-← to the
+  // browser, as Back.
+  await putCursor("The end of the file.", 3);
   expect(await prevented("M-<left>")).toBe(false);
 });
 
@@ -1577,6 +1605,63 @@ test("org's moves and M-j go between the headings in the edit, and the tree foll
   );
   await press("C-c C-k");
   await untilEditing(false);
+});
+
+test("org's TODO, priority, date, heading, and subtree keys change the edit's text as org does", async () => {
+  await placeCursor("The relay", 2);
+  await press("e");
+  await untilEditing(true);
+  const start = await fieldValue();
+  const putAt = (part: string, offset = 0) =>
+    js(
+      `(() => { const f = ${FIELD}; const at = f.value.indexOf(${JSON.stringify(part)}) + ${offset}; f.setSelectionRange(at, at); })()`,
+    );
+  // S-→ gives the heading the first TODO word, and S-↑ a priority.
+  await press("S-<right>");
+  await press("S-<up>");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\n");
+  expect((await fieldValue()).slice(await fieldCursor())).toStartWith(
+    "e relay",
+  );
+  // C-c C-s asks for the date in the palette, and C-u C-c C-s takes it away.
+  await press("C-c C-s");
+  await until(`document.getElementById("palette").open`);
+  await type("2026-12-24");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  expect(await fieldValue()).toContain(
+    "\n** TODO [#B] The relay\nSCHEDULED: <2026-12-24 Thu>\nIt clicks",
+  );
+  await press("C-u C-c C-s");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\nIt clicks");
+  // Off a heading's line, S-← selects as in any text field.
+  await putAt("It clicks twice", 3);
+  expect(await prevented("S-<left>")).toBe(false);
+  // C-c * makes the line a child heading of the relay. Without the
+  // selection, which C-c would copy.
+  await putAt("It clicks twice", 3);
+  await press("C-c *");
+  expect(await fieldValue()).toContain("\n*** It clicks twice");
+  // M-S-→ demotes Glaze tests with all under it.
+  await putAt("* Glaze tests", 2);
+  await press("M-S-<right>");
+  expect(await fieldValue()).toContain("\n** Glaze tests\n");
+  // The relay's subtree, copied, goes in before the last heading at its level.
+  await putAt("[#B] The relay", 2);
+  await press("C-c C-x M-w");
+  expect(await echoText()).toBe("Copied the subtree");
+  await putAt("* Last heading");
+  await press("C-c C-x C-y");
+  await waitFor(
+    async () =>
+      /\n\* TODO \[#B\] The relay\n\*\* It clicks twice[^\n]*\n\* Last heading\n/.test(
+        await fieldValue(),
+      ),
+    "the pasted subtree",
+  );
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await disk("edit.org")).toBe(start);
 });
 
 test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {
@@ -2227,4 +2312,246 @@ test("C-u k erases a heading for good after the dialog's question, also in trash
     "the heading gone from trash.org",
   );
   await until(`!${section(links)}`);
+});
+
+// ---------------------------------------------------------------------------
+// The org keys in the rendered document: each writes the file at once, as
+// an accept of the edit does.
+
+const OUTLINE_FILE = `#+TITLE: Outline
+
+Text before the headings.
+* TODO Fire the kiln
+Load the shelves.
+** Check the cones
+* Glaze
+Mix the batch.
+* Last
+The end.
+`;
+const OUTLINE_KEY = "h:outline.org::*Fire the kiln";
+
+/** Writes outline.org as OUTLINE_FILE, and opens it in the document with the document's keys. */
+async function openOutline() {
+  await Bun.write(join(FOLDER, "outline.org"), OUTLINE_FILE);
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "outline.org", heading: "*Fire the kiln" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(OUTLINE_KEY)}`);
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+}
+/** Waits until outline.org on disk is `want`, with no word of the cursor in the echo area. */
+async function untilOutline(want: string, what: string) {
+  await waitFor(async () => (await disk("outline.org")) === want, what).catch(
+    async () => {
+      expect(await disk("outline.org")).toBe(want);
+    },
+  );
+  expect(await echoText()).not.toContain("cursor");
+}
+
+test("in the document, M-← and M-↓ write the file at once, two keys in a row each on the text before, and the cursor stays on its heading", async () => {
+  await openOutline();
+  await putCursor("Check the cones", 2);
+  await press("M-<left>");
+  const promoted = OUTLINE_FILE.replace(
+    "** Check the cones",
+    "* Check the cones",
+  );
+  await untilOutline(promoted, "the promoted heading on disk");
+  await untilCursor(promoted.indexOf("Check the cones") + 2);
+  // Two moves without a wait: the second runs on the text that the first wrote.
+  await putCursor("Fire the kiln", 0);
+  await press("M-<down>");
+  await press("M-<down>");
+  const moved = `#+TITLE: Outline
+
+Text before the headings.
+* Check the cones
+* Glaze
+Mix the batch.
+* TODO Fire the kiln
+Load the shelves.
+* Last
+The end.
+`;
+  await untilOutline(moved, "the subtree two places down");
+  await until(
+    `document.querySelector("#doc .org-file").textContent.indexOf("Fire the kiln") > document.querySelector("#doc .org-file").textContent.indexOf("Mix the batch")`,
+  );
+  await untilCursor(moved.indexOf("Fire the kiln"));
+  expect(await selected()).toEqual(["h:outline.org::*Fire the kiln"]);
+});
+
+test("in the document, S-→ cycles the TODO word on a heading's line, and off it the key and the file stay as they are", async () => {
+  await openOutline();
+  await putCursor("Glaze", 1);
+  await press("S-<right>");
+  const todo = OUTLINE_FILE.replace("* Glaze", "* TODO Glaze");
+  await untilOutline(todo, "the TODO word on disk");
+  await putCursor("Mix the batch", 2);
+  expect(await prevented("S-<right>")).toBe(false);
+  expect(await prevented("M-<left>")).toBe(false);
+  expect(await disk("outline.org")).toBe(todo);
+});
+
+test("in the app, M-← off a heading's line in the document is Back", async () => {
+  await openOutline();
+  await putCursor("Mix the batch", 2);
+  // A stand-in of the app's bridge, and of Back.
+  await js(
+    "window.amaApp = {}; window.backs = 0; history.back = () => { window.backs++; }",
+  );
+  try {
+    await press("M-<left>");
+    expect(await js<number>("window.backs")).toBe(1);
+  } finally {
+    await js("delete window.amaApp; delete history.back; delete window.backs");
+  }
+  expect(await disk("outline.org")).toBe(OUTLINE_FILE);
+});
+
+test("in the document, C-c C-d sets the DEADLINE from the palette, and C-c . puts a timestamp at the cursor", async () => {
+  await openOutline();
+  await putCursor("Glaze", 1);
+  await press("C-c C-d");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<boolean>(`!!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(false);
+  await type("2026-12-24");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  const deadline = OUTLINE_FILE.replace(
+    "* Glaze\n",
+    "* Glaze\nDEADLINE: <2026-12-24 Thu>\n",
+  );
+  await untilOutline(deadline, "the DEADLINE on disk");
+  await putCursor("Mix the batch", 4);
+  await press("C-c .");
+  await until(`document.getElementById("palette").open`);
+  await type("2026-12-25");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  await untilOutline(
+    deadline.replace("Mix the batch", "Mix <2026-12-25 Fri>the batch"),
+    "the timestamp on disk",
+  );
+});
+
+test("in the document, C-c C-x C-w cuts a subtree into the kill ring, and C-c C-x C-y pastes it at the cursor's line", async () => {
+  await openOutline();
+  await putCursor("Glaze", 0);
+  await press("C-c C-x C-w");
+  const cut = OUTLINE_FILE.replace("* Glaze\nMix the batch.\n", "");
+  await untilOutline(cut, "the subtree out of the file");
+  await putCursor("Fire the kiln", 0);
+  await press("C-c C-x C-y");
+  const pasted = cut.replace(
+    "* TODO Fire the kiln",
+    "* Glaze\nMix the batch.\n* TODO Fire the kiln",
+  );
+  await untilOutline(pasted, "the subtree before the kiln's heading");
+});
+
+test("in the document, M-x runs an org key at the cursor, M-← with selected text on a heading's line promotes it, and the tree has none of the keys", async () => {
+  await openOutline();
+  // Moves by the keys, which the tree's selection follows, as the palette's
+  // end puts the cursor back into the selected heading.
+  await press("C-c C-n");
+  await press("C-c C-n");
+  expect(await cursor()).toBe(OUTLINE_FILE.indexOf("Glaze"));
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("note-move-subtree-down");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  const moved = OUTLINE_FILE.replace(
+    "* Glaze\nMix the batch.\n* Last\nThe end.\n",
+    "* Last\nThe end.\n* Glaze\nMix the batch.\n",
+  );
+  await untilOutline(moved, "Glaze below Last");
+  await js(`(() => {
+    const piece = [...document.querySelectorAll("#doc [data-s]")].find((p) => p.textContent.includes("Check the cones"));
+    getSelection().setBaseAndExtent(piece.firstChild, 0, piece.firstChild, 5);
+  })()`);
+  await press("M-<left>");
+  await untilOutline(
+    moved.replace("** Check the cones", "* Check the cones"),
+    "the promoted heading",
+  );
+  // In the tree, C-c C-d neither deletes nor sets a date.
+  await press("u");
+  await until(
+    `!document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+  await press("C-c C-d");
+  expect(await echoText()).toBe("C-c C-d is undefined");
+  expect(
+    await js<boolean>(`!!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(false);
+});
+
+test("in the document, M-RET writes a new heading and opens the edit on its line, where its title gets typed", async () => {
+  await openOutline();
+  await putCursor("Glaze", 5);
+  await press("M-RET");
+  await untilEditing(true);
+  const value = await fieldValue();
+  const at = await fieldCursor();
+  expect(value.slice(value.lastIndexOf("\n", at - 1) + 1, at)).toBe("* ");
+  expect(value).toBe(await disk("outline.org"));
+  await type("Fire again");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("outline.org")).includes("\n* Fire again\n"),
+    "the new heading's title on disk",
+  );
+});
+
+test("in the document, a key while a write is on its way waits for it, and runs on the text that it wrote", async () => {
+  await openOutline();
+  // The first write of the file waits for the check's word before it goes
+  // out, and the check keeps the text that each write started from.
+  await js(`(() => {
+    const send = window.fetch;
+    window.starts = [];
+    const gate = new Promise((done) => { window.release = done; });
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith("/api/org/file") && options?.method === "POST") {
+        window.starts.push(JSON.parse(options.body).start);
+        if (window.starts.length === 1) await gate;
+      }
+      return send(url, options);
+    };
+    window.sendBack = send;
+  })()`);
+  try {
+    await putCursor("Glaze", 1);
+    await press("M-<up>");
+    await press("S-<right>");
+    // The second key waits while the first write is held.
+    expect(await js<number>("window.starts.length")).toBe(1);
+    await js("window.release()");
+    const moved = OUTLINE_FILE.replace(
+      "* TODO Fire the kiln\nLoad the shelves.\n** Check the cones\n* Glaze\nMix the batch.\n",
+      "* Glaze\nMix the batch.\n* TODO Fire the kiln\nLoad the shelves.\n** Check the cones\n",
+    );
+    await untilOutline(
+      moved.replace("* Glaze", "* TODO Glaze"),
+      "the move, and then the TODO word on the moved heading",
+    );
+    expect(await js<string[]>("window.starts")).toEqual([OUTLINE_FILE, moved]);
+  } finally {
+    await js(
+      "window.release(); window.fetch = window.sendBack; delete window.sendBack; delete window.starts; delete window.release",
+    );
+  }
 });

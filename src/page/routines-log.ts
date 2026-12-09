@@ -10,25 +10,32 @@
 // between the parts side by side, s-n and s-p between the parts stacked,
 // and a click in a part gives it the keys.
 //
-// The log book shows what the routines did, by day, newest first: of the
-// routine that the Ledger's cursor is on, of the opened routine, or with
-// none of every routine. On a phone it shows what waits for Robert first.
+// The log book shows what the routines did, by day, newest first: of
+// every routine beside the Ledger, and of the opened routine beside it; t a
+// switches the Ledger's to the routine that its cursor is on, and an opened
+// routine's to every routine. On a phone it shows what waits for Robert
+// first.
 //
 // A run's question shows its answers in place, and a script change that
-// waits shows the approver's verdict, its diff, and apply and reject. An
-// outside action of unknown outcome asks whether it happened (P8). A
-// day's quiet work is one grey line. A result has "open run", and "wrong",
-// the correction's form with its three targets (routines-forms.ts, D7). A
-// change of the routine's folder, such as "Learned" after a correction,
-// shows its diff and an undo. The entries that were new when the view
-// showed them keep their dot, while the view tells the server that Robert
-// read them.
+// waits shows the approver's verdict, its diff, and apply and reject, as a
+// tidy of memory.md that waits shows why it asks (D75). An outside action
+// of unknown outcome asks whether it happened (P8). A day's quiet work is
+// one grey line. A result has "open run", and "wrong", the correction's
+// form with its three targets (routines-forms.ts, D7). A change of the
+// routine's folder, such as "Learned" after a correction or "Tidied
+// memory", shows its diff and an undo. The entries that were new when the
+// view showed them keep their dot, while the view tells the server that
+// Robert read them.
 //
 // An entry with a diff folds it: TAB, RET, or a click on its mark shows
 // or folds it, and S-TAB shows all, or folds all when all show. An entry
 // that carries its diff, as Learned or a script change that waits, starts
 // shown; the diff of a run's or a keeper's commit starts folded, and the
 // first show fetches it, which the view keeps.
+//
+// An entry's text shows at most 6 lines. A longer one, such as a message
+// that quotes a script, gets "more…", which shows it whole, and then
+// "less"; TAB does the same on an entry without a diff.
 //
 // /routines/log, the log book's old address, which messages, the run
 // pages, the browser's history, and saved layouts name, opens the Ledger
@@ -76,11 +83,12 @@ import { highlight } from "./markdown.ts";
 import { openPalette } from "./palette.ts";
 import { dragDivider } from "./part-divider.ts";
 import {
+  answerChange,
   markAction,
   reloadRoutines,
   routineAction,
 } from "./routines-actions.ts";
-import { askCorrection } from "./routines-forms.ts";
+import { askCorrection } from "./routines-prompts.ts";
 import {
   clock,
   counts,
@@ -95,6 +103,11 @@ import {
   richHtml,
   waits,
 } from "./routines-text.ts";
+import {
+  mountTimeline,
+  type TimelineEventStore,
+  type TimelinePane,
+} from "./routines-timeline.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -104,7 +117,7 @@ const ONE_WINDOW = "(max-width: 700px)";
 /** How many diffs the log book fetches at once, each a machine command: S-TAB asks for all. */
 const DIFF_FETCHES = 4;
 
-const MARKUP = `
+const logMarkup = (hideButton: boolean) => `
 <header class="top">
   <nav class="mode-line" aria-label="Log book">
     <span class="zone">
@@ -114,6 +127,7 @@ const MARKUP = `
     <span class="spacer"></span>
     <span class="zone quiet">
       <span class="segment" id="counts"></span>
+      ${hideButton ? `<button type="button" class="segment" id="hide-log" title="Hide the log book pane" aria-label="Hide log book">×</button>` : ""}
     </span>
   </nav>
   <search class="chip-line">
@@ -165,30 +179,65 @@ function delivery(d: Delivery | undefined, error: string | undefined): string {
 }
 
 /** The part of the Routines page that has the keys. */
-type Part = "main" | "log";
+type Part = "main" | "log" | "timeline";
+
+/** Overview pane visibility persisted in localStorage across reloads and windows. */
+export interface OverviewPanes {
+  log: boolean;
+  timeline: boolean;
+}
+
+const PANES_KEY = "ama-routines-panes";
+
+export function readOverviewPanes(): OverviewPanes {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PANES_KEY) ?? "null");
+    return {
+      log: raw?.log !== false,
+      timeline: raw?.timeline !== false,
+    };
+  } catch {
+    return { log: true, timeline: true };
+  }
+}
+
+function writeOverviewPanes(panes: OverviewPanes): void {
+  try {
+    localStorage.setItem(PANES_KEY, JSON.stringify(panes));
+  } catch {
+    // Storage unavailable: pane toggle lasts for this view.
+  }
+}
 
 /**
  * What a view of the Routines page keeps over a reload, and in its window's
  * memory while the window shows another buffer: the part that has the
- * keys, and the log book's place. The page's own place is the frame's.
+ * keys, the log book's place, and (on the overview) the embedded timeline's state.
+ * The page's own place is the frame's.
  */
 interface Kept {
   part: Part;
   log: Place | undefined;
-  /** Whether the log book shows all routines, whatever the page selects. */
-  all: boolean;
+  /** Whether t a switched the log book from the page's own scope (logBook's `allFirst`). */
+  switched: boolean;
   /** The log book's filter, as typed. */
   filter: string;
+  /** Embedded timeline pane's remembered state (zoom, pan, filters, lane/item). */
+  timeline?: unknown;
 }
 
 /** What `value` keeps, from a snapshot or the untrusted sessionStorage. */
 function readKept(value: unknown): Kept {
-  const { part, log, all, filter } = (value ?? {}) as Record<string, unknown>;
+  const { part, log, switched, filter, timeline } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
   return {
-    part: part === "log" ? "log" : "main",
+    part: part === "log" || part === "timeline" ? part : "main",
     log: readPlace(log),
-    all: all === true,
+    switched: switched === true,
     filter: typeof filter === "string" ? filter : "",
+    timeline,
   };
 }
 
@@ -207,12 +256,20 @@ export interface LogBook {
 /** The keys' rules of a part: whether it has the keys, and the step to the other. */
 type PartKeys = Required<Pick<KeyPage<never>, "hasKeys" | "stepPart">>;
 
+export interface RoutinesPageOptions {
+  /** Enables the 3-pane overview layout: top-left list, top-right toggleable log book, bottom toggleable timeline. */
+  overview?: boolean;
+  /** Called whenever overview pane visibility changes (to sync mode-line toggle buttons). */
+  onPanesChange?: (panes: OverviewPanes) => void;
+}
+
 /**
- * Splits the view's root into the Routines page's two parts. The page
- * builds its own part in `main` and registers its keys there with `keys`,
- * and then builds the log book with `logBook`: the frame keeps the place of
- * the part that registered first (keyboard.ts, placeOf). `handle` is the
- * view's, for the frame.
+ * Splits the view's root into the Routines page's parts. On an opened routine
+ * it makes two parts (`main` and `log`); on the overview (`overview: true`) it
+ * builds top-left `main`, top-right toggleable `log`, and bottom toggleable
+ * `timeline`. The page builds its own part in `main` and registers its keys
+ * there with `keys`, and then builds `logBook` (and `timeline`): the frame
+ * keeps the place of the part that registered first (keyboard.ts, placeOf).
  *
  * The address's #part=log gives the log book the keys at the start, and the
  * hash goes from the window's address, so that the next view starts from
@@ -222,13 +279,25 @@ export function routinesPage(
   root: HTMLElement,
   signal: AbortSignal,
   start: ViewStart,
+  options?: RoutinesPageOptions,
 ): {
   main: HTMLElement;
   keys: PartKeys;
-  logBook(scope: string | null): LogBook;
+  logBook(scope: string | null, allFirst?: boolean): LogBook;
+  timeline(opts: {
+    events: TimelineEventStore;
+    onExpand: () => void;
+  }): TimelinePane;
+  panes(): OverviewPanes;
+  toggleLog(): boolean;
+  toggleTimeline(): boolean;
+  syncPanes(): void;
   handle: ViewHandle;
 } {
+  const overview = options?.overview === true;
   root.classList.add("routines-page");
+  if (overview) root.classList.add("routines-overview");
+
   const main = document.createElement("div");
   const divider = document.createElement("div");
   const log = document.createElement("div");
@@ -236,12 +305,40 @@ export function routinesPage(
   divider.setAttribute("role", "separator");
   divider.setAttribute("aria-label", "Resize the log book");
   log.className = "part routines routines-log";
-  root.replaceChildren(main, divider, log);
-  dragDivider(root, [main, divider, log], signal, {
-    key: "ama-routines-split",
-    share: 0.4,
-    minFirst: 480,
-  });
+
+  const topRow = overview ? document.createElement("div") : root;
+  let bottomDivider: HTMLDivElement | null = null;
+  let timelineEl: HTMLDivElement | null = null;
+
+  if (overview) {
+    topRow.className = "routines-top";
+    topRow.replaceChildren(main, divider, log);
+    bottomDivider = document.createElement("div");
+    bottomDivider.setAttribute("role", "separator");
+    bottomDivider.setAttribute("aria-label", "Resize the timeline");
+    timelineEl = document.createElement("div");
+    timelineEl.className = "part";
+    root.replaceChildren(topRow, bottomDivider, timelineEl);
+    dragDivider(topRow, [main, divider, log], signal, {
+      key: "ama-routines-split",
+      share: 0.4,
+      minFirst: 480,
+    });
+    dragDivider(root, [topRow, bottomDivider, timelineEl], signal, {
+      key: "ama-routines-timeline-split",
+      share: 0.65,
+      minFirst: 160,
+    });
+    bottomDivider.classList.add("bottom-divider");
+  } else {
+    root.replaceChildren(main, divider, log);
+    dragDivider(root, [main, divider, log], signal, {
+      key: "ama-routines-split",
+      share: 0.4,
+      minFirst: 480,
+    });
+  }
+
   // An address with a hash, as a link to /routines/log has, says which part
   // has the keys, and its log book starts afresh.
   const linked = start.address.hash !== "";
@@ -250,11 +347,25 @@ export function routinesPage(
     ? {
         part: hash.get("part") === "log" ? "log" : "main",
         log: undefined,
-        all: false,
+        switched: false,
         filter: "",
       }
     : readKept(start.saved ?? start.memory);
-  let part = kept.part;
+  let panes: OverviewPanes = overview
+    ? readOverviewPanes()
+    : { log: true, timeline: false };
+  if (overview && linked && hash.get("part") === "log" && !panes.log) {
+    panes = { ...panes, log: true };
+    writeOverviewPanes(panes);
+  }
+  let part: Part =
+    kept.part === "timeline" && (!overview || !panes.timeline)
+      ? "main"
+      : kept.part === "log" && !panes.log
+        ? "main"
+        : kept.part;
+  let lastTopPart: "main" | "log" = part === "log" ? "log" : "main";
+  let mountedTimeline: TimelinePane | null = null;
   if (linked) {
     setAddress(root, start.address.pathname);
     remember(root, kept);
@@ -263,52 +374,171 @@ export function routinesPage(
   const state = (): Kept => ({
     part,
     log: placeOf(log),
-    all: kept.all,
+    switched: kept.switched,
     filter: kept.filter,
+    ...(overview && {
+      timeline: mountedTimeline ? mountedTimeline.snapshot() : kept.timeline,
+    }),
   });
   const keep = () => remember(root, state());
   function showPart(): void {
     main.classList.toggle("inactive-part", part !== "main");
     log.classList.toggle("inactive-part", part !== "log");
+    timelineEl?.classList.toggle("inactive-part", part !== "timeline");
   }
   function setPart(next: Part): void {
+    if (next === "log" && !panes.log) return;
+    if (next === "timeline" && (!overview || !panes.timeline)) return;
+    if (next === "main" || next === "log") lastTopPart = next;
     if (next === part) return;
     part = next;
     showPart();
     keep();
   }
-  showPart();
-  // A click in a part gives it the keys, before the part's own click acts.
-  const click = { capture: true, signal };
-  main.addEventListener("click", () => setPart("main"), click);
-  log.addEventListener("click", () => setPart("log"), click);
+  function applyPanes(): void {
+    if (!overview) return;
+    const wasTimelineHidden = timelineEl?.hidden ?? false;
+    log.hidden = !panes.log;
+    divider.hidden = !panes.log;
+    topRow.classList.toggle("no-log", !panes.log);
+    if (timelineEl) timelineEl.hidden = !panes.timeline;
+    if (bottomDivider) bottomDivider.hidden = !panes.timeline;
+    root.classList.toggle("no-timeline", !panes.timeline);
+    if (
+      (part === "log" && !panes.log) ||
+      (part === "timeline" && !panes.timeline)
+    ) {
+      part = "main";
+      lastTopPart = "main";
+      showPart();
+      keep();
+    }
+    if (wasTimelineHidden && panes.timeline) {
+      mountedTimeline?.render();
+    }
+    options?.onPanesChange?.({ ...panes });
+  }
+  function toggleLog(): boolean {
+    if (!overview) return true;
+    panes = { ...panes, log: !panes.log };
+    writeOverviewPanes(panes);
+    applyPanes();
+    echo(panes.log ? "Log book shown" : "Log book hidden", false, signal);
+    return panes.log;
+  }
+  function toggleTimeline(): boolean {
+    if (!overview) return false;
+    panes = { ...panes, timeline: !panes.timeline };
+    writeOverviewPanes(panes);
+    applyPanes();
+    echo(panes.timeline ? "Timeline shown" : "Timeline hidden", false, signal);
+    return panes.timeline;
+  }
+  function syncPanes(): void {
+    if (!overview) return;
+    panes = readOverviewPanes();
+    applyPanes();
+  }
 
-  /** The log book stands right of the page's own part, or under it (routines.css). */
+  showPart();
+  applyPanes();
+
+  // A click (or pointerdown for drag/wheel) in a part gives it the keys, before the part's own click acts.
+  const capture = { capture: true, signal };
+  main.addEventListener("click", () => setPart("main"), capture);
+  log.addEventListener("click", () => setPart("log"), capture);
+  if (timelineEl) {
+    timelineEl.addEventListener(
+      "pointerdown",
+      () => setPart("timeline"),
+      capture,
+    );
+    timelineEl.addEventListener("click", () => setPart("timeline"), capture);
+  }
+
+  /** Steps keyboard focus between visible panes: top-left list, top-right log book, bottom timeline. */
   function stepPart(direction: "up" | "down" | "left" | "right"): boolean {
-    const stacked = log.offsetTop > main.offsetTop;
-    const toLog = stacked ? "down" : "right";
-    const toMain = stacked ? "up" : "left";
-    if (part === "main" && direction === toLog) setPart("log");
-    else if (part === "log" && direction === toMain) setPart("main");
-    else return false;
-    return true;
+    const stacked = panes.log && log.offsetTop > main.offsetTop;
+    if (part === "main") {
+      if (!stacked && direction === "right" && panes.log) setPart("log");
+      else if (stacked && direction === "down" && panes.log) setPart("log");
+      else if (direction === "down" && overview && panes.timeline) {
+        lastTopPart = "main";
+        setPart("timeline");
+      } else return false;
+      return true;
+    }
+    if (part === "log") {
+      if (!stacked && direction === "left") setPart("main");
+      else if (stacked && direction === "up") setPart("main");
+      else if (direction === "down" && overview && panes.timeline) {
+        lastTopPart = "log";
+        setPart("timeline");
+      } else return false;
+      return true;
+    }
+    // part === "timeline"
+    if (direction === "up") {
+      if (stacked && panes.log) setPart("log");
+      else if (lastTopPart === "log" && panes.log) setPart("log");
+      else setPart("main");
+      return true;
+    }
+    return false;
   }
 
   return {
     main,
     keys: { hasKeys: () => part === "main", stepPart },
-    logBook: (scope) => {
-      const book = mountLogBook(log, signal, scope, kept, {
+    logBook: (scope, allFirst = false) => {
+      const book = mountLogBook(log, signal, scope, allFirst, kept, {
         hasKeys: () => part === "log",
         stepPart,
         keep,
         main,
+        overview,
+        onToggleLog: toggleLog,
+        onToggleTimeline: toggleTimeline,
+        paneChecked: (name) =>
+          name === "toggle-log-book" ? panes.log : panes.timeline,
       });
       // Both parts' heads stand now.
       padUnderHead(main, signal);
       padUnderHead(log, signal);
       return book;
     },
+    timeline: ({ events, onExpand }) => {
+      if (!timelineEl) {
+        return {
+          follow: () => {},
+          changed: () => {},
+          render: () => {},
+          snapshot: () => undefined,
+        };
+      }
+      mountedTimeline = mountTimeline(timelineEl, signal, {
+        embedded: true,
+        initial: kept.timeline,
+        onSave: (tlState) => {
+          kept.timeline = tlState;
+          keep();
+        },
+        events,
+        hasKeys: () => part === "timeline",
+        stepPart,
+        onQuit: () => runPageCommand(main, "quit"),
+        onExpand,
+        onToggleLog: toggleLog,
+        onToggleTimeline: toggleTimeline,
+        paneChecked: (name) =>
+          name === "toggle-log-book" ? panes.log : panes.timeline,
+      });
+      return mountedTimeline;
+    },
+    panes: () => ({ ...panes }),
+    toggleLog,
+    toggleTimeline,
+    syncPanes,
     handle: { snapshot: state, restored: Promise.resolve() },
   };
 }
@@ -331,16 +561,25 @@ function padUnderHead(part: HTMLElement, signal: AbortSignal): void {
 
 /**
  * Builds the log book in its part, `root`, of a Routines page's view, with
- * `first` as the routine that it shows first, or null for all. `kept`
- * holds its place, its switch to all routines, and its filter, which the
- * log book changes.
+ * `first` as the routine that it follows, or null for none. With
+ * `allFirst`, as beside the Ledger, it shows every routine until t a
+ * switches it to the followed one. `kept` holds its place, that switch,
+ * and its filter, which the log book changes.
  */
 function mountLogBook(
   root: HTMLElement,
   signal: AbortSignal,
   first: string | null,
+  allFirst: boolean,
   kept: Kept,
-  part: PartKeys & { keep(): void; main: HTMLElement },
+  part: PartKeys & {
+    keep(): void;
+    main: HTMLElement;
+    overview: boolean;
+    onToggleLog(): boolean;
+    onToggleTimeline(): boolean;
+    paneChecked(name: "toggle-log-book" | "toggle-timeline"): boolean;
+  },
 ): LogBook {
   const place = kept.log;
   /**
@@ -357,11 +596,13 @@ function mountLogBook(
    * one that the log book fetches does not.
    */
   const folds = new Map<string, boolean>();
+  /** The entries whose long text shows whole ("more…"), by key, while the view lives. */
+  const opened = new Set<string>();
   /** The diffs that the view fetched, by "<routine> <commit>": a commit's diff never changes. */
   const diffs = new Map<string, Fetched>();
   /** The diffs' highlighted HTML, by their text: every render shows them again, and highlight.js is slow on a long one. */
   const highlighted = new Map<string, string>();
-  root.innerHTML = MARKUP;
+  root.innerHTML = logMarkup(part.overview);
   bindReferences(root);
   const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
   const rows = find("rows");
@@ -374,8 +615,10 @@ function mountLogBook(
   // A tab that shows again marks what it shows read (markRead).
   document.addEventListener("visibilitychange", () => render(), { signal });
 
-  /** The routine that the log book shows, or null for all: the followed one, unless the switch shows all. */
-  const shownScope = () => (kept.all ? null : followed);
+  /** Whether it shows every routine: the page's own scope, or the other one once t a switched it. */
+  const showsAll = () => allFirst !== kept.switched;
+  /** The routine that the log book shows, or null for all. */
+  const shownScope = () => (showsAll() ? null : followed);
   const scoped = () =>
     store.routines.routines.filter(
       (r) => shownScope() === null || routineKey(r) === shownScope(),
@@ -419,16 +662,10 @@ function mountLogBook(
     }));
   }
 
-  /** The answers of a script change that waits (P21). */
+  /** The answers of a script change or a tidy that waits (P21, D75). */
   function changeChoices(view: RoutineView, change: string): Choice[] {
     const send = (apply: boolean) => () =>
-      void routineAction(
-        view,
-        "answer",
-        { change, apply },
-        `${apply ? "Applied" : "Rejected"} the change of ${view.name}`,
-        signal,
-      );
+      void answerChange(view, change, apply, signal);
     return [
       { label: "apply", send: send(true) },
       { label: "reject", send: send(false) },
@@ -460,7 +697,7 @@ function mountLogBook(
     const scope = shownScope();
     const one = scope === null ? null : (shown[0] ?? null);
     find("scope").textContent = scope === null ? "all routines" : scope;
-    find("scope").title = kept.all
+    find("scope").title = showsAll()
       ? "Show the log of the selected routine only"
       : "Show the log of all routines together";
     const days = logBook(shown, narrow.matches);
@@ -495,6 +732,7 @@ function mountLogBook(
     rows.innerHTML =
       html ||
       `<p class="empty">${lines.length && kept.filter.trim() ? `No entry matches “${esc(kept.filter.trim())}”.` : scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
+    markLong();
     updateSelection();
     // A filter hides entries, which stay unread until it goes.
     if (!kept.filter.trim()) markRead(shown);
@@ -525,7 +763,7 @@ function mountLogBook(
           null)
         : null;
     const cost = spent === null ? "" : dollars(spent);
-    return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt">${foldMark(line)}${textOf(entry, view)}${diffHtml(line)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
+    return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt"><span class="body${opened.has(line.key) ? " open" : ""}">${foldMark(line)}${textOf(entry, view)}</span>${diffHtml(line)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
   }
 
   /** The diff of an entry: the text that it carries, the commit whose diff the log book fetches, or none. */
@@ -612,7 +850,7 @@ function mountLogBook(
     const text =
       line.kind === "quiet"
         ? `quiet ${quietText(line.quiet)}`
-        : `${whoOf(line.entry)} ${plainText(textOf(line.entry, line.view))}`;
+        : `${whoOf(line.entry)} ${plainText(textOf(line.entry, line.view))}${line.entry.kind === "change" ? ` ${line.entry.files.join(" ")}` : ""}`;
     return `${line.view.name} ${text}`;
   }
 
@@ -662,11 +900,15 @@ function mountLogBook(
       case "ended":
         return `<b>Ended:</b> ${esc(entry.reason)}. Give it a new by: and turn it on to start it again.`;
       case "change": {
+        const commit = `<span class="dim">commit ${esc(entry.commit)}</span>`;
+        // A tidy's text is its summary, such as "52 → 31 lines. …" (D75).
+        if (entry.by === "tidy")
+          return `<b>Tidied memory:</b> ${esc(entry.text ?? entry.files.join(", "))} ${commit}`;
         const files = entry.files.map((f) => `<code>${esc(f)}</code>`);
         // A Learned entry's text is its title.
         const text =
           entry.text && entry.by !== "correction" ? `: ${esc(entry.text)}` : "";
-        return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} <span class="dim">commit ${esc(entry.commit)}</span>`;
+        return `${entry.by === "correction" ? "<b>Learned:</b> " : "Changed "}${files.join(", ")}${text} ${commit}`;
       }
       case "undone":
         return `Undid run ${entry.run}'s change of <code>${esc(entry.file)}</code>, and made it a request.`;
@@ -674,15 +916,21 @@ function mountLogBook(
         const change = view.changes.find((c) => c.id === entry.change);
         // The machine keeps only the newest changes beside those that wait
         // (readChanges), so an old entry's change may be gone.
+        const state = !change
+          ? ""
+          : change.state === "dropped"
+            ? ` <span class="dim">dropped: memory.md changed before your answer</span>`
+            : change.state !== "asks"
+              ? ` <span class="dim">${change.state}</span>`
+              : "";
+        // No approver decides a tidy (D75): it says why it asks you.
+        if (change?.tidy)
+          return `<b>Asks to tidy <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)} Why it asks: ${esc(change.tidy.why)}${change.tidy.flagged.length ? ` Flagged: ${change.tidy.flagged.map((l) => `<code>${esc(l)}</code>`).join(", ")}` : ""}${state}`;
         const approver = !change
           ? ""
           : change.approver
             ? ` The approver (${esc(change.approver.model)}) said ${change.approver.yes ? "yes" : "no"}: ${esc(change.approver.reason)}`
             : " No approver answered.";
-        const state =
-          change && change.state !== "asks"
-            ? ` <span class="dim">${change.state}</span>`
-            : "";
         return `<b>Asks to change <code>${esc(entry.file)}</code>:</b> ${esc(entry.reason)}${approver}${state}`;
       }
       case "unknown":
@@ -839,6 +1087,42 @@ function mountLogBook(
     startFetches();
   }
 
+  /**
+   * Gives each entry whose text overflows its 6 lines "more…", and each
+   * opened one "less". It measures, so a log book that is not shown gets
+   * its buttons at its next render.
+   */
+  function markLong(): void {
+    const long = [...rows.querySelectorAll<HTMLElement>(".entry .body")].filter(
+      (body) =>
+        body.classList.contains("open") ||
+        body.scrollHeight > body.clientHeight + 1,
+    );
+    for (const body of long) {
+      const open = body.classList.contains("open");
+      body.classList.toggle("clipped", !open);
+      body.insertAdjacentHTML(
+        "afterend",
+        `<button type="button" class="seg more" data-act="more" title="${open ? "Show the first lines only" : "Show the whole text"} (TAB)">${open ? "less" : "more…"}</button>`,
+      );
+    }
+  }
+
+  /** Whether the entry's text is longer than its 6 lines (markLong). */
+  function isLong(line: LogLine): boolean {
+    return !!rows.querySelector(
+      `.entry[data-key="${CSS.escape(line.key)}"] [data-act="more"]`,
+    );
+  }
+
+  /** Shows the entry's whole text, or its first lines again. */
+  function toggleLong(line: LogLine): void {
+    if (!opened.delete(line.key)) opened.add(line.key);
+    render();
+    // Also a fold, which may leave the entry above the view.
+    reveal();
+  }
+
   /** Shows the entry's diff, fetched once, or folds it. */
   function toggleDiff(line: LogLine): void {
     const diff = diffOf(line);
@@ -892,7 +1176,7 @@ function mountLogBook(
 
   /** Switches the log book between the followed routine and all routines. */
   function switchAll(): void {
-    kept.all = !kept.all;
+    kept.switched = !kept.switched;
     // The other scope starts at its top, as another routine's does (follow).
     select(undefined);
     root.scrollTop = 0;
@@ -947,7 +1231,9 @@ function mountLogBook(
     "toggle-fold": () => {
       const line = selectedLine();
       if (line && diffOf(line)) toggleDiff(line);
-      else echo("Only an entry with a diff folds", false, signal);
+      else if (line && isLong(line)) toggleLong(line);
+      else
+        echo("Only an entry with a diff or a long text folds", false, signal);
     },
     "toggle-fold-all": () => toggleDiffs(),
     "answer-entry": () => answer(),
@@ -955,6 +1241,16 @@ function mountLogBook(
     "undo-change": () => void undo(),
     search: () => filterBox.select(),
     "toggle-all-routines": switchAll,
+    "toggle-log-book": () => {
+      if (part.overview) part.onToggleLog();
+      else echo("Only the Routines overview toggles panes", false, signal);
+    },
+    "toggle-timeline": () => {
+      if (part.overview) part.onToggleTimeline();
+      else
+        echo("Only the Routines overview has the timeline pane", false, signal);
+    },
+    "show-timeline": () => go(root, "/routines/timeline"),
     reload: () => void reloadRoutines(signal),
     // As the page's own q: from an opened routine to the Ledger.
     quit: () => runPageCommand(part.main, "quit"),
@@ -980,6 +1276,11 @@ function mountLogBook(
       items: "#rows .entry[data-key]",
       hasKeys: part.hasKeys,
       stepPart: part.stepPart,
+      checked: (name) =>
+        part.overview &&
+        (name === "toggle-log-book" || name === "toggle-timeline")
+          ? part.paneChecked(name)
+          : undefined,
       // onSelect runs before the selection changes.
       onSelect: () => queueMicrotask(part.keep),
     },
@@ -994,7 +1295,7 @@ function mountLogBook(
       const row = target.closest<HTMLElement>(".entry");
       if (!row?.dataset.key) return;
       select(row.dataset.key);
-      reveal(false);
+      reveal(!target.closest(".diff"));
       part.keep();
       const line = selectedLine();
       const button = target.closest<HTMLElement>("button");
@@ -1004,6 +1305,7 @@ function mountLogBook(
       else if (button.dataset.act === "open-run") openRun(line);
       else if (button.dataset.act === "wrong-result") wrong(line);
       else if (button.dataset.act === "undo-change") void undo(line);
+      else if (button.dataset.act === "more") toggleLong(line);
     },
     { signal },
   );
@@ -1020,6 +1322,9 @@ function mountLogBook(
     { signal },
   );
   find("scope").addEventListener("click", switchAll, { signal });
+  root
+    .querySelector("#hide-log")
+    ?.addEventListener("click", () => part.onToggleLog(), { signal });
 
   // A click on an entry's fold mark, after the click above selected it.
   rows.addEventListener(
@@ -1046,7 +1351,7 @@ function mountLogBook(
       // Another routine's log book starts at its top.
       followed = key;
       // While it shows all routines, the log book only notes the routine.
-      if (kept.all) return;
+      if (showsAll()) return;
       select(undefined);
       root.scrollTop = 0;
       render();

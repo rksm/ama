@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_SANDBOX,
+  durationMs,
   missingLimits,
   type RoutineChange,
   type RoutineForm,
@@ -27,6 +28,7 @@ import {
   VERDICTS,
   type Verdict,
   withChange,
+  workspaceProblem,
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ROUTINE_PROFILE } from "../profiles.ts";
@@ -190,7 +192,7 @@ export async function createRoutine(
   repo: string,
   name: string,
   env: Env,
-  text = UNWRITTEN,
+  text = unwrittenText(),
 ): Promise<string> {
   const dir = routineDir(repo, name);
   if (existsSync(dir)) throw new Error(`the routine ${name} exists`);
@@ -226,8 +228,34 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
     .sort();
 }
 
-/** A new routine's ROUTINE.md until its keeper writes it. */
-const UNWRITTEN = "---\nevery: 1h\n---\n\nWhat a run of this routine does.\n";
+/**
+ * A new routine's ROUTINE.md until its keeper writes it, with the workspace
+ * that Robert started it in (D79), or none.
+ */
+export function unwrittenText(workspace: string | null = null): string {
+  const line = workspace === null ? "" : `${workspaceLine(workspace)}\n`;
+  return `---\nevery: 1h\n${line}---\n\nWhat a run of this routine does.\n`;
+}
+
+/** ROUTINE.md's line of the workspace `name` (D79), quoted as YAML needs. */
+function workspaceLine(name: string): string {
+  return `workspace: ${yamlText(name)}`;
+}
+
+/**
+ * `text` as a YAML value: as it is where YAML reads it back so, else quoted.
+ * Text with `#`, `'`, or `"` is quoted too, so that COMMENT still finds a
+ * comment after it on its line.
+ */
+function yamlText(text: string): string {
+  if (/[#'"]/.test(text)) return JSON.stringify(text);
+  try {
+    const read = Bun.YAML.parse(`k: ${text}`) as { k?: unknown } | null;
+    if (read?.k === text) return text;
+  } catch {}
+  // JSON's string is one of YAML's double-quoted ones.
+  return JSON.stringify(text);
+}
 
 /** What ama makes a routine from without a keeper (`ama routine create` with a schedule). */
 export interface FreshRoutine {
@@ -240,6 +268,8 @@ export interface FreshRoutine {
   by: string | null;
   /** What a run does: the file's instructions. */
   task: string;
+  /** The workspace that groups it on the Ledger (D79), or null for none. */
+  workspace: string | null;
   /** The runs' profile, model, and effort, or null for the routine's default. */
   profile: string | null;
   model: string | null;
@@ -295,6 +325,7 @@ export function freshRoutineText(given: FreshRoutine, now: number): string {
     `  runs-per-day: ${given.runsPerDay}`,
     `  dollars-per-week: ${given.dollarsPerWeek}`,
     `  dollars-per-run: ${given.dollarsPerRun}`,
+    given.workspace !== null && workspaceLine(given.workspace),
   ].filter(Boolean);
   const text = `---
 ${settings.join("\n")}
@@ -347,6 +378,33 @@ function busiestDay(settings: RoutineSettings, now: number): number {
           .length,
     ),
   );
+}
+
+/** A workspace's name as ROUTINE.md has it (D79), trimmed, or null for none or one that is no name. */
+function workspaceIn(value: unknown): string | null {
+  return typeof value === "string" && workspaceProblem(value) === null
+    ? value.trim()
+    : null;
+}
+
+/**
+ * The workspace that ROUTINE.md's `text` names (D79), also when another of
+ * its settings is wrong, so that a broken routine stays in its workspace on
+ * the Ledger. Null without the line, for a line that is no name, and for
+ * settings that are no YAML.
+ */
+export function routineWorkspace(text: string | null): string | null {
+  const lines = text?.split("\n") ?? [];
+  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (lines[0]?.trim() !== "---" || end < 0) return null;
+  try {
+    const data = Bun.YAML.parse(lines.slice(1, end).join("\n"));
+    return typeof data === "object" && data !== null && !Array.isArray(data)
+      ? workspaceIn((data as Record<string, unknown>).workspace)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A routine's settings and instructions, or why its file does not parse. */
@@ -570,6 +628,8 @@ export function routineForm(
     limits,
     sandbox: entry.sandbox,
     domains: entry.domains,
+    // parseRoutine took it, so it is a name.
+    workspace: workspaceIn(data.workspace),
   };
 }
 
@@ -623,6 +683,11 @@ export function withRoutineChange(text: string, change: RoutineChange): string {
   }
   for (const key of ["profile", "model", "effort"] as const)
     if (before[key] !== want[key]) set(["run", key], want[key]);
+  if (before.workspace !== want.workspace)
+    set(
+      ["workspace"],
+      want.workspace === null ? null : yamlText(want.workspace),
+    );
   for (const limit of Object.keys(change.limits ?? {}) as RoutineLimit[])
     if (before.limits[limit] !== want.limits[limit])
       set(
@@ -1121,10 +1186,17 @@ function readSettings(data: unknown, at: At): RoutineSettings {
           );
         settings.keep[k as Verdict] = duration(v, at(key, k), k);
       }
+    } else if (key === "workspace") {
+      // Only the Ledger reads it (D79): settings hold no workspace.
+      const problem =
+        typeof value === "string"
+          ? workspaceProblem(value)
+          : `workspace must be a name, in quotes where YAML reads another value, not ${JSON.stringify(value)}`;
+      if (problem) throw new LineError(line, problem);
     } else {
       throw new LineError(
         line,
-        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, or keep`,
+        `no setting ${key}: use every, cron, late, tz, once, by, gate, run, may, tell, budget, keep, or workspace`,
       );
     }
   }
@@ -1241,23 +1313,16 @@ function map(value: unknown, at: () => number): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-const UNITS: Record<string, number> = {
-  s: 1000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-};
-
-/** A duration such as 30s, 5m, 2h, or 14d, in ms. */
+/** A duration of a setting in ms, or throws with the line. */
 function duration(value: unknown, line: number, key: string): number {
-  const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
-  if (!m?.[1] || !m[2]) {
+  const ms = durationMs(value);
+  if (ms === null) {
     throw new LineError(
       line,
       `${key} must be a duration such as 5m, 2h, or 14d, not ${JSON.stringify(value)}`,
     );
   }
-  return Number(m[1]) * (UNITS[m[2]] ?? 0);
+  return ms;
 }
 
 function positive(value: unknown, line: number, key: string): number {

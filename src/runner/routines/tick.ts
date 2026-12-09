@@ -16,6 +16,10 @@
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
 //
+// After every routine and the digest, it tidies the memory.md of the first
+// routine whose tidy is due (tickTidy, tidy.ts): a call that may take
+// minutes holds up no check, and holds up the next tick once at most.
+//
 // The tick's log (ROUTINES.org, "The tick's log") says what it did for each
 // routine, one line each: the log book's entries that it wrote, such as a
 // run's end or a message, its check, why events wait, a run that started,
@@ -36,6 +40,7 @@
 import { existsSync, fstatSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { readConfig } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
   type CheckLine,
@@ -51,7 +56,7 @@ import {
   routineNameError,
   runMachine,
 } from "../../view/routines.ts";
-import type { Env } from "../paths.ts";
+import { configFile, type Env } from "../paths.ts";
 import { writeWhole } from "../record.ts";
 import { failureText, runCheck } from "./check.ts";
 import {
@@ -78,7 +83,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { keeperHolds } from "./keeper.ts";
+import { uncommitted } from "./git.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import {
   finishMove,
@@ -108,6 +113,7 @@ import {
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
+import { dueTidy, type TidyResult, tidyMemory } from "./tidy.ts";
 
 /** The most events that the triage gets per routine and tick (P24). */
 export const TRIAGE_PER_TICK = 20;
@@ -193,7 +199,8 @@ export async function tick(
   }
   // lessismore: the tick says nothing of a folder with a bad name, which
   // ama routine list names. Revisit when Robert misses one.
-  for (const name of (await routineNames(m)).names) {
+  const { names } = await routineNames(m);
+  for (const name of names) {
     try {
       started.push(...(await tickRoutine(m, name, seams)));
     } catch (err) {
@@ -208,7 +215,50 @@ export async function tick(
     say(m.env, line, true);
     started.push(line);
   });
+  for (const name of names) {
+    try {
+      const result = await tickTidy(m, name, seams);
+      if (!result) continue;
+      const line = `${name}: ${result.text}`;
+      say(m.env, line, result.outcome === "failed");
+      if (result.outcome === "failed") started.push(line);
+      // One call per tick, so the next tick comes within minutes; another
+      // routine's due tidy waits for it.
+      break;
+    } catch (err) {
+      const line = `${name}: the tidy of memory.md: ${errorMessage(err)}`;
+      say(m.env, line, true);
+      started.push(line);
+    }
+  }
   return started;
+}
+
+/**
+ * Tidies the routine's memory.md when its tidy is due (dueTidy), and
+ * returns how it ended, or null when none was due. The call runs without
+ * the routine's lock.
+ *
+ * lessismore: `ama routine tidy` during the tick's call starts a second
+ * call, and the later of the two finds memory.md changed or files a second
+ * waiting tidy, which drops the first. Revisit when a tidy's call costs
+ * more than a cent.
+ */
+export async function tickTidy(
+  m: Machine,
+  name: string,
+  seams: Seams = SEAMS,
+  now = Date.now(),
+): Promise<TidyResult | null> {
+  const ctx = routineContext(m, name);
+  const read = await withLock(ctx.state, async () => {
+    const record = await readRoutineRecord(ctx.state);
+    if (!record || (await readMove(ctx.state))) return null;
+    const { settings } = await readRoutineAtHead(m.repo, name, ctx.env);
+    const due = await dueTidy(ctx, record, settings?.tz ?? null, now);
+    return typeof due === "string" ? null : due;
+  });
+  return read && tidyMemory(ctx, read, seams.tidier(ctx), seams.tell, now);
 }
 
 /**
@@ -760,14 +810,28 @@ async function tickOn(
     );
   }
 
-  // lessismore: reads every run's file at each tick of a routine with
-  // keep. Revisit when a routine has thousands of runs.
-  if (Object.keys(settings.keep).length > 0) {
+  // The routine's keep wins over the machine's for each verdict it names
+  // (D81). lessismore: reads every run's file at each tick of a routine
+  // with keep. Revisit when a routine has thousands of runs.
+  const keep = { ...machineKeep(ctx.env), ...settings.keep };
+  if (Object.keys(keep).length > 0) {
     // The agents of the runs from before a move stay on their machine.
     const own = (await readRuns(ctx.state, Infinity)).filter(
       (r) => runMachine(record, r.n) === null,
     );
-    await forgetOldRuns(ctx, settings, own, now);
+    await forgetOldRuns(ctx, keep, own, now);
+  }
+}
+
+/**
+ * The machine's routines.keep, or none while config.yaml does not read:
+ * then no run is forgotten, rather than by a rule that Robert did not set.
+ */
+function machineKeep(env: Env): RoutineSettings["keep"] {
+  try {
+    return readConfig(configFile(env)).routines.keep;
+  } catch {
+    return {};
   }
 }
 
@@ -801,11 +865,42 @@ async function whyWait(
   if (!first) return null;
   if (!batchOver(record, settings, now) && !deadlineWaits(record))
     return `the batch until ${clockOf(first.at + settings.gate.batch)}`;
-  // No run starts by itself while the keeper is open: it edits the folder,
-  // and ama counts each change in the folder at a run's end as the run's
-  // (commitRun).
-  if (await keeperHolds(ctx, record, seams)) return "its keeper is open";
+  if (await changesHold(ctx, record, seams))
+    return "its folder has changes that are not committed";
   return null;
+}
+
+/**
+ * Whether the routine's folder has changes that are not committed, such as
+ * the keeper's work, during which no run starts by itself: ama counts each
+ * change in the folder at a run's end as the run's (commitRun). An open
+ * keeper that committed its work holds nothing. It tells Robert once per
+ * wait why the events wait; a wait ends when a run takes the events, so the
+ * first waiting event names it, and the caller writes the record.
+ *
+ * lessismore: the keeper or Robert can still edit the folder while a run
+ * is open, and that run's end takes the edit. Revisit when that happens
+ * in use: a run would then work on a copy of the folder.
+ */
+async function changesHold(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  seams: Seams,
+): Promise<boolean> {
+  const repo = join(ctx.folder, "..");
+  const files = await uncommitted(repo, ctx.name, ctx.env);
+  if (files.length === 0) return false;
+  const wait = record.waiting[0]?.id ?? null;
+  // The record's name is older than the rule: it held while the keeper was open.
+  if (record.keeperTold !== wait) {
+    const most = 5;
+    const named = files.slice(0, most).join(", ");
+    const more = files.length > most ? `, and ${files.length - most} more` : "";
+    const text = `${ctx.name}'s events wait while its folder has changes that are not committed (${named}${more}): no run starts until they are committed with ama routine commit ${ctx.name}, or undone.`;
+    await seams.tell(ctx, { why: "tell", text, run: null });
+    record.keeperTold = wait;
+  }
+  return true;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

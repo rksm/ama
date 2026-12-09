@@ -17,14 +17,14 @@ const parse = (query: string) =>
 
 test("the query reads the machine, the search, and the cursor", () => {
   expect(parse("")).toEqual({
-    query: { machine: "all", search: "", before: null },
+    query: { machine: "all", search: "", runs: false, before: null },
     errors: [],
   });
   const cursor = { closedAt: 1_700_000_000_000, id: "4f9c-a1" };
   expect(
-    parse(`machine=agent-1&search=Review&before=${cursorText(cursor)}`),
+    parse(`machine=agent-1&search=Review&runs=1&before=${cursorText(cursor)}`),
   ).toEqual({
-    query: { machine: "agent-1", search: "Review", before: cursor },
+    query: { machine: "agent-1", search: "Review", runs: true, before: cursor },
     errors: [],
   });
   expect(parse("machine=d8f90e").errors).toEqual([]);
@@ -32,7 +32,7 @@ test("the query reads the machine, the search, and the cursor", () => {
 
 test("a bad query names each problem", () => {
   expect(parse("machine=tuxedo&sort=new&search=a&search=b").errors).toEqual([
-    'unknown parameter "sort"; use machine, search, before',
+    'unknown parameter "sort"; use machine, search, runs, before',
     'give "search" only once',
     'no machine "tuxedo"; the machines are storm, agent-1',
   ]);

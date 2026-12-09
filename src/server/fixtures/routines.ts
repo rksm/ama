@@ -3,7 +3,9 @@
 // that the dashboard follows, and none on the others until a move brings
 // one there. Its actions change the routines in memory and write a "you"
 // line into the log book, as the machine's commands will, so a check sees
-// the page follow them. It reaches no machine.
+// the page follow them. Its tidy of memory.md drops the lines that say
+// "(as of" and the lines that repeat one above, in place of a model's call.
+// It reaches no machine.
 
 import {
   fixtureEvents,
@@ -15,12 +17,15 @@ import {
   formChanges,
   type LogEntry,
   type RemovedRoutine,
+  type RoutineRecord,
   type RoutineView,
   routineApprover,
   routineState,
+  TIDY_DEFAULT,
   withChange,
   type YouAction,
 } from "../../view/routines.ts";
+import { parseDuration } from "../../view/waits.ts";
 import type { Target } from "../machine.ts";
 import type { RoutinesBackend } from "../routines.ts";
 
@@ -61,20 +66,23 @@ export function fixtureRoutinesBackend(
 
   /** Writes Robert's line into the log book and computes the state again. */
   function did(view: RoutineView, action: YouAction, text: string): void {
-    const at = Date.now();
     const entry: LogEntry = {
-      at,
+      at: Date.now(),
       routine: view.name,
       kind: "you",
       action,
       text,
     };
     view.log = [...view.log, entry];
+    restate(view);
+  }
+
+  function restate(view: RoutineView): void {
     const open = view.runs.find((r) => r.n === view.record?.openRun);
     view.state = routineState(
       view.record,
       view.settings,
-      at,
+      Date.now(),
       open?.verdict ?? null,
       view.changes.filter((c) => c.state === "asks").length +
         view.unknown.length,
@@ -238,6 +246,11 @@ export function fixtureRoutinesBackend(
       );
       if (!asked) throw new Error(`no change ${change} waits`);
       asked.state = apply ? "applied" : "rejected";
+      // An applied tidy lands as the tick's tidy does.
+      if (apply && asked.tidy) {
+        view.memory = afterDiff(asked.diff);
+        tidyLanded(view, asked.reason, asked.diff);
+      }
       did(
         view,
         "mark",
@@ -256,7 +269,15 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "start", name, args: [routine] });
       const off = views.find((v) => !v.record);
       if (target.id !== first || !off) throw new Error("no machine for it");
-      views.push({ ...structuredClone(off), name, folder: `${name}/` });
+      const { workspace } = routine;
+      const made = structuredClone(off);
+      views.push({
+        ...made,
+        name,
+        folder: `${name}/`,
+        workspace,
+        form: made.form && { ...made.form, workspace },
+      });
       return { keeper: routine.schedule ? null : `${name}-keeper` };
     },
     keeper: async (target, name) => {
@@ -304,6 +325,7 @@ export function fixtureRoutinesBackend(
       if (!view.form) throw new Error(`${name}'s ROUTINE.md does not parse`);
       const before = view.form;
       view.form = withChange(before, change);
+      view.workspace = view.form.workspace;
       view.sandbox = {
         ...view.sandbox,
         sandbox: view.form.sandbox,
@@ -385,6 +407,97 @@ export function fixtureRoutinesBackend(
       did(view, "move", `Moved in from ${target.label} in 7a3c9e1.`);
       machine(to).views.push(view);
     },
+    // As the machine: at once, also on manual and with an unchanged file,
+    // but not while a run is open or without a memory.md.
+    tidy: async (target, name) => {
+      sent.push({ action: "tidy", name, args: [] });
+      const view = find(target, name);
+      const record = view.record as RoutineRecord;
+      if (record.openRun !== null)
+        throw new Error(
+          `run ${record.openRun} of ${name} is open: tidy after it`,
+        );
+      if (!view.memory?.trim())
+        throw new Error(`${name}'s memory.md is empty or missing`);
+      const at = Date.now();
+      const lines = view.memory.trimEnd().split("\n");
+      const keeps = lines.map((_, i) => keepsLine(lines, i));
+      const kept = lines.filter((_, i) => keeps[i]);
+      record.tidied = { at, blob: `${at.toString(16)}0000` };
+      view.tidyDue = tidyDueOf(record);
+      if (kept.length === lines.length)
+        return {
+          outcome: "unchanged",
+          text: `${name}'s memory.md needs no tidy: it stays as it is.`,
+        };
+      const after = `${kept.join("\n")}\n`;
+      const summary = `${lines.length} → ${kept.length} lines. Dropped what aged and what repeated.`;
+      const diff = [
+        "--- a/memory.md",
+        "+++ b/memory.md",
+        `@@ -1,${lines.length} +1,${kept.length} @@`,
+        ...lines.map((line, i) => `${keeps[i] ? " " : "-"}${line}`),
+        "",
+      ].join("\n");
+      if ((record.tidy ?? TIDY_DEFAULT).mode === "ask") {
+        const id = `t-${at}-${view.changes.length}`;
+        view.changes.push({
+          id,
+          run: null,
+          file: "memory.md",
+          reason: summary,
+          diff,
+          at,
+          approver: null,
+          state: "asks",
+          commit: null,
+          tidy: {
+            why: "Its mode is ask.",
+            flagged: [],
+            base: record.tidied.blob,
+          },
+        });
+        view.log = [
+          ...view.log,
+          {
+            at,
+            routine: name,
+            kind: "asks",
+            change: id,
+            file: "memory.md",
+            reason: summary,
+          },
+        ];
+        restate(view);
+        return {
+          outcome: "asks",
+          text: `The tidy of ${name}'s memory.md waits for you: ${summary}`,
+        };
+      }
+      view.memory = after;
+      tidyLanded(view, summary, diff);
+      restate(view);
+      return {
+        outcome: "committed",
+        text: `Tidied ${name}'s memory.md: ${summary}`,
+      };
+    },
+    memory: async (target, name, change) => {
+      sent.push({ action: "memory", name, args: [change] });
+      const view = find(target, name);
+      const record = view.record as RoutineRecord;
+      record.tidy = { ...(record.tidy ?? TIDY_DEFAULT), ...change };
+      view.tidyDue = tidyDueOf(record);
+      // As the machine's ama routine memory logs it, in fewer words.
+      const { mode, schedule } = record.tidy;
+      const when =
+        schedule === "manual"
+          ? "only on your word"
+          : "every" in schedule
+            ? `every ${schedule.every}`
+            : `at ${schedule.cron.join(" and ")}`;
+      did(view, "memory", `The tidy of memory.md: ${mode}, ${when}.`);
+    },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });
       const view = find(target, name);
@@ -394,4 +507,55 @@ export function fixtureRoutinesBackend(
       did(view, "mark", `marked ${key} as ${done ? "done" : "not-done"}`);
     },
   };
+}
+
+/**
+ * Whether the stand-in's tidy keeps line `i` of memory.md: a blank line, or
+ * one that says no "(as of", which it takes as aged, and repeats no line
+ * above it.
+ */
+function keepsLine(lines: string[], i: number): boolean {
+  const line = lines[i] ?? "";
+  if (!line.trim()) return true;
+  return !line.includes("(as of") && lines.indexOf(line) === i;
+}
+
+/** The file after a diff of the whole file: its context and its added lines. */
+function afterDiff(diff: string): string {
+  const body = diff.split("\n").filter((l) => !/^(---|\+\+\+|@@) /.test(l));
+  return `${body
+    .filter((l) => l.startsWith(" ") || l.startsWith("+"))
+    .map((l) => l.slice(1))
+    .join("\n")}\n`;
+}
+
+/** A tidy that landed: its commit in the log book, with its diff and its summary. */
+function tidyLanded(view: RoutineView, summary: string, diff: string): void {
+  const at = Date.now();
+  // memory.md changed, so a tidy that waits read an older file.
+  for (const c of view.changes)
+    if (c.tidy && c.state === "asks") c.state = "dropped";
+  view.log = [
+    ...view.log,
+    {
+      at,
+      routine: view.name,
+      kind: "change",
+      by: "tidy",
+      run: null,
+      files: ["memory.md"],
+      commit: at.toString(16).slice(-7),
+      text: summary,
+      diff,
+    },
+  ];
+}
+
+/** When the next tidy is due after the last one, with a made-up next time for cron lines, which the machine reckons. */
+function tidyDueOf(record: RoutineRecord): number | null {
+  const { schedule } = record.tidy ?? TIDY_DEFAULT;
+  if (schedule === "manual") return null;
+  if ("cron" in schedule) return Date.now() + 86_400_000;
+  const from = record.tidied?.at ?? record.createdAt;
+  return from + (parseDuration(schedule.every) ?? 0);
 }

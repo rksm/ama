@@ -48,6 +48,7 @@ const KIND_SECTION: Record<BufferKind, string> = {
   stats: "Pages",
   quota: "Pages",
   routines: "Pages",
+  "routines-timeline": "Pages",
   routine: "Pages",
   search: "Pages",
   notes: "Pages",
@@ -99,6 +100,14 @@ export function openBufferMenu(
       {
         label: "Routines",
         detail: "The routines' Ledger and their log book",
+        chip: page,
+      },
+    ],
+    [
+      "/routines/timeline",
+      {
+        label: "Routines timeline",
+        detail: "Past activations, watch checks, and upcoming schedules",
         chip: page,
       },
     ],

@@ -35,6 +35,7 @@ import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
 import { approverOfRoutine, decideChanges } from "./change.ts";
 import {
+  MEMORY,
   NOTES,
   ROUTINE_FILE,
   RUN_WRITABLE_ENTRIES,
@@ -60,6 +61,7 @@ import {
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
+import { dropWaitingTidies } from "./tidy.ts";
 
 /** The workspace of every routine's runs. */
 export const WORKSPACE = ROUTINES_WORKSPACE;
@@ -732,9 +734,11 @@ function writable(routine: string, path: string): boolean {
  * the run changed nothing that stays.
  *
  * lessismore: every change in the working folder counts as the run's, also
- * one that Robert or the keeper left uncommitted (`ama routine commit`): a
- * script change becomes a request with its diff, and a memory.md change
- * goes into the run's commit. Revisit when the keeper edits while runs are open.
+ * one that Robert or the keeper made while the run was open (`ama routine
+ * commit`): a script change becomes a request with its diff, and a
+ * memory.md change goes into the run's commit. No run starts by itself on
+ * a folder with such changes (tick.ts, changesHold). Revisit when the
+ * keeper edits while runs are open.
  */
 export async function commitRun(
   ctx: RoutineContext,
@@ -792,6 +796,9 @@ export async function commitRun(
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
   const { commit } = await commitStaged(repo, kept, message, ctx.env);
   if (!commit) return { commit: null, log };
+  // A tidy that waits read the memory.md before this commit (D75).
+  if (kept.includes(join(name, MEMORY)))
+    await dropWaitingTidies(ctx.state, `run ${run.n} changed memory.md`);
   // After Robert's correction, what the run changed is what it learned.
   log.push({
     at: now,
@@ -888,18 +895,18 @@ async function removeInside(root: string, path: string): Promise<void> {
 }
 
 /**
- * Forgets the agents of closed runs after the time that the routine's keep
- * names for their verdict (D24). The run's file and its line stay.
+ * Forgets the agents of closed runs after the time that `keep` names for
+ * their verdict (D24, D81). The run's file and its line stay.
  */
 export async function forgetOldRuns(
   ctx: RoutineContext,
-  settings: RoutineSettings,
+  keeps: RoutineSettings["keep"],
   runs: RoutineRun[],
   now: number,
 ): Promise<number[]> {
   const forgotten: number[] = [];
   for (const run of runs) {
-    const keep = run.verdict ? settings.keep[run.verdict] : undefined;
+    const keep = run.verdict ? keeps[run.verdict] : undefined;
     if (keep === undefined || run.forgotten !== null || run.endedAt === null)
       continue;
     if (now < run.endedAt + keep || run.verdict === "needs-you") continue;

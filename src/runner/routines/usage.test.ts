@@ -91,16 +91,19 @@ test("the cost since the first call, by kind, and of the last 7 days", () => {
     model: "claude-opus-5-5",
     output: 1000,
   };
-  const cost = routineCost([...lines, approver], snapshot, now);
+  // A tidy of memory.md counts apart, and toward the week's dollars.
+  const tidy: UsageLine = { ...approver, approver: undefined, tidy: true };
+  const cost = routineCost([...lines, approver, tidy], snapshot, now);
   expect(cost.since).toBe(now - 8 * DAY);
   // 1000 input and 100 output, and the old run's 9000 input.
   expect(cost.dollars.run).toBeCloseTo(0.0075 + 0.045);
   // Fable and Luna have no price.
   expect(cost.dollars.triage).toBe(0);
   expect(cost.dollars.approver).toBeCloseTo(0.025);
+  expect(cost.dollars.tidy).toBeCloseTo(0.025);
   expect(cost.triageCalls).toBe(2);
   expect(cost.unpriced).toEqual(["claude-fable-5-2", "gpt-6-luna"]);
-  expect(cost.week).toBeCloseTo(0.0075 + 0.025);
+  expect(cost.week).toBeCloseTo(0.0075 + 0.025 + 0.025);
   expect(cost.weekUnpriced).toEqual(["claude-fable-5-2", "gpt-6-luna"]);
   expect(routineCost([], snapshot, now).since).toBeNull();
 });

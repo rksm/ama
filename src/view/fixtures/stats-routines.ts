@@ -5,11 +5,12 @@
 
 import type { Verdict } from "../routines.ts";
 import type { Mark, RoutineStatsJson } from "../stats-routines.ts";
-import { fixtureRoutines } from "./routines.ts";
+import { fixtureRoutines, TIDY_DOLLARS } from "./routines.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
 
 /** What a made-up routine does each day. */
 interface Plan {
@@ -184,6 +185,12 @@ export function fixtureRoutineStats(
       const at = start + random() * DAY;
       for (let e = 0; e < dropped; e++) if (at < now) rows.events.push([at, 0]);
     }
+    // A tidy of memory.md each week back from the last, of the routines that
+    // tidied (fixtures/routines.ts).
+    const tidied = view.record?.tidied;
+    if (tidied)
+      for (let at = tidied.at; at > now - plan.days * DAY; at -= WEEK)
+        rows.calls.push([at, "tidy", "claude-sonnet-5-5", TIDY_DOLLARS]);
     if (view.name === "mail-filer") {
       rows.marks.push([now - 3 * DAY, "undo"]);
       rows.calls.push([now - 3 * DAY, "approver", "claude-haiku-5-5", 0.004]);

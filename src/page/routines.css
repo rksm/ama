@@ -15,7 +15,22 @@
   display: flex;
   overflow: hidden;
 }
-.routines-page > .part {
+.routines-page.routines-overview {
+  flex-direction: column;
+}
+.routines-top {
+  display: flex;
+  flex: 3 1 0;
+  min-height: min(160px, 40%);
+  min-width: 0;
+  overflow: hidden;
+}
+.routines-page.no-timeline > .routines-top {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.routines-page > .part,
+.routines-top > .part {
   flex: 2 1 0;
   min-width: 120px;
   min-height: 0;
@@ -25,35 +40,62 @@
 /* An item that the keys select scrolls into view above the echo area,
    which floats over the part's bottom, in main's padding. The padding at
    the top, the sticky head's height, is routines-log.ts's. */
-.routines-page > .part {
+.routines-page > .part,
+.routines-top > .part {
   scroll-padding-bottom: 48px;
 }
-.routines-page > .part:first-child {
+.routines-page > .part:first-child,
+.routines-top > .part:first-child {
   min-width: 480px;
 }
-.routines-page > .routines-log {
+.routines-top.no-log > .part:first-child {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.routines-page > .routines-log,
+.routines-top > .routines-log {
   flex-grow: 3;
 }
-.routines-page > .part-divider {
+.routines-page > .part-divider,
+.routines-top > .part-divider {
   position: relative;
   flex: none;
   margin-right: -3px;
 }
+.routines-page > .bottom-divider {
+  margin-right: 0;
+  margin-bottom: -3px;
+}
+.routines-page > .routines-timeline.embedded {
+  flex: 2 1 0;
+  min-width: 0;
+  min-height: min(160px, 35%);
+  overflow: hidden;
+  scroll-padding-bottom: 0;
+}
+.routines-page .part[hidden],
+.routines-page .part-divider[hidden] {
+  display: none;
+}
 @container (max-width: 1099px) {
-  .routines-page {
+  .routines-page:not(.routines-overview),
+  .routines-top {
     flex-direction: column;
   }
   .routines-page > .part,
-  .routines-page > .part:first-child {
+  .routines-page > .part:first-child,
+  .routines-top > .part,
+  .routines-top > .part:first-child {
     min-width: 0;
     min-height: min(120px, 40%);
   }
-  .routines-page > .part-divider {
+  .routines-page > .part-divider,
+  .routines-top > .part-divider {
     margin-right: 0;
     margin-bottom: -3px;
   }
 }
-.routines-page > .inactive-part {
+.routines-page .inactive-part {
   --selected-bar: var(--dim);
 }
 
@@ -153,12 +195,6 @@
   .silent-note {
     color: var(--working);
   }
-  .notice.mode-silent {
-    color: var(--working);
-  }
-  .notice.mode-paused {
-    color: var(--dim);
-  }
   .trial {
     margin-left: 0.5ch;
     color: var(--progress);
@@ -173,22 +209,23 @@
   .over {
     color: var(--needs);
   }
-  /* The states' counts wrap in a narrow part, as on a phone. */
+  /* The states' counts wrap as text in a narrow part, as on a phone. */
   #states {
-    flex-wrap: wrap;
+    display: block;
     height: auto;
-    min-height: 36px;
+    padding-block: 5px;
+    line-height: 22px;
     white-space: normal;
   }
-  #states .st-broken {
+  :is(#states, .ws .counts) .st-broken {
     color: var(--blocked);
     font-weight: 600;
   }
-  #states :is(.st-asks, .st-late, .st-waiting) {
+  :is(#states, .ws .counts) :is(.st-asks, .st-late, .st-waiting) {
     color: var(--needs);
     font-weight: 600;
   }
-  #states .st-silent {
+  :is(#states, .ws .counts) .st-silent {
     color: var(--working);
     font-weight: 600;
   }
@@ -234,6 +271,70 @@
   .routine .line3:empty {
     display: none;
   }
+  /* A workspace's heading (D79), a row that folds its routines, as an
+     opened routine's section heading: the fold's mark, the name, the
+     machines, and ⋯, then the counts by state, the week's dollars, and the
+     runs today. */
+  .ws {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 2ch;
+    margin-top: 14px;
+    padding: 6px 2ch 4px;
+    border-bottom: 1px solid var(--edge);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .ws:first-child {
+    margin-top: 4px;
+  }
+  .ws:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .ws .name {
+    font: 600 15px / 22px var(--prose);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ws small {
+    margin-left: 0.5ch;
+    color: var(--dim);
+    font: 400 13px var(--mono);
+  }
+  .ws[aria-expanded="false"] .name b {
+    color: var(--dim);
+  }
+  .ws .fold {
+    display: inline-block;
+    width: 2ch;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+  .ws .ws-menu {
+    justify-self: end;
+    padding: 0 1ch;
+    border: 1px solid var(--edge);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px / 18px var(--mono);
+    cursor: pointer;
+  }
+  .ws .ws-menu:hover,
+  .ws .ws-menu[aria-expanded="true"] {
+    background: var(--sel);
+  }
+  .ws .counts {
+    color: var(--dim);
+  }
+  .ws .cost {
+    color: var(--dim);
+    text-align: right;
+    white-space: nowrap;
+  }
+
   /* The week's funnel as a bar: new events, those that passed, the runs. */
   .fbar {
     display: block;
@@ -256,55 +357,264 @@
     background: var(--working);
   }
 
-  /* An opened routine. The open run comes first, and is the one block
-     that the page raises: its tint and bar are the state's colour, and
-     what the run asks is the page's largest text. */
+  /* An opened routine (routines-open.ts). */
+  .mode-line .badges {
+    gap: 0.4ch;
+  }
+  .mode-line .badges .dim {
+    color: var(--ml-dim);
+    font-weight: 400;
+  }
+
+  /* "Now": a block per thing that needs Robert, under the tiles.
+     Its bar and tint are the state's colour, and what a run asks is the
+     page's largest text. */
   .now {
-    margin: 12px 2ch;
-    padding: 10px 1.5ch 11px;
-    border: 1px solid var(--hdr-sep);
-    border-left: 4px solid var(--working);
-    border-radius: 3px;
+    margin: 10px 2ch 0;
+    padding: 8px 1.5ch 10px;
+    border-left: 3px solid var(--working);
+    border-radius: 0 3px 3px 0;
     background: color-mix(in oklab, var(--working) 7%, transparent);
   }
   .now.needs {
     border-left-color: var(--needs);
-    background: color-mix(in oklab, var(--needs) 9%, transparent);
+    background: color-mix(in oklab, var(--needs) 8%, transparent);
+  }
+  .now.blocked {
+    border-left-color: var(--blocked);
+    background: color-mix(in oklab, var(--blocked) 7%, transparent);
+  }
+  .now.quiet {
+    border-left-color: var(--edge);
+    background: var(--code);
+  }
+  .now.mode-silent {
+    border-left-color: var(--working);
+  }
+  .now.selected {
+    background-image: linear-gradient(
+      color-mix(in oklab, var(--sel) 70%, transparent),
+      color-mix(in oklab, var(--sel) 70%, transparent)
+    );
   }
   .now p {
     margin: 0;
   }
-  .now-head {
-    font: 13px / 20px var(--mono);
+  .now-label {
+    font: 600 12px / 18px var(--mono);
+    color: var(--working);
   }
-  .now.needs .now-head b {
+  .now.needs .now-label {
     color: var(--needs);
   }
-  .now-say {
+  .now.blocked .now-label {
+    color: var(--blocked);
+  }
+  .now.quiet .now-label {
+    color: var(--dim);
+  }
+  .now.mode-silent .now-label {
+    color: var(--working);
+  }
+  .now .now-q {
+    max-width: 46em;
+    margin: 4px 0 2px;
+    font: 500 20px / 28px var(--prose);
+  }
+  .now-text {
     max-width: 72ch;
-    padding: 3px 0 1px;
-    font: 16px / 24px var(--prose);
+    padding: 2px 0;
+    font: 14px / 21px var(--prose);
   }
-  .now-acts {
-    padding-top: 8px;
+  .now-sub {
+    padding-top: 4px;
+    color: var(--dim);
+    font: 13px / 19px var(--prose);
   }
-  /* The setup: a row per question. A value in a box opens "Change
-     routine" at its field, a pill flips at once, and plain text is a fact. */
-  .setup .note {
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  /* A section's head: a small label and a rule, its note on the right. */
+  .section {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 5px 6px;
+    gap: 2px 1.5ch;
+    margin: 18px 2ch 2px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--rule);
+    font: 600 12px / 19px var(--prose);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dim);
   }
-  .setup .plain {
-    padding: 1px 0.5ch;
-    font: 13px / 20px var(--mono);
+  .section small {
+    margin-left: auto;
+    font: 12px / 19px var(--mono);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .section kbd {
+    font-size: 11px;
+  }
+
+  /* The setup, and Access's rows: a name, the value (data in Iosevka,
+     prose in Ama Sans) with a short line under it, and what RET does,
+     which shows on the selected row and under the pointer. */
+  .setup {
+    display: grid;
+    grid-template-columns: 11ch minmax(0, 1fr) auto;
+    gap: 0 1.5ch;
+    align-items: baseline;
+    padding: 4px 2ch 5px;
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    font: 14px / 21px var(--mono);
+    cursor: pointer;
+  }
+  .setup:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .setup .k {
+    color: var(--dim);
+  }
+  .setup .v {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .setup .v.prose {
+    font: 14px / 21px var(--prose);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .setup .v small {
+    display: block;
+    color: var(--dim);
+    font: 13px / 19px var(--prose);
+  }
+  .setup .ret {
+    color: var(--dim);
+    font-size: 12px;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .setup.selected .ret,
+  .setup:hover .ret {
+    visibility: visible;
+  }
+  .setup code {
+    font-size: 13px;
+  }
+
+  /* The tiles that head an opened routine: three cards in a row, two or
+     one a row in a narrow part. Each is a button that a click acts on. */
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(22ch, 1fr));
+    gap: 8px;
+    margin: 12px 2ch 4px;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 1.5ch 10px;
+    border: 1px solid var(--hdr-sep);
+    border-radius: 4px;
+    background: var(--hdr);
     color: var(--text);
+    font: 13px / 19px var(--mono);
+    text-align: left;
+    cursor: pointer;
   }
-  .setup .say {
-    flex: 1 1 30ch;
-    padding-left: 0.5ch;
-    font: 13px / 20px var(--prose);
+  .tile:hover {
+    border-color: var(--edge);
+  }
+  .tile-label {
+    color: var(--dim);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .tile-value {
+    font: 600 17px / 24px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .tile-sub {
+    color: var(--dim);
+  }
+  .tile .over {
+    color: var(--needs);
+  }
+  /* A tile's bar: the budget's use of its weekly limit, or the funnel's
+     three parts side by side, each as wide as its share of the three
+     counts but at least 4% (routines-open.ts, tiles). */
+  .tile .bar {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .tile .bar i {
+    flex: 0 0 auto;
+    background: var(--done);
+  }
+  .tile .bar.over i {
+    background: var(--needs);
+  }
+  .tile .bar.parts i {
+    flex: 1 1 0;
+    min-width: 4%;
+  }
+  .tile .bar i.new {
+    background: var(--edge);
+  }
+  .tile .bar i.passed {
+    background: var(--working);
+  }
+  .tile .bar i.ran {
+    background: var(--done);
+  }
+
+  /* A section's heading, a row that folds the section: larger than the
+     heads of its parts, with the fold's mark. */
+  .section.heading {
+    margin-top: 22px;
+    padding: 2px 0 4px;
+    border-bottom-color: var(--edge);
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .section.heading small {
+    color: var(--dim);
+    font-weight: 400;
+  }
+  .section.heading:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .section.heading[aria-expanded="false"] {
+    color: var(--dim);
+  }
+
+  /* A file of the Files section, which RET opens. */
+  .file {
+    padding: 3px 2ch;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .file:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
   }
   .seg {
     display: inline-flex;
@@ -334,51 +644,17 @@
     border: 0;
     padding: 0;
   }
-  .switch {
-    padding: 1px 1ch;
-    font: 600 13px / 20px var(--mono);
-    color: var(--dim);
-    background: var(--bg);
-    border: 1px solid var(--edge);
-    border-radius: 11px;
-    cursor: pointer;
-  }
-  .switch.on {
-    color: var(--bg);
-    background: var(--progress);
-    border-color: var(--progress);
-  }
-  .switch.on kbd {
-    color: inherit;
-    border-color: currentColor;
-  }
-  /* A command without a key, such as the approver's pick or rename until Robert binds one. */
-  :is(.switch, .seg, .mode-line) kbd:empty {
+  /* A command without a key, such as rename until Robert binds one. */
+  :is(.seg, .mode-line, .section) kbd:empty {
     display: none;
   }
-  .section {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 1.5ch;
-    margin: 16px 0 0;
-    padding: 5px 2ch;
-    font: 600 15px / 22px var(--prose);
-    background: var(--hdr);
-    border-block: 1px solid var(--hdr-sep);
-  }
-  .section .what {
-    font: 400 13px / 20px var(--mono);
-    color: var(--dim-raised);
-  }
   .stage,
-  .check,
-  .fact {
+  .check {
     display: grid;
     gap: 0 2ch;
     align-items: baseline;
     padding: 5px 2ch;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
   }
   .stage {
     grid-template-columns: 14ch 7ch minmax(0, 1fr);
@@ -387,8 +663,7 @@
     font-weight: 600;
     text-align: right;
   }
-  .stage .note,
-  .fact .note {
+  .stage .note {
     color: var(--dim);
     font-size: 13px;
   }
@@ -415,6 +690,10 @@
   .check.run .what {
     width: auto;
   }
+  /* What a run did is prose; its time, verdict, and cost are data. */
+  .run .txt {
+    font: 14px / 21px var(--prose);
+  }
   .run .what.bad {
     color: var(--blocked);
   }
@@ -424,17 +703,17 @@
   /* What the events wait for, in the colours of the Ledger's third line:
      plain for the normal course, .asks for what holds them. */
   .wait-note {
-    margin: 8px 2ch;
+    margin: 6px 2ch;
     color: var(--dim);
-    font-size: 13px;
+    font: 13px / 19px var(--prose);
   }
   /* An event, which TAB or a click opens, with the fold's mark as the
-     stats page's rows have it, and the line under an open one that names
+     stats page's rows and a section's heading have it, and the line under an open one that names
      the run that it woke. */
   .event {
     cursor: pointer;
   }
-  .event .fold {
+  :is(.event, .heading) .fold {
     display: inline-block;
     width: 2ch;
     color: var(--dim);
@@ -451,14 +730,12 @@
   .event-line {
     cursor: auto;
   }
-  .fact {
-    grid-template-columns: 11ch minmax(0, 1fr);
-  }
-  .fact .name {
-    font-family: var(--prose);
-  }
-  :is(.fact, .entry) code {
+  :is(.now, .entry) code {
     font-size: 12px;
+  }
+  /* The lines of memory.md that a tidy flagged as instructions to a model (D75). */
+  .flagged {
+    border-left: 3px solid var(--needs);
   }
   .memory,
   .diff,
@@ -470,6 +747,10 @@
     background: var(--code);
     border-radius: 3px;
     white-space: pre-wrap;
+  }
+  /* memory.md in the Files section, under its tidy. */
+  main > .memory {
+    margin: 6px 2ch;
   }
 
   /* The log book: the entries by day, newest first. */
@@ -532,6 +813,37 @@
     display: block;
     margin-top: 4px;
   }
+  /* An entry's text shows 6 lines, and "more…" the rest (markLong). */
+  .entry .body {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .entry .body:not(.open) {
+    max-height: 6lh;
+    overflow: hidden;
+  }
+  .entry .body.clipped {
+    mask-image: linear-gradient(to bottom, #000 65%, transparent);
+  }
+  .entry .more {
+    margin-top: 2px;
+  }
+}
+
+/* A narrow opened routine: a setup row's name sits over its value, and
+   the hint of RET goes. */
+@scope (.routine-open) {
+  @container (max-width: 440px) {
+    .setup {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .setup .ret {
+      display: none;
+    }
+    .check.run {
+      grid-template-columns: max-content max-content minmax(0, 1fr) auto;
+    }
+  }
 }
 
 /* The log book's filter: how many entries match, and its clear button,
@@ -573,276 +885,4 @@
       grid-column: 4;
     }
   }
-}
-
-/* The forms of the Routines pages (routines-forms.ts): "Start routine" and a
-   result's correction. They live in the page's body, outside the roots. */
-.routine-form :is(input[type="text"], select, textarea) {
-  display: block;
-  width: 100%;
-  margin: 4px 0 8px;
-  font: inherit;
-}
-.routine-form textarea {
-  resize: vertical;
-}
-.routine-form label.check {
-  display: block;
-}
-.routine-form [data-hint] {
-  margin-top: -4px;
-}
-.routine-form .agent-fields {
-  margin: 4px 0 0 3ch;
-}
-/* "Start routine": a grid of labels and their fields. The labels and the
-   values are in the mono face, as the page's chrome. What explains is in
-   the prose face: a hint under its field, a warning where its constraint
-   holds, and above the buttons the sentence that reads back what Start
-   does. No field has a placeholder. */
-#routine-start-dialog {
-  width: min(680px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  padding: 16px 20px;
-}
-#routine-start-dialog > form > strong {
-  display: block;
-  margin-bottom: 14px;
-  font: 600 16px / 1 var(--prose);
-}
-.rs-grid {
-  display: grid;
-  grid-template-columns: 9ch minmax(0, 1fr);
-  align-items: baseline;
-  gap: 14px 2ch;
-  min-width: 0;
-  margin: 0 0 14px;
-  padding: 0;
-  border: 0;
-}
-.rs-grid > :is(label, span) {
-  color: var(--dim);
-}
-/* What only a routine from a schedule takes (showStart). */
-fieldset.rs-grid:disabled {
-  display: none;
-}
-.rs-grid :is(input[type="text"], select, textarea) {
-  margin: 0;
-}
-.rs-grid textarea {
-  font: 15px / 22px var(--prose);
-}
-.rs-line {
-  display: flex;
-  align-items: baseline;
-  gap: 1ch;
-}
-.rs-line > :is(input, .rs-under) {
-  flex: 1 1 0;
-  min-width: 0;
-}
-/* The machine beside the name, and a schedule's count of runs. */
-.rs-with,
-.rs-note {
-  flex: none;
-  color: var(--dim);
-  white-space: nowrap;
-}
-#routine-start-dialog .rs-with select {
-  display: inline-block;
-  width: auto;
-  margin-left: 0.5ch;
-}
-/* A field of a row with its name under it, as "model" and "runs a day". */
-.rs-under > span {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--dim);
-}
-:is(.rs-hint, .rs-warn) {
-  max-width: 64ch;
-  margin: 5px 0 0;
-  font: 13.5px / 19px var(--prose);
-}
-.rs-hint {
-  color: var(--dim);
-}
-.rs-warn {
-  color: var(--needs);
-}
-.rs-warn + .check {
-  margin-top: 6px;
-}
-.rs-grid .check + .check {
-  margin-top: 2px;
-}
-/* A schedule to fill in with a click, and the way past a warning. */
-#routine-start-dialog .rs-hint button {
-  padding: 0 0.6ch;
-  font: 13px / 19px var(--mono);
-  color: var(--text);
-  background: var(--inline);
-  border: 0;
-  border-radius: 3px;
-  cursor: pointer;
-}
-#routine-start-dialog .rs-warn button {
-  margin-left: 0.5ch;
-  font: 13px / 19px var(--mono);
-}
-/* The schedule in words, under its field, and the helper that builds it
-   (schedule-helper.ts): a panel in the form's flow, so it hides nothing.
-   A week is a strip of seven days, with the weekend set apart. */
-.rs-says {
-  margin: 5px 0 0;
-  font: 14px / 20px var(--prose);
-}
-.rs-says:empty {
-  display: none;
-}
-#routine-start-dialog :is(.rs-pick, .rs-helper button) {
-  flex: none;
-  padding: 1px 1ch;
-  font: 13px / 20px var(--mono);
-  color: var(--text);
-  background: var(--hdr);
-  border: 1px solid var(--hdr-sep);
-  border-radius: 3px;
-  cursor: pointer;
-}
-#routine-start-dialog .rs-pick[aria-expanded="true"] {
-  background: var(--sel);
-}
-.rs-helper {
-  margin-top: 8px;
-  padding: 10px 1.25ch 9px;
-  border: 1px solid var(--hdr-sep);
-  border-radius: 3px;
-}
-.rs-helper[hidden] {
-  display: none;
-}
-.sh-modes,
-.sh-days {
-  display: flex;
-}
-.sh-modes {
-  margin-bottom: 10px;
-}
-.sh-rule {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 1ch;
-  margin-top: 6px;
-  font: 13px / 20px var(--mono);
-}
-/* The two kinds and the week's days: joined strips, dim until chosen. */
-#routine-start-dialog :is(.sh-modes, .sh-days) button {
-  border-radius: 0;
-  color: var(--dim);
-}
-#routine-start-dialog .sh-days button {
-  min-width: 5ch;
-  background: transparent;
-}
-#routine-start-dialog :is(.sh-modes, .sh-days) button + button {
-  border-left: 0;
-}
-/* The weekend, set apart. */
-#routine-start-dialog .sh-days button:nth-child(6) {
-  margin-left: 6px;
-  border-left: 1px solid var(--hdr-sep);
-}
-#routine-start-dialog .sh-modes button[aria-checked="true"] {
-  color: var(--text);
-  background: var(--sel);
-}
-#routine-start-dialog .sh-days button[aria-pressed="true"] {
-  color: var(--bg);
-  background: var(--focus);
-  border-color: var(--focus);
-  font-weight: 600;
-}
-#routine-start-dialog .rs-helper button:is(.sh-x, .sh-drop) {
-  color: var(--dim);
-}
-.sh-x {
-  margin-left: -4px;
-}
-.sh-drop {
-  margin-left: auto;
-}
-.sh-at,
-.sh-note {
-  color: var(--dim);
-}
-.sh-note {
-  font-family: var(--prose);
-}
-.sh-times {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.rs-helper :is(input, select) {
-  width: auto;
-  margin: 0;
-  font: 13px / 20px var(--mono);
-}
-.rs-helper input[type="number"] {
-  width: 7ch;
-}
-#routine-start-dialog
-  :is(.rs-hint, .rs-warn, [data-hosts], [data-new])[hidden] {
-  display: none;
-}
-#routine-start-dialog [data-hosts] {
-  margin-top: 6px;
-}
-.rs-readback {
-  max-width: 70ch;
-  margin: 0 0 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-  font: 15px / 22px var(--prose);
-}
-/* Why the routine did not start (showRefusal). */
-#routine-start-dialog [data-refusal] {
-  margin: 0 0 10px;
-  font: 15px / 22px var(--prose);
-  color: var(--blocked);
-}
-#routine-start-dialog button.primary {
-  color: var(--bg);
-  background: var(--working);
-  border-color: var(--working);
-}
-#routine-start-dialog button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--working) 85%, var(--text));
-}
-@media (max-width: 560px) {
-  #routine-start-dialog {
-    padding: 12px;
-  }
-  .rs-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-  }
-  .rs-grid > div {
-    margin-bottom: 10px;
-  }
-  .rs-line {
-    flex-wrap: wrap;
-  }
-  .rs-line > .rs-under {
-    flex-basis: 40%;
-  }
-}
-.routine-form fieldset:has(input[value="new"]:not(:checked)) .agent-fields {
-  display: none;
 }

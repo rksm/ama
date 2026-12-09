@@ -25,13 +25,15 @@ export const closedApiPath = (
 export const CLOSED_GROUPS = ["day", "week", "workspace"] as const;
 export type ClosedGroup = (typeof CLOSED_GROUPS)[number];
 
-export const CLOSED_PARAMS = ["machine", "search", "before"] as const;
+export const CLOSED_PARAMS = ["machine", "search", "runs", "before"] as const;
 
 export interface ClosedQuery {
   /** "all", or a machine's ID or label. */
   machine: string;
   /** Text to find, ignoring case, in the work, next step, name, workspace, cwd, and labels. */
   search: string;
+  /** Whether the list holds the agents of routines' runs, which it leaves out by default (runs=1). */
+  runs: boolean;
   /** The page starts after this place in the list, or with the newest entry when null. */
   before: Cursor | null;
 }
@@ -63,8 +65,12 @@ export function parseClosedQuery(
   const query: ClosedQuery = {
     machine,
     search: params.get("search") ?? "",
+    runs: params.get("runs") === "1",
     before: null,
   };
+  const runs = params.get("runs");
+  if (runs !== null && runs !== "1" && runs !== "0")
+    errors.push(`runs must be 1 or 0, not "${runs}"`);
   const before = params.get("before");
   if (before !== null) {
     const [, closedAt = "", id = ""] = /^(\d+)_(.+)$/.exec(before) ?? [];

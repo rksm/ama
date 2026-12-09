@@ -9,8 +9,12 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
 
 ## What you read and write
 
-- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first. `every:` or `cron:` (clock times, in the zone `tz:`, with `late:` for how late a missed time may still run) say when the routine checks. A routine has one of them or neither, never both; `late:` goes only with `cron:`. A once routine (`once: true`, with its deadline in `by:`) ends after your run unless your verdict is `quiet`. An event with a `deadline` field means that its deadline came before a run ended it: this is its last run, whatever your verdict.
-- `memory.md` is what earlier runs learned. Read it before you act, and add a rule to it when you learn one.
+- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first. `every:` or `cron:` (clock times, in the zone `tz:`, with `late:` for how late a missed time may still run) say when the routine checks. A routine has one of them or neither, never both; `late:` goes only with `cron:`. A once routine (`once: true`, with its deadline in `by:`) ends after your run unless your verdict is `quiet`. An event with a `deadline` field means that its deadline came before a run ended it: this is its last run, whatever your verdict. `workspace:` groups the routine on Robert's Ledger: the line is his, so keep it as it is.
+- `memory.md` is what earlier runs learned. Read it before you act, and add a rule to it when you learn one. Keep it short and true:
+  - When your events show that a line no longer holds, correct or remove it. Change a rule in place, and add no second one.
+  - Mark a fact that ages with "(as of DATE)", such as "(as of 2026-12-09)".
+  - Mark a rule from Robert's words with "(Robert, DATE)", also the rule that you write after his correction.
+  - Now and then ama tidies `memory.md`: it merges and shortens lines. It never changes a line of Robert's without asking him.
 - Never ask Robert whether you may run a command or read a file, and never end a run with `needs-you` for that: run it. Where a command needs his word, your harness asks him by itself, and your run waits for his answer.
 - On Claude Code that can be every shell command but `ama routine …` and the commands of `may.run` in `ROUTINE.md`. So read, list, and search the files of your folder there with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A harness without such tools, such as Codex, uses the shell.
 - You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the scripts `watch` and `listen`.

@@ -1,7 +1,7 @@
 // What the Routines pages say about a routine, without DOM code
 // (ROUTINES.org, "The pages"): the trigger, the week's funnel
-// and cost, the next check, the log book's days, and what waits for Robert
-// and what is new. The Ledger (routines.ts), the opened routine
+// and cost, the next check, the tidy of memory.md, the log book's days, and
+// what waits for Robert and what is new. The Ledger (routines.ts), the opened routine
 // (routines-open.ts), the log book (routines-log.ts), the overview, and a
 // run's conversation page (routines-run.ts) share them.
 
@@ -9,6 +9,7 @@ import type { RoutinesJson } from "../server/routines.ts";
 import type { RichText, Span } from "../view/rich-text.ts";
 import {
   dayOf,
+  folderChanges,
   isPaused,
   isSilent,
   type LogEntry,
@@ -19,10 +20,13 @@ import {
   type RoutineView,
   routineKey,
   runMachine,
+  TIDY_DEFAULT,
+  type TidySetting,
   waitNote,
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
 import { matchesWords } from "./keys.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -86,15 +90,15 @@ export function batchNote(view: RoutineView, now: number): string | null {
  * What the events that wait wait for, as the opened routine's Events say
  * it, or null when none waits. A limit and the pause hold them all (tick.ts,
  * steps 5 and 7). Else those that passed wait for the batch, the open run,
- * the open keeper (`keeperOpen`), or the next tick, which starts a run, and
- * those that wait for the triage get it at the next tick. `held` says that
- * a limit, the open keeper, or a run's question holds them, which the
- * pages mark as the Ledger marks a routine that waits or asks.
+ * the folder's changes that are not committed (`folderChanges`), or the
+ * next tick, which starts a run, and those that wait for the triage get it
+ * at the next tick. `held` says that a limit, such changes, or a run's
+ * question holds them, which the pages mark as the Ledger marks a routine
+ * that waits or asks.
  */
 export function waitsFor(
   view: RoutineView,
   now: number,
-  keeperOpen: boolean,
 ): { text: string; held: boolean } | null {
   const r = view.record;
   const n = (r?.waiting.length ?? 0) + (r?.pending.length ?? 0);
@@ -112,7 +116,7 @@ export function waitsFor(
     };
   const asks =
     view.runs.find((run) => run.n === r.openRun)?.verdict === "needs-you";
-  const keeper = r.openRun === null && keeperOpen;
+  const changes = r.openRun === null && folderChanges(view).length > 0;
   const batch = batchNote(view, now);
   const passed = !r.waiting.length
     ? ""
@@ -120,8 +124,8 @@ export function waitsFor(
       `${events(r.waiting.length)} for ${
         r.openRun !== null
           ? `the end of run ${r.openRun}${asks ? ", which asks you" : ""}`
-          : keeper
-            ? "the keeper to close"
+          : changes
+            ? "its folder's changes to be committed"
             : "the next tick"
       }`);
   const triage = r.pending.length
@@ -129,7 +133,7 @@ export function waitsFor(
     : "";
   return {
     text: [passed, triage].filter(Boolean).join("; "),
-    held: r.waiting.length > 0 && !batch && (asks || keeper),
+    held: r.waiting.length > 0 && !batch && (asks || changes),
   };
 }
 
@@ -148,15 +152,14 @@ export function dayTitle(day: string, now: number): string {
 }
 
 /**
- * When a routine checks: "every 5 min", its first cron line and how many
- * more it has, or "pushed events". A view from a machine whose ama
- * predates `cron` has none.
+ * When a routine checks: "every 5 min", its cron lines in words, such as
+ * "Mon to Fri at 7am; Sat and Sun at 9am", or "pushed events". A view
+ * from a machine whose ama predates `cron` has none.
  */
 export function schedule(s: RoutineSettings): string {
   if (s.every !== null) return `every ${span(s.every)}`;
-  const [first, ...more] = s.cron ?? [];
-  if (first === undefined) return "pushed events";
-  return `cron ${first}${more.length ? ` +${more.length}` : ""}`;
+  if (!s.cron?.length) return "pushed events";
+  return scheduleSays(s.cron.join("; ")).replace(/\.$/, "");
 }
 
 /** The next cron times of a routine in its zone, such as "Wed 9 Dec 07:00, Thu 07:00 (Europe/Berlin)", or "". */
@@ -322,21 +325,21 @@ export function routineFiles(view: RoutineView): string[] {
 
 /**
  * The dollars of all of a routine's calls of the last 7 days (its runs',
- * its triage's, and its approver's, as its weekly limit counts them), with
- * a "?" when a model has no price, and the title that says why.
+ * its triage's, its approver's, and its tidy's, as its weekly limit counts
+ * them), with a "?" when a model has no price, and the title that says why.
  */
 export function weekCost(view: RoutineView): { text: string; title: string } {
   const { week, weekUnpriced } = view.cost;
   return {
     text: `${dollars(week)}${weekUnpriced.length ? "?" : ""}`,
-    title: `All calls of the last 7 days: runs, triage, and approver${unknownNote(weekUnpriced)}`,
+    title: `All calls of the last 7 days: runs, triage, approver, and tidy${unknownNote(weekUnpriced)}`,
   };
 }
 
 /**
  * What a routine's calls cost since its first, such as "$4.20 since 6 Dec
- * in 31 runs and 120 triage calls, of which $0.31 triage", or null before
- * its first call.
+ * in 31 runs and 120 triage calls, of which $0.31 triage and $0.02 tidy",
+ * or null before its first call.
  */
 export function totalLine(view: RoutineView): string | null {
   const { since, dollars: by, triageCalls, unpriced } = view.cost;
@@ -351,12 +354,13 @@ export function totalLine(view: RoutineView): string | null {
   const parts = [
     by.triage ? `${dollars(by.triage)} triage` : "",
     by.approver ? `${dollars(by.approver)} approver` : "",
+    by.tidy ? `${dollars(by.tidy)} tidy` : "",
   ].filter(Boolean);
   const day = new Date(since).toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
   });
-  return `${dollars(by.run + by.triage + by.approver)} since ${day} in ${counts.join(" and ")}${parts.length ? `, of which ${parts.join(" and ")}` : ""}${unknownNote(unpriced)}`;
+  return `${dollars(by.run + by.triage + by.approver + by.tidy)} since ${day} in ${counts.join(" and ")}${parts.length ? `, of which ${parts.join(" and ")}` : ""}${unknownNote(unpriced)}`;
 }
 
 /** What a cost leaves out: the calls of the models without a price. */
@@ -389,6 +393,52 @@ export function next(view: RoutineView, now: number): string {
       : "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);
+}
+
+/**
+ * A routine's tidy of memory.md (D75): Robert's setting, else the
+ * default, also from a machine whose ama predates the tidy.
+ */
+export const tidyOf = (view: RoutineView): TidySetting =>
+  view.record?.tidy ?? TIDY_DEFAULT;
+
+/** When a tidy is due, in words: "every 7 d", its cron lines in words, or "only on your word". */
+export function tidySchedule(schedule: TidySetting["schedule"]): string {
+  if (schedule === "manual") return "only on your word";
+  // The interval as Robert typed it, such as 36h, which span() would round.
+  if ("every" in schedule)
+    return `every${schedule.every.replace(/(\d+)([smhd])/g, (_, n, unit) => ` ${n} ${unit === "m" ? "min" : unit}`)}`;
+  return scheduleSays(schedule.cron.join("; ")).replace(/\.$/, "");
+}
+
+/** The lines of memory.md, without the file's empty end. */
+export const memoryLines = (memory: string | null): number =>
+  memory?.trim() ? memory.trimEnd().split("\n").length : 0;
+
+/**
+ * What the opened routine's memory row says of its tidy: how one lands,
+ * the last one or why it failed, and when the next may run, which it does
+ * only once memory.md changed since the last (tidyDue). A machine whose ama
+ * predates the tidy names no next one.
+ */
+export function tidySays(view: RoutineView, now: number): string {
+  const last = view.record?.tidied;
+  const due = view.tidyDue;
+  return [
+    tidyOf(view).mode === "ask"
+      ? "Each tidy waits for you."
+      : "A tidy lands by itself, with an undo; it asks you when it changes your lines, drops over a third and at least 5 lines, or flags a line.",
+    !last
+      ? "No tidy yet."
+      : last.error
+        ? `The last tidy failed ${clock(last.at, now)}: ${last.error}.`
+        : `Last tidied ${clock(last.at, now)}.`,
+    due == null
+      ? ""
+      : `Next ${due > now ? clock(due, now) : "now"}, once memory.md changed.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** The open run of a routine, or undefined. */
@@ -610,68 +660,4 @@ export function runOf(
     if (run) return { view, run };
   }
   return undefined;
-}
-
-/** How often a time between runs, such as 1h, is due in a day, or null for cron lines, whose count the machine knows. */
-export function dueEachDay(schedule: string): number | null {
-  const [, n, unit] = /^(\d+)([smhd])$/.exec(schedule.trim()) ?? [];
-  const units: Record<string, number> = {
-    s: 1000,
-    m: 60_000,
-    h: 3_600_000,
-    d: DAY,
-  };
-  const ms = Number(n) * (units[unit ?? ""] ?? 0);
-  return ms > 0 ? Math.ceil(DAY / ms) : null;
-}
-
-/** What "Start routine" holds, as its fields have it. */
-export interface StartForm {
-  machine: string;
-  name: string;
-  /** From a schedule and the task, or with a keeper. */
-  way: "schedule" | "keeper";
-  schedule: string;
-  by: string;
-  /** The runs' profile as the form names it, such as "codex". */
-  profile: string;
-  model: string;
-  effort: string;
-  sandbox: boolean;
-  /** The hosts that its sandboxed runs reach. */
-  hosts: string[];
-  trial: boolean;
-  /** The four limits as typed: runs a day, dollars a week, dollars a run, minutes a run. */
-  limits: [string, string, string, string];
-}
-
-/**
- * What Start does with the form, in a sentence or two: the form reads it
- * back above its buttons, so that nothing about the new routine is news
- * after the start. For a form that lacks something, it says what.
- */
-export function startReadback(form: StartForm): string {
-  const name = form.name || "The routine";
-  if (form.way === "keeper")
-    return `${name}'s keeper starts on ${form.machine} and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.`;
-  if (!form.schedule && !form.by)
-    return 'Give a schedule, or a date and time under "Once, by".';
-  const cron = form.schedule && dueEachDay(form.schedule) === null;
-  const when = !form.schedule
-    ? `once, at ${form.by}`
-    : `${cron ? `at the cron times ${form.schedule}` : `every ${form.schedule}`}${form.by ? `, until its first run that is not quiet or ${form.by}` : ""}`;
-  const on = [
-    form.profile,
-    form.model && `with ${form.model}`,
-    form.effort && `at ${form.effort} effort`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const reach = !form.sandbox
-    ? "outside the sandbox with all your rights"
-    : form.hosts.length
-      ? `in the sandbox, reaching ${form.hosts.join(" and ")}`
-      : "in the sandbox, reaching no host";
-  const [runs, week, run, minutes] = form.limits;
-  return `${name} runs ${when} on ${form.machine}. Each run is on ${on}, ${reach}${form.trial ? ", and on trial" : ""}. Its limits: ${runs} runs a day, $${week} a week, and $${run} or ${minutes} minutes a run.`;
 }

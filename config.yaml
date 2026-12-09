@@ -511,6 +511,25 @@ routines:
     dollars-per-week: 5
     dollars-per-run: 0.25
     max-minutes: 10
+  # The model and the effort of the tidy of a routine's memory.md: one call
+  # without tools to a Claude model, through claude, or an OpenAI model,
+  # through codex, which rewrites the file shorter. Its cost counts toward
+  # the routine's dollars a week. When a tidy is due, and whether it lands
+  # by itself, is each routine's own setting (ama routine memory).
+  tidy:
+    model: sonnet
+    effort: low
+  # How long ama keeps the agent of a routine's closed run, by its verdict,
+  # before it forgets it: the agent leaves the past agents, and the run's
+  # line stays in the log book. A routine's own keep in its ROUTINE.md wins
+  # for each verdict that it names. A run that needs you is never forgotten,
+  # and a verdict left out here keeps its agents for good: keep: {} keeps
+  # them all.
+  keep:
+    quiet: 7d
+    done: 30d
+    failed: 30d
+    unknown: 30d
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
@@ -586,6 +605,13 @@ keys:
     edit-labels: [l]
     sub-agents: [t a]
     toggle-all-routines: [t a]
+    toggle-log-book: [t b]
+    toggle-timeline: [t i]
+    show-timeline: [T]
+    pause-routine: [P]
+    run-routine: [r]
+    talk-to-keeper: [K]
+    change-routine: [e]
     close: [k]
     close-and-cleanup: [K]
     stop: [C-c C-k]
@@ -610,6 +636,7 @@ keys:
     stats: []
     quota: []
     routines: []
+    routines-timeline: []
     routine-start: []
     status: []
     toggle-follow: [f]
@@ -787,7 +814,6 @@ keys:
     toggle-task: [C-c C-c]
     toggle-note-done: [x, C-c C-t]
     note-labels: [l, C-c C-q]
-    delete-note: [k, C-c C-d]
     note-source: [M-.]
     copy-note-link: [w l]
     accept-edit: [C-c C-c, "C-c '"]
@@ -800,6 +826,24 @@ keys:
     move-subtree-up: [M-↑]
     move-subtree-down: [M-↓]
     insert-heading: [M-RET]
+    promote-subtree: [M-S-←]
+    demote-subtree: [M-S-→]
+    insert-heading-after: [C-RET]
+    insert-todo-heading: [M-S-RET]
+    insert-todo-heading-after: [C-S-RET]
+    toggle-heading: [C-c *]
+    next-todo-word: [S-→]
+    previous-todo-word: [S-←]
+    priority-up: [S-↑]
+    priority-down: [S-↓]
+    set-priority: ["C-c ,"]
+    schedule: [C-c C-s]
+    deadline: [C-c C-d]
+    timestamp: [C-c .]
+    timestamp-inactive: [C-c !]
+    cut-subtree: [C-c C-x C-w]
+    copy-subtree: [C-c C-x M-w]
+    paste-subtree: [C-c C-x C-y]
   # The overview at /.
   overview:
     next-row: [n, C-n, ↓]
@@ -856,6 +900,8 @@ keys:
   conversation:
     leave-notes: [ESC]
     show-on-notes-page: [j]
+    # On the notes page, C-c C-d is org's DEADLINE.
+    delete-note: [k, C-c C-d]
     note-quote-into-prompt: [w >]
     note-block: [N, C-c n n]
     note-file: [C-c C-w]
@@ -931,6 +977,7 @@ keys:
     show-log: []
     conversation: [v, RET]
     forget: [k y]
+    show-runs: [t r]
     search: [/, C-s]
   # The stats page at /stats.
   stats:
@@ -963,18 +1010,30 @@ keys:
     first-row: [M-<, Home]
     last-row: [M->, End]
     open-routine: [RET]
-    pause-routine: [P]
-    run-routine: [r]
     toggle-trial: [t t]
     toggle-limits: [t l]
     pick-approver: []
     clear-approver: []
-    talk-to-keeper: [K]
-    change-routine: [e]
+    tidy-memory: []
+    toggle-tidy-mode: []
+    pick-tidy-schedule: []
     rename-routine: []
     move-routine: []
     remove-routine: []
+    toggle-event-lines: []
+    view-overview: ["1"]
+    view-runs: ["2"]
+    view-events: ["3"]
+    view-checks: ["4"]
+    view-access: ["5"]
+    view-files: ["6"]
+    next-view: ["]"]
+    previous-view: ["["]
+    start-routine: [c]
+    sort-routines: [t o]
+    toggle-routine-grouping: [G]
     show-timer-log: []
+    # Open the routines timeline, or toggle the overview's log book / timeline panes: general above.
     quit: [q, C-x C-j]
   # The routines' log book, the Routines page's other part.
   routines-log:
@@ -987,6 +1046,29 @@ keys:
     wrong-result: [w]
     undo-change: [u]
     search: [/, C-s]
+    quit: [q, C-x C-j]
+  # The routines' timeline at /routines/timeline.
+  routines-timeline:
+    next-row: [n, C-n, ↓]
+    previous-row: [p, C-p, ↑]
+    first-row: [M-<, Home]
+    last-row: [M->, End]
+    next-item: [f, →]
+    previous-item: [b, ←]
+    zoom-6h: ["1"]
+    zoom-24h: ["2"]
+    zoom-7d: ["3"]
+    zoom-in: ["+"]
+    zoom-out: ["-"]
+    pan-earlier: ["["]
+    pan-later: ["]"]
+    jump-now: [.]
+    cycle-watch: [w]
+    toggle-future: [u]
+    toggle-runs: [R]
+    toggle-active-only: [a]
+    open-item: [RET]
+    open-routine: [o]
     quit: [q, C-x C-j]
   # The search of all sessions at /search.
   search:
@@ -1030,6 +1112,7 @@ keys:
     search: [/]
     filter-state: [t d]
     filter-tag: [t l]
+    delete-note: [k]
   # The internal status and logs page at /status.
   status:
     next-row: [n, C-n, ↓]

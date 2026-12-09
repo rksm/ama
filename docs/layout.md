@@ -81,17 +81,18 @@ A routine is a standing task that an agent does without a prompt from Robert. `R
 - `files.ts`: the repo, a new routine's subfolder, the readers of `ROUTINE.md` and `SANDBOX.yaml` (errors name the line), and the copy of the scripts of the last commit.
 - `git.ts`: git in the repo, with literal paths, ama's own identity, the repo's lock, and the commits from an index of ama's own.
 - `store.ts`: ama's record of a routine in the state folder (see below), with the lock, whole-file writes, and added lines.
-- `tick.ts`: `ama routine tick`, which the timer runs each minute: the open run, the listener, the check, the gate, the limits, the triage, the batch, and a run's start.
+- `tick.ts`: `ama routine tick`, which the timer runs each minute: the open run, the listener, the check, the gate, the limits, the triage, the batch, a run's start, and, after every routine, the tidies of `memory.md` that are due.
 - `check.ts`: a run of the `watch` script and its contract.
 - `gate.ts`: the gate's rules without files: the seen-list, the drops, the batch, and the waits after failed checks.
 - `limits.ts`: a routine's own limits and the machine's share of each pool, and the guard that keeps a test session on the fake harness.
 - `triage.ts`: one call of a cheap model (Codex, `runCodex`) per event, which answers with one label.
-- `usage.ts`: the tokens and dollars of the triage calls and the runs, from `usage.jsonl`.
+- `usage.ts`: the tokens and dollars of the runs and of the triage's, the approver's, and the tidy's calls, from `usage.jsonl`.
 - `runs.ts`: a run's start, the tick's look at an open run, its first prompt, the commit after a run with the undo of a closed file, and `keep`.
 - `outbox.ts`: the run's outbox, its strict parse, and how a run finds it (`AMA_ROUTINE_OUTBOX`, which `runner.ts` sets from the record's routine).
 - `sandbox.ts`: a run's start on Claude Code: the guard from `SANDBOX.yaml`, `may`, and the limits, and the permission mode.
 - `once.ts`: `ama routine once`, an outside action that runs once per key.
 - `change.ts`: a run's request to change a script, and the approver's call.
+- `tidy.ts`: the tidy of `memory.md` (D75): when it is due, its call, its guards, how it lands (a commit, or a change that waits for Robert), Apply's check of a waiting tidy, and the drop of a stale one.
 - `messages.ts`: the messages to Robert through Telegram, and the digest.
 - `keeper.ts`: a routine's keeper, the agent `<routine>-keeper` that builds the routine with Robert.
 - `rehearse.ts`: `ama routine rehearse`, the gate on real and test events without a run.
@@ -109,12 +110,13 @@ Elsewhere:
 - `src/runner/units.ts`: a routine's listener unit, `ama-listen-<session>_<routine>` (`ensureListener`, `stopListener`).
 - `nix/module.nix`: `services.all-my-agents.routines.enable`, the tick's systemd user timer and service `ama-routine-tick` on Linux, and a launchd agent on macOS.
 
-The seams in `seams.ts`: `triage`, `tell`, `digest`, `action`, `change`, `ensureListener`, and `stopListener`. `SEAMS` holds the real ones. Unit tests pass a copy with stand-ins:
+The seams in `seams.ts`: `triage`, `tell`, `digest`, `action`, `change`, `ensureListener`, `stopListener`, and `tidier`, the model of the tidy of `memory.md`. `SEAMS` holds the real ones; its `tidier` asks no real model in a test session. Unit tests pass a copy with stand-ins:
 
 - `tick.test.ts`: `tell` and `ensureListener`, so no message goes out and no unit starts.
 - `rehearse.test.ts`: `triage` and `ensureListener`.
 - `messages.test.ts`: `triage` and `tell`, and a `Post` whose `send` only collects the text, so no test reaches Telegram.
 - `triage.test.ts`: an `AskModel` in place of Codex.
+- `tidy.test.ts`: an `Approver` in place of the tidy's model, also as the tick's `tidier`.
 - `test/units.ts` runs the real listener units, `test/routines.ts` (`just routines`) runs real runs on the fake harness, and `test/routines-live.ts` (`just routines-live`) real runs on Claude Code.
 
 The record folder of a routine is `<state dir>/sessions/<session>/routines/<name>/`:

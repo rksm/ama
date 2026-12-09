@@ -37,12 +37,17 @@ import { boxPlace, offsetsIn, rangeIn, stackCards } from "./card-places.ts";
 import { alignRendered, orgSourceMap, renderedAnchor } from "./edit-place.ts";
 import { followLink } from "./frame.ts";
 import { esc } from "./html.ts";
-import { openLink } from "./keyboard.ts";
+import { openLink, PASS } from "./keyboard.ts";
 import { hasPrefixArg, OUTLINE, type PrefixArg } from "./keys.ts";
 import { type Draft, draftText, orgQuote } from "./new-note.ts";
 import { addressOf, movePlace } from "./notes-places.ts";
 import { linkKind, type Rendered, renderNote } from "./org.ts";
-import { type OutlineCommand, runOutline } from "./org-editor.ts";
+import {
+  fieldTarget,
+  HEADING_LINE_KEYS,
+  type OutlineCommand,
+  runOutline,
+} from "./org-keys.ts";
 import { openPalette } from "./palette.ts";
 import { createPoint, type Place, type Point } from "./point.ts";
 import { store } from "./store.ts";
@@ -735,22 +740,35 @@ export function createCards(options: {
   }
 
   /**
-   * M-←, M-→, M-↑, M-↓, and M-RET in a card's edit (D46), on the headings
-   * of the note's text, which stay under the note. The first line is the
-   * note's title.
+   * The org keys in a card's edit (D46, ORG-NOTES.org "Keys"), on the
+   * headings of the note's text, which stay under the note. The first line
+   * is the note's title, where the shift keys keep their meaning and only
+   * the timestamp keys work.
    */
-  function outline(command: OutlineCommand): void {
+  function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
     const editor = edits.text();
     const key = edits.key();
-    if (!editor || key === null) return;
+    if (!editor || key === null) return undefined;
     const box = editor.box;
-    if (!box.value.slice(0, box.selectionStart).includes("\n")) {
-      echo("The first line is the note's title: the keys work below it");
-      return;
+    // The moving end of a selection, as org-keys.ts reads the cursor.
+    const at =
+      box.selectionDirection === "backward"
+        ? box.selectionStart
+        : box.selectionEnd;
+    if (!box.value.slice(0, at).includes("\n")) {
+      if (HEADING_LINE_KEYS.has(command)) return PASS;
+      if (command !== "timestamp" && command !== "timestamp-inactive") {
+        echo("The first line is the note's title: the keys work below it");
+        return undefined;
+      }
     }
     const level = key === DRAFT ? 1 : (shown.get(key)?.note.level ?? 1);
-    const why = runOutline(box, command, todo(), level + 1);
-    if (why) echo(why);
+    return runOutline(fieldTarget(box), command, {
+      todo: todo(),
+      top: level + 1,
+      arg,
+      say: echo,
+    });
   }
 
   /** C-c C-w in the draft, and its file's button: picks the file of the new note (D27). */
@@ -1281,8 +1299,11 @@ export function createCards(options: {
     "note-file": pickDraftFile,
     "move-note": onCard(commands.run["move-note"]),
     ...(Object.fromEntries(
-      OUTLINE.map(({ name }) => [name, () => outline(name)]),
-    ) as Record<OutlineCommand, () => unknown>),
+      OUTLINE.map(({ name }) => [
+        name,
+        (arg?: PrefixArg) => outline(name, arg),
+      ]),
+    ) as Record<OutlineCommand, (arg?: PrefixArg) => unknown>),
   };
 
   return {

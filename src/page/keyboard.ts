@@ -87,6 +87,7 @@ import {
   windowLineTarget,
   withKeys,
 } from "./keys.ts";
+import { selectedMarkdown } from "./markdown.ts";
 import {
   bindPaletteKeys,
   closePalette,
@@ -112,6 +113,7 @@ import {
   savedPart,
   saveOnReload,
 } from "./reload.ts";
+import { askDialog, askKey } from "./routine-ask.ts";
 import {
   openStaleDialog,
   resetStaleAge,
@@ -2158,7 +2160,10 @@ export function copyToClipboard(text: string): Promise<void> {
  */
 export function copyDomSelection(): boolean {
   const selection = document.getSelection();
-  const text = selection && !selection.isCollapsed ? String(selection) : "";
+  const text =
+    selection && !selection.isCollapsed
+      ? (selectedMarkdown(selection) ?? String(selection))
+      : "";
   if (!selection || !text) return false;
   killed.start = -1;
   void copyToClipboard(text).then(
@@ -2187,6 +2192,15 @@ addEventListener("focus", () => void keepClipboard());
 // The browser writes the clipboard after the event.
 for (const type of ["copy", "cut"])
   document.addEventListener(type, () => setTimeout(keepClipboard));
+// A copy of text in a prompt or a reply gives its Markdown, as M-w's does.
+// lessismore: the clipboard gets no HTML then, so a rich editor pastes the
+// Markdown as text. Revisit when Robert pastes such copies into one.
+document.addEventListener("copy", (event) => {
+  const text = selectedMarkdown(document.getSelection());
+  if (text === null || !event.clipboardData) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+});
 
 /**
  * Deletes the text from `start` to `end` and keeps it for C-y. A kill after
@@ -2634,6 +2648,17 @@ export const fieldText = (field: TextField): CursorText => {
 /** Puts text at the front of the kill ring and on the clipboard, as M-w does. */
 export function saveKill(text: string): void {
   keepKill({ text, value: "", start: -1 }, false);
+}
+
+/**
+ * The text that C-y would insert now: what another program put on the
+ * clipboard, or else the ring's kill. Undefined while the ring is empty.
+ */
+export async function currentKill(): Promise<string | undefined> {
+  await copying;
+  await takeClipboard().catch(() => {});
+  const { kills, at } = killRing();
+  return kills[at]?.text;
 }
 
 interface IsearchYank {
@@ -4737,10 +4762,12 @@ function modalKey(dialog: Element, name: string): boolean {
       ? paletteKey(name)
       : dialog === help
         ? helpKey(name)
-        : staleDialogKey(name) ||
-          // The confirm dialog asks on every page, so its keys hold on every page.
-          confirmDialogKey(name) ||
-          (active()?.page.dialogKey?.(name) ?? false);
+        : dialog === askDialog
+          ? askKey(name)
+          : staleDialogKey(name) ||
+            // The confirm dialog asks on every page, so its keys hold on every page.
+            confirmDialogKey(name) ||
+            (active()?.page.dialogKey?.(name) ?? false);
   if (took) {
     commandCount++;
     return true;

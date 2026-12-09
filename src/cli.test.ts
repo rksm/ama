@@ -121,7 +121,7 @@ test("bad arguments fail with exit code 2", () => {
     ],
     [
       ["closed", "--show", "done"],
-      "closed takes only --machine, --search, --format, and --url, not --show",
+      "closed takes only --machine, --search, --runs, --format, and --url, not --show",
     ],
     [["closed", "--wait"], "closed takes only"],
     [["label"], "label takes add, remove, rename, or delete"],

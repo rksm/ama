@@ -1,19 +1,29 @@
 // What Robert does to a routine from the Routines pages (ROUTINES.org, "The
 // pages"): pause or resume it, run it now, switch its trial, pick or clear
-// its approver, answer a script change, talk to its keeper, remove it, and
-// read its machine's timer log. Its rename is a form (routines-forms.ts). Each action goes to the server's
+// its approver, tidy its memory.md and set how and when it tidies (D75),
+// answer a script change, talk to its keeper, and read its machine's timer
+// log. Its rename, move, and removal are questions in the palette
+// (routines-prompts.ts). Each action goes to the server's
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
 import type { ApproverModels } from "../server/models.ts";
-import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
+import type {
+  RoutineAction,
+  RoutinesJson,
+  TidyOutcome,
+} from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  folderChanges,
   isPaused,
   isSilent,
   keeperId,
   type RoutineView,
   routineKey,
+  scheduleOf,
+  TIDY_DEFAULT,
+  type TidySetting,
 } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { logHref } from "./agent-links.ts";
@@ -22,9 +32,9 @@ import { askConfirm } from "./confirm-dialog.ts";
 import { followInOtherWindow, go } from "./frame.ts";
 import { echo, openLinks } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
-import { routineFiles } from "./routines-text.ts";
+import { routineFiles, tidyOf, tidySchedule } from "./routines-text.ts";
 import { savedOpenFiles } from "./start.ts";
-import { apply, store } from "./store.ts";
+import { store } from "./store.ts";
 
 const HOUR = 3_600_000;
 
@@ -56,6 +66,9 @@ export function showTimerLog(root: HTMLElement, view?: RoutineView): void {
   followInOtherWindow(root, logHref({ kind: "routines", machine }), true);
 }
 
+const actionUrl = (view: RoutineView, action: RoutineAction) =>
+  `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/${action}`;
+
 /** Posts an action of a routine, and says how it went. */
 export async function routineAction(
   view: RoutineView,
@@ -64,14 +77,34 @@ export async function routineAction(
   done: string,
   signal: AbortSignal,
 ): Promise<void> {
-  const url = `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/${action}`;
   try {
     // The stream brings the routines that the server answers.
-    await postJson<RoutinesJson>(url, body, signal);
+    await postJson<RoutinesJson>(actionUrl(view, action), body, signal);
     if (done) echo(done, false, signal);
   } catch (err) {
     echo(`${view.name}: ${errorMessage(err)}`, false, signal);
   }
+}
+
+/**
+ * Robert's answer to a change that waits for him (P21, D75): a script change,
+ * or a tidy of memory.md, which the machine applies only while memory.md is
+ * still the file that the tidy read.
+ */
+export function answerChange(
+  view: RoutineView,
+  change: string,
+  apply: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const tidy = view.changes.some((c) => c.id === change && c.tidy);
+  return routineAction(
+    view,
+    "answer",
+    { change, apply },
+    `${apply ? "Applied" : "Rejected"} the ${tidy ? `tidy of ${view.name}'s memory.md` : `change of ${view.name}`}`,
+    signal,
+  );
 }
 
 /** Robert's word on an outside action of unknown outcome (P8): it happened, or it did not. */
@@ -115,9 +148,10 @@ function isOn(view: RoutineView, signal: AbortSignal): boolean {
  * The machine refuses a ROUTINE.md without its four limits.
  */
 function turnOn(view: RoutineView, signal: AbortSignal): void {
-  const held = keeperOpen(view)
-    ? `; no run starts while its keeper ${keeperId(view.name)} is open`
-    : "";
+  const held =
+    folderChanges(view).length > 0
+      ? "; no run starts while its folder has changes that are not committed"
+      : "";
   void routineAction(
     view,
     "resume",
@@ -168,7 +202,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
     );
   };
 
-  const doSilent = (until: number | null, what: string) => () =>
+  const doSilent = (until: number | null, what: string) =>
     void routineAction(
       view,
       "silent",
@@ -216,7 +250,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
             label: "Switch to silent (for good)",
             detail:
               "Watch scripts & listeners collect events (AMA_ROUTINE_SILENT=1); no runs or alerts",
-            run: doSilent(null, "for good"),
+            run: () => doSilent(null, "for good"),
           },
     ];
     openPalette(
@@ -229,8 +263,6 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
     return;
   }
 
-  const tomorrow = new Date();
-  tomorrow.setHours(24 + 8, 0, 0, 0);
   const pauseDetail =
     running !== null
       ? `Stops run ${running} immediately (asks first); stops watch scripts, listeners, and alerts`
@@ -241,41 +273,158 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
       : "Watch scripts & listeners keep collecting events; no runs or alerts";
   openPalette(
     [
-      {
-        label: "Pause for an hour",
+      ...PAUSE_SPANS.map((span) => ({
+        label: `Pause ${span.label}`,
         detail: pauseDetail,
-        run: () => void doPause(Date.now() + HOUR, "for an hour"),
-      },
-      {
-        label: "Pause until tomorrow 08:00",
-        detail: pauseDetail,
-        run: () => void doPause(tomorrow.getTime(), "until tomorrow"),
-      },
-      {
-        label: "Pause for good",
-        detail: pauseDetail,
-        run: () => void doPause(null, "for good"),
-      },
-      {
-        label: "Silence for an hour",
+        run: () => void doPause(span.until(), span.what),
+      })),
+      ...PAUSE_SPANS.map((span) => ({
+        label: `Silence ${span.label}`,
         detail: silentDetail,
-        run: doSilent(Date.now() + HOUR, "for an hour"),
-      },
-      {
-        label: "Silence until tomorrow 08:00",
-        detail: silentDetail,
-        run: doSilent(tomorrow.getTime(), "until tomorrow"),
-      },
-      {
-        label: "Silence for good",
-        detail: silentDetail,
-        run: doSilent(null, "for good"),
-      },
+        run: () => doSilent(span.until(), span.what),
+      })),
     ],
     running !== null
       ? `Pause or silence ${view.name} — warning: run ${running} is running`
       : `Pause or silence ${view.name}`,
     { signal },
+  );
+}
+
+/**
+ * How long P pauses or silences: the pick's words, the time it holds until
+ * (null for good) from the moment of the pick, and the echo area's words.
+ */
+const PAUSE_SPANS: {
+  label: string;
+  until: () => number | null;
+  what: string;
+}[] = [
+  { label: "for an hour", until: () => Date.now() + HOUR, what: "for an hour" },
+  {
+    label: "until tomorrow 08:00",
+    until: () => new Date().setHours(24 + 8, 0, 0, 0),
+    what: "until tomorrow",
+  },
+  { label: "for good", until: () => null, what: "for good" },
+];
+
+/**
+ * P on a workspace's heading (D79): pauses each of its routines that is on
+ * and not paused, with one question for how long and, when that stops open
+ * runs, one confirm that names them all (D51), or resumes them all when all
+ * are paused. The echo area names what it did, and each routine that its
+ * machine refused.
+ */
+export function pauseOrResumeAll(
+  workspace: string,
+  views: RoutineView[],
+  signal: AbortSignal,
+): void {
+  const now = Date.now();
+  const on = views.filter((v) => v.record && !v.record.ended);
+  if (!on.length) {
+    echo(
+      `No routine of ${workspace} is on: P on a routine turns it on`,
+      false,
+      signal,
+    );
+    return;
+  }
+  const paused = (v: RoutineView) => !!v.record && isPaused(v.record, now);
+  if (on.every(paused)) {
+    const resume = (catchUp: boolean) => () =>
+      void actOnAll(on, "resume", { catchUp }, "Resumed", "");
+    openPalette(
+      [
+        {
+          label: "Resume all, and catch up",
+          detail: "Start watching again and take any waiting events",
+          run: resume(true),
+        },
+        {
+          label: "Resume all without a catch-up",
+          detail: "Start watching again and drop any waiting events",
+          run: resume(false),
+        },
+      ],
+      `Every routine of ${workspace} is paused`,
+      { signal },
+    );
+    return;
+  }
+  const pausing = on.filter((v) => !paused(v));
+  /** The open runs of `views`, as "run 4 of feed-watch". */
+  const openRuns = (views: RoutineView[]) =>
+    views.flatMap((v) =>
+      v.record?.openRun != null ? [`run ${v.record.openRun} of ${v.name}`] : [],
+    );
+  const runs = openRuns(pausing);
+  const detail = runs.length
+    ? `Stops ${runs.join(", ")} immediately (asks first); stops watch scripts, listeners, runs, and alerts`
+    : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
+  const pause = async (span: (typeof PAUSE_SPANS)[number]) => {
+    // A run may have started while the list showed: the confirm asks about
+    // the routines as they are when he picks.
+    const current = pausing.map((v) => routineOf(routineKey(v)) ?? v);
+    const running = openRuns(current);
+    const until = span.until();
+    if (
+      running.length &&
+      !(await askConfirm(
+        {
+          question: `Pause ${workspace} and stop ${running.join(", ")}?`,
+          title: `${current.length} ${current.length === 1 ? "routine" : "routines"} of ${workspace}`,
+          detail: `Pausing stops ${running.join(", ")} immediately, stops watch scripts and listeners, and sends no notifications.`,
+          yes: `Pause and stop ${running.length === 1 ? "1 run" : `${running.length} runs`}`,
+        },
+        signal,
+      ))
+    )
+      return;
+    await actOnAll(current, "pause", { until }, "Paused", ` ${span.what}`);
+  };
+  openPalette(
+    PAUSE_SPANS.map((span) => ({
+      label: `Pause ${span.label}`,
+      detail,
+      run: () => void pause(span),
+    })),
+    `Pause ${pausing.map((v) => v.name).join(", ")} of ${workspace}${runs.length ? ` — warning: ${runs.join(", ")} running` : ""}`,
+    { signal },
+  );
+}
+
+/**
+ * Posts one action to each routine, one after another, each to its own
+ * machine, and says in the echo area which it did and which a machine
+ * refused, such as "Paused a, b for an hour; agent-1 refused c: …". Once
+ * Robert confirmed it, it runs to its end and says so also after he left
+ * the Ledger, so it takes no view's signal.
+ */
+async function actOnAll(
+  views: RoutineView[],
+  action: RoutineAction,
+  body: object,
+  did: string,
+  how: string,
+): Promise<void> {
+  const done: string[] = [];
+  const refused: string[] = [];
+  for (const view of views) {
+    try {
+      await postJson<RoutinesJson>(actionUrl(view, action), body);
+      done.push(view.name);
+    } catch (err) {
+      refused.push(
+        `${view.machine} refused ${view.name}: ${errorMessage(err)}`,
+      );
+    }
+  }
+  echo(
+    [done.length ? `${did} ${done.join(", ")}${how}` : "", ...refused]
+      .filter(Boolean)
+      .join("; "),
   );
 }
 
@@ -398,6 +547,116 @@ export function clearApprover(view: RoutineView, signal: AbortSignal): void {
   );
 }
 
+/** The routines whose tidy at Robert's word runs, by key: a second press sends none. */
+const tidying = new Set<string>();
+
+/**
+ * "Tidy now" (D75): a tidy of memory.md at once, also on manual and with an
+ * unchanged file. It takes as long as a model's call, and then echoes what
+ * it came to until the next echo.
+ */
+export async function tidyNow(
+  view: RoutineView,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!isOn(view, signal)) return;
+  if (!view.memory?.trim()) {
+    echo(`${view.name} has no memory.md to tidy`, false, signal);
+    return;
+  }
+  const key = routineKey(view);
+  if (tidying.has(key)) {
+    echo(`The tidy of ${view.name}'s memory.md still runs`, false, signal);
+    return;
+  }
+  tidying.add(key);
+  echo(`Tidying ${view.name}'s memory.md…`, true, signal);
+  // The tidy runs on when Robert leaves the routine, so the guard and the
+  // echo of its outcome outlive the view.
+  try {
+    const { text } = await postJson<RoutinesJson & TidyOutcome>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/tidy`,
+      {},
+    );
+    echo(text, true);
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, true);
+  } finally {
+    tidying.delete(key);
+  }
+}
+
+/** Switches how a routine's tidy lands: by itself (auto), or after Robert's Apply (ask). */
+export function toggleTidyMode(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const mode = tidyOf(view).mode === "auto" ? "ask" : "auto";
+  void routineAction(
+    view,
+    "memory",
+    { mode },
+    mode === "ask"
+      ? `${view.name}: each tidy of memory.md waits for you`
+      : `${view.name}: a tidy of memory.md lands by itself`,
+    signal,
+  );
+}
+
+/**
+ * Picks when a routine tidies memory.md, in the palette: every day, week,
+ * or 30 days, or only on Robert's word, with the one that holds checked.
+ * Typed words filter the list; a time such as 3d, or cron lines in the
+ * routine's zone, make an entry of their own, as the schedule field of
+ * "Start routine" reads them (scheduleOf).
+ */
+export function pickTidySchedule(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const now = tidyOf(view).schedule;
+  const same = (a: TidySetting["schedule"], b: TidySetting["schedule"]) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const entry = (schedule: TidySetting["schedule"], detail = "") => ({
+    label: `${tidySchedule(schedule)}${same(schedule, TIDY_DEFAULT.schedule) ? " · default" : ""}`,
+    detail,
+    checked: same(schedule, now),
+    run: () =>
+      void routineAction(
+        view,
+        "memory",
+        { schedule },
+        `${view.name} tidies memory.md ${tidySchedule(schedule)}`,
+        signal,
+      ),
+  });
+  const offered: TidySetting["schedule"][] = [
+    { every: "1d" },
+    { every: "7d" },
+    { every: "30d" },
+  ];
+  const entries = [
+    ...offered.map((schedule) => entry(schedule)),
+    entry("manual", "manual: Tidy now, or ama routine tidy"),
+  ];
+  // A schedule that Robert typed before stays on the list.
+  if (!entries.some((e) => e.checked)) entries.unshift(entry(now));
+  openPalette(
+    entries,
+    `When ${view.name} tidies memory.md: pick, or type a time such as 3d, or cron lines`,
+    {
+      start: Math.max(
+        0,
+        entries.findIndex((e) => e.checked),
+      ),
+      forTyped: (typed) => {
+        // Words filter the list: no cron line is only letters.
+        if (/^[a-z\s;]*$/i.test(typed)) return undefined;
+        const { every, cron } = scheduleOf(typed);
+        const schedule = every ? { every } : { cron };
+        return entry(schedule, every ? `every ${every}` : cron.join("; "));
+      },
+      signal,
+    },
+  );
+}
+
 export function runNow(view: RoutineView, signal: AbortSignal): void {
   if (!isOn(view, signal)) return;
   if (view.record?.ended) {
@@ -409,103 +668,6 @@ export function runNow(view: RoutineView, signal: AbortSignal): void {
     return;
   }
   void routineAction(view, "run", {}, `Asked ${view.name} for a run`, signal);
-}
-
-/**
- * Removes the routine on its machine (`ama routine remove`) after Robert's
- * yes to what goes and what stays. `after` runs once it is gone, such as
- * the opened routine's way back to the Ledger.
- */
-export async function removeRoutine(
-  view: RoutineView,
-  signal: AbortSignal,
-  after: () => void = () => {},
-): Promise<void> {
-  const yes = await askConfirm(
-    {
-      question: `Remove the routine ${view.name}?`,
-      title: `${view.name} on ${view.machine}`,
-      detail:
-        "Its folder goes in one commit, which git can take back, with what git does not track in it, such as state/, and its listener stops. ama keeps its record aside, so its cost still counts on the stats page. The conversations of its runs and its keeper stay until you forget them.",
-      yes: "Remove",
-    },
-    signal,
-  );
-  if (!yes) return;
-  echo(`Removing ${view.name}…`, false, signal);
-  try {
-    const json = await postJson<RoutinesJson>(
-      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/remove`,
-      {},
-      signal,
-    );
-    // The Ledger, and the address that said "removed", know it at once.
-    apply({ type: "routines", routines: json });
-    echo(`Removed ${view.name}`, false, signal);
-    after();
-  } catch (err) {
-    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
-  }
-}
-
-/**
- * Moves the routine to another machine (`ama routine move`): asks for the
- * machine among the dashboard's other connected ones, then for Robert's yes
- * to what moves and what stays. `after` gets the routine's new machine,
- * such as the opened routine's way to its new address. The target's
- * refusal and a cut move show as the action's error.
- */
-export function moveRoutine(
-  view: RoutineView,
-  signal: AbortSignal,
-  after: (machine: string) => void = () => {},
-): void {
-  const machines = [...store.targets.values()]
-    .map((t) => t.info)
-    .filter((m) => m.label !== view.machine && m.status === "online");
-  if (!machines.length) {
-    echo("No other machine of the dashboard is connected", false, signal);
-    return;
-  }
-  openPalette(
-    machines.map((m) => ({
-      label: m.label,
-      run: () => void confirmMove(view, m.label, signal, after),
-    })),
-    `Move ${view.name} from ${view.machine} to`,
-    { signal },
-  );
-}
-
-async function confirmMove(
-  view: RoutineView,
-  to: string,
-  signal: AbortSignal,
-  after: (machine: string) => void,
-): Promise<void> {
-  const yes = await askConfirm(
-    {
-      question: `Move the routine ${view.name} to ${to}?`,
-      title: `${view.name} on ${view.machine}`,
-      detail: `Its folder, its SANDBOX.yaml entry, ama's record of it, and its repo's history move to ${to}, which first runs its watch script once and refuses the move when that fails. The conversations of its past runs stay on ${view.machine}, and the log book keeps their links. Logins and tools do not move: ${to} needs its own. Its keeper starts new on ${to}.`,
-      yes: "Move",
-    },
-    signal,
-  );
-  if (!yes) return;
-  echo(`Moving ${view.name} to ${to}…`, false, signal);
-  try {
-    const json = await postJson<RoutinesJson>(
-      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/move`,
-      { to },
-      signal,
-    );
-    apply({ type: "routines", routines: json });
-    echo(`Moved ${view.name} to ${to}`, false, signal);
-    after(to);
-  } catch (err) {
-    echo(`${view.name}: ${errorMessage(err)}`, false, signal);
-  }
 }
 
 /** Whether the routine's keeper, by its fixed ID (D2), is open on its machine. */

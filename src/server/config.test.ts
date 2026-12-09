@@ -461,6 +461,7 @@ test("the keys section rebinds a page's commands and the palette's, and [] unbin
     quota: {},
     routines: {},
     "routines-log": {},
+    "routines-timeline": {},
     search: {},
     notes: {},
     status: {},
@@ -493,6 +494,7 @@ test("keys.general binds a command on each page that has it, and a page's sectio
     quota: { help: ["F1"], "next-row": ["j"] },
     routines: { help: ["F1"], "next-row": ["j"] },
     "routines-log": { help: ["F1"], "next-row": ["j"] },
+    "routines-timeline": { help: ["F1"], "next-row": ["j"] },
     search: { help: ["F1"], "next-row": ["j"] },
     notes: { help: ["F1"], "next-row": ["j"] },
     status: { help: ["F1"], "next-row": ["j"] },
@@ -1100,6 +1102,8 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     approver: { model: "opus", effort: "high" },
     keeper: { profile: null, model: null, effort: null },
     fresh: DEFAULT_CONFIG.routines.fresh,
+    tidy: DEFAULT_CONFIG.routines.tidy,
+    keep: DEFAULT_CONFIG.routines.keep,
   });
   expect(() =>
     parseConfig(
@@ -1126,6 +1130,57 @@ test("routines.new names what a routine without a keeper starts with, each key o
     ),
   ).toThrow(
     /routines\.new\.model must be one word.*routines\.new\.dollars-per-run must be a number above 0.*unknown key "routines\.new\.profile"/,
+  );
+});
+
+test("routines.keep names how long a closed run's agent stays by its verdict, and replaces the defaults as a whole", () => {
+  const keep = (text: string) =>
+    parseConfig(`routines:\n  keep:${text}\n`).routines.keep;
+  const day = 86_400_000;
+  expect(DEFAULT_CONFIG.routines.keep).toEqual({
+    quiet: 7 * day,
+    done: 30 * day,
+    failed: 30 * day,
+    unknown: 30 * day,
+  });
+  // A verdict left out keeps its agents for good.
+  expect(keep("\n    quiet: 2d\n    done: 12h")).toEqual({
+    quiet: 2 * day,
+    done: day / 2,
+  });
+  expect(keep(" {}")).toEqual({});
+  expect(keep(" null")).toEqual(DEFAULT_CONFIG.routines.keep);
+  expect(() =>
+    parseConfig(
+      "routines:\n  keep:\n    quiet: a week\n    needs-you: 1d\n    fine: 1d\n",
+    ),
+  ).toThrow(
+    /routines\.keep\.quiet must be a duration.*routines\.keep\.needs-you: a run that needs you is never forgotten.*unknown key "routines\.keep\.fine"/,
+  );
+});
+
+test("routines.tidy names the model and the effort of a routine's tidy of memory.md, each key on its own", () => {
+  const tidy = (text: string) =>
+    parseConfig(`routines:\n  tidy:${text}\n`).routines.tidy;
+  expect(DEFAULT_CONFIG.routines.tidy).toEqual({
+    model: "sonnet",
+    effort: "low",
+  });
+  expect(tidy("\n    model: gpt-6\n    effort: medium")).toEqual({
+    model: "gpt-6",
+    effort: "medium",
+  });
+  expect(tidy("\n    model: opus")).toEqual({ model: "opus", effort: "low" });
+  expect(tidy(" null")).toEqual(DEFAULT_CONFIG.routines.tidy);
+  expect(() =>
+    parseConfig(
+      "routines:\n  tidy:\n    model: --two\n    effort: null\n    harness: claude\n",
+    ),
+  ).toThrow(
+    /routines\.tidy\.model must be one word.*routines\.tidy\.effort must be one word.*unknown key "routines\.tidy\.harness"/,
+  );
+  expect(() => parseConfig("routines:\n  tidy: opus\n")).toThrow(
+    /routines\.tidy must hold keys/,
   );
 });
 

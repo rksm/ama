@@ -160,10 +160,15 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
   expect(await text(`${LEDGER} #rows .routine .state`)).toBe("on");
   expect(await text(`${LEDGER} #rows .routine .trial`)).toBe("trial");
 
-  // The log book follows the cursor: the routine's turn-on and its quiet check.
-  await press("n");
+  // Under the heading of No workspace, errand is the second row.
+  expect(await keysOf(`${LEDGER} #rows > [data-key]`)).toEqual([
+    "workspace No workspace",
+    "local/errand",
+  ]);
+  // The log book shows every routine: errand's turn-on and its quiet check.
+  await press("n n");
   await until(
-    `document.querySelector("${LOG} #scope")?.textContent === "local/errand"`,
+    `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
   );
   expect(await text(`${LOG} #rows`)).toContain("Turned errand on, on trial.");
   expect(await text(`${LOG} #rows`)).toContain("1 check");
@@ -194,13 +199,10 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
 
   // RET opens it, and t t takes it off trial on the machine.
   await press("RET");
-  await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')`,
-  );
+  const trial = `document.querySelector('${OPENED} [data-key="setup trial"] .v')?.firstChild.textContent`;
+  await until(`${trial}?.startsWith("on")`);
   await press("t t");
-  await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
-  );
+  await until(`${trial}?.startsWith("off")`);
   expect((await routineView())?.record?.trial).toBeNull();
 
   await load(base);
@@ -251,11 +253,9 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await until(`document.querySelector("${wrong}")`);
   await js(`document.querySelector("${wrong}").closest(".entry").click()`);
   await press("w");
-  await until(`document.getElementById("routine-correct-dialog").open`);
+  await until(`document.getElementById("palette").open`);
   await type("Tidy the desk too");
-  await js(
-    `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
-  );
+  await press("RET");
   // The record opens the run before its agent resumes and gets the line,
   // so the page's word after the machine's answer is the sign.
   await slowly(
@@ -289,11 +289,27 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
-  await until(`document.getElementById("routine-start-dialog").open`);
+  // The questions: the task, the name, the workspace, a keeper (2), what it watches,
+  // the sandbox, and the review's start.
+  const asks = (prompt: string) =>
+    until(
+      `document.getElementById("routine-ask").open && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
+    );
+  await asks("What should it do?");
+  await type("Do the chores.");
+  await press("RET");
+  await asks("What do we call it?");
   await type("chores");
-  await js(
-    `document.querySelector('#routine-start-dialog [name="way"][value="keeper"]').click()`,
-  );
+  await press("RET");
+  await asks("Which workspace?");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("2");
+  await asks("What does it watch?");
+  await press("RET");
+  await asks("Where should its runs work?");
+  await press("RET");
+  await asks("Start chores with a keeper?");
   await press("RET");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(
@@ -324,7 +340,8 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   );
   await press("P");
   await slowly(
-    `document.querySelector("#echo")?.textContent.includes("Turned chores on, on trial; no run starts while its keeper chores-keeper is open")`,
+    // Its keeper is open, but its work is committed: no run waits for it.
+    `document.querySelector("#echo")?.textContent.includes("Turned chores on, on trial") && !document.querySelector("#echo")?.textContent.includes("no run starts")`,
   );
   expect((await routineView("chores"))?.record?.trial).not.toBeNull();
   await until(
@@ -422,7 +439,9 @@ test("a rename from the page moves the routine on the machine, and its runs from
   await until(`document.getElementById("palette").open`);
   await type("routine-rename");
   await press("RET");
-  await until(`document.getElementById("routine-rename-dialog").open`);
+  await until(
+    `document.getElementById("palette-input").placeholder === "Rename errand to:"`,
+  );
   await type("errands");
   await press("RET");
   await slowly(`location.pathname === "/routines/local/errands"`);
@@ -462,23 +481,25 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
     await until(
       `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
     );
-    await js(
-      `document.querySelector('${OPENED} [data-command="move-routine"]').click()`,
-    );
+    await press("M-x");
     await until(`document.getElementById("palette").open`);
-    expect(
-      await js<string>(`document.getElementById("palette-input").placeholder`),
-    ).toBe("Move errands from local to");
+    await type("routine-move");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder === "Move errands from local to"`,
+    );
     await type("yonder");
     await press("RET");
-    await until(`document.querySelector("dialog:has(#confirm-question)").open`);
-    expect(await text("#confirm-question")).toBe(
-      "Move the routine errands to yonder?",
+    // Then the yes, with what moves and what stays.
+    await until(
+      `document.getElementById("palette-input").placeholder === "Move errands to yonder?"`,
     );
-    expect(await text("dialog:has(#confirm-question)")).toContain(
-      "The conversations of its past runs stay on local",
+    const yes = await js<string>(
+      `document.querySelector("#palette-list li[aria-selected=true]").textContent`,
     );
-    await press("y");
+    expect(yes).toContain("Move errands to yonder");
+    expect(yes).toContain("The conversations of its past runs stay on local");
+    await press("RET");
   }
 
   // Yonder has no bot yet, so it refuses, and errands stays here.

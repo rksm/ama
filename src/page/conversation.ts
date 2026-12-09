@@ -228,6 +228,7 @@ import {
   copyToClipboard,
   fieldText,
   openLinks,
+  PASS,
   type Run,
   registerKeys,
   restoreDialog,
@@ -5536,8 +5537,11 @@ export function openConversation(
 
     /** The quote of the selected text or block, or null once the echo area said why there is none. */
     async function quoteFrom(): Promise<string | null> {
+      // Selected text of a prompt or a reply quotes as Markdown, as the
+      // block's whole text does.
+      const text = markdown.selectedMarkdown(document.getSelection());
       const parts = await quoteParts(true);
-      return parts && quoteText(parts);
+      return parts && quoteText(text === null ? parts : { ...parts, text });
     }
 
     /**
@@ -6947,6 +6951,16 @@ export function openConversation(
         if (n > 0) pinned = false;
         view.scrollTop -= n * LINES;
       },
+      // In a card's edit, off a heading's line, S-↑ and S-↓ scroll as
+      // elsewhere on the page.
+      "priority-up": (arg) =>
+        cards.run["priority-up"](arg) === PASS
+          ? RUN["scroll-line-up"](arg)
+          : undefined,
+      "priority-down": (arg) =>
+        cards.run["priority-down"](arg) === PASS
+          ? RUN["scroll-line-down"](arg)
+          : undefined,
 
       // At a block that folds, TAB clicks what a click would: the block's
       // summary, or its run's toggle. With the cursor on a link, or in a

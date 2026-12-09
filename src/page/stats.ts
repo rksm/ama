@@ -405,6 +405,7 @@ const CALL_COLORS: Record<string, string> = {
   run: "var(--s1)",
   triage: "var(--s2)",
   approver: "var(--s3)",
+  tidy: "var(--s4)",
 };
 
 /**

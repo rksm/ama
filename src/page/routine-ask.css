@@ -1,0 +1,299 @@
+/* The question box that starts and changes a routine (routine-ask.ts):
+   the palette's box (style.css, .modal.palette) with a trail of the steps
+   above its prompt, the choices as the palette's entries, a foot that
+   previews the active choice, and the keys on its last line. It lives in
+   the page's body, outside the windows. The chrome, the values, and the
+   fields are in the mono face; the prompt, the hints, and the warnings in
+   the prose face. The task's text is in the prompt box's editor
+   (style.css's .text-editor), which grows with it while the box stays
+   within BOX_HEIGHT of routine-ask.ts. */
+
+#routine-ask {
+  width: min(1200px, calc(100vw - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+#routine-ask[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+}
+
+/* The trail: a step's name dim, its answer in the text's color. */
+.ask-trail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  padding: 4px 6px;
+  background: var(--hdr);
+  border-bottom: 1px solid var(--hdr-sep);
+  font: 12px / 18px var(--mono);
+}
+/* .routine-ask outweighs the modal's buttons (.modal button in style.css). */
+.routine-ask .ask-trail button {
+  padding: 1px 0.8ch;
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.ask-trail button + button::before {
+  content: "·";
+  margin-right: 1.6ch;
+  color: var(--dim);
+}
+.ask-trail button b {
+  font-weight: 500;
+  color: var(--text);
+}
+.routine-ask .ask-trail button[aria-current="step"] {
+  color: var(--ml-text);
+  background: var(--ml);
+}
+.ask-trail button.changed b {
+  color: var(--progress);
+}
+.ask-trail button.changed::after {
+  content: " ●";
+  color: var(--progress);
+}
+.ask-trail button.warn b {
+  color: var(--needs);
+}
+.ask-trail button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.ask-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 8px 6px;
+}
+.ask-prompt {
+  margin: 0 0 6px;
+  font: 600 16px / 22px var(--prose);
+}
+.ask-prompt small {
+  margin-left: 0.5ch;
+  font: 400 13.5px / 20px var(--prose);
+  color: var(--dim);
+}
+.ask-field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 1ch;
+  font: 15px / 22px var(--mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+.ask-field[hidden],
+.ask-text[hidden] {
+  display: none;
+}
+/* Why an answer waits. */
+.ask-say {
+  margin: 6px 0 0;
+  font: 14px / 20px var(--prose);
+  color: var(--blocked);
+}
+
+/* The choices: the palette's entries, with a setting's name in a column
+   and a key to the left where the box has no field. */
+.ask-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 56vh;
+  overflow: auto;
+  outline: none;
+}
+.ask-list[hidden] {
+  display: none;
+}
+.ask-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5ch;
+  padding: 4px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ask-list li[aria-selected="true"] {
+  background: var(--sel);
+  box-shadow: inset 3px 0 0 var(--selected-bar);
+}
+.ask-list .num {
+  flex: none;
+  min-width: 2ch;
+  text-align: center;
+  font-size: 12px;
+}
+.ask-list .name {
+  flex: none;
+  width: 13ch;
+  color: var(--dim);
+}
+.ask-list .label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.ask-list .label small {
+  display: block;
+  font: 13.5px / 19px var(--prose);
+  color: var(--dim);
+}
+.ask-list .pre {
+  color: var(--dim);
+}
+.ask-list .aside {
+  flex: none;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.ask-list mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--working) 22%, transparent);
+  border-radius: 2px;
+}
+.ask-list li.warn small {
+  color: var(--needs);
+}
+.ask-list li.fix .label > span,
+.ask-list li.go .label > span {
+  color: var(--working);
+}
+.ask-list li.go .label > span {
+  font-weight: 600;
+}
+.ask-list li.changed .label > span {
+  color: var(--progress);
+}
+.ask-list li.changed .name::after {
+  content: " ●";
+  color: var(--progress);
+}
+
+/* An editor in place of the choices, such as the limits' fields. */
+.ask-body:not([hidden]) {
+  margin-top: 8px;
+}
+.ask-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 2ch;
+}
+.ask-limits .under {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dim);
+}
+.ask-limits input {
+  width: 10ch;
+}
+.ask-note,
+.ask-warn {
+  margin: 8px 0 0;
+  font: 14px / 20px var(--prose);
+}
+.ask-note {
+  color: var(--dim);
+}
+.ask-warn {
+  color: var(--needs);
+}
+.ask-warn[hidden] {
+  display: none;
+}
+#routine-ask .ask-warn button {
+  margin-left: 0.5ch;
+  font: 13px / 19px var(--mono);
+}
+
+/* The foot: a schedule in words, what it writes, its next times, and how
+   often a day it wakes. */
+.ask-foot {
+  padding: 6px 16px 8px;
+  border-top: 1px solid var(--rule);
+  font: 13px / 20px var(--mono);
+}
+.ask-foot[hidden] {
+  display: none;
+}
+.ask-foot .words {
+  font: 600 14px / 20px var(--prose);
+}
+.ask-foot code {
+  margin-left: 1ch;
+  padding: 0 0.6ch;
+  background: var(--inline);
+  border-radius: 2px;
+  color: var(--dim);
+}
+.ask-foot .dim {
+  color: var(--dim);
+}
+.ask-foot .warn {
+  color: var(--needs);
+}
+#routine-ask .ask-foot button {
+  margin-left: 0.5ch;
+  font: 13px / 19px var(--mono);
+}
+
+.ask-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 2ch;
+  margin: 0;
+  padding: 4px 8px;
+  border-top: 1px solid var(--rule);
+  font: 12px / 18px var(--mono);
+  color: var(--dim);
+}
+.ask-keys kbd {
+  font-size: 11px;
+}
+/* A key that takes, starts, or leaves is a button too (.modal button in
+   style.css), for a mouse and a touch. */
+#routine-ask .ask-keys button {
+  min-height: 24px;
+  font: inherit;
+}
+/* A choice's TAB, beside the row that a click takes. */
+#routine-ask .ask-list button.tab {
+  flex: none;
+  align-self: center;
+  min-height: 24px;
+  font: 12px / 18px var(--mono);
+  color: var(--dim);
+}
+
+@media (max-width: 700px) {
+  .ask-list .name {
+    width: 9ch;
+  }
+  .ask-list li {
+    flex-wrap: wrap;
+  }
+}
+@media (pointer: coarse) {
+  .ask-list li,
+  .ask-trail button {
+    min-height: 32px;
+  }
+  #routine-ask .ask-keys button,
+  #routine-ask .ask-list button.tab {
+    min-height: 40px;
+  }
+}

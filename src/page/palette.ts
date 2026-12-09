@@ -81,6 +81,12 @@ export interface ShownEntry {
   /** What typed words match, in place of the label and the detail. */
   match?: string;
   /**
+   * The entry acts on the typed text instead of matching it, as a
+   * routine's new name does (routines-prompts.ts): the typed words mark
+   * nothing in it.
+   */
+  actsOnTyped?: boolean;
+  /**
    * Makes the entry the heading of the entries after it, up to the next
    * heading, as the overview's group header: a row in the mode line's
    * colors, with the fold mark ▼ or, when `folded`, ▶, and `counts` after
@@ -518,6 +524,20 @@ export function resumeOnOpen(state: PaletteState): void {
 }
 
 /**
+ * Makes a list that does not open now the one that resume-list opens next,
+ * with `typed` in its field, as a late refusal does while Robert works in
+ * another list.
+ */
+export function keepResumable(
+  placeholder: string,
+  typed: string,
+  resume: () => void,
+  signal?: AbortSignal,
+): void {
+  remember(placeholder, resume, signal).typed = typed;
+}
+
+/**
  * resume-state: brings back the words typed in the open list and its active
  * entry, as Robert left the list the time before. A list that keeps no
  * state, or that opens for the first time, stays as it is.
@@ -551,14 +571,15 @@ const matchText = (entry: ShownEntry) =>
     .filter(Boolean)
     .join(" ");
 
-/** An element with `text`, whose parts that the typed words match are marked. */
+/** An element with `text`, whose parts that the typed `words` match are marked. */
 function withMatches<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   text: string,
+  words: string,
 ): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   element.append(
-    ...matchRuns(text, input.value).map(({ text, match }) => {
+    ...matchRuns(text, words).map(({ text, match }) => {
       if (!match) return text;
       const mark = document.createElement("mark");
       mark.textContent = text;
@@ -600,6 +621,7 @@ function showMatching(): void {
   more.hidden = all.length <= SHOWN;
   more.textContent = `${all.length - SHOWN} more entries. Type more words to find them.`;
   items = matching.map((entry, i) => {
+    const words = entry.actsOnTyped ? "" : input.value;
     const li = document.createElement("li");
     li.id = `palette-${i}`;
     li.setAttribute("role", "option");
@@ -624,7 +646,7 @@ function showMatching(): void {
     }
     const label = document.createElement("span");
     label.className = "label";
-    const name = withMatches("span", entry.label);
+    const name = withMatches("span", entry.label, words);
     if (entry.unread) {
       const dot = document.createElement("span");
       dot.className = "unread-dot";
@@ -641,7 +663,7 @@ function showMatching(): void {
     }
     label.append(name);
     for (const { name, ai } of entry.labels ?? []) {
-      const chip = withMatches("span", name);
+      const chip = withMatches("span", name, words);
       chip.className = ai ? "label-chip ai" : "label-chip";
       chip.style.cssText = labelHue(name);
       if (ai) chip.title = "The AI summary gave this label";
@@ -653,17 +675,17 @@ function showMatching(): void {
       tag.textContent = entry.tag;
       label.append(tag);
     }
-    if (entry.detail) label.append(withMatches("small", entry.detail));
+    if (entry.detail) label.append(withMatches("small", entry.detail, words));
     li.append(label);
     if (entry.doc) {
-      const doc = withMatches("span", entry.doc);
+      const doc = withMatches("span", entry.doc, words);
       doc.className = "doc";
       li.append(doc);
     }
     if (entry.aside || entry.note) {
-      const aside = withMatches("span", entry.aside ?? "");
+      const aside = withMatches("span", entry.aside ?? "", words);
       aside.className = "aside";
-      if (entry.note) aside.append(withMatches("small", entry.note));
+      if (entry.note) aside.append(withMatches("small", entry.note, words));
       li.append(aside);
     }
     if (entry.keys) {

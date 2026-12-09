@@ -59,7 +59,13 @@ import {
 } from "../runner/record.ts";
 import type { AppSettings } from "../shared/app.ts";
 import { DEFAULT_TODO, type TodoWords, todoWords } from "../shared/org.ts";
-import { ROUTINE_LIMITS, type RoutineLimit } from "../view/routines.ts";
+import {
+  durationMs,
+  ROUTINE_LIMITS,
+  type RoutineLimit,
+  VERDICTS,
+  type Verdict,
+} from "../view/routines.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -292,7 +298,11 @@ export interface Config {
    * (routines.new) is what a routine starts with that ama makes from a
    * schedule and a task, without a keeper (`ama routine create --every`):
    * its runs' model and effort, where a null key keeps the profile's own,
-   * and its four limits (D27).
+   * and its four limits (D27). tidy is the model and the effort of the
+   * tidy of a routine's memory.md (D75). keep is how long, in ms, ama keeps
+   * the agent of a routine's closed run by its verdict, for each verdict
+   * that the routine's own keep leaves out (D81); a verdict missing in both
+   * keeps its agents for good.
    */
   routines: {
     share: number;
@@ -313,6 +323,8 @@ export interface Config {
       dollarsPerRun: number;
       maxMinutes: number;
     };
+    tidy: { model: string; effort: string };
+    keep: Partial<Record<Verdict, number>>;
   };
 }
 
@@ -362,6 +374,7 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     routines: {},
     "routines-log": {},
+    "routines-timeline": {},
     search: {},
     notes: {},
     status: {},
@@ -415,6 +428,13 @@ export const DEFAULT_CONFIG: Config = {
       dollarsPerWeek: 5,
       dollarsPerRun: 0.25,
       maxMinutes: 10,
+    },
+    tidy: { model: "sonnet", effort: "low" },
+    keep: {
+      quiet: 7 * 86_400_000,
+      done: 30 * 86_400_000,
+      failed: 30 * 86_400_000,
+      unknown: 30 * 86_400_000,
     },
   },
 };
@@ -725,6 +745,8 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
     telegram: { ...defaults.telegram },
     keeper: { ...defaults.keeper },
     fresh: { ...defaults.fresh },
+    tidy: { ...defaults.tidy },
+    keep: { ...defaults.keep },
   };
   if (value === null) return routines;
   if (typeof value !== "object" || Array.isArray(value)) {
@@ -846,6 +868,50 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
               `routines.new.${k} must be a number above 0, not ${JSON.stringify(w)}`,
             );
         } else problems.push(`unknown key "routines.new.${k}"`);
+      }
+    } else if (key === "tidy") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.tidy must hold keys, such as model: sonnet and effort: low, or be null, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      // As an approver's: each one word, and none a flag (approverChoice).
+      const words = { model: /^\w[\w.:/-]*$/, effort: /^\w+$/ };
+      for (const [k, w] of Object.entries(v)) {
+        if (k !== "model" && k !== "effort")
+          problems.push(`unknown key "routines.tidy.${k}"`);
+        else if (typeof w === "string" && words[k].test(w))
+          routines.tidy[k] = w;
+        else
+          problems.push(
+            `routines.tidy.${k} must be one word, not ${JSON.stringify(w)}`,
+          );
+      }
+    } else if (key === "keep") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.keep must hold verdicts with durations, such as quiet: 7d, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      // The section replaces the defaults: a verdict left out keeps its runs.
+      routines.keep = {};
+      for (const [k, w] of Object.entries(v)) {
+        const ms = durationMs(w);
+        if (k === "needs-you")
+          problems.push(
+            "routines.keep.needs-you: a run that needs you is never forgotten",
+          );
+        else if (!VERDICTS.includes(k as Verdict))
+          problems.push(`unknown key "routines.keep.${k}"`);
+        else if (ms === null)
+          problems.push(
+            `routines.keep.${k} must be a duration such as 7d or 12h, not ${JSON.stringify(w)}`,
+          );
+        else routines.keep[k as Verdict] = ms;
       }
     } else problems.push(`unknown key "routines.${key}"`);
   }

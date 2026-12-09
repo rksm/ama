@@ -1063,6 +1063,49 @@ test("allow for the session names the mode that Claude suggests to switch to", a
   });
 });
 
+test("in bypassPermissions, a tool permission prompt auto-allows without asking, except under a sandboxed guard", async () => {
+  const bypassFile = async () => {
+    const file = await recorded("permissions", [[1, 28]]);
+    const lines = (await readFile(file, "utf8")).split("\n").map((line) => {
+      const message = JSON.parse(line);
+      if (message.type === "system" && message.subtype === "init") {
+        message.permissionMode = "bypassPermissions";
+      }
+      return JSON.stringify(message);
+    });
+    await writeFile(file, lines.join("\n"));
+    return file;
+  };
+
+  // Without a sandboxed guard: Claude Code's built-in safety prompts (such as
+  // compound `cd && rm -rf …/*`) auto-allow without raising a request.
+  const free = await start(await bypassFile());
+  await free.adapter.prompt(text("Run python3 -c 'print(6*7)'"));
+  await until(() => count(free.events, "turn-end") === 1);
+  expect(count(free.events, "request")).toBe(0);
+  expect((await answered())[0]).toMatchObject({
+    behavior: "allow",
+    updatedInput: { command: "python3 -c 'print(6*7)'" },
+  });
+  await free.adapter.stop();
+
+  // With a sandboxed guard, permission prompts still ask Robert.
+  const guarded = await start(await bypassFile(), null, "bypassPermissions", {
+    guard: {
+      sandbox: { enabled: true },
+      settings: null,
+      maxTurns: null,
+      maxBudgetUsd: null,
+    },
+  });
+  await guarded.adapter.prompt(text("Run python3 -c 'print(6*7)'"));
+  const request = await until(() => lastRequest(guarded.events));
+  expect(request.kind).toBe("permission");
+  await guarded.adapter.answer(request.harnessId, [{ picks: [0], text: "" }]);
+  await until(() => count(guarded.events, "turn-end") === 1);
+  await guarded.adapter.stop();
+});
+
 test("a deny with a reason stops the turn, and the reason goes on in the same turn", async () => {
   const { adapter, events } = await start(
     await recorded("permissions", [

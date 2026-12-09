@@ -151,6 +151,7 @@ import { restored, savedPart, saveOnReload, saveSnapshot } from "./reload.ts";
 import { openRoutines } from "./routines.ts";
 import { askStartRoutine } from "./routines-forms.ts";
 import { openRoutine } from "./routines-open.ts";
+import { openRoutinesTimeline } from "./routines-timeline.ts";
 import { openSearch } from "./search.ts";
 import {
   refuseFrame,
@@ -230,6 +231,7 @@ const OPENS: Record<BufferKind, Open> = {
   stats: openStats,
   quota: openQuota,
   routines: openRoutines,
+  "routines-timeline": openRoutinesTimeline,
   routine: openRoutine,
   search: openSearch,
   notes: openNotes,
@@ -1202,6 +1204,7 @@ const BUFFER_COMMANDS: Partial<
   stats: () => show(active, "/stats"),
   quota: () => show(active, "/quota"),
   routines: () => show(active, "/routines"),
+  "routines-timeline": () => show(active, "/routines/timeline"),
   "routine-start": () => askStartRoutine((address) => show(active, address)),
   status: () => show(active, "/status"),
   "manage-global-mcp": () => openGlobalMcpDialog(),

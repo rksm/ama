@@ -25,12 +25,15 @@ import {
   routineNameError,
   runAgentId,
   scheduleOf,
+  type TidySetting,
+  workspaceProblem,
 } from "../view/routines.ts";
 import type {
   RoutineStatsJson,
   RoutinesStatsJson,
 } from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
+import { parseDuration } from "../view/waits.ts";
 import { errorResponse } from "./checks.ts";
 import { approverChoice } from "./config.ts";
 import {
@@ -137,6 +140,29 @@ export interface RoutinesBackend {
   set(target: Target, name: string, change: RoutineChange): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
   mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
+  /** "Tidy now" (D75): a tidy of memory.md at once, as Robert's word (`ama routine tidy`). */
+  tidy(target: Target, name: string): Promise<TidyOutcome>;
+  /** The mode or the schedule of the routine's tidy that Robert changes (`ama routine memory`). */
+  memory(
+    target: Target,
+    name: string,
+    change: Partial<TidySetting>,
+  ): Promise<void>;
+}
+
+/** What a tidy at Robert's word came to (D75). */
+export const TIDY_OUTCOMES = [
+  "committed",
+  "asks",
+  "unchanged",
+  "failed",
+  "dropped",
+] as const;
+
+/** What a tidy at Robert's word came to, and one line for him, as `ama routine tidy NAME --json` prints it. */
+export interface TidyOutcome {
+  outcome: (typeof TIDY_OUTCOMES)[number];
+  text: string;
 }
 
 /**
@@ -148,6 +174,8 @@ export interface RoutinesBackend {
 export interface NewRoutine {
   sandbox: boolean;
   task: string | null;
+  /** The workspace that ROUTINE.md names (D79), or null for none. */
+  workspace: string | null;
   schedule: {
     /** As ROUTINE.md takes each: every, such as 1d, or cron lines, and how late a missed cron time may run. */
     every: string | null;
@@ -189,7 +217,7 @@ export interface Correction {
 /**
  * How long a command that starts or resumes an agent may take: the keeper's
  * or a run's program takes up to two minutes to start, after the routine's
- * lock, which a tick may hold meanwhile.
+ * lock, which a tick may hold meanwhile. A tidy's model call takes as long.
  */
 const AGENT_MS = 300_000;
 
@@ -205,7 +233,7 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   files: [],
   cost: {
     since: null,
-    dollars: { run: 0, triage: 0, approver: 0 },
+    dollars: { run: 0, triage: 0, approver: 0, tidy: 0 },
     triageCalls: 0,
     unpriced: [],
     week: 0,
@@ -257,8 +285,17 @@ export function machineRoutines(
       for (const line of out.split("\n").filter((l) => l.trim())) {
         const json = JSON.parse(line);
         // A removed routine's line holds only that (listRemoved).
-        if (json.removed) removed.push(json.removed as RemovedRoutine);
-        else routines.push({ ...OLDER, ...json } as RoutineView);
+        if (json.removed) {
+          removed.push(json.removed as RemovedRoutine);
+          continue;
+        }
+        const view = { ...OLDER, ...json } as RoutineView;
+        // A machine whose ama predates the tidy (D75) counts no tidy's dollars.
+        view.cost = {
+          ...view.cost,
+          dollars: { ...OLDER.cost.dollars, ...view.cost.dollars },
+        };
+        routines.push(view);
       }
       return { routines, removed };
     },
@@ -311,13 +348,14 @@ export function machineRoutines(
       ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    start: async (target, name, { sandbox, task, schedule }) => {
+    start: async (target, name, { sandbox, task, workspace, schedule }) => {
       // A task and a cron line are no words for a machine's shell, so the
       // flags' values go on stdin.
       const args = ["create", name, "--stdin"];
       const values = {
         ...(sandbox ? {} : { "no-sandbox": true }),
         ...(task === null ? {} : { task }),
+        ...(workspace === null ? {} : { workspace }),
       };
       if (schedule === null)
         return keeperOf(target, args, JSON.stringify(values));
@@ -391,6 +429,20 @@ export function machineRoutines(
       ),
     mark: (target, name, key, done) =>
       action(target, ["mark", name, key, done ? "done" : "not-done"]),
+    async tidy(target, name) {
+      const out = await routine(target, ["tidy", name, "--json"], "", AGENT_MS);
+      const answer = JSON.parse(out) as Partial<TidyOutcome> | null;
+      if (
+        !TIDY_OUTCOMES.some((o) => o === answer?.outcome) ||
+        typeof answer?.text !== "string"
+      )
+        throw new Error(`the tidy answered no outcome: ${out.slice(0, 200)}`);
+      return answer as TidyOutcome;
+    },
+    // A cron line is no word for a machine's shell, so the change goes on stdin.
+    memory: async (target, name, change) => {
+      await routine(target, ["memory", name, "--json"], JSON.stringify(change));
+    },
   };
 }
 
@@ -515,6 +567,8 @@ export const ROUTINE_ACTIONS = [
   "rename",
   "remove",
   "move",
+  "tidy",
+  "memory",
 ] as const;
 
 /** A text from a request's body, of at most `max` characters. */
@@ -538,8 +592,21 @@ const WORD = `one word of letters, digits, and . _ : / @ + -`;
  * says what is wrong with a schedule's value.
  */
 function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
-  const { sandbox, task = null, schedule = null, by = null } = body;
+  const {
+    sandbox,
+    task = null,
+    schedule = null,
+    by = null,
+    workspace = null,
+  } = body;
   if (typeof sandbox !== "boolean") return "sandbox must be true or false";
+  if (workspace !== null) {
+    if (typeof workspace !== "string")
+      return "workspace must be a name or null";
+    const problem = workspaceProblem(workspace);
+    if (problem) return problem;
+  }
+  const named = workspace === null ? null : workspace.trim();
   if (task !== null && !isText(task, 4000))
     return "the task must be a text of at most 4000 characters, or null";
   if (schedule !== null && !isText(schedule, 500))
@@ -547,7 +614,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   if (by !== null && !isText(by, 40))
     return "by must be a date and time such as 2026-12-12 18:00, or null";
   if (schedule === null && by === null)
-    return { sandbox, task, schedule: null };
+    return { sandbox, task, workspace: named, schedule: null };
   if (task === null) return "a routine with a schedule needs its task";
   const {
     late = null,
@@ -578,6 +645,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   return {
     sandbox,
     task,
+    workspace: named,
     schedule: {
       ...scheduleOf(schedule ?? ""),
       late: late as string | null,
@@ -590,6 +658,47 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
       limits: limits as Partial<Record<RoutineLimit, number>>,
     },
   };
+}
+
+/**
+ * What changes of a routine's tidy (D75), from a request's body, or what is
+ * wrong with it: the mode, the schedule, or both. The machine checks the
+ * cron lines, which go to it on stdin, each trimmed.
+ */
+function tidyChangeOf(
+  body: Record<string, unknown>,
+): Partial<TidySetting> | string {
+  const { mode, schedule } = body;
+  const change: Partial<TidySetting> = {};
+  if (mode !== undefined) {
+    if (mode !== "auto" && mode !== "ask") return "mode must be auto or ask";
+    change.mode = mode;
+  }
+  if (schedule !== undefined) {
+    // An object with one key: every or cron.
+    const s = (schedule ?? {}) as Record<string, unknown>;
+    const one = !Array.isArray(schedule) && Object.keys(s).length === 1;
+    if (schedule === "manual") change.schedule = "manual";
+    else if (
+      one &&
+      typeof s.every === "string" &&
+      parseDuration(s.every) !== null
+    )
+      change.schedule = { every: s.every };
+    else if (
+      one &&
+      Array.isArray(s.cron) &&
+      s.cron.length > 0 &&
+      s.cron.length <= 20 &&
+      s.cron.every((line) => isText(line, 200) && !/[\n\r]/.test(line))
+    )
+      change.schedule = { cron: s.cron.map((line: string) => line.trim()) };
+    else
+      return 'schedule must be {"every": TIME}, {"cron": [LINE, …]}, or "manual"';
+  }
+  if (!change.mode && !change.schedule)
+    return "memory needs a mode, a schedule, or both";
+  return change;
 }
 
 /** The correction in a request's body, or what is wrong with it. */
@@ -874,10 +983,11 @@ export class Routines {
       return errorResponse(502, errorMessage(err));
     }
     // A start and a talk to the keeper answer the keeper too, whose
-    // conversation the page shows: null for a routine without one.
+    // conversation the page shows: null for a routine without one. A tidy
+    // answers what it came to, which the page echoes.
     return Response.json({
       ...(await this.load(target)),
-      ...(answer as { keeper: string | null } | undefined),
+      ...(answer as { keeper: string | null } | TidyOutcome | undefined),
     });
   }
 
@@ -992,6 +1102,13 @@ export class Routines {
         if (!to) return "to must be one of the dashboard's machines";
         if (to.id === target.id) return `${name} is on ${target.label} already`;
         return b.move(target, name, to).then(() => this.load(to));
+      }
+      case "tidy":
+        return b.tidy(target, name);
+      case "memory": {
+        const change = tidyChangeOf(body);
+        if (typeof change === "string") return change;
+        return b.memory(target, name, change);
       }
     }
   }

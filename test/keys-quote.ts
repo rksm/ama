@@ -356,7 +356,8 @@ test("a triple-click on a reply quotes its text, though the selection reaches th
   expect(quote).toStartWith(
     `From [quote · source]${await linkOf(source, key)}, reply at `,
   );
-  expect(quote).toEndWith(`:\n\n\`\`\`quote\n${selection}\n\`\`\`\n\n`);
+  // The paragraph's Markdown, without the line ends of the browser's text.
+  expect(quote).toEndWith(":\n\n```quote\nAnswer 68\n```\n\n");
 });
 
 test("a selection of diff lines quotes those lines, with their spaces, linked to the Edit's block", async () => {

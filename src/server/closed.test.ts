@@ -194,7 +194,7 @@ test("a runner's agent has one entry: a later close replaces it, and it leaves w
   expect(list.saved()).toEqual([]);
 });
 
-test("the store records a runner's close with its view, or else with its saved state, and hides sub-agents from query", () => {
+test("the store records a runner's close with its view, or else with its saved state, and hides sub-agents and runs from query", () => {
   const closed = new ClosedList([]);
   const store = new Store([machine], undefined, closed);
   const open = agentOf(record({ id: "a1", name: "agent a1" }));
@@ -241,6 +241,20 @@ test("the store records a runner's close with its view, or else with its saved s
   expect(closed.query(null, "", null).entries.map((e) => e.record.id)).toEqual([
     "a1",
   ]);
+
+  // A routine's run is stored too, and listed only on request (runs=1).
+  const run = agentOf(
+    record({
+      id: "hn-r1",
+      routine: { name: "hn", run: 1 },
+      closed: { at: NOW, by: "exit", reason: "", turn: false, call: null },
+    }),
+  );
+  store.recordClosedRunner("local", run, "routines");
+  const ids = (runs: boolean) =>
+    closed.query(null, "", null, runs).entries.map((e) => e.record.id);
+  expect(ids(false)).toEqual(["a1"]);
+  expect(ids(true)).toEqual(["hn-r1", "a1"]);
 });
 
 test("the store names a proxy session's open or closed agent, workers too", () => {
@@ -906,7 +920,7 @@ test("GET /api/closed filters, pages, and names each bad parameter", async () =>
     await error(await get("/api/closed?machine=tuxedo&before=x&page=2")),
   ).toEqual([
     400,
-    'unknown parameter "page"; use machine, search, before; no machine "tuxedo"; the machines are storm, agent-1; before must be a cursor that an earlier answer gave',
+    'unknown parameter "page"; use machine, search, runs, before; no machine "tuxedo"; the machines are storm, agent-1; before must be a cursor that an earlier answer gave',
   ]);
   expect(
     (await fetch((await get("/api/closed")).url, { method: "POST" })).status,
