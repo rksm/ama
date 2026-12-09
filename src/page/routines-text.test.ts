@@ -14,7 +14,6 @@ import {
   clock,
   counts,
   dismissalsHeld,
-  dueEachDay,
   filterLog,
   isReminder,
   localTimes,
@@ -359,12 +358,7 @@ test("a once routine with only by: reads as a one-time reminder", () => {
   expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
 });
 
-test("the start form reads back what Start does, and counts a time's runs a day", () => {
-  expect(dueEachDay("1h")).toBe(24);
-  expect(dueEachDay("7h")).toBe(4);
-  expect(dueEachDay("1d")).toBe(1);
-  expect(dueEachDay("0 7 * * 1-5")).toBeNull();
-  expect(dueEachDay("")).toBeNull();
+test("the start form reads back what Start does", () => {
   const form: StartForm = {
     machine: "storm",
     name: "hn-brief",

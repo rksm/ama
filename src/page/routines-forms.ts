@@ -51,9 +51,9 @@ import { go } from "./frame.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { routineAction } from "./routines-actions.ts";
-import { dueEachDay, startReadback } from "./routines-text.ts";
+import { startReadback } from "./routines-text.ts";
 import { scheduleHelper } from "./schedule-helper.ts";
-import { scheduleSays } from "./schedule-rules.ts";
+import { dueEachDay, scheduleSays } from "./schedule-rules.ts";
 import { apply, store } from "./store.ts";
 
 function dialog(id: string, html: string): HTMLDialogElement {
