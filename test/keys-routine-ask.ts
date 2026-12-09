@@ -795,3 +795,164 @@ test("Change takes back what it changed by the way: Keep: on Claude Code puts th
   await press("C-c C-k");
   await until(`!${BOX}.open`);
 });
+
+test("Change: a taken choice and an emptied limit leave nothing to keep, C-c C-c in the segments waits while one does not read and saves what they build, and a left draft comes back on top of a t t", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup when']")`,
+  );
+  await press("e");
+  await asks("Change mail-filer:");
+  await type("when");
+  await press("RET");
+  await asks("When should mail-filer");
+  await type("weekdays 7");
+  await press("C-n");
+  expect(await active()).toContain("Now:");
+  await press("RET");
+  await asks("Change mail-filer:");
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  await fill("");
+  await press("RET");
+  await asks("Change mail-filer:");
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  expect(await echoed()).not.toStartWith("Your changes of mail-filer stay");
+  // The segments' C-c C-c.
+  await press("e");
+  await asks("Change mail-filer:");
+  expect(await echoed()).not.toContain("came back");
+  await type("when");
+  await press("RET");
+  await asks("When should mail-filer");
+  expect(await active()).toContain("Now:");
+  await press("TAB");
+  await until(`${BOX}.querySelector(".ask-body .schedule-builder")`);
+  await js(`${BOX}.querySelector('[data-seg="n"]').focus()`);
+  await fill("");
+  await press("C-c C-c");
+  await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+  expect(await said()).toStartWith("The schedule does not read yet");
+  await fill("15");
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Changed mail-filer")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "set",
+    name: "mail-filer",
+    args: [{ every: "15m", cron: [] }],
+  });
+  // A draft that he left, and t t on the page meanwhile.
+  await press("e");
+  await asks("Change mail-filer:");
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  await fill("300");
+  await press("RET");
+  await asks("Change mail-filer:");
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  const trial = await js<string>(
+    `document.querySelector('.routine-open [data-key="setup trial"] .v').textContent`,
+  );
+  await press("t t");
+  await until(
+    `document.querySelector('.routine-open [data-key="setup trial"] .v').textContent !== ${JSON.stringify(trial)}`,
+  );
+  await press("e");
+  await asks("Change mail-filer:");
+  expect(await echoed()).toContain("came back, on top of its settings now");
+  // Only his change: the trial stays as the page switched it.
+  expect(await active()).toMatch(/Save 1 change: runs-per-day \d+ → 300/);
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Changed mail-filer")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "set",
+    name: "mail-filer",
+    args: [{ limits: { "runs-per-day": 300 } }],
+  });
+});
+
+test("Start: an empty runs a day warns against routines.new, a keeper's routine after a run on Codex keeps the sandbox, and a start that he leaves takes no answer and leaves his page", async () => {
+  await startRoutine();
+  await type("Sort the parcels.");
+  await press("RET");
+  await asks("What do we call it?");
+  await fill("parcel-sort");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("1");
+  await asks("When should it run?");
+  await type("1h");
+  await press("RET");
+  await asks("What should its runs use?");
+  await type("lean codex");
+  await press("RET");
+  // An empty runs a day takes routines.new's 12, which 24 runs pass.
+  await asks("What may it spend?");
+  await fill("");
+  expect(await js<boolean>(`${BOX}.querySelector(".ask-warn").hidden`)).toBe(
+    false,
+  );
+  expect(await text("#routine-ask .ask-warn")).toContain("the limit is 12");
+  await press("RET");
+  await asks("What may its runs reach?");
+  await press("RET");
+  await asks("Start parcel-sort?");
+  expect(await active()).toContain("Allow 24 runs a day");
+  // A keeper's routine runs on Claude Code: the sandbox that he picked holds.
+  await press("3");
+  await asks("How does it wake?");
+  await press("2");
+  await asks("What does it watch?");
+  await type("mail");
+  await press("RET");
+  await asks("Start parcel-sort with a keeper?");
+  expect(await text("#routine-ask .ask-list")).toContain("in the sandbox");
+  const start = backend.start;
+  let release = () => {};
+  let held = false;
+  backend.start = async (...args) => {
+    held = true;
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    return start(...args);
+  };
+  try {
+    await press("RET");
+    await asks("Starting parcel-sort on local");
+    for (let i = 0; i < 100 && !held; i++) await Bun.sleep(50);
+    expect(held).toBe(true);
+    await press("1");
+    await asks("Starting parcel-sort on local");
+    await press("C-g");
+    await until(`!${BOX}.open`);
+    release();
+    await until(
+      `document.getElementById("echo").textContent.startsWith("Started parcel-sort")`,
+    );
+  } finally {
+    backend.start = start;
+  }
+  expect(await js<string>("location.pathname")).not.toContain("parcel-sort");
+  expect(backend.sent.at(-1)).toEqual({
+    action: "start",
+    name: "parcel-sort",
+    args: [
+      {
+        sandbox: true,
+        task: "Sort the parcels.\n\nIt watches mail.",
+        schedule: null,
+      },
+    ],
+  });
+});
