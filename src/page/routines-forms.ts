@@ -890,11 +890,13 @@ function runsOnQuestion(k: Asking): Question {
         });
         const read = readRunsOn(text, form, lists);
         const named = presets.filter((r) => matchesWords(runsOnWords(r), text));
+        // The machine lists the models of some harnesses only, as of
+        // Claude Code and Codex.
+        const known =
+          read && lists.find((l) => l.program === harnessOf(read.run.profile));
         const listed =
           read?.model === undefined ||
-          lists
-            .find((l) => l.program === harnessOf(read.run.profile))
-            ?.models.some((m) => m.id === read.model) === true;
+          known?.models.some((m) => m.id === read.model) === true;
         const reading = read
           ? [
               choice(
@@ -904,7 +906,7 @@ function runsOnQuestion(k: Asking): Question {
                   (read.extra
                     ? `${read.extra} is no profile or effort, and ${read.model} is its model already: keep typing, or pick one below.`
                     : undefined) ??
-                  (listed || !lists.length
+                  (listed || !known
                     ? undefined
                     : `${read.model} is no model that ${a.machine} lists: a run on it may fail at its start. Keep typing, or pick one below.`),
               ),
@@ -921,8 +923,9 @@ function runsOnQuestion(k: Asking): Question {
           ),
         );
         // A word that is no listed model, as "son" on the way to sonnet,
-        // filters the presets, which come first then.
-        return listed || !named.length
+        // or no effort yet, as "med", filters the presets, which come
+        // first then.
+        return (listed && !read?.extra) || !named.length
           ? [...reading, ...offered]
           : [...offered, ...reading];
       },
@@ -2155,11 +2158,9 @@ const unsaved = (c: Change, keep: Setup) =>
 const onTop = <T>(now: T, was: T, then: T): T =>
   clone(same(now, was) ? then : now);
 
-const scheduleFields = (f: RoutineForm) => ({
-  every: f.every,
-  cron: f.cron,
-  by: f.by,
-});
+// every and cron exclude each other, so they move as one; a run may move
+// the deadline (by) on its own.
+const cadenceFields = (f: RoutineForm) => ({ every: f.every, cron: f.cron });
 const runsOnFields = (f: RoutineForm): RunsOn => ({
   profile: f.profile,
   model: f.model,
@@ -2169,7 +2170,7 @@ const runsOnFields = (f: RoutineForm): RunsOn => ({
 /**
  * Puts his changes of `c` on top of `before`, the routine's settings now,
  * as after a save of an older draft or a t t on its page. Each setting
- * moves whole: the schedule with its deadline, and the profile with its
+ * moves whole: the cadence (every or cron), and the profile with its
  * model and effort, since half of one over half of another does not run.
  */
 function rebase(c: Change, keep: Setup, before: Setup): void {
@@ -2189,7 +2190,8 @@ function rebase(c: Change, keep: Setup, before: Setup): void {
   c.setup = {
     form: {
       task: onTop(d.task, k.task, b.task),
-      ...onTop(scheduleFields(d), scheduleFields(k), scheduleFields(b)),
+      ...onTop(cadenceFields(d), cadenceFields(k), cadenceFields(b)),
+      by: onTop(d.by, k.by, b.by),
       ...onTop(runsOnFields(d), runsOnFields(k), runsOnFields(b)),
       limits,
       sandbox: b.sandbox,
