@@ -106,10 +106,11 @@ describe("loadQuotaPolicy", () => {
           },
           enabledSince: { claude: NOW, codex: "yesterday", xai: -1 },
           overrides: {
-            "claude-1.json": { priority: 2, until: NOW },
-            "claude-2.json": { priority: -1, until: null },
-            "claude-3.json": { priority: 3, until: NOW },
-            "claude-4.json": { priority: 1 },
+            "claude-1.json": { priority: 3, until: NOW },
+            "claude-2.json": { priority: -3, until: null },
+            "claude-3.json": { priority: 4, until: NOW },
+            "claude-4.json": { priority: -4, until: NOW },
+            "claude-5.json": { priority: 1 },
           },
         }),
       );
@@ -119,8 +120,8 @@ describe("loadQuotaPolicy", () => {
         managedExclusions: { "claude-1.json": ["claude-fable-*"] },
         enabledSince: { claude: NOW },
         overrides: {
-          "claude-1.json": { priority: 2, until: NOW },
-          "claude-2.json": { priority: -1, until: null },
+          "claude-1.json": { priority: 3, until: NOW },
+          "claude-2.json": { priority: -3, until: null },
         },
       });
     } finally {
@@ -775,11 +776,17 @@ describe("Quota /api/quota/policy", () => {
     );
     // claude-1.json is in cooldown, so the policy keeps it at -2.
     seenPatches.length = 0;
-    const set = await post({ account: "claude-1.json", priority: 2 });
+    const set = await post({ account: "claude-1.json", priority: 3 });
     expect(set.status).toBe(200);
-    expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: 2 });
+    expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: 3 });
     const until = manager.saved().overrides?.["claude-1.json"]?.until;
     expect(until).toBeGreaterThan(Date.now());
+
+    seenPatches.length = 0;
+    expect(
+      (await post({ account: "claude-1.json", priority: -3 })).status,
+    ).toBe(200);
+    expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: -3 });
 
     seenPatches.length = 0;
     expect(
@@ -788,9 +795,12 @@ describe("Quota /api/quota/policy", () => {
     expect(seenPatches).toContainEqual({ name: "claude-1.json", priority: -2 });
     expect(manager.saved().overrides).toEqual({});
 
-    expect((await post({ account: "claude-1.json", priority: 3 })).status).toBe(
+    expect((await post({ account: "claude-1.json", priority: 4 })).status).toBe(
       400,
     );
+    expect(
+      (await post({ account: "claude-1.json", priority: -4 })).status,
+    ).toBe(400);
     expect((await post({ account: "nobody.json", priority: 1 })).status).toBe(
       404,
     );

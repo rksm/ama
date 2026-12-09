@@ -15,6 +15,7 @@ import {
 import {
   type AccountPolicyDecision,
   fableQuota,
+  OVERRIDE_PRIORITIES,
   POLICY_CONSTRAINTS,
   POLICY_RULES,
   POLICY_TIERS,
@@ -1420,9 +1421,10 @@ export function mountRoutingSection(
   }
 
   /**
-   * The open account's override: a button per tier's priority, the one that
-   * holds pressed, and Remove. It sets a priority only while the pool's
-   * routing is on, so a pool that is off shows only an override that waits.
+   * The open account's override: a button per override priority (+3 to −3),
+   * the one that holds pressed, and Remove. It sets a priority only while the
+   * pool's routing is on, so a pool that is off shows only an override that
+   * waits.
    */
   function overrideLine(
     d: AccountPolicyDecision,
@@ -1431,7 +1433,7 @@ export function mountRoutingSection(
   ): string {
     if (d.disabled || !(d.override || (p.enabled && p.eligible))) return "";
     const pending = busy === `override-${d.id}`;
-    const buttons = POLICY_TIERS.map(
+    const buttons = OVERRIDE_PRIORITIES.map(
       (t) =>
         `<button type="button" class="tool" data-override="${t.priority}" data-focus="o-${esc(d.id)}-${t.priority}" aria-pressed="${d.override?.priority === t.priority}" ${busy ? "disabled" : ""} title="${esc(`${t.label}: keep this account at ${sign(t.priority)} until its week resets`)}">${sign(t.priority)}</button>`,
     ).join("");

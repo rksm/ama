@@ -1078,4 +1078,24 @@ describe("manual overrides", () => {
       ["codex-a", -2, null, "would-set", 2],
     ]);
   });
+
+  test("allow +3 and -3 to untie an account above +2 or below -2", () => {
+    const rt = (priority: number): Record<string, PoolPolicyRuntime> => ({
+      codex: {
+        enabled: true,
+        resetPending: false,
+        lastAppliedAt: null,
+        lastError: null,
+        overrides: { "codex-a": { priority, until: NOW + 16 * HOUR } },
+      },
+    });
+    expect(decisions(evaluateQuotaPolicy(accounts, rt(3), NOW))).toEqual([
+      ["codex-b", 2, 2, "set", null],
+      ["codex-a", -2, 3, "set", 3],
+    ]);
+    expect(decisions(evaluateQuotaPolicy(accounts, rt(-3), NOW))).toEqual([
+      ["codex-b", 2, 2, "set", null],
+      ["codex-a", -2, -3, "set", -3],
+    ]);
+  });
 });

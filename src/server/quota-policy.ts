@@ -9,6 +9,7 @@ import { errorMessage } from "../shared/errors.ts";
 import type { QuotaAccount } from "../view/quota.ts";
 import {
   evaluateQuotaPolicy,
+  OVERRIDE_PRIORITIES,
   type PolicyOverride,
   type PoolPolicyRuntime,
   type QuotaPolicyView,
@@ -47,9 +48,9 @@ const empty = (): SavedQuotaPolicy => ({
   overrides: {},
 });
 
-/** The priorities that an override may set: the tiers', from -2 to +2. */
+/** The priorities that an override may set: -3 to +3 (the tiers' -2 to +2, plus ±3 to untie an account). */
 export const isOverridePriority = (v: unknown): v is number =>
-  Number.isInteger(v) && Math.abs(v as number) <= 2;
+  typeof v === "number" && OVERRIDE_PRIORITIES.some((o) => o.priority === v);
 
 /** Loads saved quota policy toggles, ignoring malformed entries. */
 export function loadQuotaPolicy(file: string): Promise<SavedQuotaPolicy> {

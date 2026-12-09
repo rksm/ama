@@ -531,7 +531,7 @@ export class Quota {
     } else if (body.action !== "apply") {
       return errorResponse(
         400,
-        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -2 to 2 or null }, or { "action": "apply" }',
+        'Expected { "provider": string, "enabled": boolean }, { "account": string, "priority": -3 to 3 or null }, or { "action": "apply" }',
       );
     }
     try {

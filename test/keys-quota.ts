@@ -523,28 +523,42 @@ test("an open account's override sets its priority until its week resets, and Re
   expect(await text("#routing .readout .override")).toStartWith(
     "Override the policy until the week resets:",
   );
+  expect(
+    await js<string[]>(
+      `[...document.querySelectorAll("#routing .readout .override [data-override]")].map((b) => b.dataset.override)`,
+    ),
+  ).toEqual(["3", "2", "1", "0", "-1", "-2", "-3"]);
   await js(
-    `document.querySelector('#routing .readout .override [data-override="2"]').click()`,
+    `document.querySelector('#routing .readout .override [data-override="3"]').click()`,
   );
   await until(
-    `document.querySelector('#routing .readout .override [data-override="2"]')?.getAttribute("aria-pressed") === "true"`,
+    `document.querySelector('#routing .readout .override [data-override="3"]')?.getAttribute("aria-pressed") === "true"`,
   );
   expect(await text("#routing .readout .override")).toMatch(
-    /^Manual \+2 until .+\. The policy says 0\./,
+    /^Manual \+3 until .+\. The policy says 0\./,
   );
   const policy = (await answer()).policy?.pools.find(
     (p) => p.provider === "claude",
   );
   const decision = policy?.accounts.find((a) => a.id === "claude-3.json");
   expect([decision?.currentPriority, decision?.override?.priority]).toEqual([
-    2, 2,
+    3, 3,
   ]);
   // A closed row names the override in its note.
   await js(`document.querySelector('${row}').click()`);
   await until(`document.querySelector('${row} .note.manual')`);
-  expect(await text(`${row} .note.manual`)).toStartWith("Manual +2 until ");
+  expect(await text(`${row} .note.manual`)).toStartWith("Manual +3 until ");
   await js(`document.querySelector('${row}').click()`);
   await until(`document.querySelector("#routing .readout .override")`);
+  await js(
+    `document.querySelector('#routing .readout .override [data-override="-3"]').click()`,
+  );
+  await until(
+    `document.querySelector('#routing .readout .override [data-override="-3"]')?.getAttribute("aria-pressed") === "true"`,
+  );
+  expect(await text("#routing .readout .override")).toMatch(
+    /^Manual −3 until .+\. The policy says 0\./,
+  );
   await js(
     `document.querySelector('#routing .readout .override [data-override="remove"]').click()`,
   );
