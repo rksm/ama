@@ -795,7 +795,9 @@ test("the overview heads the run that waits and hides the other, and its segment
   expect(agents.some((k) => k?.includes("bike-watch-r7"))).toBe(true);
   expect(agents.some((k) => k?.includes("mail-filer-r31"))).toBe(false);
   expect(await text(".overview #rows tr.group .title")).toBe(WAITING_RUNS);
-  expect(await text('[data-ctl="routines"]')).toContain("3 wait");
+  // bike-watch's question and script change, slack-watch's tidy, and
+  // infra-guard's unknown action.
+  expect(await text('[data-ctl="routines"]')).toContain("4 wait");
   await js(`document.querySelector('[data-ctl="routines"]').click()`);
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 });
@@ -1352,11 +1354,12 @@ test("an opened routine lists the events that wait and the newest decided, TAB a
 test("the log book folds a change's diff: TAB and RET show a fetched diff in colour, S-TAB folds and shows all, and the folds hold across a re-render", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   const changes = `${LOG} #rows .entry.k-change`;
-  await until(`document.querySelectorAll("${changes}").length === 2`);
+  await until(`document.querySelectorAll("${changes}").length === 3`);
   // Run 31's commit, whose diff the entry does not carry, and the Learned
-  // entry, which carries its diff.
+  // entry, which carries its diff, as the older tidy's entry does.
   const ran = `${changes}:not(:has(b))`;
-  const learned = `${changes}:has(b)`;
+  // The tidy's entry is bold too, but names no files.
+  const learned = `${changes}:has(b):has(.txt > code)`;
   const mark = (row: string) => text(`${row} .fold`);
   const shows = (row: string) =>
     `!!document.querySelector("${row} .diff .hljs-addition")`;

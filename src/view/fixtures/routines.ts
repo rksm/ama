@@ -821,7 +821,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
       silent: { since: now - 2 * HOUR, until: now + 6 * HOUR },
       nextCheck: now + 3 * MIN,
       lastCheck: now - 2 * MIN,
-      tidied: { at: now - 40 * MIN, blob: SLACK_BLOB },
+      tidied: { at: now - 3 * HOUR, blob: SLACK_BLOB },
       pending: [
         event("slack-42", "DM from Blake: quick question", now - 20 * MIN, {
           kind: "triage",
@@ -830,7 +830,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
     }),
     {
       memory: SLACK_MEMORY,
-      tidyDue: now - 40 * MIN + 7 * DAY,
+      tidyDue: now - 3 * HOUR + 7 * DAY,
       changes: [
         {
           id: "t-2",
@@ -838,7 +838,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           file: "memory.md",
           reason: SLACK_TIDY,
           diff: SLACK_DIFF,
-          at: now - 40 * MIN,
+          at: now - 3 * HOUR,
           approver: null,
           state: "asks",
           commit: null,
@@ -858,7 +858,7 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           text: "Silenced until later today (watching only, no runs or alerts).",
         },
         {
-          at: now - 40 * MIN,
+          at: now - 3 * HOUR,
           routine: "slack-watch",
           kind: "asks",
           change: "t-2",
