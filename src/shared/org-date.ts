@@ -26,7 +26,7 @@ const WEEKDAYS = [
  */
 export function orgStamp({ date, time }: OrgDate, active: boolean): string {
   const two = (n: number) => String(n).padStart(2, "0");
-  const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  const day = `${String(date.getFullYear()).padStart(4, "0")}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
   const clock = time
     ? ` ${two(date.getHours())}:${two(date.getMinutes())}`
     : "";
@@ -65,8 +65,13 @@ export function readDate(input: string, today: Date): OrgDate | null {
     rest.length >= 3 ? WEEKDAYS.findIndex((day) => day.startsWith(rest)) : -1;
   if (iso) {
     date.setFullYear(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
-    // A day that the month lacks, such as 2026-02-30, is no date.
-    if (date.getDate() !== Number(iso[3])) return null;
+    // A day that the month lacks, such as 2026-02-30, is no date, nor is
+    // a month 13.
+    if (
+      date.getDate() !== Number(iso[3]) ||
+      date.getMonth() !== Number(iso[2]) - 1
+    )
+      return null;
   } else if (shift) {
     const n = Number(shift[2]) * (shift[1] === "-" ? -1 : 1);
     const unit = shift[3] || "d";
@@ -78,5 +83,7 @@ export function readDate(input: string, today: Date): OrgDate | null {
     date.setDate(date.getDate() + (((weekday - date.getDay() + 6) % 7) + 1));
   } else if (rest !== "") return null;
   if (hours >= 0) date.setHours(hours, minutes);
+  // A shift past what a Date holds, such as +1000000000d.
+  if (Number.isNaN(date.getTime())) return null;
   return { date, time: hours >= 0 };
 }

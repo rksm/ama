@@ -384,6 +384,13 @@ function textOf(org: Org, heading: Heading): string {
 const indentOf = (line: string): string =>
   line.slice(0, line.length - line.trimStart().length);
 
+/**
+ * Where the line that holds `at` starts. At 0 it is 0: lastIndexOf takes a
+ * start of -1 as 0, and would find a line break that stands there.
+ */
+export const lineStart = (text: string, at: number): number =>
+  at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
+
 /** Where the line that holds `at` ends: at its line break, or at the text's end. */
 function lineEnd(text: string, at: number): number {
   const end = text.indexOf("\n", at);
@@ -457,7 +464,7 @@ export interface OutlineEdit {
 
 /** The heading whose line holds `at`, or undefined. */
 function headingOnLine(org: Org, at: number): Heading | undefined {
-  const start = org.text.lastIndexOf("\n", at - 1) + 1;
+  const start = lineStart(org.text, at);
   return org.headings.find((h) => h.start === start);
 }
 
@@ -541,7 +548,7 @@ export function newHeading(
   todo: string | null = null,
 ): OutlineEdit {
   const text = org.text;
-  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const start = lineStart(text, at);
   const end = lineEnd(text, at);
   const holder = org.headings.findLast((h) => h.start <= at);
   const stars = "*".repeat(Math.max(holder?.level ?? top, top));
@@ -668,7 +675,7 @@ const ITEM = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[([ Xx-])\](?:[ \t]+|$))?/;
  */
 export function toggleHeading(org: Org, at: number, top = 1): OutlineEdit {
   const text = org.text;
-  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const start = lineStart(text, at);
   const end = lineEnd(text, at);
   const line = text.slice(start, end);
   if (headingOnLine(org, at)) {
@@ -731,7 +738,8 @@ export function cycleTodo(
 ): OutlineEdit | null {
   const heading = headingOnLine(org, at);
   if (!heading) return null;
-  const cycle = [null, ...org.todo.open, ...org.todo.done];
+  // Two #+TODO lines may share a word, which counts once.
+  const cycle = [...new Set([null, ...org.todo.open, ...org.todo.done])];
   if (cycle.length === 1) throw new OrgEditError("the file has no TODO words");
   const i = cycle.indexOf(heading.todo);
   const word = cycle[(i + direction + cycle.length) % cycle.length] ?? null;
@@ -765,8 +773,8 @@ const COOKIE = /^\[#([A-Z0-9])\][ \t]*/;
 
 /**
  * S-↑ and S-↓ (org-priority-up and -down): the heading on the cursor's
- * line one priority higher or lower, and none past A or C. A heading
- * without one gets B. lessismore: org gives C after S-↑ and A after S-↓
+ * line one priority higher or lower, and none past A or C, or from a
+ * priority outside them, as org does. A heading without one gets B. lessismore: org gives C after S-↑ and A after S-↓
  * when the key before took a priority away, which needs the last command.
  * Revisit when Robert misses it. Null off a heading's line.
  */
@@ -779,7 +787,12 @@ export function shiftPriority(
   if (!heading) return null;
   const now = COOKIE.exec(heading.title)?.[1];
   const i = PRIORITIES.indexOf(now as Priority);
-  const next = now === undefined ? "B" : (PRIORITIES[i - direction] ?? null);
+  const next =
+    now === undefined
+      ? "B"
+      : i < 0
+        ? null
+        : (PRIORITIES[i - direction] ?? null);
   return withPriority(org, heading, at, next);
 }
 
@@ -808,17 +821,25 @@ function withPriority(
     (priority ? `[#${priority}] ` : "") + title.slice(cookie.length);
   const line = headingLine(org.todo, level, todo, titled, tags);
   const end = lineEnd(org.text, start);
+  // headingLine puts one space before the title, so the title's start
+  // moves when there were more.
+  const titleAt = start + level + 1 + (todo ? todo.length + 1 : 0);
+  const restAt = titleAt + (priority ? 5 : 0);
   const cursor =
     at > end
       ? at + line.length - (end - start)
       : at >= heading.titleAt + cookie.length
-        ? Math.min(at + titled.length - title.length, start + line.length)
-        : Math.min(at, heading.titleAt);
+        ? Math.min(
+            restAt + at - heading.titleAt - cookie.length,
+            start + line.length,
+          )
+        : Math.min(at, titleAt);
   return { from: start, to: end, text: line, cursor };
 }
 
-/** A date of a planning line, with its keyword in group 1. */
-const PLANNED = /(CLOSED|SCHEDULED|DEADLINE): *[[<][^\]>\n]*[\]>]/g;
+/** A date of a planning line, or a range of two, with its keyword in group 1. */
+const PLANNED =
+  /(CLOSED|SCHEDULED|DEADLINE): *[[<][^\]>\n]*[\]>](?:--[[<][^\]>\n]*[\]>])?/g;
 
 /**
  * C-c C-s and C-c C-d (org-schedule and org-deadline): the heading whose
@@ -847,12 +868,14 @@ export function setPlanning(
   // A heading's line at the text's end may lack its line break.
   const open = from > 0 && org.text[from - 1] !== "\n" ? "\n" : "";
   const lines = all.length ? `${open}${indentOf(old)}${all.join(" ")}\n` : "";
+  // The cursor stays on the heading's line, and else on its character of
+  // the text after the planning line, or at the planning line's start.
   const cursor =
-    at < from
+    at < from || (open && at === from)
       ? at
       : at >= to
         ? at + lines.length - (to - from)
-        : from + Math.min(at - from, lines.length);
+        : from;
   return { from, to, text: lines, cursor };
 }
 
@@ -870,7 +893,7 @@ export function insertTimestamp(
   date: OrgDate,
   active: boolean,
 ): OutlineEdit {
-  const start = org.text.lastIndexOf("\n", at - 1) + 1;
+  const start = lineStart(org.text, at);
   const line = org.text.slice(start, lineEnd(org.text, at));
   const old = [...line.matchAll(STAMP)].find(
     (m) => start + m.index <= at && at <= start + m.index + m[0].length,

@@ -1051,3 +1051,48 @@ test("the subtree's cut, and its paste at the place's level, as Emacs's", () => 
   expect(() => outlined("* a\n|", paste("just text\n"))).toThrow(OrgEditError);
   expect(() => outlined("* a\n|", paste("** x\n* y\n"))).toThrow(OrgEditError);
 });
+
+test("the edits at the edges that a review found", () => {
+  // A text that starts with an empty line: its first line is that line.
+  expect(() =>
+    outlined("|\n* A\n", (org, at) => toggleHeading(org, at)),
+  ).toThrow("an empty line cannot become a heading");
+  expect(
+    outlined("|\n* A\n", (org, at) => cycleTodo(org, at, 1, TIME)),
+  ).toBeNull();
+  // A planning line's range stays whole.
+  const deadline = readDate("2026-12-20", TIME);
+  expect(
+    outlined(
+      "* Task|\nSCHEDULED: <2026-12-12 Sat>--<2026-12-15 Tue>\n",
+      (org, at) => setPlanning(org, at, "DEADLINE", deadline),
+    ),
+  ).toBe(
+    "* Task|\nDEADLINE: <2026-12-20 Sun> SCHEDULED: <2026-12-12 Sat>--<2026-12-15 Tue>\n",
+  );
+  // The cursor stays on the heading's line at the text's end, and goes to
+  // the start of a planning line that changes under it.
+  const day = readDate("2026-12-12", TIME);
+  expect(
+    outlined("* Target|", (org, at) => setPlanning(org, at, "SCHEDULED", day)),
+  ).toBe("* Target|\nSCHEDULED: <2026-12-12 Sat>\n");
+  expect(
+    outlined("* T\nSCHEDULED: <2026-12-12 Sat 10:30>|\nbody\n", (org, at) =>
+      setPlanning(org, at, "SCHEDULED", day),
+    ),
+  ).toBe("* T\n|SCHEDULED: <2026-12-12 Sat>\nbody\n");
+  // A word that two #+TODO lines share counts once in the cycle.
+  expect(
+    outlined("#+TODO: TODO DONE\n#+TODO: BUG DONE\n* DONE |Fix\n", (org, at) =>
+      cycleTodo(org, at, 1, TIME),
+    ),
+  ).toBe("#+TODO: TODO DONE\n#+TODO: BUG DONE\n* |Fix\n");
+  // A priority outside A to C goes, as in org.
+  expect(
+    outlined("* [#D] |Task\n", (org, at) => shiftPriority(org, at, -1)),
+  ).toBe("* |Task\n");
+  // The cursor keeps its character when the line loses spaces.
+  expect(
+    outlined("*  [#A] F|oo\n", (org, at) => setPriority(org, at, null)),
+  ).toBe("* F|oo\n");
+});

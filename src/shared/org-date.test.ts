@@ -35,7 +35,16 @@ test("a time goes with the day, before or after it, or alone for today", () => {
 });
 
 test("what org would not read as one of these forms is no date", () => {
-  for (const input of ["soon", "2026-02-30", "25:00", "+3q", "we", "12:3"])
+  for (const input of [
+    "soon",
+    "2026-02-30",
+    "2026-13-01",
+    "25:00",
+    "+3q",
+    "we",
+    "12:3",
+    "+1000000000d",
+  ])
     expect(read(input)).toBeNull();
 });
 

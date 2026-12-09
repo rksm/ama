@@ -24,6 +24,7 @@ import {
   cycleTodo,
   firstOpenWord,
   insertTimestamp,
+  lineStart,
   moveSubtree,
   newHeading,
   newHeadingAfter,
@@ -116,12 +117,22 @@ export function runOutline(
     document.execCommand("insertText", false, done.text);
     box.setSelectionRange(done.cursor, done.cursor);
   };
+  /** Whether the cursor stands above the first heading, where the keys of a heading's part have none. */
+  const aboveHeadings = (): boolean => {
+    const first = parseOrg(box.value, todo).headings[0];
+    if (first && box.selectionStart >= first.start) return false;
+    say("The cursor is above the first heading");
+    return true;
+  };
   if (command in OUTLINE_EDITS) {
     const make = OUTLINE_EDITS[command as keyof typeof OUTLINE_EDITS];
-    const at = box.selectionStart;
+    // With selected text, the shift keys go on selecting, as org's
+    // shift-select does.
+    const { value, selectionStart, selectionEnd } = box;
     if (
       HEADING_LINE_KEYS.has(command) &&
-      headingLevel(box.value, box.value.lastIndexOf("\n", at - 1) + 1) === 0
+      (selectionStart !== selectionEnd ||
+        headingLevel(value, lineStart(value, selectionStart)) === 0)
     )
       return PASS;
     edit((org, at) => make(org, at, top));
@@ -129,6 +140,7 @@ export function runOutline(
   }
   switch (command) {
     case "set-priority":
+      if (aboveHeadings()) return undefined;
       openPalette(
         [...PRIORITIES, null].map((priority) => ({
           label: priority ?? "None",
@@ -140,10 +152,11 @@ export function runOutline(
     case "schedule":
     case "deadline": {
       const kind = command === "schedule" ? "SCHEDULED" : "DEADLINE";
+      if (aboveHeadings()) return undefined;
       if (hasPrefixArg(arg))
         edit((org, at) => setPlanning(org, at, kind, null));
       else
-        askDate(`${kind}: the date`, kind, say, (date) =>
+        askDate(`${kind}: the date`, kind, true, say, (date) =>
           edit((org, at) => setPlanning(org, at, kind, date)),
         );
       return undefined;
@@ -151,19 +164,17 @@ export function runOutline(
     case "timestamp":
     case "timestamp-inactive": {
       const active = command === "timestamp";
-      askDate("The timestamp's date", null, say, (date) =>
+      askDate("The timestamp's date", null, active, say, (date) =>
         edit((org, at) => insertTimestamp(org, at, date, active)),
       );
       return undefined;
     }
     case "cut-subtree":
     case "copy-subtree": {
+      if (aboveHeadings()) return undefined;
       const org = parseOrg(box.value, todo);
       const range = cutSubtreeAt(org, box.selectionStart);
-      if (!range) {
-        say("The cursor is above the first heading");
-        return undefined;
-      }
+      if (!range) return undefined;
       saveKill(org.text.slice(range.from, range.to));
       if (command === "cut-subtree") edit(() => range);
       else say("Copied the subtree");
@@ -171,6 +182,8 @@ export function runOutline(
     }
     case "paste-subtree":
       void currentKill().then((kill) => {
+        // Another place may have taken the keys while the clipboard was read.
+        if (document.activeElement !== box) return;
         if (kill === undefined) say("The kill ring is empty");
         else edit((org, at) => pasteSubtree(org, at, kill, top));
       });
@@ -186,6 +199,7 @@ export function runOutline(
 function askDate(
   placeholder: string,
   kind: string | null,
+  active: boolean,
   say: (message: string) => void,
   use: (date: OrgDate) => void,
 ): void {
@@ -198,7 +212,7 @@ function askDate(
           detail: DATE_FORMS,
           run: () => say(`org reads no date in ${JSON.stringify(typed)}`),
         };
-      const stamp = orgStamp(date, true);
+      const stamp = orgStamp(date, active);
       return {
         label: kind ? `${kind}: ${stamp}` : stamp,
         run: () => use(date),

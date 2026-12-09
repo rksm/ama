@@ -741,7 +741,8 @@ export function createCards(options: {
   /**
    * The org keys in a card's edit (D46, ORG-NOTES.org "Keys"), on the
    * headings of the note's text, which stay under the note. The first line
-   * is the note's title, where the shift keys keep their meaning.
+   * is the note's title, where the shift keys keep their meaning and only
+   * the timestamp keys work.
    */
   function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
     const editor = edits.text();
@@ -750,8 +751,10 @@ export function createCards(options: {
     const box = editor.box;
     if (!box.value.slice(0, box.selectionStart).includes("\n")) {
       if (HEADING_LINE_KEYS.has(command)) return PASS;
-      echo("The first line is the note's title: the keys work below it");
-      return undefined;
+      if (command !== "timestamp" && command !== "timestamp-inactive") {
+        echo("The first line is the note's title: the keys work below it");
+        return undefined;
+      }
     }
     const level = key === DRAFT ? 1 : (shown.get(key)?.note.level ?? 1);
     return runOutline(box, command, {
