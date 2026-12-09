@@ -492,7 +492,7 @@ export function openRoutine(
           "quiet mode-paused",
           `Ended ${esc(clock(r.ended.at, now))}`,
           `<p class="now-text">${esc(r.ended.reason)}. ${r.openRun !== null ? `Run ${r.openRun}, a correction, is open; once it ends, give` : "Nothing runs. Give"} it a by: in the future, and turn it on again.</p>`,
-          `<button type="button" class="seg" data-step="when">give it a deadline</button> ${command("pause-routine", "turn on")}`,
+          `<button type="button" class="seg" data-step="by">give it a deadline</button> ${command("pause-routine", "turn on")}`,
         );
       if (isPaused(r, now)) {
         const until =
