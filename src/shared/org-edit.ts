@@ -88,7 +88,7 @@ function withState(
   const indent = indentOf(old);
   const others = old
     .slice(indent.length)
-    .replace(/CLOSED: *\[[^\]\n]*\][ \t]*/, "")
+    .replace(/CLOSED:[ \t]*\[[^\]\n]*\][ \t]*/, "")
     .trim();
   const entries = [closed && `CLOSED: ${closed}`, others].filter(Boolean);
   const planning = entries.length ? `${indent}${entries.join(" ")}\n` : "";
@@ -771,8 +771,8 @@ export function cycleTodo(
 export const PRIORITIES = ["A", "B", "C"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
-/** A priority's cookie at a title's start, as [#A]. */
-const COOKIE = /^\[#([A-Z0-9]+)\][ \t]*/;
+/** A priority's cookie at a title's start, as [#A]: a letter, or a number up to 64, as org reads one. */
+const COOKIE = /^\[#([A-Z]|[1-5]?\d|6[0-4])\][ \t]*/;
 
 /**
  * S-↑ and S-↓ (org-priority-up and -down): the heading on the cursor's
@@ -867,16 +867,22 @@ export function setPlanning(
   const entries = [...old.matchAll(PLANNED)];
   if (!date && !entries.some((m) => m[1] === kind))
     throw new OrgEditError(`the heading has no ${kind} date`);
-  const kept = entries
-    .filter((m) => m[1] !== kind && !(date && m[1] === "CLOSED"))
-    .map((m) => m[0]);
+  // The line's other text stays as it is, as org leaves it.
+  const indent = indentOf(old);
+  let rest = old.slice(indent.length);
+  for (const [entry, keyword] of entries) {
+    if (keyword !== kind && !(date && keyword === "CLOSED")) continue;
+    const place = rest.indexOf(entry);
+    rest = rest.slice(0, place) + rest.slice(place + entry.length).trimStart();
+  }
   const replaced = entries.find((m) => m[1] === kind)?.[0];
-  const all = date
-    ? [`${kind}: ${restamp(date, true, replaced)}`, ...kept]
-    : kept;
+  const all = [
+    date && `${kind}: ${restamp(date, true, replaced)}`,
+    rest.trim(),
+  ].filter(Boolean);
   // A heading's line at the text's end may lack its line break.
   const open = from > 0 && org.text[from - 1] !== "\n" ? "\n" : "";
-  const lines = all.length ? `${open}${indentOf(old)}${all.join(" ")}\n` : "";
+  const lines = all.length ? `${open}${indent}${all.join(" ")}\n` : "";
   // The cursor stays on the heading's line, and else on its character of
   // the text after the planning line, or at the planning line's start.
   // A planning line at the text's end may lack its line break too.
@@ -891,8 +897,9 @@ export function setPlanning(
   return { from, to, text: lines, cursor };
 }
 
-/** The repeater and the warning delay at the end of a timestamp's first date, as " +1w -2d". */
-const REPEATS = /(?:[ \t]+(?:\.\+|\+\+|\+|--|-)\d+[hdwmy])+(?=[\]>])/;
+/** The repeater, with a habit's limit, and the warning delay at the end of a timestamp, as " .+1d/3d -2d". */
+const REPEATS =
+  /(?:[ \t]+(?:\.\+|\+\+|\+|--|-)\d+[hdwmy](?:\/\d+[hdwmy])?)+(?=[\]>])/;
 
 /**
  * The timestamp of the date, with the repeater and the warning delay of
@@ -900,7 +907,9 @@ const REPEATS = /(?:[ \t]+(?:\.\+|\+\+|\+|--|-)\d+[hdwmy])+(?=[\]>])/;
  */
 function restamp(date: OrgDate, active: boolean, old?: string): string {
   const stamp = orgStamp(date, active);
-  const repeats = (old && REPEATS.exec(old)?.[0]) || "";
+  // Of a range, the first date's.
+  const first = old?.split(/--[<[]/, 1)[0];
+  const repeats = (first && REPEATS.exec(first)?.[0]) || "";
   return stamp.slice(0, -1) + repeats + stamp.slice(-1);
 }
 

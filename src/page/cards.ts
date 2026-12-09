@@ -749,7 +749,12 @@ export function createCards(options: {
     const key = edits.key();
     if (!editor || key === null) return undefined;
     const box = editor.box;
-    if (!box.value.slice(0, box.selectionStart).includes("\n")) {
+    // The moving end of a selection, as org-keys.ts reads the cursor.
+    const at =
+      box.selectionDirection === "backward"
+        ? box.selectionStart
+        : box.selectionEnd;
+    if (!box.value.slice(0, at).includes("\n")) {
       if (HEADING_LINE_KEYS.has(command)) return PASS;
       if (command !== "timestamp" && command !== "timestamp-inactive") {
         echo("The first line is the note's title: the keys work below it");

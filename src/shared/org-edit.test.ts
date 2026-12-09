@@ -1120,6 +1120,36 @@ test("the edits at the edges that a review found", () => {
   expect(
     outlined("* [#10] |Task\n", (org, at) => shiftPriority(org, at, 1)),
   ).toBe("* |Task\n");
+  // A habit's limit stays, and of a range only the first date's repeater counts.
+  expect(
+    outlined("* H|\nSCHEDULED: <2026-12-09 Wed .+1d/3d>\n", (org, at) =>
+      setPlanning(org, at, "SCHEDULED", tenth),
+    ),
+  ).toBe("* H|\nSCHEDULED: <2026-12-10 Thu .+1d/3d>\n");
+  expect(
+    outlined(
+      "* R|\nSCHEDULED: <2026-12-09 Wed>--<2026-12-12 Sat +1w>\n",
+      (org, at) => setPlanning(org, at, "SCHEDULED", tenth),
+    ),
+  ).toBe("* R|\nSCHEDULED: <2026-12-10 Thu>\n");
+  // The planning line's other text stays.
+  expect(
+    outlined("* Trip|\nSCHEDULED: <2026-12-09 Wed> Bring ID\n", (org, at) =>
+      setPlanning(org, at, "DEADLINE", tenth),
+    ),
+  ).toBe(
+    "* Trip|\nDEADLINE: <2026-12-10 Thu> SCHEDULED: <2026-12-09 Wed> Bring ID\n",
+  );
+  // A CLOSED date after a tab goes with the done word.
+  expect(
+    outlined("* DONE |Task\nCLOSED:\t[2026-12-05 Sat 17:40]\n", (org, at) =>
+      cycleTodo(org, at, 1, TIME),
+    ),
+  ).toBe("* |Task\n");
+  // A bracketed word that org reads as no priority stays in the title.
+  expect(
+    outlined("* [#1234] |Fix\n", (org, at) => setPriority(org, at, "A")),
+  ).toBe("* [#A] [#1234] |Fix\n");
   // The cursor keeps its character when the line loses spaces.
   expect(
     outlined("*  [#A] F|oo\n", (org, at) => setPriority(org, at, null)),
