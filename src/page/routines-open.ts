@@ -3,36 +3,42 @@
 // Ledger's window, and the log book, the page's other part
 // (routines-log.ts), shows this routine.
 //
-// The routine's part has views, which its second mode line names and the
-// digits 1 to 6, [ and ], switch: Overview, Runs, Events, Checks, Access,
-// and Files. The Overview answers three questions in order (D73): what
-// needs Robert now, how the routine is set up, and what it did. "Now" holds
-// a block per thing that needs him: the open run with what it asks, the
-// script changes and tidies of memory.md that wait with the approver's
-// verdict or why the tidy asks (P21, D75), the outside actions of unknown
-// outcome (P8), a break, a pause or silence, and a limit that holds the
-// routine or that a soft one passed, each with its way out. The setup is a
-// list of rows that all behave the same: RET or a click changes the row's
-// setting in "Change routine" at its step, or runs the row's own action,
-// such as the keeper's. Then meters of its limits, its newest runs, and the
-// events that wait. The other views show the full lists: every run that
-// the view holds, the events, the checks with the week's funnel, what it
-// may do by itself (whose rules of may.run Robert takes out and adds,
-// P10), and its files with memory.md and its tidy.
+// The routine's part is one page. Three tiles head it: when it runs next,
+// what it spent of its weekly limit, and the last 7 days' funnel; a click
+// on a tile opens Change at When or Limits, or goes to the runs. "Now"
+// follows, with a block per thing that needs Robert (D73): the open run
+// with what it asks, the script changes and tidies of memory.md that wait
+// with the approver's verdict or why the tidy asks (P21, D75), the outside
+// actions of unknown outcome (P8), a break, a pause or silence, and a limit
+// that holds the routine or that a soft one passed, each with its way out.
+// Then six sections: Setup, Runs, Events, Checks, Access, and Files. The
+// setup is a list of rows that all behave the same: RET or a click changes
+// the row's setting in "Change routine" at its step, or runs the row's own
+// action, such as the keeper's. Runs lists every run that the view holds,
+// Checks the week's funnel and the checks, Access what it may do by itself
+// (whose rules of may.run Robert takes out and adds, P10), and Files its
+// files and memory.md with its tidy.
+//
+// A section's heading is a row: TAB, RET, or a click folds or unfolds the
+// section, and S-TAB folds every section, or unfolds them all when all are
+// folded, as org-mode does. The digits 1 to 6, ] and [ go to a section's
+// heading and unfold it. What Robert folds stays folded on every opened
+// routine, in this browser (FOLDED).
 //
 // The events are those that wait, with what they wait for, and then the
 // newest that the gate decided on, with what it made of each: the first
 // of each, and all on a press. The view's rows of those carry no line,
 // which can be several kB: TAB on any event, or a click, fetches its line,
 // one way for all, and shows it under the event, highlighted, and TAB
-// again folds it; S-TAB shows or folds them all. RET on an event that woke
-// a run opens the run, and so does the line under the event while it
-// shows. A check's row shows the end of its stderr.
+// again folds it; M-x routine-toggle-event-lines shows or folds them all.
+// RET on an event that woke a run opens the run, and so does the line
+// under the event while it shows. A check's row shows the end of its
+// stderr.
 //
-// It is a page module as frame.ts says. The buffer holds the routine's key,
-// the view that shows, and the event lines that it fetched; the routine is
-// the store's. Each view has its selection, over the lines that RET opens
-// something from, its open events, and its keys, the Ledger's (ROUTINES).
+// It is a page module as frame.ts says. The buffer holds the routine's key
+// and the event lines that it fetched; the routine is the store's. Each
+// view has its selection, over the lines that RET opens something from,
+// its open events, and its keys, the Ledger's (ROUTINES).
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -137,16 +143,38 @@ import {
 import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
 
-/** The views of an opened routine, in the order of their digits. */
-const VIEWS = [
-  "overview",
-  "runs",
-  "events",
-  "checks",
-  "access",
-  "files",
-] as const;
-type RoutineViewName = (typeof VIEWS)[number];
+/** The sections of an opened routine, in the order of their digits, with their headings. */
+const SECTIONS = {
+  setup: "Setup",
+  runs: "Runs",
+  events: "Events",
+  checks: "Checks",
+  access: "Access",
+  files: "Files",
+} as const;
+type Section = keyof typeof SECTIONS;
+const SECTION_NAMES = Object.keys(SECTIONS) as Section[];
+
+/** The localStorage key of the sections that Robert folded, which every opened routine shares. */
+const FOLDED = "ama-routine-folded";
+
+function readFolded(): Set<string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLDED) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved : []);
+  } catch {
+    // A broken entry or no storage: every section open.
+    return new Set();
+  }
+}
+
+function saveFolded(folded: Set<string>): void {
+  try {
+    localStorage.setItem(FOLDED, JSON.stringify([...folded]));
+  } catch {
+    // No storage: the folds last until the next render.
+  }
+}
 
 const MARKUP = `
 <header class="top">
@@ -164,18 +192,13 @@ const MARKUP = `
       <button type="button" class="segment" id="more" aria-haspopup="menu" aria-expanded="false" title="Keeper, trial, limits, files, rename, move, remove, and the timer log">more <span class="drop" aria-hidden="true">▾</span></button>
     </span>
   </nav>
-  <nav class="mode-line heading views" aria-label="Views">${VIEWS.map(
-    (v) =>
-      `<button type="button" class="segment" data-command="view-${v}" data-view="${v}" aria-pressed="false">${v[0]?.toUpperCase()}${v.slice(1)} <kbd data-key="view-${v}"></kbd></button>`,
-  ).join("")}</nav>
 </header>
 <main id="body"></main>`;
 
 /** After this long and this many runs on trial, the page suggests turning the trial off (D26). */
 const TRIAL_DAYS = 14;
 const TRIAL_RUNS = 10;
-/** How many runs and events that wait the Overview shows, and how many events the Events view shows before "show all". */
-const OVERVIEW_RUNS = 3;
+/** How many events that wait and that the gate decided on the Events section shows before "show all". */
 const WAITING_SHOWN = 3;
 const DECIDED_SHOWN = 8;
 const DAY = 86_400_000;
@@ -201,9 +224,6 @@ export function openRoutine(
   }>();
   /** The lines of the events that a view opened, by ID: an event's line never changes. */
   const lines = new Map<string, Fetched>();
-  /** The view that shows, in every window of the buffer: it stays while the window shows another buffer. */
-  let shown: RoutineViewName = "overview";
-
   /** Fetches the line of an event once, and renders every view when it comes. */
   function readLine(id: string): void {
     if (lines.has(id) && !("error" in (lines.get(id) as Fetched))) return;
@@ -245,8 +265,6 @@ export function openRoutine(
     function render(): void {
       const view = routineOf(key);
       find("title").textContent = name;
-      for (const button of root.querySelectorAll<HTMLElement>("[data-view]"))
-        button.ariaPressed = String(button.dataset.view === shown);
       if (!view) {
         find("state").textContent = machine;
         body.innerHTML = `<p class="empty">${store.routines.at ? goneText() : "Reading the routines…"}</p>`;
@@ -263,14 +281,22 @@ export function openRoutine(
             ? "resume"
             : "pause";
       find("pause").innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
-      body.innerHTML = {
-        overview,
-        runs: runsView,
-        events: eventsView,
-        checks: checksView,
-        access: accessView,
-        files: filesView,
-      }[shown](view, now);
+      const folded = readFolded();
+      const parts: Record<Section, (view: RoutineView, now: number) => Part> = {
+        setup: setupSection,
+        runs: runsSection,
+        events: eventsSection,
+        checks: checksSection,
+        access: accessSection,
+        files: filesSection,
+      };
+      body.innerHTML = [
+        tiles(view, now),
+        nowBlocks(view, now).join(""),
+        ...SECTION_NAMES.map((section) =>
+          sectionOf(section, folded.has(section), parts[section](view, now)),
+        ),
+      ].join("");
       showCommandKeys();
       updateSelection();
       if (menuAnchor() === more) showMore();
@@ -298,39 +324,93 @@ export function openRoutine(
       return `No routine ${esc(name)} on ${esc(machine)}.`;
     }
 
-    /** A section's head: a small label and a rule, with a note on its right. */
-    const head = (title: string, note = "") =>
-      `<h2 class="section"><span>${title}</span>${note ? `<small>${note}</small>` : ""}</h2>`;
-    /** A button that switches to another view, such as "all 12 runs". */
-    const toView = (v: RoutineViewName, text: string) =>
-      `<button type="button" class="link" data-command="view-${v}">${text} <kbd data-key="view-${v}"></kbd></button>`;
+    /** A section's part: the note on its heading's right, and what shows under the heading while it is open. */
+    type Part = { note: string; body: string };
 
-    function overview(view: RoutineView, now: number): string {
-      const newest = [...view.runs].sort((a, b) => b.n - a.n);
-      const r = view.record;
-      const waiting = r ? [...r.waiting, ...r.pending] : [];
-      return [
-        nowBlocks(view, now).join(""),
-        view.settings
-          ? `${head("Setup", `<kbd>RET</kbd> on a row changes it · <kbd data-key="change-routine"></kbd> all`)}${setup(view, now)}`
-          : "",
-        r && view.settings ? `${head("This week")}${meters(view, now)}` : "",
-        r
-          ? `${head("Last runs", newest.length > OVERVIEW_RUNS ? toView("runs", `all ${newest.length}`) : "")}${
-              newest
-                .slice(0, OVERVIEW_RUNS)
-                .map((run) => runRow(run, now))
-                .join("") || `<p class="empty">No run yet.</p>`
-            }`
-          : "",
-        waiting.length
-          ? `${head("Events that wait", toView("events", "all events"))}${waitNoteLine(view, now)}${waiting
-              .slice(0, WAITING_SHOWN)
-              .map((e) => eventRow(view, e, true, now))
-              .join("")}`
-          : "",
-      ].join("");
+    /** A section: its heading, a row that folds it, and its part's body while it is open. */
+    function sectionOf(section: Section, folded: boolean, part: Part) {
+      return `<section data-section="${section}"><h2 class="section heading line" data-key="section ${section}" data-section="${section}" aria-expanded="${!folded}"><span><span class="fold" aria-hidden="true">${folded ? "▸" : "▾"}</span>${SECTIONS[section]}</span>${part.note ? `<small>${part.note}</small>` : ""}</h2>${folded ? "" : part.body}</section>`;
     }
+    /** A part's head inside a section: a small label and a rule, with a note on its right. */
+    const head = (title: string, note = "") =>
+      `<h3 class="section"><span>${title}</span>${note ? `<small>${note}</small>` : ""}</h3>`;
+    /**
+     * The tiles that head the page: when it runs next, what it spent this
+     * week of its weekly limit with its runs today, and the last 7 days'
+     * funnel. Each says only what the view holds, and none shows before
+     * ROUTINE.md reads.
+     */
+    function tiles(view: RoutineView, now: number): string {
+      const s = view.settings;
+      if (!s) return "";
+      const r = view.record;
+      const tile = (
+        label: string,
+        value: string,
+        bar: string,
+        sub: string,
+        attrs: string,
+        title = "",
+      ) =>
+        `<button type="button" class="tile"${attrs}${title ? ` title="${esc(title)}"` : ""}><span class="tile-label">${label}</span><span class="tile-value">${value}</span>${bar}${sub ? `<span class="tile-sub">${sub}</span>` : ""}</button>`;
+      const nextTile = tile(
+        "Next",
+        esc(next(view, now)),
+        "",
+        esc(whenWords(view)),
+        ` data-step="when"`,
+        "Change when it runs",
+      );
+      if (!r) return `<div class="tiles">${nextTile}</div>`;
+      const b = s.budget;
+      // What the weekly limit counts, as Change's limits and the log book say it.
+      const spent = r.use.dollars;
+      const over = b.dollarsPerWeek !== null && spent >= b.dollarsPerWeek;
+      const share = r.over?.find((o) => o.key.startsWith("share"));
+      const runsOver = b.runsPerDay !== null && r.use.runs >= b.runsPerDay;
+      const budget = tile(
+        "Budget",
+        `${dollars(spent)}${b.dollarsPerWeek === null ? "" : ` / ${dollars(b.dollarsPerWeek)}`} wk`,
+        b.dollarsPerWeek
+          ? `<span class="bar${over || share ? " over" : ""}"><i style="width:${Math.min(100, (spent / b.dollarsPerWeek) * 100).toFixed(1)}%"></i></span>`
+          : "",
+        [
+          `<span${runsOver ? ` class="over"` : ""}>${r.use.runs}${b.runsPerDay === null ? "" : `/${b.runsPerDay}`} runs today</span>`,
+          r.soft ? "soft" : "hard",
+          // "Now" says it in full.
+          share ? `<span class="over">over its share</span>` : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        ` data-step="limits"`,
+        `Change its limits. ${weekCost(view).text} for all calls of the last 7 days: ${weekCost(view).title}`,
+      );
+      const f = funnel(view, now);
+      const fresh = f.events - f.seen;
+      const runs = f.runs.length;
+      const told = toldIn7Days(view, now);
+      // The bar's three parts are the new events, those that passed the
+      // gate, and the runs, side by side, each as wide as its share of the
+      // three counts, but at least 4% when it is not 0, so that 3 runs
+      // beside 300 events still show. A part of 0 has no width.
+      const part = (n: number, kind: string) =>
+        n ? `<i class="${kind}" style="flex-grow:${n}"></i>` : "";
+      const funnelTile = tile(
+        "7d funnel",
+        `${fresh} → ${f.passed} → ${runs} ${runs === 1 ? "run" : "runs"}`,
+        fresh || f.passed || runs
+          ? `<span class="bar parts">${part(fresh, "new")}${part(f.passed, "passed")}${part(runs, "ran")}</span>`
+          : `<span class="bar"></span>`,
+        `${told} told you`,
+        ` data-command="view-runs"`,
+        `${fresh} new events, ${f.passed} passed the gate, ${runs} runs in the last 7 days`,
+      );
+      return `<div class="tiles">${nextTile}${budget}${funnelTile}</div>`;
+    }
+
+    /** How many times it told Robert in the last 7 days, as the log book that the view holds says. */
+    const toldIn7Days = (view: RoutineView, now: number) =>
+      view.log.filter((e) => e.kind === "told" && e.at > now - 7 * DAY).length;
 
     /** A block of "Now": a label, its text, and its buttons. */
     const block = (
@@ -553,19 +633,36 @@ export function openRoutine(
     };
 
     /**
-     * The routine's setup, a row per question: when it wakes, what its runs
-     * are on, its limits, its access, the trial, how it tells Robert, its
-     * task, the approver of its script changes (P25), its memory with the
-     * tidy (D75), and its keeper.
+     * The routine's setup, a row per question: its task, when it wakes,
+     * how it tells Robert, what its runs are on, its limits, its access,
+     * the trial, the approver of its script changes (P25), its memory with
+     * the tidy (D75), and its keeper.
      */
-    function setup(view: RoutineView, now: number): string {
+    function setupSection(view: RoutineView, now: number): Part {
       const s = view.settings;
-      if (!s) return "";
+      if (!s)
+        return {
+          note: "",
+          body: `<p class="empty">ROUTINE.md does not read.</p>`,
+        };
       const r = view.record;
-      return [
+      const body = [
+        view.form
+          ? row("task", esc(view.form.task), "", { step: "task" }, true)
+          : "",
         row("when", esc(whenWords(view)), esc(whenSub(view, now)), {
           step: "when",
         }),
+        row(
+          "tells you",
+          s.tell.at === "now"
+            ? "at once"
+            : `in the day's digest at ${esc(s.tell.time)}`,
+          "",
+          {
+            say: "ROUTINE.md's tell: sets it: its keeper (K) changes it with you, or o opens the file",
+          },
+        ),
         row(
           "runs on",
           esc(
@@ -597,23 +694,14 @@ export function openRoutine(
           { step: "access" },
         ),
         r ? trialRow(view, r, now) : "",
-        row(
-          "tells you",
-          s.tell.at === "now"
-            ? "at once"
-            : `in the day's digest at ${esc(s.tell.time)}`,
-          "",
-          {
-            say: "ROUTINE.md's tell: sets it: its keeper (K) changes it with you, or o opens the file",
-          },
-        ),
-        view.form
-          ? row("task", esc(view.form.task), "", { step: "task" }, true)
-          : "",
         approverRow(view),
         memoryRow(view, now),
         keeperRow(view),
       ].join("");
+      return {
+        note: `<kbd>RET</kbd> on a row changes it · <kbd data-key="change-routine"></kbd> all`,
+        body,
+      };
     }
 
     /** When it wakes, in words: "checks every 5 min", a cron line's words, a reminder's time, and a once routine's deadline. */
@@ -753,49 +841,6 @@ export function openRoutine(
       );
     }
 
-    /** A meter: a label, the use, the limit, and a bar. */
-    const meter = (
-      label: string,
-      used: string,
-      of: string,
-      share: number,
-      over = false,
-      title = "",
-    ) =>
-      `<div class="meter${over ? " over" : ""}"${title ? ` title="${esc(title)}"` : ""}><p><span>${label}</span> <b>${used}</b>${of ? ` <span>of ${of}</span>` : ""}</p><span class="bar"><i style="width:${Math.min(100, Math.max(0, share * 100)).toFixed(1)}%"></i></span></div>`;
-
-    /** Its limits as meters, the pool's share when it passed it, and the next check. */
-    function meters(view: RoutineView, now: number): string {
-      const r = view.record;
-      const s = view.settings;
-      if (!r || !s) return "";
-      const b = s.budget;
-      const runs = r.use.runs;
-      const week = weekCost(view);
-      const share = r.over?.find((o) => o.key.startsWith("share"));
-      const watched = view.files.some((f) => /\/watch$/.test(f));
-      return `<div class="vitals">${[
-        meter(
-          "runs today",
-          String(runs),
-          b.runsPerDay === null ? "" : String(b.runsPerDay),
-          b.runsPerDay ? runs / b.runsPerDay : 0,
-          b.runsPerDay !== null && runs >= b.runsPerDay,
-        ),
-        // What the weekly limit counts, with the week's cost of all calls in its title.
-        meter(
-          "this week",
-          dollars(r.use.dollars),
-          b.dollarsPerWeek === null ? "" : dollars(b.dollarsPerWeek),
-          b.dollarsPerWeek ? r.use.dollars / b.dollarsPerWeek : 0,
-          b.dollarsPerWeek !== null && r.use.dollars >= b.dollarsPerWeek,
-          `${week.text}: ${week.title}`,
-        ),
-        share ? meter("pool's share", "over", "", 1, true, share.text) : "",
-        `<div class="meter"><p><span>${watched ? "next check" : "next run"}</span> <b>${esc(next(view, now))}</b></p></div>`,
-      ].join("")}</div>`;
-    }
-
     /** A run's row: its time, its verdict, its line and cost, and the way to its agent. */
     function runRow(run: RoutineRun, now: number): string {
       const tone =
@@ -812,10 +857,14 @@ export function openRoutine(
     }
 
     /** Every run that the view holds, newest first, with what they cost since the first. */
-    function runsView(view: RoutineView, now: number): string {
+    function runsSection(view: RoutineView, now: number): Part {
       const newest = [...view.runs].sort((a, b) => b.n - a.n);
-      const total = totalLine(view);
-      return `${head("Runs", total ? esc(total) : "")}${newest.map((run) => runRow(run, now)).join("") || `<p class="empty">No run yet.</p>`}`;
+      return {
+        note: esc(totalLine(view) ?? ""),
+        body:
+          newest.map((run) => runRow(run, now)).join("") ||
+          `<p class="empty">No run yet.</p>`,
+      };
     }
 
     /** What the events that wait wait for, marked as the Ledger marks a held routine. */
@@ -826,20 +875,25 @@ export function openRoutine(
         : "";
     }
 
-    function checksView(view: RoutineView, now: number): string {
-      return `${funnelSection(view, now)}${checks(view, now)}`;
+    /** The week's funnel by its stages, and the newest checks. */
+    function checksSection(view: RoutineView, now: number): Part {
+      const r = view.record;
+      return {
+        note: r?.lastCheck
+          ? `last ${esc(clock(r.lastCheck, now))} · next ${esc(next(view, now))}`
+          : "none yet",
+        body: `${funnelStages(view, now)}${checks(view, now)}`,
+      };
     }
 
-    function funnelSection(view: RoutineView, now: number): string {
+    function funnelStages(view: RoutineView, now: number): string {
       const f = funnel(view, now);
       const fresh = f.events - f.seen;
       const dropped = sum(f.dropped);
       const triaged = sum(f.triaged);
       const cost = f.runs.reduce((a, r) => a + (r.dollars ?? 0), 0);
       const week = weekCost(view);
-      const told = view.log.filter(
-        (e) => e.kind === "told" && e.at > now - 7 * DAY,
-      ).length;
+      const told = toldIn7Days(view, now);
       const reasons = (counts: Record<string, number>) =>
         Object.entries(counts)
           .sort((a, b) => b[1] - a[1])
@@ -904,8 +958,7 @@ export function openRoutine(
         lines.push(checkLine(c, now));
       }
       fold();
-      const record = view.record;
-      return `${head("Last checks", record?.lastCheck ? `last ${esc(clock(record.lastCheck, now))}${record ? ` · next ${esc(next(view, now))}` : ""}` : "none yet")}${lines.join("") || `<p class="empty">No check yet.</p>`}`;
+      return `${head("Newest checks")}${lines.join("") || `<p class="empty">No check yet.</p>`}`;
     }
 
     function checkLine(c: CheckLine, now: number): string {
@@ -923,9 +976,13 @@ export function openRoutine(
      * The events: those that wait, under what they wait for, then the
      * newest that the gate decided on, newest first.
      */
-    function eventsView(view: RoutineView, now: number): string {
+    function eventsSection(view: RoutineView, now: number): Part {
       const r = view.record;
-      if (!r) return `<p class="empty">It is off: it has no events yet.</p>`;
+      if (!r)
+        return {
+          note: "",
+          body: `<p class="empty">It is off: it has no events yet.</p>`,
+        };
       const waiting: EventRow[] = [...r.waiting, ...r.pending];
       const decided = [...view.events].reverse();
       const what = [
@@ -936,7 +993,9 @@ export function openRoutine(
           : decided.length
             ? `${decided.length} decided`
             : "",
-        "<kbd>TAB</kbd> shows one",
+        waiting.length || decided.length
+          ? "<kbd>TAB</kbd> on one shows its line"
+          : "",
       ]
         .filter(Boolean)
         .join(" · ");
@@ -965,7 +1024,10 @@ export function openRoutine(
           ? [rest("events-rest", "show the newest only")]
           : []),
       ];
-      return `${head("Events", what)}${waitNoteLine(view, now)}${rows.join("") || `<p class="empty">No event yet.</p>`}`;
+      return {
+        note: what,
+        body: `${waitNoteLine(view, now)}${rows.join("") || `<p class="empty">No event yet.</p>`}`,
+      };
     }
 
     /** What the gate made of an event: a word, and what follows its title. */
@@ -1064,7 +1126,7 @@ export function openRoutine(
      * sets, what it writes, the rules of may.run, which "allow for this
      * routine" adds to (P10) and RET takes out, and what asks first.
      */
-    function accessView(view: RoutineView): string {
+    function accessSection(view: RoutineView): Part {
       const s = view.sandbox;
       const may = view.settings?.may;
       // A row's key is unique, as a move by keys goes by it.
@@ -1105,13 +1167,16 @@ export function openRoutine(
           : says === "own"
             ? `as ${esc(view.asks?.harness ?? "")}'s own mode says<small>only Claude Code takes the lines above</small>`
             : `${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else<small>"allow for this routine" on a run's question adds a line here too</small>`;
-      return `${head("Sandbox", `<kbd>RET</kbd> on a row changes it`)}${sandbox}${hosts}
+      return {
+        note: `<kbd>RET</kbd> on a row changes it`,
+        body: `${sandbox}${hosts}
         ${head("May do by itself")}${writes.join("")}${runs.join("") || fact("by itself", "nothing beyond its folder")}${add}
-        ${fact("asks first", asks)}`;
+        ${fact("asks first", asks)}`,
+      };
     }
 
-    /** Its files, which RET opens on its machine, and memory.md with its tidy. */
-    function filesView(view: RoutineView, now: number): string {
+    /** Its files, which RET opens on its machine, and memory.md with its tidy, whose setting the setup's memory row holds. */
+    function filesSection(view: RoutineView): Part {
       // Its own files by their names in its folder, the others in full.
       const own = `${view.folder}/`;
       const files = routineFiles(view).map(
@@ -1121,12 +1186,15 @@ export function openRoutine(
       const memory = view.memory
         ? `<pre class="memory">${esc(view.memory)}</pre>`
         : `<p class="empty">No memory.md yet.</p>`;
-      return `${head("Files", `<kbd>RET</kbd> opens one · <kbd data-key="open-link"></kbd> picks`)}<p class="wait-note">In <code>${esc(view.folder)}</code>, its record's files after them.</p>${files.join("") || `<p class="empty">Its machine lists no files.</p>`}
-        ${head("memory.md", "what it learned")}${memoryRow(view, now)}${
+      return {
+        note: `<kbd>RET</kbd> opens one · <kbd data-key="open-link"></kbd> picks`,
+        body: `<p class="wait-note">In <code>${esc(view.folder)}</code>, its record's files after them.</p>${files.join("") || `<p class="empty">Its machine lists no files.</p>`}
+        ${head("memory.md", "what it learned")}${
           view.record
             ? `<div class="setup line" data-key="tidy now" data-command="tidy-memory"><span class="k">tidy</span><span class="v">tidy now<small>also on manual: it runs on your word</small></span><span class="ret">RET tidies</span></div>`
             : ""
-        }${memory}`;
+        }${memory}`,
+      };
     }
 
     /** Opens one of the routine's files on its machine, as "o" does. */
@@ -1238,6 +1306,7 @@ export function openRoutine(
       else if (d.may) void takeOut(view, d.may);
       else if (d.act === "allow-command") allowCommand(view, signal);
       else if (d.say) echo(d.say, false, signal);
+      else if (d.section) toggleSection(d.section as Section);
       else if (d.event !== undefined)
         echo("This event woke no run: TAB shows its line", false, signal);
       else {
@@ -1248,20 +1317,60 @@ export function openRoutine(
       }
     }
 
-    /** Shows the view `v`, at its top, with its first line selected. */
-    function showView(v: RoutineViewName): void {
-      if (shown === v) return;
-      shown = v;
-      root.scrollTop = 0;
-      // Every window of the buffer shows the view.
+    /** Folds or unfolds a section in every opened routine, which keeps its selection. */
+    function toggleSection(section: Section): void {
+      const folded = readFolded();
+      if (!folded.delete(section)) folded.add(section);
+      saveFolded(folded);
       for (const view of views) view.render();
-      moveSelection("first-row");
     }
-    const stepView = (by: 1 | -1) =>
-      showView(
-        VIEWS[(VIEWS.indexOf(shown) + by + VIEWS.length) % VIEWS.length] ??
-          "overview",
+
+    /**
+     * S-TAB, as org-mode's: folds every section, or unfolds them all when
+     * all are folded. The selection goes to the heading of its section.
+     */
+    function toggleSections(): void {
+      const section = selectedSection();
+      const folded = readFolded();
+      saveFolded(
+        SECTION_NAMES.every((s) => folded.has(s))
+          ? new Set()
+          : new Set(SECTION_NAMES),
       );
+      for (const view of views) view.render();
+      if (section) select(`section ${section}`, true);
+    }
+
+    /** The section that holds the selected line, if one does. */
+    function selectedSection(): Section | undefined {
+      const line = root.querySelector<HTMLElement>(
+        `.line[data-key="${CSS.escape(selectedItem()?.key ?? "")}"]`,
+      );
+      return line?.closest<HTMLElement>("[data-section]")?.dataset.section as
+        | Section
+        | undefined;
+    }
+
+    /** Goes to a section's heading, at the top of the part, and unfolds the section. */
+    function goToSection(section: Section): void {
+      const folded = readFolded();
+      if (folded.delete(section)) {
+        saveFolded(folded);
+        for (const view of views) view.render();
+      }
+      select(`section ${section}`);
+      root
+        .querySelector(`h2[data-section="${section}"]`)
+        ?.scrollIntoView({ block: "start" });
+    }
+    /** ] and [: the section after or before the selection's, around the end. */
+    function stepSection(by: 1 | -1): void {
+      const current = selectedSection();
+      const n = SECTION_NAMES.length;
+      // Outside the sections, as in "Now", ] goes to the first and [ to the last.
+      const at = current ? SECTION_NAMES.indexOf(current) : by > 0 ? -1 : 0;
+      goToSection(SECTION_NAMES[(at + by + n) % n] ?? "setup");
+    }
 
     /** "more ▾": the routine's other commands, each with its key. */
     function showMore(): void {
@@ -1320,21 +1429,29 @@ export function openRoutine(
         ),
       ),
       "toggle-fold": () => {
-        const id = root.querySelector<HTMLElement>(
-          `.line[data-key="${CSS.escape(selectedItem()?.key ?? "")}"]`,
-        )?.dataset.event;
-        if (id === undefined) echo("Only an event folds", false, signal);
-        else toggleEvent(id);
+        const d =
+          root.querySelector<HTMLElement>(
+            `.line[data-key="${CSS.escape(selectedItem()?.key ?? "")}"]`,
+          )?.dataset ?? {};
+        if (d.event !== undefined) toggleEvent(d.event);
+        else if (d.section) toggleSection(d.section as Section);
+        else
+          echo(
+            "TAB folds a section on its heading, and an event's line",
+            false,
+            signal,
+          );
       },
-      "toggle-fold-all": () => toggleEvents(),
-      "view-overview": () => showView("overview"),
-      "view-runs": () => showView("runs"),
-      "view-events": () => showView("events"),
-      "view-checks": () => showView("checks"),
-      "view-access": () => showView("access"),
-      "view-files": () => showView("files"),
-      "next-view": () => stepView(1),
-      "previous-view": () => stepView(-1),
+      "toggle-fold-all": () => toggleSections(),
+      "toggle-event-lines": () => toggleEvents(),
+      "view-overview": () => goToSection("setup"),
+      "view-runs": () => goToSection("runs"),
+      "view-events": () => goToSection("events"),
+      "view-checks": () => goToSection("checks"),
+      "view-access": () => goToSection("access"),
+      "view-files": () => goToSection("files"),
+      "next-view": () => stepSection(1),
+      "previous-view": () => stepSection(-1),
       "start-routine": () => askStartRoutine((address) => go(root, address)),
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
@@ -1425,6 +1542,11 @@ export function openRoutine(
         }
         if (button?.dataset.step) {
           changeRoutine(view, signal, button.dataset.step as ChangeStep);
+          return;
+        }
+        // A click on a section's heading folds or unfolds the section.
+        if (line?.dataset.section) {
+          toggleSection(line.dataset.section as Section);
           return;
         }
         // A click on an event shows or folds its line, but not one that

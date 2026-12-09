@@ -14,6 +14,7 @@
 // permission check starts bike-watch run 6, which asks for a permission.
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
 import { WAITING_RUNS } from "../src/view/view.ts";
@@ -80,6 +81,31 @@ async function setWidth(width: number) {
   await js(
     "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
   );
+}
+
+/**
+ * With AMA_SHOTS set to a folder, saves a screenshot of the page there at
+ * this width and height, for Robert to look at a change before it goes
+ * live.
+ */
+async function shot(name: string, width: number, height: number) {
+  const dir = process.env.AMA_SHOTS;
+  if (!dir) return;
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+  const { data } = await cdp<{ data: string }>("Page.captureScreenshot", {
+    format: "png",
+  });
+  await mkdir(dir, { recursive: true });
+  await Bun.write(join(dir, `${name}.png`), Buffer.from(data, "base64"));
+  await cdp("Emulation.clearDeviceMetricsOverride", {});
 }
 
 /** Starts a fake agent whose record names its routine and run, as a routine's tick starts one. */
@@ -1178,21 +1204,21 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
   await until(
     `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
   );
-  // "Now" says what holds it, with the way out; the meters what it used.
+  // "Now" says what holds it, with the way out; the budget's tile what it
+  // used, in the warning colour where it reached a limit.
   expect(await text(`${OPENED} .now[data-key="now held"]`)).toContain(
     "4 events wait: 2 of 2 runs today.",
   );
-  const meters = await js<string[]>(
-    `[...document.querySelectorAll("${OPENED} .meter p")].map((p) => p.textContent)`,
-  );
-  expect(meters).toContain("runs today 2 of 2");
-  expect(meters).toContain("this week $0.40 of $1.00");
+  const budget = `${OPENED} .tile[data-step="limits"]`;
+  expect(await text(`${budget} .tile-value`)).toBe("$0.40 / $1.00 wk");
+  expect(await text(`${budget} .tile-sub`)).toBe("2/2 runs today · hard");
+  expect(await text(`${budget} .tile-sub .over`)).toBe("2/2 runs today");
 });
 
 test("an opened routine's Events list those that wait and the newest decided, TAB and S-TAB show and fold events' lines with their marks, RET opens the run that an event woke, and a check shows its stderr", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
   await until(`document.querySelector("${OPENED} #title")`);
-  // The quiet check with stderr has a row of its own, in the Checks view.
+  // The quiet check with stderr has a row of its own, in the Checks section.
   await press("4");
   await until(`document.querySelector("${OPENED} .check.line:has(.stderr)")`);
   expect(await text(`${OPENED} .check.line:has(.stderr)`)).toContain(
@@ -1272,12 +1298,16 @@ test("an opened routine's Events list those that wait and the newest decided, TA
   );
   expect(await mark("msg-8811")).toBe("▸");
 
-  // S-TAB shows every event's line, then folds them all.
+  // M-x routine-toggle-event-lines shows every event's line, then folds
+  // them all; S-TAB folds the sections.
   const open = `document.querySelectorAll('${OPENED} .event[aria-expanded="true"]').length`;
-  await press("S-TAB");
-  await until(`${open} === 7`);
-  await press("S-TAB");
-  await until(`${open} === 0`);
+  for (const count of [7, 0]) {
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type("routine-toggle-event-lines");
+    await press("RET");
+    await until(`${open} === ${count}`);
+  }
 
   // RET on the event that woke a run opens the run.
   await press("p");
@@ -1612,13 +1642,8 @@ test("an opened routine leads with its open run, opens a run's agent, opens Chan
     await until(ASKS("What may it spend?"));
     await press("C-g C-g");
     await until(`!(${FORM_SHOWN})`);
-    // The Overview shows three of the events that wait; the Events view
-    // shows three too, and a button shows them all.
-    expect(
-      await js<number>(
-        `document.querySelectorAll("${OPENED} .event.waits").length`,
-      ),
-    ).toBe(3);
+    // The Events section shows three of the events that wait, and a
+    // button shows them all.
     await press("3");
     const waits = () =>
       js<number>(`document.querySelectorAll("${OPENED} .event.waits").length`);
@@ -1640,40 +1665,128 @@ test("an opened routine leads with its open run, opens a run's agent, opens Chan
   }
 });
 
-test("an opened routine's views switch by digits, ] and [, and a click, more ▾ lists its other commands, and RET on a file opens it", async () => {
+test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded on every routine, and digits, ] and [ go to them; its tiles open Change and the runs; more ▾ lists its other commands, and RET on a file opens it", async () => {
   await load(new URL("routines/local/mail-filer", base).href);
-  await until(`document.querySelector("${OPENED} #title")`);
-  const pressed = () =>
+  const headings = `${OPENED} h2.heading`;
+  await until(`document.querySelector("${headings}")`);
+  const folded = () =>
     js<string[]>(
-      `[...document.querySelectorAll('${OPENED} [data-view][aria-pressed="true"]')].map((b) => b.dataset.view)`,
+      `[...document.querySelectorAll('${headings}[aria-expanded="false"]')].map((h) => h.dataset.section)`,
     );
-  expect(await pressed()).toEqual(["overview"]);
-  // The Overview: what needs Robert, the setup, the meters, and the last runs.
-  expect(await keysOf(`${OPENED} .setup`)).toEqual([
+  expect(await keysOf(headings)).toEqual([
+    "section setup",
+    "section runs",
+    "section events",
+    "section checks",
+    "section access",
+    "section files",
+  ]);
+  expect(await folded()).toEqual([]);
+  // The setup leads with what it does, when, how it tells, and on what.
+  expect(await keysOf(`${OPENED} [data-section="setup"] .setup`)).toEqual([
+    "setup task",
     "setup when",
+    "setup tells you",
     "setup runs on",
     "setup limits",
     "setup access",
     "setup trial",
-    "setup tells you",
-    "setup task",
     "setup approver",
     "setup memory",
     "setup keeper",
   ]);
   expect(await setupValue("when")).toBe("checks every 5 min");
+  await shot("mail-filer-wide", 1400, 2600);
+
+  // The digits, ] and [ go to a section's heading.
   await press("2");
-  expect(await pressed()).toEqual(["runs"]);
-  expect(await keysOf(`${OPENED} .selected`)).toEqual(["run 31"]);
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["section runs"]);
   await press("]");
-  expect(await pressed()).toEqual(["events"]);
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["section events"]);
   await press("[ [");
-  expect(await pressed()).toEqual(["overview"]);
-  await js(`document.querySelector('${OPENED} [data-view="checks"]').click()`);
-  await until(
-    `document.querySelector('${OPENED} [data-view="checks"]').ariaPressed === "true"`,
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["section setup"]);
+  await press("n");
+  expect(await keysOf(`${OPENED} .selected`)).toEqual(["setup task"]);
+
+  // TAB on a heading folds its section, and a click unfolds it; a digit
+  // unfolds the section that it goes to.
+  await press("4 TAB");
+  expect(await folded()).toEqual(["checks"]);
+  expect(await js<boolean>(`!document.querySelector("${OPENED} .stage")`)).toBe(
+    true,
   );
+  await js(
+    `document.querySelector('${headings}[data-section="checks"]').click()`,
+  );
+  expect(await folded()).toEqual([]);
   expect(await text(`${OPENED} .stage`)).toContain("checks");
+  await press("4 TAB 4");
+  expect(await folded()).toEqual([]);
+
+  // What he folds stays folded on another routine, also after a reload.
+  await press("2 TAB 4 TAB");
+  expect(await folded()).toEqual(["runs", "checks"]);
+  await js(`document.querySelector("${OPENED}").scrollTop = 0`);
+  await shot("mail-filer-folded", 1400, 1600);
+  // load() clears localStorage, so the page goes there by itself.
+  await js(
+    `window.old = true; location.href = ${JSON.stringify(new URL("routines/local/morning-brief", base).href)}`,
+  );
+  await until(
+    `!window.old && document.querySelector("${OPENED} #title")?.textContent === "morning-brief" && document.querySelector("${headings}")`,
+  );
+  expect(await folded()).toEqual(["runs", "checks"]);
+  // S-TAB folds every section, and again unfolds them all, from anywhere.
+  await press("S-TAB");
+  expect(await folded()).toEqual([
+    "setup",
+    "runs",
+    "events",
+    "checks",
+    "access",
+    "files",
+  ]);
+  await press("S-TAB");
+  expect(await folded()).toEqual([]);
+  await shot("morning-brief-wide", 1400, 2600);
+  await shot("morning-brief-narrow", 680, 2600);
+
+  // The tiles: Next opens Change at When, Budget at Limits, and the funnel
+  // goes to the runs.
+  const tiles = await js<string[]>(
+    `[...document.querySelectorAll("${OPENED} .tile .tile-label")].map((l) => l.textContent)`,
+  );
+  expect(tiles).toEqual(["Next", "Budget", "7d funnel"]);
+  expect(
+    await text(`${OPENED} .tile[data-step="when"] .tile-value`),
+  ).toStartWith("paused to ");
+  await js(
+    `document.querySelector('${OPENED} .tile[data-step="when"]').click()`,
+  );
+  await until(ASKS("When should morning-brief"));
+  await press("C-g C-g");
+  await until(`!(${FORM_SHOWN})`);
+  await js(
+    `document.querySelector('${OPENED} .tile[data-step="limits"]').click()`,
+  );
+  await until(ASKS("What may it spend?"));
+  await press("C-g C-g");
+  await until(`!(${FORM_SHOWN})`);
+
+  await load(new URL("routines/local/mail-filer", base).href);
+  await until(`document.querySelector("${OPENED} .tile")`);
+  await shot("mail-filer-narrow", 680, 2600);
+  const funnel = `${OPENED} .tile[data-command="view-runs"]`;
+  expect(await text(`${funnel} .tile-value`)).toMatch(
+    /^\d+ → \d+ → \d+ runs?$/,
+  );
+  expect(await text(`${funnel} .tile-sub`)).toMatch(/^\d+ told you$/);
+  await js(
+    `document.querySelector('${OPENED} .tile[data-command="view-runs"]').click()`,
+  );
+  await until(
+    `document.querySelector("${OPENED} .selected")?.dataset.key === "section runs"`,
+  );
 
   // more ▾ lists the commands that the mode line has no room for, with their keys.
   await js(`document.querySelector("${OPENED} #more").click()`);
@@ -1688,7 +1801,7 @@ test("an opened routine's views switch by digits, ] and [, and a click, more ▾
 
   // RET on a file opens it on the routine's machine, where the made-up
   // folder is not.
-  await press("6");
+  await press("6 n");
   expect(await keysOf(`${OPENED} .selected`)).toEqual([
     "file /home/sample/projects/ai/routines/agent-1/mail-filer/ROUTINE.md",
   ]);

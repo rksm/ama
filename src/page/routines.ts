@@ -308,6 +308,7 @@ export function openRoutines(
       "open-routine": withRoutine((view) => go(root, routineAddress(view))),
       "toggle-fold": () => echo("Only an opened routine's events fold"),
       "toggle-fold-all": () => echo("Only an opened routine's events fold"),
+      "toggle-event-lines": () => echo("Only an opened routine's events fold"),
       "view-overview": noViews,
       "view-runs": noViews,
       "view-events": noViews,
