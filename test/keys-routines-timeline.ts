@@ -483,3 +483,81 @@ test("split-window tooltip stays within right pane, M-x exposes timeline command
   expect(tipBounds.ok).toBe(true);
   await press("C-x 1");
 });
+
+test("mouse wheel over tracks and touchpad pinch (ctrl+wheel) zoom continuously, while plain wheel on lane gutter does not zoom", async () => {
+  await load(`${base}routines/timeline`);
+  await until(`document.querySelectorAll("${TL} .tl-lane").length > 0`);
+  expect(
+    await js<boolean>(`Boolean(document.querySelector("${TL} #z-24h.on"))`),
+  ).toBe(true);
+  expect(
+    await js<boolean>(`document.querySelector("${TL} #zoom-readout").hidden`),
+  ).toBe(true);
+
+  // Plain vertical wheel over the left lane-name column must NOT zoom (leaves vertical scrolling intact)
+  await js(`(() => {
+    const label = document.querySelector("${TL} .lane-label");
+    label.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -120 }));
+  })()`);
+  expect(
+    await js<boolean>(`Boolean(document.querySelector("${TL} #z-24h.on"))`),
+  ).toBe(true);
+  expect(
+    await js<boolean>(`document.querySelector("${TL} #zoom-readout").hidden`),
+  ).toBe(true);
+
+  // Mouse wheel over a .lane-track zooms in continuously and displays the custom scale chip
+  await js(`(() => {
+    const track = document.querySelector("${TL} .lane-track");
+    const r = track.getBoundingClientRect();
+    track.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      clientX: r.left + r.width * 0.4,
+      clientY: r.top + r.height / 2,
+      deltaY: -150,
+    }));
+  })()`);
+  expect(
+    await js<boolean>(`Boolean(document.querySelector("${TL} #z-24h.on"))`),
+  ).toBe(false);
+  expect(
+    await js<boolean>(`document.querySelector("${TL} #zoom-readout").hidden`),
+  ).toBe(false);
+  const scaleAfterWheel = await text(`${TL} #zoom-readout`);
+  expect(scaleAfterWheel?.length ?? 0).toBeGreaterThan(0);
+
+  // Touchpad pinch (ctrl+wheel) zooms out even from over the left gutter
+  await js(`(() => {
+    const label = document.querySelector("${TL} .lane-label");
+    const r = document.querySelector("${TL} #ruler-wrap").getBoundingClientRect();
+    label.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      clientX: r.left + r.width * 0.5,
+      clientY: r.top + 10,
+      deltaY: 90,
+    }));
+  })()`);
+  const scaleAfterPinch = await text(`${TL} #zoom-readout`);
+  expect(scaleAfterPinch).not.toBe(scaleAfterWheel);
+
+  // Wait for debounced settle (150ms), then reload and verify custom scale persists
+  await Bun.sleep(220);
+  await js("window.old = true; location.reload()");
+  await until(
+    `!window.old && document.querySelectorAll("${TL} .tl-lane").length > 0`,
+  );
+  expect(
+    await js<boolean>(`document.querySelector("${TL} #zoom-readout").hidden`),
+  ).toBe(false);
+  expect(await text(`${TL} #zoom-readout`)).toBe(scaleAfterPinch);
+
+  // Clicking a preset (24h) snaps back and hides the custom scale chip
+  await press("2");
+  await until(`document.querySelector("${TL} #z-24h.on")`);
+  expect(
+    await js<boolean>(`document.querySelector("${TL} #zoom-readout").hidden`),
+  ).toBe(true);
+});

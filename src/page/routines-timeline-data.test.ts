@@ -6,6 +6,7 @@ import {
   buildLoadStrip,
   buildTimeline,
   CHECKS_SNAPSHOT_CAP,
+  clampSpan,
   classifyCheck,
   collidingInBucket,
   collidingRoutines,
@@ -14,11 +15,17 @@ import {
   formatRelative,
   HOUR,
   itemSummary,
+  MAX_SPAN_MS,
+  MIN_SPAN_MS,
   MINUTE,
+  pastMsForSpan,
+  presetForSpan,
   RUNS_SNAPSHOT_CAP,
+  scaleForSpan,
   shortSpan,
   ZOOM_CONFIG,
   zonedClock,
+  zoomAround,
 } from "./routines-timeline-data.ts";
 
 const NOW = Date.UTC(2026, 11, 9, 14, 54, 0); // Wed 9 Dec 2026 15:54 +01:00
@@ -875,5 +882,58 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     });
     const clusters = hiddenRunsLane.items.filter((i) => i.kind === "cluster");
     expect(clusters.length).toBe(2);
+  });
+
+  test("continuous zoomAround anchors timestamp under pointer, clamps bounds, and computeTicks adapts across 30m..14d", () => {
+    const startSpan = ZOOM_CONFIG["24h"].spanMs;
+    for (const frac of [0.2, 0.5, 0.85]) {
+      const oldStart = NOW - pastMsForSpan(startSpan);
+      const anchorBefore = oldStart + frac * startSpan;
+      const zoomedIn = zoomAround(startSpan, 0, NOW, 0.5, frac);
+      expect(zoomedIn.spanMs).toBe(12 * HOUR);
+      expect(presetForSpan(zoomedIn.spanMs)).toBeNull();
+      const newStart = NOW - pastMsForSpan(zoomedIn.spanMs) + zoomedIn.panMs;
+      const anchorAfter = newStart + frac * zoomedIn.spanMs;
+      expect(Math.abs(anchorAfter - anchorBefore)).toBeLessThanOrEqual(2);
+    }
+
+    // Clamping at MIN_SPAN_MS (30m) and MAX_SPAN_MS (14d)
+    expect(clampSpan(MINUTE)).toBe(MIN_SPAN_MS);
+    expect(clampSpan(30 * DAY)).toBe(MAX_SPAN_MS);
+    expect(zoomAround(MIN_SPAN_MS, 1000, NOW, 0.5, 0.5)).toEqual({
+      spanMs: MIN_SPAN_MS,
+      panMs: 1000,
+    });
+    expect(zoomAround(MAX_SPAN_MS, 1000, NOW, 2, 0.5)).toEqual({
+      spanMs: MAX_SPAN_MS,
+      panMs: 1000,
+    });
+
+    // Preset detection
+    expect(presetForSpan(6 * HOUR)).toBe("6h");
+    expect(presetForSpan(24 * HOUR)).toBe("24h");
+    expect(presetForSpan(7 * DAY)).toBe("7d");
+    expect(presetForSpan(10 * HOUR)).toBeNull();
+
+    // Adaptive ticks across the full continuous span range
+    for (const span of [
+      MIN_SPAN_MS,
+      HOUR,
+      3 * HOUR,
+      12 * HOUR,
+      48 * HOUR,
+      MAX_SPAN_MS,
+    ]) {
+      const s = NOW - pastMsForSpan(span);
+      const e = s + span;
+      const ticks = computeTicks(s, e, span);
+      const scale = scaleForSpan(span);
+      expect(scale.bucketMs).toBeGreaterThan(0);
+      expect(ticks.length).toBeGreaterThanOrEqual(4);
+      expect(ticks.every((t) => t.pct >= 0 && t.pct <= 100)).toBe(true);
+      for (let i = 1; i < ticks.length; i++) {
+        expect(ticks[i]?.at).toBeGreaterThan(ticks[i - 1]?.at ?? 0);
+      }
+    }
   });
 });

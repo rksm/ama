@@ -94,6 +94,20 @@
     color: var(--ml-dim);
     border-color: var(--ml-sep);
   }
+  .tl-scale-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border: 1px solid var(--working);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--working) 12%, var(--bg));
+    color: var(--text);
+    font: 600 12px / 18px var(--mono);
+    white-space: nowrap;
+  }
+  .tl-scale-chip[hidden] {
+    display: none;
+  }
   :is(.tl-btn, .tl-seg-group, .insp-btn, .mode-line) kbd:empty {
     display: none;
   }

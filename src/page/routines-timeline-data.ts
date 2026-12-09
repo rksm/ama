@@ -37,6 +37,12 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
+/** Continuous zoom bounds (wheel / touchpad pinch / +/-). */
+export const MIN_SPAN_MS = 30 * MINUTE;
+export const MAX_SPAN_MS = 14 * DAY;
+/** Default fraction of the visible span placed before `now` when not on a preset. */
+const DEFAULT_PAST_FRAC = 0.625;
+
 /** Snapshot caps from src/runner/routines/commands.ts (readLines 200 / newest 20 runs). */
 export const CHECKS_SNAPSHOT_CAP = 200;
 export const RUNS_SNAPSHOT_CAP = 20;
@@ -92,6 +98,130 @@ export const ZOOM_CONFIG: Record<ZoomLevel, ZoomConfig> = {
     bucketMs: 3 * HOUR,
   },
 };
+
+export interface TimelineScale {
+  clusterMs: number;
+  bucketMs: number;
+  stepUnit: "min" | "hour" | "day";
+  step: number;
+  majorEvery: number;
+  labelDays: boolean;
+}
+
+/** Clamps a continuous viewport time span to [MIN_SPAN_MS, MAX_SPAN_MS]. */
+export function clampSpan(spanMs: number): number {
+  if (!Number.isFinite(spanMs)) return ZOOM_CONFIG["24h"].spanMs;
+  return Math.round(Math.max(MIN_SPAN_MS, Math.min(MAX_SPAN_MS, spanMs)));
+}
+
+/** Matching preset for `spanMs` (within 1 minute), or null when zoomed to a custom scale. */
+export function presetForSpan(spanMs: number): ZoomLevel | null {
+  for (const z of ZOOMS) {
+    if (Math.abs(spanMs - ZOOM_CONFIG[z].spanMs) < MINUTE) return z;
+  }
+  return null;
+}
+
+/** Default past portion of `spanMs` when centered on `now` (`panMs === 0`). */
+export function pastMsForSpan(spanMs: number): number {
+  const preset = presetForSpan(spanMs);
+  return preset
+    ? ZOOM_CONFIG[preset].pastMs
+    : Math.round(spanMs * DEFAULT_PAST_FRAC);
+}
+
+/** Adaptive ruler stepping, quiet-check clustering, and load-strip bucket width for any span. */
+export function scaleForSpan(spanMs: number): TimelineScale {
+  if (spanMs <= 1.5 * HOUR) {
+    return {
+      clusterMs: 0,
+      bucketMs: 2 * MINUTE,
+      stepUnit: "min",
+      step: 5,
+      majorEvery: 15,
+      labelDays: false,
+    };
+  }
+  if (spanMs <= 4 * HOUR) {
+    return {
+      clusterMs: 0,
+      bucketMs: 5 * MINUTE,
+      stepUnit: "min",
+      step: 15,
+      majorEvery: 60,
+      labelDays: false,
+    };
+  }
+  if (spanMs <= 10 * HOUR) {
+    return {
+      clusterMs: 0,
+      bucketMs: 10 * MINUTE,
+      stepUnit: "min",
+      step: 30,
+      majorEvery: 60,
+      labelDays: false,
+    };
+  }
+  if (spanMs <= 36 * HOUR) {
+    return {
+      clusterMs: 60 * MINUTE,
+      bucketMs: 30 * MINUTE,
+      stepUnit: "hour",
+      step: 2,
+      majorEvery: 4,
+      labelDays: false,
+    };
+  }
+  if (spanMs <= 4 * DAY) {
+    return {
+      clusterMs: 3 * HOUR,
+      bucketMs: HOUR,
+      stepUnit: "hour",
+      step: 6,
+      majorEvery: 24,
+      labelDays: true,
+    };
+  }
+  if (spanMs <= 10 * DAY) {
+    return {
+      clusterMs: 6 * HOUR,
+      bucketMs: 3 * HOUR,
+      stepUnit: "hour",
+      step: 12,
+      majorEvery: 24,
+      labelDays: true,
+    };
+  }
+  return {
+    clusterMs: 12 * HOUR,
+    bucketMs: 6 * HOUR,
+    stepUnit: "day",
+    step: 1,
+    majorEvery: 1,
+    labelDays: true,
+  };
+}
+
+/**
+ * Scales `spanMs` by `factor` while keeping the timestamp under `anchorFrac`
+ * (0 = left edge, 1 = right edge of the track) stationary in place.
+ */
+export function zoomAround(
+  spanMs: number,
+  panMs: number,
+  now: number,
+  factor: number,
+  anchorFrac: number,
+): { spanMs: number; panMs: number } {
+  const nextSpan = clampSpan(spanMs * factor);
+  if (nextSpan === spanMs) return { spanMs, panMs };
+  const frac = Math.max(0, Math.min(1, anchorFrac));
+  const oldStart = now - pastMsForSpan(spanMs) + panMs;
+  const anchorTime = oldStart + frac * spanMs;
+  const newStart = anchorTime - frac * nextSpan;
+  const nextPan = Math.round(newStart - (now - pastMsForSpan(nextSpan)));
+  return { spanMs: nextSpan, panMs: nextPan };
+}
 
 export interface TimelineOptions {
   showRuns: boolean;
@@ -239,8 +369,8 @@ export interface RulerTick {
 
 /** Cap on projected future items per lane so high-frequency schedules stay crisp. */
 const MAX_FUTURE_PER_LANE = 36;
-/** Safety cap on unsampled cron occurrences per window (> 10,080 minutes in a 7d window). */
-const MAX_UNSAMPLED_CRON = 12_000;
+/** Safety cap on unsampled cron occurrences per window (> 20,160 minutes in a 14d window). */
+const MAX_UNSAMPLED_CRON = 22_000;
 /** Threshold at which contiguous quiet checks coalesce inside a cluster bucket. */
 const CLUSTER_MIN = 3;
 
@@ -1242,36 +1372,39 @@ export function collidingRoutines(
 export function computeTicks(
   rangeStart: number,
   rangeEnd: number,
-  zoom: ZoomLevel,
+  zoomOrSpan?: ZoomLevel | number,
 ): RulerTick[] {
   const span = Math.max(MINUTE, rangeEnd - rangeStart);
+  const scaleSpan =
+    typeof zoomOrSpan === "string"
+      ? ZOOM_CONFIG[zoomOrSpan].spanMs
+      : typeof zoomOrSpan === "number"
+        ? zoomOrSpan
+        : span;
+  const scale = scaleForSpan(scaleSpan);
   const ticks: RulerTick[] = [];
 
   const cursor = new Date(rangeStart);
   cursor.setSeconds(0, 0);
 
-  if (zoom === "6h") {
-    const rem = cursor.getMinutes() % 30;
-    if (rem) cursor.setMinutes(cursor.getMinutes() + (30 - rem));
+  if (scale.stepUnit === "min") {
+    const rem = cursor.getMinutes() % scale.step;
+    if (rem) cursor.setMinutes(cursor.getMinutes() + (scale.step - rem));
     while (cursor.getTime() < rangeStart) {
-      cursor.setMinutes(cursor.getMinutes() + 30);
+      cursor.setMinutes(cursor.getMinutes() + scale.step);
     }
-  } else if (zoom === "24h") {
+  } else if (scale.stepUnit === "hour") {
     cursor.setMinutes(0);
-    if (cursor.getHours() % 2 !== 0) cursor.setHours(cursor.getHours() + 1);
+    const rem = cursor.getHours() % scale.step;
+    if (rem) cursor.setHours(cursor.getHours() + (scale.step - rem));
     while (cursor.getTime() < rangeStart) {
-      cursor.setHours(cursor.getHours() + 2);
+      cursor.setHours(cursor.getHours() + scale.step);
     }
   } else {
-    cursor.setMinutes(0);
-    const h = cursor.getHours();
-    if (h > 0 && h < 12) cursor.setHours(12);
-    else if (h > 12) {
-      cursor.setDate(cursor.getDate() + 1);
-      cursor.setHours(0);
-    }
+    cursor.setHours(0, 0, 0, 0);
     while (cursor.getTime() < rangeStart) {
-      cursor.setHours(cursor.getHours() + 12);
+      cursor.setDate(cursor.getDate() + scale.step);
+      cursor.setHours(0, 0, 0, 0);
     }
   }
 
@@ -1282,10 +1415,14 @@ export function computeTicks(
     const m = d.getMinutes();
     const dayStart = h === 0 && m === 0;
     const major =
-      zoom === "6h"
-        ? m === 0
-        : zoom === "24h"
-          ? h % 4 === 0 && m === 0
+      scale.stepUnit === "min"
+        ? scale.majorEvery >= 60
+          ? m === 0
+          : m % scale.majorEvery === 0
+        : scale.stepUnit === "hour"
+          ? scale.majorEvery >= 24
+            ? dayStart
+            : h % scale.majorEvery === 0 && m === 0
           : dayStart;
     const hhmm = d.toLocaleTimeString("en-GB", {
       hour: "2-digit",
@@ -1301,32 +1438,33 @@ export function computeTicks(
       pct: ((cur - rangeStart) / span) * 100,
       major,
       dayStart,
-      label: zoom === "7d" && dayStart ? dayLabel : hhmm,
+      label: scale.labelDays && dayStart ? dayLabel : hhmm,
       dayLabel,
     });
 
     const next = new Date(cur);
-    if (zoom === "6h") {
-      next.setMinutes(next.getMinutes() + 30);
-    } else if (zoom === "24h") {
-      next.setHours(next.getHours() + 2, 0, 0, 0);
-      // Re-align onto even local hours after a DST spring-forward/fall-back.
-      if (next.getHours() % 2 !== 0)
-        next.setHours(next.getHours() + 1, 0, 0, 0);
-    } else {
-      next.setHours(next.getHours() + 12, 0, 0, 0);
-      const nh = next.getHours();
-      if (nh !== 0 && nh !== 12) {
-        if (nh < 12) next.setHours(12, 0, 0, 0);
-        else {
-          next.setDate(next.getDate() + 1);
-          next.setHours(0, 0, 0, 0);
-        }
+    if (scale.stepUnit === "min") {
+      next.setMinutes(next.getMinutes() + scale.step);
+    } else if (scale.stepUnit === "hour") {
+      next.setHours(next.getHours() + scale.step, 0, 0, 0);
+      // Re-align onto step-aligned local hours after a DST spring-forward/fall-back.
+      const rem = next.getHours() % scale.step;
+      if (rem !== 0) {
+        next.setHours(next.getHours() + (scale.step - rem), 0, 0, 0);
       }
+    } else {
+      next.setDate(next.getDate() + scale.step);
+      next.setHours(0, 0, 0, 0);
     }
     const nextMs = next.getTime();
     // Monotonic guard across fall-back repeated hours.
-    cur = nextMs > cur ? nextMs : cur + (zoom === "6h" ? 30 * MINUTE : HOUR);
+    const fallbackMs =
+      scale.stepUnit === "min"
+        ? scale.step * MINUTE
+        : scale.stepUnit === "hour"
+          ? HOUR
+          : DAY;
+    cur = nextMs > cur ? nextMs : cur + fallbackMs;
   }
   return ticks;
 }

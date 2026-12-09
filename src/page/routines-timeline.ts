@@ -52,13 +52,17 @@ import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
 import {
   buildLoadStrip,
   buildTimeline,
+  clampSpan,
   collidingInBucket,
   computeTicks,
   formatRelative,
   itemSummary,
   type LoadBucket,
+  pastMsForSpan,
+  presetForSpan,
   type RulerTick,
   routineZone,
+  scaleForSpan,
   shortSpan,
   type TimelineItem,
   type TimelineLane,
@@ -68,6 +72,7 @@ import {
   ZOOMS,
   type ZoomLevel,
   zonedClock,
+  zoomAround,
 } from "./routines-timeline-data.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -87,6 +92,7 @@ const safeVerdictClass = (v: Verdict | null): string =>
 /** What a view keeps across reloads and window switches. */
 interface Kept {
   zoom: ZoomLevel;
+  spanMs: number;
   panMs: number;
   watchMode: WatchMode;
   showRuns: boolean;
@@ -103,11 +109,16 @@ function readKept(value: unknown): Kept {
   const zoom = ZOOMS.includes(v.zoom as ZoomLevel)
     ? (v.zoom as ZoomLevel)
     : "24h";
+  const spanMs =
+    typeof v.spanMs === "number" && Number.isFinite(v.spanMs)
+      ? clampSpan(v.spanMs)
+      : ZOOM_CONFIG[zoom].spanMs;
   const watchMode = WATCH_MODES.includes(v.watchMode as WatchMode)
     ? (v.watchMode as WatchMode)
     : "all";
   return {
-    zoom,
+    zoom: presetForSpan(spanMs) ?? zoom,
+    spanMs,
     panMs:
       typeof v.panMs === "number" && Number.isFinite(v.panMs) ? v.panMs : 0,
     watchMode,
@@ -149,6 +160,7 @@ const MARKUP = `
       <button type="button" id="z-24h" data-command="zoom-24h" aria-pressed="true">24h <kbd data-key="zoom-24h"></kbd></button>
       <button type="button" id="z-7d" data-command="zoom-7d" aria-pressed="false">7d <kbd data-key="zoom-7d"></kbd></button>
     </span>
+    <span class="tl-scale-chip" id="zoom-readout" title="Current time scale — scroll wheel or pinch on timeline to zoom" hidden></span>
     <span class="tl-seg-group" role="group" aria-label="Pan">
       <button type="button" data-command="pan-earlier" title="Pan earlier">‹ <kbd data-key="pan-earlier"></kbd></button>
       <button type="button" data-command="jump-now" title="Jump to now">Now <kbd data-key="jump-now"></kbd></button>
@@ -379,10 +391,11 @@ export function openRoutinesTimeline(
       const focusedLane = focusedMark?.dataset.lane ?? null;
       const focusedItem = focusedMark?.dataset.item ?? null;
 
-      currentNow = Date.now();
-      const cfg = ZOOM_CONFIG[kept.zoom];
-      currentRangeStart = currentNow - cfg.pastMs + kept.panMs;
-      currentRangeEnd = currentNow + cfg.futureMs + kept.panMs;
+      if (mode !== "drag" || currentNow === 0) currentNow = Date.now();
+      const pastMs = pastMsForSpan(kept.spanMs);
+      const scale = scaleForSpan(kept.spanMs);
+      currentRangeStart = currentNow - pastMs + kept.panMs;
+      currentRangeEnd = currentRangeStart + kept.spanMs;
 
       const routines = store.routines.routines;
       lastAgentSig = routineAgentSignature();
@@ -399,11 +412,19 @@ export function openRoutinesTimeline(
         `${clock(currentRangeStart, currentNow)} – ${clock(currentRangeEnd, currentNow)}`;
 
       // Sync toolbar states & aria-pressed
+      const activePreset = presetForSpan(kept.spanMs);
       for (const z of ZOOMS) {
         const btn = find(`z-${z}`);
-        const on = kept.zoom === z;
+        const on = activePreset === z;
         btn.classList.toggle("on", on);
         btn.setAttribute("aria-pressed", String(on));
+      }
+      const readout = find("zoom-readout");
+      if (activePreset === null) {
+        readout.textContent = shortSpan(kept.spanMs);
+        readout.hidden = false;
+      } else {
+        readout.hidden = true;
       }
       const btnRuns = find("btn-runs");
       btnRuns.classList.toggle("on", kept.showRuns);
@@ -483,7 +504,7 @@ export function openRoutinesTimeline(
           showRuns: kept.showRuns,
           watchMode: kept.watchMode,
           showFuture: kept.showFuture,
-          clusterMs: cfg.clusterMs,
+          clusterMs: scale.clusterMs,
           keeperOpen,
           machine: kept.machine,
           activeOnly: kept.activeOnly,
@@ -511,12 +532,16 @@ export function openRoutinesTimeline(
         }
       }
 
-      const ticks = computeTicks(currentRangeStart, currentRangeEnd, kept.zoom);
+      const ticks = computeTicks(
+        currentRangeStart,
+        currentRangeEnd,
+        kept.spanMs,
+      );
       const load = buildLoadStrip(
         currentLanes,
         currentRangeStart,
         currentRangeEnd,
-        cfg.bucketMs,
+        scale.bucketMs,
       );
       renderRuler(ticks);
       renderLoad(load);
@@ -1079,14 +1104,14 @@ export function openRoutinesTimeline(
           break;
         }
         case "future": {
-          const cfg = ZOOM_CONFIG[kept.zoom];
+          const scale = scaleForSpan(kept.spanMs);
           const peers = collidingInBucket(
             currentLanes,
             lane.key,
             item.at,
             currentRangeStart,
             currentRangeEnd,
-            cfg.bucketMs,
+            scale.bucketMs,
           );
           const kindLabel =
             item.futureKind === "deadline"
@@ -1120,7 +1145,7 @@ export function openRoutinesTimeline(
           <div class="insp-body">
             ${item.heldReason ? `<p class="insp-meta">Currently ${esc(item.heldReason)}.</p>` : ""}
             ${item.stepCount > 1 ? `<p class="insp-meta">Represents ${item.stepCount} scheduled activations at this zoom level.</p>` : ""}
-            ${peers.length ? `<p>Also scheduled in this ${esc(shortSpan(cfg.bucketMs))} bucket: <strong>${esc(peers.join(", "))}</strong>.</p>` : ""}
+            ${peers.length ? `<p>Also scheduled in this ${esc(shortSpan(scale.bucketMs))} bucket: <strong>${esc(peers.join(", "))}</strong>.</p>` : ""}
           </div>`;
           break;
         }
@@ -1129,20 +1154,56 @@ export function openRoutinesTimeline(
     }
 
     function setZoom(zoom: ZoomLevel): void {
+      cancelWheelSettle();
+      const targetSpan = ZOOM_CONFIG[zoom].spanMs;
+      if (kept.panMs !== 0 && kept.spanMs !== targetSpan) {
+        const next = zoomAround(
+          kept.spanMs,
+          kept.panMs,
+          currentNow,
+          targetSpan / kept.spanMs,
+          0.5,
+        );
+        kept.panMs = next.panMs;
+      }
       kept.zoom = zoom;
+      kept.spanMs = targetSpan;
       save();
       render();
       echo(`Timeline zoom: ${zoom}`, false, signal);
     }
 
+    function zoomBy(factor: number, anchorFrac?: number): boolean {
+      const frac =
+        anchorFrac !== undefined
+          ? anchorFrac
+          : kept.panMs === 0
+            ? pastMsForSpan(kept.spanMs) / kept.spanMs
+            : 0.5;
+      const next = zoomAround(
+        kept.spanMs,
+        kept.panMs,
+        currentNow,
+        factor,
+        frac,
+      );
+      if (next.spanMs === kept.spanMs) return false;
+      kept.spanMs = next.spanMs;
+      kept.panMs = next.panMs;
+      const preset = presetForSpan(kept.spanMs);
+      if (preset) kept.zoom = preset;
+      return true;
+    }
+
     function panBy(dir: -1 | 1): void {
-      const cfg = ZOOM_CONFIG[kept.zoom];
-      kept.panMs += dir * Math.round(cfg.spanMs * 0.35);
+      cancelWheelSettle();
+      kept.panMs += dir * Math.round(kept.spanMs * 0.35);
       save();
       render();
     }
 
     function jumpNow(): void {
+      cancelWheelSettle();
       kept.panMs = 0;
       save();
       render();
@@ -1172,8 +1233,10 @@ export function openRoutinesTimeline(
 
     function zoomIntoCluster(item: TimelineItem): void {
       if (item.kind !== "cluster") return;
+      cancelWheelSettle();
       kept.zoom = "6h";
       const cfg = ZOOM_CONFIG["6h"];
+      kept.spanMs = cfg.spanMs;
       const mid = Math.round((item.start + item.end) / 2);
       const defaultMid = currentNow - cfg.pastMs + cfg.spanMs / 2;
       kept.panMs = mid - defaultMid;
@@ -1242,12 +1305,20 @@ export function openRoutinesTimeline(
       "zoom-24h": () => setZoom("24h"),
       "zoom-7d": () => setZoom("7d"),
       "zoom-in": () => {
-        const i = ZOOMS.indexOf(kept.zoom);
-        if (i > 0) setZoom(ZOOMS[i - 1] as ZoomLevel);
+        cancelWheelSettle();
+        if (zoomBy(0.65)) {
+          save();
+          render();
+        }
+        echo(`Timeline scale: ${shortSpan(kept.spanMs)}`, false, signal);
       },
       "zoom-out": () => {
-        const i = ZOOMS.indexOf(kept.zoom);
-        if (i < ZOOMS.length - 1) setZoom(ZOOMS[i + 1] as ZoomLevel);
+        cancelWheelSettle();
+        if (zoomBy(1 / 0.65)) {
+          save();
+          render();
+        }
+        echo(`Timeline scale: ${shortSpan(kept.spanMs)}`, false, signal);
       },
       "pan-earlier": () => panBy(-1),
       "pan-later": () => panBy(1),
@@ -1423,6 +1494,23 @@ export function openRoutinesTimeline(
     } | null = null;
     let suppressClick = false;
     let suppressTimer: ReturnType<typeof setTimeout> | null = null;
+    let wheelSettleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function cancelWheelSettle(): void {
+      if (wheelSettleTimer !== null) {
+        clearTimeout(wheelSettleTimer);
+        wheelSettleTimer = null;
+      }
+    }
+    function scheduleWheelSettle(): void {
+      cancelWheelSettle();
+      wheelSettleTimer = setTimeout(() => {
+        wheelSettleTimer = null;
+        save();
+        render("full");
+      }, 150);
+    }
+    signal.addEventListener("abort", cancelWheelSettle, { once: true });
 
     const clearSuppressClick = () => {
       suppressClick = false;
@@ -1578,10 +1666,10 @@ export function openRoutinesTimeline(
             }
           }
           if (drag.moved) {
+            cancelWheelSettle();
             tipEl.classList.remove("on");
-            const cfg = ZOOM_CONFIG[kept.zoom];
             kept.panMs =
-              drag.startPan - Math.round((dx / drag.width) * cfg.spanMs);
+              drag.startPan - Math.round((dx / drag.width) * kept.spanMs);
             render("drag");
           }
           return;
@@ -1643,22 +1731,72 @@ export function openRoutinesTimeline(
       { signal },
     );
 
-    // Shift+wheel or horizontal trackpad swipe pans time
-    lanesEl.addEventListener(
+    // Mouse wheel over the timeline track/ruler zooms x-axis around pointer,
+    // touchpad pinch (ctrlKey) zooms anywhere on the timeline, and horizontal
+    // swipe or Shift+wheel pans time. Plain wheel over the left lane list still
+    // scrolls lanes vertically.
+    const wheelPixels = (delta: number, deltaMode: number): number =>
+      deltaMode === 1 ? delta * 32 : deltaMode === 2 ? delta * 400 : delta;
+
+    const trackAnchorFrac = (clientX: number): number => {
+      const rect = find("ruler-wrap").getBoundingClientRect();
+      if (rect.width <= 0 || clientX < rect.left || clientX > rect.right) {
+        return 0.5;
+      }
+      return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    };
+
+    find("body").addEventListener(
       "wheel",
       (e) => {
-        const delta =
+        const target = e.target as Element;
+        const onTimeArea = Boolean(
+          target.closest(".lane-track, #ruler-wrap, #load-wrap"),
+        );
+
+        // 1. Touchpad pinch-to-zoom (browsers deliver trackpad pinch as ctrl+wheel)
+        if (e.ctrlKey) {
+          e.preventDefault();
+          const dy = wheelPixels(e.deltaY, e.deltaMode);
+          if (!dy) return;
+          const factor = Math.exp(Math.max(-120, Math.min(120, dy)) * 0.01);
+          if (zoomBy(factor, trackAnchorFrac(e.clientX))) {
+            tipEl.classList.remove("on");
+            render("drag");
+            if (onTimeArea) updateScrub(e.clientX);
+            scheduleWheelSettle();
+          }
+          return;
+        }
+
+        // 2. Horizontal trackpad swipe or Shift+wheel pans time
+        const panDelta =
           Math.abs(e.deltaX) > Math.abs(e.deltaY)
-            ? e.deltaX
+            ? wheelPixels(e.deltaX, e.deltaMode)
             : e.shiftKey
-              ? e.deltaY
+              ? wheelPixels(e.deltaY, e.deltaMode)
               : 0;
-        if (!delta) return;
-        e.preventDefault();
-        const cfg = ZOOM_CONFIG[kept.zoom];
-        kept.panMs += Math.round((delta / 600) * cfg.spanMs);
-        save();
-        render();
+        if (panDelta) {
+          e.preventDefault();
+          kept.panMs += Math.round((panDelta / 600) * kept.spanMs);
+          render("drag");
+          if (onTimeArea) updateScrub(e.clientX);
+          scheduleWheelSettle();
+          return;
+        }
+
+        // 3. Mouse wheel over the timeline tracks or ruler zooms x-axis around pointer
+        if (onTimeArea && e.deltaY !== 0) {
+          e.preventDefault();
+          const dy = wheelPixels(e.deltaY, e.deltaMode);
+          const factor = Math.exp(Math.max(-240, Math.min(240, dy)) * 0.0025);
+          if (zoomBy(factor, trackAnchorFrac(e.clientX))) {
+            tipEl.classList.remove("on");
+            render("drag");
+            updateScrub(e.clientX);
+            scheduleWheelSettle();
+          }
+        }
       },
       { signal, passive: false },
     );
