@@ -1035,6 +1035,41 @@ test("an opened routine applies a script change and takes a rule out of may.run"
     `document.getElementById("palette").open && document.getElementById("palette-input").value === "git log *"`,
   );
   await press("C-g");
+  await until(`!document.getElementById("palette").open`);
+  // A refusal that comes after he opened another list says itself in the
+  // echo area and leaves that list and its typed words alone.
+  const may = backend.may;
+  let refuse: (() => void) | undefined;
+  backend.may = () =>
+    new Promise((_, fail) => {
+      refuse = () => fail(new Error("ssh: connection refused"));
+    });
+  try {
+    await js(
+      `document.querySelector('${OPENED} [data-key="may-add"]').click()`,
+    );
+    await until(`document.getElementById("palette").open`);
+    await type("git status");
+    await press("RET");
+    await until(`!document.getElementById("palette").open`);
+    for (let i = 0; i < 100 && !refuse; i++) await Bun.sleep(50);
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type("rout");
+    refuse?.();
+    await until(
+      `document.getElementById("echo").textContent.includes("Could not allow git status")`,
+    );
+    expect(
+      await js<string>(`document.getElementById("palette-input").placeholder`),
+    ).not.toBe("Allow a command for mail-filer:");
+    expect(
+      await js<string>(`document.getElementById("palette-input").value`),
+    ).toBe("rout");
+  } finally {
+    backend.may = may;
+  }
+  await press("C-g");
 });
 
 test("the log book asks whether an outside action of unknown outcome happened (P8)", async () => {
