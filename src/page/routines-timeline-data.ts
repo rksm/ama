@@ -342,7 +342,7 @@ function wallToEpoch(
     finalWc.hour !== hour ||
     finalWc.minute !== minute
   ) {
-    const before = target - 2 * HOUR;
+    const before = guess - 2 * HOUR;
     const bwc = wallClockOf(before, zone);
     const offsetBefore =
       Date.UTC(bwc.year, bwc.month - 1, bwc.day, bwc.hour, bwc.minute, 0, 0) -

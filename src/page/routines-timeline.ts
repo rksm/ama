@@ -371,7 +371,9 @@ export function openRoutinesTimeline(
       const prevLaneKey = kept.laneKey;
       const prevItemId = kept.itemId;
       const focusedMark =
-        mode === "timer" && document.activeElement instanceof HTMLElement
+        mode === "timer" &&
+        document.activeElement instanceof HTMLElement &&
+        root.contains(document.activeElement)
           ? document.activeElement.closest<HTMLElement>(".tl-mark[data-item]")
           : null;
       const focusedLane = focusedMark?.dataset.lane ?? null;
