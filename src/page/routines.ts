@@ -54,7 +54,11 @@ import {
   toggleTidyMode,
   toggleTrial,
 } from "./routines-actions.ts";
-import { changeRoutine, renameRoutine } from "./routines-forms.ts";
+import {
+  askStartRoutine,
+  changeRoutine,
+  renameRoutine,
+} from "./routines-forms.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
 import {
   batchNote,
@@ -98,28 +102,23 @@ const MARKUP = `
 <header class="top">
   <nav class="mode-line" aria-label="Routines">
     <span class="zone">
-      <a href="/" class="segment back" title="All agents (q)">◀ <span class="roomy">All agents</span></a>
+      <a href="/" class="segment back" title="All agents">◀ <span class="roomy">All agents</span> <kbd data-key="quit"></kbd></a>
       <h1 class="segment title">Routines</h1>
     </span>
     <span class="spacer"></span>
     <span class="zone quiet">
-      <span class="segment" id="states"></span>
+      <button type="button" class="segment" data-command="start-routine" title="Start a routine: a few questions, each with a default">start routine <kbd data-key="start-routine"></kbd></button>
+      <button type="button" class="segment" data-command="show-timer-log" title="The log of the routines' timer on the selected routine's machine: what each tick did">timer log <kbd data-key="show-timer-log"></kbd></button>
+      <button type="button" class="segment" data-command="help" title="All keys of this page">keys <kbd data-key="help"></kbd></button>
     </span>
   </nav>
-  <search class="chip-line">
-    <span class="tools">
-      <button type="button" class="tool" data-command="routine-start" title="Make a routine, and build it with its keeper">Start routine</button>
-      <button type="button" class="tool" data-command="show-timer-log" title="The log of the routines' timer on the selected routine's machine: what each tick did">Timer log</button>
-      <button type="button" class="tool" data-command="palette" title="The command palette">Commands <kbd data-key="palette"></kbd></button>
-      <button type="button" class="tool" data-command="help" title="All keys of this page">Keys <kbd data-key="help"></kbd></button>
-    </span>
-  </search>
+  <nav class="mode-line heading" aria-label="States"><span class="segment" id="states"></span></nav>
 </header>
 <main>
   <p id="notice" class="notice" role="status"><span id="notice-text"></span> <button type="button" class="dismiss" id="dismiss-errors" title="Hide these errors until one changes or its machine answered" aria-label="Dismiss these errors">×</button></p>
   <div id="rows" role="list"></div>
   <!-- Each sentence reads without its key: config.yaml's key-hints false hides every kbd of a window (style.css). -->
-  <p class="sub" id="lede">The log book follows the routine that the cursor is on. Open a routine for its settings, its checks, and its runs <kbd data-key="open-routine"></kbd>. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs.</p>
+  <p class="sub" id="lede">The log book follows the routine that the cursor is on. Open a routine <kbd data-key="open-routine"></kbd> for its setup, its runs, events, and checks. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs. Every action here is also an <kbd data-key="palette"></kbd> command.</p>
 </main>`;
 
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
@@ -275,7 +274,7 @@ export function openRoutines(
       return `<div class="routine" role="listitem" data-key="${esc(routineKey(view))}">
         <span class="name">${stateBadge(view)} <b>${esc(view.name)}</b> <small>${esc(view.machine)}</small></span>
         <span class="next" title="The next check">${esc(next(view, now))}</span>
-        <span class="line2">${esc(trigger(view))}${counts ? ` · ${counts}` : ""}</span>
+        <span class="line2">${esc(trigger(view))}${view.settings?.run.model ? ` · ${esc(view.settings.run.model)}` : ""}${counts ? ` · ${counts}` : ""}</span>
         <span class="cost" title="${esc(week.title)}">${view.record ? esc(week.text) : ""}</span>
         <span class="line3">${why || bar}</span>
       </div>`;
@@ -288,6 +287,8 @@ export function openRoutines(
       else echo("No routine selected", false, signal);
     };
 
+    const noViews = () =>
+      echo("Only an opened routine has views: RET opens one");
     const screen = () =>
       root.clientHeight -
       (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
@@ -308,6 +309,15 @@ export function openRoutines(
       "open-routine": withRoutine((view) => go(root, routineAddress(view))),
       "toggle-fold": () => echo("Only an opened routine's events fold"),
       "toggle-fold-all": () => echo("Only an opened routine's events fold"),
+      "view-overview": noViews,
+      "view-runs": noViews,
+      "view-events": noViews,
+      "view-checks": noViews,
+      "view-access": noViews,
+      "view-files": noViews,
+      "next-view": noViews,
+      "previous-view": noViews,
+      "start-routine": () => askStartRoutine((address) => go(root, address)),
       "pause-routine": withRoutine((view) => pauseOrResume(view, signal)),
       "run-routine": withRoutine((view) => runNow(view, signal)),
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
