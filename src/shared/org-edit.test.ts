@@ -2,24 +2,36 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Heading, type Org, parseOrg } from "./org.ts";
+import { readDate } from "./org-date.ts";
 import {
   addHeading,
   changeLevel,
+  changeSubtreeLevel,
   clearDone,
   cutSubtree,
+  cutSubtreeAt,
+  cycleTodo,
+  firstOpenWord,
+  insertTimestamp,
   moveSubtree,
   newHeading,
+  newHeadingAfter,
   noteText,
   OrgEditError,
   type OutlineEdit,
+  pasteSubtree,
   putSubtree,
   replaceNoteText,
   setDone,
+  setPlanning,
+  setPriority,
   setProperty,
   setTags,
+  shiftPriority,
   ticked,
   tieProperties,
   timestamp,
+  toggleHeading,
 } from "./org-edit.ts";
 
 const fixture = (name: string): string =>
@@ -779,4 +791,263 @@ test("M-RET starts a heading at the level of the part that holds the cursor", ()
   expect(
     outlined("Title\nsome text|", (org, at) => newHeading(org, at, 2)),
   ).toBe("Title\nsome text\n** |");
+});
+
+/** The text after the outline edit ran at the heading's start. */
+function applied(
+  org: Org,
+  heading: Heading,
+  edit: (org: Org, at: number) => OutlineEdit | null,
+): string {
+  const done = edit(org, heading.start);
+  if (!done) throw new Error(`no edit at ${heading.title}`);
+  return org.text.slice(0, done.from) + done.text + org.text.slice(done.to);
+}
+
+test("M-S-← and M-S-→ shift the subtree as Emacs's promote and demote do", () => {
+  const demote = (org: Org, at: number) => changeSubtreeLevel(org, at, 1);
+  const promote = (org: Org, at: number) => changeSubtreeLevel(org, at, -1);
+  // Each Target heading of the fixture, one after the other.
+  const onEach = (
+    text: string,
+    edit: (org: Org, at: number) => OutlineEdit | null,
+  ) => {
+    for (let k = 0; ; k++) {
+      const org = parseOrg(text);
+      const target = org.headings.filter((h) => h.title.includes("Target"))[k];
+      if (!target) return text;
+      text = applied(org, target, edit);
+    }
+  };
+  expect(onEach(fixture("emacs/demote.org"), demote)).toBe(
+    fixture("emacs/demote.emacs.org"),
+  );
+  expect(onEach(fixture("emacs/demote.emacs.org"), promote)).toBe(
+    fixture("emacs/promote.emacs.org"),
+  );
+  expect(outlined("* A\n** B|\ntext\n*** C\n* D\n", promote)).toBe(
+    "* A\n* B|\ntext\n** C\n* D\n",
+  );
+  expect(outlined("* A\ntext|\n", demote)).toBeNull();
+  expect(() => outlined("* |A\n** B\n", promote)).toThrow(
+    "the heading cannot go above level 1",
+  );
+  expect(() =>
+    outlined("Title\n** |B\n", (org, at) => changeSubtreeLevel(org, at, -1, 2)),
+  ).toThrow("the heading cannot go above level 2");
+});
+
+test("C-RET starts a heading after the subtree, with org's empty lines", () => {
+  const add = (org: Org, at: number) => newHeadingAfter(org, at);
+  // From the heading's text, past its children, and in place of the empty
+  // lines after them, as Emacs does.
+  expect(outlined("* a\n** Target|\ntext\n*** c\n\n** d\n", add)).toBe(
+    "* a\n** Target\ntext\n*** c\n** |\n** d\n",
+  );
+  expect(outlined("* a\n** b\nTa|rget\n*** c\n\n** d\n", add)).toBe(
+    "* a\n** b\nTarget\n*** c\n** |\n** d\n",
+  );
+  // An empty line before the heading puts one around the new one.
+  expect(outlined("* a\n\n** |Target\ntext\n\n** d\n", add)).toBe(
+    "* a\n\n** Target\ntext\n\n** |\n\n** d\n",
+  );
+  // At the text's end, its empty lines stay.
+  expect(outlined("* Tar|get\n\n", add)).toBe("* Target\n\n* |");
+  expect(outlined("* a\n** Target|\ntext", add)).toBe(
+    "* a\n** Target\ntext\n** |",
+  );
+  // Before the first heading: above it, or at the text's end.
+  expect(outlined("Tar|get\n* a\n", add)).toBe("Target\n* |\n* a\n");
+  expect(outlined("Target|\nmore\n", add)).toBe("Target\nmore\n* |");
+  expect(
+    outlined("Title\nsome |text\n** a\n", (org, at) =>
+      newHeadingAfter(org, at, 2),
+    ),
+  ).toBe("Title\nsome text\n** |\n** a\n");
+});
+
+test("M-S-RET and C-S-RET start the heading with the file's first open word", () => {
+  // Without a "|", which outlined reads as the cursor.
+  const words = "#+TODO: NEXT TODO DONE\n";
+  const todo = (org: Org) => firstOpenWord(org);
+  expect(
+    outlined(`${words}|* DONE Target\n`, (org, at) =>
+      newHeading(org, at, 1, todo(org)),
+    ),
+  ).toBe(`${words}* NEXT |\n* DONE Target\n`);
+  expect(
+    outlined("* TODO Target|\n** x\n", (org, at) =>
+      newHeadingAfter(org, at, 1, todo(org)),
+    ),
+  ).toBe("* TODO Target\n** x\n* TODO |");
+  expect(() => todo(parseOrg("#+TODO: | DONE\n* A\n"))).toThrow(
+    "the file has no open TODO word",
+  );
+});
+
+test("C-c * turns a line into a child heading, and a heading into a line", () => {
+  const toggle = (org: Org, at: number) => toggleHeading(org, at);
+  expect(outlined("* parent\ntext |Target\n", toggle)).toBe(
+    "* parent\n** text |Target\n",
+  );
+  expect(outlined("** TODO |Target   :tag:\n", toggle)).toBe(
+    "TODO |Target   :tag:\n",
+  );
+  expect(outlined("* parent\n   indented |Target\n", toggle)).toBe(
+    "* parent\n** indented |Target\n",
+  );
+  // A list item's bullet goes, and its box becomes a TODO word.
+  expect(outlined("* parent\n- [ ] item |Target\n", toggle)).toBe(
+    "* parent\n** TODO item |Target\n",
+  );
+  expect(outlined("* parent\n  - [X] item |Target\n", toggle)).toBe(
+    "* parent\n** DONE item |Target\n",
+  );
+  expect(outlined("* parent\n  1. item |Target\n", toggle)).toBe(
+    "* parent\n** item |Target\n",
+  );
+  expect(outlined("text |Target\n* h\n", toggle)).toBe("* text |Target\n* h\n");
+  expect(() => outlined("* parent\n|\n", toggle)).toThrow(OrgEditError);
+  expect(
+    outlined("Title\nline|\n", (org, at) => toggleHeading(org, at, 3)),
+  ).toBe("Title\n*** line|\n");
+});
+
+test("S-→ and S-← cycle the TODO words as Emacs does, with the CLOSED date", () => {
+  const right = (org: Org, at: number) => cycleTodo(org, at, 1, TIME);
+  const left = (org: Org, at: number) => cycleTodo(org, at, -1, TIME);
+  expect(
+    onTargets(fixture("emacs/done.org"), (o, h) => applied(o, h, right)),
+  ).toBe(fixture("emacs/right.emacs.org"));
+  expect(
+    onTargets(fixture("emacs/done.org"), (o, h) => applied(o, h, left)),
+  ).toBe(fixture("emacs/left.emacs.org"));
+  // A done word keeps its date into the next done word, and loses it with no word.
+  const words = "#+TODO: TODO DONE\n#+TODO: CANCELED\n";
+  expect(
+    outlined(`${words}* DONE |A\nCLOSED: [2026-12-01 Tue 10:00]\n`, right),
+  ).toBe(`${words}* CANCELED |A\nCLOSED: [2026-12-01 Tue 10:00]\n`);
+  expect(
+    outlined(
+      `${words}* CANCELED A|\nCLOSED: [2026-12-01 Tue 10:00] SCHEDULED: <2026-12-01 Tue>\n`,
+      right,
+    ),
+  ).toBe(`${words}* A|\nSCHEDULED: <2026-12-01 Tue>\n`);
+  expect(outlined("* A\ntext|\n", right)).toBeNull();
+});
+
+test("S-↑ and S-↓ shift the priority as Emacs does, and C-c , sets it", () => {
+  const up = (org: Org, at: number) => shiftPriority(org, at, 1);
+  const down = (org: Org, at: number) => shiftPriority(org, at, -1);
+  const upped = onTargets(fixture("emacs/done.org"), (o, h) =>
+    applied(o, h, up),
+  );
+  expect(upped).toBe(fixture("emacs/priority-up.emacs.org"));
+  // Twice: from B to C, and from C to none.
+  const downTwice = (org: Org, heading: Heading) => {
+    const once = parseOrg(applied(org, heading, down), org.todo);
+    return applied(once, once.headings[heading.index] as Heading, down);
+  };
+  expect(onTargets(upped, downTwice)).toBe(
+    fixture("emacs/priority-down.emacs.org"),
+  );
+  expect(outlined("* TODO [#A] Tar|get\n", up)).toBe("* TODO Tar|get\n");
+  expect(outlined("* [#C] |Target\n", down)).toBe("* |Target\n");
+  expect(outlined("* A\ntext|\n", up)).toBeNull();
+  const set = (priority: "A" | "C" | null) => (org: Org, at: number) =>
+    setPriority(org, at, priority);
+  expect(outlined("* TODO [#A] Target\ntext|\n", set("C"))).toBe(
+    "* TODO [#C] Target\ntext|\n",
+  );
+  expect(outlined("* TODO [#A] Tar|get\n", set(null))).toBe("* TODO Tar|get\n");
+  expect(outlined("* |Target\n", set("A"))).toBe("* [#A] |Target\n");
+  expect(outlined("before|\n* A\n", set("A"))).toBeNull();
+});
+
+test("C-c C-s and C-c C-d set and remove the dates as Emacs does", () => {
+  const day = (input: string) => {
+    const date = readDate(input, TIME);
+    if (!date) throw new Error(`no date ${input}`);
+    return date;
+  };
+  const schedule = (org: Org, at: number) =>
+    setPlanning(org, at, "SCHEDULED", day("2026-12-12"));
+  const deadline = (org: Org, at: number) =>
+    setPlanning(org, at, "DEADLINE", day("2026-12-12 10:30"));
+  const unschedule = (org: Org, at: number) =>
+    setPlanning(org, at, "SCHEDULED", null);
+  const scheduled = onTargets(fixture("emacs/schedule.org"), (o, h) =>
+    applied(o, h, schedule),
+  );
+  expect(scheduled).toBe(fixture("emacs/schedule.emacs.org"));
+  expect(
+    onTargets(fixture("emacs/schedule.org"), (o, h) => applied(o, h, deadline)),
+  ).toBe(fixture("emacs/deadline.emacs.org"));
+  expect(onTargets(scheduled, (o, h) => applied(o, h, unschedule))).toBe(
+    fixture("emacs/unschedule.emacs.org"),
+  );
+  // From the heading's text, and on a heading at the text's end.
+  expect(outlined("* Target\ntext\nmo|re\n", schedule)).toBe(
+    "* Target\nSCHEDULED: <2026-12-12 Sat>\ntext\nmo|re\n",
+  );
+  expect(outlined("* Tar|get", schedule)).toBe(
+    "* Tar|get\nSCHEDULED: <2026-12-12 Sat>\n",
+  );
+  expect(() => outlined("* Tar|get\n", unschedule)).toThrow(
+    "the heading has no SCHEDULED date",
+  );
+  expect(outlined("before|\n* A\n", schedule)).toBeNull();
+});
+
+test("C-c . and C-c ! insert a timestamp, or change the one at the cursor", () => {
+  const date = readDate("+3d", TIME);
+  if (!date) throw new Error("no date");
+  const stamp = (active: boolean) => (org: Org, at: number) =>
+    insertTimestamp(org, at, date, active);
+  expect(outlined("Due |now\n", stamp(true))).toBe(
+    "Due <2026-12-08 Tue>|now\n",
+  );
+  expect(outlined("Seen |\n", stamp(false))).toBe("Seen [2026-12-08 Tue]|\n");
+  expect(outlined("Due <2026-12-01 T|ue> now\n", stamp(true))).toBe(
+    "Due <2026-12-08 Tue>| now\n",
+  );
+});
+
+test("the subtree's cut, and its paste at the place's level, as Emacs's", () => {
+  const cut = (org: Org, at: number) => cutSubtreeAt(org, at);
+  const text = "* a\n** Target\ntext|\n*** c\n\n** d\n";
+  expect(outlined(text, cut)).toBe("* a\n|** d\n");
+  const org = parseOrg(text.replace("|", ""));
+  const range = cutSubtreeAt(org, org.text.indexOf("text")) as OutlineEdit;
+  expect(org.text.slice(range.from, range.to)).toBe(
+    "** Target\ntext\n*** c\n\n",
+  );
+  expect(outlined("before|\n* a\n", cut)).toBeNull();
+
+  const paste =
+    (kill: string, top = 1) =>
+    (org: Org, at: number) =>
+      pasteSubtree(org, at, kill, top);
+  // At a heading line's start: before it, at its level.
+  expect(outlined("* a\n\n|** Target\ntext\n* z\n", paste("* x\n** y\n"))).toBe(
+    "* a\n\n|** x\n*** y\n** Target\ntext\n* z\n",
+  );
+  // Elsewhere: before the next heading, at the deeper level of the two around.
+  expect(outlined("* a\n** b\n|Target\n\n* z\n", paste("* x\n** y\n\n"))).toBe(
+    "* a\n** b\nTarget\n\n|** x\n*** y\n\n* z\n",
+  );
+  expect(outlined("* a\n** b\nTar|get", paste("* x\n** y"))).toBe(
+    "* a\n** b\nTarget\n|** x\n*** y\n",
+  );
+  expect(outlined("* a\nTar|get\n", paste("** x\n*** y\n** z\n"))).toBe(
+    "* a\nTarget\n|* x\n** y\n* z\n",
+  );
+  expect(outlined("Tar|get\n* a\n", paste("** x\n"))).toBe(
+    "Target\n|* x\n* a\n",
+  );
+  expect(outlined("Title\nte|xt\n", paste("* x\n", 2))).toBe(
+    "Title\ntext\n|** x\n",
+  );
+  expect(() => outlined("* a\n|", paste("just text\n"))).toThrow(OrgEditError);
+  expect(() => outlined("* a\n|", paste("** x\n* y\n"))).toThrow(OrgEditError);
 });
