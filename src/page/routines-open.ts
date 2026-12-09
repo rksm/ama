@@ -94,6 +94,7 @@ import {
 } from "./routines-actions.ts";
 import {
   allowCommand,
+  type ChangeStep,
   changeRoutine,
   profileLabel,
   renameRoutine,
@@ -1134,7 +1135,15 @@ export function openRoutine(
         const field =
           target.closest<HTMLElement>("button[data-field]")?.dataset.field;
         if (field && view) {
-          changeRoutine(view, signal, field);
+          // The question of the setting that the button shows.
+          const step: ChangeStep = ["schedule", "by"].includes(field)
+            ? "when"
+            : ["profile", "model", "effort"].includes(field)
+              ? "runs-on"
+              : field === "sandbox"
+                ? "access"
+                : "limits";
+          changeRoutine(view, signal, step);
           return;
         }
         const button = target.closest<HTMLElement>("button[data-act]");

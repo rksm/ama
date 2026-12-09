@@ -24,8 +24,6 @@ import {
   richHtml,
   routineFiles,
   runOf,
-  type StartForm,
-  startReadback,
   tidyOf,
   tidySays,
   tidySchedule,
@@ -359,51 +357,10 @@ test("a once routine with only by: reads as a one-time reminder", () => {
   expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
 });
 
-test("the start form reads back what Start does, and counts a time's runs a day", () => {
+test("a time between runs counts its runs a day", () => {
   expect(dueEachDay("1h")).toBe(24);
   expect(dueEachDay("7h")).toBe(4);
   expect(dueEachDay("1d")).toBe(1);
   expect(dueEachDay("0 7 * * 1-5")).toBeNull();
   expect(dueEachDay("")).toBeNull();
-  const form: StartForm = {
-    machine: "storm",
-    name: "hn-brief",
-    way: "schedule",
-    schedule: "1h",
-    by: "",
-    profile: "codex",
-    model: "gpt-6.2-terra",
-    effort: "medium",
-    sandbox: false,
-    hosts: [],
-    trial: true,
-    limits: ["24", "20", "0.25", "10"],
-  };
-  expect(startReadback(form)).toBe(
-    "hn-brief runs every 1h on storm. Each run is on codex with gpt-6.2-terra at medium effort, outside the sandbox with all your rights, and on trial. Its limits: 24 runs a day, $20 a week, and $0.25 or 10 minutes a run.",
-  );
-  expect(
-    startReadback({
-      ...form,
-      schedule: "0 7 * * 1-5",
-      by: "2026-12-12 18:00",
-      profile: "lean Claude Code",
-      model: "",
-      effort: "",
-      sandbox: true,
-      hosts: ["news.ycombinator.com", "hn.algolia.com"],
-      trial: false,
-    }),
-  ).toBe(
-    "hn-brief runs at the cron times 0 7 * * 1-5, until its first run that is not quiet or 2026-12-12 18:00 on storm. Each run is on lean Claude Code, in the sandbox, reaching news.ycombinator.com and hn.algolia.com. Its limits: 24 runs a day, $20 a week, and $0.25 or 10 minutes a run.",
-  );
-  expect(
-    startReadback({ ...form, schedule: "", by: "2026-12-12 18:00" }),
-  ).toStartWith("hn-brief runs once, at 2026-12-12 18:00 on storm");
-  expect(startReadback({ ...form, schedule: "" })).toBe(
-    'Give a schedule, or a date and time under "Once, by".',
-  );
-  expect(startReadback({ ...form, name: "", way: "keeper" })).toStartWith(
-    "The routine's keeper starts on storm and builds the routine with you",
-  );
 });

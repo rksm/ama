@@ -320,3 +320,113 @@ export function planSays(plan: Plan): string {
 
 /** The schedule field's text in words (planSays). */
 export const scheduleSays = (text: string): string => planSays(planOf(text));
+
+// ---------------------------------------------------------------------------
+// STUB of routine-when's API (IMPLEMENT.md, "Modules, owners, and the seams
+// between them", item 2), so that routine-ask's "When" step builds before
+// routine-when's branch lands. The orchestrator takes routine-when's
+// versions of these exports in place of this block.
+
+/** A schedule as RoutineForm holds it. */
+export interface ScheduleValue {
+  every: string | null;
+  cron: string[];
+  by: string | null;
+}
+
+const asValue = (text: string): ScheduleValue => {
+  const lines = text
+    .split(/[;\n]/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const [first = ""] = lines;
+  return lines.length === 1 && /^\d+[smhd]$/.test(first)
+    ? { every: first, cron: [], by: null }
+    : { every: null, cron: lines, by: null };
+};
+
+/** Stub: reads 5m, 2h, "every 5 min", "weekdays 7", "7", "7:30", and cron lines. */
+export function readSchedule(
+  text: string,
+  _now: Date,
+): { value: ScheduleValue; words: string } | { error: string } {
+  const t = text.trim().toLowerCase();
+  const every = /^every (\d+) ?(m|min|h|hour|d|day)s?$/.exec(t);
+  const time =
+    /^(?:(weekdays|weekends|daily)(?: at)? )?(\d{1,2})(?::(\d{2}))?$/.exec(t);
+  let value: ScheduleValue | null = null;
+  if (/^\d+[smhd]$/.test(t)) value = asValue(t);
+  else if (every) value = asValue(`${every[1]}${(every[2] ?? "m").charAt(0)}`);
+  else if (time && Number(time[2]) < 24 && Number(time[3] ?? 0) < 60) {
+    const dow =
+      time[1] === "weekdays" ? "1-5" : time[1] === "weekends" ? "0,6" : "*";
+    value = asValue(`${Number(time[3] ?? 0)} ${Number(time[2])} * * ${dow}`);
+  } else if (t.split(/[;\n]/).every((l) => l.trim().split(/\s+/).length === 5))
+    value = asValue(text);
+  if (!value) return { error: `I can't read "${text.trim()}" yet` };
+  return { value, words: scheduleWords(value) };
+}
+
+/** Stub: reads 2026-12-12 18:00. */
+export function readDeadline(
+  text: string,
+  _now: Date,
+): { by: string; words: string } | { error: string } {
+  const t = text.trim();
+  return /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/.test(t)
+    ? { by: t, words: t }
+    : { error: `I can't read "${t}" as a date and time yet` };
+}
+
+export const SCHEDULE_PRESETS: { label: string; value: ScheduleValue }[] = [
+  ["Every 5 min", "5m"],
+  ["Every 15 min", "15m"],
+  ["Every hour", "1h"],
+  ["Every day at 09:00", "0 9 * * *"],
+  ["Weekdays at 07:00", "0 7 * * 1-5"],
+  ["Weekdays every 15 min 09–17", "*/15 9-16 * * 1-5"],
+  ["Mon Wed Fri at 18:00", "0 18 * * 1,3,5"],
+  ["Twice a day 09:00 and 18:00", "0 9,18 * * *"],
+  ["Mondays at 08:00", "0 8 * * 1"],
+].map(([label = "", text = ""]) => ({ label, value: asValue(text) }));
+
+/** Stub: the schedule in words. */
+export const scheduleWords = (value: ScheduleValue): string =>
+  scheduleSays(value.every ?? value.cron.join("; ")).replace(/\.$/, "");
+
+/** Stub: due times of an interval only. */
+export function dueTimes(value: ScheduleValue, from: Date, n: number): Date[] {
+  const [, k, unit] = /^(\d+)([smhd])$/.exec(value.every ?? "") ?? [];
+  const ms =
+    Number(k) * ({ s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[unit ?? ""] ?? 0);
+  return ms > 0
+    ? Array.from(
+        { length: n },
+        (_, i) => new Date(from.getTime() + ms * (i + 1)),
+      )
+    : [];
+}
+
+/** Stub: due times a day of an interval, or of cron lines at fixed hours. */
+export function perDay(value: ScheduleValue): number | null {
+  const [, k, unit] = /^(\d+)([smhd])$/.exec(value.every ?? "") ?? [];
+  const ms =
+    Number(k) * ({ s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[unit ?? ""] ?? 0);
+  if (ms > 0) return Math.ceil(864e5 / ms);
+  let most = 0;
+  for (const line of value.cron) {
+    const [minute = "", hour = ""] = line.split(/\s+/);
+    const step = /^\*\/(\d+)$/.exec(minute)?.[1];
+    const hours = /^(\d+)-(\d+)$/.exec(hour);
+    const perHour = step
+      ? Math.ceil(60 / Number(step))
+      : minute.split(",").length;
+    const hourCount = hours
+      ? Number(hours[2]) - Number(hours[1]) + 1
+      : hour === "*"
+        ? 24
+        : hour.split(",").length;
+    most += perHour * hourCount;
+  }
+  return value.cron.length ? most : null;
+}

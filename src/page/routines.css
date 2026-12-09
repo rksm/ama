@@ -603,136 +603,7 @@
 .routine-form .agent-fields {
   margin: 4px 0 0 3ch;
 }
-/* "Start routine": a grid of labels and their fields. The labels and the
-   values are in the mono face, as the page's chrome. What explains is in
-   the prose face: a hint under its field, a warning where its constraint
-   holds, and above the buttons the sentence that reads back what Start
-   does. No field has a placeholder. */
-#routine-start-dialog {
-  width: min(680px, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
-  padding: 16px 20px;
-}
-#routine-start-dialog > form > strong {
-  display: block;
-  margin-bottom: 14px;
-  font: 600 16px / 1 var(--prose);
-}
-.rs-grid {
-  display: grid;
-  grid-template-columns: 9ch minmax(0, 1fr);
-  align-items: baseline;
-  gap: 14px 2ch;
-  min-width: 0;
-  margin: 0 0 14px;
-  padding: 0;
-  border: 0;
-}
-.rs-grid > :is(label, span) {
-  color: var(--dim);
-}
-/* What only a routine from a schedule takes (showStart). */
-fieldset.rs-grid:disabled {
-  display: none;
-}
-.rs-grid :is(input[type="text"], select, textarea) {
-  margin: 0;
-}
-.rs-grid textarea {
-  font: 15px / 22px var(--prose);
-}
-.rs-line {
-  display: flex;
-  align-items: baseline;
-  gap: 1ch;
-}
-.rs-line > :is(input, .rs-under) {
-  flex: 1 1 0;
-  min-width: 0;
-}
-/* The machine beside the name, and a schedule's count of runs. */
-.rs-with,
-.rs-note {
-  flex: none;
-  color: var(--dim);
-  white-space: nowrap;
-}
-#routine-start-dialog .rs-with select {
-  display: inline-block;
-  width: auto;
-  margin-left: 0.5ch;
-}
-/* A field of a row with its name under it, as "model" and "runs a day". */
-.rs-under > span {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--dim);
-}
-:is(.rs-hint, .rs-warn) {
-  max-width: 64ch;
-  margin: 5px 0 0;
-  font: 13.5px / 19px var(--prose);
-}
-.rs-hint {
-  color: var(--dim);
-}
-.rs-warn {
-  color: var(--needs);
-}
-.rs-warn + .check {
-  margin-top: 6px;
-}
-.rs-grid .check + .check {
-  margin-top: 2px;
-}
-/* A schedule to fill in with a click, and the way past a warning. */
-#routine-start-dialog .rs-hint button {
-  padding: 0 0.6ch;
-  font: 13px / 19px var(--mono);
-  color: var(--text);
-  background: var(--inline);
-  border: 0;
-  border-radius: 3px;
-  cursor: pointer;
-}
-#routine-start-dialog .rs-warn button {
-  margin-left: 0.5ch;
-  font: 13px / 19px var(--mono);
-}
-/* The schedule in words, under its field, and the helper that builds it
-   (schedule-helper.ts): a panel in the form's flow, so it hides nothing.
-   A week is a strip of seven days, with the weekend set apart. */
-.rs-says {
-  margin: 5px 0 0;
-  font: 14px / 20px var(--prose);
-}
-.rs-says:empty {
-  display: none;
-}
-#routine-start-dialog :is(.rs-pick, .rs-helper button) {
-  flex: none;
-  padding: 1px 1ch;
-  font: 13px / 20px var(--mono);
-  color: var(--text);
-  background: var(--hdr);
-  border: 1px solid var(--hdr-sep);
-  border-radius: 3px;
-  cursor: pointer;
-}
-#routine-start-dialog .rs-pick[aria-expanded="true"] {
-  background: var(--sel);
-}
-.rs-helper {
-  margin-top: 8px;
-  padding: 10px 1.25ch 9px;
-  border: 1px solid var(--hdr-sep);
-  border-radius: 3px;
-}
-.rs-helper[hidden] {
-  display: none;
-}
+/* The schedule helper (schedule-helper.ts). */
 .sh-modes,
 .sh-days {
   display: flex;
@@ -748,7 +619,6 @@ fieldset.rs-grid:disabled {
   margin-top: 6px;
   font: 13px / 20px var(--mono);
 }
-/* The two kinds and the week's days: joined strips, dim until chosen. */
 #routine-start-dialog :is(.sh-modes, .sh-days) button {
   border-radius: 0;
   color: var(--dim);
@@ -760,7 +630,6 @@ fieldset.rs-grid:disabled {
 #routine-start-dialog :is(.sh-modes, .sh-days) button + button {
   border-left: 0;
 }
-/* The weekend, set apart. */
 #routine-start-dialog .sh-days button:nth-child(6) {
   margin-left: 6px;
   border-left: 1px solid var(--hdr-sep);
@@ -796,60 +665,6 @@ fieldset.rs-grid:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-.rs-helper :is(input, select) {
-  width: auto;
-  margin: 0;
-  font: 13px / 20px var(--mono);
-}
-.rs-helper input[type="number"] {
-  width: 7ch;
-}
-#routine-start-dialog
-  :is(.rs-hint, .rs-warn, [data-hosts], [data-new])[hidden] {
-  display: none;
-}
-#routine-start-dialog [data-hosts] {
-  margin-top: 6px;
-}
-.rs-readback {
-  max-width: 70ch;
-  margin: 0 0 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-  font: 15px / 22px var(--prose);
-}
-/* Why the routine did not start (showRefusal). */
-#routine-start-dialog [data-refusal] {
-  margin: 0 0 10px;
-  font: 15px / 22px var(--prose);
-  color: var(--blocked);
-}
-#routine-start-dialog button.primary {
-  color: var(--bg);
-  background: var(--working);
-  border-color: var(--working);
-}
-#routine-start-dialog button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--working) 85%, var(--text));
-}
-@media (max-width: 560px) {
-  #routine-start-dialog {
-    padding: 12px;
-  }
-  .rs-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-  }
-  .rs-grid > div {
-    margin-bottom: 10px;
-  }
-  .rs-line {
-    flex-wrap: wrap;
-  }
-  .rs-line > .rs-under {
-    flex-basis: 40%;
-  }
 }
 .routine-form fieldset:has(input[value="new"]:not(:checked)) .agent-fields {
   display: none;
