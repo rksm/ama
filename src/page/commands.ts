@@ -710,6 +710,11 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
+  "sort-routines": { mx: "routine-sort", section: "Routines" },
+  "toggle-routine-grouping": {
+    mx: "routine-toggle-grouping",
+    section: "Routines",
+  },
   "toggle-event-lines": {
     mx: "routine-toggle-event-lines",
     section: "Routines",

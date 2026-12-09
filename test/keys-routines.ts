@@ -189,17 +189,22 @@ test("the palette opens the Ledger with the log book of every routine, which t a
   await routinesPage();
   expect(await windowCount()).toBe(1);
   expect(await active()).not.toContain("routines-log");
-  expect(await keysOf(`${LEDGER} #rows .routine`)).toEqual([
-    "local/mail-filer",
+  // Grouped by workspace, needs you first: the headings are rows too.
+  expect(await keysOf(`${LEDGER} #rows > [data-key]`)).toEqual([
+    "workspace No workspace",
     "local/bike-watch",
-    "local/infra-guard",
     "local/slack-watch",
-    "local/morning-brief",
-    "local/rss-digest",
-    "local/backup-check",
-    "local/parcel-wait",
     "local/photo-sorter",
+    "workspace infra",
+    "local/infra-guard",
+    "local/backup-check",
+    "workspace news",
     "local/feed-watch",
+    "local/rss-digest",
+    "local/morning-brief",
+    "workspace mail",
+    "local/mail-filer",
+    "local/parcel-wait",
   ]);
   expect(await text(`${LOG} #scope`)).toBe("all routines");
 
@@ -230,6 +235,180 @@ test("the palette opens the Ledger with the log book of every routine, which t a
   await until(ASKS("What should it do?"));
   await press("C-c C-k");
   await until(`!(${FORM_SHOWN})`);
+});
+
+/** The browser's keys of the Ledger's folds, sort, and flat list, which each test that sets them forgets. */
+const forgetOrder = () =>
+  js(
+    `["ama-routines-folded-workspaces", "ama-routines-sort", "ama-routines-flat"].forEach((k) => localStorage.removeItem(k))`,
+  );
+/** The keys of the Ledger's rows, headings and routines. */
+const rowKeys = () => keysOf(`${LEDGER} #rows > [data-key]`);
+const selectedKey = async () => (await keysOf(`${LEDGER} .selected`))[0];
+/** A workspace's heading on the Ledger. */
+const heading = (name: string) =>
+  `${LEDGER} #rows .ws[data-key="workspace ${name}"]`;
+/** Whether the echo area says `words`. */
+const echoes = (words: string) =>
+  until(
+    `document.querySelector("#echo")?.textContent.includes(${JSON.stringify(words)})`,
+  );
+
+test("the Ledger's headings fold by TAB, RET, a click, and S-TAB, u goes to a routine's heading, G shows one flat list, and a reload keeps them", async () => {
+  try {
+    await routinesPage();
+    // A heading names its machines, counts its routines by state, and sums
+    // the week's dollars.
+    expect(await text(`${heading("infra")} .name`)).toBe("▾infra local");
+    expect(await text(`${heading("infra")} .counts`)).toBe("1 broken · 1 late");
+    expect(await text(`${heading("infra")} .cost`)).toMatch(
+      /^\$\d+\.\d\d\?? wk/,
+    );
+
+    // n and p go over headings and routines alike; u goes to the heading.
+    await press("M-< n n");
+    expect(await selectedKey()).toBe("local/slack-watch");
+    await press("u");
+    expect(await selectedKey()).toBe("workspace No workspace");
+    await press("n n n n");
+    expect(await selectedKey()).toBe("workspace infra");
+    // A routine's keys on a heading say that they act on a routine.
+    await press("r");
+    await echoes(
+      "acts on a routine, and the cursor is on the heading of infra",
+    );
+
+    // TAB, RET, and a click fold and unfold the heading's workspace.
+    await press("TAB");
+    expect(await rowKeys()).not.toContain("local/infra-guard");
+    expect(
+      await js<string>(
+        `document.querySelector('${heading("infra")}').ariaExpanded`,
+      ),
+    ).toBe("false");
+    await press("RET");
+    expect(await rowKeys()).toContain("local/infra-guard");
+    await js(`document.querySelector('${heading("infra")} .name').click()`);
+    expect(await rowKeys()).not.toContain("local/infra-guard");
+    await js(`document.querySelector('${heading("infra")} .name').click()`);
+    expect(await rowKeys()).toContain("local/infra-guard");
+
+    // TAB on a routine folds its workspace, with the cursor on its heading,
+    // which a reload keeps.
+    await press("n n");
+    expect(await selectedKey()).toBe("local/backup-check");
+    await press("TAB");
+    expect(await selectedKey()).toBe("workspace infra");
+    expect(await rowKeys()).not.toContain("local/backup-check");
+    await reload(`document.querySelector("${LEDGER} #rows .selected")`);
+    expect(await selectedKey()).toBe("workspace infra");
+    expect(await rowKeys()).not.toContain("local/infra-guard");
+    if (process.env.AMA_SHOTS) {
+      // At a phone's width, a key move brings the heading into view below the taller head.
+      await setWidth(420);
+      await press("p n");
+      await shot("ws-ledger-420", 420, 900);
+    }
+    await press("M-<");
+    await shot("ws-ledger-1366", 1366, 900);
+
+    // S-TAB folds every workspace, and unfolds them all once all are folded.
+    await press("S-TAB");
+    expect(await rowKeys()).toEqual([
+      "workspace No workspace",
+      "workspace infra",
+      "workspace news",
+      "workspace mail",
+    ]);
+    await press("S-TAB");
+    expect(await rowKeys()).toHaveLength(14);
+
+    // G shows one flat list in the sort's order, without headings, and the
+    // browser keeps it.
+    await press("G");
+    expect(await rowKeys()).toEqual([
+      "local/bike-watch",
+      "local/feed-watch",
+      "local/infra-guard",
+      "local/backup-check",
+      "local/rss-digest",
+      "local/mail-filer",
+      "local/slack-watch",
+      "local/morning-brief",
+      "local/parcel-wait",
+      "local/photo-sorter",
+    ]);
+    expect(await text(`${LEDGER} [data-command="sort-routines"]`)).toContain(
+      "needs you first · flat",
+    );
+    await press("u");
+    await echoes("The flat list has no workspaces");
+    await reload(`document.querySelector("${LEDGER} #rows .routine")`);
+    expect((await rowKeys())[0]).toBe("local/bike-watch");
+    await press("G");
+    expect((await rowKeys())[0]).toBe("workspace No workspace");
+  } finally {
+    await forgetOrder();
+  }
+});
+
+test("t o and the tools row's button pick the sort in the palette, with the grouping's switch below, and the browser keeps the pick", async () => {
+  try {
+    await routinesPage();
+    const button = `${LEDGER} [data-command="sort-routines"]`;
+    expect(await text(button)).toContain("needs you first");
+    await press("t o");
+    await until(`document.getElementById("palette").open`);
+    expect(
+      await js<string[]>(
+        `[...document.querySelectorAll("#palette-list .section li")].map((li) => (li.ariaChecked === "true" ? "✓ " : "") + li.textContent)`,
+      ),
+    ).toEqual([
+      expect.stringMatching(/^✓ Needs you first/),
+      expect.stringMatching(/^Last activity/),
+      expect.stringMatching(/^Created/),
+      expect.stringMatching(/^Name/),
+      expect.stringMatching(/^Group by workspace: on/),
+    ]);
+    await shot("ws-sort-1366", 1366, 900);
+    await type("Name");
+    await press("RET");
+    await until(
+      `document.querySelector('${button}')?.textContent.includes("name")`,
+    );
+    // One sort orders the headings and the routines inside each.
+    expect(await rowKeys()).toEqual([
+      "workspace infra",
+      "local/backup-check",
+      "local/infra-guard",
+      "workspace mail",
+      "local/mail-filer",
+      "local/parcel-wait",
+      "workspace news",
+      "local/feed-watch",
+      "local/morning-brief",
+      "local/rss-digest",
+      "workspace No workspace",
+      "local/bike-watch",
+      "local/photo-sorter",
+      "local/slack-watch",
+    ]);
+    // The button opens the pick too, and its last entry switches the grouping.
+    await js(`document.querySelector('${button}').click()`);
+    await until(`document.getElementById("palette").open`);
+    await type("group");
+    await press("RET");
+    await until(`!document.querySelector("${LEDGER} #rows .ws")`);
+    await reload(`document.querySelector("${LEDGER} #rows .routine")`);
+    expect(await text(button)).toContain("name · flat");
+    expect((await rowKeys()).slice(0, 3)).toEqual([
+      "local/backup-check",
+      "local/bike-watch",
+      "local/feed-watch",
+    ]);
+  } finally {
+    await forgetOrder();
+  }
 });
 
 test("C-x C-j goes one step up as q does: from a routine that a link opened to the Ledger with the cursor on it, and from there to the overview", async () => {
@@ -593,9 +772,9 @@ test("the log book's scope switches between the selected routine and all routine
     expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
     // Switched to one routine, the log book follows the Ledger's cursor.
     await press("s-p n");
-    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/infra-guard"]);
+    expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/slack-watch"]);
     await until(
-      `document.querySelector("${LOG} #scope")?.textContent === "local/infra-guard"`,
+      `document.querySelector("${LOG} #scope")?.textContent === "local/slack-watch"`,
     );
     // t a works from the Ledger too, which keeps the keys.
     await press("t a");
@@ -607,10 +786,10 @@ test("the log book's scope switches between the selected routine and all routine
     await type("routine-log-toggle-all");
     await press("RET");
     await until(
-      `document.querySelector("${LOG} #scope")?.textContent === "local/infra-guard"`,
+      `document.querySelector("${LOG} #scope")?.textContent === "local/slack-watch"`,
     );
     await reload(`document.querySelector("${LOG} #rows .entry")`);
-    expect(await scope()).toBe("local/infra-guard");
+    expect(await scope()).toBe("local/slack-watch");
     await press("t a");
     expect(await scope()).toBe("all routines");
     await setWidth(420);
@@ -1024,7 +1203,7 @@ test("an opened routine applies a script change and takes a rule out of may.run"
 
   await press("q");
   await until(`document.querySelector(".window.active ${LEDGER}")`);
-  await press("p RET");
+  await press("M-> p RET");
   await until(
     `document.querySelector("${OPENED} #title")?.textContent === "mail-filer"`,
   );
@@ -1996,4 +2175,70 @@ test("a tidy that waits shows why it asks, the lines that it flagged, and its di
   ).toContain(
     "Asks to tidy memory.md: 15 → 9 lines. Dropped six lines on parcels whose time has passed. Why it asks: It drops 6 of 15 lines, more than a third. dropped: memory.md changed before your answer",
   );
+});
+
+test("P on a heading pauses its routines with one question and names a routine that its machine refused, then resumes them all once all are paused; its ⋯ lists its actions, and c starts a routine there", async () => {
+  await routinesPage();
+  const news = heading("news");
+  const pause = backend.pause;
+  backend.pause = async (target, name, until) => {
+    if (name === "rss-digest") throw new Error("the machine does not answer");
+    return pause(target, name, until);
+  };
+  try {
+    await js(`document.querySelector('${news} .ws-menu').click()`);
+    await until(`document.querySelector(".menu:popover-open")`);
+    expect(await selectedKey()).toBe("workspace news");
+    expect(
+      await js<string>(
+        `[...document.querySelectorAll(".menu:popover-open .menu-item")].map((b) => b.textContent).join(" | ")`,
+      ),
+    ).toMatch(/start routine here.*\| pause or resume all.*\| rename/);
+    await js(
+      `[...document.querySelectorAll(".menu:popover-open .menu-item")].find((b) => b.textContent.includes("pause or resume all")).click()`,
+    );
+    await until(
+      `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("Pause for an hour")`,
+    );
+    await type("hour");
+    await press("RET");
+    await echoes("Paused feed-watch");
+    expect(await text("#echo")).toStartWith(
+      "Paused feed-watch for an hour; local refused rss-digest: ",
+    );
+  } finally {
+    backend.pause = pause;
+  }
+  // P again pauses the one that is not paused yet.
+  await press("P");
+  await until(
+    `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("Pause for an hour")`,
+  );
+  await type("good");
+  await press("RET");
+  await echoes("Paused rss-digest for good");
+  // Once all are paused, P resumes them all.
+  await press("P");
+  await until(
+    `document.getElementById("palette").open && document.querySelector("#palette-list li")?.textContent.includes("Resume all, and catch up")`,
+  );
+  await press("RET");
+  await echoes("Resumed");
+  // Every routine of news, morning-brief too, which was paused before.
+  expect(
+    backend.sent
+      .slice(-3)
+      .map((s) => `${s.action} ${s.name} ${s.args}`)
+      .sort(),
+  ).toEqual([
+    "resume feed-watch true",
+    "resume morning-brief true",
+    "resume rss-digest true",
+  ]);
+
+  // c on a heading starts a routine, which takes its workspace.
+  await press("c");
+  await until(FORM_SHOWN);
+  await press("C-c C-k");
+  await until(`!(${FORM_SHOWN})`);
 });

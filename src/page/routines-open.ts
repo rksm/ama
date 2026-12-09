@@ -86,7 +86,7 @@ import { ROUTINES } from "./keys.ts";
 import { highlight } from "./markdown.ts";
 import { closeMenu, menuAnchor, showMenu } from "./menu.ts";
 import { openPalette } from "./palette.ts";
-import { stateBadge } from "./routines.ts";
+import { LEDGER_ONLY, stateBadge } from "./routines.ts";
 import {
   answerChange,
   clearApprover,
@@ -1486,6 +1486,7 @@ export function openRoutine(
       quit: () => go(root, ledger),
       pins: openAllPins,
       "list-notes": openAllNotes,
+      ...LEDGER_ONLY,
     };
 
     const {

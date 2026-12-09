@@ -1014,6 +1014,8 @@ keys:
     next-view: ["]"]
     previous-view: ["["]
     start-routine: [c]
+    sort-routines: [t o]
+    toggle-routine-grouping: [G]
     show-timer-log: []
     quit: [q, C-x C-j]
   # The routines' log book, the Routines page's other part.
