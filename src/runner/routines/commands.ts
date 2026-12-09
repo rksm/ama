@@ -54,6 +54,7 @@ import {
   weekOf,
   withChange,
   withShownStderr,
+  workspaceProblem,
 } from "../../view/routines.ts";
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
 import {
@@ -92,6 +93,7 @@ import {
   routineDir,
   routineForm,
   routineOf,
+  routineWorkspace,
   SANDBOX_FILE,
   stagedRoutineError,
   WATCH,
@@ -186,7 +188,8 @@ import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
   ama routine create NAME [--task TEXT] [--no-sandbox] [--profile P]
-                     [--model M] [--effort E] [--format json]
+                     [--model M] [--effort E] [--workspace W]
+                     [--format json]
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
       routine with Robert (ama skill keeper). Its first prompt holds TEXT,
@@ -222,6 +225,8 @@ export const USAGE = `Usage:
       With --stdin, either form reads its flags' values from stdin, as a
       JSON object such as {"task": "…", "cron": ["0 7 * * 1-5"]}, as the
       dashboard sends them: a cron line is no word for a machine's shell.
+      Either form takes --workspace W, which writes the line "workspace: W"
+      into ROUTINE.md: the Ledger groups the routines by it (D78).
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
@@ -408,7 +413,8 @@ export const USAGE = `Usage:
       cron (a schedule names both, such as "every": null, "cron": ["0 7 *
       * 1-5"]), by, profile, model, effort (null takes one out), limits
       (such as {"runs-per-day": 24}), sandbox (true or false), and domains
-      (the hosts that its sandboxed runs reach). It changes only the lines
+      (the hosts that its sandboxed runs reach), and workspace (a name, or
+      null to take the line out). It changes only the lines
       of these in ROUTINE.md and in the routine's entry of SANDBOX.yaml,
       commits them, and writes the change into the log book. It refuses a
       schedule that is due more often than a routine without a watch
@@ -507,6 +513,7 @@ const OPTIONS = {
   to: { type: "string" },
   "no-sandbox": { type: "boolean" },
   task: { type: "string" },
+  workspace: { type: "string" },
   every: { type: "string" },
   cron: { type: "string", multiple: true },
   tz: { type: "string" },
@@ -603,6 +610,12 @@ const COMMANDS: Record<string, Command> = {
     const sandbox = !given["no-sandbox"];
     const text = (v: unknown) => (typeof v === "string" ? v : null);
     const task = text(given.task)?.trim() || null;
+    const workspace = text(given.workspace);
+    if (workspace !== null) {
+      const problem = workspaceProblem(workspace);
+      if (problem) throw new UsageError(problem);
+    }
+    const named = workspace?.trim() ?? null;
     const cron = [given.cron ?? []].flat().map(String);
     const schedule = {
       every: text(given.every),
@@ -628,6 +641,7 @@ const COMMANDS: Record<string, Command> = {
         sandbox,
         keeperChoice(given, m.env),
         task,
+        named,
       );
       if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
       else
@@ -679,6 +693,7 @@ const COMMANDS: Record<string, Command> = {
         ...fresh,
         ...schedule,
         task,
+        workspace: named,
         profile,
         // routines.new's model and effort are for the routines' own lean
         // profile. Another profile runs its own, unless a flag names one.
@@ -2326,6 +2341,7 @@ export async function routineView(
       head !== null && read.settings
         ? routineForm(head, sandbox.sandbox)
         : null,
+    workspace: routineWorkspace(head),
     asks: profile
       ? {
           harness: profile.harness,
@@ -2354,6 +2370,7 @@ function jsonFormat(values: Values): boolean {
 /** The flags of `ama routine create` that --stdin may name, with the type of each. */
 const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
   task: "string",
+  workspace: "string",
   every: "string",
   cron: "strings",
   tz: "string",

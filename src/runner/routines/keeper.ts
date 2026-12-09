@@ -19,6 +19,7 @@ import {
   parseSandbox,
   readSandbox,
   SANDBOX_FILE,
+  unwrittenText,
   withAddedEntry,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
@@ -113,17 +114,23 @@ export async function makeRoutine(
 }
 
 /**
- * Makes the routine (makeRoutine), in the sandbox or not, and starts its
- * keeper with its first prompt, which holds Robert's `task` for the routine
- * when he gave one. Returns the keeper's ID.
+ * Makes the routine (makeRoutine), in the sandbox or not, with the line of
+ * its `workspace` (D78), and starts its keeper with its first prompt, which
+ * holds Robert's `task` for the routine when he gave one. Returns the
+ * keeper's ID.
  */
 export async function createWithKeeper(
   ctx: RoutineContext,
   sandbox: boolean,
   choice: AgentChoice,
   task: string | null,
+  workspace: string | null,
 ): Promise<string> {
-  await makeRoutine(ctx, sandbox ? { sandbox, domains: [] } : { sandbox });
+  await makeRoutine(
+    ctx,
+    sandbox ? { sandbox, domains: [] } : { sandbox },
+    unwrittenText(workspace),
+  );
   return talkToKeeper(ctx, null, choice, task);
 }
 

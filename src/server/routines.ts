@@ -348,13 +348,14 @@ export function machineRoutines(
       ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    start: async (target, name, { sandbox, task, schedule }) => {
+    start: async (target, name, { sandbox, task, workspace, schedule }) => {
       // A task and a cron line are no words for a machine's shell, so the
       // flags' values go on stdin.
       const args = ["create", name, "--stdin"];
       const values = {
         ...(sandbox ? {} : { "no-sandbox": true }),
         ...(task === null ? {} : { task }),
+        ...(workspace === null ? {} : { workspace }),
       };
       if (schedule === null)
         return keeperOf(target, args, JSON.stringify(values));

@@ -17,7 +17,7 @@ import {
 import { FAKE_HARNESS } from "../fake.ts";
 import { sessionPaths } from "../paths.ts";
 import { writeWhole } from "../record.ts";
-import { routineCommand } from "./commands.ts";
+import { routineCommand, routineView } from "./commands.ts";
 import { createRoutine, SANDBOX_FILE } from "./files.ts";
 import { git } from "./git.ts";
 import {
@@ -109,7 +109,8 @@ async function mail(watch?: string): Promise<void> {
   const folder = await createRoutine(a.repo, "mail", a.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    "---\nevery: 1h\nrun:\n  profile: routine-fake\n  max-minutes: 5\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\n---\nFile the mail.\n",
+    // Its workspace (D78) moves with ROUTINE.md, as any setting.
+    '---\nevery: 1h\nrun:\n  profile: routine-fake\n  max-minutes: 5\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nworkspace: "Haus & Garten: 2"\n---\nFile the mail.\n',
   );
   await writeFile(
     join(folder, "watch"),
@@ -175,6 +176,9 @@ test("a move takes the folder, its entry, the record, the history, and the journ
 
   // The target: one commit with the folder and the entry, and the history.
   expect(await atHead(b, "mail/ROUTINE.md")).toBe(before);
+  expect((await routineView(b, "mail", Date.now())).workspace).toBe(
+    "Haus & Garten: 2",
+  );
   expect(await atHead(b, SANDBOX_FILE)).toBe(
     "mail:\n  sandbox: off\n  domains: [x.org]\n",
   );
