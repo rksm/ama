@@ -672,6 +672,7 @@ const BASE_SPECS: Record<string, CommandSpec> = {
   // Closed
   "show-log": { mx: "closed-show-log", section: "Closed" },
   forget: { mx: "closed-forget", section: "Closed" },
+  "show-runs": { mx: "closed-toggle-runs", section: "Closed" },
 
   // Stats
   range: { mx: "stats-range", section: "Stats" },
