@@ -975,6 +975,10 @@ export const workspaceWords = (views: RoutineView[]): string =>
  * name and NO_WORKSPACE last; a typed name that none has comes first as a
  * new one, and one that workspaceProblem refuses says why.
  */
+/** Whether he typed the name of the routines without a workspace, in any case. */
+const isNoWorkspace = (typed: string) =>
+  typed.toLowerCase() === NO_WORKSPACE.toLowerCase();
+
 function workspaceQuestion(k: Asking): Question {
   const a = k.answers;
   const form = a.setup.form;
@@ -1018,7 +1022,7 @@ function workspaceQuestion(k: Asking): Question {
         });
         const named = out.filter((c) => matchesWords(c.label, text));
         const typed = text.trim();
-        if (!typed || all.has(typed)) return named;
+        if (!typed || all.has(typed) || isNoWorkspace(typed)) return named;
         const problem = workspaceProblem(typed);
         return [
           problem
@@ -1037,14 +1041,14 @@ function workspaceQuestion(k: Asking): Question {
         ];
       },
       // The workspace that he typed in full, else the routine's; else the first.
-      start: (choices, text) =>
-        Math.max(
+      start: (choices, text) => {
+        const want = text.trim() || (form.workspace ?? NO_WORKSPACE);
+        const label = isNoWorkspace(want) ? NO_WORKSPACE : want;
+        return Math.max(
           0,
-          choices.findIndex(
-            (c) =>
-              c.label === (text.trim() || (form.workspace ?? NO_WORKSPACE)),
-          ),
-        ),
+          choices.findIndex((c) => c.label === label),
+        );
+      },
     },
     [
       ["↑/↓", "move"],

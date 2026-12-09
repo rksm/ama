@@ -381,16 +381,25 @@ export function openRoutines(
           : undefined;
       const link = store.routines.at ? linked : null;
       const shown = routineOf(link);
-      if (shown) {
+      // The flat rows show the routine without a change of the folds.
+      if (shown && !readFlat()) {
         const folded = readFolded();
-        if (folded.delete(workspaceOf(shown))) writeFolded(folded);
+        if (folded.delete(workspaceOf(shown))) {
+          writeFolded(folded);
+          for (const v of views) if (v !== hooks) v.render();
+        }
       }
       rows.innerHTML = routines.length
         ? ledger(routines, now)
         : `<p class="empty">${store.routines.at ? "No machine has routines yet. “Start routine” makes one, and its keeper builds it with you." : "Reading the routines…"}</p>`;
       updateSelection();
       if (link) {
-        linked = null;
+        // A machine whose read failed may still bring the routine, and the
+        // cursor then goes to it.
+        const waiting =
+          !shown &&
+          store.routines.errors.some((e) => link.startsWith(`${e.machine}/`));
+        if (!waiting) linked = null;
         if (shown) select(link, true);
       }
       if (menuOf) {

@@ -155,7 +155,7 @@ function askWorkspace(name: string, signal: AbortSignal, typed: string): void {
   // One routine after another, each on its own machine: one that refuses
   // or does not answer keeps the old name, and the same rename again
   // finishes the others. The posts take no signal, so a confirmed rename
-  // finishes after he leaves the Ledger; only its echoes go with the view.
+  // finishes after he leaves the Ledger.
   const rename = async (to: string | null) => {
     const views = workspaces().get(name) ?? [];
     const words = to ?? NO_WORKSPACE;
@@ -168,13 +168,12 @@ function askWorkspace(name: string, signal: AbortSignal, typed: string): void {
         kept.push(`${view.name} on ${view.machine} (${errorMessage(err)})`);
       }
     }
-    echo(
-      kept.length
-        ? `Renamed ${views.length - kept.length} of ${views.length} routines of ${name} to ${words}; ${kept.join(", ")} kept ${name}: the same rename again finishes them`
-        : `Renamed the workspace ${name} to ${words}: ${views.length === 1 ? "1 routine" : `${views.length} routines`}`,
-      kept.length > 0,
-      signal,
-    );
+    const message = kept.length
+      ? `Renamed ${views.length - kept.length} of ${views.length} routines of ${name} to ${words}; ${kept.join(", ")} kept ${name}: the same rename again finishes them`
+      : `Renamed the workspace ${name} to ${words}: ${views.length === 1 ? "1 routine" : `${views.length} routines`}`;
+    // After he left the Ledger, the echo still shows, for a moment.
+    if (signal.aborted) echo(message);
+    else echo(message, kept.length > 0, signal);
   };
   askTyped(question, question, typed, entries, { signal });
 }

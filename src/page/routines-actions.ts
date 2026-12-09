@@ -352,28 +352,35 @@ export function pauseOrResumeAll(
     return;
   }
   const pausing = on.filter((v) => !paused(v));
-  const runs = pausing.flatMap((v) =>
-    v.record?.openRun != null ? [`run ${v.record.openRun} of ${v.name}`] : [],
-  );
+  /** The open runs of `views`, as "run 4 of feed-watch". */
+  const openRuns = (views: RoutineView[]) =>
+    views.flatMap((v) =>
+      v.record?.openRun != null ? [`run ${v.record.openRun} of ${v.name}`] : [],
+    );
+  const runs = openRuns(pausing);
   const detail = runs.length
     ? `Stops ${runs.join(", ")} immediately (asks first); stops watch scripts, listeners, runs, and alerts`
     : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
   const pause = async (span: (typeof PAUSE_SPANS)[number]) => {
+    // A run may have started while the list showed: the confirm asks about
+    // the routines as they are when he picks.
+    const current = pausing.map((v) => routineOf(routineKey(v)) ?? v);
+    const running = openRuns(current);
     const until = span.until();
     if (
-      runs.length &&
+      running.length &&
       !(await askConfirm(
         {
-          question: `Pause ${workspace} and stop ${runs.join(", ")}?`,
-          title: `${pausing.length} ${pausing.length === 1 ? "routine" : "routines"} of ${workspace}`,
-          detail: `Pausing stops ${runs.join(", ")} immediately, stops watch scripts and listeners, and sends no notifications.`,
-          yes: `Pause and stop ${runs.length === 1 ? "1 run" : `${runs.length} runs`}`,
+          question: `Pause ${workspace} and stop ${running.join(", ")}?`,
+          title: `${current.length} ${current.length === 1 ? "routine" : "routines"} of ${workspace}`,
+          detail: `Pausing stops ${running.join(", ")} immediately, stops watch scripts and listeners, and sends no notifications.`,
+          yes: `Pause and stop ${running.length === 1 ? "1 run" : `${running.length} runs`}`,
         },
         signal,
       ))
     )
       return;
-    await actOnAll(pausing, "pause", { until }, "Paused", ` ${span.what}`);
+    await actOnAll(current, "pause", { until }, "Paused", ` ${span.what}`);
   };
   openPalette(
     PAUSE_SPANS.map((span) => ({

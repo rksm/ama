@@ -1066,14 +1066,17 @@ test("Start asks which workspace after the name, from the opened routine's works
   ).toEqual(["infra", "mail", "news", "No workspace"]);
   await shot("ws-start-1366", 1366);
   // A name that a workspace cannot have says why, and RET refuses it.
-  await type("no workspace");
+  await fill("x".repeat(41));
   expect(await active()).toContain(
-    '"No workspace" is where routines without a workspace are',
+    "a workspace's name has at most 40 characters",
   );
   await press("RET");
   expect(await said()).toBe(
-    'The workspace: "No workspace" is where routines without a workspace are',
+    "The workspace: a workspace's name has at most 40 characters",
   );
+  // No workspace's name, typed in any case, is its choice.
+  await fill("no workspace");
+  expect(await active()).toStartWith("No workspace");
   // Typed words filter the list, and a name that no workspace has comes
   // first as a new one.
   await fill("travel");
@@ -1197,6 +1200,7 @@ const entries = () =>
  */
 async function openWorkspaceRename(name: string): Promise<void> {
   const routine = backend.views.find((v) => workspaceOf(v) === name)?.name;
+  if (!routine) throw new Error(`No routine is in the workspace ${name}`);
   await load(new URL(`routines/local/${routine}`, base).href);
   await until(
     `document.querySelector(".routine-open [data-key='setup workspace']")`,
@@ -1278,15 +1282,20 @@ test("the rename of a workspace sets the new name on each of its routines, says 
 test("the rename of a workspace to No workspace takes the line out of its routines, and the rename of No workspace gives the line to each routine without one", async () => {
   const workspace = (name: string) =>
     backend.views.find((v) => v.name === name)?.workspace;
-  await openWorkspaceRename("ops");
+  // infra-guard and backup-check share a workspace: infra, or the name that
+  // the test before gave it.
+  const shared = workspace("infra-guard");
+  if (!shared || workspace("backup-check") !== shared)
+    throw new Error("infra-guard and backup-check are in no shared workspace");
+  await openWorkspaceRename(shared);
   await until(
-    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace ops to:"`,
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace ${shared} to:"`,
   );
   await type("no workspace");
   expect(await activeEntry()).toContain("No workspace: take the line out");
   await press("RET");
   await until(
-    `document.getElementById("echo").textContent === "Renamed the workspace ops to No workspace: 2 routines"`,
+    `document.getElementById("echo").textContent === "Renamed the workspace ${shared} to No workspace: 2 routines"`,
   );
   expect(await sentNext("set")).toMatchObject({ args: [{ workspace: null }] });
   expect(workspace("infra-guard")).toBeNull();
