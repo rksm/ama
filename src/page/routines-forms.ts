@@ -520,7 +520,12 @@ function whenQuestion(k: Asking, prompt: string): Question {
       pre,
       label,
       detail: writes(value),
-      aside: n === null ? undefined : `${n}${a.checks ? " checks" : ""} a day`,
+      aside:
+        n === null
+          ? undefined
+          : a.checks
+            ? `${plural(n, "check")} a day`
+            : `${n} a day`,
       preview: () => schedulePreview(a, value),
       take: () => take(value),
       tab: () => build(value),

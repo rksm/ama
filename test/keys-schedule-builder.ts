@@ -1,8 +1,8 @@
 // Keyboard check of the schedule's segment builder (schedule-builder.ts),
-// in headless Chrome. Until the routine's question box holds it, the
-// builder sits in "pick" of the old start and change form, which an
-// opened routine's schedule opens; this check drives only the builder's
-// own keys and what it writes into the form's schedule field.
+// in headless Chrome. The builder sits in the When question of the
+// routine question box (routine-ask.ts), where TAB on a schedule opens it;
+// this check drives the builder's own keys and reads what it builds from
+// the box's foot.
 //
 // With AMA_SHOTS set to a folder, it saves screenshots of the builder there.
 
@@ -77,11 +77,14 @@ async function shot(name: string, width: number): Promise<void> {
   await cdp("Emulation.clearDeviceMetricsOverride", {});
 }
 
-const FORM = `document.getElementById("routine-start-dialog")`;
-const BUILDER = `${FORM}.querySelector(".schedule-builder")`;
+const BOX = `document.getElementById("routine-ask")`;
+const BUILDER = `${BOX}.querySelector(".schedule-builder")`;
 const seg = (id: string) => `${BUILDER}.querySelector('[data-seg="${id}"]')`;
+/** The schedule that the builder made, as the foot writes it, or "" while it does not read. */
 const schedule = () =>
-  js<string>(`${FORM}.querySelector('[name="schedule"]').value`);
+  js<string>(
+    `(${BOX}.querySelector(".ask-foot:not([hidden]) code")?.textContent ?? "").replace(/^(cron|every): /, "")`,
+  );
 const focusedSeg = () =>
   js<string | undefined>("document.activeElement?.dataset.seg");
 const error = () =>
@@ -95,13 +98,14 @@ test("the builder builds a schedule by keys, keeps a half-typed time, and leaves
   // morning-brief runs on weekdays at 07:00 and on weekends at 09:00.
   await load(new URL("routines/local/morning-brief", dashboard?.url).href);
   await until(
-    `document.querySelector('.routine-open [data-field="schedule"]')`,
+    `document.querySelector('.routine-open [data-key="setup when"]')`,
   );
   await js(
-    `document.querySelector('.routine-open [data-field="schedule"]').click()`,
+    `document.querySelector('.routine-open [data-key="setup when"]').click()`,
   );
-  await until(`${FORM}.open`);
-  await js(`${FORM}.querySelector("[data-pick]").click()`);
+  await until(`${BOX}.open && ${BOX}.querySelector(".ask-list li")`);
+  // TAB on the schedule that it has builds it in segments.
+  await press("TAB");
   await until(BUILDER);
   // Two day sets, and the keys on the first time's hour.
   expect(await days("days0")).toBe("Mon Tue Wed Thu Fri");
@@ -182,9 +186,9 @@ test("the builder builds a schedule by keys, keeps a half-typed time, and leaves
   expect(await schedule()).toBe("0 7 * * 1-5");
   if (process.env.AMA_SHOTS) await shot("builder-cron-1400", 1400);
 
-  // RET, ESC, M-p, M-n, and C-c reach the box unhandled.
+  // RET, ESC, M-p, M-n, and C-c reach the box's body unhandled.
   await js(`window.reached = [];
-    ${FORM}.querySelector("[data-helper]").addEventListener("keydown", (e) => {
+    ${BOX}.querySelector(".ask-body").addEventListener("keydown", (e) => {
       window.reached.push((e.defaultPrevented ? "taken " : "") + e.key);
       e.preventDefault();
       e.stopPropagation();
