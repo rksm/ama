@@ -14,7 +14,9 @@
 //
 // The document does no request. Its clicks and the commands that leave it
 // go to the page through `options`: a link, a task's box, and a heading's
-// ⋯ menu.
+// ⋯ menu. Its folds are the one state of what shows: the tree hides the
+// rows of the headings that a fold hides (hiddenKeys), and hears each
+// change of a fold, whatever made it (onFolds).
 
 import type { Org } from "../shared/org.ts";
 import { caretTop } from "./edit-place.ts";
@@ -73,6 +75,8 @@ export interface NotesDocument {
   fold(): void;
   /** S-TAB: the file's Overview, Contents, and All, in turn (D16). */
   cycle(): void;
+  /** The keys of the headings that a fold hides: one of a heading under a folded one. */
+  hiddenKeys(): Set<string>;
   /** The link at the cursor, if any. */
   linkAtCursor(): HTMLElement | null;
   /** The check box of the task at the cursor's line, if any. */
@@ -108,6 +112,8 @@ export function createDocument(options: {
   onBox: (at: number) => void;
   /** A click on a heading's ⋯, which first selects the heading. */
   onMenu: (anchor: HTMLElement) => void;
+  /** A fold changed: a key, a click, the cycle, or a reveal. */
+  onFolds: () => void;
   /** The cursor that a previous view of the buffer left, if any. */
   saved: Parameters<typeof createPoint>[0]["saved"];
   signal: AbortSignal;
@@ -388,6 +394,15 @@ export function createDocument(options: {
     return pos === null || !shown ? null : lineOf(shown.org.text, pos);
   }
 
+  // The folds change in many places (org.ts's setFold, setCycle, and
+  // reveal), so the change itself tells the page.
+  const observer = new MutationObserver(() => options.onFolds());
+  observer.observe(docEl, {
+    subtree: true,
+    attributeFilter: ["data-fold", "data-cycle"],
+  });
+  signal.addEventListener("abort", () => observer.disconnect());
+
   // A click: a fold mark folds, a link follows, a box ticks, ⋯ opens the
   // heading's menu, and else the tree selects the heading at the cursor.
   docEl.addEventListener(
@@ -445,6 +460,14 @@ export function createDocument(options: {
     stepHeading,
     fold,
     cycle,
+    hiddenKeys: () =>
+      new Set(
+        [...blocks]
+          .filter(([, block]) =>
+            block.parentElement?.closest(".org-section[data-fold='folded']"),
+          )
+          .map(([key]) => key),
+      ),
     linkAtCursor: () =>
       point.node()?.parentElement?.closest<HTMLElement>("a.org-link") ?? null,
     boxAtCursor: () =>

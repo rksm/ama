@@ -273,6 +273,20 @@ export async function deleteNote(
   );
 }
 
+/** The note's subtree out of its file, with no copy in trash.org: C-u k. */
+export function eraseNote(
+  folder: Folder,
+  file: string,
+  name: Name,
+): Promise<Result> {
+  return changeFile(
+    folder,
+    file,
+    false,
+    (org) => cutSubtree(org, find(org, name)).text,
+  );
+}
+
 /**
  * The note's subtree from its file into another one, changed by `change`.
  * Two writes, which nothing makes one: first the copy in the other file, and

@@ -588,6 +588,53 @@ test("TAB folds the heading at the cursor, its children, or all of it, and S-TAB
   expect(await showsText()).toBe(true);
 });
 
+test("the tree hides the headings that the document's folds hide, and TAB and S-TAB in the tree fold the document", async () => {
+  const RELAY = "h:journal.org::*The relay";
+  const fold = () => js<string>(`${section(KILN)}.dataset.fold`);
+  const cycle = () =>
+    js<string>(`document.querySelector("#doc .org-file").dataset.cycle`);
+  const hasRelay = async (on: boolean) =>
+    waitFor(
+      async () => (await rows()).includes(RELAY) === on,
+      `the relay's row ${on ? "shown" : "hidden"}`,
+    );
+  // In the document: TAB folds Kiln, and its child's row goes.
+  await press("TAB");
+  await hasRelay(false);
+  await press("TAB");
+  await hasRelay(true);
+  await press("TAB");
+  expect(await fold()).toBe("open");
+  // In the tree, on the relay's row: S-TAB's Overview hides the row, and
+  // the selection goes to Kiln, which holds it.
+  await press("u");
+  await waitFor(async () => (await selected())[0] === KILN, "the tree at Kiln");
+  await press("n");
+  await waitFor(async () => (await selected())[0] === RELAY, "the relay");
+  await press("S-TAB");
+  expect(await cycle()).toBe("overview");
+  await hasRelay(false);
+  await waitFor(async () => (await selected())[0] === KILN, "back at Kiln");
+  await press("S-TAB");
+  expect(await cycle()).toBe("contents");
+  await hasRelay(true);
+  await press("S-TAB");
+  expect(await cycle()).toBe("all");
+  // TAB on Kiln's row folds it in the document, as there.
+  await press("TAB");
+  expect(await fold()).toBe("folded");
+  await hasRelay(false);
+  await press("TAB");
+  expect(await fold()).toBe("children");
+  await hasRelay(true);
+  await press("TAB");
+  expect(await fold()).toBe("open");
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+});
+
 test("n and p step through the headings in the document, and the tree follows", async () => {
   await press("n");
   await untilShows("h:journal.org::*The relay", "The relay");
@@ -2052,4 +2099,26 @@ test("into the edit and back far down the long file keeps the cursor's character
   await untilEditing(false);
   await untilCursor(moved);
   expect(Math.abs((await docTop()) - top)).toBeLessThan(4);
+});
+
+test("C-u k erases a heading for good after the dialog's question, also in trash.org", async () => {
+  const links = "h:trash.org::*Links";
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "trash.org", heading: "*Links" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(links)}`);
+  await press("C-u k");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] [data-question]")).toBe(
+    "Erase this heading for good?",
+  );
+  await press("y");
+  await waitFor(
+    async () => !(await disk("trash.org")).includes("* Links"),
+    "the heading gone from trash.org",
+  );
+  await until(`!${section(links)}`);
 });

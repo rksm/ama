@@ -3232,12 +3232,6 @@ export const NOTES = [
         keys: ["TAB"],
       },
       {
-        name: "cycle-folds",
-        label:
-          "Show the file's top headings, all its headings, or all of it, in turn",
-        keys: ["S-TAB"],
-      },
-      {
         name: "follow-link",
         label:
           "Follow the link at the cursor. The browser's Back comes back here",
@@ -3276,8 +3270,15 @@ export const NOTES = [
       },
       {
         name: "open-row",
-        label: "Open the folder or the file, to show what it holds (also →)",
+        label:
+          "Open the folder or the file, to show what it holds (also →), or fold the heading as the document's TAB does",
         keys: ["TAB"],
+      },
+      {
+        name: "cycle-folds",
+        label:
+          "Show the file's top headings, all its headings, or all of it, in turn, in the document and the tree",
+        keys: ["S-TAB"],
       },
       {
         name: "close-row",
@@ -3344,7 +3345,8 @@ export const NOTES = [
       },
       {
         name: "delete-note",
-        label: "Move the heading into trash.org, after a question",
+        label:
+          "Move the heading into trash.org, after a question. With C-u: erase it for good",
         keys: ["k", "C-c C-d"],
       },
       MOVE_NOTE,

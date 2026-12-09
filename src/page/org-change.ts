@@ -131,19 +131,33 @@ export async function pickMovePlace(
   openPalette(entries, `Move ${note.title} to`, { signal });
 }
 
-/** k: asks before a heading, with the `below` headings under it, moves from `file` into trash.org (D31). */
+/**
+ * k: asks before a heading, with the `below` headings under it, moves from
+ * `file` into trash.org (D31), or with `erase` (C-u k) goes for good.
+ */
 export function askDelete(
   heading: { title: string; file: string; below: number },
   signal: AbortSignal,
+  erase = false,
 ): Promise<boolean> {
   const { title, file, below } = heading;
+  const under = below
+    ? `, with the ${below} ${below === 1 ? "heading" : "headings"} under it`
+    : "";
   return askConfirm(
-    {
-      question: "Delete this heading?",
-      title,
-      detail: `It moves from ${file} into trash.org${below ? `, with the ${below} ${below === 1 ? "heading" : "headings"} under it` : ""}.`,
-      yes: "Delete",
-    },
+    erase
+      ? {
+          question: "Erase this heading for good?",
+          title,
+          detail: `It goes from ${file}${under}, with no copy in trash.org.`,
+          yes: "Erase",
+        }
+      : {
+          question: "Delete this heading?",
+          title,
+          detail: `It moves from ${file} into trash.org${under}.`,
+          yes: "Delete",
+        },
     signal,
   );
 }

@@ -24,7 +24,9 @@
 // The document (notes-document.ts) shows the file rendered, with a cursor
 // in its text. Its headings are the tree's rows: in the tree the document
 // follows the selected row, and in the document the tree follows the
-// cursor. A heading's commands act on that one selection, and the changes
+// cursor. The document's folds hold for the tree too: a heading that a fold
+// hides has no row, and TAB and S-TAB in the tree fold the document. A
+// heading's commands act on that one selection, and the changes
 // go to the server (POST /api/org/note, /api/org/file). The page goes on
 // with the texts of each answer, since the stream brings them only later.
 // A link that the document follows gets a history entry of its own, so the
@@ -473,6 +475,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       },
       onBox: (at) => tick(at),
       onMenu: (anchor) => headingMenu(anchor),
+      onFolds: foldsChanged,
       saved: startPlace === start.place ? start.place?.text : undefined,
       signal: viewSignal,
     });
@@ -553,14 +556,22 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
                 : files.get(path)?.org;
           if (!org) continue;
           const names = headingNames(org);
-          for (const [n, heading] of org.headings.entries())
+          // The document's folds hide rows of its file, but not of its edit.
+          const hidden =
+            !found && path === shownFile && path !== edit.path()
+              ? doc.hiddenKeys()
+              : null;
+          for (const [n, heading] of org.headings.entries()) {
+            const key = rowKey({ file: path, heading: names[n] ?? "" });
+            if (hidden?.has(key)) continue;
             out.push({
               kind: "heading",
-              key: rowKey({ file: path, heading: names[n] ?? "" }),
+              key,
               depth: depth + heading.level,
               path,
               heading,
             });
+          }
         }
       };
       walk("", 0);
@@ -917,6 +928,26 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       render();
     }
 
+    /**
+     * A fold of the document changed: the tree shows the headings that
+     * show, and a selected row that went gives the selection to the
+     * heading that holds it.
+     */
+    function foldsChanged(): void {
+      // Before the tree changes, which else selects the row after it.
+      const next = new Set(treeRows().map((r) => r.key));
+      const at = rows.findIndex((r) => r.key === chosen);
+      const row = rows[at];
+      if (row && !next.has(row.key)) {
+        // Above a hidden row, the first row that shows with less depth holds it.
+        const holder = rows.findLast(
+          (r, n) => n < at && r.depth < row.depth && next.has(r.key),
+        );
+        if (holder) keys.select(holder.key, true);
+      }
+      render();
+    }
+
     /** → and TAB: opens the selected folder or file. */
     function openRow(): void {
       const row = selectedRow();
@@ -1036,7 +1067,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       });
     }
 
-    async function deleteHeading(): Promise<void> {
+    /** k: the heading into trash.org, or with `erase` (C-u k) out for good. */
+    async function deleteHeading(erase = false): Promise<void> {
       const found = chosenHeading();
       if (!found) return;
       const { key, file, heading } = found;
@@ -1046,8 +1078,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const yes = await askDelete(
         { title: heading.title, file: file.path, below },
         viewSignal,
+        erase,
       );
-      if (yes) void changeHeading(key, { action: "delete" });
+      if (yes) void changeHeading(key, { action: erase ? "erase" : "delete" });
     }
 
     function toSource(): void {
@@ -1105,7 +1138,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         ),
         item("Tags…", "note-labels", editTags),
         item("Move…", "move-note", moveHeading),
-        item("Delete…", "delete-note", deleteHeading),
+        item("Delete…", "delete-note", () => deleteHeading()),
         {
           ...item("Go to its block", "note-source", toSource),
           disabled: !found.heading.tie,
@@ -1205,7 +1238,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         if (pane === "tree") keys.moveSelection("last-row");
         else docEl.scrollTop = docEl.scrollHeight;
       },
-      "open-row": openRow,
+      // TAB on a heading's row folds it, as in the document.
+      "open-row": () =>
+        selectedRow()?.kind === "heading" ? doc.fold() : openRow(),
       "close-row": closeRow,
       "into-document": intoDocument,
       "to-tree": toTree,
@@ -1231,7 +1266,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       },
       "toggle-note-done": toggleDone,
       "note-labels": editTags,
-      "delete-note": () => void deleteHeading(),
+      "delete-note": (arg) => void deleteHeading(hasPrefixArg(arg)),
       "note-source": toSource,
       "copy-note-link": () => void copyLink(),
       "open-in-emacs": (arg) => void toEmacs(arg),
