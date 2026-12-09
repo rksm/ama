@@ -370,7 +370,7 @@ function cost(
     .reduce((a, x) => a + (x.dollars ?? 0), 0);
   return {
     since: r && r.runs > 0 ? r.createdAt : null,
-    dollars: { run, triage: triageCalls * 0.0013, approver: 0 },
+    dollars: { run, triage: triageCalls * 0.0013, approver: 0, tidy: 0 },
     triageCalls,
     unpriced: [],
     week: week * (s?.gate.triage ? 1.1 : 1),

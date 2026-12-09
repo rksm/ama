@@ -98,7 +98,12 @@ export function routineCost(
   snapshot: QuotaSnapshot | null,
   now: number,
 ): RoutineCost {
-  const dollars: Record<CallKind, number> = { run: 0, triage: 0, approver: 0 };
+  const dollars: Record<CallKind, number> = {
+    run: 0,
+    triage: 0,
+    approver: 0,
+    tidy: 0,
+  };
   for (const line of lines)
     dollars[callOf(line)] += dollarsOf([line], snapshot).dollars;
   const week = dollarsOf(

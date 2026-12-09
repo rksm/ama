@@ -572,6 +572,18 @@ export interface RoutineRecord {
    * aside has it (REMOVED in src/runner/routines/store.ts).
    */
   removed?: { at: number; commit: string | null; to?: string };
+  /**
+   * Robert's setting of the tidy of memory.md (D75), absent for
+   * TIDY_DEFAULT. A run cannot reach it, as it can ROUTINE.md.
+   */
+  tidy?: TidySetting;
+  /**
+   * The last tidy that ended: when, the git blob of memory.md after it (or
+   * as it read it, when it changed nothing, failed, or waits for Robert),
+   * and why it failed, if it did. A tidy is due again only once memory.md
+   * differs from this blob. Absent before the first.
+   */
+  tidied?: { at: number; blob: string; error?: string };
   /** The limits' use so far (P12). */
   use: RoutineUse;
   /** Up to when Robert read the routine's log book: a newer result is new on the pages. */
@@ -595,6 +607,31 @@ export interface RoutineRecord {
    */
   over?: OverLimit[];
 }
+
+/**
+ * How a routine's tidy of memory.md lands, and when it is due (D75, "The
+ * tidy of memory.md" in ROUTINES.org).
+ */
+export interface TidySetting {
+  /**
+   * auto: ama commits the tidy, unless a guard makes it ask (it changes a
+   * line of Robert's, drops a third of the lines, or flags a line); ask:
+   * each tidy waits for Robert.
+   */
+  mode: "auto" | "ask";
+  /**
+   * When a tidy is due, once memory.md changed since the last: an interval
+   * such as "7d" (as ROUTINE.md's every), cron lines in the routine's tz,
+   * or "manual": only on Robert's word.
+   */
+  schedule: { every: string } | { cron: string[] } | "manual";
+}
+
+/** A routine's tidy when Robert set none (D75). */
+export const TIDY_DEFAULT: TidySetting = {
+  mode: "auto",
+  schedule: { every: "7d" },
+};
 
 /** A name that a routine had before a rename, or its name on a machine before a move. */
 export interface FormerName {
@@ -734,8 +771,8 @@ export interface RoutineRun {
   endsOnce?: boolean;
 }
 
-/** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
-export type CallKind = "run" | "triage" | "approver";
+/** The kinds of a routine's model calls: a run's, the triage's, the approver's, and the tidy's of memory.md (D75). */
+export type CallKind = "run" | "triage" | "approver" | "tidy";
 
 /**
  * What a routine's model calls cost (usage.jsonl), at the prices of the
@@ -784,10 +821,18 @@ export interface ScriptChange {
   at: number;
   /** The approver's answer, or null when none answered (P25). */
   approver: { model: string; yes: boolean; reason: string } | null;
-  /** asks: waits for the approver or Robert; applied: in place; rejected: by Robert; undone: taken back by ama routine undo of its commit. */
-  state: "asks" | "applied" | "rejected" | "undone";
+  /** asks: waits for the approver or Robert; applied: in place; rejected: by Robert; undone: taken back by ama routine undo of its commit; dropped: a tidy whose memory.md changed before Robert applied it. */
+  state: "asks" | "applied" | "rejected" | "undone" | "dropped";
   /** The commit that put it in place, or null. */
   commit: string | null;
+  /**
+   * A tidy of memory.md that waits for Robert (D75), whose file is
+   * memory.md and whose reason holds its summary: why it asks, the lines
+   * that it flagged as instructions to a model, and the git blob of
+   * memory.md that it read, which Apply needs at the repo's last commit.
+   * The approver never decides it.
+   */
+  tidy?: { why: string; flagged: string[]; base: string };
 }
 
 /**
@@ -829,7 +874,7 @@ export type LogEntry = {
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
   | {
       kind: "change";
-      by: "run" | "keeper" | "approver" | "you" | "correction";
+      by: "run" | "keeper" | "approver" | "you" | "correction" | "tidy";
       run: number | null;
       files: string[];
       commit: string;
@@ -999,6 +1044,12 @@ export interface RoutineView {
   log: LogEntry[];
   /** The text of memory.md, or null when the routine has none. */
   memory: string | null;
+  /**
+   * When the next tidy of memory.md may run, or null on "manual" and while
+   * the routine is off. It runs then only once memory.md changed since the
+   * last tidy (D75). A machine whose ama predates it does not say.
+   */
+  tidyDue?: number | null;
   /** The script changes that wait for Robert, and the newest others, newest last. */
   changes: ScriptChange[];
   /** The outside actions that may have run and wait for Robert's mark (P8), oldest first. */

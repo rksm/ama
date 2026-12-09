@@ -223,6 +223,7 @@ D52 to D68 come from his six rounds of questions on clock schedules and one-time
 | D72  | On 2026-12-08 Robert asked how the permissions work, and whether he can see and change ~may~ on the routine's page. He read that the trial switched the lists off, and said: "It's fine if we use lists in the trial, to add something the agent can ask." So the lists of ~may~ hold on trial too: a command that he allows runs without a question from the next run on. The opened routine gets "allow a command", which puts a rule into ~may.run~ without a run's question, and says where the runs take no rules. |
 | D73  | On 2026-12-08 Robert asked for a redesign of the opened routine: "The chips at the top name things such as model but don't allow to change", the "events list seems to grow unbounded", and "How do I get to the agent running the routine?" The page now leads with the open run and the way to its agent, lists the newest runs, shows the setup as rows of values that change it, and cuts the events to the newest. See "The opened routine" in "The pages". |
 | D74  | On 2026-12-08 Robert asked for "a helper widget for the cron schedule", opened "from a button near or in the routine's setup schedule input", as "a human friendly way to enter a cron schedule", and for the schedule in words beside the input and the display: "~* * * * *~ should be Every minute, ~0 0 * * *~ should be Every day at midnight, ~0 7 * * *~ should be Every day at 7am". See "The schedule in words, and its helper" in "The pages". |
+| D75  | On 2026-12-09 Robert asked whether routines can tidy their memory, as Orca does each night with an undo: "I also want some amount of control over it, it should not be totally intransparent." The meta agent ~ama-swift-orca-87sn9~ discussed it with an Antigravity agent (Gemini 4 Neon, effort xhigh), and found that 51 of the 52 lines of =slack-watcher='s =memory.md= came from its keeper, not its runs. Robert's picks: a tidy lands by itself (~auto~), and guards make it ask; a tidy may propose to change a rule from his corrections, but such a tidy always asks; "When enabled, it should default to weekly. But allow me to schedule it differently. Also allow me to have a tidy routine that is only triggered manually"; and build it in one step. See "The tidy of memory.md". |
 
 * Proposals
 
@@ -519,6 +520,31 @@ Robert corrects a result in the log book: "wrong", one line of text, and the tar
 The summary names the routine, the run, the events that woke it, its verdict and its line, and Robert's words (P16).
 
 After the correction, the log book shows what changed in the routine's folder as an entry of its own, "Learned", with the diff and an undo.
+
+*** The tidy of memory.md
+
+=memory.md= only grows by design: runs add rules, keepers write facts that age, and nothing removes a line. Of the 52 lines of =slack-watcher='s on 2026-12-09, its keeper wrote 51, among them open pull requests and what merged lately; its runs wrote none, and one came from Robert's correction. Two things keep the file short and true (D75).
+
+The runs and keepers write it well. The skills ~routine~ and ~keeper~ and the correction's prompt say:
+
+- A run that sees, by its events, that a line of =memory.md= no longer holds corrects or removes it. It changes a rule in place, and adds no second one.
+- A fact that ages carries "(as of DATE)".
+- A rule from Robert's words carries "(Robert, DATE)". The run that erred writes its rule so after a correction.
+- A keeper puts no snapshots into =memory.md=, such as open pull requests or what merged lately.
+
+A tidy rewrites it shorter. A tidy is one call without tools, as the approver's (=change.ts=). Its prompt holds the routine's =ROUTINE.md=, its =memory.md= marked as data, and the day's date. The answer is the new =memory.md=, a summary of one or two lines, and the lines that read like instructions to a model. A tidy may only shorten: it merges duplicates, settles contradictions (the newer rule wins, by its date or its place), drops a dated fact whose time has passed, and tightens words. It touches =memory.md= only: =notes/= holds lists that the scripts read, such as =slack-watcher='s =noise.md=, and =ROUTINE.md= holds the instructions.
+
+- The model :: ~routines.tidy~ in =config.yaml=: a Claude or OpenAI model and its effort, by default sonnet at effort low, as ~routines.new~. The cost goes into the routine's =usage.jsonl= as the kind ~tidy~. It counts toward the dollars a week and the pool's share, not toward the runs a day.
+- When :: each routine has a schedule for its tidy in ama's record, which a run cannot reach, as the trial and the approver. By default it is every 7 days. Robert can set another interval (~every~), cron lines (~cron~, in the routine's ~tz~), or ~manual~, which tidies only on his word. A tidy is due once its time came and =memory.md= changed since the last tidy. The tick skips a due tidy while the routine is off, paused, silent, ended, or held by a limit, while a run or the keeper is open, and while =memory.md= is empty or missing, and tidies at a later tick. "Tidy now" on the opened routine and ~ama routine tidy NAME~ tidy at once, also on ~manual~, with an unchanged file, and past a limit, as his word. ~ama routine memory NAME~ sets the mode and the schedule.
+- How it lands :: each routine has a mode in ama's record, ~auto~ by default or ~ask~.
+  - ~auto~: ama commits the new =memory.md=. The log book shows "Tidied memory: 52 → 31 lines", the summary, the diff, and Undo, as for any change. No message goes to Telegram.
+  - ~ask~: the new =memory.md= waits as a change, where script changes wait, with Apply and Reject, and tells Robert as they do. The approver does not decide it.
+  - An ~auto~ tidy asks as well when it changes or drops a line with "(Robert, …)", when it drops more than a third of the lines and at least 5, or when it flagged a line. The waiting change says why it asks.
+- Guards in code :: ama refuses an answer that is empty for a file that is not, or longer than the file. An answer equal to the file changes nothing, and the log book gets no entry. ama commits a tidy only while =memory.md= at the repo's last commit is still the file that the tidy read, and no run is open; otherwise it drops the tidy, and a later tick tidies again. Apply refuses a waiting tidy whose =memory.md= changed since, and a run's commit that changes =memory.md= drops a waiting tidy (the state ~dropped~). The record keeps the last tidy's time, the file after it, and why it failed if it did (~tidied~), so a failed tidy waits for the next due time, not for the next tick.
+- What Robert sees :: the opened routine's setup has a row for memory: its lines, the mode, the schedule, the last tidy or why it failed, and the next due one, with "Tidy now". The log book shows each tidy that changed the file, and the routine's cost counts the tidies apart.
+- Outside text :: the tidy has no tools, so text that came from an event can at most change the words of =memory.md=, which shows in the diff, and a flagged line makes the tidy ask.
+
+Left out: more memory files (a profile, daily notes, a diary), a tidy of =notes/= or =ROUTINE.md=, a command that forgets one fact, a tidy with tools that looks facts up anew, and triggers on the file's size or its number of changes. A tidy without tools cannot see that a fact went stale without an event; "(as of DATE)" shows its age, and Robert's correction or the keeper fixes it.
 
 ** Cost
 
@@ -961,3 +987,9 @@ How the work runs:
   - What the step leaves open is in =docs/backlog.org=, "Clock schedules and once routines".
 - [X] Clock schedules: ~cron:~, ~tz:~, and ~late:~, the tick, the digest, the pages, and the skills.
 - [X] Once routines: ~once:~ and ~by:~, the state ~ended~, the deadline's run, turning on again, the pages, and the skills.
+
+** DOING 18: The tidy of memory.md [0/2]
+- Needs: D75
+- Who: two workers of the meta agent ~ama-swift-orca-87sn9~, 2026-12-09: ~tidy-machine~ (the machine's side) and ~tidy-pages~ (the server's routes and the pages), side by side on the shapes in =src/view/routines.ts= (~TidySetting~, ~tidied~, ~tidyDue~, the change's ~tidy~, the state ~dropped~, the kind ~tidy~).
+- [ ] The machine: the skills' rules, the call, ~ama routine tidy~ and ~ama routine memory~, the tick's due tidy, the guards, the waiting tidy's Apply and drop, ~routines.tidy~, and the cost.
+- [ ] The pages: the setup's memory row with "Tidy now", the mode and the schedule, the waiting tidy, the log book's entry, the cost, and the fixture's routines.

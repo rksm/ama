@@ -98,7 +98,7 @@ test("the cost since the start, and of the week, say which models have no price"
   const since = new Date(2026, 11, 6).getTime();
   view.cost = {
     since,
-    dollars: { run: 3.89, triage: 0.31, approver: 0 },
+    dollars: { run: 3.89, triage: 0.31, approver: 0, tidy: 0 },
     triageCalls: 120,
     unpriced: [],
     week: 1.5,

@@ -205,7 +205,7 @@ const OLDER: Pick<RoutineView, "unknown" | "cost" | "files" | "events"> = {
   files: [],
   cost: {
     since: null,
-    dollars: { run: 0, triage: 0, approver: 0 },
+    dollars: { run: 0, triage: 0, approver: 0, tidy: 0 },
     triageCalls: 0,
     unpriced: [],
     week: 0,
