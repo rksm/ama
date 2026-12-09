@@ -1568,6 +1568,12 @@ a.work:focus-visible {
 .question-page.current {
   visibility: visible;
 }
+/* The conversation page selects the question as a block of its text, but
+   the form keeps its own look: the cursor shows where the keys are. */
+.question-page.selected {
+  background-image: none;
+  box-shadow: none;
+}
 /* A dialog read from the screen keeps its lines, such as a command's. */
 .question-text,
 .option-label {
