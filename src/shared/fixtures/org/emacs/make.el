@@ -33,3 +33,18 @@
         (org-entry-put nil "AMA_FROM" "reply at 14:12 · glaze tests")))
 (make "demote" "demote" #'org-demote-subtree)
 (make "demote.emacs" "promote" #'org-promote-subtree)
+(make "schedule" "schedule" (lambda () (org-schedule nil "2026-12-12")))
+(make "schedule" "deadline" (lambda () (org-deadline nil "2026-12-12 10:30")))
+(make "schedule.emacs" "unschedule" (lambda () (org-schedule '(4))))
+(make "done" "right" #'org-shiftright)
+(make "done" "left" #'org-shiftleft)
+;; As after another key: org-priority-up starts at the default, B.
+(make "done" "priority-up"
+      (lambda ()
+        (setq last-command 'other this-command 'org-priority-up)
+        (org-priority-up)))
+(make "priority-up.emacs" "priority-down"
+      (lambda ()
+        (setq last-command 'other this-command 'org-priority-down)
+        (org-priority-down)
+        (org-priority-down)))

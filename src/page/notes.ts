@@ -43,7 +43,12 @@
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { DEFAULT_TODO, type Org, parseOrg } from "../shared/org.ts";
+import {
+  DEFAULT_TODO,
+  type HeadingMove,
+  type Org,
+  parseOrg,
+} from "../shared/org.ts";
 import { ticked } from "../shared/org-edit.ts";
 import { noteOfLink } from "../view/agent-links.ts";
 import {
@@ -72,6 +77,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import {
   checkedCount,
+  checkedNonNegative,
   echo,
   openLink,
   type Run,
@@ -110,8 +116,8 @@ import {
   sendChange,
   type Taken,
 } from "./org-change.ts";
-import { type OutlineCommand, runOutline } from "./org-editor.ts";
-import { pickOption } from "./palette.ts";
+import { type OutlineCommand, runOutline } from "./org-keys.ts";
+import { openPalette, pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -1152,11 +1158,65 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ]);
     }
 
-    /** M-←, M-→, M-↑, M-↓, and M-RET in the edit (D46). */
-    function outline(command: OutlineCommand): void {
+    /** The org keys in the edit (D46, ORG-NOTES.org "Keys"). */
+    function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
       const box = edit.text()?.box;
-      const why = box && runOutline(box, command, todo());
-      if (why) say(why);
+      return box && runOutline(box, command, { todo: todo(), arg, say });
+    }
+
+    /**
+     * n, p, and org's moves between headings (C-c C-n, C-c C-p, C-c C-f,
+     * C-c C-b, and C-c C-u): in the edit, or else in the document. From the
+     * tree, as M-x runs them, the document takes the keys first.
+     */
+    function goHeading(move: HeadingMove, count: number | undefined): void {
+      if (!count) return;
+      if (pane === "tree") intoDocument();
+      const moved =
+        edit.path() !== null
+          ? edit.moveHeading(move, count)
+          : doc.moveHeading(move, count);
+      if (!moved) say(move === "up" ? "No parent heading" : "No heading there");
+    }
+
+    /**
+     * M-j: the file's headings in the palette, each by its outline path, as
+     * his helm-org-in-buffer-headings. A pick goes to the heading, in the
+     * edit or in the document. The palette starts on the cursor's heading.
+     * From the tree, as M-x runs it, the document takes the keys first.
+     */
+    function jumpToHeading(): void {
+      const inEdit = edit.path() !== null;
+      const org = inEdit ? edit.current() : place && files.get(place.file)?.org;
+      if (!org?.headings.length) {
+        say("The file has no headings");
+        return;
+      }
+      if (pane === "tree") intoDocument();
+      // A parent comes before its children, so its path is there first.
+      const paths: string[] = [];
+      for (const h of org.headings)
+        paths.push(
+          h.parent === null ? h.title : `${paths[h.parent]} / ${h.title}`,
+        );
+      const pos = (inEdit ? edit.cursorPos() : doc.cursorPos()) ?? 0;
+      openPalette(
+        org.headings.map((h, i) => ({
+          label: paths[i] ?? h.title,
+          chip: h.todo ? { text: h.todo } : undefined,
+          run: () =>
+            inEdit ? edit.goToHeading(h.start) : doc.goToHeading(h.start),
+        })),
+        "Go to a heading",
+        {
+          start: Math.max(
+            0,
+            org.headings.findLastIndex((h) => h.start <= pos),
+          ),
+          resume: jumpToHeading,
+          signal: viewSignal,
+        },
+      );
     }
 
     /** C-c C-w: moves the heading to another file, or under another heading (D30). */
@@ -1246,8 +1306,19 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
       "page-up": (arg) => scrollScreen(-1, arg),
-      "next-heading": (arg) => doc.stepHeading(checkedCount(arg) ?? 0),
-      "previous-heading": (arg) => doc.stepHeading(-(checkedCount(arg) ?? 0)),
+      "next-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "next-visible-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-visible-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "forward-heading-same-level": (arg) =>
+        goHeading("level", checkedCount(arg)),
+      "backward-heading-same-level": (arg) =>
+        goHeading("level", -(checkedCount(arg) ?? 0)),
+      "up-heading": (arg) =>
+        goHeading("up", checkedNonNegative(arg, "up-heading")),
+      "jump-to-heading": jumpToHeading,
       "fold-heading": () => doc.fold(),
       "cycle-folds": () => doc.cycle(),
       "follow-link": () => {
@@ -1289,8 +1360,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),
       ...(Object.fromEntries(
-        OUTLINE.map(({ name }) => [name, () => outline(name)]),
-      ) as Record<OutlineCommand, () => unknown>),
+        OUTLINE.map(({ name }) => [
+          name,
+          (arg?: PrefixArg) => outline(name, arg),
+        ]),
+      ) as Record<OutlineCommand, (arg?: PrefixArg) => unknown>),
       "move-note": moveHeading,
       search: () => {
         searchEl.focus();

@@ -647,6 +647,60 @@ test("n and p step through the headings in the document, and the tree follows", 
   await untilShows(KILN, "TODOKiln timer");
 });
 
+test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds", async () => {
+  const RELAY = "h:journal.org::*The relay";
+  const PLAIN = "h:journal.org::*Plain heading";
+  await untilShows(KILN, "TODOKiln timer");
+  await press("C-c C-f");
+  await untilShows(LINKS, "Links");
+  await press("C-c C-f");
+  await untilShows(PLAIN, "Plain heading");
+  await press("C-c C-f");
+  expect(await echoText()).toBe("No heading there");
+  await press("C-u 2 C-c C-b");
+  await untilShows(KILN, "TODOKiln timer");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
+  await press("C-c C-n");
+  await untilShows(RELAY, "The relay");
+  // C-c C-p from inside a heading's text goes to its line first.
+  await putCursor("It clicks", 3);
+  await press("C-c C-p");
+  await untilShows(RELAY, "The relay");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
+  await press("C-c C-u");
+  await untilShows(KILN, "TODOKiln timer");
+  await press("C-c C-u");
+  expect(await echoText()).toBe("No parent heading");
+  // A folded Kiln timer hides the relay, and C-c C-n passes it by.
+  await press("TAB");
+  await press("C-c C-n");
+  await untilShows(LINKS, "Links");
+  await press("C-c C-p");
+  await untilShows(KILN, "TODOKiln timer");
+  // M-j lists the headings by their outline paths, and its pick opens the
+  // fold that hides the relay.
+  await press("C-c C-f");
+  await untilShows(LINKS, "Links");
+  await press("M-j");
+  await until(`document.getElementById("palette").open`);
+  expect(await paletteLabels()).toEqual([
+    "Kiln timer",
+    "Kiln timer / The relay",
+    "Links",
+    "Plain heading",
+  ]);
+  expect(await text("#palette-list li[aria-selected='true'] .label")).toBe(
+    "Links",
+  );
+  await type("relay");
+  await press("RET");
+  await untilShows(RELAY, "The relay");
+  expect(await js<string>(`${section(KILN)}.dataset.fold`)).toBe("open");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
+  await press("p");
+  await untilShows(KILN, "TODOKiln timer");
+});
+
 test("C-c C-c and a click on a box tick a task or clear it, in the file on disk", async () => {
   await putCursor("Read the clock", 3);
   await press("C-c C-c");
@@ -1471,6 +1525,115 @@ test("the outline keys change a heading's level, move its subtree, and start a h
   );
   // Outside an edit, the page leaves M-← to the browser, as Back.
   expect(await prevented("M-<left>")).toBe(false);
+});
+
+test("org's moves and M-j go between the headings in the edit, and the tree follows", async () => {
+  await placeCursor("It clicks twice", 3);
+  await press("e");
+  await untilEditing(true);
+  const atLine = async () => {
+    const value = await fieldValue();
+    const at = await fieldCursor();
+    return value.slice(at, value.indexOf("\n", at));
+  };
+  await press("C-c C-p");
+  expect(await atLine()).toBe("** The relay");
+  await press("C-c C-u");
+  expect(await atLine()).toStartWith("* TODO Kiln log");
+  await press("C-c C-f");
+  expect(await atLine()).toBe("* Glaze tests");
+  await press("C-u 2 C-c C-b");
+  expect(await atLine()).toBe("* Preface");
+  await press("C-c C-b");
+  expect(await echoText()).toBe("No heading there");
+  await press("C-u 2 C-c C-n");
+  expect(await atLine()).toBe("** The relay");
+  // A heading typed just now counts at once, before the pause parses it.
+  // From the end of a heading's line, C-c C-p goes to the heading before.
+  await press("C-e");
+  await insert("\n*** Fresh");
+  await press("C-c C-p");
+  expect(await atLine()).toBe("** The relay");
+  await press("C-c C-n");
+  expect(await atLine()).toBe("*** Fresh");
+  await press("C-c C-u");
+  expect(await atLine()).toBe("** The relay");
+  // M-j starts on the cursor's heading, and its pick puts the text cursor
+  // on the heading's line, where the edit keeps the keys.
+  await press("M-j");
+  await until(`document.getElementById("palette").open`);
+  expect(await text("#palette-list li[aria-selected='true'] .label")).toBe(
+    "Kiln log / The relay",
+  );
+  expect(await paletteLabels()).toContain("Kiln log / The relay / Fresh");
+  await type("last");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  expect(await atLine()).toBe("* Last heading");
+  expect(await js<boolean>(`document.activeElement === ${FIELD}`)).toBe(true);
+  await waitFor(
+    async () => (await selectedRow()) === "h:edit.org::*Last heading",
+    "the tree at the last heading",
+  );
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
+test("org's TODO, priority, date, heading, and subtree keys change the edit's text as org does", async () => {
+  await placeCursor("The relay", 2);
+  await press("e");
+  await untilEditing(true);
+  const start = await fieldValue();
+  const putAt = (part: string, offset = 0) =>
+    js(
+      `(() => { const f = ${FIELD}; const at = f.value.indexOf(${JSON.stringify(part)}) + ${offset}; f.setSelectionRange(at, at); })()`,
+    );
+  // S-→ gives the heading the first TODO word, and S-↑ a priority.
+  await press("S-<right>");
+  await press("S-<up>");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\n");
+  expect((await fieldValue()).slice(await fieldCursor())).toStartWith(
+    "e relay",
+  );
+  // C-c C-s asks for the date in the palette, and C-u C-c C-s takes it away.
+  await press("C-c C-s");
+  await until(`document.getElementById("palette").open`);
+  await type("2026-12-24");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  expect(await fieldValue()).toContain(
+    "\n** TODO [#B] The relay\nSCHEDULED: <2026-12-24 Thu>\nIt clicks",
+  );
+  await press("C-u C-c C-s");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\nIt clicks");
+  // Off a heading's line, S-← selects as in any text field.
+  await putAt("It clicks twice", 3);
+  expect(await prevented("S-<left>")).toBe(false);
+  // C-c * makes the line a child heading of the relay. Without the
+  // selection, which C-c would copy.
+  await putAt("It clicks twice", 3);
+  await press("C-c *");
+  expect(await fieldValue()).toContain("\n*** It clicks twice");
+  // M-S-→ demotes Glaze tests with all under it.
+  await putAt("* Glaze tests", 2);
+  await press("M-S-<right>");
+  expect(await fieldValue()).toContain("\n** Glaze tests\n");
+  // The relay's subtree, copied, goes in before the last heading at its level.
+  await putAt("[#B] The relay", 2);
+  await press("C-c C-x M-w");
+  expect(await echoText()).toBe("Copied the subtree");
+  await putAt("* Last heading");
+  await press("C-c C-x C-y");
+  await waitFor(
+    async () =>
+      /\n\* TODO \[#B\] The relay\n\*\* It clicks twice[^\n]*\n\* Last heading\n/.test(
+        await fieldValue(),
+      ),
+    "the pasted subtree",
+  );
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await disk("edit.org")).toBe(start);
 });
 
 test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {

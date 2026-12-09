@@ -23,7 +23,13 @@
 // pause. The editor's text is set whole only at the start and after an
 // overlap, since a script that sets it takes 340 ms at 2 MB.
 
-import { type Org, parseOrg, type TodoWords } from "../shared/org.ts";
+import {
+  type HeadingMove,
+  headingMove,
+  type Org,
+  parseOrg,
+  type TodoWords,
+} from "../shared/org.ts";
 import type { AcceptRequest } from "../view/org.ts";
 import { createTextEditor, type TextEditor } from "./agent-panel.ts";
 import { blurEditor, editorTopOf, focusEditor } from "./edit-place.ts";
@@ -78,6 +84,18 @@ export interface NotesEdit {
    * window's top, unless it is in that heading already.
    */
   goTo(index: number): void;
+  /** The edit's text as it is now, parsed, or null. */
+  current(): Org | null;
+  /** The text cursor's place: the moving end of the selection, or null. */
+  cursorPos(): number | null;
+  /**
+   * Org's moves between headings: the text cursor to the line of the
+   * heading that `count` moves reach (headingMove). Returns false where
+   * there is none.
+   */
+  moveHeading(move: HeadingMove, count: number): boolean;
+  /** M-j's pick: the text cursor to the heading's line that starts at `start`. */
+  goToHeading(start: number): void;
   /** C-c C-c: sends the edit, and ends it once the file has it (D33). */
   accept(): Promise<void>;
   /** ESC, C-g, and C-c C-k: ends the edit without a write. With `ask`, a selection goes first, and a changed text asks (D45). */
@@ -166,21 +184,32 @@ export function createEdit(options: {
   function here(editor: TextEditor): EditEnd {
     const { box } = editor;
     const text = box.value;
-    const cursor =
-      box.selectionDirection === "backward"
-        ? box.selectionStart
-        : box.selectionEnd;
+    const at = cursor(box);
     const top = docEl.getBoundingClientRect().top;
     const frame = box.getBoundingClientRect();
-    const y = topOf(editor, cursor);
+    const y = topOf(editor, at);
     if (y >= frame.top && y < frame.bottom)
-      return { text, cursor, anchor: { pos: cursor, y: y - top } };
-    const first = editor.org?.shown(frame)[0]?.[0] ?? cursor;
+      return { text, cursor: at, anchor: { pos: at, y: y - top } };
+    const first = editor.org?.shown(frame)[0]?.[0] ?? at;
     return {
       text,
-      cursor,
+      cursor: at,
       anchor: { pos: first, y: topOf(editor, first) - top },
     };
+  }
+
+  /** Where the text field's cursor stands: the moving end of its selection. */
+  const cursor = (box: HTMLTextAreaElement) =>
+    box.selectionDirection === "backward"
+      ? box.selectionStart
+      : box.selectionEnd;
+
+  /** The text as it is now, parsed: the last pause's parse, unless the text changed since. */
+  function current(): Org | null {
+    if (!edit) return null;
+    return edit.stale
+      ? parseOrg(edit.editor.box.value, options.todo())
+      : edit.org;
   }
 
   /** The heading of `org` that holds the place `pos`, or -1 before the first. */
@@ -320,6 +349,20 @@ export function createEdit(options: {
     focus,
     text: () =>
       edit && document.activeElement === edit.editor.box ? edit.editor : null,
+    current,
+    cursorPos: () => (edit ? cursor(edit.editor.box) : null),
+    moveHeading(move, count) {
+      const org = current();
+      const box = edit?.editor.box;
+      const target = org && box && headingMove(org, cursor(box), move, count);
+      if (target && edit) toTop(edit.editor, target.start);
+      return Boolean(target);
+    },
+    goToHeading(start) {
+      if (!edit) return;
+      toTop(edit.editor, start);
+      focus();
+    },
     goTo(index) {
       if (!edit) return;
       const { editor, org } = edit;

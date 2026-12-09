@@ -13,6 +13,12 @@ For each edit, =NAME.org= is the text before, and =NAME.emacs.org= the text afte
 | =property.org= | ~org-entry-put~ of ~ID~ and then of ~AMA_FROM~ |
 | =demote.org= | ~org-demote-subtree~ |
 | =promote.emacs.org= | ~org-promote-subtree~ on =demote.emacs.org= |
+| =schedule.org= | ~(org-schedule nil "2026-12-12")~ |
+| =deadline.emacs.org= | ~(org-deadline nil "2026-12-12 10:30")~ on =schedule.org= |
+| =unschedule.emacs.org= | ~(org-schedule '(4))~ on =schedule.emacs.org= |
+| =right.emacs.org=, =left.emacs.org= | ~org-shiftright~ and ~org-shiftleft~ on =done.org= |
+| =priority-up.emacs.org= | ~org-priority-up~ on =done.org=, after another key |
+| =priority-down.emacs.org= | ~org-priority-down~ twice on =priority-up.emacs.org= |
 
 * How to make them again
 

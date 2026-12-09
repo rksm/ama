@@ -18,7 +18,12 @@
 // rows of the headings that a fold hides (hiddenKeys), and hears each
 // change of a fold, whatever made it (onFolds).
 
-import type { Org } from "../shared/org.ts";
+import {
+  type Heading,
+  type HeadingMove,
+  headingMove,
+  type Org,
+} from "../shared/org.ts";
 import { caretTop } from "./edit-place.ts";
 import { copyToClipboard, echo } from "./keyboard.ts";
 import { lineOf, movePlace } from "./notes-places.ts";
@@ -69,8 +74,14 @@ export interface NotesDocument {
   scrollTo(key: string): void;
   /** The keys come into the document: the cursor goes into the selected heading, or else the first one in view. */
   enter(): void;
-  /** n and p: the cursor to the next or the previous heading that shows, `count` times. */
-  stepHeading(count: number): void;
+  /**
+   * n, p, and org's moves between headings: the cursor to the line of the
+   * heading that `count` moves reach (headingMove). Returns false where
+   * there is none.
+   */
+  moveHeading(move: HeadingMove, count: number): boolean;
+  /** M-j's pick: the cursor to the line of the heading that starts at `start`, with the folds that hide it open. */
+  goToHeading(start: number): void;
   /** TAB: folds the heading at the cursor, shows its children, or all of it, in turn. */
   fold(): void;
   /** S-TAB: the file's Overview, Contents, and All, in turn (D16). */
@@ -123,6 +134,8 @@ export function createDocument(options: {
   let rendered: Rendered | null = null;
   /** The cursor's blocks by their keys. */
   let blocks = new Map<string, HTMLElement>();
+  /** The section of each heading, in the file's order. */
+  let sections: HTMLElement[] = [];
   let selected: string | undefined;
 
   const visible = (el: Element) => el.checkVisibility();
@@ -224,6 +237,7 @@ export function createDocument(options: {
       shown = null;
       rendered = null;
       blocks = new Map();
+      sections = [];
       const p = document.createElement("p");
       p.className = "empty";
       p.textContent = message;
@@ -235,9 +249,10 @@ export function createDocument(options: {
     shown = file;
     rendered = renderFile(file.org);
     blocks = new Map();
-    for (const [n, section] of rendered.root
-      .querySelectorAll<HTMLElement>(":scope .org-section")
-      .entries()) {
+    sections = [
+      ...rendered.root.querySelectorAll<HTMLElement>(":scope .org-section"),
+    ];
+    for (const [n, section] of sections.entries()) {
       const key = file.keys[n];
       if (key === undefined) continue;
       section.dataset.key = key;
@@ -314,21 +329,22 @@ export function createDocument(options: {
     if (line) lineToTop(line);
   }
 
-  function stepHeading(count: number): void {
-    const sections = [
-      ...docEl.querySelectorAll<HTMLElement>(".org-section"),
-    ].filter(visible);
+  /** The section of a heading of the shown file. */
+  const sectionOf = (heading: Heading) => sections[heading.index] ?? null;
+
+  function moveHeading(move: HeadingMove, count: number): boolean {
+    if (!shown) return false;
+    // Without the cursor in the text, the move starts at the selected heading.
     const here = section();
-    let at = here ? sections.indexOf(here) : -1;
-    // Back from inside a heading's text goes to its own line first, as org's p.
-    const node = focus()?.node;
-    const onLine =
-      node && here?.querySelector(":scope > .org-h")?.contains(node);
-    if (count < 0 && here && node && !onLine) at += 1;
-    if (at + count < 0 && !here) return;
-    const target =
-      sections[Math.min(Math.max(at + count, 0), sections.length - 1)];
-    if (target) toHeading(target);
+    const pos = cursorPos() ?? (here ? headingAt(here) : 0);
+    const target = headingMove(shown.org, pos, move, count, (h) =>
+      Boolean(
+        sectionOf(h)?.querySelector(":scope > .org-h")?.checkVisibility(),
+      ),
+    );
+    const el = target && sectionOf(target);
+    if (el) toHeading(el);
+    return Boolean(el);
   }
 
   function fold(): void {
@@ -457,7 +473,12 @@ export function createDocument(options: {
       lineToTop(line);
     },
     enter,
-    stepHeading,
+    moveHeading,
+    goToHeading(start) {
+      const heading = shown?.org.headings.find((h) => h.start === start);
+      const el = heading && sectionOf(heading);
+      if (el) toHeading(el);
+    },
     fold,
     cycle,
     hiddenKeys: () =>

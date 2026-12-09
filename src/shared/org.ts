@@ -148,7 +148,7 @@ const IS_TAG = new RegExp(`^[${TAG}]+$`, "u");
 /** A heading's tags: its line's last word, in colons, after white space (org-tag-line-re). */
 const TAGS = new RegExp(`[ \\t](:[${TAG}:]+:)[ \\t]*$`, "u");
 const PLANNING = /[ \t]*(?:CLOSED|SCHEDULED|DEADLINE):.*(?:\n|$)/y;
-const PLANNED = /(CLOSED|SCHEDULED|DEADLINE): *([[<][^\]>\n]*[\]>])/g;
+const PLANNED = /(CLOSED|SCHEDULED|DEADLINE):[ \t]*([[<][^\]>\n]*[\]>])/g;
 /** A property drawer: only property lines stand between its two lines (org-property-drawer-re). */
 const PROPERTY_DRAWER =
   /[ \t]*:PROPERTIES:[ \t]*\n(?:[ \t]*:\S+:(?:[ \t].*)?\n)*?[ \t]*:END:[ \t]*(?:\n|$)/iy;
@@ -288,6 +288,68 @@ export function headingLevel(text: string, at: number): number {
   let end = at;
   while (text.charCodeAt(end) === STAR) end++;
   return text.charCodeAt(end) === SPACE ? end - at : 0;
+}
+
+/**
+ * A move between headings, as org's keys make it: "visible" to the next
+ * heading that shows (org-next-visible-heading), "level" to the next one at
+ * the same level, which stops at the parent's end
+ * (org-forward-heading-same-level), and "up" to the parent
+ * (outline-up-heading).
+ */
+export type HeadingMove = "visible" | "level" | "up";
+
+/**
+ * The heading that `count` moves from the place `pos` reach, backward for a
+ * negative count, or null when the first move finds none. A move starts
+ * from the heading that holds `pos`. A "visible" move back starts at the
+ * start of `pos`'s line, as org's does: from a heading's text it goes to the
+ * heading's line, and from anywhere on that line to the heading before.
+ * "up" takes no negative count. `shows` says whether a heading's line
+ * shows: the moves pass the hidden ones by.
+ */
+export function headingMove(
+  org: Org,
+  pos: number,
+  move: HeadingMove,
+  count: number,
+  shows: (heading: Heading) => boolean = () => true,
+): Heading | null {
+  const { headings } = org;
+  const forward = count > 0;
+  function step(): Heading | null {
+    if (move === "visible" && forward)
+      return headings.find((h) => h.start > pos && shows(h)) ?? null;
+    if (move === "visible") {
+      const lineStart = pos > 0 ? org.text.lastIndexOf("\n", pos - 1) + 1 : 0;
+      return headings.findLast((h) => h.start < lineStart && shows(h)) ?? null;
+    }
+    const here = headings.findLast((h) => h.start <= pos);
+    if (move === "up")
+      return !forward || here?.parent == null
+        ? null
+        : (headings[here.parent] ?? null);
+    // Before the first heading, org goes forward to it.
+    if (!here) return forward ? (headings[0] ?? null) : null;
+    for (
+      let i = here.index + (forward ? 1 : -1);
+      i >= 0 && i < headings.length;
+      i += forward ? 1 : -1
+    ) {
+      const h = headings[i] as Heading;
+      if (h.level < here.level) return null;
+      if (h.level === here.level && shows(h)) return h;
+    }
+    return null;
+  }
+  let reached: Heading | null = null;
+  for (let n = Math.abs(count); n > 0; n--) {
+    const next = step();
+    if (!next) break;
+    reached = next;
+    pos = next.start;
+  }
+  return reached;
 }
 
 /** Whether the line ends a block of the kind, which is in small letters. */

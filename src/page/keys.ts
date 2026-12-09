@@ -1802,10 +1802,12 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
- * The outline keys in the edit of a note's org source (ORG-NOTES.org, D46),
- * as org-mode has them (org-editor.ts, runOutline). The notes page's edit and
- * a card's edit bind them. Outside an edit, M-← and M-→ stay the browser's
- * Back and Forward.
+ * The org keys in the edit of a note's org source (ORG-NOTES.org, D46 and
+ * "Keys"), as org-mode has them (org-keys.ts, runOutline). The notes
+ * page's edit and a card's edit bind them. Outside an edit, M-← and M-→
+ * stay the browser's Back and Forward. Off a heading's line, S-← and S-→
+ * select as in any text field, and S-↑ and S-↓ do what the page has them
+ * do: they select on the notes page and scroll on the conversation page.
  */
 export const OUTLINE = [
   {
@@ -1832,6 +1834,133 @@ export const OUTLINE = [
     name: "insert-heading",
     label: "Start a new heading at the level of the cursor's heading",
     keys: ["M-RET"],
+  },
+  {
+    name: "promote-subtree",
+    label: "Move the heading on the cursor's line and its children up a level",
+    keys: ["M-S-←"],
+  },
+  {
+    name: "demote-subtree",
+    label:
+      "Move the heading on the cursor's line and its children down a level",
+    keys: ["M-S-→"],
+  },
+  {
+    name: "insert-heading-after",
+    label: "Start a new heading after the subtree of the cursor's heading",
+    keys: ["C-RET"],
+  },
+  {
+    name: "insert-todo-heading",
+    label: "Start a new heading with the file's first TODO word",
+    keys: ["M-S-RET"],
+  },
+  {
+    name: "insert-todo-heading-after",
+    label:
+      "Start a new heading with the file's first TODO word after the subtree",
+    keys: ["C-S-RET"],
+  },
+  {
+    name: "toggle-heading",
+    label: "Turn the line into a heading, or the heading into a line",
+    keys: ["C-c *"],
+  },
+  {
+    name: "next-todo-word",
+    label: "On a heading's line: the file's next TODO word, or none",
+    keys: ["S-→"],
+  },
+  {
+    name: "previous-todo-word",
+    label: "On a heading's line: the file's previous TODO word, or none",
+    keys: ["S-←"],
+  },
+  {
+    name: "priority-up",
+    label: "On a heading's line: raise the priority",
+    keys: ["S-↑"],
+  },
+  {
+    name: "priority-down",
+    label: "On a heading's line: lower the priority",
+    keys: ["S-↓"],
+  },
+  {
+    name: "set-priority",
+    label: "Set the heading's priority: A, B, C, or none",
+    keys: ["C-c ,"],
+  },
+  {
+    name: "schedule",
+    label: "Set the heading's SCHEDULED date. With C-u: remove it",
+    keys: ["C-c C-s"],
+  },
+  {
+    name: "deadline",
+    label: "Set the heading's DEADLINE. With C-u: remove it",
+    keys: ["C-c C-d"],
+  },
+  {
+    name: "timestamp",
+    label: "Insert an active timestamp, or change the one at the cursor",
+    keys: ["C-c ."],
+  },
+  {
+    name: "timestamp-inactive",
+    label: "Insert an inactive timestamp, or change the one at the cursor",
+    keys: ["C-c !"],
+  },
+  {
+    name: "cut-subtree",
+    label: "Cut the heading's subtree into the kill ring",
+    keys: ["C-c C-x C-w"],
+  },
+  {
+    name: "copy-subtree",
+    label: "Copy the heading's subtree into the kill ring",
+    keys: ["C-c C-x M-w"],
+  },
+  {
+    name: "paste-subtree",
+    label: "Paste the kill as a subtree, at the level of its place",
+    keys: ["C-c C-x C-y"],
+  },
+] as const;
+
+/**
+ * Org's moves between headings (headingMove in src/shared/org.ts), and M-j,
+ * his helm-org-in-buffer-headings, on the notes page: the document and its
+ * edit bind them. The tree does not, where n, p, and u move its rows.
+ */
+const HEADING_MOVES = [
+  {
+    name: "next-visible-heading",
+    label: "Next heading that shows",
+    keys: ["C-c C-n"],
+  },
+  {
+    name: "previous-visible-heading",
+    label:
+      "Previous heading that shows, or the line of the heading at the cursor",
+    keys: ["C-c C-p"],
+  },
+  {
+    name: "forward-heading-same-level",
+    label: "Next heading at the same level, up to the parent's end",
+    keys: ["C-c C-f"],
+  },
+  {
+    name: "backward-heading-same-level",
+    label: "Previous heading at the same level, up to the parent's start",
+    keys: ["C-c C-b"],
+  },
+  { name: "up-heading", label: "Up to the parent heading", keys: ["C-c C-u"] },
+  {
+    name: "jump-to-heading",
+    label: "Pick a heading of the file, by its outline path, and go there",
+    keys: ["M-j"],
   },
 ] as const;
 
@@ -3208,6 +3337,7 @@ export const NOTES = [
         keys: ["C-c C-k"],
       },
       ...OUTLINE,
+      ...HEADING_MOVES,
     ],
   },
   {
@@ -3253,6 +3383,7 @@ export const NOTES = [
         label: "Tick the box of the task at the cursor's line, or clear it",
         keys: ["C-c C-c"],
       },
+      ...HEADING_MOVES,
     ],
   },
   {

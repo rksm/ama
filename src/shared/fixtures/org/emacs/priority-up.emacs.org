@@ -1,0 +1,30 @@
+#+title: Kiln log
+#+TODO: TODO NEXT WAIT | DONE CANCELED
+
+* [#B] Target without a word
+Fire the test tiles at cone 6.
+
+* TODO [#B] Target with a word
+* WAIT [#B] Target with tags                                     :glaze:test:
+:PROPERTIES:
+:ID:       target-with-tags-k7m2x
+:END:
+The supplier ships the cobalt next week.
+
+** NEXT [#B] Target with a date
+SCHEDULED: <2026-12-07 Mon> DEADLINE: <2026-12-10 Thu>
+Mix 2 kg of the base glaze.
+
+** TODO [#B] Target with an indented date
+   DEADLINE: <2026-12-10 Thu>
+   :PROPERTIES:
+   :ID:       target-indented-p4q8r
+   :END:
+   Weigh the oxides.
+
+* Other note                                                          :kiln:
+SCHEDULED: <2026-12-08 Tue>
+It stays as it is.
+
+*** TODO [#B] Target with a long title that runs on and on until it nearly meets the tags :long:
+* TODO [#B] Target, the last one
