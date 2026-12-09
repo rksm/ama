@@ -1036,15 +1036,15 @@ function workspaceQuestion(k: Asking): Question {
           ...named,
         ];
       },
+      // The workspace that he typed in full, else the routine's; else the first.
       start: (choices, text) =>
-        text.trim()
-          ? 0
-          : Math.max(
-              0,
-              choices.findIndex(
-                (c) => c.label === (form.workspace ?? NO_WORKSPACE),
-              ),
-            ),
+        Math.max(
+          0,
+          choices.findIndex(
+            (c) =>
+              c.label === (text.trim() || (form.workspace ?? NO_WORKSPACE)),
+          ),
+        ),
     },
     [
       ["↑/↓", "move"],
@@ -2349,7 +2349,9 @@ function rebase(c: Change, keep: Setup, before: Setup): void {
 
 /** A routine's settings from its view: its ROUTINE.md and SANDBOX.yaml, and its record's switches. */
 const setupOf = (view: RoutineView, form: RoutineForm): Setup => ({
-  form: clone(form),
+  // A machine whose ama predates D78 sends no workspace: null, as the
+  // form's "No workspace" sets, so that only a name is a change it gets.
+  form: { ...clone(form), workspace: form.workspace ?? null },
   trial: view.record?.trial != null,
   soft: view.record?.soft === true,
   approver: view.record?.approver ?? null,
