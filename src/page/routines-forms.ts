@@ -500,15 +500,16 @@ function whenQuestion(
   const a = k.answers;
   const form = a.setup.form;
   // A deadline typed here goes over the one before; a schedule without one
-  // keeps it, and its choice says so: what it writes is its effect.
-  const effect = (value: ScheduleValue): ScheduleValue => ({
+  // keeps it. Each choice holds what it writes, deadline and all, and its
+  // detail, preview, segments, and take use that.
+  const keepBy = (value: ScheduleValue): ScheduleValue => ({
     ...value,
     by: value.by ?? form.by,
   });
   const take = (value: ScheduleValue) => {
     form.every = value.every;
     form.cron = value.cron;
-    if (value.by) form.by = value.by;
+    form.by = value.by;
     a.built = null;
     took?.(value);
     k.done();
@@ -569,7 +570,7 @@ function whenQuestion(
     return {
       pre,
       label,
-      detail: writes(effect(value)),
+      detail: writes(value),
       aside: !n
         ? undefined
         : a.checks
@@ -604,39 +605,32 @@ function whenQuestion(
             take: () => askSay(read.error),
           });
         if (read && "value" in read) {
-          out.push(offer("Your reading:", read.value, read.words));
-          const over = overLimit(a, read.value);
+          const value = keepBy(read.value);
+          out.push(offer("Your reading:", value, read.words));
+          const over = overLimit(a, value);
           if (over)
             out.push({
-              ...offer(undefined, read.value),
+              ...offer(undefined, value),
               label: `Allow ${over.n} runs a day`,
               detail: `and take ${read.words}: the limit is ${over.limit} now`,
               aside: undefined,
               tone: "fix",
               take: () => {
                 allowRuns(a, over.n);
-                take(read.value);
+                take(value);
               },
             });
         }
         const now = whenOfForm(form);
         const kept = a.keep && whenOfForm(a.keep.form);
-        if (a.built) out.push(offer("Built:", a.built));
+        if (a.built) out.push(offer("Built:", keepBy(a.built)));
         if (now) out.push(offer("Now:", now));
-        if (kept)
-          out.push({
-            ...offer("Keep:", kept),
-            detail: writes(kept),
-            take: () => {
-              form.by = kept.by;
-              take(kept);
-            },
-          });
+        if (kept) out.push(offer("Keep:", kept));
         // Presets that the typed words name, as "weekdays"; digits are a reading.
         const words = text.replace(/[^a-z\s]/gi, " ");
         for (const preset of SCHEDULE_PRESETS)
           if (matchesWords(preset.label, words))
-            out.push(offer(undefined, preset.value, preset.label));
+            out.push(offer(undefined, keepBy(preset.value), preset.label));
         // One choice per effect: the first that offers it.
         return out.filter(
           (c, i) =>
@@ -768,15 +762,20 @@ const runsOnTyping = (r: RunsOn) =>
 /**
  * The run that typed words name, on top of `base`: a profile's name
  * ("lean", "lean codex", or one of config.yaml's), an effort that a model
- * of `lists` takes, and a model, which is any other word; `model` is that
- * word. Another harness than the base's takes its own model and effort,
- * unless he names them.
+ * of `lists` takes, and a model, which is the first other word; `model` is
+ * that word, and `extra` the next such word, which it does not read.
+ * Another harness than the base's takes its own model and effort, unless he
+ * names them.
  */
 function readRunsOn(
   text: string,
   base: RunsOn,
   lists: ApproverModels,
-): { run: RunsOn; model: string | undefined } | null {
+): {
+  run: RunsOn;
+  model: string | undefined;
+  extra: string | undefined;
+} | null {
   const words = text
     .toLowerCase()
     .split(/[\s·,]+/)
@@ -790,12 +789,14 @@ function readRunsOn(
     "high",
     "xhigh",
     "max",
+    "ultra",
     ...lists.flatMap((l) => l.models.flatMap((m) => m.efforts)),
   ]);
   const lean = words.includes("lean");
   let profile: string | null | undefined;
   let model: string | undefined;
   let effort: string | undefined;
+  let extra: string | undefined;
   for (const word of words) {
     if (word === "lean" || word === "routine") profile ??= null;
     else if (word === "routine-codex") profile = "routine-codex";
@@ -803,7 +804,8 @@ function readRunsOn(
     else if (lean && (word === "codex" || word === "claude")) continue;
     else if (own.includes(word)) profile = word;
     else if (efforts.has(word)) effort = word;
-    else model = word;
+    else if (model === undefined) model = word;
+    else extra ??= word;
   }
   if (lean) profile = words.includes("codex") ? "routine-codex" : null;
   const fresh = store.config?.routines.fresh;
@@ -819,6 +821,7 @@ function readRunsOn(
       effort: effort ?? (moved || model ? leanOwn(fresh?.effort) : base.effort),
     },
     model,
+    extra,
   };
 }
 
@@ -898,6 +901,9 @@ function runsOnQuestion(k: Asking): Question {
                 "Your reading:",
                 read.run,
                 modelWarning(read.run, lists) ??
+                  (read.extra
+                    ? `${read.extra} is no profile or effort, and ${read.model} is its model already: keep typing, or pick one below.`
+                    : undefined) ??
                   (listed || !lists.length
                     ? undefined
                     : `${read.model} is no model that ${a.machine} lists: a run on it may fail at its start. Keep typing, or pick one below.`),
@@ -1623,14 +1629,32 @@ function nextStep(): void {
   );
 }
 
+const stillStarting = (s: Start) =>
+  `${s.name} is still starting on ${s.machine}: if it refuses, routine-start brings its answers back`;
+
 function showStart(step: StartStep): void {
   const s = start;
   if (!s) return;
   shown = s;
   s.segments = null;
-  // What he changed while the machine starts it would not go with it.
+  // What he changed while the machine starts it would not go with it, and
+  // its answers are the machine's until it answers: only C-g leaves.
   if (s.busy) {
-    ask(startFlow, {
+    const waiting: Flow = {
+      trail: () => [],
+      go: () => {},
+      move: () => {},
+      commit: () => {},
+      drop: () =>
+        askSay(
+          "The machine has its answers now: they come back if it refuses. C-g leaves.",
+        ),
+      leave: () => {
+        close();
+        echo(stillStarting(s));
+      },
+    };
+    ask(waiting, {
       id: "starting",
       prompt: `Starting ${s.name} on ${s.machine}…`,
       sub: "its answers wait for the machine: they go back to you if it refuses",
@@ -2034,7 +2058,9 @@ export function askStartRoutine(show: (address: string) => void): void {
   if (start) {
     start.show = show;
     echo(
-      `Your answers came back${start.name ? `: ${start.name}` : ""}, at ${STEP_LABELS[start.at]}. C-c C-k drops them.`,
+      start.busy
+        ? stillStarting(start)
+        : `Your answers came back${start.name ? `: ${start.name}` : ""}, at ${STEP_LABELS[start.at]}. C-c C-k drops them.`,
     );
     showStart(start.at);
     return;
@@ -2125,30 +2151,63 @@ const unsaved = (c: Change, keep: Setup) =>
   Object.values(c.typed).some((t) => t.trim()) ||
   c.built !== null;
 
-/** `then`'s fields, but each that `now` changed from `was`. */
-function onTop<T extends object>(now: T, was: T, then: T): T {
-  const n = now as Record<string, unknown>;
-  const w = was as Record<string, unknown>;
-  const t = then as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of new Set([...Object.keys(t), ...Object.keys(n)])) {
-    const value = same(n[key], w[key]) ? t[key] : n[key];
-    if (value !== undefined) out[key] = clone(value);
-  }
-  return out as T;
-}
+/** His `now` where it differs from `was`, else `then`: one setting of a draft over the routine's settings now. */
+const onTop = <T>(now: T, was: T, then: T): T =>
+  clone(same(now, was) ? then : now);
 
-/** Puts his changes of `c` on top of `before`, the routine's settings now, as after a save of an older draft or a t t on its page. */
+const scheduleFields = (f: RoutineForm) => ({
+  every: f.every,
+  cron: f.cron,
+  by: f.by,
+});
+const runsOnFields = (f: RoutineForm): RunsOn => ({
+  profile: f.profile,
+  model: f.model,
+  effort: f.effort,
+});
+
+/**
+ * Puts his changes of `c` on top of `before`, the routine's settings now,
+ * as after a save of an older draft or a t t on its page. Each setting
+ * moves whole: the schedule with its deadline, and the profile with its
+ * model and effort, since half of one over half of another does not run.
+ */
 function rebase(c: Change, keep: Setup, before: Setup): void {
+  const d = c.setup.form;
+  const k = keep.form;
+  const b = before.form;
+  const limits: RoutineForm["limits"] = {};
+  for (const limit of LIMITS) {
+    const n = onTop(d.limits[limit], k.limits[limit], b.limits[limit]);
+    if (n !== undefined) limits[limit] = n;
+    c.limits[limit] = onTop(
+      c.limits[limit],
+      limitTexts(k)[limit],
+      limitTexts(b)[limit],
+    );
+  }
   c.setup = {
-    ...onTop(c.setup, keep, before),
     form: {
-      ...onTop(c.setup.form, keep.form, before.form),
-      limits: onTop(c.setup.form.limits, keep.form.limits, before.form.limits),
+      task: onTop(d.task, k.task, b.task),
+      ...onTop(scheduleFields(d), scheduleFields(k), scheduleFields(b)),
+      ...onTop(runsOnFields(d), runsOnFields(k), runsOnFields(b)),
+      limits,
+      sandbox: b.sandbox,
+      domains: onTop(d.domains, k.domains, b.domains),
+    },
+    trial: onTop(c.setup.trial, keep.trial, before.trial),
+    soft: onTop(c.setup.soft, keep.soft, before.soft),
+    approver: onTop(c.setup.approver, keep.approver, before.approver),
+    tidy: {
+      mode: onTop(c.setup.tidy.mode, keep.tidy.mode, before.tidy.mode),
+      schedule: onTop(
+        c.setup.tidy.schedule,
+        keep.tidy.schedule,
+        before.tidy.schedule,
+      ),
     },
   };
-  c.limits = onTop(c.limits, limitTexts(keep.form), limitTexts(before.form));
-  if (c.sandbox === keep.form.sandbox) c.sandbox = before.form.sandbox;
+  c.sandbox = onTop(c.sandbox, k.sandbox, b.sandbox);
   c.keep = before;
   fitSandbox(c, false);
 }
@@ -2540,6 +2599,11 @@ export function changeRoutine(
   let c = changes.get(key);
   const moved = !!c?.keep && !same(c.keep, before);
   if (c?.keep && moved) rebase(c, c.keep, before);
+  // The page may have made his changes meanwhile: then nothing comes back.
+  if (c && !c.busy && !unsaved(c, before)) {
+    forget(c);
+    c = undefined;
+  }
   if (c)
     echo(
       `Your changes of ${view.name} came back${moved ? `, on top of its settings now` : ""}: C-c C-k drops them`,

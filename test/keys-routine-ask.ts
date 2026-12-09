@@ -896,7 +896,12 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
   await type("1h");
   await press("RET");
   await asks("What should its runs use?");
-  await type("lean codex");
+  // A second word that is no profile or effort warns, and leaves the model.
+  await fill("lean sonnet hihg");
+  await until(
+    `${BOX}.querySelector(".ask-list").textContent.includes("hihg is no profile or effort, and sonnet is its model")`,
+  );
+  await fill("lean codex");
   await press("RET");
   // An empty runs a day takes routines.new's 12, which 24 runs pass.
   await asks("What may it spend?");
@@ -934,10 +939,15 @@ test("Start: an empty runs a day warns against routines.new, a keeper's routine 
     await asks("Starting parcel-sort on local");
     for (let i = 0; i < 100 && !held; i++) await Bun.sleep(50);
     expect(held).toBe(true);
+    // While the machine starts it, only C-g acts.
     await press("1");
+    await press("C-c C-k");
+    await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+    expect(await said()).toStartWith("The machine has its answers now");
     await asks("Starting parcel-sort on local");
     await press("C-g");
     await until(`!${BOX}.open`);
+    expect(await echoed()).toContain("parcel-sort is still starting");
     release();
     await until(
       `document.getElementById("echo").textContent.startsWith("Started parcel-sort")`,
