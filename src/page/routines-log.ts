@@ -103,6 +103,11 @@ import {
   richHtml,
   waits,
 } from "./routines-text.ts";
+import {
+  mountTimeline,
+  type TimelineEventStore,
+  type TimelinePane,
+} from "./routines-timeline.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -112,7 +117,7 @@ const ONE_WINDOW = "(max-width: 700px)";
 /** How many diffs the log book fetches at once, each a machine command: S-TAB asks for all. */
 const DIFF_FETCHES = 4;
 
-const MARKUP = `
+const logMarkup = (hideButton: boolean) => `
 <header class="top">
   <nav class="mode-line" aria-label="Log book">
     <span class="zone">
@@ -122,6 +127,7 @@ const MARKUP = `
     <span class="spacer"></span>
     <span class="zone quiet">
       <span class="segment" id="counts"></span>
+      ${hideButton ? `<button type="button" class="segment" id="hide-log" title="Hide the log book pane" aria-label="Hide log book">×</button>` : ""}
     </span>
   </nav>
   <search class="chip-line">
@@ -173,12 +179,41 @@ function delivery(d: Delivery | undefined, error: string | undefined): string {
 }
 
 /** The part of the Routines page that has the keys. */
-type Part = "main" | "log";
+type Part = "main" | "log" | "timeline";
+
+/** Overview pane visibility persisted in localStorage across reloads and windows. */
+export interface OverviewPanes {
+  log: boolean;
+  timeline: boolean;
+}
+
+const PANES_KEY = "ama-routines-panes";
+
+export function readOverviewPanes(): OverviewPanes {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PANES_KEY) ?? "null");
+    return {
+      log: raw?.log !== false,
+      timeline: raw?.timeline !== false,
+    };
+  } catch {
+    return { log: true, timeline: true };
+  }
+}
+
+function writeOverviewPanes(panes: OverviewPanes): void {
+  try {
+    localStorage.setItem(PANES_KEY, JSON.stringify(panes));
+  } catch {
+    // Storage unavailable: pane toggle lasts for this view.
+  }
+}
 
 /**
  * What a view of the Routines page keeps over a reload, and in its window's
  * memory while the window shows another buffer: the part that has the
- * keys, and the log book's place. The page's own place is the frame's.
+ * keys, the log book's place, and (on the overview) the embedded timeline's state.
+ * The page's own place is the frame's.
  */
 interface Kept {
   part: Part;
@@ -187,19 +222,22 @@ interface Kept {
   switched: boolean;
   /** The log book's filter, as typed. */
   filter: string;
+  /** Embedded timeline pane's remembered state (zoom, pan, filters, lane/item). */
+  timeline?: unknown;
 }
 
 /** What `value` keeps, from a snapshot or the untrusted sessionStorage. */
 function readKept(value: unknown): Kept {
-  const { part, log, switched, filter } = (value ?? {}) as Record<
+  const { part, log, switched, filter, timeline } = (value ?? {}) as Record<
     string,
     unknown
   >;
   return {
-    part: part === "log" ? "log" : "main",
+    part: part === "log" || part === "timeline" ? part : "main",
     log: readPlace(log),
     switched: switched === true,
     filter: typeof filter === "string" ? filter : "",
+    timeline,
   };
 }
 
@@ -218,12 +256,20 @@ export interface LogBook {
 /** The keys' rules of a part: whether it has the keys, and the step to the other. */
 type PartKeys = Required<Pick<KeyPage<never>, "hasKeys" | "stepPart">>;
 
+export interface RoutinesPageOptions {
+  /** Enables the 3-pane overview layout: top-left list, top-right toggleable log book, bottom toggleable timeline. */
+  overview?: boolean;
+  /** Called whenever overview pane visibility changes (to sync mode-line toggle buttons). */
+  onPanesChange?: (panes: OverviewPanes) => void;
+}
+
 /**
- * Splits the view's root into the Routines page's two parts. The page
- * builds its own part in `main` and registers its keys there with `keys`,
- * and then builds the log book with `logBook`: the frame keeps the place of
- * the part that registered first (keyboard.ts, placeOf). `handle` is the
- * view's, for the frame.
+ * Splits the view's root into the Routines page's parts. On an opened routine
+ * it makes two parts (`main` and `log`); on the overview (`overview: true`) it
+ * builds top-left `main`, top-right toggleable `log`, and bottom toggleable
+ * `timeline`. The page builds its own part in `main` and registers its keys
+ * there with `keys`, and then builds `logBook` (and `timeline`): the frame
+ * keeps the place of the part that registered first (keyboard.ts, placeOf).
  *
  * The address's #part=log gives the log book the keys at the start, and the
  * hash goes from the window's address, so that the next view starts from
@@ -233,13 +279,25 @@ export function routinesPage(
   root: HTMLElement,
   signal: AbortSignal,
   start: ViewStart,
+  options?: RoutinesPageOptions,
 ): {
   main: HTMLElement;
   keys: PartKeys;
   logBook(scope: string | null, allFirst?: boolean): LogBook;
+  timeline(opts: {
+    events: TimelineEventStore;
+    onExpand: () => void;
+  }): TimelinePane;
+  panes(): OverviewPanes;
+  toggleLog(): boolean;
+  toggleTimeline(): boolean;
+  syncPanes(): void;
   handle: ViewHandle;
 } {
+  const overview = options?.overview === true;
   root.classList.add("routines-page");
+  if (overview) root.classList.add("routines-overview");
+
   const main = document.createElement("div");
   const divider = document.createElement("div");
   const log = document.createElement("div");
@@ -247,12 +305,40 @@ export function routinesPage(
   divider.setAttribute("role", "separator");
   divider.setAttribute("aria-label", "Resize the log book");
   log.className = "part routines routines-log";
-  root.replaceChildren(main, divider, log);
-  dragDivider(root, [main, divider, log], signal, {
-    key: "ama-routines-split",
-    share: 0.4,
-    minFirst: 480,
-  });
+
+  const topRow = overview ? document.createElement("div") : root;
+  let bottomDivider: HTMLDivElement | null = null;
+  let timelineEl: HTMLDivElement | null = null;
+
+  if (overview) {
+    topRow.className = "routines-top";
+    topRow.replaceChildren(main, divider, log);
+    bottomDivider = document.createElement("div");
+    bottomDivider.setAttribute("role", "separator");
+    bottomDivider.setAttribute("aria-label", "Resize the timeline");
+    timelineEl = document.createElement("div");
+    timelineEl.className = "part";
+    root.replaceChildren(topRow, bottomDivider, timelineEl);
+    dragDivider(topRow, [main, divider, log], signal, {
+      key: "ama-routines-split",
+      share: 0.4,
+      minFirst: 480,
+    });
+    dragDivider(root, [topRow, bottomDivider, timelineEl], signal, {
+      key: "ama-routines-timeline-split",
+      share: 0.65,
+      minFirst: 160,
+    });
+    bottomDivider.classList.add("bottom-divider");
+  } else {
+    root.replaceChildren(main, divider, log);
+    dragDivider(root, [main, divider, log], signal, {
+      key: "ama-routines-split",
+      share: 0.4,
+      minFirst: 480,
+    });
+  }
+
   // An address with a hash, as a link to /routines/log has, says which part
   // has the keys, and its log book starts afresh.
   const linked = start.address.hash !== "";
@@ -265,7 +351,21 @@ export function routinesPage(
         filter: "",
       }
     : readKept(start.saved ?? start.memory);
-  let part = kept.part;
+  let panes: OverviewPanes = overview
+    ? readOverviewPanes()
+    : { log: true, timeline: false };
+  if (overview && linked && hash.get("part") === "log" && !panes.log) {
+    panes = { ...panes, log: true };
+    writeOverviewPanes(panes);
+  }
+  let part: Part =
+    kept.part === "timeline" && (!overview || !panes.timeline)
+      ? "main"
+      : kept.part === "log" && !panes.log
+        ? "main"
+        : kept.part;
+  let lastTopPart: "main" | "log" = part === "log" ? "log" : "main";
+  let mountedTimeline: TimelinePane | null = null;
   if (linked) {
     setAddress(root, start.address.pathname);
     remember(root, kept);
@@ -276,33 +376,115 @@ export function routinesPage(
     log: placeOf(log),
     switched: kept.switched,
     filter: kept.filter,
+    ...(overview && {
+      timeline: mountedTimeline ? mountedTimeline.snapshot() : kept.timeline,
+    }),
   });
   const keep = () => remember(root, state());
   function showPart(): void {
     main.classList.toggle("inactive-part", part !== "main");
     log.classList.toggle("inactive-part", part !== "log");
+    timelineEl?.classList.toggle("inactive-part", part !== "timeline");
   }
   function setPart(next: Part): void {
+    if (next === "log" && !panes.log) return;
+    if (next === "timeline" && (!overview || !panes.timeline)) return;
+    if (next === "main" || next === "log") lastTopPart = next;
     if (next === part) return;
     part = next;
     showPart();
     keep();
   }
-  showPart();
-  // A click in a part gives it the keys, before the part's own click acts.
-  const click = { capture: true, signal };
-  main.addEventListener("click", () => setPart("main"), click);
-  log.addEventListener("click", () => setPart("log"), click);
+  function applyPanes(): void {
+    if (!overview) return;
+    const wasTimelineHidden = timelineEl?.hidden ?? false;
+    log.hidden = !panes.log;
+    divider.hidden = !panes.log;
+    topRow.classList.toggle("no-log", !panes.log);
+    if (timelineEl) timelineEl.hidden = !panes.timeline;
+    if (bottomDivider) bottomDivider.hidden = !panes.timeline;
+    root.classList.toggle("no-timeline", !panes.timeline);
+    if (
+      (part === "log" && !panes.log) ||
+      (part === "timeline" && !panes.timeline)
+    ) {
+      part = "main";
+      lastTopPart = "main";
+      showPart();
+      keep();
+    }
+    if (wasTimelineHidden && panes.timeline) {
+      mountedTimeline?.render();
+    }
+    options?.onPanesChange?.({ ...panes });
+  }
+  function toggleLog(): boolean {
+    if (!overview) return true;
+    panes = { ...panes, log: !panes.log };
+    writeOverviewPanes(panes);
+    applyPanes();
+    echo(panes.log ? "Log book shown" : "Log book hidden", false, signal);
+    return panes.log;
+  }
+  function toggleTimeline(): boolean {
+    if (!overview) return false;
+    panes = { ...panes, timeline: !panes.timeline };
+    writeOverviewPanes(panes);
+    applyPanes();
+    echo(panes.timeline ? "Timeline shown" : "Timeline hidden", false, signal);
+    return panes.timeline;
+  }
+  function syncPanes(): void {
+    if (!overview) return;
+    panes = readOverviewPanes();
+    applyPanes();
+  }
 
-  /** The log book stands right of the page's own part, or under it (routines.css). */
+  showPart();
+  applyPanes();
+
+  // A click (or pointerdown for drag/wheel) in a part gives it the keys, before the part's own click acts.
+  const capture = { capture: true, signal };
+  main.addEventListener("click", () => setPart("main"), capture);
+  log.addEventListener("click", () => setPart("log"), capture);
+  if (timelineEl) {
+    timelineEl.addEventListener(
+      "pointerdown",
+      () => setPart("timeline"),
+      capture,
+    );
+    timelineEl.addEventListener("click", () => setPart("timeline"), capture);
+  }
+
+  /** Steps keyboard focus between visible panes: top-left list, top-right log book, bottom timeline. */
   function stepPart(direction: "up" | "down" | "left" | "right"): boolean {
-    const stacked = log.offsetTop > main.offsetTop;
-    const toLog = stacked ? "down" : "right";
-    const toMain = stacked ? "up" : "left";
-    if (part === "main" && direction === toLog) setPart("log");
-    else if (part === "log" && direction === toMain) setPart("main");
-    else return false;
-    return true;
+    const stacked = panes.log && log.offsetTop > main.offsetTop;
+    if (part === "main") {
+      if (!stacked && direction === "right" && panes.log) setPart("log");
+      else if (stacked && direction === "down" && panes.log) setPart("log");
+      else if (direction === "down" && overview && panes.timeline) {
+        lastTopPart = "main";
+        setPart("timeline");
+      } else return false;
+      return true;
+    }
+    if (part === "log") {
+      if (!stacked && direction === "left") setPart("main");
+      else if (stacked && direction === "up") setPart("main");
+      else if (direction === "down" && overview && panes.timeline) {
+        lastTopPart = "log";
+        setPart("timeline");
+      } else return false;
+      return true;
+    }
+    // part === "timeline"
+    if (direction === "up") {
+      if (stacked && panes.log) setPart("log");
+      else if (lastTopPart === "log" && panes.log) setPart("log");
+      else setPart("main");
+      return true;
+    }
+    return false;
   }
 
   return {
@@ -314,12 +496,49 @@ export function routinesPage(
         stepPart,
         keep,
         main,
+        overview,
+        onToggleLog: toggleLog,
+        onToggleTimeline: toggleTimeline,
+        paneChecked: (name) =>
+          name === "toggle-log-book" ? panes.log : panes.timeline,
       });
       // Both parts' heads stand now.
       padUnderHead(main, signal);
       padUnderHead(log, signal);
       return book;
     },
+    timeline: ({ events, onExpand }) => {
+      if (!timelineEl) {
+        return {
+          follow: () => {},
+          changed: () => {},
+          render: () => {},
+          snapshot: () => undefined,
+        };
+      }
+      mountedTimeline = mountTimeline(timelineEl, signal, {
+        embedded: true,
+        initial: kept.timeline,
+        onSave: (tlState) => {
+          kept.timeline = tlState;
+          keep();
+        },
+        events,
+        hasKeys: () => part === "timeline",
+        stepPart,
+        onQuit: () => runPageCommand(main, "quit"),
+        onExpand,
+        onToggleLog: toggleLog,
+        onToggleTimeline: toggleTimeline,
+        paneChecked: (name) =>
+          name === "toggle-log-book" ? panes.log : panes.timeline,
+      });
+      return mountedTimeline;
+    },
+    panes: () => ({ ...panes }),
+    toggleLog,
+    toggleTimeline,
+    syncPanes,
     handle: { snapshot: state, restored: Promise.resolve() },
   };
 }
@@ -353,7 +572,14 @@ function mountLogBook(
   first: string | null,
   allFirst: boolean,
   kept: Kept,
-  part: PartKeys & { keep(): void; main: HTMLElement },
+  part: PartKeys & {
+    keep(): void;
+    main: HTMLElement;
+    overview: boolean;
+    onToggleLog(): boolean;
+    onToggleTimeline(): boolean;
+    paneChecked(name: "toggle-log-book" | "toggle-timeline"): boolean;
+  },
 ): LogBook {
   const place = kept.log;
   /**
@@ -376,7 +602,7 @@ function mountLogBook(
   const diffs = new Map<string, Fetched>();
   /** The diffs' highlighted HTML, by their text: every render shows them again, and highlight.js is slow on a long one. */
   const highlighted = new Map<string, string>();
-  root.innerHTML = MARKUP;
+  root.innerHTML = logMarkup(part.overview);
   bindReferences(root);
   const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
   const rows = find("rows");
@@ -1015,6 +1241,16 @@ function mountLogBook(
     "undo-change": () => void undo(),
     search: () => filterBox.select(),
     "toggle-all-routines": switchAll,
+    "toggle-log-book": () => {
+      if (part.overview) part.onToggleLog();
+      else echo("Only the Routines overview toggles panes", false, signal);
+    },
+    "toggle-timeline": () => {
+      if (part.overview) part.onToggleTimeline();
+      else
+        echo("Only the Routines overview has the timeline pane", false, signal);
+    },
+    "show-timeline": () => go(root, "/routines/timeline"),
     reload: () => void reloadRoutines(signal),
     // As the page's own q: from an opened routine to the Ledger.
     quit: () => runPageCommand(part.main, "quit"),
@@ -1040,6 +1276,11 @@ function mountLogBook(
       items: "#rows .entry[data-key]",
       hasKeys: part.hasKeys,
       stepPart: part.stepPart,
+      checked: (name) =>
+        part.overview &&
+        (name === "toggle-log-book" || name === "toggle-timeline")
+          ? part.paneChecked(name)
+          : undefined,
       // onSelect runs before the selection changes.
       onSelect: () => queueMicrotask(part.keep),
     },
@@ -1054,7 +1295,7 @@ function mountLogBook(
       const row = target.closest<HTMLElement>(".entry");
       if (!row?.dataset.key) return;
       select(row.dataset.key);
-      reveal(false);
+      reveal(!target.closest(".diff"));
       part.keep();
       const line = selectedLine();
       const button = target.closest<HTMLElement>("button");
@@ -1081,6 +1322,9 @@ function mountLogBook(
     { signal },
   );
   find("scope").addEventListener("click", switchAll, { signal });
+  root
+    .querySelector("#hide-log")
+    ?.addEventListener("click", () => part.onToggleLog(), { signal });
 
   // A click on an entry's fold mark, after the click above selected it.
   rows.addEventListener(

@@ -986,6 +986,24 @@ const TOGGLE_ALL_ROUTINES = {
   keys: ["t a"],
 } as const;
 
+const TOGGLE_LOG_BOOK = {
+  name: "toggle-log-book",
+  label: "Toggle log book pane on Routines page",
+  keys: ["t b"],
+} as const;
+
+const TOGGLE_TIMELINE = {
+  name: "toggle-timeline",
+  label: "Toggle timeline pane on Routines page",
+  keys: ["t i"],
+} as const;
+
+const SHOW_TIMELINE = {
+  name: "show-timeline",
+  label: "Open full-page routines timeline",
+  keys: ["T"],
+} as const;
+
 /**
  * One step up on the Routines page, in both of its parts: from an opened
  * routine to the Ledger, and from the Ledger to the overview. C-x C-j is
@@ -3119,16 +3137,14 @@ export const ROUTINES = [
       },
       { name: "reload", label: "Read routines again", keys: ["g"] },
       TOGGLE_ALL_ROUTINES,
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
       {
         name: "show-timer-log",
         label: "Show the routines' timer log of the row's machine",
         keys: [],
       },
-      {
-        name: "show-timeline",
-        label: "Open routines timeline",
-        keys: ["T"],
-      },
+      SHOW_TIMELINE,
       QUIT_ROUTINES,
       HELP,
     ],
@@ -3241,6 +3257,9 @@ export const ROUTINES_TIMELINE = [
     context: "list",
     commands: [
       { name: "reload", label: "Read routines again", keys: ["g"] },
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
+      SHOW_TIMELINE,
       QUIT_ROUTINES,
       HELP,
     ],
@@ -3311,6 +3330,9 @@ export const ROUTINES_LOG = [
     commands: [
       { name: "search", label: "Focus filter field", keys: ["/", "C-s"] },
       TOGGLE_ALL_ROUTINES,
+      TOGGLE_LOG_BOOK,
+      TOGGLE_TIMELINE,
+      SHOW_TIMELINE,
     ],
   },
   {

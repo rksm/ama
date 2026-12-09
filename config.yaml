@@ -605,6 +605,9 @@ keys:
     edit-labels: [l]
     sub-agents: [t a]
     toggle-all-routines: [t a]
+    toggle-log-book: [t b]
+    toggle-timeline: [t i]
+    show-timeline: [T]
     pause-routine: [P]
     run-routine: [r]
     talk-to-keeper: [K]
@@ -1030,7 +1033,7 @@ keys:
     sort-routines: [t o]
     toggle-routine-grouping: [G]
     show-timer-log: []
-    show-timeline: [T]
+    # Open the routines timeline, or toggle the overview's log book / timeline panes: general above.
     quit: [q, C-x C-j]
   # The routines' log book, the Routines page's other part.
   routines-log:

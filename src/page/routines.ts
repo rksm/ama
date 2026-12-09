@@ -75,7 +75,11 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import { askStartRoutine, changeRoutine } from "./routines-forms.ts";
-import { type LogBook, routinesPage } from "./routines-log.ts";
+import {
+  type LogBook,
+  type OverviewPanes,
+  routinesPage,
+} from "./routines-log.ts";
 import {
   moveRoutine,
   removeRoutine,
@@ -94,6 +98,10 @@ import {
   trigger,
   weekCost,
 } from "./routines-text.ts";
+import {
+  createTimelineEventStore,
+  type TimelinePane,
+} from "./routines-timeline.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -221,7 +229,8 @@ const MARKUP = `
     <span class="zone quiet">
       <button type="button" class="segment" data-command="start-routine" title="Start a routine: a few questions, each with a default">start <span class="roomy">routine</span> <kbd data-key="start-routine"></kbd></button>
       <button type="button" class="segment" data-command="sort-routines" title="Sort the routines, and group them by workspace or not"><span id="sort-name"></span> ▾ <kbd class="roomy" data-key="sort-routines"></kbd></button>
-      <button type="button" class="segment" data-command="show-timeline" title="Open the routines timeline: past activations, watch checks, and upcoming schedules">timeline <kbd data-key="show-timeline"></kbd></button>
+      <button type="button" class="segment toggle" id="toggle-log" data-command="toggle-log-book" aria-pressed="true" title="Show or hide the log book on the right">log <kbd data-key="toggle-log-book"></kbd></button>
+      <button type="button" class="segment toggle" id="toggle-timeline" data-command="toggle-timeline" aria-pressed="true" title="Show or hide the timeline at the bottom">timeline <kbd data-key="toggle-timeline"></kbd></button>
       <button type="button" class="segment" data-command="show-timer-log" title="The log of the routines' timer on the selected routine's machine: what each tick did">timer log <kbd data-key="show-timer-log"></kbd></button>
       <button type="button" class="segment" data-command="help" title="All keys of this page">keys <kbd data-key="help"></kbd></button>
     </span>
@@ -300,22 +309,36 @@ export const LEDGER_ONLY = {
   "sort-routines": () => echo("Only the Ledger sorts routines: q goes to it"),
   "toggle-routine-grouping": () =>
     echo("Only the Ledger groups routines: q goes to it"),
+  "toggle-log-book": () =>
+    echo("Only the Ledger toggles the log book pane: q goes to it"),
+  "toggle-timeline": () =>
+    echo(
+      "Only the Ledger has the timeline pane: q goes to it, or T for full timeline",
+    ),
 };
 
 /** Opens the Ledger's buffer (frame.ts, Open), also at /routines/log. */
 export function openRoutines(
   _address: URL,
-  _signal: AbortSignal,
+  bufferSignal: AbortSignal,
 ): BufferHandle {
   const views = new Set<{
     changed(change?: Change): void;
     activated(): void;
     render(): void;
+    renderTimeline(): void;
+    syncPanes(): void;
   }>();
   /** Renders every view, after a change of what the browser keeps for every Ledger. */
   const renderAll = () => {
     for (const v of views) v.render();
   };
+  const syncPanesAll = () => {
+    for (const v of views) v.syncPanes();
+  };
+  const timelineEvents = createTimelineEventStore(bufferSignal, () => {
+    for (const v of views) v.renderTimeline();
+  });
 
   function view(
     pageRoot: HTMLElement,
@@ -334,7 +357,22 @@ export function openRoutines(
       });
       return { snapshot: () => undefined, restored: Promise.resolve() };
     }
-    const parts = routinesPage(pageRoot, signal, start);
+    let syncButtons: (p: OverviewPanes) => void = () => {};
+    let syncingOtherViews = false;
+    const parts = routinesPage(pageRoot, signal, start, {
+      overview: true,
+      onPanesChange: (p) => {
+        syncButtons(p);
+        if (!syncingOtherViews) {
+          syncingOtherViews = true;
+          try {
+            syncPanesAll();
+          } finally {
+            syncingOtherViews = false;
+          }
+        }
+      },
+    });
     // A link starts the Ledger's cursor on its #routine=, or else on none,
     // and the log book then shows every routine.
     const routine = hash.get("routine");
@@ -347,6 +385,14 @@ export function openRoutines(
     const root = parts.main;
     root.innerHTML = MARKUP;
     bindReferences(root);
+    syncButtons = (p) => {
+      root
+        .querySelector("#toggle-log")
+        ?.setAttribute("aria-pressed", String(p.log));
+      root
+        .querySelector("#toggle-timeline")
+        ?.setAttribute("aria-pressed", String(p.timeline));
+    };
     const find = (id: string) => root.querySelector(`#${id}`) as HTMLElement;
     const rows = find("rows");
     // A link to a routine shows it, also in a folded workspace, once the
@@ -647,6 +693,8 @@ export function openRoutines(
       "toggle-trial": withRoutine((view) => toggleTrial(view, signal)),
       "toggle-limits": withRoutine((view) => toggleLimits(view, signal)),
       "toggle-all-routines": () => log.switchAll(),
+      "toggle-log-book": () => parts.toggleLog(),
+      "toggle-timeline": () => parts.toggleTimeline(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),
       "tidy-memory": withRoutine((view) => void tidyNow(view, signal)),
@@ -692,15 +740,30 @@ export function openRoutines(
         place,
         run: RUN,
         items: "#rows > [data-key]",
+        checked: (name) => {
+          if (name === "toggle-log-book") return parts.panes().log;
+          if (name === "toggle-timeline") return parts.panes().timeline;
+          return undefined;
+        },
         // The log book follows the cursor once t a switched it to one
-        // routine; on a heading it shows every routine.
-        onSelect: (key) => log.follow(routineScope(key)),
+        // routine; the embedded timeline highlights its lane too.
+        onSelect: (key) => {
+          const scope = routineScope(key);
+          log.follow(scope);
+          timeline.follow(scope);
+        },
         ...parts.keys,
       },
       signal,
     );
-    // Beside the Ledger, the log book shows every routine (D77).
+    // Beside the Ledger, the log book shows every routine (D77), and the
+    // bottom pane shows the routines timeline (both toggleable).
     const log: LogBook = parts.logBook(routineScope(place?.selected), true);
+    const timeline: TimelinePane = parts.timeline({
+      events: timelineEvents,
+      onExpand: () => go(root, "/routines/timeline"),
+    });
+    syncButtons(parts.panes());
     bindKeys(savedKeys("routines"), savedKeys("palette"));
     showCommandKeys();
 
@@ -755,9 +818,20 @@ export function openRoutines(
         if (change?.type === "config")
           bindKeys(change.config.keys.routines, change.config.keys.palette);
         log.changed(change);
+        timeline.changed(change);
       },
       activated: () => log.activated(),
       render,
+      renderTimeline: () => timeline.render(),
+      syncPanes: () => {
+        if (syncingOtherViews) return;
+        syncingOtherViews = true;
+        try {
+          parts.syncPanes();
+        } finally {
+          syncingOtherViews = false;
+        }
+      },
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));

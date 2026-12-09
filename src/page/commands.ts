@@ -713,6 +713,14 @@ const BASE_SPECS: Record<string, CommandSpec> = {
     mx: "routine-log-toggle-all",
     section: "Routines",
   },
+  "toggle-log-book": {
+    mx: "routine-toggle-log-book",
+    section: "Routines",
+  },
+  "toggle-timeline": {
+    mx: "routine-toggle-timeline",
+    section: "Routines",
+  },
   "routine-start": { mx: "routine-start", section: "Routines" },
   "show-timer-log": { mx: "routine-timer-log", section: "Routines" },
   "show-timeline": { mx: "routines-timeline-open", section: "Routines" },

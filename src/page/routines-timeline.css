@@ -1033,6 +1033,26 @@
     font: 400 14px / 20px var(--prose);
   }
 
+  /* Embedded inside the Routines overview bottom pane */
+  :scope.embedded {
+    height: auto;
+    --lane-h: 38px;
+  }
+  :scope.embedded[hidden] {
+    display: none;
+  }
+  :scope.embedded .tl-bar {
+    padding: 4px 10px;
+    gap: 5px 8px;
+  }
+  :scope.embedded .tl-legend {
+    display: none;
+  }
+  :scope.embedded .tl-inspector {
+    padding: 6px 12px 10px;
+    max-height: min(140px, 40%);
+  }
+
   /* Responsive narrow window */
   @container (max-width: 720px) {
     :scope {

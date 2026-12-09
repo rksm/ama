@@ -67,28 +67,115 @@ afterAll(async () => {
   await session.stop();
 }, 30_000);
 
-test("opens from the Routines overview via button and T, and q returns to the Ledger", async () => {
-  await load(`${base}routines`);
-  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+test("overview shows top-left list, top-right log book, and bottom timeline with toggles, focus stepping, and full-page expand", async () => {
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width: 1400,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  try {
+    await load(`${base}routines`);
+    await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+    await until(
+      `document.querySelectorAll("${TL}.embedded .tl-lane").length > 0`,
+    );
 
-  // Open via mode-line button
-  await js(
-    `document.querySelector('${LEDGER} [data-command="show-timeline"]').click()`,
-  );
-  await until(`document.querySelectorAll("${TL} .tl-lane").length > 0`);
-  expect(await js<string>("location.pathname")).toBe("/routines/timeline");
-  await shot("timeline-wide", 1280, 900);
-  await shot("timeline-narrow", 680, 900);
+    // Verify 3-pane geometry: list (top-left), log book (top-right), timeline (bottom)
+    const geom = await js<{
+      list: DOMRect;
+      log: DOMRect;
+      tl: DOMRect;
+    }>(`({
+      list: document.querySelector("${LEDGER}").getBoundingClientRect().toJSON(),
+      log: document.querySelector(".routines-log").getBoundingClientRect().toJSON(),
+      tl: document.querySelector("${TL}.embedded").getBoundingClientRect().toJSON(),
+    })`);
+    expect(geom.log.left).toBeGreaterThan(geom.list.left);
+    expect(geom.tl.top).toBeGreaterThanOrEqual(geom.list.bottom - 2);
+    expect(geom.tl.top).toBeGreaterThanOrEqual(geom.log.bottom - 2);
+    expect(geom.tl.width).toBeGreaterThan(geom.list.width);
 
-  // Return to Ledger with q
-  await press("q");
-  await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
-  expect(await js<string>("location.pathname")).toBe("/routines");
+    // s-n moves focus from top-left list to bottom timeline; s-p returns to list
+    await press("s-n");
+    expect(
+      await js<boolean>(
+        `!document.querySelector("${TL}.embedded").classList.contains("inactive-part")`,
+      ),
+    ).toBe(true);
+    await press("s-p");
+    expect(
+      await js<boolean>(
+        `!document.querySelector("${LEDGER}").classList.contains("inactive-part")`,
+      ),
+    ).toBe(true);
 
-  // Open again via keyboard shortcut T
-  await press("T");
-  await until(`document.querySelectorAll("${TL} .tl-lane").length > 0`);
-  expect(await js<string>("location.pathname")).toBe("/routines/timeline");
+    // Toggle log book off (t b) -> top-left list expands across top while bottom timeline stays visible
+    await press("t b");
+    expect(
+      await js<boolean>(`document.querySelector(".routines-log").hidden`),
+    ).toBe(true);
+    expect(
+      await js<string>(
+        `document.querySelector("${LEDGER} #toggle-log").getAttribute("aria-pressed")`,
+      ),
+    ).toBe("false");
+    expect(
+      await js<boolean>(`document.querySelector("${TL}.embedded").hidden`),
+    ).toBe(false);
+
+    // Toggle timeline off (t i) -> bottom timeline hides, and both pane toggles persist across reload
+    await press("t i");
+    expect(
+      await js<boolean>(`document.querySelector("${TL}.embedded").hidden`),
+    ).toBe(true);
+    await js("window.old = true; location.reload()");
+    await until(
+      `!window.old && document.querySelectorAll("${LEDGER} #rows .routine").length > 0`,
+    );
+    expect(
+      await js<boolean>(`document.querySelector(".routines-log").hidden`),
+    ).toBe(true);
+    expect(
+      await js<boolean>(`document.querySelector("${TL}.embedded").hidden`),
+    ).toBe(true);
+
+    // Re-enable both via mode-line toggle buttons
+    await js(`document.querySelector("${LEDGER} #toggle-log").click()`);
+    await js(`document.querySelector("${LEDGER} #toggle-timeline").click()`);
+    await until(
+      `document.querySelectorAll("${TL}.embedded .tl-lane").length > 0`,
+    );
+    expect(
+      await js<boolean>(`document.querySelector(".routines-log").hidden`),
+    ).toBe(false);
+    expect(
+      await js<boolean>(`document.querySelector("${TL}.embedded").hidden`),
+    ).toBe(false);
+
+    // Expand embedded timeline to standalone /routines/timeline via "full" button
+    await js(
+      `document.querySelector("${TL}.embedded #expand-timeline").click()`,
+    );
+    await until(
+      `location.pathname === "/routines/timeline" && document.querySelectorAll("${TL}:not(.embedded) .tl-lane").length > 0`,
+    );
+    await shot("timeline-wide", 1280, 900);
+    await shot("timeline-narrow", 680, 900);
+
+    // Return to Ledger with q
+    await press("q");
+    await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
+    expect(await js<string>("location.pathname")).toBe("/routines");
+
+    // Open full-page timeline again via keyboard shortcut T
+    await press("T");
+    await until(
+      `location.pathname === "/routines/timeline" && document.querySelectorAll("${TL}:not(.embedded) .tl-lane").length > 0`,
+    );
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
 });
 
 test("renders past runs, non-run watch activations, status bands, and future triggers with layer and zoom controls", async () => {

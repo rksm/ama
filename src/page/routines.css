@@ -15,7 +15,22 @@
   display: flex;
   overflow: hidden;
 }
-.routines-page > .part {
+.routines-page.routines-overview {
+  flex-direction: column;
+}
+.routines-top {
+  display: flex;
+  flex: 3 1 0;
+  min-height: min(160px, 40%);
+  min-width: 0;
+  overflow: hidden;
+}
+.routines-page.no-timeline > .routines-top {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.routines-page > .part,
+.routines-top > .part {
   flex: 2 1 0;
   min-width: 120px;
   min-height: 0;
@@ -25,35 +40,62 @@
 /* An item that the keys select scrolls into view above the echo area,
    which floats over the part's bottom, in main's padding. The padding at
    the top, the sticky head's height, is routines-log.ts's. */
-.routines-page > .part {
+.routines-page > .part,
+.routines-top > .part {
   scroll-padding-bottom: 48px;
 }
-.routines-page > .part:first-child {
+.routines-page > .part:first-child,
+.routines-top > .part:first-child {
   min-width: 480px;
 }
-.routines-page > .routines-log {
+.routines-top.no-log > .part:first-child {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.routines-page > .routines-log,
+.routines-top > .routines-log {
   flex-grow: 3;
 }
-.routines-page > .part-divider {
+.routines-page > .part-divider,
+.routines-top > .part-divider {
   position: relative;
   flex: none;
   margin-right: -3px;
 }
+.routines-page > .bottom-divider {
+  margin-right: 0;
+  margin-bottom: -3px;
+}
+.routines-page > .routines-timeline.embedded {
+  flex: 2 1 0;
+  min-width: 0;
+  min-height: min(160px, 35%);
+  overflow: hidden;
+  scroll-padding-bottom: 0;
+}
+.routines-page .part[hidden],
+.routines-page .part-divider[hidden] {
+  display: none;
+}
 @container (max-width: 1099px) {
-  .routines-page {
+  .routines-page:not(.routines-overview),
+  .routines-top {
     flex-direction: column;
   }
   .routines-page > .part,
-  .routines-page > .part:first-child {
+  .routines-page > .part:first-child,
+  .routines-top > .part,
+  .routines-top > .part:first-child {
     min-width: 0;
     min-height: min(120px, 40%);
   }
-  .routines-page > .part-divider {
+  .routines-page > .part-divider,
+  .routines-top > .part-divider {
     margin-right: 0;
     margin-bottom: -3px;
   }
 }
-.routines-page > .inactive-part {
+.routines-page .inactive-part {
   --selected-bar: var(--dim);
 }
 
