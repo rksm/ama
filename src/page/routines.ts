@@ -288,7 +288,7 @@ export function openRoutines(
     };
 
     const noViews = () =>
-      echo("Only an opened routine has views: RET opens one");
+      echo("Only an opened routine has sections: RET opens one");
     const screen = () =>
       root.clientHeight -
       (root.querySelector<HTMLElement>(".top")?.offsetHeight ?? 0);
@@ -307,8 +307,9 @@ export function openRoutines(
       },
       recenter: () => recenter(),
       "open-routine": withRoutine((view) => go(root, routineAddress(view))),
-      "toggle-fold": () => echo("Only an opened routine's events fold"),
-      "toggle-fold-all": () => echo("Only an opened routine's events fold"),
+      "toggle-fold": () =>
+        echo("Only an opened routine's sections and events fold"),
+      "toggle-fold-all": () => echo("Only an opened routine's sections fold"),
       "toggle-event-lines": () => echo("Only an opened routine's events fold"),
       "view-overview": noViews,
       "view-runs": noViews,

@@ -160,10 +160,10 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
   expect(await text(`${LEDGER} #rows .routine .state`)).toBe("on");
   expect(await text(`${LEDGER} #rows .routine .trial`)).toBe("trial");
 
-  // The log book follows the cursor: the routine's turn-on and its quiet check.
+  // The log book shows every routine: errand's turn-on and its quiet check.
   await press("n");
   await until(
-    `document.querySelector("${LOG} #scope")?.textContent === "local/errand"`,
+    `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
   );
   expect(await text(`${LOG} #rows`)).toContain("Turned errand on, on trial.");
   expect(await text(`${LOG} #rows`)).toContain("1 check");

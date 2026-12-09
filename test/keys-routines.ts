@@ -1825,7 +1825,7 @@ test("an opened routine's sections fold by TAB, S-TAB, and a click, stay folded 
   await until(`document.querySelector(".window.active ${LEDGER}")`);
   await press("2");
   await until(
-    `document.getElementById("echo").textContent.includes("Only an opened routine has views")`,
+    `document.getElementById("echo").textContent.includes("Only an opened routine has sections")`,
   );
 });
 
