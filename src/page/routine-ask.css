@@ -252,6 +252,7 @@ textarea.ask-field {
 .ask-keys {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px 2ch;
   margin: 0;
   padding: 4px 8px;
@@ -261,6 +262,20 @@ textarea.ask-field {
 }
 .ask-keys kbd {
   font-size: 11px;
+}
+/* A key that takes, starts, or leaves is a button too (.modal button in
+   style.css), for a mouse and a touch. */
+#routine-ask .ask-keys button {
+  min-height: 24px;
+  font: inherit;
+}
+/* A choice's TAB, beside the row that a click takes. */
+#routine-ask .ask-list button.tab {
+  flex: none;
+  align-self: center;
+  min-height: 24px;
+  font: 12px / 18px var(--mono);
+  color: var(--dim);
 }
 
 @media (max-width: 700px) {
@@ -275,5 +290,9 @@ textarea.ask-field {
   .ask-list li,
   .ask-trail button {
     min-height: 32px;
+  }
+  #routine-ask .ask-keys button,
+  #routine-ask .ask-list button.tab {
+    min-height: 40px;
   }
 }
