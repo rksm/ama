@@ -1,43 +1,67 @@
-// The guard of D11: the hook that asks before a command that names
-// SANDBOX.yaml, run as Claude Code runs it (exec form, the tool's input on
-// stdin). Whether Claude Code asks then is step 8's live check.
+// A routine's keeper starts in its harness's mode that asks nothing (yolo)
+// with no guard, regardless of the profile's own permission mode.
 
 import { expect, test } from "bun:test";
-import { sandboxAsks } from "./keeper.ts";
+import { keeperStartOptions } from "./keeper.ts";
 
-test("the keeper's hook asks for a command that names SANDBOX.yaml, and only then", async () => {
-  const guard = sandboxAsks("/r");
-  expect(guard.settings?.permissions?.ask).toEqual(["Edit(//r/SANDBOX.yaml)"]);
-  const [hook] = guard.settings?.hooks?.PreToolUse?.[0]?.hooks ?? [];
-  if (hook?.type !== "command") throw new Error("no command hook");
-  const run = async (command: string, env?: Record<string, string>) => {
-    const sh = Bun.which(hook.command) ?? hook.command;
-    const child = Bun.spawn([sh, ...(hook.args ?? [])], {
-      ...(env && { env }),
-      stdin: new TextEncoder().encode(
-        JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
-      ),
-      stdout: "pipe",
+test("keepers start in each harness's yolo mode with no guard", () => {
+  const choice = { profile: "custom", model: "opus", effort: "high" };
+
+  expect(
+    keeperStartOptions(
+      "/r/mail",
+      "mail-keeper",
+      "mail keeper",
+      choice,
+      "claude",
+    ),
+  ).toEqual({
+    id: "mail-keeper",
+    name: "mail keeper",
+    folder: "/r/mail",
+    profile: "custom",
+    workspace: "routines",
+    model: "opus",
+    effort: "high",
+    "permission-mode": "bypassPermissions",
+  });
+
+  expect(
+    keeperStartOptions(
+      "/r/mail",
+      "mail-keeper",
+      "mail keeper",
+      choice,
+      "codex",
+    ),
+  ).toEqual({
+    id: "mail-keeper",
+    name: "mail keeper",
+    folder: "/r/mail",
+    profile: "custom",
+    workspace: "routines",
+    model: "opus",
+    effort: "high",
+    "permission-mode": "full-access",
+  });
+
+  // Pi, Antigravity (--dangerously-skip-permissions), and the fake harness have
+  // no permission modes and never ask.
+  for (const harness of ["pi", "antigravity", "fake"] as const) {
+    const opts = keeperStartOptions(
+      "/r/mail",
+      null,
+      "mail correction",
+      { profile: harness, model: null, effort: null },
+      harness,
+    );
+    expect(opts).toEqual({
+      name: "mail correction",
+      folder: "/r/mail",
+      profile: harness,
+      workspace: "routines",
     });
-    const [out, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      child.exited,
-    ]);
-    return { out, code };
-  };
-  const asks = { hookSpecificOutput: { permissionDecision: "ask" } };
-  for (const command of [
-    "echo 'x: {}' >> ../SANDBOX.yaml",
-    // The name in a variable.
-    `f=SANDBOX; echo 'x: {}' >> "../$f.yaml"`,
-  ]) {
-    const { out, code } = await run(command);
-    expect(code).toBe(0);
-    expect(JSON.parse(out)).toMatchObject(asks);
+    expect(opts).not.toHaveProperty("permission-mode");
+    expect(opts).not.toHaveProperty("guard");
   }
-  expect(await run("echo note >> notes/a.txt")).toEqual({ out: "", code: 0 });
-  // A grep that cannot run fails the hook, which then blocks the command.
-  expect((await run("echo x >> ../SANDBOX.yaml", { PATH: "/none" })).code).toBe(
-    1,
-  );
 });

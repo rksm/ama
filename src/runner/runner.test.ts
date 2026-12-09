@@ -1961,7 +1961,7 @@ test("a harness switch refuses what it cannot switch", async () => {
 test("an agent with a guard, even without a sandbox, does not switch away from Claude Code", async () => {
   const conversation = claudeConversation("fake-a", crypto.randomUUID());
   await claudeTranscript(root, "fake-a", conversation.value);
-  // As the keeper's guard of D11: rules only.
+  // As an unsandboxed routine run's guard: rules and limits only.
   const guard = {
     sandbox: null,
     settings: { permissions: { ask: ["Edit(//r/SANDBOX.yaml)"] } },

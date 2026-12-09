@@ -239,6 +239,18 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
     return answer;
   };
   const canUseTool: CanUseTool = async (tool, input, context) => {
+    // In bypassPermissions, Claude Code still calls canUseTool for built-in
+    // safety checks (such as compound `cd … && rm -rf …/*`), besides
+    // AskUserQuestion and ExitPlanMode. Without a sandboxed guard, auto-allow
+    // those permission prompts so bypassPermissions asks nothing.
+    if (
+      known.permissionMode === CLAUDE_MODE_ASKS_NOTHING &&
+      !guard?.sandbox &&
+      tool !== "AskUserQuestion" &&
+      tool !== "ExitPlanMode"
+    ) {
+      return { behavior: "allow", updatedInput: input };
+    }
     const asked = askOf(tool, input, context);
     if (!asked) {
       onEvent({
@@ -256,6 +268,14 @@ export async function startClaude(options: AdapterOptions): Promise<Adapter> {
       (answers) => {
         const reply = asked.reply(answers);
         reason = reply.next ?? null;
+        if (reply.result.behavior === "allow") {
+          const switched = reply.result.updatedPermissions?.find(
+            (p) => p.type === "setMode",
+          );
+          if (switched?.type === "setMode") {
+            report({ permissionMode: switched.mode });
+          }
+        }
         return reply.result;
       },
       STOP,
@@ -1292,8 +1312,7 @@ const LOGIN = [
 ];
 
 /**
- * The query's options for a routine's run (ROUTINES.org, "The sandbox"), or
- * for an agent that edits a routine (D11): the
+ * The query's options for a routine's run (ROUTINES.org, "The sandbox"): the
  * sandbox, the settings in the flag layer, which no settings file can
  * loosen, and the SDK's limits (F5). A sandboxed run reads no settings file
  * and no MCP server: the profile's config folder can allow every command
