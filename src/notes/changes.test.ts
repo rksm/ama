@@ -16,6 +16,7 @@ import {
   addNote,
   deleteNote,
   editNote,
+  eraseNote,
   type Folder,
   giveId,
   markDone,
@@ -752,6 +753,17 @@ describe("a delete", () => {
       "Child",
       "Keep",
     ]);
+  });
+
+  test("an erase cuts the subtree out without a copy, also in trash.org", async () => {
+    putOld("trash.org", "* Old\n** Child\n* Keep\n");
+    const result = await eraseNote(
+      folder,
+      "trash.org",
+      placeOf("trash.org", "Old"),
+    );
+    expect(result.kind).toBe("done");
+    expect(text("trash.org")).toBe("* Keep\n");
   });
 
   test("a note in trash.org is refused", async () => {

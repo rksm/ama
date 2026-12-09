@@ -24,7 +24,9 @@
 // The document (notes-document.ts) shows the file rendered, with a cursor
 // in its text. Its headings are the tree's rows: in the tree the document
 // follows the selected row, and in the document the tree follows the
-// cursor. A heading's commands act on that one selection, and the changes
+// cursor. The document's folds hold for the tree too: a heading that a fold
+// hides has no row, and TAB and S-TAB in the tree fold the document. A
+// heading's commands act on that one selection, and the changes
 // go to the server (POST /api/org/note, /api/org/file). The page goes on
 // with the texts of each answer, since the stream brings them only later.
 // A link that the document follows gets a history entry of its own, so the
@@ -41,7 +43,12 @@
 
 import type { Change } from "../server/state.ts";
 import { errorMessage } from "../shared/errors.ts";
-import { DEFAULT_TODO, type Org, parseOrg } from "../shared/org.ts";
+import {
+  DEFAULT_TODO,
+  type HeadingMove,
+  type Org,
+  parseOrg,
+} from "../shared/org.ts";
 import { ticked } from "../shared/org-edit.ts";
 import { noteOfLink } from "../view/agent-links.ts";
 import {
@@ -55,7 +62,6 @@ import {
   readOrgFilters,
 } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
-import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type BufferHandle,
   followLink,
@@ -71,6 +77,7 @@ import {
 import { bindReferences, esc } from "./html.ts";
 import {
   checkedCount,
+  checkedNonNegative,
   echo,
   openLink,
   type Run,
@@ -110,7 +117,7 @@ import {
   type Taken,
 } from "./org-change.ts";
 import { type OutlineCommand, runOutline } from "./org-editor.ts";
-import { pickOption } from "./palette.ts";
+import { openPalette, pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -474,6 +481,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       },
       onBox: (at) => tick(at),
       onMenu: (anchor) => headingMenu(anchor),
+      onFolds: foldsChanged,
       saved: startPlace === start.place ? start.place?.text : undefined,
       signal: viewSignal,
     });
@@ -554,14 +562,22 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
                 : files.get(path)?.org;
           if (!org) continue;
           const names = headingNames(org);
-          for (const [n, heading] of org.headings.entries())
+          // The document's folds hide rows of its file, but not of its edit.
+          const hidden =
+            !found && path === shownFile && path !== edit.path()
+              ? doc.hiddenKeys()
+              : null;
+          for (const [n, heading] of org.headings.entries()) {
+            const key = rowKey({ file: path, heading: names[n] ?? "" });
+            if (hidden?.has(key)) continue;
             out.push({
               kind: "heading",
-              key: rowKey({ file: path, heading: names[n] ?? "" }),
+              key,
               depth: depth + heading.level,
               path,
               heading,
             });
+          }
         }
       };
       walk("", 0);
@@ -918,6 +934,26 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       render();
     }
 
+    /**
+     * A fold of the document changed: the tree shows the headings that
+     * show, and a selected row that went gives the selection to the
+     * heading that holds it.
+     */
+    function foldsChanged(): void {
+      // Before the tree changes, which else selects the row after it.
+      const next = new Set(treeRows().map((r) => r.key));
+      const at = rows.findIndex((r) => r.key === chosen);
+      const row = rows[at];
+      if (row && !next.has(row.key)) {
+        // Above a hidden row, the first row that shows with less depth holds it.
+        const holder = rows.findLast(
+          (r, n) => n < at && r.depth < row.depth && next.has(r.key),
+        );
+        if (holder) keys.select(holder.key, true);
+      }
+      render();
+    }
+
     /** → and TAB: opens the selected folder or file. */
     function openRow(): void {
       const row = selectedRow();
@@ -1037,7 +1073,8 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       });
     }
 
-    async function deleteHeading(): Promise<void> {
+    /** k: the heading into trash.org, or with `erase` (C-u k) out for good. */
+    async function deleteHeading(erase = false): Promise<void> {
       const found = chosenHeading();
       if (!found) return;
       const { key, file, heading } = found;
@@ -1047,8 +1084,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const yes = await askDelete(
         { title: heading.title, file: file.path, below },
         viewSignal,
+        erase,
       );
-      if (yes) void changeHeading(key, { action: "delete" });
+      if (yes) void changeHeading(key, { action: erase ? "erase" : "delete" });
     }
 
     function toSource(): void {
@@ -1106,7 +1144,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         ),
         item("Tags…", "note-labels", editTags),
         item("Move…", "move-note", moveHeading),
-        item("Delete…", "delete-note", deleteHeading),
+        item("Delete…", "delete-note", () => deleteHeading()),
         {
           ...item("Go to its block", "note-source", toSource),
           disabled: !found.heading.tie,
@@ -1125,6 +1163,61 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       const box = edit.text()?.box;
       const why = box && runOutline(box, command, todo());
       if (why) say(why);
+    }
+
+    /**
+     * n, p, and org's moves between headings (C-c C-n, C-c C-p, C-c C-f,
+     * C-c C-b, and C-c C-u): in the edit, or else in the document. From the
+     * tree, as M-x runs them, the document takes the keys first.
+     */
+    function goHeading(move: HeadingMove, count: number | undefined): void {
+      if (!count) return;
+      if (pane === "tree") intoDocument();
+      const moved =
+        edit.path() !== null
+          ? edit.moveHeading(move, count)
+          : doc.moveHeading(move, count);
+      if (!moved) say(move === "up" ? "No parent heading" : "No heading there");
+    }
+
+    /**
+     * M-j: the file's headings in the palette, each by its outline path, as
+     * his helm-org-in-buffer-headings. A pick goes to the heading, in the
+     * edit or in the document. The palette starts on the cursor's heading.
+     * From the tree, as M-x runs it, the document takes the keys first.
+     */
+    function jumpToHeading(): void {
+      const inEdit = edit.path() !== null;
+      const org = inEdit ? edit.current() : place && files.get(place.file)?.org;
+      if (!org?.headings.length) {
+        say("The file has no headings");
+        return;
+      }
+      if (pane === "tree") intoDocument();
+      // A parent comes before its children, so its path is there first.
+      const paths: string[] = [];
+      for (const h of org.headings)
+        paths.push(
+          h.parent === null ? h.title : `${paths[h.parent]} / ${h.title}`,
+        );
+      const pos = (inEdit ? edit.cursorPos() : doc.cursorPos()) ?? 0;
+      openPalette(
+        org.headings.map((h, i) => ({
+          label: paths[i] ?? h.title,
+          chip: h.todo ? { text: h.todo } : undefined,
+          run: () =>
+            inEdit ? edit.goToHeading(h.start) : doc.goToHeading(h.start),
+        })),
+        "Go to a heading",
+        {
+          start: Math.max(
+            0,
+            org.headings.findLastIndex((h) => h.start <= pos),
+          ),
+          resume: jumpToHeading,
+          signal: viewSignal,
+        },
+      );
     }
 
     /** C-c C-w: moves the heading to another file, or under another heading (D30). */
@@ -1206,14 +1299,27 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         if (pane === "tree") keys.moveSelection("last-row");
         else docEl.scrollTop = docEl.scrollHeight;
       },
-      "open-row": openRow,
+      // TAB on a heading's row folds it, as in the document.
+      "open-row": () =>
+        selectedRow()?.kind === "heading" ? doc.fold() : openRow(),
       "close-row": closeRow,
       "into-document": intoDocument,
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
       "page-up": (arg) => scrollScreen(-1, arg),
-      "next-heading": (arg) => doc.stepHeading(checkedCount(arg) ?? 0),
-      "previous-heading": (arg) => doc.stepHeading(-(checkedCount(arg) ?? 0)),
+      "next-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "next-visible-heading": (arg) => goHeading("visible", checkedCount(arg)),
+      "previous-visible-heading": (arg) =>
+        goHeading("visible", -(checkedCount(arg) ?? 0)),
+      "forward-heading-same-level": (arg) =>
+        goHeading("level", checkedCount(arg)),
+      "backward-heading-same-level": (arg) =>
+        goHeading("level", -(checkedCount(arg) ?? 0)),
+      "up-heading": (arg) =>
+        goHeading("up", checkedNonNegative(arg, "up-heading")),
+      "jump-to-heading": jumpToHeading,
       "fold-heading": () => doc.fold(),
       "cycle-folds": () => doc.cycle(),
       "follow-link": () => {
@@ -1232,7 +1338,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       },
       "toggle-note-done": toggleDone,
       "note-labels": editTags,
-      "delete-note": () => void deleteHeading(),
+      "delete-note": (arg) => void deleteHeading(hasPrefixArg(arg)),
       "note-source": toSource,
       "copy-note-link": () => void copyLink(),
       "open-in-emacs": (arg) => void toEmacs(arg),
@@ -1299,7 +1405,6 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
           has: () => pane === "document" && edit.path() === null,
         },
         placeState: () => ({ text: doc.point.save() }),
-        dialogKey: confirmDialogKey,
         // s-f from the tree goes into the document, and s-b back.
         stepPart: (direction) => {
           if (direction === "right" && pane === "tree") intoDocument();

@@ -18,6 +18,11 @@
 // A single-select question starts with its first option picked, the one
 // that the agent recommends most often, so RET after RET takes them.
 //
+// On the conversation page, the current question is a block of the page's
+// text too, with the key "question", so the page's cursor reads and selects
+// in it (point.ts). The rows keep their keys, and RET in the text comes back
+// to the row of the option under the cursor (focus).
+//
 // Claude's questions get a "Chat about this" button too, as Claude's dialog
 // has, which hands the question back to the agent without an answer.
 //
@@ -71,8 +76,12 @@ export interface QuestionForm {
   show(question: Asked): void;
   /** Shows no question. */
   clear(): void;
-  /** Puts the focus on the current question's pick, or its first row. */
-  focus(): void;
+  /**
+   * Puts the focus on the current question's pick, or its first row. With
+   * `at` in an option's text, it goes to that option's row instead, and
+   * picks it in a single-select question, as Up and Down do.
+   */
+  focus(at?: Node | null): void;
   /** Turns the Submit button off while an answer is on its way, and after. */
   setSent(sent: boolean): void;
   /** The answers that the form holds, as its fields. */
@@ -90,6 +99,8 @@ export function createQuestionForm(options: {
   say: (text: string) => void;
   /** Learns of each answer that Robert picks or types. */
   changed: () => void;
+  /** Learns of each change of the question that shows, whose page is a block of the conversation page. */
+  shown?: () => void;
   /** The conversation's machine, for bare `ama:<id>` links in plan text. */
   machine?: () => string | undefined;
 }): QuestionForm {
@@ -148,13 +159,21 @@ export function createQuestionForm(options: {
     });
     const last = index === (question?.questions.length ?? 0) - 1;
     nextButton().textContent = last ? "Submit" : "Next question";
+    options.shown?.();
   }
 
-  function focus(): void {
+  function focus(at?: Node | null): void {
+    const all = rows();
+    const element = at instanceof Element ? at : at?.parentElement;
+    const under = element?.closest(".option");
+    const row = all.find((row) => row.closest(".option") === under);
+    if (row) {
+      focusRow(row);
+      return;
+    }
     const picked = pages()
       [current]?.querySelector("input.pick:checked")
       ?.closest(".option");
-    const all = rows();
     (all.find((row) => row.closest(".option") === picked) ?? all[0])?.focus();
   }
 
@@ -187,7 +206,11 @@ export function createQuestionForm(options: {
     const all = rows();
     const at = all.indexOf(document.activeElement as HTMLInputElement);
     const row = all[Math.min(Math.max(at + step, 0), all.length - 1)];
-    if (!row) return;
+    if (row) focusRow(row);
+  }
+
+  /** Puts the focus on a row, and in a single-select question picks it. */
+  function focusRow(row: HTMLInputElement): void {
     row.focus();
     const pick = row
       .closest(".option")
@@ -353,7 +376,7 @@ export function createQuestionForm(options: {
         const link = q.url
           ? `<p class="question-link"><a href="${esc(q.url)}" target="_blank" rel="noopener noreferrer">${esc(q.url)}</a></p>`
           : "";
-        return `<div class="question-page" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}">${text}${link}${cards.join("")}</div>`;
+        return `<div class="question-page" data-key="question" role="group" aria-label="${esc(q.header || `Question ${i + 1}`)}">${text}${link}${cards.join("")}</div>`;
       });
       node.innerHTML = `
         <div class="panel-row question-head">
@@ -394,6 +417,7 @@ export function createQuestionForm(options: {
       question = null;
       clearInterval(countdown);
       node.replaceChildren();
+      options.shown?.();
     },
     focus,
     setSent(sent) {

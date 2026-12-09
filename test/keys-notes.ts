@@ -588,6 +588,53 @@ test("TAB folds the heading at the cursor, its children, or all of it, and S-TAB
   expect(await showsText()).toBe(true);
 });
 
+test("the tree hides the headings that the document's folds hide, and TAB and S-TAB in the tree fold the document", async () => {
+  const RELAY = "h:journal.org::*The relay";
+  const fold = () => js<string>(`${section(KILN)}.dataset.fold`);
+  const cycle = () =>
+    js<string>(`document.querySelector("#doc .org-file").dataset.cycle`);
+  const hasRelay = async (on: boolean) =>
+    waitFor(
+      async () => (await rows()).includes(RELAY) === on,
+      `the relay's row ${on ? "shown" : "hidden"}`,
+    );
+  // In the document: TAB folds Kiln, and its child's row goes.
+  await press("TAB");
+  await hasRelay(false);
+  await press("TAB");
+  await hasRelay(true);
+  await press("TAB");
+  expect(await fold()).toBe("open");
+  // In the tree, on the relay's row: S-TAB's Overview hides the row, and
+  // the selection goes to Kiln, which holds it.
+  await press("u");
+  await waitFor(async () => (await selected())[0] === KILN, "the tree at Kiln");
+  await press("n");
+  await waitFor(async () => (await selected())[0] === RELAY, "the relay");
+  await press("S-TAB");
+  expect(await cycle()).toBe("overview");
+  await hasRelay(false);
+  await waitFor(async () => (await selected())[0] === KILN, "back at Kiln");
+  await press("S-TAB");
+  expect(await cycle()).toBe("contents");
+  await hasRelay(true);
+  await press("S-TAB");
+  expect(await cycle()).toBe("all");
+  // TAB on Kiln's row folds it in the document, as there.
+  await press("TAB");
+  expect(await fold()).toBe("folded");
+  await hasRelay(false);
+  await press("TAB");
+  expect(await fold()).toBe("children");
+  await hasRelay(true);
+  await press("TAB");
+  expect(await fold()).toBe("open");
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+});
+
 test("n and p step through the headings in the document, and the tree follows", async () => {
   await press("n");
   await untilShows("h:journal.org::*The relay", "The relay");
@@ -597,6 +644,60 @@ test("n and p step through the headings in the document, and the tree follows", 
   await press("C-n p");
   await untilShows(LINKS, "Links");
   await press("p p");
+  await untilShows(KILN, "TODOKiln timer");
+});
+
+test("org's moves go between the headings in the document: C-c C-f and C-c C-b at the same level, C-c C-u up, and C-c C-n and C-c C-p past folds", async () => {
+  const RELAY = "h:journal.org::*The relay";
+  const PLAIN = "h:journal.org::*Plain heading";
+  await untilShows(KILN, "TODOKiln timer");
+  await press("C-c C-f");
+  await untilShows(LINKS, "Links");
+  await press("C-c C-f");
+  await untilShows(PLAIN, "Plain heading");
+  await press("C-c C-f");
+  expect(await echoText()).toBe("No heading there");
+  await press("C-u 2 C-c C-b");
+  await untilShows(KILN, "TODOKiln timer");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "TODO Kiln timer"));
+  await press("C-c C-n");
+  await untilShows(RELAY, "The relay");
+  // C-c C-p from inside a heading's text goes to its line first.
+  await putCursor("It clicks", 3);
+  await press("C-c C-p");
+  await untilShows(RELAY, "The relay");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
+  await press("C-c C-u");
+  await untilShows(KILN, "TODOKiln timer");
+  await press("C-c C-u");
+  expect(await echoText()).toBe("No parent heading");
+  // A folded Kiln timer hides the relay, and C-c C-n passes it by.
+  await press("TAB");
+  await press("C-c C-n");
+  await untilShows(LINKS, "Links");
+  await press("C-c C-p");
+  await untilShows(KILN, "TODOKiln timer");
+  // M-j lists the headings by their outline paths, and its pick opens the
+  // fold that hides the relay.
+  await press("C-c C-f");
+  await untilShows(LINKS, "Links");
+  await press("M-j");
+  await until(`document.getElementById("palette").open`);
+  expect(await paletteLabels()).toEqual([
+    "Kiln timer",
+    "Kiln timer / The relay",
+    "Links",
+    "Plain heading",
+  ]);
+  expect(await text("#palette-list li[aria-selected='true'] .label")).toBe(
+    "Links",
+  );
+  await type("relay");
+  await press("RET");
+  await untilShows(RELAY, "The relay");
+  expect(await js<string>(`${section(KILN)}.dataset.fold`)).toBe("open");
+  expect(await cursor()).toBe(await sourceAt("journal.org", "The relay"));
+  await press("p");
   await untilShows(KILN, "TODOKiln timer");
 });
 
@@ -1426,6 +1527,58 @@ test("the outline keys change a heading's level, move its subtree, and start a h
   expect(await prevented("M-<left>")).toBe(false);
 });
 
+test("org's moves and M-j go between the headings in the edit, and the tree follows", async () => {
+  await placeCursor("It clicks twice", 3);
+  await press("e");
+  await untilEditing(true);
+  const atLine = async () => {
+    const value = await fieldValue();
+    const at = await fieldCursor();
+    return value.slice(at, value.indexOf("\n", at));
+  };
+  await press("C-c C-p");
+  expect(await atLine()).toBe("** The relay");
+  await press("C-c C-u");
+  expect(await atLine()).toStartWith("* TODO Kiln log");
+  await press("C-c C-f");
+  expect(await atLine()).toBe("* Glaze tests");
+  await press("C-u 2 C-c C-b");
+  expect(await atLine()).toBe("* Preface");
+  await press("C-c C-b");
+  expect(await echoText()).toBe("No heading there");
+  await press("C-u 2 C-c C-n");
+  expect(await atLine()).toBe("** The relay");
+  // A heading typed just now counts at once, before the pause parses it.
+  // From the end of a heading's line, C-c C-p goes to the heading before.
+  await press("C-e");
+  await insert("\n*** Fresh");
+  await press("C-c C-p");
+  expect(await atLine()).toBe("** The relay");
+  await press("C-c C-n");
+  expect(await atLine()).toBe("*** Fresh");
+  await press("C-c C-u");
+  expect(await atLine()).toBe("** The relay");
+  // M-j starts on the cursor's heading, and its pick puts the text cursor
+  // on the heading's line, where the edit keeps the keys.
+  await press("M-j");
+  await until(`document.getElementById("palette").open`);
+  expect(await text("#palette-list li[aria-selected='true'] .label")).toBe(
+    "Kiln log / The relay",
+  );
+  expect(await paletteLabels()).toContain("Kiln log / The relay / Fresh");
+  await type("last");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  expect(await atLine()).toBe("* Last heading");
+  expect(await js<boolean>(`document.activeElement === ${FIELD}`)).toBe(true);
+  await waitFor(
+    async () => (await selectedRow()) === "h:edit.org::*Last heading",
+    "the tree at the last heading",
+  );
+  await press("C-c C-k");
+  await untilEditing(false);
+});
+
 test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {
   const before = await disk("edit.org");
   await placeCursor("Slow cooling", 4);
@@ -2052,4 +2205,26 @@ test("into the edit and back far down the long file keeps the cursor's character
   await untilEditing(false);
   await untilCursor(moved);
   expect(Math.abs((await docTop()) - top)).toBeLessThan(4);
+});
+
+test("C-u k erases a heading for good after the dialog's question, also in trash.org", async () => {
+  const links = "h:trash.org::*Links";
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "trash.org", heading: "*Links" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(links)}`);
+  await press("C-u k");
+  await until(`!!document.querySelector("dialog.confirm[open]")`);
+  expect(await text("dialog.confirm[open] [data-question]")).toBe(
+    "Erase this heading for good?",
+  );
+  await press("y");
+  await waitFor(
+    async () => !(await disk("trash.org")).includes("* Links"),
+    "the heading gone from trash.org",
+  );
+  await until(`!${section(links)}`);
 });

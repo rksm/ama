@@ -175,7 +175,7 @@ The rules of a file:
 - The quote of a new note is an org quote block with the marked text as plain text. A note on a whole block or on a conversation has no quote.
 - A file's ~#+TODO:~ lines name its TODO words. A file without such a line has the words of =config.yaml='s ~notes.todo-words~ (D47). A heading with a done word is a done note (D50). The done box sets ~DONE~, or the file's last done word when the file has no ~DONE~. Clearing it sets the file's first open word, and no word in a file without an open one.
 - A label is a tag (D50). An org tag takes letters, digits, and =_=, =@=, =#=, =%=, so a hyphen becomes =_=. A note also has the tags of its parents and of its file's ~#+FILETAGS~, as in org. The picker changes only the heading's own tags.
-- A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. Its notes show beside no conversation and in no list of the palette.
+- A delete appends the subtree to =trash.org=, at the first level (D31). The trash is a notes file like the others, which Robert reads and empties himself. =C-u k= erases a heading for good, without a copy in =trash.org=, after a question of its own (Robert's pick of 2026-12-09), also a heading of =trash.org=. Its notes show beside no conversation and in no list of the palette.
 - A file whose name holds =.sync-conflict-= is no notes file (F14). The tree lists it as a problem, so that its notes show nowhere twice.
 - ama makes =inbox.org=, =trash.org=, and =agents/<project>/ama.org= when it first needs them. It makes no other file (D30). A new note or a move into another file that is not there is refused.
 - The default file of a new note on a conversation (D7) is the file that holds the conversation's newest note: the one with the newest ~CREATED~ (D51). A note without that property counts as older than each note with one. Without a note on the conversation, the file is =inbox.org=.
@@ -228,6 +228,7 @@ The page as step 3 built it, where the mockup and the lists above left a choice:
 - The buffer shares the tree and the parsed texts of the files that a view showed. Each window keeps its own file and heading, its open folders and files, the part with the keys, and an open edit, also across a reload.
 - The tree's headings come from the page's own parse of an open file's text, so the tree shows an edit's headings at a pause in the typing, 300 ms.
 - =TAB= cycles a heading: open, folded, its children, open. =S-TAB= cycles the file: All, Overview, Contents.
+- The document's folds hold for the tree too (Robert's pick of 2026-12-09): a heading that a fold hides has no row in the tree, and a selected row that a fold hides gives the selection to the heading that holds it. In the tree, =TAB= on a heading's row and =S-TAB= fold the document as there. During an edit, and with a filter, the tree shows all headings.
 - =RET= or a click follows a note's link, an agent link, a link to another site with ~http~, ~https~, or ~mailto~, a ~file:~ link to a file of the notes folder, and ~[[*A heading]]~ in the same file. The echo area names a link that the page does not follow.
 - A followed link in =/notes= gets its own entry in the browser's history (F45), so Back comes back to the note that held it.
 - During an edit, a row of the same file in the tree moves the editor's cursor to its heading. A row of another file, and each command of a heading, is refused with a word on how the edit ends.
@@ -427,7 +428,7 @@ Kept from today's notes, which Robert was not asked about:
 |-----+------|
 | =x=, =C-c C-t= | mark the note done, or open again |
 | =l=, =C-c C-q= | edit the note's tags in the label picker |
-| =k=, =C-c C-d= | delete the note, after the dialog's question |
+| =k=, =C-c C-d= | delete the note, after the dialog's question. With =C-u=: erase it for good |
 | =n=, =p= | the next and the previous note or heading |
 | =M-.= | from a note to its block |
 | =w l=, =w <=, =w >= | copy the note's link, copy a quote of it, put the quote into the prompt box |
@@ -445,6 +446,28 @@ New (D46):
 | =C-c C-e= | convert the region or the text between org and Markdown (D43) |
 
 Outside an edit, =C-c C-k= stops an agent's turn, and =M-←= and =M-→= are Back and Forward. In an edit, the edit's keys come first.
+
+Picked by Robert on 2026-12-09: more of org's keys, in the rendered document and in the edit alike. In the document, a change of the structure or of a heading's words writes the file at once, as =x= and =C-c C-w= do. In the edit, it changes the text until =C-c C-c=. The rows that say "Built" work in the document and in the edit, and the others are not built yet. The tree has none of the moves and not =M-j=: there =n=, =p=, and =←= move its rows.
+
+| Key | Does |
+|-----+------|
+| =C-c C-n=, =C-c C-p= | the next or the previous heading that shows. Built |
+| =C-c C-f=, =C-c C-b= | the next or the previous heading at the same level, up to the parent's end. Built |
+| =C-c C-u= | up to the parent heading. Built |
+| =M-j= | pick a heading of the file in the palette, by its outline path, and go there, as his ~helm-org-in-buffer-headings~. In the document, the folds that hide it open. Built |
+| =M-←=, =M-→= | promote or demote the heading. In the document only on a heading's line: elsewhere they stay Back and Forward |
+| =M-S-←=, =M-S-→= | promote or demote the subtree |
+| =M-↑=, =M-↓= | move the subtree, also in the document |
+| =M-RET=, =C-RET= | a new heading, and one after the subtree |
+| =M-S-RET=, =C-S-RET= | the same two with a TODO word |
+| =C-c C-x C-w=, =C-c C-x M-w=, =C-c C-x C-y= | cut, copy, and paste a subtree |
+| =C-c *= | turn a line into a heading, or a heading into a line |
+| =S-←=, =S-→= | on a heading's line: the file's TODO words in turn. Elsewhere they select as now |
+| =S-↑=, =S-↓=, =C-c ,= | on a heading's line: raise or lower the priority, and set it. Elsewhere =S-↑= and =S-↓= scroll as now |
+| =C-c C-s=, =C-c C-d= | SCHEDULED and DEADLINE. =C-c C-d= no longer deletes: =k= and =C-u k= do |
+| =C-c .=, =C-c != | an active and an inactive timestamp |
+
+Not picked: the visibility keys (=C-u C-u TAB=, =C-c C-k=, narrowing, =C-c C-r=), =C-c C-j=, =C-c ^=, archive, and =C-c #=.
 
 ** What ends
 

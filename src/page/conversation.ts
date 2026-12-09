@@ -175,7 +175,7 @@ import {
   cancelCleanup,
   closeDialogKey,
 } from "./close-dialog.ts";
-import { askConfirm, confirmDialogKey } from "./confirm-dialog.ts";
+import { askConfirm } from "./confirm-dialog.ts";
 import { branchCommands } from "./conversation-branches.ts";
 import {
   type DockManual,
@@ -252,7 +252,7 @@ import { closeMenu, type MenuItem, menuAnchor, showMenu } from "./menu.ts";
 import { createMergeBox } from "./merge-box.ts";
 import { movePlace } from "./notes-places.ts";
 import { openActions, openPalette } from "./palette.ts";
-import { notePin } from "./pin-note.ts";
+import { notePins } from "./pin-note.ts";
 import {
   createPinBox,
   firstWords,
@@ -3972,9 +3972,10 @@ export function openConversation(
       }),
       side: true,
       forkSide: () => forkAgent(),
-      // The side chat's blocks follow the conversation's in the selection.
-      // Before the first page, the page's render reads them with its blocks.
-      sideRendered: () => {
+      // The side chat's blocks and the question form's question follow the
+      // conversation's in the selection. Before the first page, the page's
+      // render reads them with its blocks.
+      blocksChanged: () => {
         scheduleFitDock();
         if (!keysRegistered || !container.querySelector(BLOCKS)) return;
         updateSelection();
@@ -4007,7 +4008,7 @@ export function openConversation(
             },
             action: (what, address) => {
               if (what === "go-to") void goToPinned(address);
-              else if (what === "note") notePinned(address, false);
+              else if (what === "note") notePinned([address], false);
               else
                 void changePin("unpin", address).then((ok) => {
                   if (ok) echo("Unpinned");
@@ -4527,21 +4528,21 @@ export function openConversation(
 
     /**
      * C-x r N, the pin box's "note", and C-x r l's "Write a note": a note
-     * from the pinned block `address` (pin-note.ts). With `ask`, the picker
-     * of the file comes first.
+     * from each pinned block of `addresses` (pin-note.ts). With `ask`, the
+     * picker of the file comes first.
      */
-    function notePinned(address: string, ask: boolean): void {
-      const block = pinnedBlock(address);
-      if (!block) {
-        echo("The pinned block is not loaded yet");
-        return;
+    function notePinned(addresses: string[], ask: boolean): void {
+      const pins = [];
+      for (const block of addresses) {
+        const item = pinnedBlock(block);
+        if (!item) {
+          echo("The pinned block is not loaded yet");
+          return;
+        }
+        const name = agentPins().find((p) => p.block === block)?.name ?? null;
+        pins.push({ machine, agentId: pane, block, name, item });
       }
-      const name = agentPins().find((p) => p.block === address)?.name ?? null;
-      void notePin(
-        { agent: `${machine}:${pane}`, address, name, block },
-        ask,
-        signal,
-      );
+      void notePins(pins, ask, signal);
     }
 
     /** C-x r N: a note from the selected block when it is pinned, or else from the pin box's pin. */
@@ -4552,13 +4553,14 @@ export function openConversation(
       const address = agentPins().some((p) => p.block === selected)
         ? selected
         : pinBox?.current();
-      if (address) notePinned(address, ask);
+      if (address) notePinned([address], ask);
       else echo("No pins. C-x r m pins the selected block");
     }
 
     /**
      * C-x r l: the pins, to show one in the box, go to it, rename it, unpin
-     * it, or write a note from it, starting on the pin that the box shows.
+     * them, or write notes from them, starting on the pin that the box
+     * shows. Unpin and Write a note run on all marked pins.
      * With `ask` (C-u), the note's file picker comes first.
      */
     function listPins(ask: boolean): void {
@@ -4607,7 +4609,11 @@ export function openConversation(
           },
           {
             label: "Write a note",
-            run: ([e]) => e && notePinned(e.block, ask),
+            run: (chosen) =>
+              notePinned(
+                chosen.map((e) => e.block),
+                ask,
+              ),
           },
         ],
         // The list starts on the pin that the box shows.
@@ -5285,8 +5291,11 @@ export function openConversation(
     const PIN_BLOCK = "#dock .pin-block";
     /** The side chat's blocks: its questions with their answers (side.ts). */
     const SIDE_BLOCKS = "#dock .side-exchange";
-    /** The blocks that the selection and the cursor in a block's text move over: the pin box's and the side chat's follow the conversation's, in the dock's order. */
-    const ITEMS = `${BLOCKS}, ${PIN_BLOCK}, ${SIDE_BLOCKS}`;
+    /** The question form's question that shows, while the agent is blocked (question-form.ts). */
+    const QUESTION_BLOCK =
+      "#dock .question-form:not([hidden]) .question-page.current";
+    /** The blocks that the selection and the cursor in a block's text move over: the pin box's, the question form's, and the side chat's follow the conversation's, in the dock's order. */
+    const ITEMS = `${BLOCKS}, ${PIN_BLOCK}, ${QUESTION_BLOCK}, ${SIDE_BLOCKS}`;
 
     /** The side chat's question and answer with the key `key`, if it is a block of the side chat. */
     function sideBlock(key = selectedItem()?.key): SideExchange | undefined {
@@ -5959,7 +5968,9 @@ export function openConversation(
         ? "pins"
         : block.closest(".side-box")
           ? "side"
-          : "conversation";
+          : block.closest(".question-form")
+            ? "question"
+            : "conversation";
     }
 
     /**
@@ -6007,14 +6018,17 @@ export function openConversation(
      * scrolls it: the conversation's reading area, or for a side block the
      * side chat's box, which scrolls by itself below its sticky head, and for
      * the pin box's block the pin box, which scrolls by itself above its
-     * sticky line.
+     * sticky line, and for the question form's question the form's pages,
+     * which scroll by themselves.
      */
     function partArea(block: HTMLElement | null): {
       top: number;
       bottom: number;
       scroller: HTMLElement;
     } {
-      const box = block?.closest<HTMLElement>(".side-box, .pin-box");
+      const box = block?.closest<HTMLElement>(
+        ".side-box, .pin-box, .question-pages",
+      );
       if (!box) return { ...readingArea(), scroller: view };
       const head = box.querySelector(".side-head");
       const line = box.querySelector(".pin-line");
@@ -6067,8 +6081,9 @@ export function openConversation(
       // The point in a note's text has the keys meanwhile.
       block: () => (cards.active() ? null : selectedBlock()),
       has: () => !cards.active(),
-      // The block editor has its own text field.
-      skip: ".margin, .card-box, .text-editor",
+      // The block editor has its own text field. An option's number is no
+      // text of the question.
+      skip: ".margin, .card-box, .text-editor, .option-key",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
@@ -7037,7 +7052,9 @@ export function openConversation(
             ":scope.branch-line a.branch-chip, :scope.merge-divider a.branch-chip",
           );
         if (link) link.click();
-        else agentPanel.focus();
+        // In the question form's text, the form's focus goes to the option
+        // under the cursor.
+        else agentPanel.focus(document.getSelection()?.focusNode);
       },
       "agent-link-other-window": () => {
         const link = linkAtCursor();
@@ -7328,7 +7345,7 @@ export function openConversation(
             return true;
           },
         }),
-        // The Rewind, Close, Switch, and note's Delete dialogs: y confirms,
+        // The Rewind, Close, and Switch dialogs: y confirms,
         // n and C-g cancel, as ESC does. The Fork dialog: C-g cancels.
         dialogKey: (name) => {
           if (!rewindDialog.open)
@@ -7336,8 +7353,7 @@ export function openConversation(
               envrcDialogKey(name) ||
               forkDialogKey(name) ||
               closeDialogKey(name) ||
-              switchDialogKey(name) ||
-              confirmDialogKey(name)
+              switchDialogKey(name)
             );
           const answer =
             name === "y"

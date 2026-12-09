@@ -90,6 +90,12 @@ export interface Point {
   recenter(): boolean;
   /** Puts the point at a place in the selected block's text, and brings it into view. */
   put(place: Place): void;
+  /**
+   * Puts the point at the start of an element's text in a block, or where
+   * the element has none, at the end of the text before it, and selects
+   * that block: the keys leave a row of the question form for its text so.
+   */
+  enterAt(element: Element): void;
   /** Puts the point, or its region, back where save() found it, as M-, after M-. does. */
   restoreTo(saved: TextSelection): void;
   /**
@@ -674,6 +680,15 @@ export function createPoint(options: {
         scroller.scrollTop += box.bottom - bottom + MARGIN;
     }
     return moved || before !== block;
+  }
+
+  function put(place: Place): void {
+    const selection = document.getSelection();
+    if (!selection) return;
+    pending = undefined;
+    selection.collapse(...place);
+    marked = false;
+    settle();
   }
 
   /** Puts the point at a place, and with an active mark or selected text selects up to it. */
@@ -1827,13 +1842,13 @@ export function createPoint(options: {
       return true;
     },
     recenter,
-    put(place) {
-      const selection = document.getSelection();
-      if (!selection) return;
-      pending = undefined;
-      selection.collapse(...place);
-      marked = false;
-      settle();
+    put,
+    enterAt(element) {
+      const [next] = texts(element, "forward");
+      const [before] = texts(element, "backward");
+      if (next && element.contains(next)) put(edgeOf(next, "backward"));
+      else if (before) put(edgeOf(before, "forward"));
+      else if (next) put(edgeOf(next, "backward"));
     },
     restoreTo(saved) {
       pending = saved;

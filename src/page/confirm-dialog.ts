@@ -1,8 +1,9 @@
 // A question before a change that is not easy to undo, such as the delete
 // of a heading on the notes page: what it asks, the thing that it names, a
 // line about it, and the button that does it. Cancel has the focus, y
-// answers yes, and n, C-g, and ESC no (confirmDialogKey). This module adds
-// the dialog to the page once, so no buffer holds its markup.
+// answers yes, and n, C-g, and ESC no (confirmDialogKey, which keyboard.ts
+// runs on every page). This module adds the dialog to the page once, so no
+// buffer holds its markup.
 
 const dialog = document.createElement("dialog");
 dialog.className = "modal confirm";

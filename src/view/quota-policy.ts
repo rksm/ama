@@ -129,6 +129,19 @@ export const POLICY_TIERS: readonly PolicyTierInfo[] = [
   },
 ];
 
+/**
+ * Manual override priorities, highest first: the five tiers plus +3 and −3
+ * to place one account above or below a tied tier.
+ */
+export const OVERRIDE_PRIORITIES: readonly {
+  priority: number;
+  label: string;
+}[] = [
+  { priority: 3, label: "Above +2" },
+  ...POLICY_TIERS.map(({ priority, label }) => ({ priority, label })),
+  { priority: -3, label: "Below −2" },
+];
+
 export interface PolicyConstraintInfo {
   id: string;
   title: string;
@@ -207,7 +220,7 @@ export interface ShortWindowSummary {
  * it (BRIEF.org, "Manual overrides").
  */
 export interface PolicyOverride {
-  /** One of the tiers' priorities, from -2 to +2. */
+  /** Priority from -3 to +3 (the tiers' -2 to +2, plus +3/-3 to untie an account). */
   priority: number;
   /** The account's weekly reset when he set it, in ms, or null for an account without one: then it lasts until he removes it. */
   until: number | null;

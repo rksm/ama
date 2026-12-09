@@ -37,6 +37,7 @@ import {
 import type { Place } from "./buffers.ts";
 import { backdropDismiss, outsideBox, type Point } from "./clicks.ts";
 import { buildMxEntries, pageTableName } from "./commands.ts";
+import { confirmDialogKey } from "./confirm-dialog.ts";
 import {
   type Caret,
   type Carets,
@@ -254,12 +255,15 @@ export interface KeyPage<T extends Table> {
    * from one into the other (run): a forward move that returns EDGE goes on
    * at the box's start, and a backward move at the box's start, or C-p on
    * its first line, goes on from the text's end (`fromPanel`, with the
-   * move's command).
+   * move's command). Where the question form's question is a part of the
+   * text, a command of the cursor on a row of the form starts at the row's
+   * text (`enterAt`, see leaveRow).
    */
   point?: {
     commands: Record<string, (arg?: PrefixArg) => unknown>;
     drop(): boolean;
     fromPanel(command: string, count?: number): void;
+    enterAt?(element: Element): void;
   };
   /**
    * The page's texts that one search goes through, in the page's order, as
@@ -822,6 +826,7 @@ const active = (): Registered | undefined =>
  * dialog that it opens. A command that the page lacks does nothing.
  */
 function run(page: Registered, command: string, arg?: PrefixArg): unknown {
+  leaveRow(page, command);
   const point =
     isTextField(document.activeElement) || topModalDialog()
       ? undefined
@@ -837,6 +842,39 @@ function run(page: Registered, command: string, arg?: PrefixArg): unknown {
   const edge = edgeOf(result);
   if (edge) enterBox(page, edge.command || name, edge.remaining);
   return result;
+}
+
+/** The commands besides the cursor's own that work in the page's text, and so leave a row of the question form (leaveRow). */
+const TEXT_COMMANDS = new Set([
+  "isearch-forward",
+  "isearch-backward",
+  "avy-goto-char-timer",
+  "avy-goto-char-2-above",
+  "avy-goto-char-2-below",
+]);
+
+/**
+ * On a row of the question form, where the form's question is a part of
+ * the page's text: a command of the page's cursor, a search, or avy takes
+ * the keys from the row to the text, and starts at the row's option. The
+ * rows keep their own keys, such as the arrows, which the form takes before
+ * they come here. M-w stays on the row, so it copies the text that the
+ * mouse selected.
+ */
+function leaveRow(page: Registered, command: string): void {
+  const row = document.activeElement;
+  const point = page.page.point;
+  if (
+    !point?.enterAt ||
+    contexts()[0] !== "question" ||
+    isCursorTextField(row) ||
+    !(row instanceof HTMLElement) ||
+    command === "kill-ring-save" ||
+    !(command in point.commands || TEXT_COMMANDS.has(command))
+  )
+    return;
+  row.blur();
+  point.enterAt(row.closest(".option") ?? row);
 }
 
 /**
@@ -3435,16 +3473,8 @@ const editing: Record<
   "goto-window-top-center-down": onCursor(({ field }) =>
     gotoWindowLineField(field, "down"),
   ),
-  "open-line": (arg) => {
-    const field = document.activeElement;
-    if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
-    const n = checkedNonNegative(arg, "open-line");
-    if (n === undefined || n === 0) return;
-    const point = pointOf(field);
-    field.setSelectionRange(point, point);
-    document.execCommand("insertText", false, "\n".repeat(n));
-    field.setSelectionRange(point, point);
-  },
+  "open-line": (arg) => openText("\n", "open-line", arg),
+  "open-space": (arg) => openText(" ", "open-space", arg),
   // With selected text, deletes that first; negative count deletes backward.
   "delete-char": onCursor((at, arg) => {
     const n = checkedCount(arg);
@@ -4707,7 +4737,10 @@ function modalKey(dialog: Element, name: string): boolean {
       ? paletteKey(name)
       : dialog === help
         ? helpKey(name)
-        : staleDialogKey(name) || (active()?.page.dialogKey?.(name) ?? false);
+        : staleDialogKey(name) ||
+          // The confirm dialog asks on every page, so its keys hold on every page.
+          confirmDialogKey(name) ||
+          (active()?.page.dialogKey?.(name) ?? false);
   if (took) {
     commandCount++;
     return true;
@@ -5068,6 +5101,18 @@ function listChord(e: KeyboardEvent, name: string, page: Registered): boolean {
  * inner scroller only after a real click inside it.
  * A screen is 87.5 % of the root's height, Chrome's own step.
  */
+/** Inserts N copies of `text` after the cursor and keeps the cursor before them, as C-o does with newlines. */
+function openText(text: string, command: string, arg?: PrefixArg) {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLTextAreaElement) || field.readOnly) return PASS;
+  const n = checkedNonNegative(arg, command);
+  if (n === undefined || n === 0) return;
+  const point = pointOf(field);
+  field.setSelectionRange(point, point);
+  document.execCommand("insertText", false, text.repeat(n));
+  field.setSelectionRange(point, point);
+}
+
 const scrollStep =
   (dir: 1 | -1) =>
   (root: HTMLElement, arg?: PrefixArg): void => {

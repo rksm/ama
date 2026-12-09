@@ -1821,6 +1821,54 @@ test("M-w copies selected text from an interactive prompt, and C-y/M-y/C-w work 
   await until(`document.querySelector("${form}").hidden`);
 });
 
+test("the question form's text is text of the page: a cursor move leaves a row for it, and RET comes back to the option under the cursor", async () => {
+  const form = "#dock .question-form";
+  const pick = (n: number) => `${form} .current input.pick[value="${n}"]`;
+  /** The text of the option or the question that holds the page's cursor. */
+  const at = () =>
+    js<string>(`(() => {
+      const { focusNode } = document.getSelection();
+      const parent = focusNode?.parentElement;
+      return parent?.closest(".option-label, .question-text")?.textContent ?? "";
+    })()`);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("RET");
+  await type("ask choice");
+  await press("C-c C-c");
+  await until(`!document.querySelector("${form}").hidden`);
+  await waitFor(() => isFocused(pick(0)), "the focus on the first option");
+  // The arrows stay with the rows, and pick in a single-select question.
+  await press("<down>");
+  expect(await isFocused(pick(1))).toBe(true);
+  // A move of the cursor leaves the row, and starts at its option's text.
+  await press("C-f");
+  expect(await isFocused(`${form} input`)).toBe(false);
+  expect(await at()).toBe("Blue");
+  expect(await js<number>(`document.getSelection().focusOffset`)).toBe(1);
+  expect(
+    await js<boolean>(
+      `document.querySelector("${form} .question-page.current").classList.contains("selected")`,
+    ),
+  ).toBe(true);
+  // There the keys select and copy, and the arrows move the cursor too.
+  await press("C-a C-SPC C-e M-w");
+  await untilClipboard("Blue");
+  await press("<up>");
+  expect(await at()).toBe("Red");
+  await press("C-p");
+  expect(await at()).toBe("Which color?");
+  // RET in an option's text goes back to its row, and picks it.
+  await press("C-n RET");
+  await waitFor(() => isFocused(pick(0)), "the focus on the first option");
+  expect(
+    await js<boolean>(
+      `document.querySelector(${JSON.stringify(pick(0))}).checked`,
+    ),
+  ).toBe(true);
+  await press("RET");
+  await until(`document.querySelector("${form}").hidden`);
+});
+
 test("C-c f, as F, with an open side chat forks with its questions as the first prompt and closes it, and C-c B closes a side chat", async () => {
   const answers = () => count("#dock .side-a");
   const sideShown = () =>

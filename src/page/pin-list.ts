@@ -2,22 +2,22 @@
 // all buffers: the palette lists the pins of every open and closed agent,
 // the newest block first, as GET /api/pins answers them. Open, its first
 // action, shows the agent's conversation at the pinned block in the active
-// window, Unpin takes the pin off, and Write a note writes a note from the
-// pinned block (pin-note.ts). The frame opens it for C-x r L.
+// window, Unpin takes the pins off, and Write a note writes a note from
+// each pinned block (pin-note.ts). Both run on all marked pins. The frame
+// opens it for C-x r L.
 
 import type { LineEntries } from "../server/conversation.ts";
 import { errorMessage } from "../shared/errors.ts";
 import { closedApiPath } from "../view/closed.ts";
-import type { Pin, PinEntryJson, PinsJson } from "../view/pins.ts";
+import type { PinEntryJson, PinsJson } from "../view/pins.ts";
 import { when } from "../view/view.ts";
 import { agentAddress } from "./agent-links.ts";
-import { agentUrl, getJson, postJson } from "./agent-panel.ts";
-import { blockAt } from "./blocks.ts";
+import { agentUrl, getJson } from "./agent-panel.ts";
+import { blockAt, type ItemBlock } from "./blocks.ts";
 import { line } from "./buffer-menu.ts";
 import { echo } from "./keyboard.ts";
 import { openActions } from "./palette.ts";
-import { notePin } from "./pin-note.ts";
-import { notifyPins } from "./pins.ts";
+import { notePins, unpin } from "./pin-note.ts";
 
 /**
  * Opens the list of all pins, and calls `show` with the address of the
@@ -68,11 +68,7 @@ export async function openPinList(
           void (async () => {
             for (const { pin } of chosen) {
               try {
-                const { pins } = await postJson<{ pins: Pin[] }>(
-                  `/api/agents/${encodeURIComponent(pin.machine)}/${encodeURIComponent(pin.agentId)}/pins`,
-                  { action: "unpin", block: pin.block },
-                );
-                notifyPins(`${pin.machine}/${pin.agentId}`, pins);
+                await unpin(pin);
                 echo("Unpinned");
               } catch (err) {
                 echo(`Unpinning failed: ${errorMessage(err)}`);
@@ -83,33 +79,43 @@ export async function openPinList(
       },
       {
         label: "Write a note",
-        run: ([entry]) => entry && void notePinOf(entry.pin, ask),
+        run: (chosen) =>
+          void notePinsOf(
+            chosen.map((e) => e.pin),
+            ask,
+          ),
       },
     ],
     { resume },
   );
 }
 
-/** A note from the pin of the list: its block comes from its line, also a closed agent's. */
-async function notePinOf(pin: PinEntryJson, ask: boolean): Promise<void> {
-  const { machine, agentId, block: address } = pin;
-  const action = `entry?at=${Number(address.split(".")[0])}`;
-  let entries: LineEntries["entries"];
-  try {
-    ({ entries } = await getJson<LineEntries>(
-      pin.closed
-        ? closedApiPath(machine, agentId, action)
-        : agentUrl(machine, agentId, action),
-    ));
-  } catch (err) {
-    echo(`Reading the pinned block failed: ${errorMessage(err)}`);
-    return;
+/**
+ * Notes from pins of the list: each block comes from its line, also a
+ * closed agent's. When one block went, no note is written, and the echo
+ * area says which.
+ */
+async function notePinsOf(pins: PinEntryJson[], ask: boolean): Promise<void> {
+  const found: (PinEntryJson & { item: ItemBlock })[] = [];
+  for (const pin of pins) {
+    const { machine, agentId, block: address } = pin;
+    const action = `entry?at=${Number(address.split(".")[0])}`;
+    let entries: LineEntries["entries"];
+    try {
+      ({ entries } = await getJson<LineEntries>(
+        pin.closed
+          ? closedApiPath(machine, agentId, action)
+          : agentUrl(machine, agentId, action),
+      ));
+    } catch (err) {
+      return echo(`Reading the pinned block failed: ${errorMessage(err)}`);
+    }
+    const item = blockAt(entries, address);
+    if (!item)
+      return echo(
+        `The pinned block of ${pin.name ?? pin.title ?? "a pin"} is no longer there`,
+      );
+    found.push({ ...pin, item });
   }
-  const block = blockAt(entries, address);
-  if (!block) return echo("The pinned block is no longer there");
-  await notePin(
-    { agent: `${machine}:${agentId}`, address, name: pin.name, block },
-    ask,
-    new AbortController().signal,
-  );
+  await notePins(found, ask, new AbortController().signal);
 }

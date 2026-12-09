@@ -1236,6 +1236,11 @@ export const EDITING = {
       keys: ["C-o"],
     },
     {
+      name: "open-space",
+      label: "Insert space after cursor",
+      keys: ["S-SPC"],
+    },
+    {
       name: "delete-char",
       label: "Delete character after cursor",
       keys: ["C-d"],
@@ -1827,6 +1832,41 @@ export const OUTLINE = [
     name: "insert-heading",
     label: "Start a new heading at the level of the cursor's heading",
     keys: ["M-RET"],
+  },
+] as const;
+
+/**
+ * Org's moves between headings (headingMove in src/shared/org.ts), and M-j,
+ * his helm-org-in-buffer-headings, on the notes page: the document and its
+ * edit bind them. The tree does not, where n, p, and u move its rows.
+ */
+const HEADING_MOVES = [
+  {
+    name: "next-visible-heading",
+    label: "Next heading that shows",
+    keys: ["C-c C-n"],
+  },
+  {
+    name: "previous-visible-heading",
+    label:
+      "Previous heading that shows, or the line of the heading at the cursor",
+    keys: ["C-c C-p"],
+  },
+  {
+    name: "forward-heading-same-level",
+    label: "Next heading at the same level, up to the parent's end",
+    keys: ["C-c C-f"],
+  },
+  {
+    name: "backward-heading-same-level",
+    label: "Previous heading at the same level, up to the parent's start",
+    keys: ["C-c C-b"],
+  },
+  { name: "up-heading", label: "Up to the parent heading", keys: ["C-c C-u"] },
+  {
+    name: "jump-to-heading",
+    label: "Pick a heading of the file, by its outline path, and go there",
+    keys: ["M-j"],
   },
 ] as const;
 
@@ -3192,6 +3232,7 @@ export const NOTES = [
         keys: ["C-c C-k"],
       },
       ...OUTLINE,
+      ...HEADING_MOVES,
     ],
   },
   {
@@ -3227,12 +3268,6 @@ export const NOTES = [
         keys: ["TAB"],
       },
       {
-        name: "cycle-folds",
-        label:
-          "Show the file's top headings, all its headings, or all of it, in turn",
-        keys: ["S-TAB"],
-      },
-      {
         name: "follow-link",
         label:
           "Follow the link at the cursor. The browser's Back comes back here",
@@ -3243,6 +3278,7 @@ export const NOTES = [
         label: "Tick the box of the task at the cursor's line, or clear it",
         keys: ["C-c C-c"],
       },
+      ...HEADING_MOVES,
     ],
   },
   {
@@ -3271,8 +3307,15 @@ export const NOTES = [
       },
       {
         name: "open-row",
-        label: "Open the folder or the file, to show what it holds (also →)",
+        label:
+          "Open the folder or the file, to show what it holds (also →), or fold the heading as the document's TAB does",
         keys: ["TAB"],
+      },
+      {
+        name: "cycle-folds",
+        label:
+          "Show the file's top headings, all its headings, or all of it, in turn, in the document and the tree",
+        keys: ["S-TAB"],
       },
       {
         name: "close-row",
@@ -3339,7 +3382,8 @@ export const NOTES = [
       },
       {
         name: "delete-note",
-        label: "Move the heading into trash.org, after a question",
+        label:
+          "Move the heading into trash.org, after a question. With C-u: erase it for good",
         keys: ["k", "C-c C-d"],
       },
       MOVE_NOTE,
@@ -4090,13 +4134,13 @@ export function digitOf(key: string): number | undefined {
 /**
  * Whether a key types a character in a text field: SPC or a printable
  * character, without C-, M-, and s-. A named key such as RET or PgDn types
- * none, so a section that applies in text fields may bind it.
+ * none, and neither does S-SPC, which inserts a space after the cursor, so a
+ * section that applies in text fields may bind them.
  */
 export function typesText(key: string): boolean {
-  const bare = key.replace(/^S-/, "");
   return (
-    bare === "SPC" ||
-    ([...bare].length === 1 && !Object.values(NAMED).includes(bare))
+    key === "SPC" ||
+    ([...key].length === 1 && !Object.values(NAMED).includes(key))
   );
 }
 

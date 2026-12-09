@@ -4429,6 +4429,11 @@ test("prefix arguments repeat self-insert, edits, kills, moves, multi-cursor, pa
   await press("C-2 C-o");
   expect(await value()).toBe("a\n\nb");
   expect(await cursor()).toBe(1);
+  await write("ab");
+  await js(`${box}.setSelectionRange(1, 1)`);
+  await press("S-SPC");
+  expect(await value()).toBe("a b");
+  expect(await cursor()).toBe(1);
   await write("- item");
   await js(`${box}.setSelectionRange(6, 6)`);
   await press("C-2 C-j");

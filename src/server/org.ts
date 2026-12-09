@@ -18,6 +18,7 @@ import {
   addNote,
   deleteNote,
   editNote,
+  eraseNote,
   type Folder,
   giveId,
   INBOX,
@@ -527,6 +528,8 @@ async function changeRoute(
       return answer(await moveNote(folder, file, heading, change.to));
     case "delete":
       return answer(await deleteNote(folder, file, heading, new Date()));
+    case "erase":
+      return answer(await eraseNote(folder, file, heading));
     case "id":
       return answer(await giveId(folder, file, heading));
   }

@@ -1551,8 +1551,11 @@ a.work:focus-visible {
   content: "✓";
   color: var(--done);
 }
-/* Its own height limit, so the conversation page's panel leaves room for the conversation. */
+/* Its own height limit, so the conversation page's panel leaves room for the
+   conversation. Positioned, so the cursor in the question's text scrolls with
+   it (point.ts). */
 .question-pages {
+  position: relative;
   display: grid;
   max-height: var(--pane-max, 50cqh);
   overflow-y: auto;
@@ -1564,6 +1567,12 @@ a.work:focus-visible {
 }
 .question-page.current {
   visibility: visible;
+}
+/* The conversation page selects the question as a block of its text, but
+   the form keeps its own look: the cursor shows where the keys are. */
+.question-page.selected {
+  background-image: none;
+  box-shadow: none;
 }
 /* A dialog read from the screen keeps its lines, such as a command's. */
 .question-text,
@@ -1709,6 +1718,7 @@ a.work:focus-visible {
 }
 .option-key {
   flex: none;
+  user-select: none;
   margin-top: 2px;
   padding: 0 0.4ch;
   font: 13px / 20px var(--mono);
