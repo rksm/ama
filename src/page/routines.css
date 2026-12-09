@@ -771,6 +771,21 @@
     display: block;
     margin-top: 4px;
   }
+  /* An entry's text shows 6 lines, and "more…" the rest (markLong). */
+  .entry .body {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .entry .body:not(.open) {
+    max-height: 6lh;
+    overflow: hidden;
+  }
+  .entry .body.clipped {
+    mask-image: linear-gradient(to bottom, #000 65%, transparent);
+  }
+  .entry .more {
+    margin-top: 2px;
+  }
 }
 
 /* A narrow opened routine: a setup row's name sits over its value, and

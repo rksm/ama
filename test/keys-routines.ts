@@ -751,6 +751,41 @@ test("each move of the log book's selection shows the whole entry under its head
   }
 });
 
+test("a long entry of the log book shows its first 6 lines, and more…, a click or TAB, shows it whole, less again", async () => {
+  await routinesPage();
+  const entry = `[...document.querySelectorAll("${LOG} #rows .entry")].find((e) => e.textContent.includes("wrote a script to sort"))`;
+  const body = `${entry}.querySelector(".body")`;
+  const button = () =>
+    js<string>(`${entry}.querySelector("[data-act=more]")?.textContent ?? ""`);
+  const height = () => js<number>(`${body}.clientHeight`);
+  expect(await button()).toBe("more…");
+  expect(await height()).toBeLessThanOrEqual(6 * 21 + 1);
+  // A short entry gets no button.
+  expect(
+    await js<boolean>(
+      `!![...document.querySelectorAll("${LOG} #rows .entry")].find((e) => e.textContent.includes("is this your bike?")).querySelector("[data-act=more]")`,
+    ),
+  ).toBe(false);
+  // The entry's top under the log book's head, for the screenshots.
+  await js(`(() => {
+    const part = document.querySelector("${LOG}");
+    const head = part.querySelector(".top").getBoundingClientRect().bottom;
+    part.scrollTop += ${entry}.getBoundingClientRect().top - head - 40;
+  })()`);
+  await shot("log-long-clipped", 1400, 1000);
+  await js(`${entry}.querySelector("[data-act=more]").click()`);
+  await until(`${body}.classList.contains("open")`);
+  expect(await button()).toBe("less");
+  expect(await height()).toBeGreaterThan(6 * 21 + 1);
+  await shot("log-long-open", 1400, 1000);
+  // The click selected the entry and gave the log book the keys: TAB folds it.
+  await press("TAB");
+  await until(`!${body}.classList.contains("open")`);
+  expect(await button()).toBe("more…");
+  await press("TAB");
+  await until(`${body}.classList.contains("open")`);
+});
+
 test("/ in the log book filters its entries by every word, the head counts them, RET leaves the field, ESC empties it, × clears it, and a reload keeps it", async () => {
   await setWidth(900);
   try {
@@ -1615,7 +1650,7 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
   // entry, which carries its diff, as the older tidy's entry does.
   const ran = `${changes}:not(:has(b))`;
   // The tidy's entry is bold too, but names no files.
-  const learned = `${changes}:has(b):has(.txt > code)`;
+  const learned = `${changes}:has(b):has(.body > code)`;
   const mark = (row: string) => text(`${row} .fold`);
   const shows = (row: string) =>
     `!!document.querySelector("${row} .diff .hljs-addition")`;

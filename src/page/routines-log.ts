@@ -33,6 +33,10 @@
 // shown; the diff of a run's or a keeper's commit starts folded, and the
 // first show fetches it, which the view keeps.
 //
+// An entry's text shows at most 6 lines. A longer one, such as a message
+// that quotes a script, gets "more…", which shows it whole, and then
+// "less"; TAB does the same on an entry without a diff.
+//
 // /routines/log, the log book's old address, which messages, the run
 // pages, the browser's history, and saved layouts name, opens the Ledger
 // with the log book's keys (routines.ts).
@@ -366,6 +370,8 @@ function mountLogBook(
    * one that the log book fetches does not.
    */
   const folds = new Map<string, boolean>();
+  /** The entries whose long text shows whole ("more…"), by key, while the view lives. */
+  const opened = new Set<string>();
   /** The diffs that the view fetched, by "<routine> <commit>": a commit's diff never changes. */
   const diffs = new Map<string, Fetched>();
   /** The diffs' highlighted HTML, by their text: every render shows them again, and highlight.js is slow on a long one. */
@@ -500,6 +506,7 @@ function mountLogBook(
     rows.innerHTML =
       html ||
       `<p class="empty">${lines.length && kept.filter.trim() ? `No entry matches “${esc(kept.filter.trim())}”.` : scope !== null && !one ? `No routine ${esc(scope)}.` : "Nothing in the log book yet."}</p>`;
+    markLong();
     updateSelection();
     // A filter hides entries, which stay unread until it goes.
     if (!kept.filter.trim()) markRead(shown);
@@ -530,7 +537,7 @@ function mountLogBook(
           null)
         : null;
     const cost = spent === null ? "" : dollars(spent);
-    return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt">${foldMark(line)}${textOf(entry, view)}${diffHtml(line)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
+    return `<div class="entry k-${entry.kind}${waiting ? " waits" : ""}" role="listitem" data-key="${esc(line.key)}"><span class="t">${esc(clock(entry.at, now))}</span><span class="mark">${mark}</span><span class="who">${esc(who)}</span><span class="txt"><span class="body${opened.has(line.key) ? " open" : ""}">${foldMark(line)}${textOf(entry, view)}</span>${diffHtml(line)}${segs ? `<span class="segs">${segs}</span>` : ""}</span><span class="cost">${cost}</span></div>`;
   }
 
   /** The diff of an entry: the text that it carries, the commit whose diff the log book fetches, or none. */
@@ -854,6 +861,42 @@ function mountLogBook(
     startFetches();
   }
 
+  /**
+   * Gives each entry whose text overflows its 6 lines "more…", and each
+   * opened one "less". It measures, so a log book that is not shown gets
+   * its buttons at its next render.
+   */
+  function markLong(): void {
+    const long = [...rows.querySelectorAll<HTMLElement>(".entry .body")].filter(
+      (body) =>
+        body.classList.contains("open") ||
+        body.scrollHeight > body.clientHeight + 1,
+    );
+    for (const body of long) {
+      const open = body.classList.contains("open");
+      body.classList.toggle("clipped", !open);
+      body.insertAdjacentHTML(
+        "afterend",
+        `<button type="button" class="seg more" data-act="more" title="${open ? "Show the first lines only" : "Show the whole text"} (TAB)">${open ? "less" : "more…"}</button>`,
+      );
+    }
+  }
+
+  /** Whether the entry's text is longer than its 6 lines (markLong). */
+  function isLong(line: LogLine): boolean {
+    return !!rows.querySelector(
+      `.entry[data-key="${CSS.escape(line.key)}"] [data-act="more"]`,
+    );
+  }
+
+  /** Shows the entry's whole text, or its first lines again. */
+  function toggleLong(line: LogLine): void {
+    if (!opened.delete(line.key)) opened.add(line.key);
+    render();
+    // Also a fold, which may leave the entry above the view.
+    reveal();
+  }
+
   /** Shows the entry's diff, fetched once, or folds it. */
   function toggleDiff(line: LogLine): void {
     const diff = diffOf(line);
@@ -962,7 +1005,9 @@ function mountLogBook(
     "toggle-fold": () => {
       const line = selectedLine();
       if (line && diffOf(line)) toggleDiff(line);
-      else echo("Only an entry with a diff folds", false, signal);
+      else if (line && isLong(line)) toggleLong(line);
+      else
+        echo("Only an entry with a diff or a long text folds", false, signal);
     },
     "toggle-fold-all": () => toggleDiffs(),
     "answer-entry": () => answer(),
@@ -1019,6 +1064,7 @@ function mountLogBook(
       else if (button.dataset.act === "open-run") openRun(line);
       else if (button.dataset.act === "wrong-result") wrong(line);
       else if (button.dataset.act === "undo-change") void undo(line);
+      else if (button.dataset.act === "more") toggleLong(line);
     },
     { signal },
   );

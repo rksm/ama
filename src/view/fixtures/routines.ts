@@ -731,6 +731,27 @@ export function fixtureRoutines(now: number = Date.now()): RoutineView[] {
           run: 7,
           delivery: "sent",
         },
+        // A long message, as a run that quotes its script sends one: the
+        // log book shows its first lines (markLong).
+        {
+          at: now - 3 * DAY + 2 * MIN,
+          routine: "bike-watch",
+          kind: "told",
+          why: "tell",
+          text: [
+            "bike-watch run 7 wrote a script to sort the listings:",
+            "```",
+            "import json",
+            ...Array.from(
+              { length: 14 },
+              (_, i) => `listing_${i} = fetch(${i})`,
+            ),
+            "print(json.dumps(listings))",
+            "```",
+          ].join("\n"),
+          run: 7,
+          delivery: "sent",
+        },
       ],
     },
   );
