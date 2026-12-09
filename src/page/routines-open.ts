@@ -1252,7 +1252,8 @@ export function openRoutine(
       if (shown === v) return;
       shown = v;
       root.scrollTop = 0;
-      render();
+      // Every window of the buffer shows the view.
+      for (const view of views) view.render();
       moveSelection("first-row");
     }
     const stepView = (by: 1 | -1) =>

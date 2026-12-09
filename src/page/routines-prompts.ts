@@ -5,7 +5,8 @@
 // with it: each says live what it would do, or why it waits, so a refusal
 // shows before he sends. An entry that refuses opens the box again with
 // what he typed, and so does a refusal of the machine (warn and override,
-// never lose input). A section over those entries holds the question, as
+// never lose input), whose entry then shows it and lets RET try again, as
+// it may pass. A section over those entries holds the question, as
 // the field's placeholder goes once he types. The move and the removal end
 // in a list of their yes and Cancel.
 
@@ -46,18 +47,20 @@ async function post(
 }
 
 /**
- * Opens the palette with `typed` in its field, as resume-list does, and
- * with the entries that `answer` makes of the typed text. They act on it,
- * so its words mark nothing in them, and `section` heads them.
+ * Opens the palette with the entries that `answer` makes of the typed
+ * text, and with `typed` in its field, as resume-list does. Without
+ * `typed`, the field shows what resume-list brings back, or nothing. The
+ * entries act on the text, so its words mark nothing in them, and
+ * `section` heads them.
  */
 function askTyped(
   question: string,
   section: string,
-  typed: string,
+  typed: string | undefined,
   answer: (typed: string) => PaletteEntry[],
   options: { resume?: () => void; signal: AbortSignal },
 ): void {
-  resumeOnOpen({ placeholder: question, typed });
+  if (typed !== undefined) resumeOnOpen({ placeholder: question, typed });
   openPalette([], question, {
     forTyped: (text) =>
       answer(text.trim()).map((e) => ({ ...e, section, actsOnTyped: true })),
@@ -88,7 +91,7 @@ const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first`;
  * renames it on its machine, and shows it at its new address in the window
  * of `root`. The name's rule, a name that its machine has already, and an
  * open run or keeper show live; a refusal of the machine opens the box
- * again with the name that he typed.
+ * again with the name that he typed, and RET tries again.
  */
 export function renameRoutine(
   root: HTMLElement,
@@ -138,12 +141,14 @@ function askName(
       return refusal(`${view.machine} has a routine ${to} already`, () =>
         again(to),
       );
-    if (refused?.name === to)
-      return refusal(refused.why, () => again(to), "The machine refused it.");
+    // The machine's refusal may pass, as a lost connection does: RET tries again.
+    const was = refused?.name === to ? refused.why : null;
     return {
+      ...(was && { chip: { text: "refused", status: "blocked" } }),
       label: `Rename to ${to}`,
-      detail:
-        "ama moves its folder, its SANDBOX.yaml entry, and its record to the new name in one commit, and its listener starts again under it. Its past runs and its keeper keep their old names.",
+      detail: was
+        ? `${was} · RET tries again`
+        : "ama moves its folder, its SANDBOX.yaml entry, and its record to the new name in one commit, and its listener starts again under it. Its past runs and its keeper keep their old names.",
       run: () => void rename(to),
     };
   };
@@ -278,7 +283,7 @@ export async function removeRoutine(
  * Asks for a rule and puts it into may.run of the routine's ROUTINE.md. A
  * rule that it has already refuses live; where the routine's runs do not
  * take the rules, the entry says so and still takes the rule. A refusal of
- * the machine opens the box again with the rule.
+ * the machine opens the box again with the rule, and RET tries again.
  */
 export function allowCommand(view: RoutineView, signal: AbortSignal): void {
   askRule(view, signal, "", null);
@@ -309,11 +314,12 @@ function askRule(
       );
     if ((routineOf(routineKey(view)) ?? view).settings?.may.run.includes(rule))
       return refusal(`${rule} is allowed already`, () => again(rule));
-    if (refused?.rule === rule)
-      return refusal(refused.why, () => again(rule), "The machine refused it.");
+    // The machine's refusal may pass, as a lost connection does: RET tries again.
+    const was = refused?.rule === rule ? refused.why : null;
     return {
+      ...(was && { chip: { text: "refused", status: "blocked" } }),
       label: `Allow ${rule}`,
-      detail: note,
+      detail: was ? `${was} · RET tries again` : note,
       run: () => void allow(rule),
     };
   };
@@ -346,14 +352,15 @@ export function askCorrection(
   run: number,
   signal: AbortSignal,
 ): void {
-  askLine(view, run, signal, "");
+  askLine(view, run, signal, undefined);
 }
 
+/** `typed` fills the field; without it, resume-list's line shows. */
 function askLine(
   view: RoutineView,
   run: number,
   signal: AbortSignal,
-  typed: string,
+  typed: string | undefined,
 ): void {
   const question = `What was wrong with run ${run} of ${view.name}?`;
   const found = view.runs.find((r) => r.n === run);

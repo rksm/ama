@@ -44,11 +44,7 @@ const backend = fixtureRoutinesBackend();
 const LEDGER = ".routines:not(.routines-log):not(.routine-open)";
 const LOG = ".routines-log";
 const OPENED = ".routine-open";
-/**
- * Whether "Start routine" or "Change routine" shows.
- * lessismore: today's dialog. Revisit when the question box (routine-ask)
- * replaces it: test it here, the one place.
- */
+/** Whether "Start routine" or "Change routine" shows. */
 const FORM_SHOWN = `!!document.getElementById("routine-ask")?.open`;
 /** Whether the routine question box asks a question that starts with `prompt`. */
 const ASKS = (prompt: string) =>
@@ -893,12 +889,20 @@ test("w on a result opens its correction, which goes to the run by default, and 
       `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
     );
     // The palette asks what was wrong; its entries are where it goes, the
-    // run that erred first. C-g closes it, as on any list.
+    // run that erred first. C-g closes it, as on any list, and s-R brings
+    // back the line.
     await press("w");
     await until(`document.getElementById("palette").open`);
     expect(
       await js<string>(`document.getElementById("palette-input").placeholder`),
     ).toBe("What was wrong with run 31 of mail-filer?");
+    await type("Late");
+    await press("C-g");
+    await until(`!document.getElementById("palette").open`);
+    await press("s-R");
+    await until(
+      `document.getElementById("palette").open && document.getElementById("palette-input").value === "Late"`,
+    );
     await press("C-g");
     await until(`!document.getElementById("palette").open`);
     await press("w");
@@ -1374,6 +1378,21 @@ test("rename asks for the new name with the old one filled in and shows the rout
   expect(await activeEntry()).toContain("local has a routine mail-filer");
   await js(`document.querySelector("${input}").select()`);
   await type("proxy-guard");
+  expect(await activeEntry()).toContain("Rename to proxy-guard");
+  // The machine refuses once: the box opens again with the name and the
+  // refusal, and RET tries again.
+  const rename = backend.rename;
+  backend.rename = async () => {
+    backend.rename = rename;
+    throw new Error("ssh: connection refused");
+  };
+  await press("RET");
+  await until(
+    `document.getElementById("palette").open && document.querySelector("${input}").value === "proxy-guard"`,
+  );
+  await until(
+    `document.querySelector("#palette-list li[aria-selected=true]")?.textContent.includes("connection refused")`,
+  );
   expect(await activeEntry()).toContain("Rename to proxy-guard");
   await press("RET");
   await until(`location.pathname === "/routines/local/proxy-guard"`);
