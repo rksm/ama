@@ -1579,6 +1579,63 @@ test("org's moves and M-j go between the headings in the edit, and the tree foll
   await untilEditing(false);
 });
 
+test("org's TODO, priority, date, heading, and subtree keys change the edit's text as org does", async () => {
+  await placeCursor("The relay", 2);
+  await press("e");
+  await untilEditing(true);
+  const start = await fieldValue();
+  const putAt = (part: string, offset = 0) =>
+    js(
+      `(() => { const f = ${FIELD}; const at = f.value.indexOf(${JSON.stringify(part)}) + ${offset}; f.setSelectionRange(at, at); })()`,
+    );
+  // S-→ gives the heading the first TODO word, and S-↑ a priority.
+  await press("S-<right>");
+  await press("S-<up>");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\n");
+  expect((await fieldValue()).slice(await fieldCursor())).toStartWith(
+    "e relay",
+  );
+  // C-c C-s asks for the date in the palette, and C-u C-c C-s takes it away.
+  await press("C-c C-s");
+  await until(`document.getElementById("palette").open`);
+  await type("2026-12-24");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  expect(await fieldValue()).toContain(
+    "\n** TODO [#B] The relay\nSCHEDULED: <2026-12-24 Thu>\nIt clicks",
+  );
+  await press("C-u C-c C-s");
+  expect(await fieldValue()).toContain("\n** TODO [#B] The relay\nIt clicks");
+  // Off a heading's line, S-← selects as in any text field.
+  await putAt("It clicks twice", 3);
+  expect(await prevented("S-<left>")).toBe(false);
+  // C-c * makes the line a child heading of the relay. Without the
+  // selection, which C-c would copy.
+  await putAt("It clicks twice", 3);
+  await press("C-c *");
+  expect(await fieldValue()).toContain("\n*** It clicks twice");
+  // M-S-→ demotes Glaze tests with all under it.
+  await putAt("* Glaze tests", 2);
+  await press("M-S-<right>");
+  expect(await fieldValue()).toContain("\n** Glaze tests\n");
+  // The relay's subtree, copied, goes in before the last heading at its level.
+  await putAt("[#B] The relay", 2);
+  await press("C-c C-x M-w");
+  expect(await echoText()).toBe("Copied the subtree");
+  await putAt("* Last heading");
+  await press("C-c C-x C-y");
+  await waitFor(
+    async () =>
+      /\n\* TODO \[#B\] The relay\n\*\* It clicks twice[^\n]*\n\* Last heading\n/.test(
+        await fieldValue(),
+      ),
+    "the pasted subtree",
+  );
+  await press("C-c C-k");
+  await untilEditing(false);
+  expect(await disk("edit.org")).toBe(start);
+});
+
 test("ESC and C-g ask before they drop a changed text, n keeps the edit, C-c C-k drops it without a question, and ESC drops a selection first", async () => {
   const before = await disk("edit.org");
   await placeCursor("Slow cooling", 4);

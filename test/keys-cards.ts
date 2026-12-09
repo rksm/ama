@@ -31,6 +31,7 @@ import {
   js,
   load,
   press,
+  prevented,
   startChrome,
   startTestDashboard,
   stopChrome,
@@ -881,6 +882,16 @@ test("the outline keys work on the headings of a card's edit, below its title, a
   expect(await field()).toEndWith("\n** Sub two\n** Sub one\n");
   await press("M-<left>");
   expect(await echoText()).toBe("the heading cannot go above level 2");
+  // S-→ and S-← cycle a child's TODO word. On the title's line, S-← selects
+  // as in any text field, and S-↓ scrolls the page.
+  await press("S-<right>");
+  expect(await field()).toEndWith("\n** TODO Sub two\n** Sub one\n");
+  await press("S-<left>");
+  expect(await field()).toEndWith("\n** Sub two\n** Sub one\n");
+  await press("M-<");
+  expect(await prevented("S-<left>")).toBe(false);
+  expect(await prevented("S-<down>")).toBe(true);
+  expect(await field()).toEndWith("\n** Sub two\n** Sub one\n");
   await press("C-c C-c");
   await untilEditing(false);
   await untilDisk(

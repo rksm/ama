@@ -148,7 +148,7 @@ const IS_TAG = new RegExp(`^[${TAG}]+$`, "u");
 /** A heading's tags: its line's last word, in colons, after white space (org-tag-line-re). */
 const TAGS = new RegExp(`[ \\t](:[${TAG}:]+:)[ \\t]*$`, "u");
 const PLANNING = /[ \t]*(?:CLOSED|SCHEDULED|DEADLINE):.*(?:\n|$)/y;
-const PLANNED = /(CLOSED|SCHEDULED|DEADLINE): *([[<][^\]>\n]*[\]>])/g;
+const PLANNED = /(CLOSED|SCHEDULED|DEADLINE):[ \t]*([[<][^\]>\n]*[\]>])/g;
 /** A property drawer: only property lines stand between its two lines (org-property-drawer-re). */
 const PROPERTY_DRAWER =
   /[ \t]*:PROPERTIES:[ \t]*\n(?:[ \t]*:\S+:(?:[ \t].*)?\n)*?[ \t]*:END:[ \t]*(?:\n|$)/iy;
