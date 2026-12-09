@@ -13,6 +13,8 @@
 //   run's end (D14, P21, P25, P26)
 // - ensureListener and stopListener (steps 3 and 9, worker routines-timer):
 //   the listener's unit
+// - tidier (step 18, tidy.ts): the model of the tidy of memory.md, with
+//   the call that asks it
 //
 // The tick hands each outbox request over after a strict parse (outbox.ts),
 // and removes its file once the seam returns: a seam that throws gets the
@@ -25,11 +27,12 @@ import type {
 } from "../../view/routines.ts";
 import type { Env } from "../paths.ts";
 import { ensureListener, stopListener } from "../units.ts";
-import { takeChange } from "./change.ts";
+import { type Approver, takeChange } from "./change.ts";
 import { type DigestMachine, sendDigest, tellRobert } from "./messages.ts";
 import { takeAction } from "./once.ts";
 import type { OutboxRequest } from "./outbox.ts";
 import { addLines } from "./store.ts";
+import { machineTidier } from "./tidy.ts";
 import { triageEvent } from "./triage.ts";
 import { USAGE, type UsageLine } from "./usage.ts";
 
@@ -108,6 +111,11 @@ export interface Seams {
    * not the inbox's, so the listener's last lines still reach the inbox.
    */
   stopListener(routine: RoutineContext): Promise<void>;
+  /**
+   * The model of the tidy of the routine's memory.md (routines.tidy of
+   * config.yaml), with the call that asks it, which the tidy bounds.
+   */
+  tidier(routine: RoutineContext): Approver;
 }
 
 export const SEAMS: Seams = {
@@ -141,4 +149,5 @@ export const SEAMS: Seams = {
       routine.env,
     );
   },
+  tidier: (routine) => machineTidier(routine),
 };

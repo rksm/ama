@@ -35,6 +35,7 @@ import skill from "../skills/routine/SKILL.md" with { type: "text" };
 import { SELF, shownRecord } from "../units.ts";
 import { approverOfRoutine, decideChanges } from "./change.ts";
 import {
+  MEMORY,
   NOTES,
   ROUTINE_FILE,
   RUN_WRITABLE_ENTRIES,
@@ -60,6 +61,7 @@ import {
   writeRoutineRecord,
   writeRun,
 } from "./store.ts";
+import { dropWaitingTidies } from "./tidy.ts";
 
 /** The workspace of every routine's runs. */
 export const WORKSPACE = ROUTINES_WORKSPACE;
@@ -792,6 +794,9 @@ export async function commitRun(
   const message = `${name} run ${run.n}: ${run.verdict}${run.line ? `: ${run.line}` : ""}`;
   const { commit } = await commitStaged(repo, kept, message, ctx.env);
   if (!commit) return { commit: null, log };
+  // A tidy that waits read the memory.md before this commit (D75).
+  if (kept.includes(join(name, MEMORY)))
+    await dropWaitingTidies(ctx.state, `run ${run.n} changed memory.md`);
   // After Robert's correction, what the run changed is what it learned.
   log.push({
     at: now,

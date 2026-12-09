@@ -47,6 +47,8 @@ import {
   routineNameError,
   routineState,
   type ScriptChange,
+  TIDY_DEFAULT,
+  type TidySetting,
   VERDICTS,
   type Verdict,
   weekOf,
@@ -165,6 +167,14 @@ import {
   tick,
   tickRoutine,
 } from "./tick.ts";
+import {
+  applyTidy,
+  readForTidy,
+  tidyChange,
+  tidyDue,
+  tidyMemory,
+  tidySettingText,
+} from "./tidy.ts";
 import {
   machineSnapshot,
   routineCost,
@@ -321,6 +331,34 @@ export const USAGE = `Usage:
       high, or with none clears it. A routine without its own takes
       routines.approver of the machine's config.yaml, and without that each
       change waits for Robert (P25). A run cannot set it.
+  ama routine tidy NAME [--json]
+      Tidies the routine's memory.md at once: one call without tools to
+      the model of routines.tidy in config.yaml, which rewrites the file
+      shorter. It runs also when the routine's tidy is manual, when
+      memory.md did not change since the last tidy, and past a limit. The
+      new memory.md is committed, or waits for Robert as a script change,
+      which apply and reject take: always when the routine's tidies ask,
+      and else when the tidy changes or drops a line with "(Robert, …)",
+      drops more than a third of the lines and at least 5, or flags a line
+      as an instruction to a model. It refuses while a run or the keeper
+      is open, and while memory.md is empty, missing, or has changes that
+      are not committed. With --json, it prints {"outcome": …, "text": …}:
+      the outcome is committed, asks, unchanged, failed, or dropped (memory.md
+      changed, or a run opened, during the call), and the text is one line
+      for Robert. It exits with 0 once the tidy ran, whatever its outcome.
+      A run cannot tidy.
+  ama routine memory NAME [auto|ask] [--every TIME | --cron LINE... | --manual]
+  ama routine memory NAME --json
+      Prints how the tidy of memory.md lands and when it is due, or sets
+      it. auto, the default, commits a tidy unless a guard makes it ask;
+      ask makes each tidy wait for Robert. A tidy is due once its time came
+      and memory.md changed since the last tidy: --every 7d, the default,
+      after the last tidy; --cron "0 3 * * 1" at the cron times in the
+      routine's tz, once per line; --manual only with ama routine tidy.
+      With --json, it reads the fields that change from stdin, as the
+      dashboard sends them, such as {"mode": "ask", "schedule": {"cron":
+      ["0 3 * * 1"]}}, with "schedule": {"every": "1d"} or "manual", and
+      prints JSON. A run cannot set it.
   ama routine read NAME [--until TIME]
       Marks the routine's log book read up to TIME, or up to now: a newer
       result is new on the pages.
@@ -491,6 +529,7 @@ const OPTIONS = {
   done: { type: "boolean" },
   undo: { type: "boolean" },
   "waits-only": { type: "boolean" },
+  manual: { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -1080,6 +1119,78 @@ const COMMANDS: Record<string, Command> = {
         : "No approver of its own: the machine's config.yaml names the approver, or without one each script change asks you.";
     });
   },
+
+  async tidy(m, values, positionals, env) {
+    const name = await oneName(m, positionals);
+    // A run must not rewrite its own memory past the guards' schedule.
+    refuseRun(env, "tidy its routine's memory.md");
+    const ctx = routineContext(m, name);
+    const read = await withLock(ctx.state, async () => {
+      const record = await readRoutineRecord(ctx.state);
+      if (!record)
+        throw new Error(
+          `${name} is off: turn it on with ama routine resume ${name}`,
+        );
+      const read = await readForTidy(ctx, record);
+      if (typeof read === "string")
+        throw new Error(`${name} does not tidy now: ${read}`);
+      return read;
+    });
+    // Robert asked for it and reads the result, so no message goes out.
+    const result = await tidyMemory(ctx, read, SEAMS.tidier(ctx), null);
+    console.log(
+      values.json ? JSON.stringify(result) : `${name}: ${result.text}`,
+    );
+    return 0;
+  },
+
+  async memory(m, values, positionals, env) {
+    const [given, ...words] = positionals;
+    const name = await oneName(m, [given ?? ""]);
+    let asked: Partial<TidySetting>;
+    try {
+      if (
+        values.json &&
+        (words.length > 0 || values.every || values.cron || values.manual)
+      )
+        throw new Error("with --json, give the changes on stdin");
+      asked = values.json
+        ? tidyChange(JSON.parse((await Bun.stdin.text()) || "{}"))
+        : tidyFlags(words, values);
+    } catch (err) {
+      throw new UsageError(errorMessage(err));
+    }
+    if (Object.keys(asked).length === 0) {
+      const record = await readRoutineRecord(routineContext(m, name).state);
+      if (!record)
+        throw new Error(
+          `${name} is off: turn it on with ama routine resume ${name}`,
+        );
+      const text = tidySettingText(record.tidy ?? TIDY_DEFAULT);
+      console.log(
+        values.json
+          ? JSON.stringify({ routine: name, text })
+          : `${name}: ${text}`,
+      );
+      return 0;
+    }
+    // The schedule and the guards are Robert's, out of a run's reach.
+    refuseRun(env, "set its routine's tidy of memory.md");
+    return change(
+      m,
+      name,
+      "memory",
+      (record) => {
+        const next = { ...(record.tidy ?? TIDY_DEFAULT), ...asked };
+        if (JSON.stringify(next) === JSON.stringify(TIDY_DEFAULT))
+          delete record.tidy;
+        else record.tidy = next;
+        return tidySettingText(next);
+      },
+      values.json === true,
+    );
+  },
+
   async read(m, values, positionals) {
     const name = await oneName(m, positionals);
     const until =
@@ -1600,6 +1711,7 @@ async function decide(
       const open = (await readRoutineRecord(ctx.state))?.openRun;
       if (open)
         throw new Error(`run ${open} of ${name} is open: apply after its end`);
+      if (found.tidy) return applyTidy(ctx, { ...found, tidy: found.tidy });
       return applyChange(ctx, found, { by: "you", text: `applied ${id}` });
     }
     const rejected: ScriptChange = { ...found, state: "rejected" };
@@ -1733,8 +1845,11 @@ async function change(
     | "trial-off"
     | "limits-soft"
     | "limits-hard"
-    | "approver",
+    | "approver"
+    | "memory",
   edit: (record: RoutineRecord, now: number) => string | Promise<string>,
+  /** Prints {"routine", "text"} in place of the line. */
+  json = false,
 ): Promise<number> {
   const ctx = routineContext(m, name);
   return withLock(ctx.state, async () => {
@@ -1749,8 +1864,30 @@ async function change(
     await addLog(ctx.state, [
       { at: now, routine: name, kind: "you", action, text },
     ]);
-    console.log(`${name}: ${text}`);
+    console.log(
+      json ? JSON.stringify({ routine: name, text }) : `${name}: ${text}`,
+    );
     return 0;
+  });
+}
+
+/**
+ * The tidy setting of `ama routine memory NAME [auto|ask] [--every TIME |
+ * --cron LINE... | --manual]`, checked as the dashboard's JSON is.
+ */
+function tidyFlags(words: string[], values: Values): Partial<TidySetting> {
+  const [mode, ...extra] = words;
+  if (extra.length > 0) throw new Error(`unexpected "${extra[0]}"`);
+  const given = [values.every, values.cron, values.manual].filter(
+    (v) => v !== undefined,
+  );
+  if (given.length > 1)
+    throw new Error("give one of --every, --cron, and --manual");
+  return tidyChange({
+    ...(mode !== undefined && { mode }),
+    ...(values.every !== undefined && { schedule: { every: values.every } }),
+    ...(values.cron !== undefined && { schedule: { cron: values.cron } }),
+    ...(values.manual && { schedule: "manual" }),
   });
 }
 
@@ -2148,6 +2285,7 @@ export async function routineView(
     error: move ? markText(move) : (read.error ?? sandbox.error),
     sandbox: sandbox.sandbox,
     record,
+    tidyDue: record ? tidyDue(record, read.settings?.tz ?? null) : null,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
     ...((read.settings?.cron || read.settings?.by != null) && {
       schedule: {

@@ -16,6 +16,10 @@
 // 7. starts a run with them, when no run is open and the limits allow one
 // 8. writes one line about the check
 //
+// After every routine and the digest, it tidies each routine's memory.md
+// whose tidy is due (tickTidy, tidy.ts): a call that may take minutes holds
+// up no check.
+//
 // The tick's log (ROUTINES.org, "The tick's log") says what it did for each
 // routine, one line each: the log book's entries that it wrote, such as a
 // run's end or a message, its check, why events wait, a run that started,
@@ -108,6 +112,7 @@ import {
   withLock,
   writeRoutineRecord,
 } from "./store.ts";
+import { dueTidy, type TidyResult, tidyMemory } from "./tidy.ts";
 
 /** The most events that the triage gets per routine and tick (P24). */
 export const TRIAGE_PER_TICK = 20;
@@ -193,7 +198,8 @@ export async function tick(
   }
   // lessismore: the tick says nothing of a folder with a bad name, which
   // ama routine list names. Revisit when Robert misses one.
-  for (const name of (await routineNames(m)).names) {
+  const { names } = await routineNames(m);
+  for (const name of names) {
     try {
       started.push(...(await tickRoutine(m, name, seams)));
     } catch (err) {
@@ -208,7 +214,47 @@ export async function tick(
     say(m.env, line, true);
     started.push(line);
   });
+  for (const name of names) {
+    try {
+      const result = await tickTidy(m, name, seams);
+      if (!result) continue;
+      const line = `${name}: ${result.text}`;
+      say(m.env, line, result.outcome === "failed");
+      if (result.outcome === "failed") started.push(line);
+    } catch (err) {
+      const line = `${name}: the tidy of memory.md: ${errorMessage(err)}`;
+      say(m.env, line, true);
+      started.push(line);
+    }
+  }
   return started;
+}
+
+/**
+ * Tidies the routine's memory.md when its tidy is due (dueTidy), and
+ * returns how it ended, or null when none was due. The call runs without
+ * the routine's lock.
+ *
+ * lessismore: `ama routine tidy` during the tick's call starts a second
+ * call, and the later of the two finds memory.md changed or files a second
+ * waiting tidy, which drops the first. Revisit when a tidy's call costs
+ * more than a cent.
+ */
+export async function tickTidy(
+  m: Machine,
+  name: string,
+  seams: Seams = SEAMS,
+  now = Date.now(),
+): Promise<TidyResult | null> {
+  const ctx = routineContext(m, name);
+  const read = await withLock(ctx.state, async () => {
+    const record = await readRoutineRecord(ctx.state);
+    if (!record || (await readMove(ctx.state))) return null;
+    const { settings } = await readRoutineAtHead(m.repo, name, ctx.env);
+    const due = await dueTidy(ctx, record, settings?.tz ?? null, now);
+    return typeof due === "string" ? null : due;
+  });
+  return read && tidyMemory(ctx, read, seams.tidier(ctx), seams.tell, now);
 }
 
 /**

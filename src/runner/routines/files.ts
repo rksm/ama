@@ -1248,16 +1248,22 @@ const UNITS: Record<string, number> = {
   d: 86_400_000,
 };
 
-/** A duration such as 30s, 5m, 2h, or 14d, in ms. */
-function duration(value: unknown, line: number, key: string): number {
+/** A duration such as 30s, 5m, 2h, or 14d, in ms, as ROUTINE.md takes it, or null for none. */
+export function durationMs(value: unknown): number | null {
   const m = typeof value === "string" ? /^(\d+)\s*([smhd])$/.exec(value) : null;
-  if (!m?.[1] || !m[2]) {
+  return m?.[1] && m[2] ? Number(m[1]) * (UNITS[m[2]] ?? 0) : null;
+}
+
+/** A duration of a setting in ms, or throws with the line. */
+function duration(value: unknown, line: number, key: string): number {
+  const ms = durationMs(value);
+  if (ms === null) {
     throw new LineError(
       line,
       `${key} must be a duration such as 5m, 2h, or 14d, not ${JSON.stringify(value)}`,
     );
   }
-  return Number(m[1]) * (UNITS[m[2]] ?? 0);
+  return ms;
 }
 
 function positive(value: unknown, line: number, key: string): number {

@@ -830,9 +830,10 @@ export interface ScriptChange {
    * memory.md and whose reason holds its summary: why it asks, the lines
    * that it flagged as instructions to a model, and the git blob of
    * memory.md that it read, which Apply needs at the repo's last commit.
-   * The approver never decides it.
+   * The approver never decides it. dropped says why ama dropped it, once
+   * it did: memory.md changed, or a newer tidy replaced it.
    */
-  tidy?: { why: string; flagged: string[]; base: string };
+  tidy?: { why: string; flagged: string[]; base: string; dropped?: string };
 }
 
 /**
@@ -906,6 +907,8 @@ export type YouAction =
   | "limits-soft"
   | "limits-hard"
   | "approver"
+  /** Robert set how the tidy of memory.md lands and when (ama routine memory). */
+  | "memory"
   | "run"
   | "event"
   | "mark"
