@@ -18,7 +18,12 @@
 // rows of the headings that a fold hides (hiddenKeys), and hears each
 // change of a fold, whatever made it (onFolds).
 
-import { type HeadingMove, headingMove, type Org } from "../shared/org.ts";
+import {
+  type Heading,
+  type HeadingMove,
+  headingMove,
+  type Org,
+} from "../shared/org.ts";
 import { caretTop } from "./edit-place.ts";
 import { copyToClipboard, echo } from "./keyboard.ts";
 import { lineOf, movePlace } from "./notes-places.ts";
@@ -320,28 +325,21 @@ export function createDocument(options: {
     if (line) lineToTop(line);
   }
 
-  /** The section of the heading whose line starts at `start`. */
-  const sectionAt = (start: number) =>
-    rendered?.root.querySelector<HTMLElement>(
-      `.org-section[data-heading="${start}"]`,
-    ) ?? null;
+  /** The section of a heading of the shown file, by its row's key. */
+  const sectionOf = (heading: Heading) =>
+    blocks.get(shown?.keys[heading.index] ?? "") ?? null;
 
   function moveHeading(move: HeadingMove, count: number): boolean {
     if (!shown) return false;
+    // Without the cursor in the text, the move starts at the selected heading.
     const here = section();
-    const node = focus()?.node;
-    // On a heading's line, which shows no stars, the cursor counts as at
-    // the line's start, so p goes to the heading before.
-    const onLine =
-      node && here?.querySelector(":scope > .org-h")?.contains(node);
-    const pos =
-      here && (onLine || !node) ? headingAt(here) : (cursorPos() ?? 0);
+    const pos = cursorPos() ?? (here ? headingAt(here) : 0);
     const target = headingMove(shown.org, pos, move, count, (h) =>
       Boolean(
-        sectionAt(h.start)?.querySelector(":scope > .org-h")?.checkVisibility(),
+        sectionOf(h)?.querySelector(":scope > .org-h")?.checkVisibility(),
       ),
     );
-    const el = target && sectionAt(target.start);
+    const el = target && sectionOf(target);
     if (el) toHeading(el);
     return Boolean(el);
   }
@@ -474,7 +472,8 @@ export function createDocument(options: {
     enter,
     moveHeading,
     goToHeading(start) {
-      const el = sectionAt(start);
+      const heading = shown?.org.headings.find((h) => h.start === start);
+      const el = heading && sectionOf(heading);
       if (el) toHeading(el);
     },
     fold,

@@ -302,9 +302,11 @@ export type HeadingMove = "visible" | "level" | "up";
 /**
  * The heading that `count` moves from the place `pos` reach, backward for a
  * negative count, or null when the first move finds none. A move starts
- * from the heading that holds `pos`, so a "visible" move back from inside a
- * heading goes to its own line first, as org's does. `shows` says whether a
- * heading's line shows: the moves pass the hidden ones by.
+ * from the heading that holds `pos`. A "visible" move back starts at the
+ * start of `pos`'s line, as org's does: from a heading's text it goes to the
+ * heading's line, and from anywhere on that line to the heading before.
+ * "up" takes no negative count. `shows` says whether a heading's line
+ * shows: the moves pass the hidden ones by.
  */
 export function headingMove(
   org: Org,
@@ -319,10 +321,15 @@ export function headingMove(
     if (move === "visible")
       return forward
         ? (headings.find((h) => h.start > pos && shows(h)) ?? null)
-        : (headings.findLast((h) => h.start < pos && shows(h)) ?? null);
+        : (headings.findLast(
+            (h) =>
+              h.start < org.text.lastIndexOf("\n", pos - 1) + 1 && shows(h),
+          ) ?? null);
     const here = headings.findLast((h) => h.start <= pos);
     if (move === "up")
-      return here?.parent == null ? null : (headings[here.parent] ?? null);
+      return !forward || here?.parent == null
+        ? null
+        : (headings[here.parent] ?? null);
     // Before the first heading, org goes forward to it.
     if (!here) return forward ? (headings[0] ?? null) : null;
     for (

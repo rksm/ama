@@ -298,7 +298,8 @@ test("the moves between headings, as org's keys make them", () => {
   const org = parseOrg(text);
   const at = (title: string) =>
     org.headings.find((h) => h.title === title)?.start ?? -1;
-  const inside = (title: string) => at(title) + 2;
+  /** A place on the heading's line, after its stars. */
+  const onLine = (title: string) => at(title) + 2;
   const move = (
     pos: number,
     how: "visible" | "level" | "up",
@@ -306,12 +307,16 @@ test("the moves between headings, as org's keys make them", () => {
     shows?: (h: Heading) => boolean,
   ) => headingMove(org, pos, how, count, shows)?.title ?? null;
 
-  // The next and the previous heading that shows. Back from inside a
-  // heading goes to its own line first, and from its line to the one before.
+  // The next and the previous heading that shows. Back from a heading's
+  // text goes to its line first, and from anywhere on its line, also its
+  // end, to the one before.
   expect(move(0, "visible", 1)).toBe("A");
-  expect(move(inside("A"), "visible", 1)).toBe("A1");
-  expect(move(inside("A1"), "visible", -1)).toBe("A1");
+  expect(move(onLine("A"), "visible", 1)).toBe("A1");
+  expect(move(text.indexOf("of A"), "visible", -1)).toBe("A");
   expect(move(at("A1"), "visible", -1)).toBe("A");
+  expect(move(onLine("A1"), "visible", -1)).toBe("A");
+  expect(move(at("A1x") - 1, "visible", -1)).toBe("A");
+  expect(move(onLine("A2"), "visible", -2)).toBe("A1");
   expect(move(at("A"), "visible", 3)).toBe("A2");
   expect(move(at("A"), "visible", -1)).toBeNull();
   expect(move(at("C"), "visible", 1)).toBeNull();
@@ -323,19 +328,21 @@ test("the moves between headings, as org's keys make them", () => {
   expect(move(at("B1"), "visible", -2, folded)).toBe("A");
 
   // The same level, which stops at the parent's end and passes children by.
-  expect(move(inside("A"), "level", 1)).toBe("B");
+  expect(move(onLine("A"), "level", 1)).toBe("B");
   expect(move(at("A1"), "level", 1)).toBe("A2");
   expect(move(at("A2"), "level", 1)).toBeNull();
   expect(move(at("B1"), "level", -1)).toBeNull();
-  expect(move(inside("C"), "level", -2)).toBe("A");
+  expect(move(onLine("C"), "level", -2)).toBe("A");
   expect(move(at("A"), "level", 5)).toBe("C");
   // Before the first heading, forward goes to it.
   expect(move(0, "level", 1)).toBe("A");
   expect(move(0, "level", -1)).toBeNull();
 
-  // Up to the parent, from the heading's line or its text.
-  expect(move(inside("A1x"), "up", 1)).toBe("A1");
+  // Up to the parent, from the heading's line or its text, and never down.
+  expect(move(onLine("A1x"), "up", 1)).toBe("A1");
+  expect(move(text.indexOf("of A"), "up", 1)).toBeNull();
   expect(move(at("A1x"), "up", 2)).toBe("A");
+  expect(move(at("A1x"), "up", -1)).toBeNull();
   expect(move(at("A"), "up", 1)).toBeNull();
   expect(move(0, "up", 1)).toBeNull();
 });

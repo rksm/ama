@@ -86,6 +86,8 @@ export interface NotesEdit {
   goTo(index: number): void;
   /** The edit's text as it is now, parsed, or null. */
   current(): Org | null;
+  /** The text cursor's place: the moving end of the selection, or null. */
+  cursorPos(): number | null;
   /**
    * Org's moves between headings: the text cursor to the line of the
    * heading that `count` moves reach (headingMove). Returns false where
@@ -348,6 +350,7 @@ export function createEdit(options: {
     text: () =>
       edit && document.activeElement === edit.editor.box ? edit.editor : null,
     current,
+    cursorPos: () => (edit ? cursor(edit.editor.box) : null),
     moveHeading(move, count) {
       const org = current();
       const box = edit?.editor.box;

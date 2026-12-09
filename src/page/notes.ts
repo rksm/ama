@@ -1166,24 +1166,27 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /**
      * n, p, and org's moves between headings (C-c C-n, C-c C-p, C-c C-f,
-     * C-c C-b, and C-c C-u): in the edit, or else in the document.
+     * C-c C-b, and C-c C-u): in the edit, or else in the document. From the
+     * tree, as M-x runs them, the document takes the keys first.
      */
     function goHeading(move: HeadingMove, count: number | undefined): void {
       if (!count) return;
+      if (pane === "tree") intoDocument();
       const moved =
         edit.path() !== null
           ? edit.moveHeading(move, count)
           : doc.moveHeading(move, count);
-      if (!moved)
-        say(move === "up" ? "Already at the top level" : "No heading there");
+      if (!moved) say(move === "up" ? "No parent heading" : "No heading there");
     }
 
     /**
      * M-j: the file's headings in the palette, each by its outline path, as
      * his helm-org-in-buffer-headings. A pick goes to the heading, in the
      * edit or in the document. The palette starts on the cursor's heading.
+     * From the tree, as M-x runs it, the document takes the keys first.
      */
     function jumpToHeading(): void {
+      if (pane === "tree") intoDocument();
       const inEdit = edit.path() !== null;
       const org = inEdit ? edit.current() : place && files.get(place.file)?.org;
       if (!org?.headings.length) {
@@ -1196,8 +1199,7 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         paths.push(
           h.parent === null ? h.title : `${paths[h.parent]} / ${h.title}`,
         );
-      const pos =
-        (inEdit ? edit.text()?.box.selectionStart : doc.cursorPos()) ?? 0;
+      const pos = (inEdit ? edit.cursorPos() : doc.cursorPos()) ?? 0;
       openPalette(
         org.headings.map((h, i) => ({
           label: paths[i] ?? h.title,

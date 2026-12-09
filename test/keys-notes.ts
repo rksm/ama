@@ -670,7 +670,7 @@ test("org's moves go between the headings in the document: C-c C-f and C-c C-b a
   await press("C-c C-u");
   await untilShows(KILN, "TODOKiln timer");
   await press("C-c C-u");
-  expect(await echoText()).toBe("Already at the top level");
+  expect(await echoText()).toBe("No parent heading");
   // A folded Kiln timer hides the relay, and C-c C-n passes it by.
   await press("TAB");
   await press("C-c C-n");
@@ -1549,9 +1549,12 @@ test("org's moves and M-j go between the headings in the edit, and the tree foll
   await press("C-u 2 C-c C-n");
   expect(await atLine()).toBe("** The relay");
   // A heading typed just now counts at once, before the pause parses it.
+  // From the end of a heading's line, C-c C-p goes to the heading before.
   await press("C-e");
   await insert("\n*** Fresh");
   await press("C-c C-p");
+  expect(await atLine()).toBe("** The relay");
+  await press("C-c C-n");
   expect(await atLine()).toBe("*** Fresh");
   await press("C-c C-u");
   expect(await atLine()).toBe("** The relay");
