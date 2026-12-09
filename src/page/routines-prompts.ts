@@ -5,8 +5,9 @@
 // with it: each says live what it would do, or why it waits, so a refusal
 // shows before he sends. An entry that refuses opens the box again with
 // what he typed, and so does a refusal of the machine (warn and override,
-// never lose input). The section over the entries holds the question, as
-// the field's placeholder goes once he types.
+// never lose input). A section over those entries holds the question, as
+// the field's placeholder goes once he types. The move and the removal end
+// in a list of their yes and Cancel.
 
 import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
@@ -44,15 +45,24 @@ async function post(
   apply({ type: "routines", routines: json });
 }
 
-/** Opens a palette list with `typed` in its field, as resume-list does. */
-function openTyped(
-  entries: PaletteEntry[],
-  placeholder: string,
+/**
+ * Opens the palette with `typed` in its field, as resume-list does, and
+ * with the entries that `answer` makes of the typed text. They act on it,
+ * so its words mark nothing in them, and `section` heads them.
+ */
+function askTyped(
+  question: string,
+  section: string,
   typed: string,
-  options: Parameters<typeof openPalette>[2],
+  answer: (typed: string) => PaletteEntry[],
+  options: { resume?: () => void; signal: AbortSignal },
 ): void {
-  resumeOnOpen({ placeholder, typed });
-  openPalette(entries, placeholder, options);
+  resumeOnOpen({ placeholder: question, typed });
+  openPalette([], question, {
+    forTyped: (text) =>
+      answer(text.trim()).map((e) => ({ ...e, section, actsOnTyped: true })),
+    ...options,
+  });
 }
 
 /** An entry that refuses: it says why, and RET says it again and keeps the box open. */
@@ -99,8 +109,7 @@ function askName(
   const question = `Rename ${view.name} to:`;
   const again = (name: string, why?: string) =>
     askName(root, view, signal, name, why ? { name, why } : refused);
-  const entry = (typed: string): PaletteEntry => {
-    const to = typed.trim();
+  const entry = (to: string): PaletteEntry => {
     // A run may open or end while the box is open.
     const now = routineOf(routineKey(view)) ?? view;
     const open = now.record?.openRun ?? null;
@@ -150,10 +159,7 @@ function askName(
       again(to, why);
     }
   };
-  openTyped([], question, typed, {
-    forTyped: (typed) => ({ ...entry(typed), section: question }),
-    signal,
-  });
+  askTyped(question, question, typed, (to) => [entry(to)], { signal });
 }
 
 /**
@@ -178,14 +184,13 @@ export function moveRoutine(
   }
   const question = `Move ${view.name} from ${view.machine} to`;
   const again = () => moveRoutine(view, signal, after);
-  const section = `${question}: the target runs its watch script once first`;
   openPalette(
     machines.map((m) =>
       m.status === "online"
         ? {
             label: m.label,
             aside: m.status,
-            section,
+            detail: "It runs the routine's watch script once first.",
             run: () => confirmMove(view, m.label, signal, after),
           }
         : {
@@ -194,7 +199,7 @@ export function moveRoutine(
               again,
               "The move needs the machine connected, as it checks it first.",
             ),
-            section,
+            aside: m.status,
           },
     ),
     question,
@@ -227,7 +232,7 @@ function confirmMove(
         run: () => void move(),
       },
       { label: "Cancel", run: () => echo("Nothing moved", false, signal) },
-    ].map((e) => ({ ...e, section: question })),
+    ],
     question,
     { signal },
   );
@@ -263,7 +268,7 @@ export async function removeRoutine(
         run: () => void remove(),
       },
       { label: "Cancel", run: () => echo("Nothing removed", false, signal) },
-    ].map((e) => ({ ...e, section: `${question} It is on ${view.machine}.` })),
+    ],
     question,
     { signal },
   );
@@ -295,8 +300,7 @@ function askRule(
       : says === "own"
         ? `${view.name}'s runs are on ${view.asks?.harness}, which takes no rules: the rule changes nothing until they run on Claude Code.`
         : "A run runs a command that the rule matches without asking you, from the next run on. A * stands for any text.";
-  const entry = (typed: string): PaletteEntry => {
-    const rule = typed.trim();
+  const entry = (rule: string): PaletteEntry => {
     if (!rule)
       return refusal(
         "Give a command, such as git log *",
@@ -327,10 +331,7 @@ function askRule(
       again(rule, why);
     }
   };
-  openTyped([], question, typed, {
-    forTyped: (typed) => ({ ...entry(typed), section: question }),
-    signal,
-  });
+  askTyped(question, question, typed, (rule) => [entry(rule)], { signal });
 }
 
 /**
@@ -387,8 +388,7 @@ function askLine(
       },
     ];
   };
-  openTyped([], question, typed, {
-    forTyped: (typed) => targets(typed.trim()).map((e) => ({ ...e, section })),
+  askTyped(question, section, typed, targets, {
     resume: () => askCorrection(view, run, signal),
     signal,
   });
@@ -429,6 +429,7 @@ function askAgent(
           detail: profiles.some(([name]) => name === profile)
             ? "profile · model · effort"
             : `${profile} is no profile of config.yaml here: its machine may refuse it`,
+          actsOnTyped: true,
           run: send(profile, model, effort),
         };
       },
