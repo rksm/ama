@@ -167,6 +167,15 @@ test("what he types reads as a schedule, with its words", () => {
     "*/5 * * * *": cron("*/5 * * * *"),
     "0 7 * * MON-FRI": cron("0 7 * * MON-FRI"),
     "Weekdays 7": cron("0 7 * * 1-5"),
+    // Days after a time, as a list.
+    "at 7 on mon wed fri": cron("0 7 * * 1,3,5"),
+    "9am on sat and sun": cron("0 9 * * 0,6"),
+    // A window in am and pm.
+    "every 15 min 9am-5pm on weekdays": cron("*/15 9-16 * * 1-5"),
+    // Five fields that read as cron are a cron line, and five times are none.
+    "0 9 1 1 1": cron("0 9 1 1 1"),
+    "0 9 1 JAN MON": cron("0 9 1 JAN MON"),
+    "7 9 12 15 18": cron("0 7,9,12,15,18 * * *"),
   };
   for (const [text, value] of Object.entries(reads)) {
     const read = readSchedule(text, NOW);
@@ -197,6 +206,8 @@ test("what does not read says why, and what to type", () => {
     return "error" in read ? read.error : `read as ${JSON.stringify(read)}`;
   };
   expect(error("")).toContain("Say when it runs");
+  expect(error(";")).toContain("Say when it runs");
+  expect(error(" ; ")).toContain("Say when it runs");
   expect(error("soon")).toContain(`I can't read "soon" yet`);
   expect(error("weekdays")).toBe(
     "At what time, Mon to Fri? Add one, as in weekdays 7",
@@ -259,6 +270,12 @@ test("a schedule with a deadline is a once routine, and a deadline alone a remin
   expect(readSchedule("every 15 min from 9 until 17", NOW)).toMatchObject({
     value: { cron: ["*/15 9-16 * * *"], by: null },
   });
+  // The last "until" or "by" is the deadline.
+  expect(
+    readSchedule("every 10 min from 9 until 17 by fri 18:00", NOW),
+  ).toMatchObject({
+    value: { cron: ["*/10 9-16 * * *"], by: "2026-12-11 18:00" },
+  });
   // A deadline that does not read says so, rather than the schedule.
   expect(readSchedule("every 10 min until fri 25:00", NOW)).toEqual({
     error: `I can't read "25:00" as a time of day yet`,
@@ -320,11 +337,18 @@ test("a schedule's next due times and its count a day", () => {
     "21 08:00",
     "28 08:00",
   ]);
-  // Up to the deadline, and a reminder at it.
+  // Up to the deadline, and a last run at it, as a reminder's only one.
   expect(due({ every: "1d", cron: [], by: "2026-12-11 18:00" })).toEqual([
     "10 06:32",
     "11 06:32",
+    "11 18:00",
   ]);
+  expect(due({ every: "2h", cron: [], by: "2026-12-09 09:00" }).join(" ")).toBe(
+    "9 08:32 9 09:00",
+  );
+  expect(
+    due({ every: null, cron: ["0 9 * * *"], by: "2026-12-10 09:00" }),
+  ).toEqual(["9 09:00", "10 09:00"]);
   expect(due({ every: null, cron: [], by: "2026-12-11 18:00" })).toEqual([
     "11 18:00",
   ]);
@@ -333,14 +357,23 @@ test("a schedule's next due times and its count a day", () => {
   expect(dueEachDay("1d")).toBe(1);
   expect(dueEachDay("0 7 * * 1-5")).toBeNull();
   expect(dueEachDay("")).toBeNull();
+  // As the machine counts: spans of 24 hours after now, so dates far
+  // apart never add up, and a date outside the next week counts none.
+  expect(perDay(cron("0 9 1 1 *", "0 10 2 2 *"), NOW)).toBe(0);
+  expect(
+    perDay(cron("0 9 1 1 *", "0 10 2 2 *"), new Date(2026, 11, 30, 12)),
+  ).toBe(1);
+  expect(perDay(cron("0 23 * * 1", "0 1 * * 2"), NOW)).toBe(2);
   expect(perDay(every("5m"))).toBe(288);
   expect(perDay(every("7h"))).toBe(4);
-  expect(perDay(cron("0 9,12,19 * * *"))).toBe(3);
-  expect(perDay(cron("0 7 * * 1-5", "0 9 * * 0,6"))).toBe(1);
-  expect(perDay(cron("0 7 * * 1-5", "30 18 * * 1-5", "0 7 * * *"))).toBe(2);
-  expect(perDay(cron("*/15 9-16 * * 1-5"))).toBe(32);
-  expect(perDay(cron("* * * * *"))).toBe(1440);
-  expect(perDay(cron("@hourly"))).toBe(24);
+  expect(perDay(cron("0 9,12,19 * * *"), NOW)).toBe(3);
+  expect(perDay(cron("0 7 * * 1-5", "0 9 * * 0,6"), NOW)).toBe(1);
+  expect(perDay(cron("0 7 * * 1-5", "30 18 * * 1-5", "0 7 * * *"), NOW)).toBe(
+    2,
+  );
+  expect(perDay(cron("*/15 9-16 * * 1-5"), NOW)).toBe(32);
+  expect(perDay(cron("* * * * *"), NOW)).toBe(1440);
+  expect(perDay(cron("@hourly"), NOW)).toBe(24);
   expect(perDay({ every: null, cron: [], by: "2026-12-11 18:00" })).toBeNull();
   expect(perDay(cron("soon"))).toBeNull();
 });
@@ -354,6 +387,8 @@ test("the builder's draft writes the same value back, and marks the segment that
     cron("0 * * * 1-5"),
     cron("0 */2 * * 0,6"),
     cron("0 7 1 * *"),
+    cron("*/7 9-16 * * 1-5"),
+    cron("0 */5 * * 1-5"),
     { every: "30m", cron: [], by: "2026-12-12 18:00" },
   ];
   for (const value of values)
@@ -365,6 +400,13 @@ test("the builder's draft writes the same value back, and marks the segment that
     window: { from: { h: "09", m: "00" }, to: { h: "17", m: "00" } },
     days: WEEKDAYS,
   });
+  // A step that the segments do not take, and a sixth field, stay a cron line.
+  for (const line of [
+    "*/7 9-16 * * 1-5",
+    "0 */5 * * 1-5",
+    "*/15 9-16 * * 1-5 99",
+  ])
+    expect(draftOf(cron(line))).toEqual({ kind: "cron", text: line });
   // A clock-bound line over all days stays a cron line: every: counts from the last check.
   expect(draftOf(cron("*/5 * * * *"))).toEqual({
     kind: "cron",

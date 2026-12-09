@@ -402,8 +402,8 @@ export function scheduleWords(value: ScheduleValue): string {
 /**
  * The next `n` times after `from` that a schedule is due, up to its
  * deadline: a time between checks counts from `from`, as from the last
- * check; a reminder is due at its deadline. None for a line that does not
- * read.
+ * check; a once routine is also due at its deadline, as the tick runs it
+ * last. None for a line that does not read.
  */
 export function dueTimes(value: ScheduleValue, from: Date, n: number): Date[] {
   const by = value.by === null ? null : byTime(value.by);
@@ -423,28 +423,52 @@ export function dueTimes(value: ScheduleValue, from: Date, n: number): Date[] {
       times.push(next);
       t = next;
     }
-  } else if (by && end > after) times.push(end);
-  return times.filter((t) => t <= end).map((t) => new Date(t));
+  }
+  const due = times.filter((t) => t <= end);
+  // The deadline wakes a last run, if no run ended the routine before (the tick).
+  if (by && end > after && !due.includes(end)) due.push(end);
+  return due.slice(0, n).map((t) => new Date(t));
 }
 
 /**
- * How many times a day a schedule wakes on its busiest day, or null for a
- * reminder, no schedule, or a line that does not read.
+ * How many times a schedule wakes in a day, as the machine counts it
+ * against runs-per-day (busiestDay in src/runner/routines/files.ts): the
+ * most due times in one of the 7 spans of 24 hours after `from`. Null for
+ * a reminder, no schedule, or a line that does not read.
  */
-export function perDay(value: ScheduleValue): number | null {
+export function perDay(value: ScheduleValue, from = new Date()): number | null {
   if (value.every !== null) return dueEachDay(value.every);
   if (!value.cron.length) return null;
   const crons = value.cron.map(parseCron);
   if (crons.some((c) => typeof c === "string")) return null;
-  let most = 0;
-  for (let dow = 0; dow < 7; dow++) {
-    const minutes = new Set<number>();
-    // A line with days of the month may fall on any day of the week.
+  // The due times of the 8 days that the 7 spans touch.
+  const times = new Set<number>();
+  for (let i = 0; i <= 7; i++) {
+    const day = new Date(
+      from.getFullYear(),
+      from.getMonth(),
+      from.getDate() + i,
+    );
     for (const c of crons as Cron[])
-      if (!c.dow || c.dom || c.dow.has(dow))
+      if (onDay(c, day))
         for (const h of c.hours)
-          for (const m of c.minutes) minutes.add(h * 60 + m);
-    most = Math.max(most, minutes.size);
+          for (const m of c.minutes)
+            times.add(
+              new Date(
+                day.getFullYear(),
+                day.getMonth(),
+                day.getDate(),
+                h,
+                m,
+              ).getTime(),
+            );
+  }
+  let most = 0;
+  for (let d = 0; d < 7; d++) {
+    const start = from.getTime() + d * DAY;
+    let n = 0;
+    for (const t of times) if (t > start && t <= start + DAY) n++;
+    most = Math.max(most, n);
   }
   return most;
 }
@@ -748,6 +772,18 @@ function everyDraft(every: string): ScheduleDraft | null {
 
 /** A cron line that draftValue writes for a time between checks on some days or hours, as the builder's segments, or null. */
 function everyLineDraft(line: string): ScheduleDraft | null {
+  const draft = everyLineShape(line);
+  // A line that the segments would write otherwise, as */7 9-16 * * 1-5
+  // (no step that divides the hour) or one with a sixth field, stays a
+  // cron line.
+  const back = draft && draftValue(draft, null);
+  return back && "value" in back && back.value.cron.join("; ") === line
+    ? draft
+    : null;
+}
+
+/** The segments that a cron line of a time between checks looks like, or null. */
+function everyLineShape(line: string): ScheduleDraft | null {
   const [minute = "", hour = "", dom, month, dow = ""] = line.split(/\s+/);
   const days = dom === "*" && month === "*" ? daysOf(dow) : null;
   if (!days) return null;
@@ -892,7 +928,7 @@ function readWords(text: string): ScheduleDraft | { error: string } {
     .replace(/,/g, " ")
     .replace(/(\d)\s+(am|pm)\b/g, "$1$2")
     // A window such as 9-17 reads as 9 to 17; a day range stays one word.
-    .replace(/(\d)\s*[-–]\s*(\d)/g, "$1 to $2")
+    .replace(/(\d(?:am|pm)?)\s*[-–]\s*(\d)/g, "$1 to $2")
     .replace(/ (?:every|each) day /g, " daily ")
     .replace(/ hourly /g, " every 1 h ")
     .replace(/ every (second|minute|hour) /g, " every 1 $1 ")
@@ -964,17 +1000,22 @@ function readWords(text: string): ScheduleDraft | { error: string } {
     if (set.times.length)
       sets.push({ days: set.days ?? ALL_DAYS(), times: set.times });
   };
+  // Days after times start a set of their own, as "weekdays 7 weekends 9",
+  // unless they go on a list of days, as "7 on mon wed fri".
+  let lastWasDay = false;
   for (const word of joined(words(s))) {
     if (FILLERS.has(word)) continue;
     const d = dayWord(word);
     if (d) {
-      if (set.times.length && set.days) {
+      if (set.times.length && set.days && !lastWasDay) {
         close();
         set = { days: d, times: [] };
       } else
         set.days = set.days ? set.days.map((on, k) => on || d[k] === true) : d;
+      lastWasDay = true;
       continue;
     }
+    lastWasDay = false;
     const time = timeWord(word);
     if (!time) return unknown(word);
     set.times.push(time);
@@ -990,9 +1031,13 @@ function readWords(text: string): ScheduleDraft | { error: string } {
 /** One part of what he typed, between ;, as cron lines or a time between checks, or why it does not read. */
 function readPart(part: string): ScheduleValue | { error: string } {
   const fields = part.split(/\s+/);
+  // Five fields with a * or a /, or that read as cron, are a cron line, as
+  // 0 9 1 1 1; five times of day, as 7 9 12 15 18, are none.
   const asCron =
     part.startsWith("@") ||
-    (fields.length === 5 && fields.some((f) => /[*/]/.test(f)));
+    (fields.length === 5 &&
+      (fields.some((f) => /[*/]/.test(f)) ||
+        typeof parseCron(part) !== "string"));
   const read = asCron
     ? draftValue({ kind: "cron", text: part }, null)
     : (() => {
@@ -1017,11 +1062,6 @@ export function readSchedule(
 ): { value: ScheduleValue; words: string } | { error: string } {
   // Words read in lower case; a cron line keeps its case, as MON-FRI.
   const t = text.trim();
-  if (!t)
-    return {
-      error:
-        "Say when it runs, as weekdays 7, every 15 min, 2h, or a cron line",
-    };
   const done = (value: ScheduleValue) => ({
     value,
     words: scheduleWords(value),
@@ -1031,8 +1071,8 @@ export function readSchedule(
     const by = readDeadline(once[1] ?? "", now);
     return "error" in by ? by : done({ every: null, cron: [], by: by.by });
   }
-  // A deadline after "until" or "by"; "from 9 until 17" is a window.
-  const until = /^(.*?)\s+(?:until|till|by)\s+(.+)$/i.exec(t);
+  // A deadline after the last "until" or "by"; "from 9 until 17" is a window.
+  const until = /^(.*)\s+(?:until|till|by)\s+(.+)$/i.exec(t);
   const deadline = until && readDeadline(until[2] ?? "", now);
   const read = readParts(deadline && "by" in deadline ? (until?.[1] ?? "") : t);
   if ("error" in read) return deadline && "error" in deadline ? deadline : read;
@@ -1047,6 +1087,11 @@ function readParts(
   text: string,
 ): Pick<ScheduleValue, "every" | "cron"> | { error: string } {
   const parts = text.split(/\s*;\s*/).filter(Boolean);
+  if (!parts.length)
+    return {
+      error:
+        "Say when it runs, as weekdays 7, every 15 min, 2h, or a cron line",
+    };
   const read: ScheduleValue[] = [];
   for (const part of parts) {
     const one = readPart(part);
