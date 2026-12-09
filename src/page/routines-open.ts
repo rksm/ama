@@ -103,6 +103,7 @@ import {
 } from "./routines-actions.ts";
 import {
   askStartRoutine,
+  type ChangeStep,
   changeRoutine,
   profileLabel,
 } from "./routines-forms.ts";
@@ -135,22 +136,6 @@ import {
 } from "./routines-text.ts";
 import { savedKeys, savedOpenFiles } from "./start.ts";
 import { store } from "./store.ts";
-
-/**
- * The steps of "Change routine" that a setup row opens.
- * lessismore: a copy of routines-forms.ts's ChangeStep, which the question
- * box (routine-ask) exports. Revisit when that lands: import it instead.
- */
-type ChangeStep =
-  | "task"
-  | "when"
-  | "runs-on"
-  | "limits"
-  | "access"
-  | "trial"
-  | "limits-mode"
-  | "approver"
-  | "memory";
 
 /** The views of an opened routine, in the order of their digits. */
 const VIEWS = [

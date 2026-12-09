@@ -1,0 +1,421 @@
+// Keyboard check of the routine question box (routine-ask.ts) and its
+// flows (routines-forms.ts), in headless Chrome: Start's questions from
+// the task to the review, the keeper's path, a schedule over the runs a
+// day with its way past, refusals that keep the box open, answers that a
+// leave keeps, and Change's list, steps, and save.
+//
+// The test dashboard serves the fixture routines (fixtureRoutinesBackend
+// in src/server/fixtures/routines.ts) on its one machine, "local"; its
+// `sent` shows what the page posted. config.yaml's routines.new gives a
+// new routine sonnet · low and the limits 12, $5, $0.25, and 10 minutes.
+//
+// With AMA_SHOTS set to a folder, it saves screenshots of the box there.
+
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
+import {
+  cdp,
+  js,
+  load,
+  press,
+  startChrome,
+  startTestDashboard,
+  stopChrome,
+  text,
+  type,
+  until,
+} from "./browser.ts";
+import { CHECK_MS, fakeSession } from "./fake-session.ts";
+
+const session = fakeSession("keys");
+
+setDefaultTimeout(CHECK_MS);
+
+let dashboard: Awaited<ReturnType<typeof startTestDashboard>> | undefined;
+let base = "";
+const backend = fixtureRoutinesBackend();
+
+beforeAll(async () => {
+  await session.start();
+  dashboard = await startTestDashboard(session, 0, [], {
+    routines: backend,
+    // A stand-in, so that the routines' timer is a test unit's, which
+    // does not exist, and never Robert's.
+    probeLocal: async () => ({
+      platform: process.platform,
+      load: null,
+      diskFreeBytes: null,
+      diskTotalBytes: null,
+      liveCurrent: null,
+      liveLastGood: null,
+      service: null,
+      processes: {},
+      runnerUnitErrors: {},
+      routines: null,
+    }),
+  });
+  base = dashboard.url.href;
+  await startChrome(join(session.dir, "chrome"), dashboard.url.origin);
+}, 60_000);
+
+afterAll(async () => {
+  await stopChrome();
+  await dashboard?.stop();
+  await session.stop();
+}, 30_000);
+
+const BOX = `document.getElementById("routine-ask")`;
+const open = () => js<boolean>(`${BOX}.open`);
+/** Waits until the box asks the question that starts with `prompt`. */
+const asks = (prompt: string) =>
+  until(
+    `${BOX}.open && ${BOX}.querySelector(".ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
+  );
+/** The text of the active choice. */
+const active = () =>
+  js<string>(
+    `${BOX}.querySelector('.ask-list li[aria-selected="true"]')?.textContent ?? ""`,
+  );
+const said = () => js<string>(`${BOX}.querySelector(".ask-say").textContent`);
+const foot = () =>
+  js<string>(
+    `${BOX}.querySelector(".ask-foot:not([hidden])")?.textContent ?? ""`,
+  );
+const echoed = () => text("#echo");
+/** Puts text into the box's focused field as a paste would. */
+const fill = (value: string) =>
+  js(
+    `(() => { const f = document.activeElement; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+  );
+
+/** The last post of `action` that the page sent. */
+async function sentNext(action: string) {
+  for (let i = 0; i < 100 && backend.sent.at(-1)?.action !== action; i++)
+    await Bun.sleep(50);
+  return backend.sent.at(-1);
+}
+
+async function shot(name: string, width: number): Promise<void> {
+  const dir = process.env.AMA_SHOTS;
+  if (!dir) return;
+  await cdp("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await js(
+    "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+  );
+  const { data } = await cdp<{ data: string }>("Page.captureScreenshot", {
+    format: "png",
+  });
+  await mkdir(dir, { recursive: true });
+  await Bun.write(join(dir, `${name}.png`), Buffer.from(data, "base64"));
+  await cdp("Emulation.clearDeviceMetricsOverride", {});
+}
+
+/** Opens the Routines page, and the start's questions with the palette's routine-start. */
+async function startRoutine(): Promise<void> {
+  await load(new URL("routines", base).href);
+  await until(`document.querySelectorAll(".routines #rows .routine").length`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await asks("What should it do?");
+}
+
+test("routine-start asks the task, the name, how it wakes, when, runs on, limits, and access, shows a review, and RET walks the quick path", async () => {
+  await startRoutine();
+  // A default is a value, never a placeholder, and the box says why an
+  // answer waits.
+  expect(
+    await js<number>(
+      `${BOX}.querySelectorAll("[placeholder]:not([placeholder=''])").length`,
+    ),
+  ).toBe(0);
+  await press("RET");
+  await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+  expect(await said()).toBe(
+    "Say what it should do first: a run starts from this text.",
+  );
+  await type("Read the Hacker News front page.");
+  await press("RET");
+  // The name comes from the task; a name that breaks the rule warns at
+  // once, and RET keeps the box with what he typed.
+  await asks("What do we call it?");
+  expect(await js<string>("document.activeElement.value")).toBe(
+    "hacker-news-front",
+  );
+  await type("Tax");
+  expect(await active()).toContain("lowercase");
+  await press("RET");
+  expect(await said()).toStartWith("The name: ");
+  expect(await js<string>("document.activeElement.value")).toBe("Tax");
+  await fill("hn-brief");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("RET");
+  // When reads what he types, with its words, its cron line, its next
+  // times, and its count against the runs a day.
+  await asks("When should it run?");
+  await type("weekdays 7");
+  expect(await active()).toContain("Your reading:");
+  expect(await active()).toContain("cron: 0 7 * * 1-5");
+  expect(await foot()).toContain("1 run a day · the limit is 12");
+  await shot("start-when-1400", 1400);
+  await shot("start-when-680", 680);
+  await press("RET");
+  // Runs on, the limits, and access start on their defaults.
+  await asks("What should its runs use?");
+  expect(await active()).toContain("lean (Claude Code) · sonnet · low");
+  await press("RET");
+  await asks("What may it spend?");
+  expect(
+    await js<string[]>(
+      `[...${BOX}.querySelectorAll(".ask-limits input")].map((i) => i.value)`,
+    ),
+  ).toEqual(["12", "5", "0.25", "10"]);
+  expect(await text("#routine-ask .ask-note")).toBe(
+    "This schedule wakes 1 time a day.",
+  );
+  await press("RET");
+  // A host that is no plain name reads as one, with a warning.
+  await asks("What may its runs reach?");
+  await type("https://news.ycombinator.com/news");
+  expect(await active()).toContain(
+    "A host is a plain name: this reads https://news.ycombinator.com/news as news.ycombinator.com",
+  );
+  await press("RET");
+  // The review: a row per answer, t switches the trial, a digit goes back.
+  await asks("Start hn-brief?");
+  expect(await active()).toContain("Start routine");
+  expect(await text("#routine-ask .ask-list")).toContain(
+    "in the sandbox, reaching news.ycombinator.com",
+  );
+  await press("t");
+  await until(
+    `${BOX}.querySelector(".ask-list").textContent.includes("off: quiet runs")`,
+  );
+  await press("t");
+  await shot("start-review-1400", 1400);
+  await press("6");
+  await asks("What may it spend?");
+  await press("RET");
+  await asks("Start hn-brief?");
+  await press("RET");
+  await until(`!${BOX}.open`);
+  await until(`location.pathname.endsWith("/routines/local/hn-brief")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "hn-brief",
+    args: [
+      {
+        sandbox: true,
+        task: "Read the Hacker News front page.",
+        schedule: {
+          every: null,
+          cron: ["0 7 * * 1-5"],
+          late: null,
+          by: null,
+          domains: ["news.ycombinator.com"],
+          trial: true,
+          profile: null,
+          model: "sonnet",
+          effort: "low",
+          limits: {
+            "runs-per-day": 12,
+            "dollars-per-week": 5,
+            "dollars-per-run": 0.25,
+            "max-minutes": 10,
+          },
+        },
+      },
+    ],
+  });
+});
+
+test("a schedule over the runs a day offers Allow N where it holds, a refusal keeps the answers, a leave keeps them for routine-start, and C-c C-k drops them", async () => {
+  await startRoutine();
+  await type("Check the feed.");
+  await press("RET");
+  // A name that its machine has already is refused, with what he typed.
+  await asks("What do we call it?");
+  await fill("mail-filer");
+  expect(await active()).toContain("local has a routine mail-filer already");
+  await press("RET");
+  expect(await said()).toBe("The name: local has a routine mail-filer already");
+  await fill("feed-check");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("1");
+  await asks("When should it run?");
+  await type("1h");
+  // Every hour is 24 runs a day: the foot warns, and a choice allows them.
+  expect(await foot()).toContain("is 24 runs a day, and the limit is 12.");
+  await press("C-n");
+  expect(await active()).toContain("Allow 24 runs a day");
+  await press("RET");
+  await asks("What should its runs use?");
+  await press("RET");
+  await asks("What may it spend?");
+  expect(
+    await js<string>(`${BOX}.querySelector('[name="runs-per-day"]').value`),
+  ).toBe("24");
+  // A limit that is no number keeps the box, with the cursor on it.
+  await js(`${BOX}.querySelector('[name="dollars-per-week"]').focus()`);
+  await fill("many");
+  await press("RET");
+  expect(await said()).toBe("A limit is a number above 0, not many.");
+  expect(await js<string>("document.activeElement.name")).toBe(
+    "dollars-per-week",
+  );
+  await fill("5");
+  await press("RET");
+  await asks("What may its runs reach?");
+  // A leave keeps the answers; routine-start brings them back where he was.
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  expect(await echoed()).toStartWith("Your answers stay: routine-start");
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await asks("What may its runs reach?");
+  expect(await echoed()).toStartWith(
+    "Your answers came back: feed-check, at access.",
+  );
+  // M-p steps back to the limits as he left them.
+  await press("M-p");
+  await asks("What may it spend?");
+  expect(
+    await js<string>(`${BOX}.querySelector('[name="runs-per-day"]').value`),
+  ).toBe("24");
+  // C-c C-k drops them: the next start asks the task anew.
+  await press("C-c C-k");
+  await until(`!${BOX}.open`);
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await asks("What should it do?");
+  expect(await js<string>("document.activeElement.value")).toBe("");
+  await press("C-c C-k");
+  await until(`!${BOX}.open`);
+});
+
+test("a keeper's routine asks what it watches, and Start shows its keeper's conversation", async () => {
+  await startRoutine();
+  await type("Tell me when a parcel comes.");
+  await press("RET");
+  await asks("What do we call it?");
+  await fill("parcel-mail");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("2");
+  await asks("What does it watch?");
+  await type("mail");
+  await press("RET");
+  await asks("Where should its runs work?");
+  await press("RET");
+  await asks("Start parcel-mail with a keeper?");
+  expect(await text("#routine-ask .ask-list")).toContain("keeper");
+  await press("RET");
+  await until(`!${BOX}.open`);
+  await until(`location.pathname.includes("parcel-mail-keeper")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "parcel-mail",
+    args: [
+      {
+        sandbox: true,
+        task: "Tell me when a parcel comes.\n\nIt watches mail.",
+        schedule: null,
+      },
+    ],
+  });
+});
+
+test("e lists a routine's settings, a step's RET comes back to the list, a leave keeps the changes, and Save sends only what changed", async () => {
+  await load(new URL("routines/local/rss-digest", base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup when']")`,
+  );
+  await press("e");
+  await asks("Change rss-digest:");
+  expect(await active()).not.toContain("Save");
+  // Its due times are checks of its watch script.
+  await type("when");
+  await press("RET");
+  await asks("When should rss-digest check?");
+  await type("weekdays 7");
+  expect(await active()).toContain("1 check a day");
+  await press("RET");
+  await asks("Change rss-digest:");
+  expect(await active()).toContain("Save 1 change: schedule 60m → 0 7 * * 1-5");
+  // A model by its name, and a limit.
+  await type("runs on");
+  await press("RET");
+  await asks("What should its runs use?");
+  await type("opus");
+  expect(await active()).toContain("Your reading:");
+  await press("RET");
+  await asks("Change rss-digest:");
+  await type("limits");
+  await press("RET");
+  await asks("What may it spend?");
+  await fill("3");
+  await press("RET");
+  await asks("Change rss-digest:");
+  expect(await text("#routine-ask .ask-list li.changed")).toContain("was ");
+  await shot("change-pending-1400", 1400);
+  await shot("change-pending-680", 680);
+  // A leave keeps the changes, and e brings them back.
+  await press("C-g");
+  await until(`!${BOX}.open`);
+  expect(await echoed()).toStartWith("Your changes of rss-digest stay");
+  await press("e");
+  await asks("Change rss-digest:");
+  expect(await active()).toContain("Save 3 changes");
+  await press("C-c C-c");
+  await until(`!${BOX}.open`);
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "rss-digest",
+    args: [
+      {
+        every: null,
+        cron: ["0 7 * * 1-5"],
+        model: "opus",
+        limits: { "runs-per-day": 3 },
+      },
+    ],
+  });
+  await until(
+    `document.getElementById("echo").textContent === "Changed rss-digest: schedule 60m → 0 7 * * 1-5, model sonnet → opus, runs-per-day 2 → 3"`,
+  );
+
+  // The tidy of memory.md is a step too, sent as its own action.
+  await press("e");
+  await asks("Change rss-digest:");
+  await type("memory");
+  await press("RET");
+  await asks("How should it tidy memory.md?");
+  // rss-digest tidies only on his word.
+  expect(await active()).toContain("only on your word");
+  await press("C-p C-p C-p");
+  expect(await active()).toContain("every 1 d");
+  await press("RET");
+  await asks("Change rss-digest:");
+  await press("RET");
+  await until(`!${BOX}.open`);
+  expect(await sentNext("memory")).toEqual({
+    action: "memory",
+    name: "rss-digest",
+    args: [{ schedule: { every: "1d" } }],
+  });
+  expect(await open()).toBe(false);
+});

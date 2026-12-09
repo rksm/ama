@@ -25,7 +25,7 @@ import {
 } from "../view/routines.ts";
 import { esc } from "./html.ts";
 import { matchesWords } from "./keys.ts";
-import { dueEachDay, scheduleSays } from "./schedule-rules.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -659,55 +659,4 @@ export function runOf(
     if (run) return { view, run };
   }
   return undefined;
-}
-
-/** What "Start routine" holds, as its fields have it. */
-export interface StartForm {
-  machine: string;
-  name: string;
-  /** From a schedule and the task, or with a keeper. */
-  way: "schedule" | "keeper";
-  schedule: string;
-  by: string;
-  /** The runs' profile as the form names it, such as "codex". */
-  profile: string;
-  model: string;
-  effort: string;
-  sandbox: boolean;
-  /** The hosts that its sandboxed runs reach. */
-  hosts: string[];
-  trial: boolean;
-  /** The four limits as typed: runs a day, dollars a week, dollars a run, minutes a run. */
-  limits: [string, string, string, string];
-}
-
-/**
- * What Start does with the form, in a sentence or two: the form reads it
- * back above its buttons, so that nothing about the new routine is news
- * after the start. For a form that lacks something, it says what.
- */
-export function startReadback(form: StartForm): string {
-  const name = form.name || "The routine";
-  if (form.way === "keeper")
-    return `${name}'s keeper starts on ${form.machine} and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.`;
-  if (!form.schedule && !form.by)
-    return 'Give a schedule, or a date and time under "Once, by".';
-  const cron = form.schedule && dueEachDay(form.schedule) === null;
-  const when = !form.schedule
-    ? `once, at ${form.by}`
-    : `${cron ? `at the cron times ${form.schedule}` : `every ${form.schedule}`}${form.by ? `, until its first run that is not quiet or ${form.by}` : ""}`;
-  const on = [
-    form.profile,
-    form.model && `with ${form.model}`,
-    form.effort && `at ${form.effort} effort`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const reach = !form.sandbox
-    ? "outside the sandbox with all your rights"
-    : form.hosts.length
-      ? `in the sandbox, reaching ${form.hosts.join(" and ")}`
-      : "in the sandbox, reaching no host";
-  const [runs, week, run, minutes] = form.limits;
-  return `${name} runs ${when} on ${form.machine}. Each run is on ${on}, ${reach}${form.trial ? ", and on trial" : ""}. Its limits: ${runs} runs a day, $${week} a week, and $${run} or ${minutes} minutes a run.`;
 }

@@ -18,6 +18,7 @@ import {
   move,
   OVERVIEW,
   prefixNumericValue,
+  ROUTINE_ASK,
   type ShownRow,
   STATUS,
   STATUS_LOG,
@@ -208,6 +209,10 @@ describe("the binding tables", () => {
         );
     });
   }
+});
+
+test("the routine questions' keys can reach their commands, and take no key from a text field", () => {
+  expect(keyProblems(ROUTINE_ASK)).toEqual([]);
 });
 
 describe("configured keys", () => {
