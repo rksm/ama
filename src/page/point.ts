@@ -27,6 +27,7 @@ import {
   type PrefixArg,
   windowLineTarget,
 } from "./keys.ts";
+import { selectedMarkdown } from "./markdown.ts";
 
 type Direction = "forward" | "backward";
 /** A place in the text: a text node and an offset in it. */
@@ -1531,7 +1532,9 @@ export function createPoint(options: {
     // in the question form, mode line, or tasks).
     "kill-ring-save": () => {
       const selection = inText();
-      const text = selection ? String(selection) : "";
+      const text = selection
+        ? (selectedMarkdown(selection) ?? String(selection))
+        : "";
       if (selection?.focusNode && text) {
         options.copy(text);
         selection.collapse(selection.focusNode, selection.focusOffset);
@@ -1539,7 +1542,8 @@ export function createPoint(options: {
         return;
       }
       const dom = document.getSelection();
-      const domText = dom && !dom.isCollapsed ? String(dom) : "";
+      const domText =
+        dom && !dom.isCollapsed ? (selectedMarkdown(dom) ?? String(dom)) : "";
       if (!dom || !domText) return options.echo("No text selected");
       options.copy(domText);
       if (dom.focusNode) dom.collapse(dom.focusNode, dom.focusOffset);

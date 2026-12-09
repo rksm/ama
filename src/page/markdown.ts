@@ -329,3 +329,229 @@ export function sections(text: string): Section[] {
   }
   return found;
 }
+
+// ---------------------------------------------------------------------------
+// Copies as Markdown
+//
+// A copy of text that Robert selected in a prompt or a reply gives its
+// Markdown: the selected part of the HTML above goes back to Markdown. The
+// renderer makes few kinds of elements, so the way back is short. It gives
+// Markdown of the same meaning, not the same characters: an item of a list
+// starts with "-" whatever it started with in the text.
+// lessismore: text keeps no backslash escapes, so a "\*" of the text comes
+// back as "*". Revisit when such a copy reads wrong in use.
+
+const elementOf = (node: Node) =>
+  node instanceof Element ? node : node.parentElement;
+
+/**
+ * The Markdown of the selected text when the selection lies in the rendered
+ * text of one prompt or reply, or else null, for the browser's own text. A
+ * selection in one text node, in a code block, or in an inline code holds
+ * no Markdown, so it gives null too: a copy of a part of a code block is
+ * its code.
+ */
+export function selectedMarkdown(selection: Selection | null): string | null {
+  if (selection?.rangeCount !== 1 || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  const root =
+    elementOf(range.startContainer)?.closest(".markdown") ??
+    elementOf(range.endContainer)?.closest(".markdown");
+  if (!root) return null;
+  // A triple-click on a block's last paragraph selects up to the start of the
+  // next block's text, past its head, which a selection leaves out. Text of
+  // another block keeps the browser's copy.
+  const part = range.cloneRange();
+  if (!root.contains(range.startContainer)) part.setStart(root, 0);
+  if (!root.contains(range.endContainer))
+    part.setEnd(root, root.childNodes.length);
+  const bare = (text: string) => text.replace(/\s+/g, "");
+  if (bare(String(part)) !== bare(String(selection))) return null;
+  if (elementOf(part.commonAncestorContainer)?.closest("pre, code"))
+    return null;
+  const selected = part.cloneContents();
+  if (!selected.querySelector("*")) return null;
+  // The selected items and cells need their list or table around them.
+  let content: Node = selected;
+  for (
+    let at = elementOf(part.commonAncestorContainer);
+    at?.matches("ul, ol, table, thead, tbody, tr");
+    at = at.parentElement
+  ) {
+    const shell = at.cloneNode(false);
+    shell.appendChild(content);
+    content = shell;
+  }
+  const all = document.createDocumentFragment();
+  all.append(content);
+  return blocksOf(all).join("\n\n");
+}
+
+/** The Markdown of a node's children, one string per block: a run of inline nodes between blocks makes a paragraph. */
+function blocksOf(node: Node): string[] {
+  const found: string[] = [];
+  let run = "";
+  const endRun = () => {
+    if (run.trim()) found.push(run.trim());
+    run = "";
+  };
+  for (const child of node.childNodes) {
+    const block = child instanceof Element ? blockOf(child) : null;
+    if (block === null) run += inlineOf(child);
+    else {
+      endRun();
+      if (block) found.push(block);
+    }
+  }
+  endRun();
+  return found;
+}
+
+/** The Markdown of a block element, "" when it holds no selected text, or null for an inline element. */
+function blockOf(element: Element): string | null {
+  const heading = /^h([1-6])$/.exec(element.localName);
+  if (heading) {
+    const text = inlinesOf(element).trim();
+    return text && `${"#".repeat(Number(heading[1]))} ${text}`;
+  }
+  switch (element.localName) {
+    case "p":
+      return inlinesOf(element).trim();
+    case "hr":
+      return "---";
+    case "pre": {
+      const code = (element.textContent ?? "").replace(/\n$/, "");
+      const language =
+        /\blanguage-(\S+)/.exec(
+          element.querySelector("code")?.className ?? "",
+        )?.[1] ?? "";
+      const fence = backticks(code, 3);
+      return code && `${fence}${language}\n${code}\n${fence}`;
+    }
+    case "blockquote": {
+      const text = blocksOf(element).join("\n\n");
+      return text ? text.replace(/^/gm, "> ").replace(/^> $/gm, ">") : "";
+    }
+    case "ul":
+    case "ol":
+      return listOf(element);
+    case "table":
+      return tableOf(element);
+    // The frame of a code block, with its copy button.
+    case "div":
+      return blocksOf(element).join("\n\n");
+  }
+  return null;
+}
+
+/**
+ * A list's items, each with its marker and its further lines indented to its
+ * text. The items of a loose list, which markdown-it puts in paragraphs,
+ * have blank lines between them.
+ */
+function listOf(list: Element): string {
+  let number = Number(list.getAttribute("start") ?? 1);
+  const gap = list.querySelector(":scope > li > p") ? "\n\n" : "\n";
+  const items: string[] = [];
+  for (const item of list.children) {
+    if (item.localName !== "li") continue;
+    const marker = list.localName === "ol" ? `${number++}. ` : "- ";
+    const text = blocksOf(item).join(gap);
+    if (text)
+      items.push(
+        marker + text.replace(/\n(?=.)/g, `\n${" ".repeat(marker.length)}`),
+      );
+  }
+  return items.join(gap);
+}
+
+/** A table's rows, the first one as its head, with the alignment of its columns. */
+function tableOf(table: Element): string {
+  const rows = [...table.querySelectorAll("tr")].map((row) => [
+    ...row.children,
+  ]);
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const lines = rows.map((cells) =>
+    line(
+      cells.map((cell) =>
+        inlinesOf(cell).trim().replace(/\n/g, " ").replace(/\|/g, "\\|"),
+      ),
+    ),
+  );
+  const align = (cell: Element) => {
+    const side = cell instanceof HTMLElement ? cell.style.textAlign : "";
+    return side === "center"
+      ? ":---:"
+      : side === "right"
+        ? "---:"
+        : side === "left"
+          ? ":---"
+          : "---";
+  };
+  if (rows[0]) lines.splice(1, 0, line(rows[0].map(align)));
+  return lines.join("\n");
+}
+
+const inlinesOf = (node: Node) => [...node.childNodes].map(inlineOf).join("");
+
+/** The Markdown of inline text: marks around their text, links with their addresses. */
+function inlineOf(node: Node): string {
+  if (node instanceof Text) return node.data;
+  if (!(node instanceof Element)) return "";
+  const text = inlinesOf(node);
+  switch (node.localName) {
+    case "strong":
+      return around(text, "**");
+    case "em":
+      return around(text, "*");
+    case "s":
+      return around(text, "~~");
+    case "code": {
+      const code = node.textContent ?? "";
+      const ticks = backticks(code, 1);
+      const pad = /^`|`$/.test(code) ? " " : "";
+      return code && `${ticks}${pad}${code}${pad}${ticks}`;
+    }
+    case "a": {
+      // The link's address as the text had it, before link_open made it a page's.
+      const agent = node.getAttribute("data-agent");
+      const note = node.getAttribute("data-note");
+      const url =
+        node.getAttribute("data-ama-log") ??
+        (agent !== null
+          ? `ama:${agent}`
+          : note !== null
+            ? `ama:note:${note}`
+            : (node.getAttribute("href") ?? ""));
+      return linkOf(text, url);
+    }
+    // A link to no web address, as link_open makes it.
+    case "span":
+      return node.getAttribute("title") !== null && !node.className
+        ? linkOf(text, node.getAttribute("title") ?? "")
+        : text;
+    // markdown-it puts a line end after each <br>, which the text keeps.
+    case "br":
+    case "button":
+      return "";
+  }
+  return text;
+}
+
+const linkOf = (text: string, url: string) =>
+  !text || text === url ? text : `[${text}](${url})`;
+
+/** Text between marks, with its spaces outside them, since "** a**" is no strong text. */
+function around(text: string, mark: string): string {
+  const [, before = "", inner = "", after = ""] =
+    /^(\s*)(.*?)(\s*)$/s.exec(text) ?? [];
+  return inner ? `${before}${mark}${inner}${mark}${after}` : text;
+}
+
+/** The backticks that fence `code`: at least `least`, and more than its longest run of them. */
+function backticks(code: string, least: number): string {
+  let longest = 0;
+  for (const run of code.match(/`+/g) ?? [])
+    longest = Math.max(longest, run.length);
+  return "`".repeat(Math.max(least, longest + 1));
+}

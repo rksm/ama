@@ -5537,8 +5537,11 @@ export function openConversation(
 
     /** The quote of the selected text or block, or null once the echo area said why there is none. */
     async function quoteFrom(): Promise<string | null> {
+      // Selected text of a prompt or a reply quotes as Markdown, as the
+      // block's whole text does.
+      const text = markdown.selectedMarkdown(document.getSelection());
       const parts = await quoteParts(true);
-      return parts && quoteText(parts);
+      return parts && quoteText(text === null ? parts : { ...parts, text });
     }
 
     /**

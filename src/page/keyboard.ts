@@ -87,6 +87,7 @@ import {
   windowLineTarget,
   withKeys,
 } from "./keys.ts";
+import { selectedMarkdown } from "./markdown.ts";
 import {
   bindPaletteKeys,
   closePalette,
@@ -2159,7 +2160,10 @@ export function copyToClipboard(text: string): Promise<void> {
  */
 export function copyDomSelection(): boolean {
   const selection = document.getSelection();
-  const text = selection && !selection.isCollapsed ? String(selection) : "";
+  const text =
+    selection && !selection.isCollapsed
+      ? (selectedMarkdown(selection) ?? String(selection))
+      : "";
   if (!selection || !text) return false;
   killed.start = -1;
   void copyToClipboard(text).then(
@@ -2188,6 +2192,15 @@ addEventListener("focus", () => void keepClipboard());
 // The browser writes the clipboard after the event.
 for (const type of ["copy", "cut"])
   document.addEventListener(type, () => setTimeout(keepClipboard));
+// A copy of text in a prompt or a reply gives its Markdown, as M-w's does.
+// lessismore: the clipboard gets no HTML then, so a rich editor pastes the
+// Markdown as text. Revisit when Robert pastes such copies into one.
+document.addEventListener("copy", (event) => {
+  const text = selectedMarkdown(document.getSelection());
+  if (text === null || !event.clipboardData) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+});
 
 /**
  * Deletes the text from `start` to `end` and keeps it for C-y. A kill after

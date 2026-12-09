@@ -8,7 +8,8 @@
 // in the selected block while the list has the keys, and the editing keys
 // move it, also into the next block and by sentences and paragraphs, and
 // select text from the mark and by words, lines, and paragraphs, which M-w
-// copies and w < copies as a quote. C-n below the last line goes into the
+// copies and w < copies as a quote, as Markdown where the selection holds
+// more than plain text. C-n below the last line goes into the
 // prompt box, and C-p on the box's first line comes back. C-u C-SPC goes
 // back through the marks, and the chords v m and d h expand and contract the
 // selection. C-s and C-r search all blocks and leave the cursor at the
@@ -18,6 +19,10 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import {
+  prompt as renderPrompt,
+  reply as renderReply,
+} from "../src/page/markdown.ts";
 import type { AgentsJson } from "../src/view/view.ts";
 import {
   js,
@@ -195,6 +200,65 @@ test("C-SPC sets the mark, the moves select from it, M-w copies, and C-g and ESC
     at: "alp|ha beta gamma delta",
     cursor: true,
   });
+});
+
+/**
+ * What the page puts on the clipboard for the browser's copy of the
+ * selection, or null when it leaves the copy to the browser.
+ */
+const copied = () =>
+  js<string | null>(`(() => {
+    const event = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true });
+    document.dispatchEvent(event);
+    return event.defaultPrevented ? event.clipboardData.getData("text/plain") : null;
+  })()`);
+
+test("a copy of text in a reply gives its Markdown: the browser's copy, w <, and M-w", async () => {
+  await open();
+  // By the block's key, since the check replaces its text below.
+  const markdown = `[...document.querySelectorAll("#entries > .entry")].find((b) => b.dataset.key === ${JSON.stringify(await keyOf("alpha beta"))}).querySelector(".markdown")`;
+  // From "gamma" to the reply's end, as a triple-click on its last item
+  // selects it: up to the start of the next block's text.
+  await js(`getSelection().setBaseAndExtent(
+    ${markdown}.querySelector("p").firstChild, 11,
+    ${blockWith("Second question")}.querySelector(".markdown p").firstChild, 0)`);
+  const text =
+    "gamma delta\n\n```\nline one\nline two\n```\n\n- item one\n- item two";
+  expect(await copied()).toBe(text);
+  await js(`navigator.clipboard.writeText("")`);
+  await press("w <");
+  await until(`navigator.clipboard.readText().then((t) => t !== "")`);
+  expect(await js<string>("navigator.clipboard.readText()")).toEndWith(
+    `:\n\n\`\`\`\`quote\n${text}\n\`\`\`\`\n\n`,
+  );
+  await press("M-w");
+  await untilClipboard(text);
+  // A part of a code block is its code, for the browser to copy.
+  await js(`(() => {
+    const code = ${markdown}.querySelector("pre code").firstChild;
+    getSelection().setBaseAndExtent(code, 0, code, 8);
+  })()`);
+  expect(await copied()).toBeNull();
+  // The renderer's other elements come back as the text had them.
+  const rich = [
+    "Run **just test**, see [the docs](https://example.com/docs) and [the reviewer](ama:storm:quiet-otter-k7m2x).",
+    "1. first `step`\n2. second *step*\n   - nested",
+    "| Name | Size |\n| :--- | ---: |\n| a \\| b | 1 |",
+    "> quoted **line**",
+    "```ts\nconst x = 1;\n```",
+  ].join("\n\n");
+  const copyOf = async (html: string) => {
+    await js(`(() => {
+      const text = ${markdown};
+      text.innerHTML = ${JSON.stringify(html)};
+      getSelection().selectAllChildren(text);
+    })()`);
+    return copied();
+  };
+  expect(await copyOf(renderReply(rich))).toBe(rich);
+  // A prompt's line ends, which the page renders as <br>, stay line ends.
+  const lines = "First line\nsecond **line**";
+  expect(await copyOf(renderPrompt(lines))).toBe(lines);
 });
 
 test("C-u C-SPC goes back through the marks that C-SPC and a search set", async () => {
