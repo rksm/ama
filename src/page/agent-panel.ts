@@ -681,8 +681,12 @@ export interface AgentPanel {
     program: string | undefined,
     runner: Pick<RunnerFields, "queue" | "rev" | "turns"> | undefined,
   ): void;
-  /** Puts the focus in the question form while the agent is blocked, else in the prompt box. */
-  focus(): void;
+  /**
+   * Puts the focus in the question form while the agent is blocked, else in
+   * the prompt box. With `at` in an option's text, the form's focus goes to
+   * that option's row (QuestionForm.focus).
+   */
+  focus(at?: Node | null): void;
   /**
    * Sends the prompt, as the Send button does. While the agent is blocked,
    * goes on to the next question or submits.
@@ -1416,8 +1420,12 @@ export function createAgentPanel(options: {
   side?: boolean;
   /** Starts a branch, as the page's F does, for the side chat's Keep as a branch. */
   forkSide?: () => void;
-  /** Learns of each render of the side chat's box, whose blocks the page selects. */
-  sideRendered?: () => void;
+  /**
+   * Learns of each change of the panel's blocks, which the page selects: a
+   * render of the side chat's box, and the question form's question as it
+   * shows, hides, or changes.
+   */
+  blocksChanged?: () => void;
   /**
    * Opens the dashboard's list of the agent's conversations in place of
    * sending /resume alone (openResume in resume.ts). Returns false for a
@@ -1507,13 +1515,14 @@ export function createAgentPanel(options: {
       });
     },
     machine: () => agent?.machine,
+    shown: () => options.blocksChanged?.(),
   });
   promptForm.before(questionForm.node);
   const sideBox = options.side
     ? createSideBox({
         changed: () => {
           showSideMode();
-          options.sideRendered?.();
+          options.blocksChanged?.();
         },
         fork: options.forkSide,
         copy: (text) =>
@@ -2840,7 +2849,10 @@ export function createAgentPanel(options: {
       showQueueActions();
       // The stop took, or the agent stopped by itself.
       if (status !== "working" && stopping.has(agentKey())) endStop(agentKey());
-      questionForm.node.hidden = asked === null;
+      if (questionForm.node.hidden !== (asked === null)) {
+        questionForm.node.hidden = asked === null;
+        options.blocksChanged?.();
+      }
       showStop();
       showPromptForm();
       // Two changes take the focus out of the form while Robert works in
@@ -2859,9 +2871,9 @@ export function createAgentPanel(options: {
         refocus = null;
       }
     },
-    focus() {
+    focus(at) {
       if (agent?.status !== "blocked") promptBox.focus();
-      else if (!questionForm.node.hidden) questionForm.focus();
+      else if (!questionForm.node.hidden) questionForm.focus(at);
     },
     send,
     steer() {

@@ -255,12 +255,15 @@ export interface KeyPage<T extends Table> {
    * from one into the other (run): a forward move that returns EDGE goes on
    * at the box's start, and a backward move at the box's start, or C-p on
    * its first line, goes on from the text's end (`fromPanel`, with the
-   * move's command).
+   * move's command). Where the question form's question is a part of the
+   * text, a command of the cursor on a row of the form starts at the row's
+   * text (`enterAt`, see leaveRow).
    */
   point?: {
     commands: Record<string, (arg?: PrefixArg) => unknown>;
     drop(): boolean;
     fromPanel(command: string, count?: number): void;
+    enterAt?(element: Element): void;
   };
   /**
    * The page's texts that one search goes through, in the page's order, as
@@ -823,6 +826,7 @@ const active = (): Registered | undefined =>
  * dialog that it opens. A command that the page lacks does nothing.
  */
 function run(page: Registered, command: string, arg?: PrefixArg): unknown {
+  leaveRow(page, command);
   const point =
     isTextField(document.activeElement) || topModalDialog()
       ? undefined
@@ -838,6 +842,39 @@ function run(page: Registered, command: string, arg?: PrefixArg): unknown {
   const edge = edgeOf(result);
   if (edge) enterBox(page, edge.command || name, edge.remaining);
   return result;
+}
+
+/** The commands besides the cursor's own that work in the page's text, and so leave a row of the question form (leaveRow). */
+const TEXT_COMMANDS = new Set([
+  "isearch-forward",
+  "isearch-backward",
+  "avy-goto-char-timer",
+  "avy-goto-char-2-above",
+  "avy-goto-char-2-below",
+]);
+
+/**
+ * On a row of the question form, where the form's question is a part of
+ * the page's text: a command of the page's cursor, a search, or avy takes
+ * the keys from the row to the text, and starts at the row's option. The
+ * rows keep their own keys, such as the arrows, which the form takes before
+ * they come here. M-w stays on the row, so it copies the text that the
+ * mouse selected.
+ */
+function leaveRow(page: Registered, command: string): void {
+  const row = document.activeElement;
+  const point = page.page.point;
+  if (
+    !point?.enterAt ||
+    contexts()[0] !== "question" ||
+    isCursorTextField(row) ||
+    !(row instanceof HTMLElement) ||
+    command === "kill-ring-save" ||
+    !(command in point.commands || TEXT_COMMANDS.has(command))
+  )
+    return;
+  row.blur();
+  point.enterAt(row.closest(".option") ?? row);
 }
 
 /**

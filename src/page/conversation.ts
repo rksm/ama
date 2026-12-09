@@ -3972,9 +3972,10 @@ export function openConversation(
       }),
       side: true,
       forkSide: () => forkAgent(),
-      // The side chat's blocks follow the conversation's in the selection.
-      // Before the first page, the page's render reads them with its blocks.
-      sideRendered: () => {
+      // The side chat's blocks and the question form's question follow the
+      // conversation's in the selection. Before the first page, the page's
+      // render reads them with its blocks.
+      blocksChanged: () => {
         scheduleFitDock();
         if (!keysRegistered || !container.querySelector(BLOCKS)) return;
         updateSelection();
@@ -5290,8 +5291,11 @@ export function openConversation(
     const PIN_BLOCK = "#dock .pin-block";
     /** The side chat's blocks: its questions with their answers (side.ts). */
     const SIDE_BLOCKS = "#dock .side-exchange";
-    /** The blocks that the selection and the cursor in a block's text move over: the pin box's and the side chat's follow the conversation's, in the dock's order. */
-    const ITEMS = `${BLOCKS}, ${PIN_BLOCK}, ${SIDE_BLOCKS}`;
+    /** The question form's question that shows, while the agent is blocked (question-form.ts). */
+    const QUESTION_BLOCK =
+      "#dock .question-form:not([hidden]) .question-page.current";
+    /** The blocks that the selection and the cursor in a block's text move over: the pin box's, the question form's, and the side chat's follow the conversation's, in the dock's order. */
+    const ITEMS = `${BLOCKS}, ${PIN_BLOCK}, ${QUESTION_BLOCK}, ${SIDE_BLOCKS}`;
 
     /** The side chat's question and answer with the key `key`, if it is a block of the side chat. */
     function sideBlock(key = selectedItem()?.key): SideExchange | undefined {
@@ -5964,7 +5968,9 @@ export function openConversation(
         ? "pins"
         : block.closest(".side-box")
           ? "side"
-          : "conversation";
+          : block.closest(".question-form")
+            ? "question"
+            : "conversation";
     }
 
     /**
@@ -6012,14 +6018,17 @@ export function openConversation(
      * scrolls it: the conversation's reading area, or for a side block the
      * side chat's box, which scrolls by itself below its sticky head, and for
      * the pin box's block the pin box, which scrolls by itself above its
-     * sticky line.
+     * sticky line, and for the question form's question the form's pages,
+     * which scroll by themselves.
      */
     function partArea(block: HTMLElement | null): {
       top: number;
       bottom: number;
       scroller: HTMLElement;
     } {
-      const box = block?.closest<HTMLElement>(".side-box, .pin-box");
+      const box = block?.closest<HTMLElement>(
+        ".side-box, .pin-box, .question-pages",
+      );
       if (!box) return { ...readingArea(), scroller: view };
       const head = box.querySelector(".side-head");
       const line = box.querySelector(".pin-line");
@@ -6072,8 +6081,9 @@ export function openConversation(
       // The point in a note's text has the keys meanwhile.
       block: () => (cards.active() ? null : selectedBlock()),
       has: () => !cards.active(),
-      // The block editor has its own text field.
-      skip: ".margin, .card-box, .text-editor",
+      // The block editor has its own text field. An option's number is no
+      // text of the question.
+      skip: ".margin, .card-box, .text-editor, .option-key",
       select: (key) => select(key),
       moveBlock: (direction) =>
         moveSelection(direction === "forward" ? "next-row" : "previous-row"),
@@ -7042,7 +7052,9 @@ export function openConversation(
             ":scope.branch-line a.branch-chip, :scope.merge-divider a.branch-chip",
           );
         if (link) link.click();
-        else agentPanel.focus();
+        // In the question form's text, the form's focus goes to the option
+        // under the cursor.
+        else agentPanel.focus(document.getSelection()?.focusNode);
       },
       "agent-link-other-window": () => {
         const link = linkAtCursor();
