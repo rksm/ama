@@ -15,6 +15,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fixtureRoutinesBackend } from "../src/server/fixtures/routines.ts";
+import { NO_WORKSPACE, workspaceOf } from "../src/view/routines.ts";
 import {
   cdp,
   js,
@@ -1081,11 +1082,11 @@ test("Start asks which workspace after the name, from the opened routine's works
   expect(await active()).toStartWith("New workspace: ne");
   expect(await text("#routine-ask .ask-list")).toContain("news");
   expect(await text("#routine-ask .ask-list")).not.toContain("mail");
-  await fill("travel");
+  await fill("daily news");
   await shot("ws-start-new-1366", 1366);
   await press("RET");
   await asks("How does it wake?");
-  expect(await step("workspace")).toContain("travel");
+  expect(await step("workspace")).toContain("daily news");
   // A leave keeps the answers, also when the next start comes from the
   // Ledger, whose c may name another workspace.
   await press("C-g");
@@ -1108,11 +1109,13 @@ test("Start asks which workspace after the name, from the opened routine's works
   await press("RET");
   // The review lists the workspace, and its digit goes back to it.
   await asks("Start tech-news?");
-  expect(await text("#routine-ask .ask-list")).toContain("workspacetravel");
+  expect(await text("#routine-ask .ask-list")).toContain("workspacedaily news");
   await press("3");
   await asks("Which workspace?");
-  expect(await active()).toStartWith("travel");
+  expect(await active()).toStartWith("daily news");
   expect(await active()).toContain("a new workspace");
+  // A workspace's name typed in full is the pick, also below daily news
+  // that holds it.
   await fill("news");
   expect(await active()).toStartWith("news");
   await press("RET");
@@ -1193,7 +1196,7 @@ const entries = () =>
  * heading, and e there renames the workspace (D78).
  */
 async function openWorkspaceRename(name: string): Promise<void> {
-  const routine = backend.views.find((v) => v.workspace === name)?.name;
+  const routine = backend.views.find((v) => workspaceOf(v) === name)?.name;
   await load(new URL(`routines/local/${routine}`, base).href);
   await until(
     `document.querySelector(".routine-open [data-key='setup workspace']")`,
@@ -1270,4 +1273,41 @@ test("the rename of a workspace sets the new name on each of its routines, says 
     `document.getElementById("echo").textContent === "Renamed the workspace infra to ops: 1 routine"`,
   );
   expect(workspace("backup-check")).toBe("ops");
+});
+
+test("the rename of a workspace to No workspace takes the line out of its routines, and the rename of No workspace gives the line to each routine without one", async () => {
+  const workspace = (name: string) =>
+    backend.views.find((v) => v.name === name)?.workspace;
+  await openWorkspaceRename("ops");
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace ops to:"`,
+  );
+  await type("no workspace");
+  expect(await activeEntry()).toContain("No workspace: take the line out");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === "Renamed the workspace ops to No workspace: 2 routines"`,
+  );
+  expect(await sentNext("set")).toMatchObject({ args: [{ workspace: null }] });
+  expect(workspace("infra-guard")).toBeNull();
+  expect(workspace("backup-check")).toBeNull();
+  // No workspace's own rename offers no taking out: its routines have no
+  // line.
+  await openWorkspaceRename(NO_WORKSPACE);
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace No workspace to:"`,
+  );
+  expect(await entries()).not.toContain("take the line out");
+  await type("home");
+  expect(await activeEntry()).toContain("Rename to home");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent.startsWith("Renamed the workspace No workspace to home:")`,
+  );
+  expect(await sentNext("set")).toMatchObject({
+    args: [{ workspace: "home" }],
+  });
+  expect(workspace("infra-guard")).toBe("home");
+  expect(workspace("backup-check")).toBe("home");
+  expect(workspace("parcel-wait")).toBe("mail");
 });
