@@ -2,8 +2,9 @@
 // pages", D39): one row per routine with its state, the trial's mark, its
 // name, its machine, its trigger, the week's funnel as "events → gate →
 // runs", the week's cost, and the next check. It is one part of the
-// Routines page, and the log book (routines-log.ts) in the other follows
-// the routine that the Ledger's cursor is on. RET opens the routine
+// Routines page, and the log book (routines-log.ts) in the other shows
+// every routine's entries, or, once t a switched it, those of the routine
+// that the Ledger's cursor is on (D77). RET opens the routine
 // (routines-open.ts) in the same window.
 //
 // The address's #routine=<machine>/<name> puts the cursor on that routine.
@@ -117,7 +118,7 @@ const MARKUP = `
   <p id="notice" class="notice" role="status"><span id="notice-text"></span> <button type="button" class="dismiss" id="dismiss-errors" title="Hide these errors until one changes or its machine answered" aria-label="Dismiss these errors">×</button></p>
   <div id="rows" role="list"></div>
   <!-- Each sentence reads without its key: config.yaml's key-hints false hides every kbd of a window (style.css). -->
-  <p class="sub" id="lede">The log book follows the routine that the cursor is on. Open a routine <kbd data-key="open-routine"></kbd> for its setup, its runs, events, and checks. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs. Every action here is also an <kbd data-key="palette"></kbd> command.</p>
+  <p class="sub" id="lede">The log book shows every routine; <kbd data-key="toggle-all-routines"></kbd> shows only the one that the cursor is on. Open a routine <kbd data-key="open-routine"></kbd> for its setup, its runs, events, and checks. Each row's middle line counts the last 7 days: the events that its checks found, those that passed its gate, and its runs. Every action here is also an <kbd data-key="palette"></kbd> command.</p>
 </main>`;
 
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
@@ -361,13 +362,14 @@ export function openRoutines(
         place,
         run: RUN,
         items: "#rows .routine[data-key]",
-        // The log book follows the cursor.
+        // The log book follows the cursor once t a switched it to one routine.
         onSelect: (key) => log.follow(key ?? null),
         ...parts.keys,
       },
       signal,
     );
-    const log: LogBook = parts.logBook(place?.selected ?? null);
+    // Beside the Ledger, the log book shows every routine (D77).
+    const log: LogBook = parts.logBook(place?.selected ?? null, true);
     bindKeys(savedKeys("routines"), savedKeys("palette"));
     showCommandKeys();
 

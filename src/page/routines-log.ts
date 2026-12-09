@@ -10,9 +10,11 @@
 // between the parts side by side, s-n and s-p between the parts stacked,
 // and a click in a part gives it the keys.
 //
-// The log book shows what the routines did, by day, newest first: of the
-// routine that the Ledger's cursor is on, of the opened routine, or with
-// none of every routine. On a phone it shows what waits for Robert first.
+// The log book shows what the routines did, by day, newest first: of
+// every routine beside the Ledger, and of the opened routine beside it; t a
+// switches the Ledger's to the routine that its cursor is on, and an opened
+// routine's to every routine. On a phone it shows what waits for Robert
+// first.
 //
 // A run's question shows its answers in place, and a script change that
 // waits shows the approver's verdict, its diff, and apply and reject, as a
@@ -177,19 +179,22 @@ type Part = "main" | "log";
 interface Kept {
   part: Part;
   log: Place | undefined;
-  /** Whether the log book shows all routines, whatever the page selects. */
-  all: boolean;
+  /** Whether t a switched the log book from the page's own scope (logBook's `allFirst`). */
+  switched: boolean;
   /** The log book's filter, as typed. */
   filter: string;
 }
 
 /** What `value` keeps, from a snapshot or the untrusted sessionStorage. */
 function readKept(value: unknown): Kept {
-  const { part, log, all, filter } = (value ?? {}) as Record<string, unknown>;
+  const { part, log, switched, filter } = (value ?? {}) as Record<
+    string,
+    unknown
+  >;
   return {
     part: part === "log" ? "log" : "main",
     log: readPlace(log),
-    all: all === true,
+    switched: switched === true,
     filter: typeof filter === "string" ? filter : "",
   };
 }
@@ -227,7 +232,7 @@ export function routinesPage(
 ): {
   main: HTMLElement;
   keys: PartKeys;
-  logBook(scope: string | null): LogBook;
+  logBook(scope: string | null, allFirst?: boolean): LogBook;
   handle: ViewHandle;
 } {
   root.classList.add("routines-page");
@@ -252,7 +257,7 @@ export function routinesPage(
     ? {
         part: hash.get("part") === "log" ? "log" : "main",
         log: undefined,
-        all: false,
+        switched: false,
         filter: "",
       }
     : readKept(start.saved ?? start.memory);
@@ -265,7 +270,7 @@ export function routinesPage(
   const state = (): Kept => ({
     part,
     log: placeOf(log),
-    all: kept.all,
+    switched: kept.switched,
     filter: kept.filter,
   });
   const keep = () => remember(root, state());
@@ -299,8 +304,8 @@ export function routinesPage(
   return {
     main,
     keys: { hasKeys: () => part === "main", stepPart },
-    logBook: (scope) => {
-      const book = mountLogBook(log, signal, scope, kept, {
+    logBook: (scope, allFirst = false) => {
+      const book = mountLogBook(log, signal, scope, allFirst, kept, {
         hasKeys: () => part === "log",
         stepPart,
         keep,
@@ -333,14 +338,16 @@ function padUnderHead(part: HTMLElement, signal: AbortSignal): void {
 
 /**
  * Builds the log book in its part, `root`, of a Routines page's view, with
- * `first` as the routine that it shows first, or null for all. `kept`
- * holds its place, its switch to all routines, and its filter, which the
- * log book changes.
+ * `first` as the routine that it follows, or null for none. With
+ * `allFirst`, as beside the Ledger, it shows every routine until t a
+ * switches it to the followed one. `kept` holds its place, that switch,
+ * and its filter, which the log book changes.
  */
 function mountLogBook(
   root: HTMLElement,
   signal: AbortSignal,
   first: string | null,
+  allFirst: boolean,
   kept: Kept,
   part: PartKeys & { keep(): void; main: HTMLElement },
 ): LogBook {
@@ -376,8 +383,10 @@ function mountLogBook(
   // A tab that shows again marks what it shows read (markRead).
   document.addEventListener("visibilitychange", () => render(), { signal });
 
-  /** The routine that the log book shows, or null for all: the followed one, unless the switch shows all. */
-  const shownScope = () => (kept.all ? null : followed);
+  /** Whether it shows every routine: the page's own scope, or the other one once t a switched it. */
+  const showsAll = () => allFirst !== kept.switched;
+  /** The routine that the log book shows, or null for all. */
+  const shownScope = () => (showsAll() ? null : followed);
   const scoped = () =>
     store.routines.routines.filter(
       (r) => shownScope() === null || routineKey(r) === shownScope(),
@@ -456,7 +465,7 @@ function mountLogBook(
     const scope = shownScope();
     const one = scope === null ? null : (shown[0] ?? null);
     find("scope").textContent = scope === null ? "all routines" : scope;
-    find("scope").title = kept.all
+    find("scope").title = showsAll()
       ? "Show the log of the selected routine only"
       : "Show the log of all routines together";
     const days = logBook(shown, narrow.matches);
@@ -898,7 +907,7 @@ function mountLogBook(
 
   /** Switches the log book between the followed routine and all routines. */
   function switchAll(): void {
-    kept.all = !kept.all;
+    kept.switched = !kept.switched;
     // The other scope starts at its top, as another routine's does (follow).
     select(undefined);
     root.scrollTop = 0;
@@ -1052,7 +1061,7 @@ function mountLogBook(
       // Another routine's log book starts at its top.
       followed = key;
       // While it shows all routines, the log book only notes the routine.
-      if (kept.all) return;
+      if (showsAll()) return;
       select(undefined);
       root.scrollTop = 0;
       render();

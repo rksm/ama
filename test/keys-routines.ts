@@ -159,7 +159,7 @@ async function routinesPage(): Promise<void> {
   await until(`document.querySelectorAll("${LEDGER} #rows .routine").length`);
 }
 
-test("the palette opens the Ledger with the log book, which follows the cursor, and c and its button start a routine", async () => {
+test("the palette opens the Ledger with the log book of every routine, which t a turns to the cursor's, and c and its button start a routine", async () => {
   await routinesPage();
   expect(await windowCount()).toBe(1);
   expect(await active()).not.toContain("routines-log");
@@ -179,10 +179,19 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
 
   await press("n n");
   expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
+  // Beside the Ledger, the log book shows every routine (D77).
+  expect(await text(`${LOG} #scope`)).toBe("all routines");
+  expect(await text(`${LOG} #rows`)).toContain("mail-filer");
+  // t a turns it to the routine that the cursor is on, and back.
+  await press("t a");
   await until(
     `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
   );
   expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
+  await press("t a");
+  await until(
+    `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
+  );
 
   // c and the Ledger's own button start a routine, without the palette.
   await press("c");
@@ -548,22 +557,23 @@ test("the log book's scope switches between the selected routine and all routine
     await js(
       `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
     );
-    await until(
-      `document.querySelector("${LOG} #scope")?.textContent === "local/bike-watch"`,
-    );
-    await js(`document.querySelector("${LOG} #scope").click()`);
+    // Beside the Ledger, it shows every routine, whatever the cursor is on.
     expect(await scope()).toBe("all routines");
-    expect(await active()).toContain("routines-log");
     expect(await text(`${LOG} #rows`)).toContain("mail-filer");
     expect(await named()).toBe(true);
-    // The log book no longer follows the Ledger's cursor, but a switch back
-    // shows the routine that it is on now.
+    await js(`document.querySelector("${LOG} #scope").click()`);
+    expect(await scope()).toBe("local/bike-watch");
+    expect(await active()).toContain("routines-log");
+    expect(await text(`${LOG} #rows`)).not.toContain("mail-filer");
+    // Switched to one routine, the log book follows the Ledger's cursor.
     await press("s-p n");
     expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/infra-guard"]);
-    expect(await scope()).toBe("all routines");
+    await until(
+      `document.querySelector("${LOG} #scope")?.textContent === "local/infra-guard"`,
+    );
     // t a works from the Ledger too, which keeps the keys.
     await press("t a");
-    expect(await scope()).toBe("local/infra-guard");
+    expect(await scope()).toBe("all routines");
     expect(await active()).not.toContain("routines-log");
 
     await press("M-x");
@@ -571,9 +581,11 @@ test("the log book's scope switches between the selected routine and all routine
     await type("routine-log-toggle-all");
     await press("RET");
     await until(
-      `document.querySelector("${LOG} #scope")?.textContent === "all routines"`,
+      `document.querySelector("${LOG} #scope")?.textContent === "local/infra-guard"`,
     );
     await reload(`document.querySelector("${LOG} #rows .entry")`);
+    expect(await scope()).toBe("local/infra-guard");
+    await press("t a");
     expect(await scope()).toBe("all routines");
     await setWidth(420);
     expect(await named()).toBe(true);
@@ -609,7 +621,7 @@ test("/routines/log lands on the Routines page with the log book's keys, and #ro
   expect(await windowCount()).toBe(1);
   expect(await active()).toContain("routines-log");
   expect(await keysOf(`${LEDGER} .selected`)).toEqual(["local/bike-watch"]);
-  expect(await text(`${LOG} #scope`)).toBe("local/bike-watch");
+  expect(await text(`${LOG} #scope`)).toBe("all routines");
 
   // A saved layout with a window at /routines/log, beside the active
   // overview, comes up with the Routines page there.
@@ -637,7 +649,7 @@ test("/routines/log lands on the Routines page with the log book's keys, and #ro
       `JSON.parse(sessionStorage.getItem("ama-layout")).children[1].node.address`,
     ),
   ).toBe("/routines");
-  // Without #routine=, as the digest's link, the log book shows every routine.
+  // As the digest's link, the log book shows every routine.
   expect(await text(`.window[data-window="2"] ${LOG} #scope`)).toBe(
     "all routines",
   );
