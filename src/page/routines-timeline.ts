@@ -39,7 +39,6 @@ import { echo, type Run, registerKeys } from "./keyboard.ts";
 import { ROUTINES_TIMELINE } from "./keys.ts";
 import { highlight } from "./markdown.ts";
 import {
-  keeperOpen,
   pauseOrResume,
   reloadRoutines,
   routineOf,
@@ -272,7 +271,6 @@ export function openRoutinesTimeline(
     let currentRangeEnd = 0;
     let lastMachineListKey = "";
     let restoredScroll = false;
-    let lastAgentSig = "";
     let pendingRender = false;
 
     const eventKey = (rv: RoutineView, id: string) =>
@@ -367,12 +365,6 @@ export function openRoutinesTimeline(
       }
     }
 
-    const routineAgentSignature = () =>
-      store.routines.routines
-        .map((rv) => (keeperOpen(rv) ? `${rv.machine}/${rv.name}` : ""))
-        .filter(Boolean)
-        .join("\0");
-
     function render(mode: "full" | "timer" | "drag" = "full"): void {
       if (drag !== null && mode !== "drag") {
         pendingRender = true;
@@ -398,7 +390,6 @@ export function openRoutinesTimeline(
       currentRangeEnd = currentRangeStart + kept.spanMs;
 
       const routines = store.routines.routines;
-      lastAgentSig = routineAgentSignature();
 
       // Update live clock & range summary
       const nowD = new Date(currentNow);
@@ -505,7 +496,6 @@ export function openRoutinesTimeline(
           watchMode: kept.watchMode,
           showFuture: kept.showFuture,
           clusterMs: scale.clusterMs,
-          keeperOpen,
           machine: kept.machine,
           activeOnly: kept.activeOnly,
         },
@@ -1841,10 +1831,6 @@ export function openRoutinesTimeline(
     const hooks = {
       changed(change?: Change) {
         if (change?.type === "routines") render("full");
-        else if (change?.type === "agents") {
-          const nextSig = routineAgentSignature();
-          if (nextSig !== lastAgentSig) render("full");
-        }
         if (change?.type === "config")
           bindKeys(
             change.config.keys["routines-timeline"],

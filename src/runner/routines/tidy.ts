@@ -25,7 +25,6 @@ import {
   dayOf,
   isPaused,
   isSilent,
-  keeperId,
   type ModelEffort,
   type RoutineRecord,
   type ScriptChange,
@@ -41,8 +40,7 @@ import {
   ROUTINE_FILE,
   routineOf,
 } from "./files.ts";
-import { commitDiff, commitTexts, git, withRepo } from "./git.ts";
-import { keeperOpen } from "./keeper.ts";
+import { commitDiff, commitTexts, git, uncommitted, withRepo } from "./git.ts";
 import { readMove } from "./moves.ts";
 import { cronLineError, cronNext } from "./schedule.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
@@ -161,17 +159,16 @@ export function tidyDue(
 
 /**
  * Why the routine cannot tidy now, also on Robert's word, or what the
- * tidy reads: a run or the keeper writes the folder, ROUTINE.md must parse,
- * and memory.md must be a committed file with text. A working file with
- * changes that are not committed would take the tidy back at the next
- * run's commit.
+ * tidy reads: a run writes the folder, ROUTINE.md must parse, and
+ * memory.md must be a committed file with text. A working file with
+ * changes that are not committed, such as the keeper's, would take the
+ * tidy back at the next run's commit.
  */
 export async function readForTidy(
   ctx: RoutineContext,
   record: RoutineRecord,
 ): Promise<TidyRead | string> {
   if (record.openRun !== null) return `run ${record.openRun} is open`;
-  if (await keeperOpen(ctx)) return `its keeper ${keeperId(ctx.name)} is open`;
   const repo = join(ctx.folder, "..");
   const routine = await atHead(repo, `${ctx.name}/${ROUTINE_FILE}`, ctx.env);
   const { error } = routineOf(routine);
@@ -181,7 +178,7 @@ export async function readForTidy(
   if (!blob) return "it has no memory.md file";
   const memory = await atHead(repo, path, ctx.env);
   if (!memory?.trim()) return "its memory.md is empty";
-  if (await uncommitted(repo, path, ctx.env))
+  if ((await uncommitted(repo, path, ctx.env)).length > 0)
     return `its memory.md has changes that are not committed (ama routine commit ${ctx.name})`;
   return { memory, blob, routine, createdAt: record.createdAt };
 }
@@ -385,13 +382,11 @@ async function land(
   const changed =
     record.openRun !== null
       ? `run ${record.openRun} opened`
-      : (await keeperOpen(ctx))
-        ? `its keeper ${keeperId(ctx.name)} opened`
-        : (await blobAtHead(repo, path, ctx.env)) !== read.blob
-          ? "memory.md changed"
-          : (await uncommitted(repo, path, ctx.env))
-            ? "memory.md got changes that are not committed"
-            : null;
+      : (await blobAtHead(repo, path, ctx.env)) !== read.blob
+        ? "memory.md changed"
+        : (await uncommitted(repo, path, ctx.env)).length > 0
+          ? "memory.md got changes that are not committed"
+          : null;
   if (changed) return dropped(changed);
   const write = (tidied: NonNullable<RoutineRecord["tidied"]>) =>
     writeRoutineRecord(ctx.state, { ...record, tidied });
@@ -563,7 +558,7 @@ export async function applyTidy(
   const why =
     (await blobAtHead(repo, path, ctx.env)) !== change.tidy.base
       ? "memory.md changed since the tidy read it"
-      : (await uncommitted(repo, path, ctx.env))
+      : (await uncommitted(repo, path, ctx.env)).length > 0
         ? "memory.md has changes that are not committed"
         : null;
   if (why) {
@@ -653,20 +648,6 @@ async function blobAtHead(
   return type === "blob" && (mode === "100644" || mode === "100755")
     ? (blob ?? null)
     : null;
-}
-
-/** Whether the working file differs from the last commit's. */
-async function uncommitted(
-  repo: string,
-  path: string,
-  env: Env,
-): Promise<boolean> {
-  const out = await git(
-    repo,
-    ["status", "--porcelain", "--untracked-files=all", "--", path],
-    env,
-  );
-  return out.trim() !== "";
 }
 
 /** A file's text as ama commits it: without blanks at its end, and with one line end. */

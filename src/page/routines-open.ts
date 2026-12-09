@@ -889,7 +889,7 @@ export function openRoutine(
 
     /** What the events that wait wait for, marked as the Ledger marks a held routine. */
     function waitNoteLine(view: RoutineView, now: number): string {
-      const note = waitsFor(view, now, keeperOpen(view));
+      const note = waitsFor(view, now);
       return note
         ? `<p class="wait-note">${note.held ? `<span class="asks">${esc(note.text)}.</span>` : `${esc(note.text)}.`}</p>`
         : "";

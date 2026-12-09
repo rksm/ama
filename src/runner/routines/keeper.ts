@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import { lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { keeperId, type RoutineRecord } from "../../view/routines.ts";
+import { keeperId } from "../../view/routines.ts";
 import { readProfile } from "../commands.ts";
 import { PERMISSION_MODES } from "../profiles.ts";
 import type { Harness } from "../record.ts";
@@ -26,7 +26,7 @@ import {
 import { commitStaged, git, withRepo } from "./git.ts";
 import { refuseMoving } from "./moves.ts";
 import { amaCommand, ensureWorkspace, WORKSPACE } from "./runs.ts";
-import type { RoutineContext, Seams } from "./seams.ts";
+import type { RoutineContext } from "./seams.ts";
 import { noRecord } from "./store.ts";
 
 /** How an agent of a routine's starts: as `ama agent start` takes it. */
@@ -175,37 +175,6 @@ export async function talkToKeeper(
   }
   if (prompt !== null) await amaCommand(ctx, ["agent", "prompt", id], prompt);
   return id;
-}
-
-/** Whether the routine's keeper is open: it works in the routine's folder. */
-export async function keeperOpen(
-  ctx: Pick<RoutineContext, "name" | "session" | "env">,
-): Promise<boolean> {
-  const agent = await shownRecord(ctx.session, keeperId(ctx.name), ctx.env);
-  return agent !== null && agent.closed === null;
-}
-
-/**
- * Whether the routine's keeper is open, during which no run starts by
- * itself (tick.ts). It tells Robert once per wait why the events wait: a
- * keeper that nobody closed would hold the routine back for good. A wait
- * ends when a run takes the events, so the first waiting event names it;
- * the caller writes the record.
- */
-export async function keeperHolds(
-  ctx: RoutineContext,
-  record: RoutineRecord,
-  seams: Seams,
-): Promise<boolean> {
-  if (!(await keeperOpen(ctx))) return false;
-  const id = keeperId(ctx.name);
-  const wait = record.waiting[0]?.id ?? null;
-  if (record.keeperTold !== wait) {
-    const text = `${ctx.name}'s events wait while its keeper ${id} is open: no run starts until the keeper closes.`;
-    await seams.tell(ctx, { why: "tell", text, run: null });
-    record.keeperTold = wait;
-  }
-  return true;
 }
 
 /**

@@ -581,7 +581,8 @@ export interface RoutineRecord {
   keeper: string | null;
   /**
    * The ID of the first waiting event when the tick last told Robert that
-   * the open keeper holds the events, or null: one message per wait.
+   * the folder's changes that are not committed hold the events, or null:
+   * one message per wait. Named for the open keeper, which held them before.
    */
   keeperTold: string | null;
   /**
@@ -1042,6 +1043,15 @@ function deliveryText(d: Delivery | undefined, error: string | undefined) {
 // What a machine says about its routines
 
 /** One routine as `ama routine show --json` prints it, and as the pages get it. */
+/**
+ * The files of the routine's folder, named from the repo, with changes that
+ * are not committed, such as the keeper's work: no run starts by itself
+ * while there are any (tick.ts, changesHold).
+ */
+export function folderChanges(view: RoutineView): string[] {
+  return view.changed.filter((p) => p.startsWith(`${view.name}/`));
+}
+
 export interface RoutineView {
   name: string;
   /** The machine's label or ID, as the dashboard knows it; the machine itself prints its session. */

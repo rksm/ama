@@ -216,55 +216,58 @@ test("the events that wait say what they wait for", () => {
   const routines = fixtureRoutines(now);
   const named = (name: string) =>
     structuredClone(routines.find((r) => r.name === name)) as RoutineView;
-  // A limit, the open keeper, and a run's question hold them (held); the
+  // A limit, uncommitted changes, and a run's question hold them (held); the
   // batch, the pause, a run, and the triage are the normal course.
   const says = (text: string, held = false) => ({ text, held });
-  expect(waitsFor(named("rss-digest"), now, false)).toEqual(
+  expect(waitsFor(named("rss-digest"), now)).toEqual(
     says("4 events wait: 2 of 2 runs today", true),
   );
   const mail = named("mail-filer");
-  expect(waitsFor(mail, now, false)?.text).toMatch(
+  expect(waitsFor(mail, now)?.text).toMatch(
     /^1 event waits for the batch until .*; 1 event waits for the triage at the next tick$/,
   );
-  // The batch comes before the keeper.
-  expect(waitsFor(mail, now, true)?.held).toBe(false);
+  // The batch comes before the folder's changes.
+  mail.changed = ["mail-filer/watch", "SANDBOX.yaml"];
+  expect(waitsFor(mail, now)?.held).toBe(false);
   const record = mail.record as RoutineRecord;
   const { pending } = record;
   record.pending = [];
   record.openRun = 32;
-  expect(waitsFor(mail, now, false)).toEqual(
+  expect(waitsFor(mail, now)).toEqual(
     says("1 event waits for the end of run 32"),
   );
   record.openRun = 31;
   (mail.runs.find((r) => r.n === 31) as RoutineRun).verdict = "needs-you";
-  expect(waitsFor(mail, now, false)).toEqual(
+  expect(waitsFor(mail, now)).toEqual(
     says("1 event waits for the end of run 31, which asks you", true),
   );
   record.openRun = null;
-  // Past the batch, the open keeper holds the run (tick.ts, keeperHolds).
-  expect(waitsFor(mail, now + 3_600_000, true)).toEqual(
-    says("1 event waits for the keeper to close", true),
+  // Past the batch, the folder's changes hold the run (tick.ts,
+  // changesHold); SANDBOX.yaml's alone hold nothing.
+  expect(waitsFor(mail, now + 3_600_000)).toEqual(
+    says("1 event waits for its folder's changes to be committed", true),
   );
-  expect(waitsFor(mail, now + 3_600_000, false)).toEqual(
+  mail.changed = ["SANDBOX.yaml"];
+  expect(waitsFor(mail, now + 3_600_000)).toEqual(
     says("1 event waits for the next tick"),
   );
   record.paused = { since: now, until: null };
-  expect(waitsFor(mail, now, false)).toEqual(
+  expect(waitsFor(mail, now)).toEqual(
     says("1 event waits for the pause's end"),
   );
   record.paused = null;
   record.silent = { since: now, until: null };
-  expect(waitsFor(mail, now, false)).toEqual(
+  expect(waitsFor(mail, now)).toEqual(
     says("1 event waits while silent (watching only; no runs or alerts)"),
   );
   record.silent = null;
   record.waiting = [];
   record.pending = pending;
-  expect(waitsFor(mail, now, false)).toEqual(
+  expect(waitsFor(mail, now)).toEqual(
     says("1 event waits for the triage at the next tick"),
   );
   record.pending = [];
-  expect(waitsFor(mail, now, false)).toBeNull();
+  expect(waitsFor(mail, now)).toBeNull();
 });
 
 test("a dismissed error stays away while its machine fails with the same text", () => {

@@ -558,9 +558,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   await ok(["routine", "resume", name]);
   expect((await record(name)).keeper).toBe("fixer-keeper");
 
-  // No run starts while the keeper is open; "Talk to it" without a line
-  // only resumes the closed keeper.
-  // Robert hears of it once per wait, also when more events come.
+  // No run starts while the folder has changes that are not committed,
+  // such as the keeper's half-done work. Robert hears of it once per wait,
+  // also when more events come.
+  await writeFile(join(folder, "draft.md"), "half done\n");
   await ok(["routine", "tick"]);
   expect(
     (await ama(["routine", "event", name], {}, '{"id":"e2","title":"Two"}\n'))
@@ -570,18 +571,22 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   expect((await record(name)).openRun).toBeNull();
   expect((await record(name)).waiting.map((e) => e.id)).toEqual(["e1", "e2"]);
   expect(
-    (await ok(["routine", "log", name])).split("keeper fixer-keeper is open")
-      .length,
+    (await ok(["routine", "log", name])).split(
+      "(fixer/draft.md): no run starts until they are committed",
+    ).length,
   ).toBe(2);
+  // "Talk to it" without a line only resumes the closed keeper.
   await ok(["agent", "close", "fixer-keeper"]);
   await ok(["routine", "keeper", name]);
   const resumed = await idle("fixer-keeper");
   expect(resumed).toMatchObject({ closed: null, turns: 2 });
-  await ok(["agent", "close", "fixer-keeper"]);
 
+  // An open keeper whose work is committed holds nothing.
+  await rm(join(folder, "draft.md"));
   await ok(["routine", "tick"]);
   await idle("fixer-r1");
   await finish(name, 1, "");
+  await ok(["agent", "close", "fixer-keeper"]);
 
   // To the run: it opens again, and what it changes is "Learned".
   await ok(["routine", "correct", name, "1", "the", "thing", "was", "fine"]);

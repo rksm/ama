@@ -734,9 +734,11 @@ function writable(routine: string, path: string): boolean {
  * the run changed nothing that stays.
  *
  * lessismore: every change in the working folder counts as the run's, also
- * one that Robert or the keeper left uncommitted (`ama routine commit`): a
- * script change becomes a request with its diff, and a memory.md change
- * goes into the run's commit. Revisit when the keeper edits while runs are open.
+ * one that Robert or the keeper made while the run was open (`ama routine
+ * commit`): a script change becomes a request with its diff, and a
+ * memory.md change goes into the run's commit. No run starts by itself on
+ * a folder with such changes (tick.ts, changesHold). Revisit when the
+ * keeper edits while runs are open.
  */
 export async function commitRun(
   ctx: RoutineContext,

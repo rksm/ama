@@ -9,6 +9,7 @@ import type { RoutinesJson } from "../server/routines.ts";
 import type { RichText, Span } from "../view/rich-text.ts";
 import {
   dayOf,
+  folderChanges,
   isPaused,
   isSilent,
   type LogEntry,
@@ -89,15 +90,15 @@ export function batchNote(view: RoutineView, now: number): string | null {
  * What the events that wait wait for, as the opened routine's Events say
  * it, or null when none waits. A limit and the pause hold them all (tick.ts,
  * steps 5 and 7). Else those that passed wait for the batch, the open run,
- * the open keeper (`keeperOpen`), or the next tick, which starts a run, and
- * those that wait for the triage get it at the next tick. `held` says that
- * a limit, the open keeper, or a run's question holds them, which the
- * pages mark as the Ledger marks a routine that waits or asks.
+ * the folder's changes that are not committed (`folderChanges`), or the
+ * next tick, which starts a run, and those that wait for the triage get it
+ * at the next tick. `held` says that a limit, such changes, or a run's
+ * question holds them, which the pages mark as the Ledger marks a routine
+ * that waits or asks.
  */
 export function waitsFor(
   view: RoutineView,
   now: number,
-  keeperOpen: boolean,
 ): { text: string; held: boolean } | null {
   const r = view.record;
   const n = (r?.waiting.length ?? 0) + (r?.pending.length ?? 0);
@@ -115,7 +116,7 @@ export function waitsFor(
     };
   const asks =
     view.runs.find((run) => run.n === r.openRun)?.verdict === "needs-you";
-  const keeper = r.openRun === null && keeperOpen;
+  const changes = r.openRun === null && folderChanges(view).length > 0;
   const batch = batchNote(view, now);
   const passed = !r.waiting.length
     ? ""
@@ -123,8 +124,8 @@ export function waitsFor(
       `${events(r.waiting.length)} for ${
         r.openRun !== null
           ? `the end of run ${r.openRun}${asks ? ", which asks you" : ""}`
-          : keeper
-            ? "the keeper to close"
+          : changes
+            ? "its folder's changes to be committed"
             : "the next tick"
       }`);
   const triage = r.pending.length
@@ -132,7 +133,7 @@ export function waitsFor(
     : "";
   return {
     text: [passed, triage].filter(Boolean).join("; "),
-    held: r.waiting.length > 0 && !batch && (asks || keeper),
+    held: r.waiting.length > 0 && !batch && (asks || changes),
   };
 }
 

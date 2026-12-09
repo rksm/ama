@@ -15,6 +15,7 @@ import type {
 } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
+  folderChanges,
   isPaused,
   isSilent,
   keeperId,
@@ -147,9 +148,10 @@ function isOn(view: RoutineView, signal: AbortSignal): boolean {
  * The machine refuses a ROUTINE.md without its four limits.
  */
 function turnOn(view: RoutineView, signal: AbortSignal): void {
-  const held = keeperOpen(view)
-    ? `; no run starts while its keeper ${keeperId(view.name)} is open`
-    : "";
+  const held =
+    folderChanges(view).length > 0
+      ? "; no run starts while its folder has changes that are not committed"
+      : "";
   void routineAction(
     view,
     "resume",

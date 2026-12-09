@@ -55,9 +55,10 @@ export async function correct(
     if (!record || !run) throw new Error(`${ctx.name} has no run ${n}`);
     // Also for the keeper and a new agent: what changes in the folder while
     // a run is open counts as the run's at its end (commitRun). Later runs
-    // wait while the keeper is open (tick.ts). lessismore: a new agent is
-    // not tracked, so a run may start while it edits the folder. Revisit
-    // when a correction's new agent edits a routine that is on.
+    // wait while the folder has changes that are not committed (tick.ts).
+    // lessismore: a new agent is not tracked, so a run may start before it
+    // edits the folder, and take its edit. Revisit when a correction's new
+    // agent edits a routine that is on.
     if (record.openRun !== null)
       throw new Error(
         `run ${record.openRun} of ${ctx.name} is open: correct after its end`,

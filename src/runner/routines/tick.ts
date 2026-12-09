@@ -82,7 +82,7 @@ import {
   sortEvents,
   type Tell,
 } from "./gate.ts";
-import { keeperHolds } from "./keeper.ts";
+import { uncommitted } from "./git.ts";
 import { checkLimits, testHarnessRefusal } from "./limits.ts";
 import {
   finishMove,
@@ -850,11 +850,42 @@ async function whyWait(
   if (!first) return null;
   if (!batchOver(record, settings, now) && !deadlineWaits(record))
     return `the batch until ${clockOf(first.at + settings.gate.batch)}`;
-  // No run starts by itself while the keeper is open: it edits the folder,
-  // and ama counts each change in the folder at a run's end as the run's
-  // (commitRun).
-  if (await keeperHolds(ctx, record, seams)) return "its keeper is open";
+  if (await changesHold(ctx, record, seams))
+    return "its folder has changes that are not committed";
   return null;
+}
+
+/**
+ * Whether the routine's folder has changes that are not committed, such as
+ * the keeper's work, during which no run starts by itself: ama counts each
+ * change in the folder at a run's end as the run's (commitRun). An open
+ * keeper that committed its work holds nothing. It tells Robert once per
+ * wait why the events wait; a wait ends when a run takes the events, so the
+ * first waiting event names it, and the caller writes the record.
+ *
+ * lessismore: the keeper or Robert can still edit the folder while a run
+ * is open, and that run's end takes the edit. Revisit when that happens
+ * in use: a run would then work on a copy of the folder.
+ */
+async function changesHold(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  seams: Seams,
+): Promise<boolean> {
+  const repo = join(ctx.folder, "..");
+  const files = await uncommitted(repo, ctx.name, ctx.env);
+  if (files.length === 0) return false;
+  const wait = record.waiting[0]?.id ?? null;
+  // The record's name is older than the rule: it held while the keeper was open.
+  if (record.keeperTold !== wait) {
+    const most = 5;
+    const named = files.slice(0, most).join(", ");
+    const more = files.length > most ? `, and ${files.length - most} more` : "";
+    const text = `${ctx.name}'s events wait while its folder has changes that are not committed (${named}${more}): no run starts until they are committed with ama routine commit ${ctx.name}, or undone.`;
+    await seams.tell(ctx, { why: "tell", text, run: null });
+    record.keeperTold = wait;
+  }
+  return true;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

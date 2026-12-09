@@ -68,8 +68,14 @@ Carried over from the tidy of a routine's =memory.md= (see =ROUTINES.org=, "The 
 
 - [ ] *A resent action runs twice:* no routine action of the dashboard ignores a resent request, so a resend after a dropped connection can start a second tidy, as it can a second "run now" or keeper. This was so before the tidy.
 - [ ] *A JSON array as an action's body:* ~act()~ in =src/server/routines.ts= takes an array where it checks for an object. This was so before the tidy.
-- [ ] *Untested paths:* the refusal while the keeper is open needs a live runner, and ~ama routine memory --json~ reads stdin only through the CLI; neither has a unit test.
+- [ ] *Untested path:* ~ama routine memory --json~ reads stdin only through the CLI and has no unit test.
 - [ ] *A rename during a wait:* a tidy that waits for Robert cannot be applied after the routine's rename, as a waiting script change cannot.
+
+* Runs and the keeper's edits
+
+Carried over from D80 (see =ROUTINES.org=), which holds runs while the routine's folder has changes that are not committed, and no longer while its keeper is open:
+
+- [ ] *An edit during a run:* the keeper or Robert can still edit the folder while a run is open, and that run's end takes the edit as its own: a =memory.md= or =notes/= change goes into the run's commit, and a script change becomes the run's request (a ~lessismore~ note in =tick.ts=, ~changesHold~). A run on its own copy of the folder, whose changes ama applies to the folder at its end, would close it. Revisit when it happens in use.
 
 * Harness switch
 

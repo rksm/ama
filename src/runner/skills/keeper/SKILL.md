@@ -34,7 +34,7 @@ Ask with your harness's question tool, such as AskUserQuestion in Claude Code: a
 - `notes/`: a run's own working files.
 - `test-events.jsonl`: your test events.
 
-A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit.
+A run may change only `ROUTINE.md`, `memory.md`, and `notes/`. You may change every file. Your changes take effect only once committed: the tick reads `ROUTINE.md` and runs the scripts as of the repo's last commit. While the folder has changes that are not committed, no run starts by itself, and a run's end takes every change in the folder as the run's own. So commit or undo your work before you hand back to Robert, and leave the folder alone while a run is open.
 
 Only Robert renames, removes, or moves a routine to another machine, with `ama routine rename OLD NEW`, `ama routine remove NAME`, or `ama routine move NAME --to MACHINE`, or on its page; never with `git mv`, `rm`, or a copy. All three refuse while you are open, so when he asks, tell him how instead of trying it.
 

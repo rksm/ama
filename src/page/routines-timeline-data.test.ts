@@ -332,7 +332,7 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     ).toContain("09:00");
   });
 
-  test("future hold rules respect pause/silent expiry, soft limits, keeperOpen, once deadlines, and broken retries", () => {
+  test("future hold rules respect pause/silent expiry, soft limits, uncommitted changes, once deadlines, and broken retries", () => {
     // 1. Temporary pause expiring mid-window holds early fires and unholds later ones
     const tempPaused = structuredClone(
       fixtures.find((r) => r.name === "mail-filer") as RoutineView,
@@ -390,7 +390,7 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     expect(retries[0]?.at).toBe(NOW + 30 * MINUTE);
     expect(retries[1]?.at).toBe(NOW + 90 * MINUTE);
 
-    // 3. Soft-mode limit & keeperOpen & once deadline held rules
+    // 3. Soft-mode limit & uncommitted changes & once deadline held rules
     const soft = structuredClone(
       fixtures.find((r) => r.name === "mail-filer") as RoutineView,
     );
@@ -416,19 +416,19 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     );
 
     if (soft.record) soft.record.limit = null;
-    const keeperLane = buildLane(soft, NOW, NOW - HOUR, NOW + 4 * HOUR, {
+    soft.changed = ["mail-filer/watch"];
+    const changesLane = buildLane(soft, NOW, NOW - HOUR, NOW + 4 * HOUR, {
       showRuns: false,
       watchMode: "off",
       showFuture: true,
       clusterMs: 0,
-      keeperOpen: () => true,
     });
-    const keeperDeadline = keeperLane.items.find(
+    const changesDeadline = changesLane.items.find(
       (i) => i.kind === "future" && i.futureKind === "deadline",
     );
-    expect(keeperDeadline?.kind === "future" && keeperDeadline.heldReason).toBe(
-      "held while keeper is open",
-    );
+    expect(
+      changesDeadline?.kind === "future" && changesDeadline.heldReason,
+    ).toBe("held while its folder has changes that are not committed");
   });
 
   test("contiguous quiet clustering never spans over an intervening run or failure", () => {

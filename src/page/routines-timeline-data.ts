@@ -14,6 +14,7 @@ import {
   type CheckLine,
   EVENTS_LISTED,
   type EventRow,
+  folderChanges,
   isPaused,
   isSilent,
   LATE_GRACE,
@@ -228,8 +229,6 @@ export interface TimelineOptions {
   watchMode: WatchMode;
   showFuture: boolean;
   clusterMs: number;
-  /** Optional predicate telling whether a routine's keeper agent is currently open. */
-  keeperOpen?: (view: RoutineView) => boolean;
 }
 
 /** A past or currently running agent wake on a lane. */
@@ -663,15 +662,15 @@ function everyLabel(ms: number): string {
 /**
  * Why a projected occurrence at timestamp `at` is held, or null if it will run.
  * Timed/indefinite holds (`paused`, `silent`, asking run) apply across the
- * window; transient present-state holds (working `openRun`, `keeperOpen`, or a
- * short-horizon `limit`) only hold near-term fires so a brief working run does
- * not blank out future days' fleet load and peer collisions.
+ * window; transient present-state holds (working `openRun`, uncommitted folder
+ * changes, or a short-horizon `limit`) only hold near-term fires so a brief
+ * working run does not blank out future days' fleet load and peer collisions.
  */
 function heldReasonAt(
   view: RoutineView,
   at: number,
   now: number,
-  isKeeperOpen: boolean,
+  hasChanges: boolean,
   isImmediate: boolean,
 ): string | null {
   const r = view.record;
@@ -684,7 +683,8 @@ function heldReasonAt(
       return `held while run ${r.openRun} asks`;
     if (isImmediate) return `run ${r.openRun} is open`;
   }
-  if (isKeeperOpen && isImmediate) return "held while keeper is open";
+  if (hasChanges && isImmediate)
+    return "held while its folder has changes that are not committed";
   // record.limit holds both hard limits and non-counted limits on soft routines (limits.ts).
   if (r.limit) {
     const lower = r.limit.toLowerCase();
@@ -759,7 +759,7 @@ function projectFuture(
   now: number,
   rangeStart: number,
   rangeEnd: number,
-  isKeeperOpen: boolean,
+  hasChanges: boolean,
 ): { items: FutureItem[]; peerTimes: number[] } {
   const s = view.settings;
   const r = view.record;
@@ -814,7 +814,7 @@ function projectFuture(
     for (let i = 0; i < retries.length; i += stride) {
       const at = retries[i] as number;
       const isImmediate = i === 0 && at - now <= 2 * HOUR;
-      const heldReason = heldReasonAt(view, at, now, isKeeperOpen, isImmediate);
+      const heldReason = heldReasonAt(view, at, now, hasChanges, isImmediate);
       const count = Math.min(stride, retries.length - i);
       items.push({
         kind: "future",
@@ -858,7 +858,7 @@ function projectFuture(
     for (let i = 0; i < times.length; i++) {
       const t = times[i] as number;
       const isImmediate = i === 0 && t - now <= 2 * HOUR;
-      if (heldReasonAt(view, t, now, isKeeperOpen, isImmediate) === null) {
+      if (heldReasonAt(view, t, now, hasChanges, isImmediate) === null) {
         peerTimes.push(t);
       }
     }
@@ -868,7 +868,7 @@ function projectFuture(
     for (let i = 0; i < times.length; i += stride) {
       const at = times[i] as number;
       const isImmediate = i === 0 && at - now <= 2 * HOUR;
-      const heldReason = heldReasonAt(view, at, now, isKeeperOpen, isImmediate);
+      const heldReason = heldReasonAt(view, at, now, hasChanges, isImmediate);
       items.push({
         kind: "future",
         id: `${key}:cron:${at}`,
@@ -904,13 +904,7 @@ function projectFuture(
         const at = first + i * s.every;
         if (at > upper) break;
         const isImmediate = i === 0 && at - now <= 2 * HOUR;
-        const heldReason = heldReasonAt(
-          view,
-          at,
-          now,
-          isKeeperOpen,
-          isImmediate,
-        );
+        const heldReason = heldReasonAt(view, at, now, hasChanges, isImmediate);
         items.push({
           kind: "future",
           id: `${key}:every:${at}`,
@@ -935,7 +929,7 @@ function projectFuture(
       view,
       deadline,
       now,
-      isKeeperOpen,
+      hasChanges,
       isImmediate,
     );
     if (heldReason === null) peerTimes.push(deadline);
@@ -1062,7 +1056,7 @@ export function buildLane(
   const key = routineKey(view);
   const items: TimelineItem[] = [];
   const bands = buildBands(view, now, rangeStart, rangeEnd);
-  const isKeeperOpen = opts.keeperOpen?.(view) ?? false;
+  const hasChanges = folderChanges(view).length > 0;
   // Collect run start/end timestamps regardless of opts.showRuns so hiding runs
   // never causes quiet checks on either side of a real run to coalesce into one cluster.
   const runInterrupts: number[] = [];
@@ -1169,7 +1163,7 @@ export function buildLane(
       if (first && batchEnd >= rangeStart && first.at <= rangeEnd) {
         for (const e of r.waiting) attachedEventIds.add(e.id);
         for (const e of r.pending) attachedEventIds.add(e.id);
-        const wait = waitsFor(view, now, isKeeperOpen);
+        const wait = waitsFor(view, now);
         const reason =
           batchNote(view, now) ??
           wait?.text ??
@@ -1219,7 +1213,7 @@ export function buildLane(
       now,
       rangeStart,
       rangeEnd,
-      isKeeperOpen,
+      hasChanges,
     );
     items.push(...projected.items);
     futurePeerTimes = projected.peerTimes;

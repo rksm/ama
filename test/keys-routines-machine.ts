@@ -340,7 +340,8 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   );
   await press("P");
   await slowly(
-    `document.querySelector("#echo")?.textContent.includes("Turned chores on, on trial; no run starts while its keeper chores-keeper is open")`,
+    // Its keeper is open, but its work is committed: no run waits for it.
+    `document.querySelector("#echo")?.textContent.includes("Turned chores on, on trial") && !document.querySelector("#echo")?.textContent.includes("no run starts")`,
   );
   expect((await routineView("chores"))?.record?.trial).not.toBeNull();
   await until(
