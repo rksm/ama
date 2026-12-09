@@ -180,6 +180,21 @@ export function createEdit(options: {
     scrollTo(editor, pos, PADDING.top);
   }
 
+  /**
+   * The cursor at `pos`, and its line scrolled to the editor's middle only
+   * when it is out of view, as Emacs does with a point that left the window.
+   */
+  function toLine(editor: TextEditor, pos: number): void {
+    editor.box.setSelectionRange(pos, pos);
+    const frame = editor.box.getBoundingClientRect();
+    const line =
+      Number.parseFloat(getComputedStyle(editor.box).lineHeight) || 20;
+    const y = topOf(editor, pos);
+    if (y >= frame.top && y + line <= frame.bottom) return;
+    const docTop = docEl.getBoundingClientRect().top;
+    scrollTo(editor, pos, frame.top - docTop + (frame.height - line) / 2);
+  }
+
   /** Where the editor's cursor and its line stand: the cursor's line, or else the first line in view. */
   function here(editor: TextEditor): EditEnd {
     const { box } = editor;
@@ -355,12 +370,12 @@ export function createEdit(options: {
       const org = current();
       const box = edit?.editor.box;
       const target = org && box && headingMove(org, cursor(box), move, count);
-      if (target && edit) toTop(edit.editor, target.start);
+      if (target && edit) toLine(edit.editor, target.start);
       return Boolean(target);
     },
     goToHeading(start) {
       if (!edit) return;
-      toTop(edit.editor, start);
+      toLine(edit.editor, start);
       focus();
     },
     goTo(index) {

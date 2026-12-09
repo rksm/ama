@@ -1485,6 +1485,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       "into-document": intoDocument,
       "to-tree": toTree,
       "page-down": (arg) => scrollScreen(1, arg),
+      // C-l: the document's cursor line, or else the tree's selected row.
+      recenter: () => {
+        const inDocument = pane === "document" && edit.path() === null;
+        if (!(inDocument && doc.point.recenter())) keys.recenter();
+      },
       "page-up": (arg) => scrollScreen(-1, arg),
       "next-heading": (arg) => goHeading("visible", checkedCount(arg)),
       "previous-heading": (arg) =>

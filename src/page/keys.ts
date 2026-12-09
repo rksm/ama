@@ -3474,6 +3474,12 @@ export const NOTES = [
       },
       { name: "page-down", label: "One screen down", keys: ["C-v", "PgDn"] },
       { name: "page-up", label: "One screen up", keys: ["M-v", "PgUp"] },
+      {
+        name: "recenter",
+        label:
+          "Scroll the cursor's line, or the tree's selected row, to the middle, top, or bottom in turn",
+        keys: ["C-l"],
+      },
     ],
   },
   {
