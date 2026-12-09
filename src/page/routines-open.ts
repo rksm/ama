@@ -5,10 +5,12 @@
 // in order (D73): what needs Robert now, how the routine is set up, and
 // what it did. So it shows the open run with what it asks and the way to
 // its agent, the script changes that wait for Robert with the approver's
-// verdict (P21), the outside actions of unknown outcome, which ask whether
+// verdict (P21) and the tidies of memory.md with why they ask (D75), the
+// outside actions of unknown outcome, which ask whether
 // they happened (P8), the setup as rows of values (a box opens "Change
 // routine" at the value's field, a pill flips at once, plain text is a
-// fact), the newest runs, each with the way to its agent, the funnel of the
+// fact), with memory.md's row, whose tidy Robert runs and sets there (D75),
+// the newest runs, each with the way to its agent, the funnel of the
 // last 7 days by stage with the reasons of each drop, its events, the last
 // checks with the reason of each that did not run, its sandbox entry, what
 // it may do by itself, whose rules of may.run Robert can take out and add
@@ -76,6 +78,7 @@ import {
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
+  pickTidySchedule,
   reloadRoutines,
   removeRoutine,
   routineAction,
@@ -83,7 +86,9 @@ import {
   runNow,
   showTimerLog,
   talkToKeeper,
+  tidyNow,
   toggleLimits,
+  toggleTidyMode,
   toggleTrial,
 } from "./routines-actions.ts";
 import {
@@ -99,11 +104,15 @@ import {
   dollars,
   funnel,
   isReminder,
+  memoryLines,
   next,
   nextTimes,
   schedule,
   span,
   sum,
+  tidyOf,
+  tidySays,
+  tidySchedule,
   totalLine,
   waitsFor,
   weekCost,
@@ -301,6 +310,9 @@ export function openRoutine(
     /** A switch that flips at once: a pill. */
     const flip = (command: string, on: boolean, text: string) =>
       `<button type="button" class="switch${on ? " on" : ""}" data-command="${command}" aria-pressed="${on}">${text} <kbd data-key="${command}"></kbd></button>`;
+    /** A value whose press runs a command, such as one that picks in the palette: a box. */
+    const button = (command: string, text: string, title: string) =>
+      `<button type="button" class="seg" data-command="${command}" title="${title}">${esc(text)} <kbd data-key="${command}"></kbd></button>`;
     /** A row of the setup: its name, its values, and a sentence on them. RET presses its first button. */
     const row = (name: string, values: string[], say = "") =>
       `<div class="fact setup line" data-key="setup ${name}"><span class="name">${name}</span><span class="note">${values.join("")}${say ? `<span class="say">${say}</span>` : ""}</span></div>`;
@@ -423,6 +435,7 @@ export function openRoutine(
         limits,
         r ? trial(view, r, now) : "",
         approver(view),
+        memory(view, now),
         row("tells you", [
           plain(
             s.tell.at === "now"
@@ -474,8 +487,6 @@ export function openRoutine(
         : own
           ? `${a.model} · ${a.effort}`
           : `the machine's (${a.model} · ${a.effort})`;
-      const button = (command: string, text: string, title: string) =>
-        `<button type="button" class="seg" data-command="${command}" title="${title}">${esc(text)} <kbd data-key="${command}"></kbd></button>`;
       return row(
         "approver",
         [
@@ -493,6 +504,39 @@ export function openRoutine(
           : a
             ? "From the machine's config.yaml. Pick one for this routine alone."
             : "Script changes ask you. Pick a model to approve them.",
+      );
+    }
+
+    /**
+     * memory.md and its tidy (D75): its lines, when it tidies, which a box
+     * picks, how a tidy lands, which a pill flips, and "tidy now", with the
+     * last tidy or why it failed, and when the next may run.
+     */
+    function memory(view: RoutineView, now: number): string {
+      if (!view.record) return "";
+      const tidy = tidyOf(view);
+      const lines = memoryLines(view.memory);
+      return row(
+        "memory",
+        [
+          plain(
+            lines
+              ? `${lines} ${lines === 1 ? "line" : "lines"}`
+              : "no memory.md yet",
+          ),
+          button(
+            "pick-tidy-schedule",
+            `tidies ${tidySchedule(tidy.schedule)}`,
+            "Pick when it tidies memory.md",
+          ),
+          flip("toggle-tidy-mode", tidy.mode === "ask", tidy.mode),
+          button(
+            "tidy-memory",
+            "tidy now",
+            "Tidy memory.md now, as your word: also on manual",
+          ),
+        ],
+        esc(tidySays(view, now)),
       );
     }
 
@@ -1007,6 +1051,11 @@ export function openRoutine(
       "toggle-all-routines": () => log.switchAll(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),
+      "tidy-memory": withRoutine((view) => void tidyNow(view, signal)),
+      "toggle-tidy-mode": withRoutine((view) => toggleTidyMode(view, signal)),
+      "pick-tidy-schedule": withRoutine((view) =>
+        pickTidySchedule(view, signal),
+      ),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

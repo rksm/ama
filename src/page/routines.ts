@@ -42,13 +42,16 @@ import {
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
+  pickTidySchedule,
   reloadRoutines,
   removeRoutine,
   routineOf,
   runNow,
   showTimerLog,
   talkToKeeper,
+  tidyNow,
   toggleLimits,
+  toggleTidyMode,
   toggleTrial,
 } from "./routines-actions.ts";
 import { changeRoutine, renameRoutine } from "./routines-forms.ts";
@@ -309,6 +312,11 @@ export function openRoutines(
       "toggle-all-routines": () => log.switchAll(),
       "pick-approver": withRoutine((view) => void pickApprover(view, signal)),
       "clear-approver": withRoutine((view) => clearApprover(view, signal)),
+      "tidy-memory": withRoutine((view) => void tidyNow(view, signal)),
+      "toggle-tidy-mode": withRoutine((view) => toggleTidyMode(view, signal)),
+      "pick-tidy-schedule": withRoutine((view) =>
+        pickTidySchedule(view, signal),
+      ),
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),

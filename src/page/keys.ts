@@ -2886,6 +2886,17 @@ export const ROUTINES = [
         label: "Clear routine's own approver",
         keys: [],
       },
+      { name: "tidy-memory", label: "Tidy routine's memory.md now", keys: [] },
+      {
+        name: "toggle-tidy-mode",
+        label: "Toggle routine's memory tidy between auto and ask",
+        keys: [],
+      },
+      {
+        name: "pick-tidy-schedule",
+        label: "Pick when routine tidies its memory.md",
+        keys: [],
+      },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
       {
         name: "change-routine",

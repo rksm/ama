@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { fixtureRoutines } from "../view/fixtures/routines.ts";
 import { markdown, plain } from "../view/rich-text.ts";
-import type {
-  RoutineEvent,
-  RoutineRecord,
-  RoutineRun,
-  RoutineSettings,
-  RoutineView,
+import {
+  type RoutineEvent,
+  type RoutineRecord,
+  type RoutineRun,
+  type RoutineSettings,
+  type RoutineView,
+  TIDY_DEFAULT,
 } from "../view/routines.ts";
 import {
   batchNote,
@@ -18,12 +19,16 @@ import {
   isReminder,
   localTimes,
   logBook,
+  memoryLines,
   nextTimes,
   richHtml,
   routineFiles,
   runOf,
   type StartForm,
   startReadback,
+  tidyOf,
+  tidySays,
+  tidySchedule,
   totalLine,
   trigger,
   waitsFor,
@@ -118,6 +123,37 @@ test("the cost since the start, and of the week, say which models have no price"
   expect(weekCost(view).text).toBe("$1.50?");
   view.cost.since = null;
   expect(totalLine(view)).toBeNull();
+});
+
+test("the memory row says when a tidy is due, how one lands, the last one or why it failed, and the next", () => {
+  const routines = fixtureRoutines(now);
+  const named = (name: string) =>
+    routines.find((r) => r.name === name) as RoutineView;
+  const day = 86_400_000;
+  expect(tidySchedule({ every: "7d" })).toBe("every 7 d");
+  expect(tidySchedule({ cron: ["0 3 * * 0"] })).toBe("Sun at 3am");
+  expect(tidySchedule("manual")).toBe("only on your word");
+  expect(memoryLines(named("mail-filer").memory)).toBe(10);
+  expect(memoryLines("\n")).toBe(0);
+  expect(memoryLines(null)).toBe(0);
+  expect(tidySays(named("mail-filer"), now)).toBe(
+    `A tidy lands by itself, with an undo; it asks you when it changes your lines, drops a third, or flags a line. Last tidied ${clock(now - 2 * day, now)}. Next ${clock(now + 5 * day, now)}, once memory.md changed.`,
+  );
+  expect(tidySays(named("infra-guard"), now)).toContain(
+    `The last tidy failed ${clock(now - day, now)}: the answer held 9 lines, more than memory.md's 7.`,
+  );
+  expect(tidySays(named("bike-watch"), now)).toStartWith(
+    "Each tidy waits for you. No tidy yet. Next",
+  );
+  // Only on Robert's word: no next one.
+  expect(tidySays(named("rss-digest"), now)).not.toContain("Next");
+  // A machine whose ama predates the tidy says nothing of it: the default
+  // holds, and no next one shows.
+  const older = structuredClone(named("backup-check"));
+  expect(older.tidyDue).toBeUndefined();
+  expect(older.record?.tidy).toBeUndefined();
+  expect(tidyOf(older)).toEqual(TIDY_DEFAULT);
+  expect(tidySays(older, now)).not.toContain("Next");
 });
 
 test("\"o\" offers the routine's own files first, then its folder's by name, SANDBOX.yaml, and its record", () => {

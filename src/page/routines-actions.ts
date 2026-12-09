@@ -1,12 +1,17 @@
 // What Robert does to a routine from the Routines pages (ROUTINES.org, "The
 // pages"): pause or resume it, run it now, switch its trial, pick or clear
-// its approver, answer a script change, talk to its keeper, remove it, and
-// read its machine's timer log. Its rename is a form (routines-forms.ts). Each action goes to the server's
+// its approver, tidy its memory.md and set how and when it tidies (D75),
+// answer a script change, talk to its keeper, remove it, and read its
+// machine's timer log. Its rename is a form (routines-forms.ts). Each action goes to the server's
 // route (src/server/routines.ts), which answers the routines anew; the
 // store hears them through the stream too.
 
 import type { ApproverModels } from "../server/models.ts";
-import type { RoutineAction, RoutinesJson } from "../server/routines.ts";
+import type {
+  RoutineAction,
+  RoutinesJson,
+  TidyOutcome,
+} from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   isPaused,
@@ -14,6 +19,9 @@ import {
   keeperId,
   type RoutineView,
   routineKey,
+  scheduleOf,
+  TIDY_DEFAULT,
+  type TidySetting,
 } from "../view/routines.ts";
 import { conversationAddress, findMachine } from "../view/view.ts";
 import { logHref } from "./agent-links.ts";
@@ -22,7 +30,7 @@ import { askConfirm } from "./confirm-dialog.ts";
 import { followInOtherWindow, go } from "./frame.ts";
 import { echo, openLinks } from "./keyboard.ts";
 import { openPalette } from "./palette.ts";
-import { routineFiles } from "./routines-text.ts";
+import { routineFiles, tidyOf, tidySchedule } from "./routines-text.ts";
 import { savedOpenFiles } from "./start.ts";
 import { apply, store } from "./store.ts";
 
@@ -395,6 +403,114 @@ export function clearApprover(view: RoutineView, signal: AbortSignal): void {
     { model: null, effort: null },
     `${view.name}: no approver of its own`,
     signal,
+  );
+}
+
+/** The routines whose tidy at Robert's word runs, by key: a second press sends none. */
+const tidying = new Set<string>();
+
+/**
+ * "Tidy now" (D75): a tidy of memory.md at once, also on manual and with an
+ * unchanged file. It takes as long as a model's call, and then echoes what
+ * it came to until the next echo.
+ */
+export async function tidyNow(
+  view: RoutineView,
+  signal: AbortSignal,
+): Promise<void> {
+  if (!isOn(view, signal)) return;
+  if (!view.memory?.trim()) {
+    echo(`${view.name} has no memory.md to tidy`, false, signal);
+    return;
+  }
+  const key = routineKey(view);
+  if (tidying.has(key)) {
+    echo(`The tidy of ${view.name}'s memory.md still runs`, false, signal);
+    return;
+  }
+  tidying.add(key);
+  echo(`Tidying ${view.name}'s memory.md…`, true, signal);
+  try {
+    const { text } = await postJson<RoutinesJson & TidyOutcome>(
+      `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/tidy`,
+      {},
+      signal,
+    );
+    echo(text, true, signal);
+  } catch (err) {
+    echo(`${view.name}: ${errorMessage(err)}`, true, signal);
+  } finally {
+    tidying.delete(key);
+  }
+}
+
+/** Switches how a routine's tidy lands: by itself (auto), or after Robert's Apply (ask). */
+export function toggleTidyMode(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const mode = tidyOf(view).mode === "auto" ? "ask" : "auto";
+  void routineAction(
+    view,
+    "memory",
+    { mode },
+    mode === "ask"
+      ? `${view.name}: each tidy of memory.md waits for you`
+      : `${view.name}: a tidy of memory.md lands by itself`,
+    signal,
+  );
+}
+
+/**
+ * Picks when a routine tidies memory.md, in the palette: every day, week,
+ * or 30 days, or only on Robert's word, with the one that holds checked.
+ * Typed words filter the list; a time such as 3d, or cron lines in the
+ * routine's zone, make an entry of their own, as the schedule field of
+ * "Start routine" reads them (scheduleOf).
+ */
+export function pickTidySchedule(view: RoutineView, signal: AbortSignal): void {
+  if (!isOn(view, signal)) return;
+  const now = tidyOf(view).schedule;
+  const same = (a: TidySetting["schedule"], b: TidySetting["schedule"]) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const entry = (schedule: TidySetting["schedule"], detail = "") => ({
+    label: `${tidySchedule(schedule)}${same(schedule, TIDY_DEFAULT.schedule) ? " · default" : ""}`,
+    detail,
+    checked: same(schedule, now),
+    run: () =>
+      void routineAction(
+        view,
+        "memory",
+        { schedule },
+        `${view.name} tidies memory.md ${tidySchedule(schedule)}`,
+        signal,
+      ),
+  });
+  const offered: TidySetting["schedule"][] = [
+    { every: "1d" },
+    { every: "7d" },
+    { every: "30d" },
+  ];
+  const entries = [
+    ...offered.map((schedule) => entry(schedule)),
+    entry("manual", "manual: Tidy now, or ama routine tidy"),
+  ];
+  // A schedule that Robert typed before stays on the list.
+  if (!entries.some((e) => e.checked)) entries.unshift(entry(now));
+  openPalette(
+    entries,
+    `When ${view.name} tidies memory.md: pick, or type a time such as 3d, or cron lines`,
+    {
+      start: Math.max(
+        0,
+        entries.findIndex((e) => e.checked),
+      ),
+      forTyped: (typed) => {
+        if (/^[a-z]*$/i.test(typed.trim())) return undefined;
+        const { every, cron } = scheduleOf(typed);
+        const schedule = every ? { every } : { cron };
+        return entry(schedule, every ? `every ${every}` : cron.join("; "));
+      },
+      signal,
+    },
   );
 }
 

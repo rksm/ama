@@ -1874,3 +1874,109 @@ test("the schedule reads in words, and its helper builds it from days and times 
   expect(await schedule()).toBe("*/15 9-17 * * 1-5; 0 0 * * *");
   await press("C-g");
 });
+
+test("the memory row shows memory.md's lines and its tidy, tidy now echoes what the tidy came to, and the row sets the schedule and the mode", async () => {
+  await load(new URL("routines/local/mail-filer", base).href);
+  const MEMORY = `${OPENED} [data-key="setup memory"]`;
+  await until(`document.querySelector('${MEMORY}')`);
+  const row = () => text(MEMORY);
+  expect(await row()).toContain("10 lines");
+  expect(await row()).toContain("tidies every 7 d");
+  expect(await row()).toContain("Last tidied");
+  // The stand-in drops the line that aged and the repeated one, and
+  // commits, which the log book shows with its diff and its undo.
+  await js(
+    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
+  );
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("Tidied mail-filer's memory.md: 10 → 8 lines")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "tidy",
+    name: "mail-filer",
+    args: [],
+  });
+  await until(
+    `document.querySelector('${MEMORY}')?.textContent.includes("8 lines")`,
+  );
+  const tidied = `${LOG} .entry.k-change`;
+  expect(await text(tidied)).toContain("Tidied memory: 10 → 8 lines");
+  expect(await text(`${tidied} pre.diff`)).toContain(
+    "-- The Stadtwerke portal",
+  );
+  expect(
+    await js<boolean>(
+      `!!document.querySelector('${tidied} [data-act="undo-change"]')`,
+    ),
+  ).toBe(true);
+  // A second tidy finds nothing to change.
+  await js(
+    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
+  );
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("needs no tidy")`,
+  );
+
+  // The box picks the schedule: the one that holds is checked, and a
+  // typed cron line makes an entry of its own, in words.
+  const listed = () =>
+    js<string>(
+      `[...document.querySelectorAll("#palette-list li")].map((li) => li.textContent).join(" | ")`,
+    );
+  await js(
+    `document.querySelector('${OPENED} [data-command="pick-tidy-schedule"]').click()`,
+  );
+  await until(`document.getElementById("palette").open`);
+  expect(await listed()).toContain("every 7 d · default");
+  // "*" has no key to press, so the line goes into the field as typed text.
+  await js(
+    `(() => { const f = document.getElementById("palette-input"); f.value = "0 3 * * 0"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+  );
+  await until(
+    `document.querySelector("#palette-list li")?.textContent.includes("Sun at 3am")`,
+  );
+  await press("RET");
+  await until(
+    `document.querySelector('${MEMORY}')?.textContent.includes("tidies Sun at 3am")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "memory",
+    name: "mail-filer",
+    args: [{ schedule: { cron: ["0 3 * * 0"] } }],
+  });
+  // M-x flips the mode to ask, and picks manual.
+  const mode = `${OPENED} [data-command="toggle-tidy-mode"]`;
+  expect(
+    await js<string>(`document.querySelector('${mode}').ariaPressed`),
+  ).toBe("false");
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-toggle-tidy-mode");
+  await press("RET");
+  await until(`document.querySelector('${mode}')?.ariaPressed === "true"`);
+  expect(backend.sent.at(-1)).toEqual({
+    action: "memory",
+    name: "mail-filer",
+    args: [{ mode: "ask" }],
+  });
+  expect(await row()).toContain("Each tidy waits for you.");
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-tidy-schedule");
+  await press("RET");
+  await until(
+    `document.getElementById("palette").open && [...document.querySelectorAll("#palette-list li")].some((li) => li.textContent.includes("only on your word"))`,
+  );
+  await type("manual");
+  await press("RET");
+  await until(
+    `document.querySelector('${MEMORY}')?.textContent.includes("tidies only on your word")`,
+  );
+  expect(backend.sent.at(-1)).toEqual({
+    action: "memory",
+    name: "mail-filer",
+    args: [{ schedule: "manual" }],
+  });
+  // Only on his word, the row names no next tidy.
+  expect(await row()).not.toContain("Next");
+});

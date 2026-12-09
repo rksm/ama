@@ -1,7 +1,7 @@
 // What the Routines pages say about a routine, without DOM code
 // (ROUTINES.org, "The pages"): the trigger, the week's funnel
-// and cost, the next check, the log book's days, and what waits for Robert
-// and what is new. The Ledger (routines.ts), the opened routine
+// and cost, the next check, the tidy of memory.md, the log book's days, and
+// what waits for Robert and what is new. The Ledger (routines.ts), the opened routine
 // (routines-open.ts), the log book (routines-log.ts), the overview, and a
 // run's conversation page (routines-run.ts) share them.
 
@@ -19,10 +19,14 @@ import {
   type RoutineView,
   routineKey,
   runMachine,
+  TIDY_DEFAULT,
+  type TidySetting,
   waitNote,
 } from "../view/routines.ts";
+import { parseDuration } from "../view/waits.ts";
 import { esc } from "./html.ts";
 import { matchesWords } from "./keys.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -389,6 +393,53 @@ export function next(view: RoutineView, now: number): string {
       : "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);
+}
+
+/**
+ * A routine's tidy of memory.md (D75): Robert's setting, else the
+ * default, also from a machine whose ama predates the tidy.
+ */
+export const tidyOf = (view: RoutineView): TidySetting =>
+  view.record?.tidy ?? TIDY_DEFAULT;
+
+/** When a tidy is due, in words: "every 7 d", its cron lines in words, or "only on your word". */
+export function tidySchedule(schedule: TidySetting["schedule"]): string {
+  if (schedule === "manual") return "only on your word";
+  if ("every" in schedule) {
+    const ms = parseDuration(schedule.every);
+    return `every ${ms ? span(ms) : schedule.every}`;
+  }
+  return scheduleSays(schedule.cron.join("; ")).replace(/\.$/, "");
+}
+
+/** The lines of memory.md, without the file's empty end. */
+export const memoryLines = (memory: string | null): number =>
+  memory?.trim() ? memory.trimEnd().split("\n").length : 0;
+
+/**
+ * What the opened routine's memory row says of its tidy: how one lands,
+ * the last one or why it failed, and when the next may run, which it does
+ * only once memory.md changed since the last (tidyDue). A machine whose ama
+ * predates the tidy names no next one.
+ */
+export function tidySays(view: RoutineView, now: number): string {
+  const last = view.record?.tidied;
+  const due = view.tidyDue;
+  return [
+    tidyOf(view).mode === "ask"
+      ? "Each tidy waits for you."
+      : "A tidy lands by itself, with an undo; it asks you when it changes your lines, drops a third, or flags a line.",
+    !last
+      ? "No tidy yet."
+      : last.error
+        ? `The last tidy failed ${clock(last.at, now)}: ${last.error}.`
+        : `Last tidied ${clock(last.at, now)}.`,
+    due == null
+      ? ""
+      : `Next ${due > now ? clock(due, now) : "now"}, once memory.md changed.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** The open run of a routine, or undefined. */
