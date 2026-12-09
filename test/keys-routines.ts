@@ -848,6 +848,12 @@ test("a in the log book answers a run's question in place, and RET opens the run
 });
 
 /** The next call that the stand-in gets for an action of another worker's command, once the page's post arrives. */
+/** The text of the palette's active entry. */
+const activeEntry = () =>
+  js<string>(
+    `document.querySelector("#palette-list li[aria-selected=true]")?.textContent ?? ""`,
+  );
+
 async function sentNext(action: string) {
   for (let i = 0; i < 100 && backend.sent.at(-1)?.action !== action; i++)
     await Bun.sleep(50);
@@ -1046,26 +1052,58 @@ test("w on a result opens its correction, which goes to the run by default, and 
     await js(
       `document.querySelector("${LOG} #rows [data-act='wrong-result']").closest(".entry").click()`,
     );
+    // The palette asks what was wrong; its entries are where it goes, the
+    // run that erred first. C-g closes it, as on any list.
     await press("w");
-    await until(`document.getElementById("routine-correct-dialog").open`);
-    // C-g closes a form, as ESC does.
-    await press("C-g");
-    await until(`!document.getElementById("routine-correct-dialog").open`);
-    await press("w");
-    await until(`document.getElementById("routine-correct-dialog").open`);
+    await until(`document.getElementById("palette").open`);
     expect(
-      await js<string>(
-        `document.querySelector("#routine-correct-dialog input[name=to]:checked").value`,
-      ),
-    ).toBe("run");
-    await type("Wrong folder");
-    await js(
-      `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
+      await js<string>(`document.getElementById("palette-input").placeholder`),
+    ).toBe("What was wrong with run 31 of mail-filer?");
+    await press("C-g");
+    await until(`!document.getElementById("palette").open`);
+    await press("w");
+    await until(`document.getElementById("palette").open`);
+    expect(await activeEntry()).toContain("Send it to the run that erred");
+    // An empty line refuses, and the box stays open.
+    await press("RET");
+    await until(
+      `document.getElementById("echo").textContent.includes("Say in one line what was wrong")`,
     );
-    await until(`!document.getElementById("routine-correct-dialog").open`);
+    await until(`document.getElementById("palette").open`);
+    await type("Wrong folder");
+    await press("RET");
+    await until(`!document.getElementById("palette").open`);
     expect(await sentNext("correct")).toMatchObject({
       action: "correct",
       args: [{ line: "Wrong folder", to: { kind: "run" } }],
+    });
+    // "A new agent" asks next for its profile, model, and effort, with the
+    // line kept.
+    await press("w");
+    await until(`document.getElementById("palette").open`);
+    await type("Steuer letters");
+    await press("C-n C-n");
+    expect(await activeEntry()).toContain("Send it to a new agent");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder.startsWith("The new agent runs on")`,
+    );
+    await type("fake sonnet low");
+    expect(await activeEntry()).toContain("fake · sonnet · low");
+    await press("RET");
+    await until(`!document.getElementById("palette").open`);
+    // The first correction was a "correct" too: wait for this one.
+    const line = () =>
+      (backend.sent.at(-1)?.args[0] as { line?: string } | undefined)?.line;
+    for (let i = 0; i < 100 && line() !== "Steuer letters"; i++)
+      await Bun.sleep(50);
+    expect(backend.sent.at(-1)).toMatchObject({
+      args: [
+        {
+          line: "Steuer letters",
+          to: { kind: "new", profile: "fake", model: "sonnet", effort: "low" },
+        },
+      ],
     });
 
     const learned = `${LOG} #rows .entry.k-change`;
@@ -1117,39 +1155,39 @@ test("an opened routine applies a script change and takes a rule out of may.run"
     name: "mail-filer",
     args: ["notmuch search *"],
   });
-  // RET on "allow a command" asks for a rule. The form stays open without
-  // one and with the machine's refusal, and closes once the rule holds.
-  const form = `document.getElementById("routine-allow-dialog")`;
+  // RET on "allow a command" asks for a rule in the palette. Without one,
+  // or with one that may.run has, RET refuses and the box stays open.
   await js(`document.querySelector('${OPENED} [data-key="may-add"]').click()`);
   await press("RET");
-  await until(`${form}.open`);
+  await until(`document.getElementById("palette").open`);
   expect(
-    await js<string>(`${form}.querySelector("[data-title]").textContent`),
-  ).toBe("Allow a command for mail-filer");
+    await js<string>(`document.getElementById("palette-input").placeholder`),
+  ).toBe("Allow a command for mail-filer:");
+  expect(await activeEntry()).toContain("Give a command");
   await press("RET");
   await until(
-    `${form}.querySelector("[data-hint]").textContent.startsWith("Give a command")`,
+    `document.getElementById("echo").textContent.includes("Give a command")`,
   );
-  const rule = (text: string) =>
-    js(
-      `(() => { const f = ${form}.querySelector('[name="rule"]'); f.value = ${JSON.stringify(text)}; f.focus(); })()`,
-    );
-  await rule("git log *");
+  await until(`document.getElementById("palette").open`);
+  await type("git log *");
+  expect(await activeEntry()).toContain("Allow git log *");
   await press("RET");
-  await until(`!${form}.open`);
+  await until(`!document.getElementById("palette").open`);
   await until(`document.querySelector('${OPENED} [data-may="git log *"]')`);
   expect(await sentNext("may")).toEqual({
     action: "may",
     name: "mail-filer",
     args: ["git log *"],
   });
-  await js(`${form}.showModal()`);
-  await rule("git log *");
+  await js(`document.querySelector('${OPENED} [data-key="may-add"]').click()`);
+  await press("RET");
+  await until(`document.getElementById("palette").open`);
+  await type("git log *");
+  expect(await activeEntry()).toContain("git log * is allowed already");
   await press("RET");
   await until(
-    `${form}.querySelector("[data-hint]").textContent.includes("already")`,
+    `document.getElementById("palette").open && document.getElementById("palette-input").value === "git log *"`,
   );
-  expect(await js<boolean>(`${form}.open`)).toBe(true);
   await press("C-g");
 });
 
@@ -1453,47 +1491,40 @@ test("the log book folds a change's diff: TAB and RET show a fetched diff in col
 
 // Last, since it renames and removes a fixture routine for the tests after it.
 test("rename asks for the new name with the old one filled in and shows the routine at its new address, and remove asks first", async () => {
-  const dialog = "#routine-rename-dialog";
-  const input = `${dialog} input[name="name"]`;
-  const echoes = (part: string) =>
-    until(
-      `document.getElementById("echo").textContent.includes(${JSON.stringify(part)})`,
-    );
+  const input = "#palette-input";
+  /** Runs a palette command of the page through M-x. */
+  const mx = async (command: string) => {
+    await press("M-x");
+    await until(`document.getElementById("palette").open`);
+    await type(command);
+    await press("RET");
+  };
   await load(new URL("routines/local/infra-guard", base).href);
   await until(
     `document.querySelector("${OPENED} #title")?.textContent === "infra-guard"`,
   );
-  await js(
-    `document.querySelector('${OPENED} [data-command="rename-routine"]').click()`,
+  await mx("routine-rename");
+  await until(
+    `document.querySelector("${input}").placeholder === "Rename infra-guard to:"`,
   );
-  await until(`document.querySelector("${dialog}").open`);
-  expect(await js<string>(`document.querySelector('${input}').value`)).toBe(
+  expect(await js<string>(`document.querySelector("${input}").value`)).toBe(
     "infra-guard",
   );
-  // The name is selected, so typing replaces it. A bad name keeps the form
-  // open with the rule.
+  // The name is selected, so typing replaces it. A bad name says the rule
+  // live, and RET keeps the box open with what he typed.
   await type("Bad");
+  expect(await activeEntry()).toContain("lowercase");
   await press("RET");
   await until(
-    `document.querySelector("${dialog} [data-hint]").textContent.includes("lowercase")`,
+    `document.getElementById("palette").open && document.querySelector("${input}").value === "Bad"`,
   );
-  expect(await js<boolean>(`document.querySelector("${dialog}").open`)).toBe(
-    true,
-  );
-  // A name taken on the machine is the action's error.
-  await js(`document.querySelector('${input}').select()`);
+  // A name taken on the machine shows before he sends it.
+  await js(`document.querySelector("${input}").select()`);
   await type("mail-filer");
-  await press("RET");
-  await until(`!document.querySelector("${dialog}").open`);
-  await echoes("infra-guard: local has a routine mail-filer");
-
-  // The palette's routine-rename does the same, and the window follows.
-  await press("M-x");
-  await until(`document.getElementById("palette").open`);
-  await type("routine-rename");
-  await press("RET");
-  await until(`document.querySelector("${dialog}").open`);
+  expect(await activeEntry()).toContain("local has a routine mail-filer");
+  await js(`document.querySelector("${input}").select()`);
   await type("proxy-guard");
+  expect(await activeEntry()).toContain("Rename to proxy-guard");
   await press("RET");
   await until(`location.pathname === "/routines/local/proxy-guard"`);
   expect(await sentNext("rename")).toEqual({
@@ -1516,17 +1547,15 @@ test("rename asks for the new name with the old one filled in and shows the rout
   await until(
     `document.querySelector("${OPENED} #title")?.textContent === "proxy-guard"`,
   );
-  await js(
-    `document.querySelector('${OPENED} [data-command="remove-routine"]').click()`,
+  await mx("routine-remove");
+  await until(
+    `document.querySelector("${input}").placeholder === "Remove proxy-guard?"`,
   );
-  await until(`document.querySelector("dialog:has(#confirm-question)").open`);
-  expect(await text("#confirm-question")).toBe(
-    "Remove the routine proxy-guard?",
-  );
-  expect(await text("dialog:has(#confirm-question)")).toContain(
+  expect(await activeEntry()).toContain("Remove proxy-guard, keep its history");
+  expect(await activeEntry()).toContain(
     "The conversations of its runs and its keeper stay",
   );
-  await press("y");
+  await press("RET");
   await until(`location.pathname === "/routines"`);
   expect(await sentNext("remove")).toEqual({
     action: "remove",
