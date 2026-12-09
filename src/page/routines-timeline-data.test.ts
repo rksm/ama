@@ -7,6 +7,7 @@ import {
   buildTimeline,
   CHECKS_SNAPSHOT_CAP,
   classifyCheck,
+  collidingInBucket,
   collidingRoutines,
   computeTicks,
   DAY,
@@ -623,5 +624,256 @@ describe("buildLane and buildTimeline on fixtureRoutines", () => {
     if (asking?.kind === "run") {
       expect(asking.workEnd).toBeLessThan(asking.end);
     }
+  });
+
+  test("CheckItem IDs remain stable across rolling 200-check refreshes", () => {
+    const a = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    a.runs = [];
+    a.events = [];
+    const targetCheck = check({
+      at: NOW - 20 * MINUTE,
+      planned: NOW - 20 * MINUTE,
+      events: 6,
+      seen: 5,
+      dropped: { noise: 1 },
+    });
+    a.checks = [
+      check({ at: NOW - 30 * MINUTE, planned: NOW - 30 * MINUTE }),
+      targetCheck,
+    ];
+    const b = structuredClone(a);
+    // Drop the oldest check (simulating rolling 200-check cap) and append a newer check
+    b.checks = [
+      targetCheck,
+      check({ at: NOW - 10 * MINUTE, planned: NOW - 10 * MINUTE }),
+    ];
+    const opts = {
+      showRuns: false,
+      watchMode: "filtered" as const,
+      showFuture: false,
+      clusterMs: 0,
+    };
+    const idBefore = buildLane(a, NOW, NOW - HOUR, NOW, opts).items[0]?.id;
+    const idAfter = buildLane(b, NOW, NOW - HOUR, NOW, opts).items[0]?.id;
+    expect(idBefore).toBeDefined();
+    expect(idAfter).toBe(idBefore);
+  });
+
+  test("transient working openRun does not drop tomorrow's cron fire from collisions", () => {
+    const a = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    const b = structuredClone(a);
+    a.name = "daily-a";
+    b.name = "daily-b";
+    const tomorrow = Date.UTC(2026, 11, 10, 9, 0, 0);
+    for (const r of [a, b]) {
+      if (r.settings) {
+        r.settings.every = null;
+        r.settings.cron = ["0 9 * * *"];
+        r.settings.tz = "UTC";
+      }
+      r.schedule = { zone: "UTC", next: [tomorrow] };
+      if (r.record) r.record.nextCheck = tomorrow;
+    }
+    // daily-a has an actively working run right now (not needs-you)
+    const sampleRun = a.runs[0] as NonNullable<(typeof a.runs)[number]>;
+    if (a.record) a.record.openRun = 99;
+    a.runs = [
+      {
+        ...sampleRun,
+        n: 99,
+        agent: "run-99",
+        startedAt: NOW - 2 * MINUTE,
+        endedAt: null,
+        askedAt: undefined,
+        verdict: null,
+        line: null,
+        dollars: null,
+        forgotten: null,
+        events: [],
+      },
+    ];
+
+    const start = NOW - HOUR;
+    const end = NOW + 2 * DAY;
+    const lanes = [a, b].map((v) =>
+      buildLane(v, NOW, start, end, {
+        showRuns: true,
+        watchMode: "off",
+        showFuture: true,
+        clusterMs: 0,
+      }),
+    );
+    expect(
+      collidingInBucket(lanes, lanes[1]?.key ?? "", tomorrow, start, end, HOUR),
+    ).toEqual(["daily-a"]);
+    const strip = buildLoadStrip(lanes, start, end, HOUR);
+    const hit = strip.find((bk) => tomorrow >= bk.start && tomorrow < bk.end);
+    expect(hit?.collision).toBe(true);
+  });
+
+  test("unparseable Bun.cron preserves schedule.next, DST spring-forward matches Bun.cron, and 7d * * * * * stays fast and complete", () => {
+    // 1. Unparseable Bun.cron still renders machine-computed schedule.next
+    const custom = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    const nextHit = NOW + 3 * HOUR;
+    if (custom.settings) {
+      custom.settings.every = null;
+      custom.settings.cron = ["+1 0 * * *"];
+      custom.settings.tz = "UTC";
+    }
+    custom.schedule = { zone: "UTC", next: [nextHit] };
+    if (custom.record) custom.record.nextCheck = nextHit;
+    const customLane = buildLane(custom, NOW, NOW - HOUR, NOW + 6 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    expect(
+      customLane.items.some((i) => i.kind === "future" && i.at === nextHit),
+    ).toBe(true);
+
+    // 2. DST spring-forward (2026-03-29 02:30 Europe/Berlin -> 01:30Z = 03:30 CEST)
+    const dstNow = Date.UTC(2026, 2, 28, 20, 0, 0);
+    const dst = structuredClone(custom);
+    if (dst.settings) {
+      dst.settings.cron = ["30 2 * * *"];
+      dst.settings.tz = "Europe/Berlin";
+    }
+    const bunExpected = Date.UTC(2026, 2, 29, 1, 30, 0);
+    dst.schedule = { zone: "Europe/Berlin", next: [bunExpected] };
+    if (dst.record) dst.record.nextCheck = bunExpected;
+    const dstLane = buildLane(dst, dstNow, dstNow, dstNow + 12 * HOUR, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    const dstFutures = dstLane.items.filter((i) => i.kind === "future");
+    expect(dstFutures.length).toBe(1);
+    expect(dstFutures[0]?.at).toBe(bunExpected);
+
+    // 3. Full 7-day forward-panned * * * * * spans all 7 days (10,080 occurrences)
+    const dense = structuredClone(custom);
+    if (dense.settings) {
+      dense.settings.cron = ["* * * * *"];
+      dense.settings.tz = "UTC";
+    }
+    dense.schedule = { zone: "UTC", next: [] };
+    if (dense.record) dense.record.nextCheck = null;
+    const denseLane = buildLane(dense, NOW, NOW + DAY, NOW + 8 * DAY, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    // Inclusive on both [NOW + DAY, NOW + 8 * DAY] minute endpoints -> 10,081 fires
+    expect(denseLane.futurePeerTimes.length).toBe(7 * 24 * 60 + 1);
+    expect(denseLane.items.at(-1)?.at ?? 0).toBeGreaterThan(NOW + 7.5 * DAY);
+
+    // 4. Broken yearly cron (>60d away) stops cleanly instead of inventing hourly retries
+    const yearly = structuredClone(custom);
+    if (yearly.settings) {
+      yearly.settings.cron = ["0 0 1 1 *"];
+      yearly.settings.tz = "UTC";
+    }
+    if (yearly.record) {
+      yearly.record.broken = { since: NOW - HOUR, reason: "exit: 1" };
+      yearly.record.nextCheck = NOW + HOUR;
+    }
+    const yearlyLane = buildLane(yearly, NOW, NOW - HOUR, NOW + 3 * DAY, {
+      showRuns: false,
+      watchMode: "off",
+      showFuture: true,
+      clusterMs: 0,
+    });
+    expect(yearlyLane.items.filter((i) => i.kind === "future").length).toBe(1);
+  });
+
+  test("layer-aware historyFloor, activeOnly with unloaded history, and hidden-run cluster interrupts", () => {
+    // 1. Check cap does not produce historyFloor when watchMode === "off"
+    const cappedChecks = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    cappedChecks.runs = [];
+    cappedChecks.checks = Array.from({ length: CHECKS_SNAPSHOT_CAP }, (_, i) =>
+      check({ at: NOW - (CHECKS_SNAPSHOT_CAP - i) * MINUTE }),
+    );
+    const noWatch = buildLane(cappedChecks, NOW, NOW - 6 * HOUR, NOW + HOUR, {
+      showRuns: true,
+      watchMode: "off",
+      showFuture: false,
+      clusterMs: 0,
+    });
+    expect(noWatch.historyFloor).toBeNull();
+
+    // 2. Inbox-only routine with 20 events gets historyFloor and stays visible under activeOnly when panned earlier
+    const inbox = structuredClone(cappedChecks);
+    inbox.checks = [];
+    inbox.events = Array.from({ length: 20 }, (_, i) => ({
+      id: `in-${i}`,
+      title: `Push ${i}`,
+      urgent: false,
+      source: "inbox" as const,
+      at: NOW - (20 - i) * MINUTE,
+      fate: { kind: "dropped" as const, reason: "rule" },
+    }));
+    const pannedStart = NOW - 10 * HOUR;
+    const pannedEnd = NOW - 4 * HOUR;
+    const activeLanes = buildTimeline([inbox], NOW, pannedStart, pannedEnd, {
+      showRuns: true,
+      watchMode: "all",
+      showFuture: false,
+      clusterMs: 0,
+      machine: null,
+      activeOnly: true,
+    });
+    expect(activeLanes.length).toBe(1);
+    expect(activeLanes[0]?.historyFloor).toBe(NOW - 20 * MINUTE);
+
+    // 3. Hiding runs (showRuns: false) still splits quiet-check clusters across a real run
+    const withRun = structuredClone(
+      fixtures.find((r) => r.name === "mail-filer") as RoutineView,
+    );
+    withRun.events = [];
+    const sampleRun2 = withRun.runs[0] as NonNullable<
+      (typeof withRun.runs)[number]
+    >;
+    withRun.runs = [
+      {
+        ...sampleRun2,
+        n: 1,
+        agent: "r1",
+        startedAt: NOW - 35 * MINUTE,
+        endedAt: NOW - 34 * MINUTE,
+        askedAt: undefined,
+        verdict: "done",
+        line: "ok",
+        dollars: 0.05,
+        forgotten: null,
+        events: [],
+      },
+    ];
+    withRun.checks = [
+      check({ at: NOW - 50 * MINUTE }),
+      check({ at: NOW - 45 * MINUTE }),
+      check({ at: NOW - 40 * MINUTE }),
+      check({ at: NOW - 30 * MINUTE }),
+      check({ at: NOW - 25 * MINUTE }),
+      check({ at: NOW - 20 * MINUTE }),
+    ];
+    const hiddenRunsLane = buildLane(withRun, NOW, NOW - 2 * HOUR, NOW, {
+      showRuns: false,
+      watchMode: "all",
+      showFuture: false,
+      clusterMs: HOUR,
+    });
+    const clusters = hiddenRunsLane.items.filter((i) => i.kind === "cluster");
+    expect(clusters.length).toBe(2);
   });
 });

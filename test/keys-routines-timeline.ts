@@ -227,8 +227,6 @@ test("navigates lanes and items, inspects filtered watch check JSON on TAB, zoom
 
 test("initial lane selection, kbd hints, double-click on run, drag-to-pan release, and reload persistence", async () => {
   await load(`${base}routines/timeline`);
-  await js(`localStorage.removeItem("ama:routines-timeline")`);
-  await load(`${base}routines/timeline`);
   await until(`document.querySelectorAll("${TL} .tl-lane").length > 1`);
 
   // First lane is selected on load, and pressing n immediately moves to the second lane
@@ -260,6 +258,32 @@ test("initial lane selection, kbd hints, double-click on run, drag-to-pan releas
   );
   expect(kbdTexts.length).toBeGreaterThan(0);
   expect(kbdTexts.every((t) => t.length > 0)).toBe(true);
+
+  // Plain clicking empty track on the third lane selects that lane (pointer capture is deferred until drag)
+  const thirdTrack = await js<{ x: number; y: number }>(
+    `(() => { const r = document.querySelectorAll("${TL} .tl-lane")[2].querySelector(".lane-track").getBoundingClientRect(); return { x: r.left + r.width * 0.3, y: r.top + 4 }; })()`,
+  );
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: thirdTrack.x,
+    y: thirdTrack.y,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: thirdTrack.x,
+    y: thirdTrack.y,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  expect(
+    await js<string>(
+      `document.querySelector("${TL} .tl-lane.selected")?.dataset.key ?? ""`,
+    ),
+  ).toBe(laneKeys[2] ?? "");
 
   // Drag-to-pan across lanes pans range and releasing outside #lanes does not stick
   const beforeRange = await text(`${TL} #range-summary`);
@@ -307,10 +331,51 @@ test("initial lane selection, kbd hints, double-click on run, drag-to-pan releas
     ),
   ).toBe(false);
 
-  // Reload preserves zoom, pan, and watch mode (load() clears storage, so reload directly)
+  // Clicking a marker immediately after an outside-release drag is NOT swallowed
+  const postDragMark = await js<{ id: string; x: number; y: number }>(
+    `(() => {
+      const m = [...document.querySelectorAll("${TL} .tl-mark")].find((el) => {
+        if (el.classList.contains("active")) return false;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return hit?.closest("[data-item]") === el;
+      });
+      const r = m.getBoundingClientRect();
+      return { id: m.dataset.item, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`,
+  );
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: postDragMark.x,
+    y: postDragMark.y,
+    button: "left",
+    buttons: 1,
+    clickCount: 1,
+  });
+  await cdp("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: postDragMark.x,
+    y: postDragMark.y,
+    button: "left",
+    buttons: 0,
+    clickCount: 1,
+  });
+  expect(
+    await js<string>(
+      `document.querySelector("${TL} .tl-mark.active")?.dataset.item ?? ""`,
+    ),
+  ).toBe(postDragMark.id);
+
+  // Reload preserves zoom, pan, watch mode, and active machine filter
   await press("1");
   await press("w");
   await until(`document.querySelector("${TL} #z-6h.on")`);
+  await js(`(() => {
+    const sel = document.querySelector("${TL} #machine-filter");
+    sel.value = "local";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
   const savedRange = await text(`${TL} #range-summary`);
   await js("window.old = true; location.reload()");
   await until(
@@ -321,6 +386,11 @@ test("initial lane selection, kbd hints, double-click on run, drag-to-pan releas
   ).toBe(true);
   expect(await text(`${TL} #watch-lbl`)).toBe("Watch: filtered");
   expect(await text(`${TL} #range-summary`)).toBe(savedRange);
+  expect(
+    await js<string>(
+      `document.querySelector("${TL} #machine-filter")?.value ?? ""`,
+    ),
+  ).toBe("local");
 
   // Reset to 24h & now so a past run marker is visible for real double-click navigation
   await press("2");
@@ -354,11 +424,9 @@ test("initial lane selection, kbd hints, double-click on run, drag-to-pan releas
 
 test("split-window tooltip stays within right pane, M-x exposes timeline commands, and machine errors show a banner", async () => {
   await load(`${base}routines/timeline`);
-  await js(`localStorage.removeItem("ama:routines-timeline")`);
-  await load(`${base}routines/timeline`);
   await until(`document.querySelectorAll("${TL} .tl-lane").length > 0`);
 
-  // M-x lists canonical routine-timeline-* commands with checked state on active zoom
+  // M-x lists canonical routine-timeline-* commands (toggles show checked state)
   await press("M-x");
   await until(`document.querySelector("#palette")?.open === true`);
   const paletteText = await text("#palette-list");

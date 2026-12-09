@@ -52,7 +52,7 @@ import { clock, dismissalsHeld, dollars, sum } from "./routines-text.ts";
 import {
   buildLoadStrip,
   buildTimeline,
-  collidingRoutines,
+  collidingInBucket,
   computeTicks,
   formatRelative,
   itemSummary,
@@ -260,6 +260,8 @@ export function openRoutinesTimeline(
     let currentRangeEnd = 0;
     let lastMachineListKey = "";
     let restoredScroll = false;
+    let lastAgentSig = "";
+    let pendingRender = false;
 
     const eventKey = (rv: RoutineView, id: string) =>
       `${rv.machine}/${rv.name}:${id}`;
@@ -353,11 +355,27 @@ export function openRoutinesTimeline(
       }
     }
 
-    function render(fromTimer = false): void {
-      if (fromTimer && drag !== null) return;
+    const routineAgentSignature = () =>
+      store.routines.routines
+        .map((rv) => (keeperOpen(rv) ? `${rv.machine}/${rv.name}` : ""))
+        .filter(Boolean)
+        .join("\0");
+
+    function render(mode: "full" | "timer" | "drag" = "full"): void {
+      if (drag !== null && mode !== "drag") {
+        pendingRender = true;
+        return;
+      }
       const bodyEl = find("body");
       const inspectorEl = find("inspector");
-      const prevInspectorScroll = inspectorEl.scrollTop;
+      const prevLaneKey = kept.laneKey;
+      const prevItemId = kept.itemId;
+      const focusedMark =
+        mode === "timer" && document.activeElement instanceof HTMLElement
+          ? document.activeElement.closest<HTMLElement>(".tl-mark[data-item]")
+          : null;
+      const focusedLane = focusedMark?.dataset.lane ?? null;
+      const focusedItem = focusedMark?.dataset.item ?? null;
 
       currentNow = Date.now();
       const cfg = ZOOM_CONFIG[kept.zoom];
@@ -365,6 +383,7 @@ export function openRoutinesTimeline(
       currentRangeEnd = currentNow + cfg.futureMs + kept.panMs;
 
       const routines = store.routines.routines;
+      lastAgentSig = routineAgentSignature();
 
       // Update live clock & range summary
       const nowD = new Date(currentNow);
@@ -469,21 +488,24 @@ export function openRoutinesTimeline(
         },
       );
 
-      // Keep selection valid
-      if (
-        !currentLanes.some((l) => l.key === kept.laneKey) &&
-        currentLanes.length
-      ) {
-        const rich =
-          currentLanes.find((l) => l.items.length > 0) ?? currentLanes[0];
-        kept.laneKey = rich?.key ?? null;
-        kept.itemId = rich
-          ? (pickDefaultItem(rich, currentNow)?.id ?? null)
-          : null;
-      } else {
-        const lane = activeLane();
-        if (lane && !lane.items.some((i) => i.id === kept.itemId)) {
-          kept.itemId = pickDefaultItem(lane, currentNow)?.id ?? null;
+      // Keep selection valid (skip mutating selection while actively dragging so panning
+      // does not abruptly swap the inspected item out from under the user).
+      if (mode !== "drag") {
+        if (
+          !currentLanes.some((l) => l.key === kept.laneKey) &&
+          currentLanes.length
+        ) {
+          const rich =
+            currentLanes.find((l) => l.items.length > 0) ?? currentLanes[0];
+          kept.laneKey = rich?.key ?? null;
+          kept.itemId = rich
+            ? (pickDefaultItem(rich, currentNow)?.id ?? null)
+            : null;
+        } else {
+          const lane = activeLane();
+          if (lane && !lane.items.some((i) => i.id === kept.itemId)) {
+            kept.itemId = pickDefaultItem(lane, currentNow)?.id ?? null;
+          }
         }
       }
 
@@ -497,14 +519,44 @@ export function openRoutinesTimeline(
       renderRuler(ticks);
       renderLoad(load);
       renderLanes(ticks);
+      if (mode === "drag") {
+        syncSelectionDom();
+        return;
+      }
+
       updateSelection();
       // Ensure keyboard.ts selection stays in sync with our defaulted lane on first load.
       if (kept.laneKey && selectedItem()?.key !== kept.laneKey) {
         select(kept.laneKey);
       }
       syncSelectionDom();
-      renderInspector();
-      if (fromTimer) inspectorEl.scrollTop = prevInspectorScroll;
+
+      if (focusedLane && focusedItem) {
+        const same = find("lanes").querySelector<HTMLElement>(
+          `.tl-mark[data-lane="${CSS.escape(focusedLane)}"][data-item="${CSS.escape(focusedItem)}"]`,
+        );
+        same?.focus({ preventScroll: true });
+      }
+
+      // On 30s ticks, keep the inspector DOM (focus and nested <pre> scroll) intact when
+      // the selected item did not change, updating only relative-time spans in place.
+      if (
+        mode === "timer" &&
+        kept.laneKey === prevLaneKey &&
+        kept.itemId === prevItemId &&
+        inspectorEl.children.length > 0
+      ) {
+        for (const el of inspectorEl.querySelectorAll<HTMLElement>(
+          "[data-rel-at]",
+        )) {
+          const at = Number(el.dataset.relAt);
+          if (Number.isFinite(at)) {
+            el.textContent = formatRelative(at, currentNow);
+          }
+        }
+      } else {
+        renderInspector();
+      }
 
       if (!restoredScroll && currentLanes.length && kept.scrollY > 0) {
         bodyEl.scrollTop = kept.scrollY;
@@ -887,14 +939,19 @@ export function openRoutinesTimeline(
           const c = item.check;
           const ms = Number(c.ms) || 0;
           const wokeRun = c.woke !== null ? Number(c.woke) || 0 : null;
-          const fresh = Math.max(0, c.events - c.seen);
-          const dropped = sum(c.dropped);
-          const triaged = sum(c.triaged);
+          const wokeRunObj =
+            wokeRun !== null ? rv.runs.find((r) => r.n === wokeRun) : undefined;
+          const fresh = Math.max(
+            0,
+            (Number(c.events) || 0) - (Number(c.seen) || 0),
+          );
+          const dropped = Number(sum(c.dropped)) || 0;
+          const triaged = Number(sum(c.triaged)) || 0;
           const dropReasons = Object.entries(c.dropped)
-            .map(([k, n]) => `${k} (${n})`)
+            .map(([k, n]) => `${k} (${Number(n) || 0})`)
             .join(", ");
           const triageReasons = Object.entries(c.triaged)
-            .map(([k, n]) => `${k} (${n})`)
+            .map(([k, n]) => `${k} (${Number(n) || 0})`)
             .join(", ");
           const badge =
             item.checkKind === "failed"
@@ -946,9 +1003,15 @@ export function openRoutinesTimeline(
           el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Watch check</span>
             ${badge}
-            <span class="insp-meta">${esc(clock(c.at, currentNow))} (${esc(formatRelative(c.at, currentNow))}) · ${ms} ms</span>
+            <span class="insp-meta">${esc(clock(c.at, currentNow))} (<span data-rel-at="${c.at}">${esc(formatRelative(c.at, currentNow))}</span>) · ${ms} ms</span>
             <span class="insp-acts">
-              ${wokeRun !== null ? `<button type="button" class="insp-btn go" data-act="open-run" data-run="${wokeRun}">Open run ${wokeRun}</button>` : ""}
+              ${
+                wokeRun !== null
+                  ? wokeRunObj && wokeRunObj.forgotten === null
+                    ? `<button type="button" class="insp-btn go" data-act="open-run" data-run="${wokeRun}">Open run ${wokeRun}</button>`
+                    : `<span class="insp-meta">run ${wokeRun} (${wokeRunObj ? "forgotten" : "outside snapshot"})</span>`
+                  : ""
+              }
               ${item.checkKind === "failed" ? `<button type="button" class="insp-btn" data-act="talk-to-keeper">Keeper <kbd data-key="talk-to-keeper"></kbd></button>` : ""}
               <button type="button" class="insp-btn" data-act="run-routine">Run now <kbd data-key="run-routine"></kbd></button>
               ${commonActs}
@@ -1005,7 +1068,7 @@ export function openRoutinesTimeline(
           el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · Pushed event</span>
             <span class="insp-pill norun">${item.silent ? "collected silently" : "inbox event"}</span>
-            <span class="insp-meta">${esc(clock(item.at, currentNow))} (${esc(formatRelative(item.at, currentNow))})</span>
+            <span class="insp-meta">${esc(clock(item.at, currentNow))} (<span data-rel-at="${item.at}">${esc(formatRelative(item.at, currentNow))}</span>)</span>
             <span class="insp-acts">${commonActs}</span>
           </div>
           <div class="insp-body">
@@ -1015,11 +1078,13 @@ export function openRoutinesTimeline(
         }
         case "future": {
           const cfg = ZOOM_CONFIG[kept.zoom];
-          const peers = collidingRoutines(
+          const peers = collidingInBucket(
             currentLanes,
             lane.key,
             item.at,
-            Math.max(5 * 60_000, Math.round(cfg.bucketMs / 2)),
+            currentRangeStart,
+            currentRangeEnd,
+            cfg.bucketMs,
           );
           const kindLabel =
             item.futureKind === "deadline"
@@ -1042,7 +1107,7 @@ export function openRoutinesTimeline(
           el.innerHTML = `<div class="insp-head">
             <span class="insp-title">${esc(rv.name)} · ${esc(when)}${esc(zoneNote)}</span>
             <span class="insp-pill ${pillCls}">${esc(kindLabel)}</span>
-            <span class="insp-meta">${esc(formatRelative(item.at, currentNow))} · ${esc(item.label)}${esc(grace)}</span>
+            <span class="insp-meta"><span data-rel-at="${item.at}">${esc(formatRelative(item.at, currentNow))}</span> · ${esc(item.label)}${esc(grace)}</span>
             <span class="insp-acts">
               <button type="button" class="insp-btn go" data-act="run-routine">Run early <kbd data-key="run-routine"></kbd></button>
               <button type="button" class="insp-btn" data-act="pause-routine">Pause / silent <kbd data-key="pause-routine"></kbd></button>
@@ -1053,7 +1118,7 @@ export function openRoutinesTimeline(
           <div class="insp-body">
             ${item.heldReason ? `<p class="insp-meta">Currently ${esc(item.heldReason)}.</p>` : ""}
             ${item.stepCount > 1 ? `<p class="insp-meta">Represents ${item.stepCount} scheduled activations at this zoom level.</p>` : ""}
-            ${peers.length ? `<p>Also scheduled near this time: <strong>${esc(peers.join(", "))}</strong>.</p>` : ""}
+            ${peers.length ? `<p>Also scheduled in this ${esc(shortSpan(cfg.bucketMs))} bucket: <strong>${esc(peers.join(", "))}</strong>.</p>` : ""}
           </div>`;
           break;
         }
@@ -1293,13 +1358,29 @@ export function openRoutinesTimeline(
     );
     bindKeys(savedKeys("routines-timeline"), savedKeys("palette"));
 
-    // Persist inner scroll position
+    // Persist inner scroll position across buffer switches (q -> T) and reloads
+    let scrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
     find("body").addEventListener(
       "scroll",
       () => {
         kept.scrollY = find("body").scrollTop;
+        if (scrollSaveTimer !== null) clearTimeout(scrollSaveTimer);
+        scrollSaveTimer = setTimeout(() => {
+          scrollSaveTimer = null;
+          save();
+        }, 120);
       },
       { signal, passive: true },
+    );
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (scrollSaveTimer !== null) {
+          clearTimeout(scrollSaveTimer);
+          scrollSaveTimer = null;
+        }
+      },
+      { once: true },
     );
 
     // Dismiss machine read errors until they change
@@ -1339,12 +1420,22 @@ export function openRoutinesTimeline(
       moved: boolean;
     } | null = null;
     let suppressClick = false;
+    let suppressTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearSuppressClick = () => {
+      suppressClick = false;
+      if (suppressTimer !== null) {
+        clearTimeout(suppressTimer);
+        suppressTimer = null;
+      }
+    };
+    signal.addEventListener("abort", clearSuppressClick, { once: true });
 
     lanesEl.addEventListener(
       "click",
       (e) => {
         if (suppressClick) {
-          suppressClick = false;
+          clearSuppressClick();
           return;
         }
         const target = e.target as Element;
@@ -1427,14 +1518,26 @@ export function openRoutinesTimeline(
         // Capture already released by browser.
       }
       if (moved) {
+        clearSuppressClick();
         suppressClick = true;
+        // Clear on the next macrotask so outside-release drags (which emit no click)
+        // never swallow the user's next real click.
+        suppressTimer = setTimeout(() => {
+          suppressClick = false;
+          suppressTimer = null;
+        }, 0);
         save();
+      }
+      if (moved || pendingRender) {
+        pendingRender = false;
+        render("full");
       }
     };
 
     lanesEl.addEventListener(
       "pointerdown",
       (e) => {
+        clearSuppressClick();
         if (e.button !== 0) return;
         const target = e.target as Element;
         if (target.closest("[data-item]") || target.closest(".lane-label"))
@@ -1443,7 +1546,6 @@ export function openRoutinesTimeline(
         if (!track) return;
         const width = track.getBoundingClientRect().width;
         if (width <= 0) return;
-        suppressClick = false;
         drag = {
           pointerId: e.pointerId,
           startX: e.clientX,
@@ -1451,12 +1553,6 @@ export function openRoutinesTimeline(
           width,
           moved: false,
         };
-        lanesEl.classList.add("dragging");
-        try {
-          lanesEl.setPointerCapture(e.pointerId);
-        } catch {
-          // Synthetic pointer events in tests may not support capture.
-        }
       },
       { signal },
     );
@@ -1470,13 +1566,21 @@ export function openRoutinesTimeline(
             return;
           }
           const dx = e.clientX - drag.startX;
-          if (Math.abs(dx) > 3) drag.moved = true;
+          if (!drag.moved && Math.abs(dx) > 3) {
+            drag.moved = true;
+            lanesEl.classList.add("dragging");
+            try {
+              lanesEl.setPointerCapture(drag.pointerId);
+            } catch {
+              // Synthetic pointer events in tests may not support capture.
+            }
+          }
           if (drag.moved) {
             tipEl.classList.remove("on");
             const cfg = ZOOM_CONFIG[kept.zoom];
             kept.panMs =
               drag.startPan - Math.round((dx / drag.width) * cfg.spanMs);
-            render();
+            render("drag");
           }
           return;
         }
@@ -1487,6 +1591,9 @@ export function openRoutinesTimeline(
         const mark = target.closest<HTMLElement>("[data-tip]");
         if (mark?.dataset.tip) {
           tipEl.textContent = mark.dataset.tip;
+          // Reset position before measuring so prior right-edge placement never wraps text narrowly.
+          tipEl.style.left = "0px";
+          tipEl.style.top = "0px";
           tipEl.classList.add("on");
           // Position relative to root so split .window layout containment never clips the tooltip.
           const box = root.getBoundingClientRect();
@@ -1586,21 +1693,25 @@ export function openRoutinesTimeline(
       { signal },
     );
 
-    const timer = setInterval(() => render(true), TICK_MS);
+    const timer = setInterval(() => render("timer"), TICK_MS);
     signal.addEventListener("abort", () => clearInterval(timer), {
       once: true,
     });
 
     const hooks = {
       changed(change?: Change) {
-        if (change?.type === "routines" || change?.type === "agents") render();
+        if (change?.type === "routines") render("full");
+        else if (change?.type === "agents") {
+          const nextSig = routineAgentSignature();
+          if (nextSig !== lastAgentSig) render("full");
+        }
         if (change?.type === "config")
           bindKeys(
             change.config.keys["routines-timeline"],
             change.config.keys.palette,
           );
       },
-      render: () => render(),
+      render: () => render("full"),
     };
     views.add(hooks);
     signal.addEventListener("abort", () => views.delete(hooks));
