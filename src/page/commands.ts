@@ -12,6 +12,7 @@ import {
   type Context,
   LOG,
   NOTES,
+  OUTLINE,
   OVERVIEW,
   QUOTA,
   ROUTINES,
@@ -899,6 +900,13 @@ const PAGE_OVERRIDES: Partial<
     "copy-note-link": { mx: "note-copy-link", section: "Notes" },
     "move-note": { mx: "note-move", section: "Notes" },
     search: { mx: "note-search-tree", section: "Notes" },
+    // The org keys work in the document too, so they drop the "editor" tag.
+    ...Object.fromEntries(
+      OUTLINE.map(({ name }) => {
+        const { tag: _, ...spec } = BASE_SPECS[name] as CommandSpec;
+        return [name, spec];
+      }),
+    ),
   },
 };
 

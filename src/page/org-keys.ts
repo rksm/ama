@@ -1,9 +1,11 @@
-// The org keys of an edit of org source (ORG-NOTES.org, D46 and "Keys"):
-// each key runs one pure edit of src/shared/org-edit.ts on the edit's text
-// field, at its cursor, as one splice that one undo takes back. The keys
-// with a prompt ask in the palette, and the subtree's cut, copy, and paste
-// go through the page's kill ring. The notes page's edit and a card's edit
-// run them.
+// The org keys of org source (ORG-NOTES.org, D46 and "Keys"): each key
+// runs one pure edit of src/shared/org-edit.ts on a text at its cursor. The
+// keys with a prompt ask in the palette, and the subtree's cut, copy, and
+// paste go through the page's kill ring. Where the edit lands is the
+// target's: an edit's text field takes it as one splice that one undo takes
+// back (fieldTarget), and the notes page's rendered document writes its file
+// (notes.ts). The notes page's edit, a card's edit, and the document run
+// them.
 
 import {
   headingLevel,
@@ -82,64 +84,141 @@ export interface OutlinePlace {
   top?: number;
   arg?: PrefixArg;
   say: (message: string) => void;
+  /** The keys that act only on a heading's line, and else return PASS. */
+  lineKeys?: ReadonlySet<string>;
+  /**
+   * Whether the paste goes before the heading whose line holds the cursor:
+   * in the rendered document, whose cursor cannot stand before the stars,
+   * where org's paste wants it.
+   */
+  pasteOnLine?: boolean;
+}
+
+/** The text as it shows when a key runs, the cursor's place in it, and whether text is selected. */
+export interface OutlineHere {
+  text: string;
+  at: number;
+  selected: boolean;
+}
+
+/** The text that an org key changes, and how a change lands in it. */
+export interface OutlineTarget {
+  /** The text and the cursor as they show now, or null while the cursor is elsewhere. */
+  now(): OutlineHere | null;
+  /**
+   * Runs `change` on the text and the cursor, and applies the edit that it
+   * answers, if any. `here` is where the key found them, before a prompt.
+   * A target that writes later runs each change only after the one before
+   * it landed, on the text that it wrote.
+   */
+  run(
+    change: (text: string, at: number) => OutlineEdit | null,
+    here: OutlineHere,
+  ): void;
+  /** Whether the target still has the keys, after a wait such as the clipboard's. */
+  has(): boolean;
 }
 
 /**
- * Runs an org key on an edit's text field, at its cursor. The splice goes
- * in by insertText, which keeps the undo history and sends the input event
- * that the copy redraws on. The keys with a prompt, C-c , and the dates,
- * ask in the palette and change the text after the pick, and the subtree's
- * cut, copy, and paste go through the page's kill ring. Returns PASS where
- * a key keeps its meaning, as S-← off a heading's line.
+ * An edit's text field as a target. The splice goes in by insertText,
+ * which keeps the undo history and sends the input event that the copy
+ * redraws on.
  */
-export function runOutline(
-  box: HTMLTextAreaElement,
-  command: OutlineCommand,
-  { todo, top = 1, arg, say }: OutlinePlace,
-): typeof PASS | undefined {
+export function fieldTarget(box: HTMLTextAreaElement): OutlineTarget {
+  // The field keeps its cursor through a prompt, so a change reads it when
+  // it runs.
   /** The cursor: the end of a selection that moves, as keyboard.ts's pointOf. */
   const point = (): number =>
     box.selectionDirection === "backward"
       ? box.selectionStart
       : box.selectionEnd;
-  /** Applies the edit that `make` returns for the text and the cursor as they are now, and says why when there is none. */
-  const edit = (make: (org: Org, at: number) => OutlineEdit | null): void => {
-    if (!box.isConnected || box.readOnly) return;
-    let done: OutlineEdit | null;
-    try {
-      done = make(parseOrg(box.value, todo), point());
-    } catch (err) {
-      if (!(err instanceof OrgEditError)) throw err;
-      say(err.message);
+  return {
+    now: () => ({
+      text: box.value,
+      at: point(),
+      selected: box.selectionStart !== box.selectionEnd,
+    }),
+    run(change) {
+      if (!box.isConnected || box.readOnly) return;
+      const done = change(box.value, point());
+      if (!done) return;
+      box.focus();
+      box.setSelectionRange(done.from, done.to);
+      document.execCommand("insertText", false, done.text);
+      box.setSelectionRange(done.cursor, done.cursor);
+    },
+    has: () => document.activeElement === box,
+  };
+}
+
+/**
+ * Runs an org key on `target`, at its cursor. The keys with a prompt, C-c ,
+ * and the dates, ask in the palette and change the text after the pick, and
+ * the subtree's cut, copy, and paste go through the page's kill ring.
+ * Returns PASS where a key keeps its meaning, as S-← off a heading's line.
+ */
+export function runOutline(
+  target: OutlineTarget,
+  command: OutlineCommand,
+  {
+    todo,
+    top = 1,
+    arg,
+    say,
+    lineKeys = HEADING_LINE_KEYS,
+    pasteOnLine = false,
+  }: OutlinePlace,
+): typeof PASS | undefined {
+  const here = target.now();
+  /**
+   * Applies the edit that `make` returns for the text and the cursor as
+   * they are when the target runs it. `make` answers a message where it
+   * changes nothing, and null off a heading's line.
+   */
+  const edit = (
+    make: (org: Org, at: number) => OutlineEdit | string | null,
+  ): void => {
+    if (!here) {
+      say("The cursor is not in the text");
       return;
     }
-    if (!done) {
-      say("The cursor is on no heading's line");
-      return;
-    }
-    box.focus();
-    box.setSelectionRange(done.from, done.to);
-    document.execCommand("insertText", false, done.text);
-    box.setSelectionRange(done.cursor, done.cursor);
+    target.run((text, at) => {
+      let done: OutlineEdit | string | null;
+      try {
+        done = make(parseOrg(text, todo), at);
+      } catch (err) {
+        if (!(err instanceof OrgEditError)) throw err;
+        say(err.message);
+        return null;
+      }
+      if (done === null) say("The cursor is on no heading's line");
+      if (typeof done === "string") say(done);
+      return typeof done === "object" ? done : null;
+    }, here);
   };
   /** Whether the cursor stands above the first heading, where the keys of a heading's part have none. */
   const aboveHeadings = (): boolean => {
-    const first = parseOrg(box.value, todo).headings[0];
-    if (first && point() >= first.start) return false;
-    say("The cursor is above the first heading");
+    const first = here && parseOrg(here.text, todo).headings[0];
+    if (here && first && here.at >= first.start) return false;
+    say(
+      here
+        ? "The cursor is above the first heading"
+        : "The cursor is not in the text",
+    );
     return true;
   };
   if (command in OUTLINE_EDITS) {
     const make = OUTLINE_EDITS[command as keyof typeof OUTLINE_EDITS];
     // With selected text, the shift keys go on selecting, as org's
     // shift-select does.
-    const { value, selectionStart, selectionEnd } = box;
-    if (
-      HEADING_LINE_KEYS.has(command) &&
-      (selectionStart !== selectionEnd ||
-        headingLevel(value, lineStart(value, selectionStart)) === 0)
-    )
-      return PASS;
+    if (lineKeys.has(command)) {
+      if (
+        !here ||
+        here.selected ||
+        headingLevel(here.text, lineStart(here.text, here.at)) === 0
+      )
+        return PASS;
+    }
     edit((org, at) => make(org, at, top));
     return undefined;
   }
@@ -168,6 +247,10 @@ export function runOutline(
     }
     case "timestamp":
     case "timestamp-inactive": {
+      if (!here) {
+        say("The cursor is not in the text");
+        return undefined;
+      }
       const active = command === "timestamp";
       askDate("The timestamp's date", null, active, say, (date) =>
         edit((org, at) => insertTimestamp(org, at, date, active)),
@@ -175,22 +258,27 @@ export function runOutline(
       return undefined;
     }
     case "cut-subtree":
-    case "copy-subtree": {
+    case "copy-subtree":
       if (aboveHeadings()) return undefined;
-      const org = parseOrg(box.value, todo);
-      const range = cutSubtreeAt(org, point());
-      if (!range) return undefined;
-      saveKill(org.text.slice(range.from, range.to));
-      if (command === "cut-subtree") edit(() => range);
-      else say("Copied the subtree");
+      // The kill is what the subtree holds when the change runs.
+      edit((org, at) => {
+        const range = cutSubtreeAt(org, at);
+        if (!range) return null;
+        saveKill(org.text.slice(range.from, range.to));
+        return command === "cut-subtree" ? range : "Copied the subtree";
+      });
       return undefined;
-    }
     case "paste-subtree":
       void currentKill().then((kill) => {
         // Another place may have taken the keys while the clipboard was read.
-        if (document.activeElement !== box) return;
+        if (!target.has()) return;
         if (kill === undefined) say("The kill ring is empty");
-        else edit((org, at) => pasteSubtree(org, at, kill, top));
+        else
+          edit((org, at) => {
+            const start = lineStart(org.text, at);
+            const onHeading = pasteOnLine && headingLevel(org.text, start) > 0;
+            return pasteSubtree(org, onHeading ? start : at, kill, top);
+          });
       });
       return undefined;
   }

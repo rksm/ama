@@ -1089,7 +1089,7 @@ test("k moves the heading into trash.org after the dialog's question, and n keep
   await press("n");
   await until(`!document.querySelector("dialog.confirm[open]")`);
   expect(await disk("journal.org")).toContain("* Links\n");
-  await press("C-c C-d");
+  await press("k");
   await until(`!!document.querySelector("dialog.confirm[open]")`);
   await press("y");
   await waitFor(
@@ -1523,7 +1523,9 @@ test("the outline keys change a heading's level, move its subtree, and start a h
       (await disk("edit.org")).endsWith("The end of the file.\n* Added\n"),
     "the new heading on disk",
   );
-  // Outside an edit, the page leaves M-← to the browser, as Back.
+  // Outside an edit and off a heading's line, the page leaves M-← to the
+  // browser, as Back.
+  await putCursor("The end of the file.", 3);
   expect(await prevented("M-<left>")).toBe(false);
 });
 
@@ -2284,4 +2286,150 @@ test("C-u k erases a heading for good after the dialog's question, also in trash
     "the heading gone from trash.org",
   );
   await until(`!${section(links)}`);
+});
+
+// ---------------------------------------------------------------------------
+// The org keys in the rendered document: each writes the file at once, as
+// an accept of the edit does.
+
+const OUTLINE_FILE = `#+TITLE: Outline
+
+Text before the headings.
+* TODO Fire the kiln
+Load the shelves.
+** Check the cones
+* Glaze
+Mix the batch.
+* Last
+The end.
+`;
+const OUTLINE_KEY = "h:outline.org::*Fire the kiln";
+
+/** Writes outline.org as OUTLINE_FILE, and opens it in the document with the document's keys. */
+async function openOutline() {
+  await Bun.write(join(FOLDER, "outline.org"), OUTLINE_FILE);
+  await load(
+    new URL(
+      `/notes#${new URLSearchParams({ file: "outline.org", heading: "*Fire the kiln" })}`,
+      base,
+    ).href,
+  );
+  await until(`!!${section(OUTLINE_KEY)}`);
+  await press("RET");
+  await until(
+    `document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+}
+/** Waits until outline.org on disk is `want`, and the document shows it. */
+async function untilOutline(want: string, what: string) {
+  await waitFor(async () => (await disk("outline.org")) === want, what).catch(
+    async () => {
+      expect(await disk("outline.org")).toBe(want);
+    },
+  );
+  expect(await echoText()).not.toContain("cursor");
+}
+
+test("in the document, M-← and M-↓ write the file at once, two keys in a row each on the text before, and the cursor stays on its heading", async () => {
+  await openOutline();
+  await putCursor("Check the cones", 2);
+  await press("M-<left>");
+  const promoted = OUTLINE_FILE.replace(
+    "** Check the cones",
+    "* Check the cones",
+  );
+  await untilOutline(promoted, "the promoted heading on disk");
+  await untilCursor(promoted.indexOf("Check the cones") + 2);
+  // Two moves without a wait: the second runs on the text that the first wrote.
+  await putCursor("Fire the kiln", 0);
+  await press("M-<down>");
+  await press("M-<down>");
+  const moved = `#+TITLE: Outline
+
+Text before the headings.
+* Check the cones
+* Glaze
+Mix the batch.
+* TODO Fire the kiln
+Load the shelves.
+* Last
+The end.
+`;
+  await untilOutline(moved, "the subtree two places down");
+  await until(
+    `document.querySelector("#doc .org-file").textContent.indexOf("Fire the kiln") > document.querySelector("#doc .org-file").textContent.indexOf("Mix the batch")`,
+  );
+  await untilCursor(moved.indexOf("Fire the kiln"));
+  expect(await selected()).toEqual(["h:outline.org::*Fire the kiln"]);
+});
+
+test("in the document, S-→ cycles the TODO word on a heading's line, and off it the key and the file stay as they are", async () => {
+  await openOutline();
+  await putCursor("Glaze", 1);
+  await press("S-<right>");
+  const todo = OUTLINE_FILE.replace("* Glaze", "* TODO Glaze");
+  await untilOutline(todo, "the TODO word on disk");
+  await putCursor("Mix the batch", 2);
+  expect(await prevented("S-<right>")).toBe(false);
+  expect(await prevented("M-<left>")).toBe(false);
+  expect(await disk("outline.org")).toBe(todo);
+});
+
+test("in the app, M-← off a heading's line in the document is Back", async () => {
+  await openOutline();
+  await putCursor("Mix the batch", 2);
+  // A stand-in of the app's bridge, and of Back.
+  await js(
+    "window.amaApp = {}; window.backs = 0; history.back = () => { window.backs++; }",
+  );
+  try {
+    await press("M-<left>");
+    expect(await js<number>("window.backs")).toBe(1);
+  } finally {
+    await js("delete window.amaApp; delete history.back");
+  }
+  expect(await disk("outline.org")).toBe(OUTLINE_FILE);
+});
+
+test("in the document, C-c C-d sets the DEADLINE from the palette, and C-c . puts a timestamp at the cursor", async () => {
+  await openOutline();
+  await putCursor("Glaze", 1);
+  await press("C-c C-d");
+  await until(`document.getElementById("palette").open`);
+  expect(
+    await js<boolean>(`!!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(false);
+  await type("2026-12-24");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  const deadline = OUTLINE_FILE.replace(
+    "* Glaze\n",
+    "* Glaze\nDEADLINE: <2026-12-24 Thu>\n",
+  );
+  await untilOutline(deadline, "the DEADLINE on disk");
+  await putCursor("Mix the batch", 4);
+  await press("C-c .");
+  await until(`document.getElementById("palette").open`);
+  await type("2026-12-25");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  await untilOutline(
+    deadline.replace("Mix the batch", "Mix <2026-12-25 Fri>the batch"),
+    "the timestamp on disk",
+  );
+});
+
+test("in the document, C-c C-x C-w cuts a subtree into the kill ring, and C-c C-x C-y pastes it at the cursor's line", async () => {
+  await openOutline();
+  await putCursor("Glaze", 0);
+  await press("C-c C-x C-w");
+  const cut = OUTLINE_FILE.replace("* Glaze\nMix the batch.\n", "");
+  await untilOutline(cut, "the subtree out of the file");
+  await putCursor("Fire the kiln", 0);
+  await press("C-c C-x C-y");
+  const pasted = cut.replace(
+    "* TODO Fire the kiln",
+    "* Glaze\nMix the batch.\n* TODO Fire the kiln",
+  );
+  await untilOutline(pasted, "the subtree before the kiln's heading");
 });

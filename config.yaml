@@ -795,7 +795,6 @@ keys:
     toggle-task: [C-c C-c]
     toggle-note-done: [x, C-c C-t]
     note-labels: [l, C-c C-q]
-    delete-note: [k, C-c C-d]
     note-source: [M-.]
     copy-note-link: [w l]
     accept-edit: [C-c C-c, "C-c '"]
@@ -882,6 +881,8 @@ keys:
   conversation:
     leave-notes: [ESC]
     show-on-notes-page: [j]
+    # On the notes page, C-c C-d is org's DEADLINE.
+    delete-note: [k, C-c C-d]
     note-quote-into-prompt: [w >]
     note-block: [N, C-c n n]
     note-file: [C-c C-w]
@@ -1059,6 +1060,7 @@ keys:
     search: [/]
     filter-state: [t d]
     filter-tag: [t l]
+    delete-note: [k]
   # The internal status and logs page at /status.
   status:
     next-row: [n, C-n, ↓]

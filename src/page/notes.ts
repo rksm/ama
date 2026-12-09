@@ -30,7 +30,9 @@
 // go to the server (POST /api/org/note, /api/org/file). The page goes on
 // with the texts of each answer, since the stream brings them only later.
 // A link that the document follows gets a history entry of its own, so the
-// browser's Back comes back to the note that held it (D20).
+// browser's Back comes back to the note that held it (D20). Org's keys of
+// structure, TODO words, priorities, and dates (org-keys.ts) run on the
+// file's text at the document's cursor, and write it as an accept does.
 //
 // The edit (notes-edit.ts, e and C-c ') shows the file's org source in the
 // place of the document, which stays as it was underneath, and is the
@@ -62,6 +64,7 @@ import {
   readOrgFilters,
 } from "../view/org.ts";
 import { getJson } from "./agent-panel.ts";
+import { appBridge } from "./app-bridge.ts";
 import {
   type BufferHandle,
   followLink,
@@ -80,6 +83,7 @@ import {
   checkedNonNegative,
   echo,
   openLink,
+  PASS,
   type Run,
   registerKeys,
 } from "./keyboard.ts";
@@ -116,7 +120,13 @@ import {
   sendChange,
   type Taken,
 } from "./org-change.ts";
-import { type OutlineCommand, runOutline } from "./org-keys.ts";
+import {
+  fieldTarget,
+  HEADING_LINE_KEYS,
+  type OutlineCommand,
+  type OutlineTarget,
+  runOutline,
+} from "./org-keys.ts";
 import { openPalette, pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -1158,10 +1168,106 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ]);
     }
 
-    /** The org keys in the edit (D46, ORG-NOTES.org "Keys"). */
+    /** The document's org keys write one after another, each on the text that the one before it wrote. */
+    let writing: Promise<void> = Promise.resolve();
+    /** How many of them are on their way. */
+    let writes = 0;
+
+    /**
+     * The document as the org keys' target (ORG-NOTES.org, "Keys"). A key's
+     * edit runs on the file's text at the cursor's place in the source, and
+     * goes to the file as an accept: `start` is the text that it ran on, and
+     * `edited` the new text. The new text shows with the folds and the line
+     * at the top kept, and the cursor goes where the edit put it.
+     */
+    const documentTarget: OutlineTarget = {
+      now() {
+        const file = place && files.get(place.file);
+        const at = doc.cursorPos();
+        const selected = !(document.getSelection()?.isCollapsed ?? true);
+        return file && at !== null ? { text: file.text, at, selected } : null;
+      },
+      run(make, here) {
+        const path = place?.file;
+        if (!path) return;
+        // A prompt takes the document's cursor along, so a change starts
+        // where the key found it, but a write still on its way moves it.
+        const after = writes > 0;
+        writes++;
+        writing = writing
+          .then(async () => {
+            const file = files.get(path);
+            if (viewSignal.aborted || !file || place?.file !== path) return;
+            const at = after
+              ? doc.cursorPos()
+              : movePlace(here.text, file.text)(here.at);
+            if (at === null) return say("The cursor is not in the text");
+            const done = make(file.text, at);
+            if (!done) return;
+            const edited =
+              file.text.slice(0, done.from) +
+              done.text +
+              file.text.slice(done.to);
+            const answer = await change("file", path, {
+              path,
+              start: file.text,
+              edited,
+            });
+            if (typeof answer === "string") return;
+            if (answer.kind === "overlap") {
+              say(`Not written: ${answer.error}`);
+              return void readFile(path);
+            }
+            // The merge with changes on disk may have moved the cursor's place.
+            const now = files.get(path);
+            if (now && place?.file === path)
+              doc.putAt(movePlace(edited, now.text)(done.cursor), null);
+          })
+          .catch((err) => say(errorMessage(err)))
+          .finally(() => writes--);
+      },
+      has: () => pane === "document" && edit.path() === null,
+    };
+
+    /** In the document, M-← and M-→ act only on a heading's line: elsewhere they stay the app's Back and Forward. */
+    const DOCUMENT_LINE_KEYS: ReadonlySet<string> = new Set([
+      ...HEADING_LINE_KEYS,
+      "promote-heading",
+      "demote-heading",
+    ]);
+    const HISTORY: Partial<Record<OutlineCommand, string>> = {
+      "promote-heading": "history-back",
+      "demote-heading": "history-forward",
+    };
+
+    /**
+     * The org keys (D46, ORG-NOTES.org "Keys"): in the edit on its text,
+     * and else in the document on its file. The tree has none.
+     */
     function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
       const box = edit.text()?.box;
-      return box && runOutline(box, command, { todo: todo(), arg, say });
+      if (box)
+        return runOutline(fieldTarget(box), command, {
+          todo: todo(),
+          arg,
+          say,
+        });
+      if (pane !== "document") {
+        say("The org keys act at the document's cursor: RET goes there");
+        return undefined;
+      }
+      const passed = runOutline(documentTarget, command, {
+        todo: todo(),
+        arg,
+        say,
+        lineKeys: DOCUMENT_LINE_KEYS,
+        pasteOnLine: true,
+      });
+      // In a browser, the key goes on to the browser's own Back.
+      const history = HISTORY[command];
+      if (passed !== PASS || !history || !appBridge()) return passed;
+      keys.runCommand(history);
+      return undefined;
     }
 
     /**

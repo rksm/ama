@@ -1802,12 +1802,12 @@ const BLOCK_MOVES = [
 ] as const;
 
 /**
- * The org keys in the edit of a note's org source (ORG-NOTES.org, D46 and
- * "Keys"), as org-mode has them (org-keys.ts, runOutline). The notes
- * page's edit and a card's edit bind them. Outside an edit, M-← and M-→
- * stay the browser's Back and Forward. Off a heading's line, S-← and S-→
- * select as in any text field, and S-↑ and S-↓ do what the page has them
- * do: they select on the notes page and scroll on the conversation page.
+ * The org keys of a note's org source (ORG-NOTES.org, D46 and "Keys"), as
+ * org-mode has them (org-keys.ts, runOutline). The notes page's edit, a
+ * card's edit, and the notes page's rendered document bind them. Off a
+ * heading's line, S-← and S-→ select as in any text field, and S-↑ and S-↓
+ * do what the page has them do. In the document, M-← and M-→ off a
+ * heading's line stay the app's Back and Forward, as outside the notes.
  */
 export const OUTLINE = [
   {
@@ -3384,6 +3384,8 @@ export const NOTES = [
         keys: ["C-c C-c"],
       },
       ...HEADING_MOVES,
+      // Each writes the file at once, as an accept of the edit does.
+      ...OUTLINE,
     ],
   },
   {
@@ -3489,7 +3491,7 @@ export const NOTES = [
         name: "delete-note",
         label:
           "Move the heading into trash.org, after a question. With C-u: erase it for good",
-        keys: ["k", "C-c C-d"],
+        keys: ["k"],
       },
       MOVE_NOTE,
       {

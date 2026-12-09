@@ -428,7 +428,7 @@ Kept from today's notes, which Robert was not asked about:
 |-----+------|
 | =x=, =C-c C-t= | mark the note done, or open again |
 | =l=, =C-c C-q= | edit the note's tags in the label picker |
-| =k=, =C-c C-d= | delete the note, after the dialog's question. With =C-u=: erase it for good |
+| =k=, =C-c C-d= | delete the note, after the dialog's question. With =C-u=: erase it for good. On the notes page only =k=: there =C-c C-d= is DEADLINE |
 | =n=, =p= | the next and the previous note or heading |
 | =M-.= | from a note to its block |
 | =w l=, =w <=, =w >= | copy the note's link, copy a quote of it, put the quote into the prompt box |
@@ -455,17 +455,19 @@ Picked by Robert on 2026-12-09: more of org's keys, in the rendered document and
 | =C-c C-f=, =C-c C-b= | the next or the previous heading at the same level, up to the parent's end | yes | yes |
 | =C-c C-u= | up to the parent heading | yes | yes |
 | =M-j= | pick a heading of the file in the palette, by its outline path, and go there, as his ~helm-org-in-buffer-headings~. In the document, the folds that hide it open | yes | yes |
-| =M-←=, =M-→= | promote or demote the heading. In the document only on a heading's line: elsewhere they stay Back and Forward | yes | |
-| =M-S-←=, =M-S-→= | promote or demote the subtree | yes | |
-| =M-↑=, =M-↓= | move the subtree, also in the document | yes | |
-| =M-RET=, =C-RET= | a new heading, and one after the subtree | yes | |
-| =M-S-RET=, =C-S-RET= | the same two with the file's first open TODO word | yes | |
-| =C-c C-x C-w=, =C-c C-x M-w=, =C-c C-x C-y= | cut, copy, and paste a subtree, through the page's kill ring. The paste fits the levels to its place | yes | |
-| =C-c *= | turn a line into a heading, or a heading into a line | yes | |
-| =S-←=, =S-→= | on a heading's line: the file's TODO words in turn, and none. Elsewhere they select as now | yes | |
-| =S-↑=, =S-↓=, =C-c ,= | on a heading's line: raise or lower the priority (A to C, and none), and set it in the palette. Elsewhere =S-↑= and =S-↓= do what the page has them do: select on the notes page, scroll on the conversation page | yes | |
-| =C-c C-s=, =C-c C-d= | SCHEDULED and DEADLINE, with the date from the palette. =C-u= takes the date away. As in org, a new date takes a CLOSED date away. =C-c C-d= no longer deletes: =k= and =C-u k= do | yes | |
-| =C-c .=, =C-c != | an active and an inactive timestamp at the cursor, or in place of the one there | yes | |
+| =M-←=, =M-→= | promote or demote the heading. In the document only on a heading's line: elsewhere they stay Back and Forward | yes | yes |
+| =M-S-←=, =M-S-→= | promote or demote the subtree | yes | yes |
+| =M-↑=, =M-↓= | move the subtree, also in the document | yes | yes |
+| =M-RET=, =C-RET= | a new heading, and one after the subtree | yes | yes |
+| =M-S-RET=, =C-S-RET= | the same two with the file's first open TODO word | yes | yes |
+| =C-c C-x C-w=, =C-c C-x M-w=, =C-c C-x C-y= | cut, copy, and paste a subtree, through the page's kill ring. The paste fits the levels to its place | yes | yes |
+| =C-c *= | turn a line into a heading, or a heading into a line | yes | yes |
+| =S-←=, =S-→= | on a heading's line: the file's TODO words in turn, and none. Elsewhere they select as now | yes | yes |
+| =S-↑=, =S-↓=, =C-c ,= | on a heading's line: raise or lower the priority (A to C, and none), and set it in the palette. Elsewhere =S-↑= and =S-↓= do what the page has them do: select on the notes page, scroll on the conversation page | yes | yes |
+| =C-c C-s=, =C-c C-d= | SCHEDULED and DEADLINE, with the date from the palette. =C-u= takes the date away. As in org, a new date takes a CLOSED date away. =C-c C-d= no longer deletes: =k= and =C-u k= do | yes | yes |
+| =C-c .=, =C-c != | an active and an inactive timestamp at the cursor, or in place of the one there | yes | yes |
+
+How the document runs them, built on 2026-12-09: a key runs the same edit of =src/shared/org-edit.ts= on the file's text at the cursor's place in the source, and sends the result as an accept of the edit: the text that it ran on, and the new text, merged by lines with changes on disk. No route is new. The document then shows the new text with its folds and the line at the top, and the cursor where the edit put it. The keys write one after another: a key while a write is on its way runs on the text that the write gave, at the cursor that it left. A key with a prompt runs where the key found the cursor. The cursor of the document cannot stand before a heading's stars, so there a paste goes before the heading whose line holds the cursor. The keys act at the document's cursor only, and not on the tree's selected heading, since the tree's =←=, =→=, =n=, and =p= move its rows, and =M-←= is Back there. =M-RET= writes the new heading at once, with an empty title: =e= edits it. On the conversation page, =C-c C-d= stays: on a card it deletes the note, after the question, and in a card's edit it is DEADLINE.
 
 The date prompt reads org's forms (=src/shared/org-date.ts=): empty for today, =2026-12-24=, =+3d=, =+2w=, =+1m=, =+1y=, =-1d=, or a weekday's name, the next such day after today, each with an optional time such as =14:30=. Its entry shows the date before it counts.
 

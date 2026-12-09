@@ -43,6 +43,7 @@ import { type Draft, draftText, orgQuote } from "./new-note.ts";
 import { addressOf, movePlace } from "./notes-places.ts";
 import { linkKind, type Rendered, renderNote } from "./org.ts";
 import {
+  fieldTarget,
   HEADING_LINE_KEYS,
   type OutlineCommand,
   runOutline,
@@ -762,7 +763,7 @@ export function createCards(options: {
       }
     }
     const level = key === DRAFT ? 1 : (shown.get(key)?.note.level ?? 1);
-    return runOutline(box, command, {
+    return runOutline(fieldTarget(box), command, {
       todo: todo(),
       top: level + 1,
       arg,
