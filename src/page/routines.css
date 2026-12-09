@@ -229,7 +229,7 @@
   .routine .line3:empty {
     display: none;
   }
-  /* A workspace's heading (D78), a row that folds its routines, as an
+  /* A workspace's heading (D79), a row that folds its routines, as an
      opened routine's section heading: the fold's mark, the name, the
      machines, and ⋯, then the counts by state, the week's dollars, and the
      runs today. */

@@ -229,14 +229,14 @@ export async function listRoutines(repo: string, env: Env): Promise<string[]> {
 
 /**
  * A new routine's ROUTINE.md until its keeper writes it, with the workspace
- * that Robert started it in (D78), or none.
+ * that Robert started it in (D79), or none.
  */
 export function unwrittenText(workspace: string | null = null): string {
   const line = workspace === null ? "" : `${workspaceLine(workspace)}\n`;
   return `---\nevery: 1h\n${line}---\n\nWhat a run of this routine does.\n`;
 }
 
-/** ROUTINE.md's line of the workspace `name` (D78), quoted as YAML needs. */
+/** ROUTINE.md's line of the workspace `name` (D79), quoted as YAML needs. */
 function workspaceLine(name: string): string {
   return `workspace: ${yamlText(name)}`;
 }
@@ -267,7 +267,7 @@ export interface FreshRoutine {
   by: string | null;
   /** What a run does: the file's instructions. */
   task: string;
-  /** The workspace that groups it on the Ledger (D78), or null for none. */
+  /** The workspace that groups it on the Ledger (D79), or null for none. */
   workspace: string | null;
   /** The runs' profile, model, and effort, or null for the routine's default. */
   profile: string | null;
@@ -379,7 +379,7 @@ function busiestDay(settings: RoutineSettings, now: number): number {
   );
 }
 
-/** A workspace's name as ROUTINE.md has it (D78), trimmed, or null for none or one that is no name. */
+/** A workspace's name as ROUTINE.md has it (D79), trimmed, or null for none or one that is no name. */
 function workspaceIn(value: unknown): string | null {
   return typeof value === "string" && workspaceProblem(value) === null
     ? value.trim()
@@ -387,7 +387,7 @@ function workspaceIn(value: unknown): string | null {
 }
 
 /**
- * The workspace that ROUTINE.md's `text` names (D78), also when another of
+ * The workspace that ROUTINE.md's `text` names (D79), also when another of
  * its settings is wrong, so that a broken routine stays in its workspace on
  * the Ledger. Null without the line, for a line that is no name, and for
  * settings that are no YAML.
@@ -1186,7 +1186,7 @@ function readSettings(data: unknown, at: At): RoutineSettings {
         settings.keep[k as Verdict] = duration(v, at(key, k), k);
       }
     } else if (key === "workspace") {
-      // Only the Ledger reads it (D78): settings hold no workspace.
+      // Only the Ledger reads it (D79): settings hold no workspace.
       const problem =
         typeof value === "string"
           ? workspaceProblem(value)

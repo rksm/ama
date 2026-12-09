@@ -308,7 +308,7 @@ const PAUSE_SPANS: {
 ];
 
 /**
- * P on a workspace's heading (D78): pauses each of its routines that is on
+ * P on a workspace's heading (D79): pauses each of its routines that is on
  * and not paused, with one question for how long and, when that stops open
  * runs, one confirm that names them all (D51), or resumes them all when all
  * are paused. The echo area names what it did, and each routine that its

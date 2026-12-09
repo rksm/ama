@@ -971,7 +971,7 @@ export const workspaceWords = (views: RoutineView[]): string =>
   `${views.map((v) => v.name).join(", ")} · ${[...new Set(views.map((v) => v.machine))].join(", ")}`;
 
 /**
- * Which workspace groups the routine on the Ledger (D78): the workspaces by
+ * Which workspace groups the routine on the Ledger (D79): the workspaces by
  * name and NO_WORKSPACE last; a typed name that none has comes first as a
  * new one, and one that workspaceProblem refuses says why.
  */
@@ -2185,7 +2185,7 @@ async function startIt(): Promise<void> {
  * conversation of the keeper that the server started, or the page of a
  * routine that started without a keeper. The answers of a start that he
  * left come back. `workspace` is the default of the step "Which
- * workspace?" (D78): the workspace of the Ledger's cursor or of the opened
+ * workspace?" (D79): the workspace of the Ledger's cursor or of the opened
  * routine, or none for NO_WORKSPACE.
  */
 export function askStartRoutine(
@@ -2353,7 +2353,7 @@ function rebase(c: Change, keep: Setup, before: Setup): void {
 
 /** A routine's settings from its view: its ROUTINE.md and SANDBOX.yaml, and its record's switches. */
 const setupOf = (view: RoutineView, form: RoutineForm): Setup => ({
-  // A machine whose ama predates D78 sends no workspace: null, as the
+  // A machine whose ama predates D79 sends no workspace: null, as the
   // form's "No workspace" sets, so that only a name is a change it gets.
   form: { ...clone(form), workspace: form.workspace ?? null },
   trial: view.record?.trial != null,

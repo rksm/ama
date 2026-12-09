@@ -1893,8 +1893,7 @@ export async function startRunner(
             `no harness switch goes from ${harnessName(record.harness)} onto ${harnessName(profile.harness as string)} yet`,
           );
         }
-        // Only Claude Code knows the guard: a routine's sandbox (D13), and
-        // the keeper's question before a write to SANDBOX.yaml (D11).
+        // Only Claude Code knows the guard: a routine's sandbox and limits (D13).
         if (record.guard && profile.harness !== "claude") {
           return refuse(
             "bad_request",

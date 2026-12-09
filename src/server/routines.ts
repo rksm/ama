@@ -174,7 +174,7 @@ export interface TidyOutcome {
 export interface NewRoutine {
   sandbox: boolean;
   task: string | null;
-  /** The workspace that ROUTINE.md names (D78), or null for none. */
+  /** The workspace that ROUTINE.md names (D79), or null for none. */
   workspace: string | null;
   schedule: {
     /** As ROUTINE.md takes each: every, such as 1d, or cron lines, and how late a missed cron time may run. */

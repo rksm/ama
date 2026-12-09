@@ -226,7 +226,7 @@ export const USAGE = `Usage:
       JSON object such as {"task": "…", "cron": ["0 7 * * 1-5"]}, as the
       dashboard sends them: a cron line is no word for a machine's shell.
       Either form takes --workspace W, which writes the line "workspace: W"
-      into ROUTINE.md: the Ledger groups the routines by it (D78).
+      into ROUTINE.md: the Ledger groups the routines by it (D79).
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it

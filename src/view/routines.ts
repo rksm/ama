@@ -135,12 +135,12 @@ export interface RoutineForm {
   /** SANDBOX.yaml's entry: whether its runs start in the sandbox, and the hosts that they reach. */
   sandbox: boolean;
   domains: string[];
-  /** The workspace that groups it on the Ledger (D78), or null without the line: then it is in NO_WORKSPACE. */
+  /** The workspace that groups it on the Ledger (D79), or null without the line: then it is in NO_WORKSPACE. */
   workspace: string | null;
 }
 
 // ---------------------------------------------------------------------------
-// Workspaces (ROUTINES.org, "Workspaces", D78): ROUTINE.md's `workspace:`
+// Workspaces (ROUTINES.org, "Workspaces", D79): ROUTINE.md's `workspace:`
 // names one, and the Ledger groups the routines by that name, across
 // machines. A workspace has no file of its own.
 
@@ -1112,7 +1112,7 @@ export interface RoutineView {
    */
   form?: RoutineForm | null;
   /**
-   * The workspace that ROUTINE.md's last commit names (D78), also when
+   * The workspace that ROUTINE.md's last commit names (D79), also when
    * another of its settings does not parse, or null without the line.
    * Absent from a machine whose ama predates the field.
    */

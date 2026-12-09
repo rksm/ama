@@ -528,7 +528,7 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   expect(await prompts("fixer-keeper")).toContain(
     "Fix the thing when it breaks.",
   );
-  // The folder that the keeper starts in names the workspace (D78).
+  // The folder that the keeper starts in names the workspace (D79).
   expect(await git(repo, ["show", "HEAD:fixer/ROUTINE.md"], env)).toContain(
     '\nworkspace: "Haus & Garten: 2"\n---\n',
   );

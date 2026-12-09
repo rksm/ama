@@ -243,7 +243,7 @@ async function expectRenamed(): Promise<void> {
   expect((await routineNames(m)).names).toEqual(["post"]);
   const view = await routineView(m, "post", Date.now());
   expect(view.error).toBeNull();
-  // A rename keeps the workspace (D78).
+  // A rename keeps the workspace (D79).
   expect(view.workspace).toBe("mail");
 }
 

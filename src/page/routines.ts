@@ -7,7 +7,7 @@
 // that the Ledger's cursor is on (D77). RET opens the routine
 // (routines-open.ts) in the same window.
 //
-// The Ledger groups the routines by workspace (D78) under headings, which
+// The Ledger groups the routines by workspace (D79) under headings, which
 // are rows of the list too: a heading folds, and its keys act on all of
 // its routines. G shows one flat list instead. One sort (routine-order.ts)
 // orders the headings and the routines. The browser keeps the folds, the

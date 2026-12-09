@@ -326,7 +326,7 @@ function view(
   };
 }
 
-/** The made-up routines' workspaces (D78). The others have none. */
+/** The made-up routines' workspaces (D79). The others have none. */
 const WORKSPACES: Record<string, string> = {
   "mail-filer": "mail",
   "parcel-wait": "mail",

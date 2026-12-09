@@ -109,7 +109,7 @@ async function mail(watch?: string): Promise<void> {
   const folder = await createRoutine(a.repo, "mail", a.env);
   await writeFile(
     join(folder, "ROUTINE.md"),
-    // Its workspace (D78) moves with ROUTINE.md, as any setting.
+    // Its workspace (D79) moves with ROUTINE.md, as any setting.
     '---\nevery: 1h\nrun:\n  profile: routine-fake\n  max-minutes: 5\nbudget:\n  runs-per-day: 1\n  dollars-per-week: 1\n  dollars-per-run: 1\nworkspace: "Haus & Garten: 2"\n---\nFile the mail.\n',
   );
   await writeFile(

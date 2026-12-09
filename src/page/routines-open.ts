@@ -638,7 +638,7 @@ export function openRoutine(
 
     /**
      * The routine's setup, a row per question: its task, when it wakes,
-     * how it tells Robert, what its runs are on, its workspace (D78), its
+     * how it tells Robert, what its runs are on, its workspace (D79), its
      * limits, its access, the trial, the approver of its script changes
      * (P25), its memory with the tidy (D75), and its keeper.
      */
@@ -709,7 +709,7 @@ export function openRoutine(
       };
     }
 
-    /** Its workspace (D78), with the other routines in it. */
+    /** Its workspace (D79), with the other routines in it. */
     function workspaceRow(view: RoutineView): string {
       const name = workspaceOf(view);
       const others = (workspaces().get(name) ?? []).filter(

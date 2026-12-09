@@ -1,8 +1,8 @@
 // A routine's keeper (ROUTINES.org, "The keeper and the rehearsal"). The
 // keeper is an ordinary agent in the routine's working folder, with the fixed ID <routine>-keeper
 // (keeperId), so a second start starts nothing (F1) and the pages find it
-// without a record. It builds the routine with Robert (D2), as any agent of
-// his works (D33), and commits through `ama routine commit` (P27), whose
+// without a record. It builds the routine with Robert (D2), in its harness's
+// mode that asks nothing (D33), and commits through `ama routine commit` (P27), whose
 // entries in the log book name the keeper.
 
 import { existsSync } from "node:fs";
@@ -10,7 +10,8 @@ import { lstat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { keeperId, type RoutineRecord } from "../../view/routines.ts";
 import { readProfile } from "../commands.ts";
-import type { Guard } from "../record.ts";
+import { PERMISSION_MODES } from "../profiles.ts";
+import type { Harness } from "../record.ts";
 import { shownRecord } from "../units.ts";
 import {
   atHead,
@@ -115,7 +116,7 @@ export async function makeRoutine(
 
 /**
  * Makes the routine (makeRoutine), in the sandbox or not, with the line of
- * its `workspace` (D78), and starts its keeper with its first prompt, which
+ * its `workspace` (D79), and starts its keeper with its first prompt, which
  * holds Robert's `task` for the routine when he gave one. Returns the
  * keeper's ID.
  */
@@ -149,7 +150,21 @@ export async function talkToKeeper(
   const id = keeperId(ctx.name);
   const agent = await shownRecord(ctx.session, id, ctx.env);
   if (!agent) await startAgent(ctx, id, `${ctx.name} keeper`, choice);
-  else if (agent.closed) await amaCommand(ctx, ["agent", "resume", id]);
+  else if (agent.closed) {
+    await amaCommand(ctx, ["agent", "resume", id]);
+    const yolo = PERMISSION_MODES[agent.harness]?.asksNothing ?? null;
+    if (
+      yolo &&
+      agent.permissionMode !== yolo &&
+      agent.permissionMode !== "plan"
+    ) {
+      await amaCommand(
+        ctx,
+        ["agent", "call", id],
+        JSON.stringify({ type: "set", permissionMode: yolo }),
+      );
+    }
+  }
   // A new keeper learns first what it is, since its skill is out of the plugin.
   let prompt = text;
   if (!agent) {
@@ -194,9 +209,34 @@ export async function keeperHolds(
 }
 
 /**
+ * The JSON options of `ama agent start --json` for a keeper or a correction's
+ * new agent. Always starts in the harness's mode that asks nothing (yolo),
+ * regardless of the profile's own permission mode, and with no guard.
+ */
+export function keeperStartOptions(
+  folder: string,
+  id: string | null,
+  name: string,
+  choice: AgentChoice,
+  harness: Harness,
+): Record<string, unknown> {
+  const permissionMode = PERMISSION_MODES[harness]?.asksNothing ?? null;
+  return {
+    ...(id && { id }),
+    name,
+    folder,
+    profile: choice.profile,
+    workspace: WORKSPACE,
+    ...(choice.model && { model: choice.model }),
+    ...(choice.effort && { effort: choice.effort }),
+    ...(permissionMode && { "permission-mode": permissionMode }),
+  };
+}
+
+/**
  * Starts an agent in the routine's folder, in the routines' workspace: the
- * keeper, or a correction's new agent. On Claude Code its writes to
- * SANDBOX.yaml ask Robert (D11). Returns its ID.
+ * keeper, or a correction's new agent. Always starts in the harness's mode
+ * that asks nothing (yolo), with no guard. Returns its ID.
  */
 export async function startAgent(
   ctx: RoutineContext,
@@ -206,16 +246,7 @@ export async function startAgent(
 ): Promise<string> {
   const { harness } = await readProfile(choice.profile, ctx.env);
   await ensureWorkspace(ctx);
-  const options = {
-    ...(id && { id }),
-    name,
-    folder: ctx.folder,
-    profile: choice.profile,
-    workspace: WORKSPACE,
-    ...(choice.model && { model: choice.model }),
-    ...(choice.effort && { effort: choice.effort }),
-    ...(harness === "claude" && { guard: sandboxAsks(join(ctx.folder, "..")) }),
-  };
+  const options = keeperStartOptions(ctx.folder, id, name, choice, harness);
   const out = await amaCommand(
     ctx,
     ["agent", "start", "--json"],
@@ -243,62 +274,4 @@ Find out first what you can by yourself, such as which tools and logins this mac
 Run \`ama skill keeper\` first, and read all of it: it says how a routine works, what you write, and in which order.
 
 Robert made the routine ${sandbox ? "in the sandbox: its runs write only their own files and reach no domain, unless SANDBOX.yaml adds some" : "outside the sandbox: its runs have all of his rights, and may use any harness"}. ${start}`;
-}
-
-/**
- * The guard of D11 for an agent that edits a routine on Claude Code: no
- * sandbox and no limits, as any agent of Robert's (D33), but each write to
- * SANDBOX.yaml asks him, with the change, whatever the agent's permission
- * mode. It sits in the flag layer, which no settings file loosens.
- *
- * Edit(…) covers the file tools, Edit and Write, whose question shows the
- * diff. A Bash rule sees no redirect: in bypassPermissions, `echo >>
- * SANDBOX.yaml` passed both an ask and a deny rule (step 8's live check).
- * So a hook asks for each command whose input names SANDBOX, also in a
- * variable or a glob, and also for a read. When grep or sh fails, the
- * hook fails, and its failure blocks the command.
- *
- * lessismore: a command that writes the file without naming SANDBOX, such
- * as `f=SAND; echo >> "../${f}BOX.yaml"`, asks nothing, and a settings file
- * of the keeper's folder with disableAllHooks may turn the hook off.
- * Revisit when a keeper does that.
- */
-export function sandboxAsks(repo: string): Guard {
-  const file = join(repo, SANDBOX_FILE);
-  // No ' in the text, which the shell's quotes hold.
-  const ask = JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "ask",
-      permissionDecisionReason: `A command that names ${SANDBOX_FILE} asks Robert first`,
-    },
-  });
-  return {
-    sandbox: null,
-    settings: {
-      permissions: { ask: [`Edit(/${file})`] },
-      hooks: {
-        PreToolUse: [
-          {
-            matcher: "Bash",
-            hooks: [
-              {
-                type: "command",
-                // Exec form, so the hook needs no particular shell of Robert's.
-                // grep exits 0 for a match, 1 for none, and else failed.
-                command: "sh",
-                args: [
-                  "-c",
-                  `grep -q SANDBOX; case $? in 0) printf '%s' '${ask}';; 1) ;; *) exit 1;; esac`,
-                ],
-                onFailure: "block",
-              },
-            ],
-          },
-        ],
-      },
-    },
-    maxTurns: null,
-    maxBudgetUsd: null,
-  };
 }

@@ -1196,7 +1196,7 @@ const entries = () =>
 /**
  * Opens the rename of the workspace `name` as the Ledger does: C-x C-j from
  * one of its routines puts the cursor on it, u goes to its workspace's
- * heading, and e there renames the workspace (D78).
+ * heading, and e there renames the workspace (D79).
  */
 async function openWorkspaceRename(name: string): Promise<void> {
   const routine = backend.views.find((v) => workspaceOf(v) === name)?.name;

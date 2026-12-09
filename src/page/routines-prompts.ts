@@ -100,7 +100,7 @@ const refusal = (
 const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first`;
 
 /**
- * Asks for a new name of the workspace `name` (D78), and sets it on each of
+ * Asks for a new name of the workspace `name` (D79), and sets it on each of
  * its routines, each on its own machine (ROUTINES.org, "Workspaces").
  */
 export function renameWorkspace(name: string, signal: AbortSignal): void {
