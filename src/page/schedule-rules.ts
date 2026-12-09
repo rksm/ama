@@ -1006,7 +1006,10 @@ function readWords(text: string): ScheduleDraft | { error: string } {
       }
       const [to = "", end = ""] = list.slice(i + 1, i + 3);
       const from = timeWord(word);
-      const until = timeWord(end);
+      // A window may end at 24, as midnight does.
+      const until = /^24(?::00)?$/.test(end)
+        ? { h: "00", m: "00" }
+        : timeWord(end);
       if (from && until && /^(to|and|until|till)$/.test(to)) {
         if (window)
           return {
@@ -1043,8 +1046,11 @@ function readWords(text: string): ScheduleDraft | { error: string } {
       sets.push({ days: set.days ?? ALL_DAYS(), times: set.times });
   };
   // Days after times start a set of their own, as "weekdays 7 weekends 9",
-  // unless they go on a list of days, as "7 on mon wed fri".
+  // unless they go on a list of days, as "7 on mon wed fri". A set whose
+  // days came after its times ends with them, so a time after them starts
+  // the next set, as "7 on weekdays and 9 on weekends".
   let lastWasDay = false;
+  let daysAfterTimes = false;
   for (const word of joined(words(s))) {
     if (FILLERS.has(word)) continue;
     const d = dayWord(word);
@@ -1052,14 +1058,21 @@ function readWords(text: string): ScheduleDraft | { error: string } {
       if (set.times.length && set.days && !lastWasDay) {
         close();
         set = { days: d, times: [] };
-      } else
+      } else {
+        if (set.times.length && !set.days) daysAfterTimes = true;
         set.days = set.days ? set.days.map((on, k) => on || d[k] === true) : d;
+      }
       lastWasDay = true;
       continue;
     }
     lastWasDay = false;
     const time = timeWord(word);
     if (!time) return unknown(word);
+    if (daysAfterTimes) {
+      close();
+      set = { days: null, times: [] };
+      daysAfterTimes = false;
+    }
     set.times.push(time);
   }
   if (!set.times.length && set.days)
@@ -1117,10 +1130,12 @@ export function readSchedule(
   const until = /^(.*)\s+(?:until|till|by)\s+(.+)$/i.exec(t);
   const deadline = until && readDeadline(until[2] ?? "", now);
   const read = readParts(deadline && "by" in deadline ? (until?.[1] ?? "") : t);
-  // When neither reads, a time of day after "until" was a window's end, as
+  // When neither reads, an "until" right after "from 9" ends a window, as
   // from 9 until 17:30, and the window's error says more.
   if ("error" in read)
-    return deadline && "error" in deadline && !timeWord(until?.[2] ?? "")
+    return deadline &&
+      "error" in deadline &&
+      !/\bfrom\s+\S+$/i.test(until?.[1] ?? "")
       ? deadline
       : read;
   return done({

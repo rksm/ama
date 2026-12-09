@@ -170,6 +170,10 @@ test("what he types reads as a schedule, with its words", () => {
     // Days after a time, as a list.
     "at 7 on mon wed fri": cron("0 7 * * 1,3,5"),
     "9am on sat and sun": cron("0 9 * * 0,6"),
+    "7 on weekdays and 9 on weekends": cron("0 7 * * 1-5", "0 9 * * 0,6"),
+    "7 and 18 on weekdays": cron("0 7,18 * * 1-5"),
+    // A window may end at 24.
+    "every 15 min from 18 to 24": cron("*/15 18-23 * * *"),
     // A window in am and pm.
     "every 15 min 9am-5pm on weekdays": cron("*/15 9-16 * * 1-5"),
     // Five fields that read as cron are a cron line, and five times are none.
@@ -227,7 +231,11 @@ test("what does not read says why, and what to type", () => {
   // A window's end after until: the window's error, not a deadline's.
   expect(error("every 15 min from 9 until 17:30")).toContain("on the hour");
   expect(error("every 7 min from 9 until 17")).toContain("divides the hour");
+  expect(error("every 15 min from 9 until 17:30 on weekdays")).toContain(
+    "on the hour",
+  );
   expect(error("every 15 min until fri 25:00")).toContain(`"25:00"`);
+  expect(error("every 2h until 9:00")).toContain(`"9:00" as a day`);
   expect(error("every 15 min from 9 to 12 and from 14 to 17")).toContain(
     "takes one window",
   );
