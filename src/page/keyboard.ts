@@ -942,7 +942,9 @@ export interface Keys {
   /**
    * Names the keys of the page's commands in each kbd[data-key] of the
    * root, as they bind now, and lets each button with data-command run its
-   * command as its key does. Call it once, after bindKeys.
+   * command as its key does. Call it after bindKeys, and again after a
+   * render that made new buttons: a button that it bound keeps its one
+   * listener.
    */
   showCommandKeys(): void;
 }
@@ -1149,6 +1151,8 @@ export function registerKeys<T extends Table>(
       kbd.textContent = keysOf(kbd.dataset.key ?? "")[0] ?? "";
   };
 
+  /** The buttons whose click runs their command already. */
+  const bound = new WeakSet<HTMLElement>();
   return {
     select,
     updateSelection,
@@ -1166,12 +1170,20 @@ export function registerKeys<T extends Table>(
     runCommand,
     showCommandKeys: () => {
       showKeys();
-      for (const button of root.querySelectorAll<HTMLElement>("[data-command]"))
+      // A page calls this at each render, and its buttons outside the
+      // rendered part stay: a second listener would run the command twice
+      // per click (2026-12-08: one "run now" sent 45 runs).
+      for (const button of root.querySelectorAll<HTMLElement>(
+        "[data-command]",
+      )) {
+        if (bound.has(button)) continue;
+        bound.add(button);
         button.addEventListener(
           "click",
           () => runCommand(button.dataset.command ?? ""),
           { signal },
         );
+      }
     },
   };
 }
@@ -4445,7 +4457,9 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
   },
   // Copies the focused text field's selection, or any selected text on the page
   // (such as an interactive prompt, a modal dialog, or a text display), to the
-  // kill ring and clipboard.
+  // kill ring and clipboard. In a text field without either, it copies the
+  // cursor's line from its first character that is no space, and leaves the
+  // cursor, as M-w does in Robert's Emacs (rk/kill-ring-save).
   "kill-ring-save": () => {
     const focus = document.activeElement;
     if (isCursorTextField(focus)) {
@@ -4460,6 +4474,12 @@ const sharedCommands: Record<SharedCommand, (arg?: PrefixArg) => unknown> = {
       if (replaying) return;
       if (copyDomSelection()) return;
       if (markActive()) dropSelection(focus);
+      const from = focus.value.lastIndexOf("\n", start - 1) + 1;
+      const to = focus.value.indexOf("\n", start);
+      const line = focus.value.slice(from, to < 0 ? undefined : to).trimStart();
+      if (!line) return;
+      keepKill({ text: line, value: "", start: -1 }, false);
+      echo("Copied the line");
       return;
     }
     if (!copyDomSelection()) echo("No text selected");

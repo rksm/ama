@@ -147,6 +147,7 @@
     color: var(--needs);
   }
   /* The steps of a mode line that would take two lines, each a class that fitBar sets (FIT_STEPS in conversation.ts). Each part's title holds its full text. */
+  .mode-line.fit-waits .wait-text,
   .mode-line.fit-tokens .tokens,
   .mode-line.fit-context .context-label,
   .mode-line.fit-context .cache-label,

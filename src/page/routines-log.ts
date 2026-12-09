@@ -659,6 +659,8 @@ function mountLogBook(
         return `<b class="bad">Broke:</b> ${esc(entry.reason)}. It checks once an hour and says when it works again.`;
       case "works":
         return `Works again, after ${entry.failures} failed checks.`;
+      case "ended":
+        return `<b>Ended:</b> ${esc(entry.reason)}. Give it a new by: and turn it on to start it again.`;
       case "change": {
         const files = entry.files.map((f) => `<code>${esc(f)}</code>`);
         // A Learned entry's text is its title.

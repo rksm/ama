@@ -44,30 +44,31 @@ test("only a close on request deletes the agent's own scratch folder, with its f
   const folder = join(dir, "a1");
   mkdirSync(join(folder, "sub"), { recursive: true });
   writeFileSync(join(folder, "sub", "notes.txt"), "x");
+  // The agent's waits end just before its folder goes (S28), and a failed
+  // end keeps the folder.
+  const ends: string[] = [];
+  let fail = true;
+  const endWaits = async () => {
+    ends.push("a1");
+    if (fail) throw new Error("no ama wait");
+  };
   // A reboot's close keeps it for the resume, and an agent in another folder
   // takes nothing.
-  await removeScratchFolder(dir, {
-    id: "a1",
-    cwd: folder,
-    closed: closed("shutdown"),
-  });
-  await removeScratchFolder(dir, {
-    id: "a1",
-    cwd: dir,
-    closed: closed("request"),
-  });
-  await removeScratchFolder(dir, {
-    id: "a2",
-    cwd: folder,
-    closed: closed("request"),
-  });
+  const remove = (record: Parameters<typeof removeScratchFolder>[1]) =>
+    removeScratchFolder(dir, record, null, endWaits);
+  await remove({ id: "a1", cwd: folder, closed: closed("shutdown") });
+  await remove({ id: "a1", cwd: dir, closed: closed("request") });
+  await remove({ id: "a2", cwd: folder, closed: closed("request") });
+  expect(ends).toEqual([]);
+  await remove({ id: "a1", cwd: folder, closed: closed("request") });
   expect(existsSync(folder)).toBe(true);
-  await removeScratchFolder(dir, {
-    id: "a1",
-    cwd: folder,
-    closed: closed("request"),
-  });
+  fail = false;
+  await remove({ id: "a1", cwd: folder, closed: closed("request") });
   expect(existsSync(folder)).toBe(false);
+  expect(ends).toEqual(["a1", "a1"]);
+  // A folder that went already ends nothing again.
+  await remove({ id: "a1", cwd: folder, closed: closed("request") });
+  expect(ends).toHaveLength(2);
   expect(existsSync(dir)).toBe(true);
 });
 
@@ -190,18 +191,27 @@ test("startScratchAgent starts on a named remote machine and removeScratchFolder
     folder: expectedFolder,
   });
 
-  // Remote removeScratchFolder keeps the folder on shutdown, removes it on request.
+  // Remote removeScratchFolder keeps the folder on shutdown, removes it on
+  // request, after the agent's waits ended.
+  let remoteEnds = 0;
   await removeScratchFolder(
     "~/.cache/all-my-agents/scratch",
     { id: "scratch-a1", cwd: expectedFolder, closed: closed("shutdown") },
     ssh,
+    async () => {
+      throw new Error("a shutdown ends no waits");
+    },
   );
   expect(existsSync(expectedFolder)).toBe(true);
   await removeScratchFolder(
     "~/.cache/all-my-agents/scratch",
     { id: "scratch-a1", cwd: expectedFolder, closed: closed("request") },
     ssh,
+    async () => {
+      remoteEnds++;
+    },
   );
+  expect(remoteEnds).toBe(1);
   expect(existsSync(expectedFolder)).toBe(false);
   expect(existsSync(scratchBase)).toBe(true);
 });

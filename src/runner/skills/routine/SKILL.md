@@ -9,14 +9,15 @@ A routine is a standing task that ama runs without a prompt from Robert. Each wa
 
 ## What you read and write
 
-- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first.
+- `ROUTINE.md` holds the settings on top and your instructions below them. Read both first. `every:` or `cron:` (clock times, in the zone `tz:`, with `late:` for how late a missed time may still run) say when the routine checks. A routine has one of them or neither, never both; `late:` goes only with `cron:`. A once routine (`once: true`, with its deadline in `by:`) ends after your run unless your verdict is `quiet`. An event with a `deadline` field means that its deadline came before a run ended it: this is its last run, whatever your verdict.
 - `memory.md` is what earlier runs learned. Read it before you act, and add a rule to it when you learn one.
-- Read, list, and search the files of your folder with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A shell command asks Robert first, and your run waits for his answer. Only `ama routine …` and, off trial, the commands of `may.run` in `ROUTINE.md` run without a question.
+- Never ask Robert whether you may run a command or read a file, and never end a run with `needs-you` for that: run it. Where a command needs his word, your harness asks him by itself, and your run waits for his answer.
+- On Claude Code that can be every shell command but `ama routine …` and the commands of `may.run` in `ROUTINE.md`. So read, list, and search the files of your folder there with your file tools, such as Read and Glob, not with `cat`, `ls`, or `grep` in the shell. A harness without such tools, such as Codex, uses the shell.
 - You may change `ROUTINE.md`, `memory.md`, and the files in `notes/`. ama commits them after the run. It undoes a change to any other file of the folder, such as the scripts `watch` and `listen`.
 
 ## Tell Robert
 
-Write the text into a file in `notes/` with your Write tool, then name the file in one command:
+Write the text into a file in `notes/`, then name the file in one command:
 
 ```sh
 ama routine tell bike-ad-4711 --file notes/tell.md

@@ -4,6 +4,7 @@
 
 import { runScript, shellQuote } from "../conversation/read.ts";
 import { isName } from "../runner/paths.ts";
+import { errorMessage } from "../shared/errors.ts";
 import {
   closedAddress,
   conversationAddress,
@@ -11,7 +12,8 @@ import {
 } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import type { ClosedList } from "./closed.ts";
-import type { Target } from "./machine.ts";
+import type { MachineClient, Target } from "./machine.ts";
+import type { RecordView } from "./records.ts";
 import type { AgentView, Store } from "./state.ts";
 
 /** The answer of GET close: what the confirmation shows. */
@@ -24,6 +26,10 @@ export interface ClosePlan {
   /** The work line of the agent's summary, as the page shows it. */
   work: string | null;
   workspaceLabel: string | null;
+  /** How many waits the agent has open (src/view/waits.ts). */
+  waits: number;
+  /** Whether the close removes the agent's folder, and so ends its waits (S28). */
+  waitsEnd: boolean;
 }
 
 export interface AgentPath {
@@ -161,4 +167,28 @@ export async function findFolder(
     `checking the folder on ${target.label}`,
   );
   return output === null ? null : output.replace(/\n$/, "");
+}
+
+/**
+ * POST cancel-wait of an open or a closed agent, with {wait: ID}: cancels
+ * one of the agent's waits on its machine (`ama wait cancel`). The watch
+ * then shows the agent without it.
+ */
+export async function cancelWait(
+  record: RecordView,
+  machine: MachineClient,
+  body: unknown,
+): Promise<Response> {
+  const id = (body as { wait?: unknown } | null)?.wait;
+  if (
+    typeof id !== "string" ||
+    !(record.runner.waits ?? []).some((w) => w.id === id)
+  )
+    return errorResponse(404, `${record.id} has no such wait`);
+  try {
+    await machine.run(["wait", "cancel", id]);
+  } catch (err) {
+    return errorResponse(502, errorMessage(err));
+  }
+  return Response.json({ ok: true });
 }

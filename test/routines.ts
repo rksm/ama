@@ -329,7 +329,7 @@ test("allow for this routine commits its rule into may.run and answers the quest
     may: [{ rule: "git log *", date: day }],
     answer: { ok: true },
   });
-  expect(allowed.holds).toContain("once its trial ends");
+  expect(allowed.holds).toStartWith("It holds from");
   const head = await git(repo, ["show", `HEAD:${name}/ROUTINE.md`], env);
   expect(head).toContain(`run:\n    - "git log *"  # allowed ${day}\n`);
   expect(head).not.toContain("A run's note.");
@@ -366,6 +366,11 @@ test("allow for this routine commits its rule into may.run and answers the quest
     routine: name,
     may: [],
   });
+  // Without a question, Robert names the routine and the rule.
+  expect(await ok(["routine", "may", name, "date"])).toContain(
+    `${name}: allowed "date" in `,
+  );
+  expect(await ok(["routine", "may", name])).toBe(`date  (allowed ${day})\n`);
   // No question waits now.
   expect((await ama(["routine", "allow", id, "date"])).stderr).toContain(
     "asks for no permission",
@@ -496,6 +501,8 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
       "create",
       name,
       "--no-sandbox",
+      "--task",
+      "Fix the thing when it breaks.",
       "--profile",
       "routine-fake",
       "--format",
@@ -515,6 +522,10 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
   const keeper = await idle("fixer-keeper");
   expect(keeper).toMatchObject({ cwd: join(repo, name), turns: 1 });
   expect(await prompts("fixer-keeper")).toContain("ama skill keeper");
+  // Robert's task for the routine comes with the first prompt.
+  expect(await prompts("fixer-keeper")).toContain(
+    "Fix the thing when it breaks.",
+  );
 
   // The keeper writes the routine and commits it, which the log book shows
   // as its own; the routine then turns on with its keeper.
@@ -621,6 +632,66 @@ test("a new routine's keeper, its commit, a correction to each target, and an un
     `Corrected run 1 through ${fresh.agent}: still wrong`,
   );
 }, 180_000);
+
+test("a routine from a schedule and a task runs without a keeper, and gets one later", async () => {
+  const name = "brief";
+  expect(
+    await ok([
+      "routine",
+      "create",
+      name,
+      "--every",
+      "1d",
+      "--task",
+      "Sum up the news.",
+      "--no-sandbox",
+      "--profile",
+      "routine-fake",
+    ]),
+  ).toContain("without a keeper. Turned brief on, on trial.");
+  expect((await record(name)).keeper).toBeNull();
+  // Its first due time wakes a run, with the schedule as the event.
+  await ok(["routine", "tick"]);
+  expect((await record(name)).openRun).toBe(1);
+  expect((await run(name)).events.map((e) => e.id)).toEqual([
+    expect.stringMatching(/^schedule-/),
+  ]);
+  await idle(`${name}-r1`);
+  await finish(name, 1, "");
+  expect(await ok(["routine", "log", name])).toContain(
+    "run 1 done: brief did it",
+  );
+
+  // "Talk to it" starts the keeper that it never had, who learns that the
+  // routine runs already, and the routine names it from then on.
+  await ok(["routine", "keeper", name, "--profile", "routine-fake"]);
+  await idle("brief-keeper");
+  expect(await prompts("brief-keeper")).toContain("If it runs already");
+  expect((await record(name)).keeper).toBe("brief-keeper");
+  await ok(["agent", "close", "brief-keeper"]);
+
+  // The dashboard sends the flags' values on stdin: a cron line and a
+  // deadline are no words for a machine's shell. A deadline alone is a
+  // reminder, a once routine whose first check is its deadline.
+  const by = `${new Date().getFullYear() + 1}-12-12 18:00`;
+  const made = await ama(
+    ["routine", "create", "dentist", "--stdin"],
+    {},
+    JSON.stringify({ task: "Remind me of the dentist.", by, "no-trial": true }),
+  );
+  expect(made).toMatchObject({ code: 0, stderr: "" });
+  expect(await Bun.file(join(repo, "dentist", "ROUTINE.md")).text()).toContain(
+    `once: true\nby: "${by}"\n`,
+  );
+  expect(await record("dentist")).toMatchObject({ trial: null, keeper: null });
+  const refused = await ama(
+    ["routine", "create", "bad", "--stdin"],
+    {},
+    JSON.stringify({ task: "x", every: "1d", session: "other" }),
+  );
+  expect(refused.code).toBe(2);
+  expect(refused.stderr).toContain("no flag's value: session");
+}, 120_000);
 
 test("a rename stops the listener's unit of the old name, the next tick starts the new one's, and a removal stops it", async () => {
   const folder = await createRoutine(repo, "pings", env);

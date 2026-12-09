@@ -5,15 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createRoutine,
+  type FreshRoutine,
+  freshRoutineText,
   listRoutines,
   mayCommands,
   parseRoutine,
   parseSandbox,
   readRoutine,
   repoDir,
+  routineForm,
   sandboxEntryText,
   withAddedEntry,
   withMayCommands,
+  withRoutineChange,
+  withSandboxSettings,
 } from "./files.ts";
 import { git } from "./git.ts";
 
@@ -55,6 +60,11 @@ test("ROUTINE.md's settings and instructions", () => {
   const { settings, instructions } = parseRoutine(MAIL_FILER);
   expect(settings).toEqual({
     every: 300_000,
+    cron: null,
+    late: null,
+    tz: null,
+    once: false,
+    by: null,
     gate: {
       triage: {
         ask: "Does this mail carry a document worth keeping?",
@@ -112,6 +122,94 @@ test("an error in ROUTINE.md names the file's line", () => {
     error(MAIL_FILER.replace("wake-on: [invoice,", "wake-on: [none,")),
   ).toBe(
     'line 6: wake-on cannot hold "none", the answer for an event that fits no label',
+  );
+});
+
+test("a clock schedule: cron lines, their zone, and their grace, with their errors", () => {
+  const read = (yaml: string) => parseRoutine(`---\n${yaml}\n---\n`).settings;
+  const error = (yaml: string) => {
+    try {
+      read(yaml);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(read("cron: 0 7 * * 1-5")).toMatchObject({
+    every: null,
+    cron: ["0 7 * * 1-5"],
+    late: null,
+    tz: null,
+  });
+  expect(
+    read(
+      "cron:\n  - 0 7 * * MON-FRI\n  - '@daily'\ntz: America/New_York\nlate: 2h",
+    ),
+  ).toMatchObject({
+    cron: ["0 7 * * MON-FRI", "@daily"],
+    late: 2 * 3_600_000,
+    tz: "America/New_York",
+  });
+  // The zone also goes with every, for the digest's time (S4).
+  expect(read("every: 5m\ntz: UTC")).toMatchObject({
+    every: 300_000,
+    tz: "UTC",
+  });
+  expect(error("every: 5m\ncron: 0 7 * * *")).toBe(
+    "line 3: give every or cron, not both",
+  );
+  expect(error("every: 5m\nlate: 1h")).toBe(
+    "line 3: late goes with cron only: after a time off, every runs one check",
+  );
+  expect(error("late: 1h")).toStartWith("line 2: late goes with cron only");
+  expect(error("cron: 0 7 * *")).toStartWith(
+    'line 2: the cron line "0 7 * *": Invalid cron expression',
+  );
+  expect(error("cron: 0 7 30 2 *")).toBe(
+    'line 2: the cron line "0 7 30 2 *" names no time',
+  );
+  expect(error("cron: []")).toBe(
+    "line 2: cron is a cron line or a list of them, such as 0 7 * * 1-5",
+  );
+  expect(error("cron: 7")).toStartWith("line 2: cron is a cron line or a list");
+  expect(read("cron: 0 7 * * *\ntz: europe/berlin").tz).toBe("Europe/Berlin");
+  expect(error("cron: 0 7 * * *\ntz: Mars/Olympus")).toBe(
+    'line 3: tz must be a time zone, such as Europe/Berlin, not "Mars/Olympus"',
+  );
+});
+
+test("a once routine's by: in its zone, with the errors of once and by", () => {
+  const read = (yaml: string) => parseRoutine(`---\n${yaml}\n---\n`).settings;
+  const error = (yaml: string) => {
+    try {
+      read(yaml);
+      return null;
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  expect(
+    read("once: true\nby: 2026-12-12 18:00\ntz: Europe/Berlin"),
+  ).toMatchObject({
+    once: true,
+    by: Date.parse("2026-12-12T17:00:00Z"),
+  });
+  // The zone may come after by:.
+  expect(read("tz: UTC\nonce: true\nby: 2026-12-12T18:00").by).toBe(
+    Date.parse("2026-12-12T18:00:00Z"),
+  );
+  expect(error("once: true")).toBe(
+    "line 2: once needs by: its deadline, such as 2026-12-12 18:00",
+  );
+  expect(error("by: 2026-12-12 18:00")).toBe("line 2: by goes with once: true");
+  expect(error("once: yes please\nby: 2026-12-12 18:00")).toBe(
+    "line 2: once is true or false",
+  );
+  expect(error("once: true\nby: tomorrow")).toBe(
+    'line 3: by must be a date and time such as 2026-12-12 18:00, not "tomorrow"',
+  );
+  expect(error("once: true\nby: 2026-02-30 18:00")).toBe(
+    "line 3: by names no day: 2026-02-30 18:00",
   );
 });
 
@@ -228,6 +326,241 @@ test("the repo and a new routine's subfolder, committed", async () => {
   );
   await expect(createRoutine(repo, "Bad Name", process.env)).rejects.toThrow(
     "bad routine name",
+  );
+});
+
+test("a routine without a keeper gets a ROUTINE.md with its schedule, its task, and its limits, and none that is due too often", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const given: FreshRoutine = {
+    every: "1d",
+    cron: [],
+    tz: null,
+    late: null,
+    by: null,
+    task: "Sum up Hacker News.\n---\nevery: 1m\n",
+    profile: null,
+    model: "sonnet",
+    effort: null,
+    runsPerDay: 12,
+    dollarsPerWeek: 5,
+    dollarsPerRun: 0.25,
+    maxMinutes: 10,
+  };
+  const fresh = (change: Partial<FreshRoutine>) =>
+    freshRoutineText({ ...given, ...change }, now);
+  const { settings, instructions } = parseRoutine(fresh({}));
+  expect(settings).toMatchObject({
+    every: 86_400_000,
+    run: { profile: "routine", model: "sonnet", effort: null, maxMinutes: 10 },
+    budget: { runsPerDay: 12, dollarsPerWeek: 5, dollarsPerRun: 0.25 },
+  });
+  // The task is the instructions, whatever it holds.
+  expect(instructions).toStartWith("Sum up Hacker News.\n---\nevery: 1m");
+  expect(instructions).toContain("ama routine tell");
+
+  // Cron lines with their zone and grace, also one that starts with "*".
+  const clock = { every: null, tz: "Europe/Berlin", late: "2h" };
+  expect(
+    parseRoutine(fresh({ ...clock, cron: ["*/30 7 * * 1-5", "0 9 * * 0,6"] }))
+      .settings,
+  ).toMatchObject({
+    every: null,
+    cron: ["*/30 7 * * 1-5", "0 9 * * 0,6"],
+    tz: "Europe/Berlin",
+    late: 7_200_000,
+  });
+  // A deadline makes a once routine: alone a reminder, or with a schedule.
+  expect(
+    parseRoutine(fresh({ every: null, by: "2026-12-12 18:00" })).settings,
+  ).toMatchObject({ once: true, every: null, cron: null });
+  expect(
+    parseRoutine(fresh({ by: "2026-12-12 18:00" })).settings,
+  ).toMatchObject({ once: true, every: 86_400_000 });
+
+  expect(() => fresh({ every: "2h" })).not.toThrow();
+  // The refusal names the way to allow it, which then holds.
+  expect(() => fresh({ every: "1h" })).toThrow(
+    'the schedule is due 24 times a day, above the 12 runs a day that the routine gets: allow 24 with "Runs a day" in the form, or --runs-per-day 24, or change the schedule',
+  );
+  expect(fresh({ every: "1h", runsPerDay: 24 })).toContain(
+    "  runs-per-day: 24\n",
+  );
+  // The busiest day counts: 13 times on Saturdays only.
+  expect(() => fresh({ every: null, cron: ["0 0-12 * * 6"] })).toThrow(
+    "due 13 times a day",
+  );
+  expect(() => fresh({ every: "soon" })).toThrow(/^every must be a duration/);
+  expect(() => fresh({ every: null })).toThrow("give a schedule");
+  expect(() => fresh({ every: null, cron: ["7 o'clock"] })).toThrow("cron");
+  expect(() => fresh({ cron: ["0 7 * * *"] })).toThrow(
+    "give every or cron, not both",
+  );
+  expect(() => fresh({ every: null, by: "2026-12-08 08:00" })).toThrow(
+    "by has passed",
+  );
+  // No value adds a line to the settings.
+  expect(() => fresh({ model: "sonnet\nmay: {run: [rm]}" })).toThrow(
+    "model must be one word",
+  );
+  expect(() =>
+    fresh({ every: null, cron: ['0 7 * * *"\nmay: {run: [rm]}'] }),
+  ).toThrow();
+  expect(() => fresh({ task: " \n" })).toThrow("the task is empty");
+});
+
+test("a change of the form's settings moves their lines only", () => {
+  const form = routineForm(MAIL_FILER);
+  expect(form).toMatchObject({
+    every: "5m",
+    cron: [],
+    by: null,
+    // The routines' own profile is the form's "none".
+    profile: null,
+    model: "sonnet",
+    effort: "low",
+  });
+  expect(form.task).toBe("File the documents of new mail.");
+  // No change, no other text.
+  expect(withRoutineChange(MAIL_FILER, {})).toBe(MAIL_FILER);
+  expect(withRoutineChange(MAIL_FILER, { model: "sonnet" })).toBe(MAIL_FILER);
+
+  const changed = withRoutineChange(MAIL_FILER, {
+    every: null,
+    cron: ["0 7 * * 1-5", "0 12 * * 6"],
+    model: "opus",
+    effort: null,
+    profile: "codex",
+    limits: { "runs-per-day": 30, "max-minutes": 5 },
+    task: "File the mail.",
+  });
+  // Each changed setting's lines differ, and the cron lines stand where every stood.
+  const lines = (text: string) => text.split("\n");
+  expect(lines(changed).slice(0, 5)).toEqual([
+    "---",
+    "cron:",
+    '  - "0 7 * * 1-5"',
+    '  - "0 12 * * 6"',
+    "gate:",
+  ]);
+  expect(routineForm(changed)).toMatchObject({
+    every: null,
+    cron: ["0 7 * * 1-5", "0 12 * * 6"],
+    profile: "codex",
+    model: "opus",
+    effort: null,
+    task: "File the mail.",
+  });
+  expect(routineForm(changed).limits).toEqual({
+    ...form.limits,
+    "runs-per-day": 30,
+    "max-minutes": 5,
+  });
+  const kept = (text: string) => {
+    const { gate, may, tell, keep } = parseRoutine(text).settings;
+    return { gate, may, tell, keep };
+  };
+  expect(kept(changed)).toEqual(kept(MAIL_FILER));
+  // Only the lines of those settings moved.
+  const gone = lines(MAIL_FILER).filter((l) => !lines(changed).includes(l));
+  expect(gone.map((l) => l.trim().split(":")[0]).slice(0, 6)).toEqual([
+    "every",
+    "profile",
+    "model",
+    "effort",
+    "max-minutes",
+    "runs-per-day",
+  ]);
+
+  // Back to every: late goes with the cron lines, and a deadline brings once.
+  const clock = `---
+cron: "0 7 * * *"  # each morning
+late: 2h
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 2 # low
+---
+
+Say hello.
+`;
+  const once = withRoutineChange(clock, {
+    every: "1d",
+    cron: [],
+    by: "2099-01-01 08:00",
+    limits: { "runs-per-day": 3 },
+    model: "haiku",
+  });
+  expect(once).toBe(`---
+every: 1d
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 3 # low
+once: true
+by: "2099-01-01 08:00"
+run:
+  model: haiku
+---
+
+Say hello.
+`);
+  // Without the deadline and the model, their lines and the empty run go.
+  expect(withRoutineChange(once, { by: null, model: null })).toBe(`---
+every: 1d
+tz: Europe/Berlin
+budget: # the limits
+  runs-per-day: 3 # low
+---
+
+Say hello.
+`);
+
+  // Settings on one line are for a hand.
+  const flow = "---\nevery: 1h\nrun: {model: sonnet}\n---\n\nSay hello.\n";
+  expect(() => withRoutineChange(flow, { model: "opus" })).toThrow(
+    "ROUTINE.md cannot take the change (run is written on one line: write it as a block): change the file by hand, or with the routine's keeper",
+  );
+  expect(() => withRoutineChange(flow, { every: "5s", cron: [] })).toThrow(
+    "ROUTINE.md cannot take the change (line 2: every is a minute or longer)",
+  );
+});
+
+test("a change of a routine's sandbox entry moves its lines only", () => {
+  const text = `# who reaches what
+mail-filer:
+  sandbox: off
+hn:
+  # the API
+  domains:
+    - hn.algolia.com
+  write: [~/notes]
+`;
+  // Into the sandbox: the line goes, and with it the entry that it leaves empty.
+  expect(withSandboxSettings(text, "mail-filer", true, [])).toBe(
+    text.replace("mail-filer:\n  sandbox: off\n", ""),
+  );
+  const hosts = withSandboxSettings(text, "hn", false, ["a.example.com"]);
+  expect(hosts).toBe(`# who reaches what
+mail-filer:
+  sandbox: off
+hn:
+  # the API
+  domains: [a.example.com]
+  write: [~/notes]
+  sandbox: off
+`);
+  expect(parseSandbox(hosts).hn).toEqual({
+    sandbox: false,
+    write: ["~/notes"],
+    domains: ["a.example.com"],
+  });
+  // A routine without an entry gets one, also in a file that does not exist.
+  expect(withSandboxSettings("", "fresh", true, ["a.example.com"])).toBe(
+    "fresh:\n  domains: [a.example.com]\n",
+  );
+  expect(withSandboxSettings(text, "fresh", true, [])).toBe(text);
+  expect(() =>
+    withSandboxSettings("hn: {sandbox: off}\n", "hn", true, []),
+  ).toThrow(
+    "ama cannot change the entry hn of SANDBOX.yaml (hn is written on one line: write it as a block): change it by hand, and commit it with ama routine commit hn --sandbox",
   );
 });
 

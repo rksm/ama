@@ -40,7 +40,7 @@ smoke-machine: install
 # real units, cut at each step, with a crashed run and a reboot. Like units, it
 # uses a session and folders of its own, and kills only its own units.
 routines: install
-    bun test ./test/routines.ts
+    bun test ./test/routines.ts ./test/waits.ts
 
 # Run a dashboard on a session of fake agents as real units, and read its state.
 # Like units, it uses a session and folders of its own, and kills only its own units.

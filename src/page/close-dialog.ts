@@ -25,6 +25,7 @@ closeDialog.innerHTML = `
     <p id="close-where" class="muted"></p>
     <ul id="close-list" hidden></ul>
     <p id="close-intro"></p>
+    <p id="close-waits" hidden></p>
     <div class="panel-row">
       <button type="submit" value="cancel" autofocus>Cancel</button>
       <button type="submit" id="close-confirm" class="danger"></button>
@@ -42,6 +43,8 @@ export interface WorkspaceCloseAgent {
   name: string | null;
   agent: string | null;
   work: string | null;
+  /** How many waits the agent has open. */
+  waits: number;
 }
 
 /** The agent or workspace the open dialog asks about, and the notice and the signal of the buffer that asked. */
@@ -133,6 +136,7 @@ export async function askClose(
   const list = byId("close-list");
   list.replaceChildren();
   list.hidden = true;
+  showWaits(plan.waits, mode, forget, true, plan.waitsEnd);
   closeDialog.returnValue = "";
   closeDialog.showModal();
 }
@@ -194,15 +198,20 @@ export function askCloseWorkspace(
     ...agents.map((a) => {
       const item = document.createElement("li");
       const name = a.name || a.id;
-      item.textContent = a.work
-        ? `${name}: ${a.work}`
-        : a.agent
-          ? `${name} (${a.agent})`
-          : name;
+      item.textContent = `${
+        a.work ? `${name}: ${a.work}` : a.agent ? `${name} (${a.agent})` : name
+      }${a.waits ? ` (${waitCount(a.waits)})` : ""}`;
       return item;
     }),
   );
   list.hidden = false;
+  showWaits(
+    agents.reduce((sum, a) => sum + a.waits, 0),
+    mode,
+    forget,
+    one,
+    null,
+  );
   byId("close-intro").textContent = cleanup
     ? one
       ? "It gets /cleanup first. Once its cleanup is done, its process ends with everything that it started."
@@ -223,6 +232,37 @@ export function askCloseWorkspace(
       : "Close";
   closeDialog.returnValue = "";
   closeDialog.showModal();
+}
+
+const waitCount = (n: number) => `${n} open wait${n === 1 ? "" : "s"}`;
+
+/**
+ * Says what becomes of the open waits of the agent, or of the workspace's
+ * agents (S22): a close keeps them, a close-and-cleanup cancels them, and a
+ * forget takes them with the agent. `end` says whether this close removes
+ * the agent's folder and so ends its waits too (S28), or is null for a
+ * workspace's close, where the line names the case.
+ */
+function showWaits(
+  n: number,
+  mode: CloseMode,
+  forget: boolean,
+  one: boolean,
+  end: boolean | null,
+): void {
+  const line = byId("close-waits");
+  line.hidden = n === 0;
+  const has = `${one ? "It has" : "They have"} ${waitCount(n)}`;
+  line.textContent =
+    mode === "cleanup"
+      ? `${has}, which the cleanup cancels.`
+      : forget
+        ? `${has}, which ${n === 1 ? "goes" : "go"} with ${one ? "it" : "them"}.`
+        : end
+          ? `${has}, which ${n === 1 ? "ends" : "end"} with this close, since the close removes its folder.`
+          : end === null
+            ? `${has}. A close keeps an agent's waits, and when a wait fires, ama resumes its agent and prompts it. Only the waits of a scratch agent, and of a meta agent whose worktree goes, end with the close.`
+            : `${has}, which ${n === 1 ? "stays" : "stay"}: when a wait fires, ama resumes its agent and prompts it.`;
 }
 
 // The dialog's form closes it with the button's value: the mode from the

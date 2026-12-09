@@ -113,8 +113,8 @@ export function secretCache(env: Env): string | null {
  * that is no absolute path.
  *
  * Each run on Claude Code writes its own files and gives the routine
- * skill's commands without a question, and, off trial (P5), runs the
- * commands of `may` and writes the files of may.write. A sandboxed run
+ * skill's commands without a question, and runs the commands of `may` and
+ * writes the files of may.write, also on trial (D72). A sandboxed run
  * starts in the mode that asks, so it asks before everything else. Its commands read nothing in the home folder but its own
  * folder, its outbox, its agent's folder, and the entry's folders, nor the
  * machine's config and Robert's secret cache, and the Claude adapter hides
@@ -131,7 +131,6 @@ export function runStart(
   place: RunPlace,
   entry: SandboxEntry,
   routine: Pick<RoutineSettings, "may" | "budget">,
-  trial: boolean,
   harness: Harness,
 ): { guard: Guard | null; permissionMode: string | null } {
   const { folder, outbox, agentDir, home } = place;
@@ -145,8 +144,7 @@ export function runStart(
   const write = entry.write.map((path) => absolute(path, "SANDBOX.yaml"));
   // What the run does without a question (P10): the commands of may, and
   // the files of may.write, whose folders become working folders, since no
-  // allow rule lifts the block of writes outside them (step 0's Result). On
-  // trial every such action asks (P5).
+  // allow rule lifts the block of writes outside them (step 0's Result).
   const may = routine.may.write.map((glob) => {
     const full = absolute(glob, "may.write");
     const wild = full.search(/[*?[{]/);
@@ -155,25 +153,19 @@ export function runStart(
     return { full, dir: dir || "/" };
   });
   const allowed = [
-    // A run's own files and the routine skill's commands, also on trial.
+    // A run's own files and the routine skill's commands.
     ...RUN_WRITABLE.map((name) =>
       name.endsWith("/")
         ? `Edit(/${folder}/${name}**)`
         : `Edit(/${folder}/${name})`,
     ),
     ...OWN_COMMANDS.map((command) => `Bash(ama routine ${command} *)`),
-    ...(trial
-      ? []
-      : [
-          ...routine.may.run.map((command) => `Bash(${command})`),
-          ...may.map(({ full }) => `Edit(/${full})`),
-        ]),
+    ...routine.may.run.map((command) => `Bash(${command})`),
+    ...may.map(({ full }) => `Edit(/${full})`),
   ];
-  const folders = [...new Set(may.map(({ dir }) => dir))];
-  // On trial no folder of may opens: in acceptEdits each edit there would go without a question.
-  const working = trial ? [] : folders;
+  const working = [...new Set(may.map(({ dir }) => dir))];
   // Claude Code keeps its memory outside the folder, beyond git, the walls,
-  // and the trial, and the machine's keepers share it (the keeper skill's
+  // and the log book, and the machine's keepers share it (the keeper skill's
   // lessons). A run reads events from outside, so, sandboxed or not, it
   // neither loads that memory nor writes it.
   const memory = { autoMemoryEnabled: false };
@@ -197,7 +189,7 @@ export function runStart(
     throw new Error("the machine names no folder for its secrets");
   // The file tools run outside the sandbox: a folder of may beyond its
   // walls would open it to them.
-  const outside = folders.find(
+  const outside = working.find(
     (dir) => !write.some((w) => dir === w || dir.startsWith(`${w}/`)),
   );
   if (outside)

@@ -120,12 +120,26 @@ describe("the model calls of a machine's transcripts", () => {
           .map((line) => JSON.stringify(line))
           .join("\n"),
       );
+      // A routine's run on Codex, in its lean profile's folder.
+      const lean = join(home, "routine-codex", "sessions", "2026", "11", "28");
+      await mkdir(lean, { recursive: true });
+      await Bun.write(
+        join(lean, `rollout-2026-11-28T21-00-00-${THREAD}.jsonl`),
+        (
+          await Bun.file(
+            join(day, `rollout-2026-11-28T20-47-39-${THREAD}.jsonl`),
+          ).text()
+        ).replaceAll("2026-11-28T20:47", "2026-11-28T21:00"),
+      );
       const calls = await readCalls(null, 35, undefined, {
         claude: [
           shellQuote(join(home, ".claude")),
           shellQuote(join(home, "routine-claude")),
         ],
-        codex: shellQuote(join(home, ".codex")),
+        codex: [
+          shellQuote(join(home, ".codex")),
+          shellQuote(join(home, "routine-codex")),
+        ],
       });
       const claude = {
         harness: "claude",
@@ -157,23 +171,25 @@ describe("the model calls of a machine's transcripts", () => {
             at: Date.parse("2026-11-28T11:00:00.000Z"),
             output: 90,
           },
-          {
-            harness: "codex",
-            at: Date.parse("2026-11-28T20:47:45.216Z"),
-            model: "gpt-6.2-sol",
-            input: 2239,
-            cacheRead: 20_000,
-            cacheWrite: 0,
-            output: 244,
-          },
+          ...["2026-11-28T20:47:45.216Z", "2026-11-28T21:00:45.216Z"].map(
+            (time) => ({
+              harness: "codex",
+              at: Date.parse(time),
+              model: "gpt-6.2-sol",
+              input: 2239,
+              cacheRead: 20_000,
+              cacheWrite: 0,
+              output: 244,
+            }),
+          ),
         ]),
       );
-      expect(calls).toHaveLength(5);
+      expect(calls).toHaveLength(6);
       // A machine without the folders has no calls.
       expect(
         await readCalls(null, 35, undefined, {
           claude: [shellQuote(join(home, "none"))],
-          codex: shellQuote(join(home, "none")),
+          codex: [shellQuote(join(home, "none"))],
         }),
       ).toEqual([]);
     } finally {

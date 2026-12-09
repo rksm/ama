@@ -1099,6 +1099,7 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     dashboard: "https://storm.example.ts.net:8443",
     approver: { model: "opus", effort: "high" },
     keeper: { profile: null, model: null, effort: null },
+    fresh: DEFAULT_CONFIG.routines.fresh,
   });
   expect(() =>
     parseConfig(
@@ -1106,6 +1107,25 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     ),
   ).toThrow(
     /routines\.telegram\.token".*routines\.telegram\.chat.*routines\.messages-per-day.*routines\.dashboard.*routines\.approver/,
+  );
+});
+
+test("routines.new names what a routine without a keeper starts with, each key on its own", () => {
+  const fresh = (text: string) =>
+    parseConfig(`routines:\n  new:${text}\n`).routines.fresh;
+  expect(fresh("\n    model: haiku\n    runs-per-day: 24")).toEqual({
+    ...DEFAULT_CONFIG.routines.fresh,
+    model: "haiku",
+    runsPerDay: 24,
+  });
+  expect(fresh("\n    effort: null").effort).toBeNull();
+  expect(fresh(" null")).toEqual(DEFAULT_CONFIG.routines.fresh);
+  expect(() =>
+    parseConfig(
+      "routines:\n  new:\n    model: two words\n    dollars-per-run: 0\n    profile: claude\n",
+    ),
+  ).toThrow(
+    /routines\.new\.model must be one word.*routines\.new\.dollars-per-run must be a number above 0.*unknown key "routines\.new\.profile"/,
   );
 });
 

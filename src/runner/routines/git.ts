@@ -137,32 +137,33 @@ export async function commitApart(
   }
 }
 
-/** Commits `text` as the file `path` onto HEAD, as commitApart does. */
-export function commitText(
+/** Commits `texts`, each the text of a file of the repo by its path, onto HEAD in one commit, as commitApart does. */
+export function commitTexts(
   repo: string,
-  path: string,
-  text: string,
+  texts: Record<string, string>,
   message: string,
   env: Env,
 ): Promise<string | null> {
-  return commitApart(repo, [path], message, env, async (own) => {
-    const blob = await git(repo, ["hash-object", "-w", "--stdin"], env, {
-      input: text,
-    });
-    const mode =
-      (await git(repo, ["ls-tree", "HEAD", "--", path], env)).split(" ")[0] ||
-      "100644";
-    await git(
-      repo,
-      [
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        `${mode},${blob.trim()},${path}`,
-      ],
-      env,
-      own,
-    );
+  return commitApart(repo, Object.keys(texts), message, env, async (own) => {
+    for (const [path, text] of Object.entries(texts)) {
+      const blob = await git(repo, ["hash-object", "-w", "--stdin"], env, {
+        input: text,
+      });
+      const mode =
+        (await git(repo, ["ls-tree", "HEAD", "--", path], env)).split(" ")[0] ||
+        "100644";
+      await git(
+        repo,
+        [
+          "update-index",
+          "--add",
+          "--cacheinfo",
+          `${mode},${blob.trim()},${path}`,
+        ],
+        env,
+        own,
+      );
+    }
   });
 }
 

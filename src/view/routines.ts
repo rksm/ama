@@ -21,7 +21,9 @@ export type Verdict = (typeof VERDICTS)[number];
 /**
  * A routine's state (P14). `off` is a routine whose folder exists but that
  * Robert has not turned on yet, such as one that its keeper still builds:
- * it has no record, and the tick leaves it alone.
+ * it has no record, and the tick leaves it alone. `ended` is a once
+ * routine after its last run (ROUTINES.org, "Once routines"): the tick leaves it
+ * alone too, until Robert turns it on again.
  */
 export const ROUTINE_STATES = [
   "on",
@@ -31,6 +33,7 @@ export const ROUTINE_STATES = [
   "paused",
   "late",
   "broken",
+  "ended",
   "off",
 ] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
@@ -40,8 +43,35 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 
 /** The settings on top of a routine's ROUTINE.md (P1, "The repo and a routine's folder"). */
 export interface RoutineSettings {
-  /** How often the tick runs the watch script, or null for a routine that only has a listener or the inbox. */
+  /**
+   * How often the tick runs the watch script, or null for a routine with
+   * `cron` or one that only has a listener or the inbox. Never beside `cron`.
+   */
   every: number | null;
+  /**
+   * The routine's clock schedule (ROUTINES.org, "Cron times"): 5-field cron lines, each
+   * of which names times when the tick runs the watch script, or null.
+   * Absent in the view of a machine whose ama predates it.
+   */
+  cron: string[] | null;
+  /**
+   * How late a missed cron time may still run, or null when it runs only
+   * on time, within LATE_GRACE. Only beside `cron`.
+   */
+  late: number | null;
+  /**
+   * The time zone of `cron`, `by`, and the digest's time, such as
+   * "Europe/Berlin", or null for the machine's.
+   */
+  tz: string | null;
+  /**
+   * A once routine ends after a run whose verdict is not quiet, or after
+   * its deadline's run (ROUTINES.org, "Once routines"). Absent in the view of a
+   * machine whose ama predates it.
+   */
+  once: boolean;
+  /** A once routine's deadline, in ms, which `by:` names in `tz`; null for another routine. */
+  by: number | null;
   gate: {
     /** The triage, or null when every event that the script keeps passes. */
     triage: { ask: string; wakeOn: string[] } | null;
@@ -81,6 +111,216 @@ export interface RoutineSettings {
 }
 
 /** A routine's entry in the machine's SANDBOX.yaml (D10, P20). */
+/**
+ * A routine's settings as the forms of the Routines pages hold them, each
+ * as ROUTINE.md or SANDBOX.yaml writes it: "Start routine" makes a routine
+ * from them, and "Change routine" shows them and writes a change of them
+ * back (`ama routine set`). A routine's other settings, such as its gate, are its
+ * keeper's and stay as they are.
+ */
+export interface RoutineForm {
+  /** The instructions under ROUTINE.md's settings. */
+  task: string;
+  /** The schedule: a time between two checks, such as 1h, or cron lines, or neither beside `by`. */
+  every: string | null;
+  cron: string[];
+  /** A once routine's deadline, such as 2026-12-12 18:00, or null. */
+  by: string | null;
+  /** The runs' profile, or null for the routines' own lean one. */
+  profile: string | null;
+  model: string | null;
+  effort: string | null;
+  /** Each limit that the file names. */
+  limits: Partial<Record<RoutineLimit, number>>;
+  /** SANDBOX.yaml's entry: whether its runs start in the sandbox, and the hosts that they reach. */
+  sandbox: boolean;
+  domains: string[];
+}
+
+/**
+ * The routines' own lean profiles, each with its harness (D21, D71): every
+ * machine has them without a line in config.yaml, and each runs its harness
+ * with a bare config folder. A run whose ROUTINE.md names no profile gets
+ * `routine`.
+ */
+export const LEAN_PROFILES = {
+  routine: "claude",
+  "routine-codex": "codex",
+} as const;
+
+/** One word of ROUTINE.md's settings, which adds no line to them. */
+export const SETTING_WORD = /^[\w.:/+-]+$/;
+/** A host's plain name. A wildcard goes into SANDBOX.yaml by hand. */
+export const HOST_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+/** A form's one schedule field as ROUTINE.md has it: a time such as 1d is `every`, and anything else is cron lines with ; or a line break between them. */
+export function scheduleOf(text: string): Pick<RoutineForm, "every" | "cron"> {
+  const lines = text
+    .split(/[;\n]/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const [first = ""] = lines;
+  return lines.length === 1 && /^\d+[smhd]$/.test(first)
+    ? { every: first, cron: [] }
+    : { every: null, cron: lines };
+}
+
+/** The schedule as a form's one field shows it. */
+export const scheduleText = (form: Pick<RoutineForm, "every" | "cron">) =>
+  form.every ?? form.cron.join("; ");
+
+/**
+ * The settings of a form that change, for `ama routine set`: each key that
+ * it holds gets its value, and every other setting stays. A schedule names
+ * both `every` and `cron`, of which one is empty.
+ */
+export type RoutineChange = Partial<RoutineForm>;
+
+/** The change in `data`, as a request's body or a command's stdin gives it, or what is wrong with it. */
+export function asRoutineChange(data: unknown): RoutineChange | string {
+  if (data === null || typeof data !== "object" || Array.isArray(data))
+    return 'the changes are an object, such as {"model": "sonnet"}';
+  const d = data as Record<string, unknown>;
+  const text = (v: unknown, most: number): v is string =>
+    typeof v === "string" && v.length <= most;
+  const change: RoutineChange = {};
+  for (const [key, v] of Object.entries(d)) {
+    if (key === "task") {
+      if (!text(v, 100_000) || !v.trim())
+        return "the task is a text, and not empty";
+      change.task = v.trim();
+    } else if (
+      key === "every" ||
+      key === "profile" ||
+      key === "model" ||
+      key === "effort"
+    ) {
+      if (v !== null && !(text(v, 200) && SETTING_WORD.test(v)))
+        return `${key} must be one word or null`;
+      change[key] = v;
+    } else if (key === "cron") {
+      if (!Array.isArray(v) || !v.every((l) => text(l, 200) && l.trim()))
+        return "cron is a list of cron lines";
+      change.cron = v.map((l: string) => l.trim());
+    } else if (key === "by") {
+      if (v !== null && !(text(v, 40) && v.trim()))
+        return "by must be a date and time such as 2026-12-12 18:00, or null";
+      change.by = v === null ? null : v.trim().replace("T", " ");
+    } else if (key === "limits") {
+      if (v === null || typeof v !== "object" || Array.isArray(v))
+        return "limits must hold limits, such as runs-per-day: 24";
+      for (const [k, amount] of Object.entries(v)) {
+        if (!Object.hasOwn(ROUTINE_LIMITS, k)) return `no limit: ${k}`;
+        if (!(typeof amount === "number" && amount > 0))
+          return `${k} must be a number above 0`;
+      }
+      change.limits = v as RoutineForm["limits"];
+    } else if (key === "sandbox") {
+      if (typeof v !== "boolean") return "sandbox must be true or false";
+      change.sandbox = v;
+    } else if (key === "domains") {
+      if (
+        !Array.isArray(v) ||
+        !v.every((h) => typeof h === "string" && HOST_NAME.test(h))
+      )
+        return "domains must be host names, such as api.example.com";
+      change.domains = v;
+    } else {
+      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, or domains`;
+    }
+  }
+  if ("every" in change !== "cron" in change)
+    return "a schedule names both every and cron, of which one is empty";
+  if (change.every != null && change.cron?.length)
+    return "give every or cron lines, not both";
+  return change;
+}
+
+/** The form with the change. */
+export function withChange(
+  form: RoutineForm,
+  change: RoutineChange,
+): RoutineForm {
+  return {
+    ...form,
+    ...change,
+    limits: { ...form.limits, ...change.limits },
+  };
+}
+
+/** The change that makes `after` of `before`: the settings in which they differ. */
+export function formDelta(
+  before: RoutineForm,
+  after: RoutineForm,
+): RoutineChange {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const change: RoutineChange = {};
+  if (before.task.trim() !== after.task.trim()) change.task = after.task;
+  if (before.every !== after.every || !same(before.cron, after.cron)) {
+    change.every = after.every;
+    change.cron = after.cron;
+  }
+  if (before.by !== after.by) change.by = after.by;
+  if (before.profile !== after.profile) change.profile = after.profile;
+  if (before.model !== after.model) change.model = after.model;
+  if (before.effort !== after.effort) change.effort = after.effort;
+  const limits = Object.fromEntries(
+    Object.entries(after.limits).filter(
+      ([limit, amount]) => before.limits[limit as RoutineLimit] !== amount,
+    ),
+  );
+  if (Object.keys(limits).length > 0) change.limits = limits;
+  if (before.sandbox !== after.sandbox) change.sandbox = after.sandbox;
+  if (!same(before.domains, after.domains)) change.domains = after.domains;
+  return change;
+}
+
+/**
+ * What differs between two forms, each as a few words such as "schedule 1h
+ * → 1d", for the commit's text, the log book, and the form's own line
+ * before a save. Empty when nothing does.
+ */
+export function formChanges(before: RoutineForm, after: RoutineForm): string[] {
+  const none = (v: string | number | null | undefined) =>
+    v === null || v === undefined || v === "" ? "none" : String(v);
+  const pairs: [string, string, string][] = [
+    ["schedule", none(scheduleText(before)), none(scheduleText(after))],
+    ["by", none(before.by), none(after.by)],
+    ["profile", before.profile ?? "routine", after.profile ?? "routine"],
+    ["model", none(before.model), none(after.model)],
+    ["effort", none(before.effort), none(after.effort)],
+    ...(Object.keys(ROUTINE_LIMITS) as RoutineLimit[]).map(
+      (limit): [string, string, string] => [
+        limit,
+        none(before.limits[limit]),
+        none(after.limits[limit]),
+      ],
+    ),
+    ["sandbox", before.sandbox ? "on" : "off", after.sandbox ? "on" : "off"],
+    ["hosts", none(before.domains.join(", ")), none(after.domains.join(", "))],
+  ];
+  return [
+    ...pairs
+      .filter(([, from, to]) => from !== to)
+      .map(([what, from, to]) => `${what} ${from} → ${to}`),
+    ...(before.task.trim() === after.task.trim() ? [] : ["instructions"]),
+  ];
+}
+
+/**
+ * The four limits of a routine (D27), by their names in ROUTINE.md, which
+ * are also the keys of routines.new in config.yaml, the flags of ama
+ * routine create, and the fields of "Start routine".
+ */
+export const ROUTINE_LIMITS = {
+  "runs-per-day": "runsPerDay",
+  "dollars-per-week": "dollarsPerWeek",
+  "dollars-per-run": "dollarsPerRun",
+  "max-minutes": "maxMinutes",
+} as const;
+export type RoutineLimit = keyof typeof ROUTINE_LIMITS;
+
 export interface SandboxEntry {
   /** False for `sandbox: off`: the runs have all of Robert's rights and may use any harness (D13). */
   sandbox: boolean;
@@ -117,7 +357,7 @@ export interface EventLine {
 }
 
 /** Where an event came from. */
-export type EventSource = "watch" | "inbox" | "schedule";
+export type EventSource = "watch" | "inbox" | "schedule" | "deadline";
 
 /** What became of an event in the gate. */
 export type EventFate =
@@ -253,7 +493,7 @@ export interface RoutineRecord {
   name: string;
   /** When Robert turned it on first. */
   createdAt: number;
-  /** The trial's switch (D26, P5): since when it is on, or null when off. A run cannot reach it. */
+  /** The trial's switch (D26): since when it is on, or null when off. On trial, quiet runs show in the log book. A run cannot reach it. */
   trial: { since: number } | null;
   /** Robert's pause: nothing runs until a time, or for good with null. */
   paused: { since: number; until: number | null } | null;
@@ -263,14 +503,26 @@ export interface RoutineRecord {
    * notification happens. Absent on records written before silent existed.
    */
   silent?: { since: number; until: number | null } | null;
-  /** When the next check is due, or null for a routine without `every`, which only takes pushed events. */
+  /** When the next check is due, or null for a routine without `every` or `cron`, which only takes pushed events. */
   nextCheck: number | null;
+  /**
+   * The schedule that nextCheck follows, as the tick wrote it (tick.ts,
+   * plannedFor): a change plans the next check anew (replanned in gate.ts),
+   * also when the field is absent, after the turn-on and on a record from
+   * before cron.
+   */
+  plannedFor?: string;
   /** When the last check ran, or null before the first. */
   lastCheck: number | null;
   /** Failed checks in a row (P11). */
   failures: number;
   /** Since when the checks fail 3 times or more in a row (D25), and why. */
   broken: { since: number; reason: string } | null;
+  /**
+   * When a once routine ended, and why, such as "run 3 ended done"; absent
+   * or null while it runs. A run cannot reach it, as it can ROUTINE.md.
+   */
+  ended?: { at: number; reason: string } | null;
   /** Events that passed the gate and wait for a run, oldest first (P6). */
   waiting: RoutineEvent[];
   /** Events that wait for the triage (P24), oldest first. */
@@ -473,6 +725,13 @@ export interface RoutineRun {
    * run again: its commit then shows as "Learned". Absent before one.
    */
   correction?: string;
+  /**
+   * Whether the run's end ends its once routine (ROUTINES.org, "Once routines"):
+   * set at the start of a once routine's run, so a ROUTINE.md that does
+   * not parse later changes nothing, and cleared when a pause stops the
+   * run. Absent for another routine's run.
+   */
+  endsOnce?: boolean;
 }
 
 /** The kinds of a routine's model calls: a run's, the triage's, and the approver's. */
@@ -564,6 +823,8 @@ export type LogEntry = {
     }
   /** The checks failed 3 times in a row (D25), or work again. */
   | { kind: "broken"; reason: string }
+  /** A once routine ended, such as "run 3 ended done" (ROUTINES.org, "Once routines"). */
+  | { kind: "ended"; reason: string }
   | { kind: "works"; failures: number }
   /** A change of a file in the routine's folder, with its commit, for the diff and the undo. */
   | {
@@ -653,6 +914,8 @@ export function logEntryText(entry: LogEntry): string {
       return `broken: ${entry.reason}`;
     case "works":
       return `works again after ${entry.failures} failed checks`;
+    case "ended":
+      return `ended: ${entry.reason}`;
     case "change":
       return `${entry.by} changed ${entry.files.join(", ")} in ${entry.commit}${entry.text ? `: ${entry.text}` : ""}`;
     case "undone":
@@ -717,6 +980,12 @@ export interface RoutineView {
    * ama predates the field does not say, until its live sync brings it.
    */
   approver?: ChosenApprover | null;
+  /**
+   * The zone of a routine with `cron` or `by` (its tz or the machine's) and
+   * its next cron times, at most NEXT_TIMES of them, or absent for another
+   * routine and from a machine whose ama predates it.
+   */
+  schedule?: { zone: string; next: number[] };
   /** The newest checks, newest last. */
   checks: CheckLine[];
   /**
@@ -742,6 +1011,32 @@ export interface RoutineView {
    * record's folder and files. A folder's path ends with "/".
    */
   files: string[];
+  /**
+   * Its settings as "Change routine" shows them, or null when ROUTINE.md
+   * does not parse. Absent from a machine whose ama predates the field.
+   */
+  form?: RoutineForm | null;
+  /**
+   * How its runs ask Robert, by their profile on the machine: the harness,
+   * and whether its mode may stop a run for a permission. Only Claude Code
+   * takes the rules of `may` (maySays). Null when the machine has no such
+   * profile, and absent from a machine whose ama predates the field.
+   */
+  asks?: { harness: string; asks: boolean } | null;
+}
+
+/**
+ * What the rules of `may` do for a routine's runs: "rules" when they decide
+ * what runs without a question, "nothing" when the runs ask nothing anyway,
+ * and "own" when the harness asks by its own mode and takes no rules. Null
+ * when the machine did not say.
+ */
+export function maySays(
+  view: Pick<RoutineView, "asks">,
+): "rules" | "nothing" | "own" | null {
+  if (!view.asks) return null;
+  if (!view.asks.asks) return "nothing";
+  return view.asks.harness === "claude" ? "rules" : "own";
 }
 
 /**
@@ -769,8 +1064,13 @@ export const BROKEN_AFTER = 3;
 export const FAILURE_WAITS = [2, 4, 8].map((m) => m * 60_000);
 /** The wait between the checks of a broken routine (D25). */
 export const BROKEN_WAIT = 60 * 60_000;
-/** How late a check may be before the routine is late (step 3). */
+/**
+ * How late a check may be before the routine is late (step 3), and how
+ * late the tick may reach a cron time that still runs on time.
+ */
 export const LATE_GRACE = 5 * 60_000;
+/** How many of a routine's next cron times its view carries. */
+export const NEXT_TIMES = 3;
 
 /**
  * The wait before the next check after `failures` failed checks in a row.
@@ -813,6 +1113,7 @@ export function routineState(
   changesAsking = 0,
 ): RoutineState {
   if (!record) return "off";
+  if (record.ended) return "ended";
   if (isPaused(record, now)) return "paused";
   if (isSilent(record, now)) return "silent";
   if (record.broken || !settings) return "broken";

@@ -572,8 +572,8 @@ async function checkHere(
       await writeFile(join(record, path), Buffer.from(bytes, "base64"));
     }
   const copy = await scriptCopy(history, name, record, m.env);
-  if (!copy || read.settings.every === null || !existsSync(join(copy, WATCH)))
-    return;
+  const checks = read.settings.every !== null || read.settings.cron !== null;
+  if (!copy || !checks || !existsSync(join(copy, WATCH))) return;
   const folder = join(work, "folder");
   await mkdir(folder);
   const tarball = join(work, "folder.tar");
@@ -639,7 +639,6 @@ export async function machineRefusals(
         },
         entry,
         settings,
-        false,
         profile.harness,
       );
     } catch (err) {

@@ -12,13 +12,19 @@
 
 import { errorMessage } from "../shared/errors.ts";
 import {
+  asRoutineChange,
   type EventLine,
+  HOST_NAME,
   isCommitId,
   type ModelEffort,
   type RemovedRoutine,
+  ROUTINE_LIMITS,
+  type RoutineChange,
+  type RoutineLimit,
   type RoutineView,
   routineNameError,
   runAgentId,
+  scheduleOf,
 } from "../view/routines.ts";
 import type {
   RoutineStatsJson,
@@ -91,12 +97,12 @@ export interface RoutinesBackend {
   ): Promise<void>;
   /** Robert read the routine's log book up to `until`. */
   read(target: Target, name: string, until: number): Promise<void>;
-  /** A new routine, in the sandbox or not (D9), and its keeper (D2): the keeper's agent ID. */
+  /** A new routine: its keeper's agent ID (D2), or null for one that ama made from a schedule and a task. */
   start(
     target: Target,
     name: string,
-    sandbox: boolean,
-  ): Promise<{ keeper: string }>;
+    routine: NewRoutine,
+  ): Promise<{ keeper: string | null }>;
   /** Robert talks to the routine's keeper: it resumes, or starts when it is missing. */
   keeper(target: Target, name: string): Promise<{ keeper: string }>;
   /** Robert's correction of a run's result (D6, D7, D19). */
@@ -125,8 +131,41 @@ export interface RoutinesBackend {
   move(target: Target, name: string, to: Target): Promise<void>;
   /** Takes a rule out of may.run (P10). */
   disallow(target: Target, name: string, rule: string): Promise<void>;
+  /** Puts a rule into may.run, as Robert types it on the opened routine (`ama routine may NAME RULE`). */
+  may(target: Target, name: string, rule: string): Promise<void>;
+  /** "Change routine": the settings of its form that change (`ama routine set`). */
+  set(target: Target, name: string, change: RoutineChange): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
   mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
+}
+
+/**
+ * A new routine as "Start routine" asks for it (`ama routine create`): in
+ * the sandbox or not (D9), and what it should do. Without a schedule, a
+ * keeper builds it, and gets the task. With one, ama makes it from the
+ * schedule and the task and turns it on, without a keeper.
+ */
+export interface NewRoutine {
+  sandbox: boolean;
+  task: string | null;
+  schedule: {
+    /** As ROUTINE.md takes each: every, such as 1d, or cron lines, and how late a missed cron time may run. */
+    every: string | null;
+    cron: string[];
+    late: string | null;
+    /** A once routine's deadline, such as 2026-12-12 18:00, or null. */
+    by: string | null;
+    /** The hosts that its sandboxed runs reach. */
+    domains: string[];
+    trial: boolean;
+    /** The runs' profile, or null for the routines' own lean one. */
+    profile: string | null;
+    /** The runs' model and effort, or null for those of routines.new, or of the profile that he named. */
+    model: string | null;
+    effort: string | null;
+    /** Each limit that he set; routines.new of the machine's config.yaml has the others. */
+    limits: Partial<Record<RoutineLimit, number>>;
+  } | null;
 }
 
 /** Where Robert sends a correction (D7): the run that erred, the keeper, or a new agent (D19). */
@@ -201,9 +240,9 @@ export function machineRoutines(
     return machine.run(["routine", ...args], stdin, timeoutMs);
   };
   /** The keeper that a command with --format json names. */
-  const keeperOf = async (target: Target, args: string[]) => {
+  const keeperOf = async (target: Target, args: string[], stdin = "") => {
     const { keeper } = JSON.parse(
-      await routine(target, [...args, "--format", "json"], "", AGENT_MS),
+      await routine(target, [...args, "--format", "json"], stdin, AGENT_MS),
     ) as { keeper: string };
     return { keeper };
   };
@@ -272,8 +311,41 @@ export function machineRoutines(
       ]),
     read: (target, name, until) =>
       action(target, ["read", name, "--until", String(until)]),
-    start: (target, name, sandbox) =>
-      keeperOf(target, ["create", name, ...(sandbox ? [] : ["--no-sandbox"])]),
+    start: async (target, name, { sandbox, task, schedule }) => {
+      // A task and a cron line are no words for a machine's shell, so the
+      // flags' values go on stdin.
+      const args = ["create", name, "--stdin"];
+      const values = {
+        ...(sandbox ? {} : { "no-sandbox": true }),
+        ...(task === null ? {} : { task }),
+      };
+      if (schedule === null)
+        return keeperOf(target, args, JSON.stringify(values));
+      const { every, cron, late, by, domains, trial, model, effort } = schedule;
+      const { profile } = schedule;
+      // A flag's value is text.
+      const limits = Object.fromEntries(
+        Object.entries(schedule.limits).map(([k, v]) => [k, String(v)]),
+      );
+      await routine(
+        target,
+        args,
+        JSON.stringify({
+          ...values,
+          ...(every === null ? {} : { every }),
+          ...(cron.length > 0 ? { cron } : {}),
+          ...(late === null ? {} : { late }),
+          ...(by === null ? {} : { by }),
+          ...(domains.length > 0 ? { domains: domains.join(",") } : {}),
+          ...(trial ? {} : { "no-trial": true }),
+          ...(profile === null ? {} : { profile }),
+          ...(model === null ? {} : { model }),
+          ...(effort === null ? {} : { effort }),
+          ...limits,
+        }),
+      );
+      return { keeper: null };
+    },
     keeper: (target, name) => keeperOf(target, ["keeper", name]),
     correct: async (target, name, { run, line, to }) => {
       const agent =
@@ -300,6 +372,13 @@ export function machineRoutines(
       action(target, ["allow", agent, "--request", request]),
     disallow: async (target, name, rule) => {
       await routine(target, ["disallow", name, "-"], rule);
+    },
+    may: async (target, name, rule) => {
+      await routine(target, ["may", name, "-"], rule);
+    },
+    // The texts go on stdin, as none is a word of a command.
+    set: async (target, name, change) => {
+      await routine(target, ["set", name], JSON.stringify(change));
     },
     rename: (target, name, to) => action(target, ["rename", name, to]),
     remove: (target, name) => action(target, ["remove", name]),
@@ -430,6 +509,8 @@ export const ROUTINE_ACTIONS = [
   "undo",
   "allow",
   "disallow",
+  "may",
+  "set",
   "mark",
   "rename",
   "remove",
@@ -449,6 +530,67 @@ const isCount = (v: unknown): v is number =>
 const isWord = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/.test(v);
 const WORD = `one word of letters, digits, and . _ : / @ + -`;
+
+/**
+ * The new routine in a start's body, or what is wrong with it. The form
+ * has one field for the schedule: a time such as 1d is `every`, and
+ * anything else is cron lines, one per line or between ";". The machine
+ * says what is wrong with a schedule's value.
+ */
+function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
+  const { sandbox, task = null, schedule = null, by = null } = body;
+  if (typeof sandbox !== "boolean") return "sandbox must be true or false";
+  if (task !== null && !isText(task, 4000))
+    return "the task must be a text of at most 4000 characters, or null";
+  if (schedule !== null && !isText(schedule, 500))
+    return "the schedule must be a time such as 1d, or cron lines, or null";
+  if (by !== null && !isText(by, 40))
+    return "by must be a date and time such as 2026-12-12 18:00, or null";
+  if (schedule === null && by === null)
+    return { sandbox, task, schedule: null };
+  if (task === null) return "a routine with a schedule needs its task";
+  const {
+    late = null,
+    domains = [],
+    trial = true,
+    profile = null,
+    model = null,
+    effort = null,
+    limits = {},
+  } = body;
+  if (
+    !Array.isArray(domains) ||
+    !domains.every((d) => typeof d === "string" && HOST_NAME.test(d))
+  )
+    return "domains must be host names, such as api.example.com";
+  if (domains.length > 0 && !sandbox)
+    return "domains are for a routine in the sandbox";
+  if (typeof trial !== "boolean") return "trial must be true or false";
+  if (limits === null || typeof limits !== "object" || Array.isArray(limits))
+    return "limits must hold limits, such as runs-per-day: 24";
+  for (const [k, v] of Object.entries(limits)) {
+    if (!Object.hasOwn(ROUTINE_LIMITS, k)) return `no limit: ${k}`;
+    if (!(typeof v === "number" && v > 0))
+      return `${k} must be a number above 0`;
+  }
+  for (const [key, value] of Object.entries({ late, profile, model, effort }))
+    if (value !== null && !isWord(value)) return `${key} must be ${WORD}`;
+  return {
+    sandbox,
+    task,
+    schedule: {
+      ...scheduleOf(schedule ?? ""),
+      late: late as string | null,
+      by,
+      domains,
+      trial,
+      profile: profile as string | null,
+      model: model as string | null,
+      effort: effort as string | null,
+      limits: limits as Partial<Record<RoutineLimit, number>>,
+    },
+  };
+}
 
 /** The correction in a request's body, or what is wrong with it. */
 function correctionOf(body: Record<string, unknown>): Correction | string {
@@ -732,10 +874,10 @@ export class Routines {
       return errorResponse(502, errorMessage(err));
     }
     // A start and a talk to the keeper answer the keeper too, whose
-    // conversation the page shows.
+    // conversation the page shows: null for a routine without one.
     return Response.json({
       ...(await this.load(target)),
-      ...(answer as { keeper: string } | undefined),
+      ...(answer as { keeper: string | null } | undefined),
     });
   }
 
@@ -787,10 +929,11 @@ export class Routines {
       case "read":
         if (!isTime(body.until)) return "until must be a time in ms";
         return b.read(target, name, body.until);
-      case "start":
-        if (typeof body.sandbox !== "boolean")
-          return "sandbox must be true or false";
-        return b.start(target, name, body.sandbox);
+      case "start": {
+        const routine = newRoutineOf(body);
+        if (typeof routine === "string") return routine;
+        return b.start(target, name, routine);
+      }
       case "keeper":
         return b.keeper(target, name);
       case "correct": {
@@ -816,9 +959,16 @@ export class Routines {
           body.request,
         );
       case "disallow":
+      case "may":
         if (!isText(body.rule, 2000) || body.rule.includes("\n"))
-          return "disallow needs a rule of one line";
-        return b.disallow(target, name, body.rule);
+          return `${action} needs a rule of one line`;
+        return b[action](target, name, body.rule);
+      case "set": {
+        // The body holds the request's ID too, which is no setting.
+        const change = asRoutineChange(body.change);
+        if (typeof change === "string") return change;
+        return b.set(target, name, change);
+      }
       case "mark":
         if (!isWord(body.key) || typeof body.done !== "boolean")
           return `mark needs a key that is ${WORD}, and done true or false`;

@@ -6,11 +6,17 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DIFF_MOST } from "../../view/routines.ts";
+import { DIFF_MOST, type LogEntry } from "../../view/routines.ts";
 import { routineCommand } from "./commands.ts";
 import { createRoutine, SANDBOX_FILE } from "./files.ts";
 import { commitStaged, git } from "./git.ts";
-import { readRoutineRecord, writeRoutineRecord, writeRun } from "./store.ts";
+import {
+  LOG,
+  readLines,
+  readRoutineRecord,
+  writeRoutineRecord,
+  writeRun,
+} from "./store.ts";
 import { type Machine, routineContext } from "./tick.ts";
 
 let dir = "";
@@ -23,6 +29,8 @@ beforeEach(async () => {
     // Robert's own commands: an agent may not undo a sandbox change.
     AMA_AGENT: undefined,
     AMA_STATE_DIR: join(dir, "state"),
+    // Without the file, the defaults hold, and never Robert's own config.
+    AMA_CONFIG: join(dir, "config.yaml"),
     AMA_ROUTINES_DIR: join(dir, "repo"),
     AMA_SESSION: `ama-test-${process.pid}-1`,
   };
@@ -75,6 +83,191 @@ test("create refuses an existing name, an old entry, and SANDBOX.yaml changes, b
     1,
   );
   expect(await Bun.file(target).text()).toBe("");
+});
+
+test("create with a schedule makes the routine from its task without a keeper, and turns it on", async () => {
+  const create = (...args: string[]) =>
+    routineCommand(["create", "brief", "--task", "Sum up HN.", ...args], m.env);
+  // What it refuses, before it writes: no task, a host that is none, hosts
+  // outside the sandbox, a schedule's flag without the schedule, and a
+  // schedule that is due more often than routines.new's runs per day.
+  expect(
+    await routineCommand(["create", "brief", "--every", "1d"], m.env),
+  ).toBe(2);
+  expect(await create("--every", "1d", "--domains", "*.example.com")).toBe(2);
+  expect(
+    await create("--every", "1d", "--domains", "x.org", "--no-sandbox"),
+  ).toBe(2);
+  expect(await create("--no-trial")).toBe(2);
+  expect(await create("--late", "2h")).toBe(2);
+  expect(await create("--every", "30m")).toBe(1);
+  expect(await create("--every", "1d", "--runs-per-day", "many")).toBe(2);
+  expect(await create("--runs-per-day", "24")).toBe(2);
+  // A profile that config.yaml lacks, and one of another harness than
+  // Claude Code in the sandbox, which only --no-sandbox allows.
+  expect(await create("--every", "1d", "--profile", "nope")).toBe(2);
+  expect(await create("--every", "1d", "--profile", "codex")).toBe(2);
+  expect(await create("--every", "1d", "--cron", "0 7 * * *")).toBe(1);
+  expect(await create("--by", "2020-01-01 08:00")).toBe(1);
+  expect(await Bun.file(join(m.repo, "brief", "ROUTINE.md")).exists()).toBe(
+    false,
+  );
+
+  expect(
+    await create(
+      "--every",
+      "1d",
+      "--domains",
+      "news.ycombinator.com,hn.algolia.com",
+      "--model",
+      "haiku",
+      "--no-trial",
+      "--dollars-per-week",
+      "20",
+    ),
+  ).toBe(0);
+  expect(await sandbox()).toBe(
+    "brief:\n  domains: [news.ycombinator.com, hn.algolia.com]\n",
+  );
+  const file = await Bun.file(join(m.repo, "brief", "ROUTINE.md")).text();
+  expect(file).toContain("every: 1d\nrun:\n  model: haiku\n  effort: low\n");
+  // A limit's flag wins over routines.new, which has the others.
+  expect(file).toContain(
+    "budget:\n  runs-per-day: 12\n  dollars-per-week: 20\n  dollars-per-run: 0.25\n",
+  );
+  expect(file).toContain("\n---\n\nSum up HN.\n");
+  expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe("");
+  expect(await git(m.repo, ["log", "--format=%s", "-2"], m.env)).toBe(
+    "New routine brief\nLet brief reach news.ycombinator.com, hn.algolia.com\n",
+  );
+  // It is on, off trial, without a keeper, and its first time is due.
+  const record = await readRoutineRecord(routineContext(m, "brief").state);
+  expect(record).toMatchObject({ trial: null, keeper: null, paused: null });
+  expect(record?.nextCheck).toBeLessThanOrEqual(Date.now());
+
+  // Cron lines, on trial by default, in the default sandbox, which needs
+  // no entry: its first check is the next cron time.
+  expect(
+    await routineCommand(
+      [
+        "create",
+        "plain",
+        "--task",
+        "Look.",
+        "--cron",
+        "0 7 * * 1-5",
+        "--cron",
+        "0 9 * * 0,6",
+        "--late",
+        "2h",
+      ],
+      m.env,
+    ),
+  ).toBe(0);
+  const plain = await readRoutineRecord(routineContext(m, "plain").state);
+  expect(plain?.trial).not.toBeNull();
+  expect(plain?.nextCheck).toBeGreaterThan(Date.now());
+  expect(await sandbox()).not.toContain("plain");
+  expect(await Bun.file(join(m.repo, "plain", "ROUTINE.md")).text()).toContain(
+    'cron:\n  - "0 7 * * 1-5"\n  - "0 9 * * 0,6"\nlate: 2h\n',
+  );
+});
+
+test("set changes the settings' lines in one commit, and refuses what the routine could not run with", async () => {
+  expect(
+    await routineCommand(
+      [
+        "create",
+        "brief",
+        "--task",
+        "Sum up HN.",
+        "--every",
+        "1d",
+        "--domains",
+        "x.org",
+      ],
+      m.env,
+    ),
+  ).toBe(0);
+  const file = join(m.repo, "brief", "ROUTINE.md");
+  const stdin = spyOn(Bun.stdin, "text");
+  const set = (change: unknown) => {
+    stdin.mockResolvedValueOnce(JSON.stringify(change));
+    return routineCommand(["set", "brief"], m.env);
+  };
+  const subject = () => git(m.repo, ["log", "--format=%s", "-1"], m.env);
+  try {
+    // What it refuses, before it writes: a setting that is none, a
+    // schedule above the runs a day, another harness in the sandbox, a
+    // profile that config.yaml lacks, and a deadline that has passed.
+    const before = await head();
+    expect(await set({ color: "red" })).toBe(2);
+    expect(await set({ every: "1h" })).toBe(2);
+    expect(await set({ every: "1h", cron: [] })).toBe(1);
+    expect(await set({ profile: "codex" })).toBe(1);
+    expect(await set({ profile: "nope" })).toBe(1);
+    expect(await set({ by: "2020-01-01 08:00" })).toBe(1);
+    // Nothing that differs is no commit.
+    expect(await set({ every: "1d", cron: [], sandbox: true })).toBe(0);
+    expect(await head()).toBe(before);
+
+    // A run's edit of its folder's file stays out of the commit, and in the file.
+    await writeFile(file, `${await Bun.file(file).text()}\nA run's note.\n`);
+    expect(
+      await set({
+        every: "1h",
+        cron: [],
+        model: "opus",
+        limits: { "runs-per-day": 24 },
+      }),
+    ).toBe(0);
+    expect(await subject()).toBe(
+      "Change brief: schedule 1d → 1h, model sonnet → opus, runs-per-day 12 → 24\n",
+    );
+    const committed = await git(
+      m.repo,
+      ["show", "HEAD:brief/ROUTINE.md"],
+      m.env,
+    );
+    expect(committed).toContain("every: 1h\nrun:\n  model: opus\n");
+    expect(committed).toContain("  runs-per-day: 24\n");
+    expect(committed).not.toContain("A run's note.");
+    const working = await Bun.file(file).text();
+    expect(working).toBe(`${committed}\nA run's note.\n`);
+    expect(await git(m.repo, ["status", "--porcelain"], m.env)).toBe(
+      " M brief/ROUTINE.md\n",
+    );
+    // The log book has the change, with its commit for the diff.
+    const log = await readLines<LogEntry>(
+      routineContext(m, "brief").state,
+      LOG,
+    );
+    expect(log.at(-1)).toMatchObject({
+      kind: "change",
+      by: "you",
+      files: ["ROUTINE.md"],
+      text: "schedule 1d → 1h, model sonnet → opus, runs-per-day 12 → 24",
+    });
+
+    // Out of the sandbox, onto another harness: both files in one commit.
+    expect(await set({ sandbox: false, profile: "codex", model: null })).toBe(
+      0,
+    );
+    expect(await sandbox()).toBe(
+      "brief:\n  domains: [x.org]\n  sandbox: off\n",
+    );
+    expect(
+      await git(m.repo, ["show", "--format=%s", "--name-only", "HEAD"], m.env),
+    ).toBe(
+      "Change brief: profile routine → codex, model opus → none, sandbox on → off\n\nSANDBOX.yaml\nbrief/ROUTINE.md\n",
+    );
+    // Back in, it stays on codex, which the sandbox does not run.
+    expect(await set({ sandbox: true })).toBe(1);
+    expect(await set({ sandbox: true, profile: null, domains: [] })).toBe(0);
+    expect(await sandbox()).toBe("");
+  } finally {
+    stdin.mockRestore();
+  }
 });
 
 test("undo takes a commit back in the routine's folder and in SANDBOX.yaml", async () => {

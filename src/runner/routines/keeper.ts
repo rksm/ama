@@ -19,6 +19,7 @@ import {
   parseSandbox,
   readSandbox,
   SANDBOX_FILE,
+  withAddedEntry,
 } from "./files.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
 import { refuseMoving } from "./moves.ts";
@@ -33,16 +34,24 @@ export interface AgentChoice {
   effort: string | null;
 }
 
+/** A new routine's wall (D9): outside the sandbox, or inside it with the domains that its runs reach. */
+export type Wall = { sandbox: false } | { sandbox: true; domains: string[] };
+
 /**
- * Makes the routine's subfolder (createRoutine), and with `sandbox` false
- * commits its `sandbox: off` entry in SANDBOX.yaml (D9). Then starts its
- * keeper with its first prompt. Returns the keeper's ID.
+ * Makes the routine's subfolder (createRoutine) with `text` as its
+ * ROUTINE.md, or the one that a keeper fills, after it commits the entry
+ * in SANDBOX.yaml that `wall` needs: `sandbox: off` (D9), or its domains.
  */
-export async function createWithKeeper(
+export async function makeRoutine(
   ctx: RoutineContext,
-  sandbox: boolean,
-  choice: AgentChoice,
-): Promise<string> {
+  wall: Wall,
+  text?: string,
+): Promise<void> {
+  const entry = !wall.sandbox
+    ? "sandbox: off"
+    : wall.domains.length > 0
+      ? `domains: [${wall.domains.join(", ")}]`
+      : null;
   const repo = join(ctx.folder, "..");
   await ensureRepo(repo, ctx.env);
   await withRepo(repo, async () => {
@@ -69,54 +78,66 @@ export async function createWithKeeper(
     // The write below would go where a link in the file's place points.
     if ((await lstat(file).catch(() => null))?.isFile() === false)
       throw new Error(`${SANDBOX_FILE} is no file`);
-    const text = await Bun.file(file)
+    const sandboxText = await Bun.file(file)
       .text()
       .catch(() => "");
     const head = (await atHead(repo, SANDBOX_FILE, ctx.env)) ?? "";
-    if ([text, head].some((t) => Object.hasOwn(parseSandbox(t), ctx.name)))
+    if (
+      [sandboxText, head].some((t) => Object.hasOwn(parseSandbox(t), ctx.name))
+    )
       throw new Error(`${SANDBOX_FILE} has an entry for ${ctx.name} already`);
-    if (!sandbox) {
+    if (entry !== null) {
       // Its commit takes the whole file, which holds only what HEAD has.
-      if (text !== head)
+      if (sandboxText !== head)
         throw new Error(
           `${SANDBOX_FILE} has changes that are not committed: commit them with ama routine commit NAME --sandbox first`,
         );
       // The entry goes first: a routine whose create stops before its entry
       // would run in the sandbox that Robert did not want.
-      await addSandboxOff(repo, file, text, ctx);
+      await writeFile(
+        file,
+        withAddedEntry(sandboxText, ctx.name, `${ctx.name}:\n  ${entry}\n`),
+      );
+      await git(repo, ["add", "--", SANDBOX_FILE], ctx.env);
+      await commitStaged(
+        repo,
+        [SANDBOX_FILE],
+        wall.sandbox
+          ? `Let ${ctx.name} reach ${wall.domains.join(", ")}`
+          : `Take ${ctx.name} out of the sandbox`,
+        ctx.env,
+      );
     }
-    await createRoutine(repo, ctx.name, ctx.env);
+    await createRoutine(repo, ctx.name, ctx.env, text);
   });
-  return talkToKeeper(ctx, null, choice);
 }
 
-/** Adds and commits `NAME: {sandbox: off}` to SANDBOX.yaml, whose text is `text`. Call it under withRepo. */
-async function addSandboxOff(
-  repo: string,
-  file: string,
-  text: string,
+/**
+ * Makes the routine (makeRoutine), in the sandbox or not, and starts its
+ * keeper with its first prompt, which holds Robert's `task` for the routine
+ * when he gave one. Returns the keeper's ID.
+ */
+export async function createWithKeeper(
   ctx: RoutineContext,
-) {
-  const gap = text === "" || text.endsWith("\n") ? "" : "\n";
-  await writeFile(file, `${text}${gap}${ctx.name}:\n  sandbox: off\n`);
-  await git(repo, ["add", "--", SANDBOX_FILE], ctx.env);
-  await commitStaged(
-    repo,
-    [SANDBOX_FILE],
-    `Take ${ctx.name} out of the sandbox`,
-    ctx.env,
-  );
+  sandbox: boolean,
+  choice: AgentChoice,
+  task: string | null,
+): Promise<string> {
+  await makeRoutine(ctx, sandbox ? { sandbox, domains: [] } : { sandbox });
+  return talkToKeeper(ctx, null, choice, task);
 }
 
 /**
  * Prompts the routine's keeper: it starts when it does not exist, and
  * resumes when it closed. Without a text, a keeper that exists only
- * resumes. A new one gets its first prompt, before the text. Returns its ID.
+ * resumes. A new one gets its first prompt, before the text, with Robert's
+ * `task` for a routine that he starts. Returns its ID.
  */
 export async function talkToKeeper(
   ctx: RoutineContext,
   text: string | null,
   choice: AgentChoice,
+  task: string | null = null,
 ): Promise<string> {
   const id = keeperId(ctx.name);
   const agent = await shownRecord(ctx.session, id, ctx.env);
@@ -127,7 +148,7 @@ export async function talkToKeeper(
   if (!agent) {
     const repo = join(ctx.folder, "..");
     const { sandbox } = await readSandbox(repo, ctx.name, ctx.env);
-    const first = keeperPrompt(ctx, sandbox.sandbox);
+    const first = keeperPrompt(ctx, sandbox.sandbox, task);
     prompt = text === null ? first : `${first}\n\n${text}`;
   }
   if (prompt !== null) await amaCommand(ctx, ["agent", "prompt", id], prompt);
@@ -190,12 +211,24 @@ export async function startAgent(
 }
 
 /** The keeper's first prompt. Its instructions are the skill `keeper`. */
-function keeperPrompt(ctx: RoutineContext, sandbox: boolean): string {
+function keeperPrompt(
+  ctx: RoutineContext,
+  sandbox: boolean,
+  task: string | null,
+): string {
+  const start =
+    task === null
+      ? `If the routine is new, start by asking him what it should watch for and do. If it runs already, as one that he made without a keeper, read its files and its log book (\`ama routine log ${ctx.name}\`) first, and ask him what he wants from you.`
+      : `He said what it should do:
+
+${task}
+
+Find out first what you can by yourself, such as which tools and logins this machine has for it. Then ask him only what is left.`;
   return `You are the keeper of the routine ${ctx.name}: you build it with Robert, rehearse it, hand it to him to turn on, and fix it when he asks. Your folder is the routine's folder, ${ctx.folder}, in the machine's repo of routines.
 
 Run \`ama skill keeper\` first, and read all of it: it says how a routine works, what you write, and in which order.
 
-Robert made the routine ${sandbox ? "in the sandbox: its runs write only their own files and reach no domain, unless SANDBOX.yaml adds some" : "outside the sandbox: its runs have all of his rights, and may use any harness"}. If the routine is new, start by asking him what it should watch for and do.`;
+Robert made the routine ${sandbox ? "in the sandbox: its runs write only their own files and reach no domain, unless SANDBOX.yaml adds some" : "outside the sandbox: its runs have all of his rights, and may use any harness"}. ${start}`;
 }
 
 /**

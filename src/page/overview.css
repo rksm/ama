@@ -451,6 +451,15 @@
       height: 44px;
       justify-content: center;
     }
+    .folded-head {
+      grid-template-columns: minmax(0, 1fr) 18ch 44px;
+    }
+    .folded-more .workspace-more {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      align-items: center;
+    }
   }
   @container (max-width: 480px) {
     button.more {
@@ -469,28 +478,13 @@
   #agents tr.group:first-child td {
     padding-top: 8px;
   }
-  /* Folded workspaces stack: one folded heading right under another. */
+  /* Folded workspaces stack: one structured two-line heading right under
+     another, separated by a single hairline and a subtle alternating tint. */
+  #agents tr.group.folded td {
+    border-bottom: 0;
+  }
   #agents tr.group.folded + tr.group.folded td {
     padding-top: 0;
-  }
-  /* A folded workspace's AI line sits in its heading, on one line, and ends in
-     "…" where the room runs out. Its title holds the whole line. */
-  /* A folded workspace's heading never wraps: its AI line is a segment of its
-     own that takes the free room and shrinks first, ending in "…". */
-  tr.group.folded .mode-line.heading {
-    flex-wrap: nowrap;
-  }
-  .heading .ws-segment {
-    flex: 1 1 0;
-    min-width: 0;
-    /* Its text must not widen the table's column: it fills only the room left. */
-    contain: inline-size;
-  }
-  .heading .ws-line {
-    margin: 0;
-    padding: 0;
-    white-space: nowrap;
-    font-size: 14px;
   }
   .heading .group-toggle {
     gap: 1ch;
@@ -516,14 +510,200 @@
   .heading .progress-mark {
     margin: 0;
   }
+  .folded-head {
+    --dim: var(--dim-raised);
+    --accent: var(--edge);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 18ch 4.2ch;
+    align-items: stretch;
+    background: var(--hdr);
+    color: var(--text);
+    border-top: 1px solid var(--hdr-sep);
+    border-bottom: 1px solid var(--hdr-sep);
+    box-shadow: inset 3px 0 0 var(--accent);
+    /* Its text must not widen the table's column: it fills only the table's width. */
+    contain: inline-size;
+  }
+  .folded-head[data-accent="blocked"] {
+    --accent: var(--blocked);
+  }
+  .folded-head[data-accent="needs_you"] {
+    --accent: var(--needs);
+  }
+  .folded-head[data-accent="working"] {
+    --accent: var(--working);
+  }
+  .folded-head[data-accent="in_progress"] {
+    --accent: var(--progress);
+  }
+  .folded-head[data-accent="done"] {
+    --accent: var(--done);
+  }
+  #agents tr.group.folded:nth-child(even) .folded-head {
+    background: color-mix(in srgb, var(--hdr) 70%, var(--bg));
+  }
+  #agents tr.group.folded:hover .folded-head {
+    background: color-mix(in srgb, var(--sel) 60%, var(--hdr));
+  }
+  #agents tr.group.folded.selected .folded-head {
+    background: var(--sel);
+    position: relative;
+    z-index: 2;
+  }
+  #agents tr.group.folded + tr.group.folded .folded-head {
+    border-top: 0;
+  }
+  .folded-head .clip {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .folded-main {
+    min-width: 0;
+    padding: 7px 1.6ch 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .folded-head.single .folded-main {
+    padding-block: 8px;
+  }
+  .folded-line1 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2ch;
+    min-width: 0;
+  }
+  .folded-line1 .group-toggle {
+    flex: 0 1 auto;
+    min-width: 0;
+    height: auto;
+    padding: 0 0 0 2ch;
+    gap: 0.9ch;
+    align-items: baseline;
+    text-align: left;
+  }
+  .folded-line1 .group-toggle .fold-mark {
+    align-self: center;
+  }
+  .folded-line1 .title {
+    font: 600 15.5px / 21px var(--prose);
+    flex: 0 1 auto;
+  }
+  .folded-line1 .machine {
+    font: 400 13px / 1 var(--mono);
+    flex: none;
+  }
+  .folded-line1 .counts {
+    display: flex;
+    align-items: center;
+    gap: 2.2ch;
+    flex: none;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .folded-line2 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2ch;
+    padding-left: calc(2ch + 14px + 0.9ch);
+    min-width: 0;
+  }
+  .folded-line2 .ws-line {
+    margin: 0;
+    padding: 0;
+    font: 400 14px / 20px var(--prose);
+    color: var(--dim);
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .folded-labels {
+    flex: 0 1 auto;
+    max-width: 40%;
+    font-size: 13px;
+  }
+  #agents .folded-labels .labels {
+    margin-left: 0;
+  }
+  .folded-when {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 8px 1.4ch 0;
+    border-left: 1px solid var(--hdr-sep);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .folded-more {
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    border-left: 1px solid var(--hdr-sep);
+  }
+  .folded-more.no-more {
+    border-left-color: transparent;
+  }
+  .folded-more .workspace-more {
+    width: 100%;
+    height: 100%;
+    padding: 7px 0 0;
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .folded-more .workspace-more:hover {
+    background: var(--sel);
+  }
+  .folded-more .workspace-more[aria-expanded="true"] {
+    background: var(--sel);
+    box-shadow: inset 0 -2px 0 var(--text);
+  }
   tr.group td > .ws-line,
   tr.group .error {
     padding-bottom: 6px;
+  }
+  /* In compact mode, every workspace heading (folded or expanded) stays one line. */
+  :scope.compact .folded-line2,
+  :scope.compact tr.group td > .ws-line {
+    display: none;
+  }
+  :scope.compact .folded-head .folded-main {
+    padding-block: 5px;
+  }
+  :scope.compact .folded-when {
+    align-items: center;
+    padding-block: 0;
+  }
+  :scope.compact .folded-more .workspace-more {
+    align-items: center;
+    padding-top: 0;
   }
   @container (max-width: 1050px) {
     .heading .counts,
     .heading .when {
       display: none;
+    }
+    .folded-head {
+      grid-template-columns: minmax(0, 1fr) 4.2ch;
+    }
+    .folded-main {
+      padding-right: 1ch;
+    }
+    .folded-line1 .group-toggle {
+      padding-left: 1.5ch;
+    }
+    .folded-line2 {
+      padding-left: calc(1.5ch + 14px + 0.9ch);
+    }
+  }
+  @media (pointer: coarse) {
+    @container (max-width: 1050px) {
+      .folded-head {
+        grid-template-columns: minmax(0, 1fr) 44px;
+      }
     }
   }
   /*
@@ -587,6 +767,12 @@
     }
     .heading .segment {
       height: 30px;
+    }
+    .folded-head .segment {
+      height: auto;
+    }
+    .folded-more .workspace-more {
+      height: 100%;
     }
     .heading .group-toggle {
       padding-left: 1.5ch;
@@ -904,6 +1090,17 @@
     }
     #agents .mode-line.heading .workspace-more {
       min-width: 44px;
+      justify-content: center;
+    }
+    #agents .folded-head {
+      grid-template-columns: minmax(0, 1fr) 44px;
+    }
+    #agents .folded-more .workspace-more {
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      padding: 0;
+      align-items: center;
       justify-content: center;
     }
     #agents .error .button {

@@ -41,11 +41,11 @@ test("GET names each routine's machine by its label, and an action reads them ag
   routines = new Routines(store, targets, fixtureRoutinesBackend());
   const res = await routines.respond(new Request("http://127.0.0.1/"));
   const json = (await res.json()) as RoutinesJson;
-  expect(json.routines.length).toBe(9);
+  expect(json.routines.length).toBe(10);
   expect(new Set(json.routines.map((r) => r.machine))).toEqual(
     new Set(["storm"]),
   );
-  expect(sent.at(-1)?.routines.length).toBe(9);
+  expect(sent.at(-1)?.routines.length).toBe(10);
 
   const params = { machine: "storm", name: "mail-filer", action: "trial" };
   const after = (await (
@@ -80,7 +80,7 @@ test("an action reads only its machine again, so a machine that hangs does not h
   const res = await routines.act(post("storm/mail-filer/run", {}), params);
   const json = (await res.json()) as RoutinesJson;
   // agent-1 hangs, and keeps the routine of its last read.
-  expect(json.routines.length).toBe(10);
+  expect(json.routines.length).toBe(11);
   expect(json.routines.find((r) => r.name === "far")?.machine).toBe("agent-1");
   expect(
     json.routines.find((r) => r.name === "mail-filer")?.log.at(-1),
@@ -247,6 +247,49 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   ).json()) as RoutinesJson & { keeper: string };
   expect(started.keeper).toBe("tax-papers-keeper");
   expect(started.routines.some((r) => r.name === "tax-papers")).toBe(true);
+  // With a schedule, ama makes the routine from its task, without a keeper.
+  const brief = { sandbox: true, schedule: "1d", task: "Sum up Hacker News." };
+  for (const bad of [
+    { ...brief, task: null },
+    { ...brief, schedule: 5 },
+    { ...brief, domains: ["*.ycombinator.com"] },
+    { ...brief, domains: ["x.org"], sandbox: false },
+    { ...brief, model: "son net" },
+    { ...brief, late: "2 h" },
+    { ...brief, trial: "no" },
+    { ...brief, limits: { "runs-per-day": 0 } },
+    { ...brief, limits: { "runs-per-day": null } },
+    { ...brief, limits: { "runs-a-day": 24 } },
+    { sandbox: true, by: "2026-12-12 18:00" },
+  ])
+    expect(await status("storm/hn-brief/start", bad)).toBe(400);
+  const made = (await (
+    await act("storm/hn-brief/start", {
+      ...brief,
+      domains: ["news.ycombinator.com"],
+      trial: false,
+      profile: null,
+      model: "haiku",
+      limits: { "runs-per-day": 24, "dollars-per-week": 20 },
+    })
+  ).json()) as RoutinesJson & { keeper: string | null };
+  expect(made.keeper).toBeNull();
+  // Anything but a time is cron lines; a deadline alone is a reminder.
+  expect(
+    await status("storm/am-brief/start", {
+      sandbox: true,
+      task: "Sum up the night.",
+      schedule: "0 7 * * 1-5; 0 9 * * 0,6",
+      late: "2h",
+    }),
+  ).toBe(200);
+  expect(
+    await status("storm/dentist/start", {
+      sandbox: true,
+      task: "Remind me of the dentist.",
+      by: "2026-12-12 18:00",
+    }),
+  ).toBe(200);
 
   // A correction to a new agent needs its profile (D19).
   const correction = { run: 30, line: "Kfz letters go to Auto/Versicherung" };
@@ -300,6 +343,30 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
   expect(
     after.routines.find((r) => r.name === "mail-filer")?.settings?.may.run,
   ).toEqual([]);
+  // A rule that Robert types goes into may.run, and needs one line.
+  expect(await status("storm/mail-filer/may", { rule: "a\nb" })).toBe(400);
+  expect(await status("storm/mail-filer/may", { rule: "git log *" })).toBe(200);
+  // A change of the settings names settings only, each of its kind.
+  expect(await status("storm/mail-filer/set", { model: "opus" })).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", { change: { color: "red" } }),
+  ).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", { change: { every: "1h" } }),
+  ).toBe(400);
+  expect(
+    await status("storm/mail-filer/set", {
+      change: { limits: { "runs-per-day": 0 } },
+    }),
+  ).toBe(400);
+  const set = (await (
+    await act("storm/mail-filer/set", {
+      change: { every: "1h", cron: [], model: "opus" },
+    })
+  ).json()) as RoutinesJson;
+  expect(set.routines.find((r) => r.name === "mail-filer")?.form).toMatchObject(
+    { every: "1h", model: "opus", effort: "low" },
+  );
   expect(await status("storm/infra-guard/mark", { key: "restart-proxy" })).toBe(
     400,
   );
@@ -310,7 +377,67 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     marked.routines.find((r) => r.name === "infra-guard")?.unknown,
   ).toEqual([]);
   expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
-    ["start", "tax-papers", false],
+    ["start", "tax-papers", { sandbox: false, task: null, schedule: null }],
+    [
+      "start",
+      "hn-brief",
+      {
+        sandbox: true,
+        task: "Sum up Hacker News.",
+        schedule: {
+          every: "1d",
+          cron: [],
+          late: null,
+          by: null,
+          domains: ["news.ycombinator.com"],
+          trial: false,
+          profile: null,
+          model: "haiku",
+          effort: null,
+          limits: { "runs-per-day": 24, "dollars-per-week": 20 },
+        },
+      },
+    ],
+    [
+      "start",
+      "am-brief",
+      {
+        sandbox: true,
+        task: "Sum up the night.",
+        schedule: {
+          every: null,
+          cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+          late: "2h",
+          by: null,
+          domains: [],
+          trial: true,
+          profile: null,
+          model: null,
+          effort: null,
+          limits: {},
+        },
+      },
+    ],
+    [
+      "start",
+      "dentist",
+      {
+        sandbox: true,
+        task: "Remind me of the dentist.",
+        schedule: {
+          every: null,
+          cron: [],
+          late: null,
+          by: "2026-12-12 18:00",
+          domains: [],
+          trial: true,
+          profile: null,
+          model: null,
+          effort: null,
+          limits: {},
+        },
+      },
+    ],
     ["keeper", "photo-sorter"],
     [
       "correct",
@@ -323,6 +450,8 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     ["undo", "mail-filer", "4c1d7b2"],
     ["allow", "bike-watch", "bike-watch-r7", "call-1"],
     ["disallow", "mail-filer", "notmuch search *"],
+    ["may", "mail-filer", "git log *"],
+    ["set", "mail-filer", { every: "1h", cron: [], model: "opus" }],
     ["mark", "infra-guard", "restart-proxy", false],
   ]);
 
@@ -422,9 +551,31 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.approver(remote, "a", { model: "opus", effort: "high" });
   await backend.approver(remote, "a", null);
   await backend.read(remote, "a", 7);
-  expect(await backend.start(remote, "a", false)).toEqual({
-    keeper: "a-keeper",
-  });
+  expect(
+    await backend.start(remote, "a", {
+      sandbox: false,
+      task: "Watch my mail.",
+      schedule: null,
+    }),
+  ).toEqual({ keeper: "a-keeper" });
+  expect(
+    await backend.start(remote, "c", {
+      sandbox: true,
+      task: "Sum up Hacker News.",
+      schedule: {
+        every: null,
+        cron: ["0 7 * * 1-5"],
+        late: "2h",
+        by: null,
+        domains: ["news.ycombinator.com", "hn.algolia.com"],
+        trial: false,
+        profile: "meta",
+        model: "haiku",
+        effort: null,
+        limits: { "runs-per-day": 24, "dollars-per-run": 0.5 },
+      },
+    }),
+  ).toEqual({ keeper: null });
   expect(await backend.keeper(remote, "a")).toEqual({ keeper: "a-keeper" });
   await backend.correct(remote, "a", {
     run: 3,
@@ -441,6 +592,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
   await backend.answer(remote, "a", "r3-17", false);
   await backend.allow(remote, "a", "a-r3", "call-1");
   await backend.disallow(remote, "a", "git log *");
+  await backend.may(remote, "a", "git log *");
+  await backend.set(remote, "a", { task: "Look; then tell.", model: null });
   await backend.mark(remote, "a", "mail-7", false);
   expect(await backend.event(remote, "a", "msg 1; rm")).toEqual({
     id: "msg 1; rm",
@@ -457,7 +610,8 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "approver", "a", "opus", "high"],
     ["routine", "approver", "a", "none"],
     ["routine", "read", "a", "--until", "7"],
-    ["routine", "create", "a", "--no-sandbox", "--format", "json"],
+    ["routine", "create", "a", "--stdin", "--format", "json"],
+    ["routine", "create", "c", "--stdin"],
     ["routine", "keeper", "a", "--format", "json"],
     ["routine", "correct", "a", "3", "--to", "run", "-"],
     [
@@ -478,12 +632,33 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     ["routine", "reject", "a", "r3-17"],
     ["routine", "allow", "a-r3", "--request", "call-1"],
     ["routine", "disallow", "a", "-"],
+    ["routine", "may", "a", "-"],
+    ["routine", "set", "a"],
     ["routine", "mark", "a", "mail-7", "not-done"],
     ["routine", "show", "a", "--event", "-"],
     ["routine", "show", "a", "--commit", "4c1d7b2"],
   ]);
   // Robert's text goes on stdin, never as words that a shell parses.
-  expect(stdins).toEqual(["it is; wrong", "again", "git log *", "msg 1; rm"]);
+  expect(stdins).toEqual([
+    JSON.stringify({ "no-sandbox": true, task: "Watch my mail." }),
+    JSON.stringify({
+      task: "Sum up Hacker News.",
+      cron: ["0 7 * * 1-5"],
+      late: "2h",
+      domains: "news.ycombinator.com,hn.algolia.com",
+      "no-trial": true,
+      profile: "meta",
+      model: "haiku",
+      "runs-per-day": "24",
+      "dollars-per-run": "0.5",
+    }),
+    "it is; wrong",
+    "again",
+    "git log *",
+    "git log *",
+    JSON.stringify({ task: "Look; then tell.", model: null }),
+    "msg 1; rm",
+  ]);
 
   routines = new Routines(store, [remote], backend);
   const before = Date.now();

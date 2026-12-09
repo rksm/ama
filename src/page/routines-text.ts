@@ -15,6 +15,7 @@ import {
   type QuietDay,
   quietDays,
   type RoutineRun,
+  type RoutineSettings,
   type RoutineView,
   routineKey,
   runMachine,
@@ -73,6 +74,8 @@ export function batchNote(view: RoutineView, now: number): string | null {
   const first = r?.waiting[0];
   const batch = view.settings?.gate.batch ?? 0;
   if (view.state !== "on" || !r || r.openRun !== null || !first) return null;
+  // No batch holds a deadline's event (tick.ts, whyWait).
+  if (r.waiting.some((e) => e.source === "deadline")) return null;
   const until = first.at + batch;
   if (until <= now) return null;
   const n = r.waiting.length;
@@ -144,11 +147,80 @@ export function dayTitle(day: string, now: number): string {
   return name;
 }
 
+/**
+ * When a routine checks: "every 5 min", its first cron line and how many
+ * more it has, or "pushed events". A view from a machine whose ama
+ * predates `cron` has none.
+ */
+export function schedule(s: RoutineSettings): string {
+  if (s.every !== null) return `every ${span(s.every)}`;
+  const [first, ...more] = s.cron ?? [];
+  if (first === undefined) return "pushed events";
+  return `cron ${first}${more.length ? ` +${more.length}` : ""}`;
+}
+
+/** The next cron times of a routine in its zone, such as "Wed 9 Dec 07:00, Thu 07:00 (Europe/Berlin)", or "". */
+export function nextTimes(view: RoutineView): string {
+  const s = view.schedule;
+  if (!s?.next.length) return "";
+  let day = "";
+  const times = s.next.map((at) => {
+    const [date, time] = zonedTime(at, s.zone);
+    // The day once, then only the clock on that day.
+    const shown = date === day ? time : `${date} ${time}`;
+    day = date;
+    return shown;
+  });
+  return `${times.join(", ")} (${s.zone})`;
+}
+
+/**
+ * Whether a routine is a one-time reminder (S14): a once routine with only
+ * by:, without a schedule, a watch script, or a listener, the files that
+ * files.ts names WATCH and LISTEN.
+ */
+export function isReminder(view: RoutineView): boolean {
+  const s = view.settings;
+  return (
+    s?.once === true &&
+    s.every === null &&
+    !s.cron &&
+    !view.files.some((f) => /\/(watch|listen)$/.test(f))
+  );
+}
+
+/** A once routine's deadline in its zone, such as "Sat 12 Dec 18:00 (Europe/Berlin)", or "". */
+export function byText(view: RoutineView): string {
+  const by = view.settings?.by;
+  const zone = view.schedule?.zone;
+  if (by == null || !zone) return "";
+  return `${zonedTime(by, zone).join(" ")} (${zone})`;
+}
+
+/** A time's day and clock in a zone, such as ["Wed 9 Dec", "07:00"]. */
+function zonedTime(at: number, zone: string): [string, string] {
+  const [date = "", time = ""] = new Date(at)
+    .toLocaleString("en-GB", {
+      timeZone: zone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+    .split(", ");
+  return [date, time];
+}
+
 /** What starts a routine's checks, such as "every 5 min · triage · batch 15 min". */
 export function trigger(view: RoutineView): string {
   const s = view.settings;
   if (!s) return "ROUTINE.md does not parse";
-  const parts = [s.every === null ? "pushed events" : `every ${span(s.every)}`];
+  if (isReminder(view))
+    return byText(view) ? `reminder at ${byText(view)}` : "one-time reminder";
+  const parts = [schedule(s)];
+  // by goes with once only (files.ts).
+  if (s.once) parts.push(byText(view) ? `once by ${byText(view)}` : "once");
   if (s.gate.triage) parts.push("triage");
   if (s.gate.batch) parts.push(`batch ${span(s.gate.batch)}`);
   return parts.join(" · ");
@@ -297,6 +369,7 @@ const unknownNote = (unpriced: string[]) =>
 export function next(view: RoutineView, now: number): string {
   const r = view.record;
   if (!r) return "off";
+  if (r.ended) return "ended";
   if (isPaused(r, now))
     return r.paused?.until == null
       ? "paused"
@@ -305,9 +378,15 @@ export function next(view: RoutineView, now: number): string {
     return r.silent?.until == null
       ? "silent"
       : `silent to ${clock(r.silent.until, now)}`;
-  // A routine without `every` has no next check (nextCheck null).
-  if (r.nextCheck === null || !view.settings || view.settings.every === null)
-    return "on events";
+  // A routine without `every` or `cron` has no next check (nextCheck null).
+  if (
+    r.nextCheck === null ||
+    !view.settings ||
+    (view.settings.every === null && !view.settings.cron)
+  )
+    return view.settings?.by != null
+      ? `deadline ${clock(view.settings.by, now)}`
+      : "on events";
   if (view.state === "late") return `due ${clock(r.nextCheck, now)}`;
   return clock(Math.max(r.nextCheck, now), now);
 }
@@ -531,4 +610,68 @@ export function runOf(
     if (run) return { view, run };
   }
   return undefined;
+}
+
+/** How often a time between runs, such as 1h, is due in a day, or null for cron lines, whose count the machine knows. */
+export function dueEachDay(schedule: string): number | null {
+  const [, n, unit] = /^(\d+)([smhd])$/.exec(schedule.trim()) ?? [];
+  const units: Record<string, number> = {
+    s: 1000,
+    m: 60_000,
+    h: 3_600_000,
+    d: DAY,
+  };
+  const ms = Number(n) * (units[unit ?? ""] ?? 0);
+  return ms > 0 ? Math.ceil(DAY / ms) : null;
+}
+
+/** What "Start routine" holds, as its fields have it. */
+export interface StartForm {
+  machine: string;
+  name: string;
+  /** From a schedule and the task, or with a keeper. */
+  way: "schedule" | "keeper";
+  schedule: string;
+  by: string;
+  /** The runs' profile as the form names it, such as "codex". */
+  profile: string;
+  model: string;
+  effort: string;
+  sandbox: boolean;
+  /** The hosts that its sandboxed runs reach. */
+  hosts: string[];
+  trial: boolean;
+  /** The four limits as typed: runs a day, dollars a week, dollars a run, minutes a run. */
+  limits: [string, string, string, string];
+}
+
+/**
+ * What Start does with the form, in a sentence or two: the form reads it
+ * back above its buttons, so that nothing about the new routine is news
+ * after the start. For a form that lacks something, it says what.
+ */
+export function startReadback(form: StartForm): string {
+  const name = form.name || "The routine";
+  if (form.way === "keeper")
+    return `${name}'s keeper starts on ${form.machine} and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.`;
+  if (!form.schedule && !form.by)
+    return 'Give a schedule, or a date and time under "Once, by".';
+  const cron = form.schedule && dueEachDay(form.schedule) === null;
+  const when = !form.schedule
+    ? `once, at ${form.by}`
+    : `${cron ? `at the cron times ${form.schedule}` : `every ${form.schedule}`}${form.by ? `, until its first run that is not quiet or ${form.by}` : ""}`;
+  const on = [
+    form.profile,
+    form.model && `with ${form.model}`,
+    form.effort && `at ${form.effort} effort`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const reach = !form.sandbox
+    ? "outside the sandbox with all your rights"
+    : form.hosts.length
+      ? `in the sandbox, reaching ${form.hosts.join(" and ")}`
+      : "in the sandbox, reaching no host";
+  const [runs, week, run, minutes] = form.limits;
+  return `${name} runs ${when} on ${form.machine}. Each run is on ${on}, ${reach}${form.trial ? ", and on trial" : ""}. Its limits: ${runs} runs a day, $${week} a week, and $${run} or ${minutes} minutes a run.`;
 }

@@ -17,7 +17,7 @@ Your folder is the routine's folder in the machine's repo of routines. Its name 
 4. Rehearse with `ama routine rehearse NAME`, which takes your working folder as it is. Show Robert the result in a few lines: the funnel, the events that would wake a run, and the cost. Fix the scripts or the triage until he agrees with each wake.
 5. Propose the routine's lines for `SANDBOX.yaml`, if it needs any.
 6. Propose the limits from the rehearsal's numbers, ask Robert, and write them into `ROUTINE.md` once he agrees. Before your first commit, he has seen the rehearsal's result and the limits.
-7. Save your lessons (see "Lessons for later keepers"), commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him that on trial, a run asks him before each command outside its folder, a read too.
+7. Save your lessons (see "Lessons for later keepers"), commit, and tell Robert that the routine is ready. He turns it on, on trial, on the Routines page: `P` on its row of the Ledger, or the button "turn on" of the opened routine. Do not turn it on yourself. Tell him which commands and files `may` lets a run use without a question: they hold from the first run on, also on trial. On Claude Code a run asks him before every other command, a read outside its folder too.
 
 While you are open, the routine starts no run by itself, since your edits would count as a run's. So close yourself (skill `close`) when your work is done and Robert agrees, also after a correction. "Talk to it" on the routine's page resumes you.
 
@@ -69,6 +69,11 @@ Robert can put a routine into two quiet states (both ended with `ama routine res
 ```yaml
 ---
 every: 5m              # how often the watch script runs; leave it out for a routine with only a listener
+# cron: 0 7 * * 1-5    # or clock times instead of every: one cron line or a list
+# tz: Europe/Berlin    # the zone of cron and of the digest's time; the machine's when left out
+# late: 2h             # with cron only: how late a missed cron time may still run
+# once: true           # a once routine: it ends after a run that is not quiet
+# by: 2026-12-12 18:00 # with once only, and required there: its deadline, in tz
 gate:
   triage:              # optional: one call of a cheap model per event
     ask: Does this mail carry a document worth keeping?
@@ -96,6 +101,10 @@ What a run does, in plain words: what it looks at, what it does, and when it ask
 ```
 
 A run's `ama routine tell` text may hold headings, `[title](https://…)` links, bold, italic, and code, which Robert's phone shows formatted (the routine skill lists them). When the instructions ask a run for a summary, say how it should look, such as one `##` heading per person and a link with a title per item. A run tells through a file: it writes the text into `notes/` and runs `ama routine tell KEY --file notes/FILE`, which takes the file. Write instructions that tell this way, and never with the text in quotes on the command line: the harness asks Robert before a command whose quoted text has a line that starts with `#`, and the run waits for him.
+
+A routine checks by `every:` or by `cron:`, never both. `cron:` takes 5-field lines, such as `0 7 * * 1-5` for weekdays at 7:00, `@daily`, or names such as `MON-FRI`; quote a line that starts with `*`, such as `"*/15 * * * *"`, since YAML reads a bare `*` as an alias. With several lines, the routine checks at each line's times. A cron time runs when the tick reaches it within 5 minutes. When the machine was off or the routine paused at the time, it runs later only within `late:`, and of several missed times only the newest runs. Without `late:`, a missed time does not run. `every:` runs one check after a time off, so `late:` beside it is an error. Use `cron:` when the time of day matters, such as a morning summary, and `every:` when only the pace does.
+
+A once routine (`once: true`) waits for one thing, such as a parcel or a reply. It checks as any routine does, and ends after a run whose verdict is not `quiet`: a `quiet` run means a false alarm, and it waits on. At `by:` a routine that has not ended gets one last run with a `deadline` event, which ends it whatever its verdict. A once routine with only `by:`, without a watch script, a listener, or a schedule, is a one-time reminder. An ended routine stays listed until Robert removes it, and turns on again with a new `by:` in the future. Write its instructions for both kinds of run: the event that it waits for, and the deadline.
 
 When you pick a `batch`, tell Robert what it means: the first event of each batch waits that long for its run, also the first one after he turns the routine on.
 

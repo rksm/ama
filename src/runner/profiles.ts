@@ -4,6 +4,7 @@
 
 import { join } from "node:path";
 import { isMetaProfile, META_PROFILE } from "../shared/meta.ts";
+import { LEAN_PROFILES } from "../view/routines.ts";
 import { CLAUDE_MODE_ASKS_NOTHING, CLAUDE_MODES } from "./claude.ts";
 import { CODEX_ASKS_NOTHING, CODEX_MODES } from "./codex.ts";
 import { usesOmniSession } from "./omnisession.ts";
@@ -50,33 +51,66 @@ export const DEFAULT_PROFILES: Record<string, ProfileConfig> = {
  */
 export const ROUTINE_PROFILE = "routine";
 
-/** The profiles with the lean one under them, which config.yaml's go over. */
+/**
+ * The lean profiles (LEAN_PROFILES): the mode of each, the variable that
+ * moves its harness's config folder, and the folder's name in ama's state
+ * folder. Codex's asks nothing, as the profile codex: only Claude Code
+ * takes a routine's rules (sandbox.ts, runStart), so its mode that asks
+ * would ask about every command.
+ */
+const LEAN: Record<
+  keyof typeof LEAN_PROFILES,
+  { mode: string; variable: string; dir: string }
+> = {
+  routine: {
+    mode: "default",
+    variable: "CLAUDE_CONFIG_DIR",
+    dir: "routine-claude",
+  },
+  "routine-codex": {
+    mode: CODEX_ASKS_NOTHING,
+    variable: "CODEX_HOME",
+    dir: "routine-codex",
+  },
+};
+
+/** The lean profiles' config folders' names in ama's state folder, by harness. */
+export const ROUTINE_DIRS = {
+  claude: LEAN.routine.dir,
+  codex: LEAN["routine-codex"].dir,
+};
+
+/** The profiles with the lean ones under them, which config.yaml's go over. */
 export function withRoutineProfile(
   profiles: Record<string, ProfileConfig>,
 ): Record<string, ProfileConfig> {
-  return { [ROUTINE_PROFILE]: harness("claude", "default"), ...profiles };
+  const lean = Object.entries(LEAN_PROFILES).map(([name, of]) => [
+    name,
+    harness(of, LEAN[name as keyof typeof LEAN].mode),
+  ]);
+  return { ...Object.fromEntries(lean), ...profiles };
 }
 
 /**
- * The lean profile's own config folder on this machine, in ama's state
- * folder, unless the profile names one. Its Claude Code then reads none of
- * Robert's settings, CLAUDE.md, skills, plugins, hooks, or MCP servers, but
- * still gets ama's skills, which the adapter passes as a plugin, and the
- * proxy's login, which the `claude` wrapper sets. Step 0's trial: 19,352
- * input tokens for a wake against 24,861 with his whole setup.
+ * A lean profile's own config folder on this machine, in ama's state
+ * folder, with the variable that names it to the harness, unless the
+ * profile sets that variable. Its harness then reads none of Robert's
+ * settings, instructions, skills, plugins, hooks, or MCP servers, but still
+ * gets ama's skills, which the adapter passes, and the proxy's login, which
+ * the harness's wrapper sets. Step 0's trial with Claude Code: 19,352 input
+ * tokens for a wake against 24,861 with his whole setup.
  */
 export function routineConfigDir(
   harness: Harness,
   profile: { name: string; env: Record<string, string> },
   environment: Env,
-): string | null {
-  const lean = profile.name === ROUTINE_PROFILE && harness === "claude";
-  if (!lean || profile.env.CLAUDE_CONFIG_DIR) return null;
-  return join(stateDir(environment), ROUTINE_CLAUDE_DIR);
+): { variable: string; dir: string } | null {
+  if (!Object.hasOwn(LEAN, profile.name)) return null;
+  const name = profile.name as keyof typeof LEAN;
+  const { variable, dir } = LEAN[name];
+  if (LEAN_PROFILES[name] !== harness || profile.env[variable]) return null;
+  return { variable, dir: join(stateDir(environment), dir) };
 }
-
-/** The lean profile's config folder's name in ama's state folder. */
-export const ROUTINE_CLAUDE_DIR = "routine-claude";
 
 /**
  * Each harness's permission modes, and the one that asks nothing. Pi,

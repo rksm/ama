@@ -12,11 +12,13 @@ import {
 } from "../../view/fixtures/routines.ts";
 import { fixtureRoutineStats } from "../../view/fixtures/stats-routines.ts";
 import {
+  formChanges,
   type LogEntry,
   type RemovedRoutine,
   type RoutineView,
   routineApprover,
   routineState,
+  withChange,
   type YouAction,
 } from "../../view/routines.ts";
 import type { Target } from "../machine.ts";
@@ -250,12 +252,12 @@ export function fixtureRoutinesBackend(
     // The actions beyond the record's switches: each writes
     // down what the page sent, and changes the fixtures as little as a
     // check needs.
-    start: async (target, name, sandbox) => {
-      sent.push({ action: "start", name, args: [sandbox] });
+    start: async (target, name, routine) => {
+      sent.push({ action: "start", name, args: [routine] });
       const off = views.find((v) => !v.record);
       if (target.id !== first || !off) throw new Error("no machine for it");
       views.push({ ...structuredClone(off), name, folder: `${name}/` });
-      return { keeper: `${name}-keeper` };
+      return { keeper: routine.schedule ? null : `${name}-keeper` };
     },
     keeper: async (target, name) => {
       sent.push({ action: "keeper", name, args: [] });
@@ -284,6 +286,42 @@ export function fixtureRoutinesBackend(
       if (!may?.run.includes(rule))
         throw new Error(`may.run of ${name} has no ${JSON.stringify(rule)}`);
       may.run = may.run.filter((r) => r !== rule);
+    },
+    may: async (target, name, rule) => {
+      sent.push({ action: "may", name, args: [rule] });
+      const may = find(target, name).settings?.may;
+      if (!may) throw new Error(`${name}'s ROUTINE.md does not parse`);
+      if (may.run.includes(rule))
+        throw new Error(
+          `may.run of ${name} has ${JSON.stringify(rule)} already`,
+        );
+      may.run = [...may.run, rule];
+    },
+    // As the machine: the form takes the change, and the log book its text.
+    set: async (target, name, change) => {
+      sent.push({ action: "set", name, args: [change] });
+      const view = find(target, name, true);
+      if (!view.form) throw new Error(`${name}'s ROUTINE.md does not parse`);
+      const before = view.form;
+      view.form = withChange(before, change);
+      view.sandbox = {
+        ...view.sandbox,
+        sandbox: view.form.sandbox,
+        domains: view.form.domains,
+      };
+      view.log = [
+        ...view.log,
+        {
+          at: Date.now(),
+          routine: name,
+          kind: "change",
+          by: "you",
+          run: null,
+          files: ["ROUTINE.md"],
+          commit: "5e77125",
+          text: formChanges(before, view.form).join(", "),
+        },
+      ];
     },
     rename: async (target, name, to) => {
       sent.push({ action: "rename", name, args: [to] });

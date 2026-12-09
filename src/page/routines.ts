@@ -52,7 +52,7 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
-import { renameRoutine } from "./routines-forms.ts";
+import { changeRoutine, renameRoutine } from "./routines-forms.ts";
 import { type LogBook, routinesPage } from "./routines-log.ts";
 import {
   batchNote,
@@ -123,7 +123,7 @@ const MARKUP = `
 /** A routine's state as a badge, with the trial's mark beside it (D26, P14). Each state's color is a class in routines.css. */
 export function stateBadge(view: RoutineView): string {
   const trial = view.record?.trial
-    ? `<span class="trial" title="On trial: quiet runs show in the log book, and every outside action asks">trial</span>`
+    ? `<span class="trial" title="On trial: quiet runs show in the log book too">trial</span>`
     : "";
   const soft = view.record?.soft
     ? `<span class="soft" title="Soft limits: past its runs per day, dollars per week, or share, its runs go on, and you hear of it">soft</span>`
@@ -142,6 +142,8 @@ function note(view: RoutineView): string {
   const r = view.record;
   if (view.error) return `<span class="bad">${esc(view.error)}</span>`;
   if (!r) return "off: P turns it on once its keeper is done";
+  if (r.ended)
+    return `ended: ${esc(r.ended.reason)} · ${r.openRun !== null ? `run ${r.openRun}, a correction, is open` : "P turns it on again with a new by:"}`;
   if (view.state === "silent") {
     const running = r.openRun !== null ? ` · run ${r.openRun} finishing` : "";
     const broken = r.broken ? ` · broken: ${r.broken.reason}` : "";
@@ -311,6 +313,7 @@ export function openRoutines(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "change-routine": withRoutine((view) => changeRoutine(view, signal)),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
       ),

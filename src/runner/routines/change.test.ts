@@ -271,6 +271,22 @@ test("disallow commits from HEAD, and refuses a folder's ROUTINE.md that cannot 
   expect((await log()).at(-1)).toMatchObject({ kind: "change", by: "you" });
 });
 
+test("may with a rule puts it into may.run with its day, once, and a rule needs one line", async () => {
+  const may = (...rule: string[]) =>
+    routineCommand(["may", "bike-watch", ...rule], m.env);
+  expect(await may("git log *")).toBe(0);
+  const day = new Date().toISOString().slice(0, 10);
+  expect(
+    await git(m.repo, ["show", "HEAD:bike-watch/ROUTINE.md"], m.env),
+  ).toContain(`may:\n  run:\n    - "git log *"  # allowed ${day}\n`);
+  expect((await log()).at(-1)).toMatchObject({ kind: "change", by: "you" });
+  // The rule holds already, and a rule of two lines is none.
+  expect(await may("git log *")).toBe(1);
+  expect(await may("a\nb")).toBe(2);
+  // Without a rule, the command prints the list.
+  expect(await may()).toBe(0);
+});
+
 test("an approved change commits the diff's text, not the folder's file, and an edit there stays", async () => {
   const yes = approver({ yes: true, reason: "ok" });
   await takeChange(ctx(), 1, request());

@@ -62,8 +62,8 @@ export async function harnessSetup(options: {
   // Here, where every start, resume, and switch of the harness meets.
   const lean = routineConfigDir(harness, profile, unitEnv);
   if (lean) {
-    await mkdir(lean, { recursive: true });
-    env.CLAUDE_CONFIG_DIR = lean;
+    await mkdir(lean.dir, { recursive: true });
+    env[lean.variable] = lean.dir;
   }
   return { command, env };
 }

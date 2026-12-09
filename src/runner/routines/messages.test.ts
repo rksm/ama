@@ -382,6 +382,42 @@ test("the digest: once a day at its time, with what each routine did, what waits
   expect(sent).toHaveLength(1);
 });
 
+test("the digest goes at a routine's digest time in its tz", async () => {
+  const before = process.env.TZ;
+  process.env.TZ = "Europe/Berlin";
+  try {
+    // 16:00 in Tokyo is 08:00 in Berlin in December.
+    await setTell("tell: digest 16:00\ntz: Asia/Tokyo");
+    const at = (iso: string) => Date.parse(iso);
+    await tellRobert(
+      ctx,
+      { why: "tell", text: "found one", run: 1 },
+      post(),
+      at("2026-12-08T05:00:00Z"),
+    );
+    await sendDigest(m, post(), at("2026-12-08T06:59:00Z"));
+    expect(sent).toEqual([]);
+    await sendDigest(m, post(), at("2026-12-08T07:00:00Z"));
+    expect(sent).toHaveLength(1);
+    // On 2027-03-28, 18:00 in New York falls on none of Berlin's 23 hours,
+    // and the digest waits for the next day, not for 18:00 in Berlin.
+    await setTell("tell: digest 18:00\ntz: America/New_York");
+    await tellRobert(
+      ctx,
+      { why: "tell", text: "found another", run: 2 },
+      post(),
+      at("2027-03-28T05:00:00Z"),
+    );
+    await sendDigest(m, post(), at("2027-03-28T21:00:00Z"));
+    expect(sent).toHaveLength(1);
+    await sendDigest(m, post(), at("2027-03-28T22:00:00Z"));
+    expect(sent).toHaveLength(2);
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+});
+
 test("the tick tells an urgent event at once, before the triage, and once also when the next tick sees it again", async () => {
   await setTell(
     "every: 5m\ngate:\n  triage:\n    ask: Is it my bike?\n    wake-on: [mine]",

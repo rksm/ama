@@ -498,6 +498,19 @@ routines:
     profile: null
     model: null
     effort: null
+  # What a routine starts with that ama makes from a schedule and a task,
+  # without a keeper ("Start routine" with a schedule, ama routine create
+  # --every): its runs' model and effort, where null keeps the profile's
+  # own, and its four limits, which its ROUTINE.md then holds. A flag of the
+  # command wins over the model and the effort. A schedule that is due more
+  # often than runs-per-day is refused: such a routine needs a watch script.
+  new:
+    model: sonnet
+    effort: low
+    runs-per-day: 12
+    dollars-per-week: 5
+    dollars-per-run: 0.25
+    max-minutes: 10
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model
@@ -892,6 +905,7 @@ keys:
     merge: [C-c C-c]
     cancel-merge: [C-c C-k]
     next-merge-way: [C-c C-t]
+    cancel-wait: [C-c w]
     pin-block: [C-x r m]
     pin-box: [C-x r b]
     next-pin: [C-x r n]
@@ -955,6 +969,7 @@ keys:
     pick-approver: []
     clear-approver: []
     talk-to-keeper: [K]
+    change-routine: [e]
     rename-routine: []
     move-routine: []
     remove-routine: []

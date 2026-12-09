@@ -23,7 +23,7 @@ function routine(
   };
 }
 
-/** What each run on Claude Code does without a question, also on trial. */
+/** What each run on Claude Code does without a question. */
 const ownFiles = [
   `Edit(/${folder}/ROUTINE.md)`,
   `Edit(/${folder}/memory.md)`,
@@ -38,7 +38,6 @@ test("the default sandbox opens only the run's own places, in the mode that asks
     place,
     DEFAULT_SANDBOX,
     routine({}, 0.5),
-    false,
     "claude",
   );
   expect(permissionMode).toBe("default");
@@ -74,13 +73,7 @@ test("the default sandbox opens only the run's own places, in the mode that asks
 });
 
 test("the folder's names at the start and the names a harness loads are closed", () => {
-  const { guard } = runStart(
-    place,
-    DEFAULT_SANDBOX,
-    routine(),
-    false,
-    "claude",
-  );
+  const { guard } = runStart(place, DEFAULT_SANDBOX, routine(), "claude");
   const closed = guard?.sandbox?.filesystem?.denyWrite ?? [];
   // What exists, what the tick runs, git, and what direnv and each harness
   // load; not ROUTINE.md, memory.md, and notes/.
@@ -118,7 +111,6 @@ test("the entry's folders and domains open, with ~ as the home folder", () => {
     place,
     { sandbox: true, write: ["~/Documents", "/srv/x"], domains: ["a.com"] },
     routine(),
-    false,
     "claude",
   );
   expect(guard?.sandbox?.filesystem?.allowWrite).toEqual([
@@ -136,13 +128,12 @@ test("the entry's folders and domains open, with ~ as the home folder", () => {
       place,
       { ...DEFAULT_SANDBOX, write: ["Documents"] },
       routine(),
-      false,
       "claude",
     ),
   ).toThrow("no absolute path");
 });
 
-test("may's commands and files go without a question, but not on trial (P10, P5)", () => {
+test("may's commands and files go without a question (P10)", () => {
   const entry = {
     sandbox: true,
     write: ["~/Documents"],
@@ -152,7 +143,7 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
     write: ["~/Documents/bills/**", "~/Documents/todo.md"],
     run: ["date", "git log *"],
   });
-  const { guard } = runStart(place, entry, may, false, "claude");
+  const { guard } = runStart(place, entry, may, "claude");
   expect(guard?.settings?.permissions?.allow).toEqual([
     ...ownFiles,
     "Bash(date)",
@@ -165,27 +156,24 @@ test("may's commands and files go without a question, but not on trial (P10, P5)
     "/home/r/Documents/bills",
     "/home/r/Documents",
   ]);
-  const onTrial = runStart(place, entry, may, true, "claude").guard;
-  expect(onTrial?.settings?.permissions?.allow).toEqual(ownFiles);
-  expect(onTrial?.settings?.permissions?.additionalDirectories).toEqual([]);
   // Without the folder of Robert's secrets, only a sandboxed run cannot start.
   const noCache = { ...place, secretCache: null };
-  expect(() => runStart(noCache, entry, may, false, "claude")).toThrow(
+  expect(() => runStart(noCache, entry, may, "claude")).toThrow(
     "no folder for its secrets",
   );
   expect(
-    runStart(noCache, { ...entry, sandbox: false }, may, false, "claude").guard,
+    runStart(noCache, { ...entry, sandbox: false }, may, "claude").guard,
   ).not.toBeNull();
   // A folder of may outside the entry's walls would open it to the file tools.
   expect(() =>
-    runStart(place, entry, routine({ write: ["/srv/x/*"] }), false, "claude"),
+    runStart(place, entry, routine({ write: ["/srv/x/*"] }), "claude"),
   ).toThrow("may.write names /srv/x");
 });
 
 test("a run outside the sandbox gets the same rules, no memory, and its budget in its profile's mode, and only on Claude Code", () => {
   const off = { ...DEFAULT_SANDBOX, sandbox: false };
   const may = routine({ run: ["date"] }, 2);
-  expect(runStart(place, off, may, false, "claude")).toEqual({
+  expect(runStart(place, off, may, "claude")).toEqual({
     guard: {
       sandbox: null,
       settings: {
@@ -193,7 +181,7 @@ test("a run outside the sandbox gets the same rules, no memory, and its budget i
           allow: [...ownFiles, "Bash(date)"],
           additionalDirectories: [],
         },
-        // The keepers' memory, outside git and the trial.
+        // The keepers' memory, outside git and the log book.
         autoMemoryEnabled: false,
       },
       maxTurns: null,
@@ -201,11 +189,7 @@ test("a run outside the sandbox gets the same rules, no memory, and its budget i
     },
     permissionMode: null,
   });
-  expect(
-    runStart(place, off, may, true, "claude").guard?.settings?.permissions
-      ?.allow,
-  ).toEqual(ownFiles);
-  expect(runStart(place, off, may, false, "pi").guard).toBeNull();
+  expect(runStart(place, off, may, "pi").guard).toBeNull();
 });
 
 test("a harness's file or a .gitignore counts also deep in notes/ and in any case", () => {

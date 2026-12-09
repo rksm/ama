@@ -194,10 +194,12 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
 
   // RET opens it, and t t takes it off trial on the machine.
   await press("RET");
-  await until(`document.querySelector("${OPENED} .switch")`);
+  await until(
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')`,
+  );
   await press("t t");
   await until(
-    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "false"`,
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
   );
   expect((await routineView())?.record?.trial).toBeNull();
 
@@ -289,6 +291,9 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await press("RET");
   await until(`document.getElementById("routine-start-dialog").open`);
   await type("chores");
+  await js(
+    `document.querySelector('#routine-start-dialog [name="way"][value="keeper"]').click()`,
+  );
   await press("RET");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(

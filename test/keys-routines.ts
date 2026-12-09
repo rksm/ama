@@ -152,6 +152,7 @@ test("the palette opens the Ledger with the log book, which follows the cursor, 
     "local/morning-brief",
     "local/rss-digest",
     "local/backup-check",
+    "local/parcel-wait",
     "local/photo-sorter",
     "local/feed-watch",
   ]);
@@ -511,7 +512,7 @@ test("the log book's scope switches between the selected routine and all routine
     /** Whether each entry names its routine. */
     const named = () =>
       js<boolean>(
-        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|slack-watch|morning-brief|rss-digest|backup-check|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
+        `[...document.querySelectorAll("${LOG} #rows .entry")].every((e) => /^(mail-filer|bike-watch|infra-guard|slack-watch|morning-brief|rss-digest|backup-check|parcel-wait|photo-sorter|feed-watch)\\b/.test(e.querySelector(".who").textContent))`,
       );
     await js(
       `document.querySelector('${LEDGER} [data-key="local/bike-watch"]').click()`,
@@ -658,16 +659,16 @@ test("RET opens a routine, t t switches its trial, and q goes back", async () =>
   expect(await text(`${OPENED} #title`)).toBe("bike-watch");
   const trial = () =>
     js<string | null>(
-      `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") ?? null`,
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") ?? null`,
     );
   expect(await trial()).toBe("true");
   await press("t t");
   await until(
-    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "false"`,
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
   );
   await press("t t");
   await until(
-    `document.querySelector("${OPENED} .switch")?.getAttribute("aria-pressed") === "true"`,
+    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "true"`,
   );
   await press("q");
   await until(`document.querySelector(".window.active ${LEDGER}")`);
@@ -709,11 +710,11 @@ test("the Ledger marks a soft routine and names the limit that it passed, and t 
     ];
 });
 
-test("the approver's line picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
+test("the approver's row picks the routine's own approver by a click, and the palette's routine-clear-approver gives the machine's back", async () => {
   await load(new URL("routines/local/bike-watch", base).href);
-  await until(`document.querySelector("${OPENED} .approver-line")`);
-  const line = () => text(`${OPENED} .approver-line`);
-  expect(await line()).toContain("approver: the machine's (opus · high)");
+  const APPROVER = `${OPENED} [data-key="setup approver"]`;
+  await until(`document.querySelector('${APPROVER}')`);
+  expect(await text(APPROVER)).toContain("the machine's (opus · high)");
   await js(
     `document.querySelector('${OPENED} [data-command="pick-approver"]').click()`,
   );
@@ -739,12 +740,13 @@ test("the approver's line picks the routine's own approver by a click, and the p
     name: "bike-watch",
     args: [{ model: "opus", effort: "low" }],
   });
+  // The routine's own approver shows with its clear.
   await until(
-    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("approver: opus · low")`,
+    `document.querySelector('${OPENED} [data-command="pick-approver"]')?.textContent.startsWith("opus · low")`,
   );
   expect(
     await js<boolean>(
-      `document.querySelector('${OPENED} [data-command="pick-approver"]').classList.contains("on")`,
+      `!!document.querySelector('${OPENED} [data-command="clear-approver"]')`,
     ),
   ).toBe(true);
   await press("M-x");
@@ -752,7 +754,7 @@ test("the approver's line picks the routine's own approver by a click, and the p
   await type("routine-clear-approver");
   await press("RET");
   await until(
-    `document.querySelector("${OPENED} .approver-line")?.textContent.includes("the machine's")`,
+    `document.querySelector('${APPROVER}')?.textContent.includes("the machine's")`,
   );
   expect(backend.sent.at(-1)).toEqual({
     action: "approver",
@@ -842,31 +844,185 @@ async function sentNext(action: string) {
   return backend.sent.at(-1);
 }
 
-test("the palette's routine-start asks for the machine, a name, and the sandbox, and posts the start", async () => {
+test("the palette's routine-start asks for a name and who makes the routine, and with a keeper posts the start", async () => {
   await routinesPage();
   await press("M-x");
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
   await until(`document.getElementById("routine-start-dialog").open`);
-  // A name that createRoutine refuses keeps the form open with the rule.
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  // No field holds a placeholder: a default is a value, a hint a line.
+  expect(
+    await js<number>(
+      `document.querySelectorAll("#routine-start-dialog [placeholder]").length`,
+    ),
+  ).toBe(0);
+  // The name's rule shows once a name breaks it, and RET keeps the form
+  // open with what is wrong.
+  expect(await js<boolean>(`${part("[data-hint]")}.hidden`)).toBe(true);
   await type("Tax");
+  await until(`${part("[data-hint]")}.textContent.includes("lowercase")`);
   await press("RET");
-  await until(
-    `document.querySelector("#routine-start-dialog [data-hint]").textContent.includes("lowercase")`,
-  );
+  await until(`${part("[data-refusal]")}.textContent.startsWith("The name: ")`);
   expect(
     await js<boolean>(`document.getElementById("routine-start-dialog").open`),
   ).toBe(true);
   await press("Backspace Backspace Backspace");
   await type("tax-papers");
+  expect(await js<boolean>(`${part("[data-hint]")}.hidden`)).toBe(true);
+  // With a keeper, the schedule's fields go, and the sentence above the
+  // buttons says what Start does.
+  await js(`${part('[name="way"][value="keeper"]')}.click()`);
+  expect(await js<boolean>(`${part("[data-scheduled]")}.disabled`)).toBe(true);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toBe(
+    "tax-papers's keeper starts on local and builds the routine with you: what it watches, when it runs, and its limits. The routine stays off until you turn it on.",
+  );
   await press("RET");
   await until(`!document.getElementById("routine-start-dialog").open`);
   await until(`location.pathname.includes("tax-papers-keeper")`);
   expect(await sentNext("start")).toEqual({
     action: "start",
     name: "tax-papers",
-    args: [true],
+    args: [{ sandbox: true, task: null, schedule: null }],
+  });
+});
+
+test("a start from a schedule shows each constraint with its way out, keeps a refused form open, and shows the routine without a keeper", async () => {
+  await routinesPage();
+  await js(
+    `document.querySelector('${LEDGER} [data-command="routine-start"]').click()`,
+  );
+  await until(`document.getElementById("routine-start-dialog").open`);
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  /** Puts text into a field as a paste would: the check's keys have no "*". */
+  const fill = (name: string, value: string) =>
+    js(
+      `(() => { const field = ${part(`[name="${name}"]`)}; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+    );
+  const shown = (selector: string) => js<boolean>(`!${part(selector)}.hidden`);
+  const value = (name: string) =>
+    js<string>(`${part(`[name="${name}"]`)}.value`);
+  // ama makes the routine from a schedule unless he picks a keeper, and
+  // the form says what it lacks.
+  expect(await js<boolean>(`${part("[data-scheduled]")}.disabled`)).toBe(false);
+  await type("hn-brief");
+  await press("RET");
+  await until(
+    `${part("[data-refusal]")}.textContent.startsWith("Say what a run does")`,
+  );
+  expect(await js<string>(`document.activeElement.name`)).toBe("task");
+  await type("Sum up Hacker News.");
+  // The limits and the runs' model show as the routine gets them.
+  expect(await value("runs-per-day")).toBe("12");
+  expect(await value("model")).toBe("sonnet");
+  expect(await value("effort")).toBe("low");
+  // A schedule that is due more often than the runs a day says so where
+  // the limit is, with the way past it.
+  await fill("schedule", "1h");
+  expect(await js<string>(`${part("[data-due]")}.textContent`)).toBe(
+    "24 runs a day",
+  );
+  expect(await js<string>(`${part("[data-over] span")}.textContent`)).toBe(
+    "1h is due 24 times a day, and the limit is 12 runs a day.",
+  );
+  await js(`${part("[data-allow]")}.click()`);
+  expect(await value("runs-per-day")).toBe("24");
+  expect(await shown("[data-over]")).toBe(false);
+  // Another harness than Claude Code has no sandbox, and runs its own
+  // model. Back on Claude Code, the form is as he left it.
+  await fill("profile", "codex");
+  expect(await shown("[data-harness]")).toBe(true);
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.disabled`)).toBe(true);
+  expect(await value("model")).toBe("");
+  // The model's list is the harness's own, and a model that only another
+  // harness lists warns, since such a run fails at its start.
+  const listed = () =>
+    js<string[]>(`[...${part("#rs-models")}.options].map((o) => o.value)`);
+  expect(await listed()).toEqual([]);
+  await fill("model", "opus");
+  // The machine's lists come after the form opened.
+  await until(`!${part("[data-model]")}.hidden`);
+  expect(await js<string>(`${part("[data-model]")}.textContent`)).toBe(
+    "opus is a model of claude, and this profile runs codex: such a run fails at its start. Pick a profile on claude, or another model.",
+  );
+  expect(await shown("[data-model]")).toBe(true);
+  await fill("profile", "claude");
+  expect(await shown("[data-model]")).toBe(false);
+  expect(await listed()).toEqual(["opus"]);
+  await fill("profile", "codex");
+  await fill("model", "");
+  expect(await shown("[data-model]")).toBe(false);
+  // The routines' own lean profiles come first, and Codex's is as codex here.
+  expect(
+    await js<string[]>(
+      `[...${part('[name="profile"]')}.options].slice(0, 2).map((o) => o.textContent)`,
+    ),
+  ).toEqual(["lean (Claude Code)", "lean (Codex)"]);
+  await fill("profile", "routine-codex");
+  expect(await js<string>(`${part("[data-harness]")}.textContent`)).toContain(
+    "a run on codex starts outside it",
+  );
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(false);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toContain(
+    "Each run is on lean Codex, outside the sandbox",
+  );
+  await fill("profile", "");
+  expect(await js<boolean>(`${part('[name="sandbox"]')}.checked`)).toBe(true);
+  expect(await value("model")).toBe("sonnet");
+  // A host that is no name shows at its field, and the machine's refusal
+  // shows in the form, which stays open with what he typed.
+  await fill("schedule", "0 7 * * 1-5; 0 9 * * 0,6");
+  await fill("domains", "https://news.ycombinator.com");
+  expect(await js<string>(`${part("[data-host]")}.textContent`)).toStartWith(
+    "https://news.ycombinator.com is no host name",
+  );
+  await js(`${part('[name="domains"]')}.focus()`);
+  await press("RET");
+  await until(
+    `${part("[data-refusal]")}.textContent === "Could not start hn-brief: domains must be host names, such as api.example.com"`,
+  );
+  expect(
+    await js<boolean>(`document.getElementById("routine-start-dialog").open`),
+  ).toBe(true);
+  expect(await value("task")).toBe("Sum up Hacker News.");
+  await fill("domains", "news.ycombinator.com hn.algolia.com");
+  expect(await shown("[data-host]")).toBe(false);
+  expect(await js<string>(`${part("[data-readback]")}.textContent`)).toBe(
+    "hn-brief runs at the cron times 0 7 * * 1-5; 0 9 * * 0,6 on local. Each run is on lean Claude Code with sonnet at low effort, in the sandbox, reaching news.ycombinator.com and hn.algolia.com, and on trial. Its limits: 24 runs a day, $5 a week, and $0.25 or 10 minutes a run.",
+  );
+  await press("RET");
+  await until(`!document.getElementById("routine-start-dialog").open`);
+  await until(`location.pathname.endsWith("/routines/local/hn-brief")`);
+  expect(await sentNext("start")).toEqual({
+    action: "start",
+    name: "hn-brief",
+    args: [
+      {
+        sandbox: true,
+        task: "Sum up Hacker News.",
+        schedule: {
+          every: null,
+          cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
+          late: null,
+          by: null,
+          domains: ["news.ycombinator.com", "hn.algolia.com"],
+          trial: true,
+          profile: null,
+          model: "sonnet",
+          effort: "low",
+          limits: {
+            "runs-per-day": 24,
+            "dollars-per-week": 5,
+            "dollars-per-run": 0.25,
+            "max-minutes": 10,
+          },
+        },
+      },
+    ],
   });
 });
 
@@ -951,6 +1107,40 @@ test("an opened routine applies a script change and takes a rule out of may.run"
     name: "mail-filer",
     args: ["notmuch search *"],
   });
+  // RET on "allow a command" asks for a rule. The form stays open without
+  // one and with the machine's refusal, and closes once the rule holds.
+  const form = `document.getElementById("routine-allow-dialog")`;
+  await js(`document.querySelector('${OPENED} [data-key="may-add"]').click()`);
+  await press("RET");
+  await until(`${form}.open`);
+  expect(
+    await js<string>(`${form}.querySelector("[data-title]").textContent`),
+  ).toBe("Allow a command for mail-filer");
+  await press("RET");
+  await until(
+    `${form}.querySelector("[data-hint]").textContent.startsWith("Give a command")`,
+  );
+  const rule = (text: string) =>
+    js(
+      `(() => { const f = ${form}.querySelector('[name="rule"]'); f.value = ${JSON.stringify(text)}; f.focus(); })()`,
+    );
+  await rule("git log *");
+  await press("RET");
+  await until(`!${form}.open`);
+  await until(`document.querySelector('${OPENED} [data-may="git log *"]')`);
+  expect(await sentNext("may")).toEqual({
+    action: "may",
+    name: "mail-filer",
+    args: ["git log *"],
+  });
+  await js(`${form}.showModal()`);
+  await rule("git log *");
+  await press("RET");
+  await until(
+    `${form}.querySelector("[data-hint]").textContent.includes("already")`,
+  );
+  expect(await js<boolean>(`${form}.open`)).toBe(true);
+  await press("C-g");
 });
 
 test("the log book asks whether an outside action of unknown outcome happened (P8)", async () => {
@@ -1060,7 +1250,8 @@ test("K on a routine without a keeper starts one, the Ledger and the opened rout
     `document.querySelector("${OPENED}")?.textContent.includes("2 of 2 runs today")`,
   );
   const page = await text(OPENED);
-  expect(page).toContain("2 of 2 runs today · $0.40 of $1.00 this week");
+  expect(page).toContain("2 of 2 runs today");
+  expect(page).toContain("$0.40 of $1.00 this week");
   expect(page).toContain("4 events wait: 2 of 2 runs today.");
 });
 
@@ -1343,6 +1534,152 @@ test("rename asks for the new name with the old one filled in and shows the rout
   );
 });
 
+test("e on an opened routine shows its settings in the form, which names what changed, keeps a refused form open, and saves only the changes", async () => {
+  const dialog = `document.getElementById("routine-start-dialog")`;
+  const part = (selector: string) =>
+    `document.querySelector('#routine-start-dialog ${selector}')`;
+  const fill = (name: string, value: string) =>
+    js(
+      `(() => { const field = ${part(`[name="${name}"]`)}; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); })()`,
+    );
+  const value = (name: string) =>
+    js<string>(`${part(`[name="${name}"]`)}.value`);
+  const readback = () => js<string>(`${part("[data-readback]")}.textContent`);
+  await load(new URL("routines/local/rss-digest", base).href);
+  // Its state shows before its machine once the page has the routine.
+  await until(
+    `document.querySelector("${OPENED} #state")?.textContent.includes(" · ")`,
+  );
+  await press("e");
+  await until(`${dialog}.open`);
+  // The form is the start form without a new routine's parts, with the
+  // routine's settings, and the cursor in its instructions.
+  expect(await js<string>(`${part("[data-title]")}.textContent`)).toBe(
+    "Change rss-digest",
+  );
+  expect(await js<string>(`${part("[data-go]")}.textContent`)).toBe(
+    "Save changes",
+  );
+  expect(
+    await js<boolean>(
+      `[...${dialog}.querySelectorAll("[data-new]")].every((part) => part.hidden)`,
+    ),
+  ).toBe(true);
+  expect(await js<string>(`document.activeElement.name`)).toBe("task");
+  expect(await value("task")).toBe("What a run of rss-digest does.");
+  expect(await value("schedule")).toBe("60m");
+  expect(await value("model")).toBe("sonnet");
+  expect(await value("effort")).toBe("low");
+  expect(await value("runs-per-day")).toBe("2");
+  expect(await value("dollars-per-run")).toBe("0.25");
+  // Its watch script makes the events, so a due time is a check, which
+  // the runs a day do not hold back.
+  expect(await js<string>(`${part("[data-due]")}.textContent`)).toBe(
+    "24 checks a day",
+  );
+  expect(await js<boolean>(`${part("[data-over]")}.hidden`)).toBe(true);
+  expect(await readback()).toBe("Nothing changed yet.");
+
+  // The sentence names each change, and a limit that is no number keeps
+  // the form open with what he typed.
+  await fill("schedule", "0 7 * * 1-5");
+  await fill("model", "opus");
+  await fill("runs-per-day", "many");
+  await js(`${part('[name="model"]')}.focus()`);
+  await press("RET");
+  await until(
+    `${part("[data-refusal]")}.textContent === "A limit is a number above 0, not many."`,
+  );
+  expect(await js<boolean>(`${dialog}.open`)).toBe(true);
+  expect(await js<string>(`document.activeElement.name`)).toBe("runs-per-day");
+  await fill("runs-per-day", "3");
+  // Another harness than Claude Code takes the routine out of the sandbox.
+  await fill("profile", "codex");
+  expect(await js<boolean>(`${part("[data-harness]")}.hidden`)).toBe(false);
+  await fill("profile", "");
+  expect(await readback()).toBe(
+    "Changes: schedule 60m → 0 7 * * 1-5, model sonnet → opus, runs-per-day 2 → 3. They hold from the next check and run on.",
+  );
+  await press("RET");
+  await until(`!${dialog}.open`);
+  // Only what changed goes to the machine.
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "rss-digest",
+    args: [
+      {
+        every: null,
+        cron: ["0 7 * * 1-5"],
+        model: "opus",
+        limits: { "runs-per-day": 3 },
+      },
+    ],
+  });
+  await until(
+    `document.getElementById("echo").textContent === "Changed rss-digest: schedule 60m → 0 7 * * 1-5, model sonnet → opus, runs-per-day 2 → 3"`,
+  );
+  // The form opens again with the new settings, also from the mode line.
+  await js(
+    `document.querySelector('${OPENED} [data-command="change-routine"]').click()`,
+  );
+  await until(`${dialog}.open`);
+  expect(await value("schedule")).toBe("0 7 * * 1-5");
+  expect(await value("model")).toBe("opus");
+  await press("ESC");
+  await until(`!${dialog}.open`);
+
+  // "Start routine" then shows a new routine's form again.
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("routine-start");
+  await press("RET");
+  await until(`${dialog}.open`);
+  expect(await js<string>(`${part("[data-title]")}.textContent`)).toBe(
+    "Start routine",
+  );
+  expect(
+    await js<boolean>(
+      `[...${dialog}.querySelectorAll("[data-new]")].some((part) => part.hidden)`,
+    ),
+  ).toBe(false);
+  expect(await value("task")).toBe("");
+  await press("ESC");
+  await until(`!${dialog}.open`);
+});
+
+test("a click on a mode line's button runs its command once, also after the page rendered again", async () => {
+  await load(new URL("routines/local/slack-watch", base).href);
+  await until(
+    `document.querySelector("${OPENED} #state")?.textContent.includes(" · ")`,
+  );
+  // Each switch of the trial brings the routines anew, and the page renders.
+  const trial = () =>
+    js<boolean>(
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on")`,
+    );
+  for (let i = 0; i < 2; i++) {
+    const before = await trial();
+    await press("t");
+    await press("t");
+    await until(
+      `document.querySelector('${OPENED} [data-command="toggle-trial"]').classList.contains("on") === ${!before}`,
+    );
+  }
+  // The stand-in writes each asked run into the log book.
+  const runs = () =>
+    backend.views
+      .find((v) => v.name === "slack-watch")
+      ?.log.filter((e) => e.kind === "you" && e.action === "run").length ?? 0;
+  const before = runs();
+  await js(
+    `document.querySelector('${OPENED} [data-command="run-routine"]').click()`,
+  );
+  await until(
+    `document.getElementById("echo").textContent.includes("Asked slack-watch for a run")`,
+  );
+  expect(runs()).toBe(before + 1);
+});
+
 test("silencing warns when a run is open and lets it finish; pausing asks to confirm and stops it", async () => {
   // bike-watch has openRun 7 in the fixtures.
   await load(new URL("routines/local/bike-watch", base).href);
@@ -1390,4 +1727,147 @@ test("silencing warns when a run is open and lets it finish; pausing asks to con
   expect(
     backend.views.find((v) => v.name === "bike-watch")?.record?.openRun,
   ).toBeNull();
+});
+
+test("an opened routine leads with its open run, opens a run's agent and the form at a value's field, and cuts a long list of events", async () => {
+  const bike = backend.views.find((v) => v.name === "bike-watch");
+  const record = bike?.record;
+  const one = bike?.events[0];
+  if (!record || !one) throw new Error("the fixture lacks bike-watch");
+  const before = { waiting: record.waiting, openRun: record.openRun };
+  // A check above paused the routine, which stopped its run.
+  record.openRun = 7;
+  // As many clicks on "run now" leave them: one event each.
+  record.waiting = Array.from({ length: 10 }, (_, i) => ({
+    ...one,
+    id: `run-${i}`,
+    title: "Robert started this run",
+    planned: one.at,
+    line: { id: `run-${i}` },
+    fate: { kind: "waits" as const, label: null },
+  }));
+  try {
+    const address = new URL("routines/local/bike-watch", base).href;
+    await load(address);
+    await until(`document.querySelector("${OPENED} .now")`);
+    // The open run's question comes first, with the way to its agent.
+    expect(await text(`${OPENED} .now`)).toContain("Run 7 asks you");
+    expect(
+      await js<boolean>(
+        `!!(document.querySelector("${OPENED} .now").compareDocumentPosition(document.querySelector("${OPENED} .setup")) & Node.DOCUMENT_POSITION_FOLLOWING)`,
+      ),
+    ).toBe(true);
+    await js(`document.querySelector('${OPENED} .now button').click()`);
+    await until(`location.pathname.endsWith("/bike-watch-r7")`);
+    // Each of the newest runs has its row, whose button opens its agent.
+    await load(address);
+    await until(
+      `document.querySelector('${OPENED} .run[data-run="7"] button')`,
+    );
+    expect(await text(`${OPENED} .run[data-run="6"]`)).toContain("quiet");
+    // A value in a box opens "Change routine" at its field, by a click
+    // and by RET on its row.
+    const form = `document.getElementById("routine-start-dialog")`;
+    await js(
+      `document.querySelector('${OPENED} [data-field="model"]').click()`,
+    );
+    await until(`${form}.open`);
+    expect(await js<string>(`document.activeElement.name`)).toBe("model");
+    await press("C-g");
+    await js(
+      `document.querySelector('${OPENED} [data-key="setup limits"] .name').click()`,
+    );
+    await press("RET");
+    await until(`${form}.open`);
+    expect(await js<string>(`document.activeElement.name`)).toBe(
+      "runs-per-day",
+    );
+    await press("C-g");
+    // Three of the events that wait show, and a button shows them all.
+    const waits = () =>
+      js<number>(`document.querySelectorAll("${OPENED} .event.waits").length`);
+    expect(await waits()).toBe(3);
+    await js(
+      `document.querySelector('${OPENED} [data-key="events-rest waiting"] button').click()`,
+    );
+    await until(
+      `document.querySelectorAll("${OPENED} .event.waits").length === 10`,
+    );
+    await js(
+      `document.querySelector('${OPENED} [data-key="events-rest"] button').click()`,
+    );
+    await until(
+      `document.querySelectorAll("${OPENED} .event.waits").length === 3`,
+    );
+  } finally {
+    Object.assign(record, before);
+  }
+});
+
+test("the schedule reads in words, and its helper builds it from days and times or a time between checks", async () => {
+  // An opened routine says its cron lines in words.
+  await load(new URL("routines/local/morning-brief", base).href);
+  await until(`document.querySelector('${OPENED} [data-key="setup when"]')`);
+  expect(await text(`${OPENED} [data-key="setup when"]`)).toContain(
+    "Mon to Fri at 7am; Sat and Sun at 9am.",
+  );
+  // A press on a cron line opens the form at the schedule, with its words.
+  await js(
+    `document.querySelector('${OPENED} [data-field="schedule"]').click()`,
+  );
+  const form = `document.getElementById("routine-start-dialog")`;
+  const part = (selector: string) =>
+    `${form}.querySelector(${JSON.stringify(selector)})`;
+  await until(`${form}.open`);
+  const schedule = () => js<string>(`${part('[name="schedule"]')}.value`);
+  const says = () => js<string>(`${part("[data-says]")}.textContent`);
+  const set = (selector: string, value: string) =>
+    js(
+      `(() => { const f = ${part(selector)}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+    );
+  expect(await says()).toBe("Mon to Fri at 7am; Sat and Sun at 9am.");
+  // "pick" shows the helper with the field's lines as rows of days and times.
+  expect(await js<boolean>(`${part("[data-helper]")}.hidden`)).toBe(true);
+  await js(`${part("[data-pick]")}.click()`);
+  expect(await js<boolean>(`${part("[data-helper]")}.hidden`)).toBe(false);
+  const pressed = (rule: number) =>
+    js<string>(
+      `[...${form}.querySelectorAll('[data-rule="${rule}"] [aria-pressed="true"]')].map((b) => b.textContent).join(" ")`,
+    );
+  expect(await pressed(0)).toBe("Mon Tue Wed Thu Fri");
+  expect(await pressed(1)).toBe("Sat Sun");
+  // A day, a time, and one more time each write the field.
+  await js(`${part('[data-rule="0"] [data-day="4"]')}.click()`);
+  expect(await schedule()).toBe("0 7 * * 1-4; 0 9 * * 0,6");
+  await set('[data-rule="1"] [data-time="0"]', "10:30");
+  expect(await schedule()).toBe("0 7 * * 1-4; 30 10 * * 0,6");
+  await js(`${part('[data-rule="0"] [data-add-time]')}.click()`);
+  // The new time writes nothing until he gave it.
+  expect(await schedule()).toBe("0 7 * * 1-4; 30 10 * * 0,6");
+  await set('[data-rule="0"] [data-time="1"]', "18:00");
+  expect(await schedule()).toBe("0 7,18 * * 1-4; 30 10 * * 0,6");
+  expect(await says()).toBe(
+    "Mon to Thu at 7am and 6pm; Sat and Sun at 10:30am.",
+  );
+  await js(`${part('[data-rule="1"] [data-drop-rule]')}.click()`);
+  expect(await schedule()).toBe("0 7,18 * * 1-4");
+  // What he types shows in the helper, and a line that is no days at
+  // times stays as typed.
+  await set('[name="schedule"]', "*/15 9-17 * * 1-5; 0 0 * * *");
+  expect(await text("#routine-start-dialog [data-rule='0'] code")).toBe(
+    "*/15 9-17 * * 1-5",
+  );
+  expect(await pressed(1)).toBe("Mon Tue Wed Thu Fri Sat Sun");
+  expect(await says()).toBe(
+    "Every 15 minutes from 9am to 5:45pm, Mon to Fri; Every day at midnight.",
+  );
+  // The other kind is a time between checks, and a switch back restores the rows.
+  await js(`${part('[data-mode="every"]')}.click()`);
+  expect(await schedule()).toBe("1h");
+  await set("[data-n]", "2");
+  expect(await schedule()).toBe("2h");
+  expect(await says()).toBe("Every 2 hours, counted from the last check.");
+  await js(`${part('[data-mode="days"]')}.click()`);
+  expect(await schedule()).toBe("*/15 9-17 * * 1-5; 0 0 * * *");
+  await press("C-g");
 });

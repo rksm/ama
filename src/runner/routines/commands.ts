@@ -23,16 +23,24 @@ import {
 } from "../../server/config.ts";
 import { errorMessage } from "../../shared/errors.ts";
 import {
+  asRoutineChange,
   type CheckLine,
+  DEFAULT_SANDBOX,
   dayOf,
   type EventLine,
+  formChanges,
+  HOST_NAME,
   isCommitId,
   keeperId,
   type LogEntry,
   logEntryText,
   type RemovedRoutine,
+  ROUTINE_LIMITS,
+  type RoutineChange,
   type RoutineEvent,
+  type RoutineForm,
   type RoutineRecord,
+  type RoutineSettings,
   type RoutineView,
   recentEvents,
   routineApprover,
@@ -42,6 +50,7 @@ import {
   VERDICTS,
   type Verdict,
   weekOf,
+  withChange,
   withShownStderr,
 } from "../../view/routines.ts";
 import { machineFlag, onMachine, send, UsageError } from "../commands.ts";
@@ -52,29 +61,50 @@ import {
   sessionName,
   sessionPaths,
 } from "../paths.ts";
+import {
+  asksPermission,
+  ROUTINE_PROFILE,
+  withRoutineProfile,
+} from "../profiles.ts";
 import { readRecord } from "../record.ts";
 import { shownRecord, stopListener } from "../units.ts";
+import { tickWaits } from "../waits.ts";
 import { applyChange, machineApprover } from "./change.ts";
 import { parseLines } from "./check.ts";
 import { type CorrectionTarget, correct, undo } from "./corrections.ts";
 import {
   atHead,
   ensureRepo,
+  freshRoutineText,
+  LISTEN,
   type MayCommand,
   MEMORY,
   mayCommands,
+  overDue,
+  parseRoutine,
   parseSandbox,
   ROUTINE_FILE,
   readRoutineAtHead,
   readSandbox,
   repoDir,
   routineDir,
+  routineForm,
+  routineOf,
   SANDBOX_FILE,
   stagedRoutineError,
+  WATCH,
   withMayCommands,
+  withRoutineChange,
+  withSandboxSettings,
 } from "./files.ts";
-import { commitDiff, commitStaged, commitText, git, withRepo } from "./git.ts";
-import { type AgentChoice, createWithKeeper, talkToKeeper } from "./keeper.ts";
+import { afterPause, firstCheck } from "./gate.ts";
+import { commitDiff, commitStaged, commitTexts, git, withRepo } from "./git.ts";
+import {
+  type AgentChoice,
+  createWithKeeper,
+  makeRoutine,
+  talkToKeeper,
+} from "./keeper.ts";
 import {
   MOST_BUNDLE,
   moveIn,
@@ -104,6 +134,7 @@ import {
 import { ownOutbox, parseRequest, runOfAgent, writeRequest } from "./outbox.ts";
 import { rehearsalText, rehearse } from "./rehearse.ts";
 import { stopRun } from "./runs.ts";
+import { machineZone, nextCronTimes } from "./schedule.ts";
 import { SEAMS } from "./seams.ts";
 import { statsRows } from "./stats.ts";
 import {
@@ -143,13 +174,43 @@ import {
 import { webhookCommand } from "./webhook.ts";
 
 export const USAGE = `Usage:
-  ama routine create NAME [--no-sandbox] [--profile P] [--model M]
-                     [--effort E] [--format json]
+  ama routine create NAME [--task TEXT] [--no-sandbox] [--profile P]
+                     [--model M] [--effort E] [--format json]
       Makes the routine's folder in the machine's repo, off, and starts its
       keeper there: an agent with the ID NAME-keeper, which builds the
-      routine with Robert (ama skill keeper). With --no-sandbox, it commits
-      the routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper
-      runs on the profile P, by default claude.
+      routine with Robert (ama skill keeper). Its first prompt holds TEXT,
+      what the routine should do. With --no-sandbox, it commits the
+      routine's entry "sandbox: off" in SANDBOX.yaml first. The keeper runs
+      on the profile P, by default claude.
+  ama routine create NAME --task TEXT
+                     (--every TIME | --cron LINE... [--tz ZONE] [--late TIME])
+                     [--by DATE-TIME] [--domains D,D...] [--no-sandbox]
+                     [--no-trial] [--profile P] [--model M] [--effort E]
+                     [--runs-per-day N] [--dollars-per-week N]
+                     [--dollars-per-run N] [--max-minutes N] [--format json]
+      With a schedule, makes the routine without a keeper, and turns it
+      on: a routine without a watch script, whose every due time wakes a
+      run that does TEXT. The schedule is as in ROUTINE.md: --every 1d, or
+      --cron "0 7 * * 1-5", once per cron line, with --tz Europe/Berlin
+      for another zone than the machine's and --late 2h for a missed time
+      that may still run. --by "2026-12-12 18:00" makes a once routine,
+      which ends after its first run that is not quiet; --by alone is a
+      reminder that runs once at that time.
+      Its ROUTINE.md gets the four limits and the runs' model and effort
+      of routines.new in config.yaml: by default 12 runs a day, 5 dollars
+      a week, 0.25 dollars a run, and 10 minutes a run. A limit's flag, M,
+      and E win over those. P names the runs' profile, which then runs its
+      own model and effort unless M and E name them; a profile of another
+      harness than Claude Code needs --no-sandbox. It refuses a
+      schedule that is due more often than the runs a day, and names the
+      --runs-per-day that allows it, as --every 1h needs 24. Each due time
+      is a model call. --domains commits the hosts that its sandboxed runs
+      reach, such as news.ycombinator.com, as its entry in SANDBOX.yaml.
+      It starts on trial, and with --no-trial off trial. ama routine keeper
+      NAME gives it a keeper later.
+      With --stdin, either form reads its flags' values from stdin, as a
+      JSON object such as {"task": "…", "cron": ["0 7 * * 1-5"]}, as the
+      dashboard sends them: a cron line is no word for a machine's shell.
   ama routine keeper NAME [--profile P] [--model M] [--effort E]
                      [--format json] [LINE...]
       Resumes the routine's keeper, as "Talk to it" does, and prompts it
@@ -236,14 +297,16 @@ export const USAGE = `Usage:
       Turns a routine on, on trial, or resumes a silent or paused one. With
       --skip, the waiting events and those in the inbox are dropped instead of
       caught up. A routine turns on only when its ROUTINE.md is a file that
-      parses and names its limits. ama then commits its folder.
+      parses and names its limits. ama then commits its folder. An ended
+      once routine turns on again the same way, with a by: in the future,
+      and keeps its seen-list.
   ama routine run NAME
       Starts a run at once, past a pause, the batch, and the limits, with
       the events that wait. While a run is open, its event waits as any
       other: for that run's end, the batch, the limits, and a pause's end.
   ama routine trial NAME on|off
       Puts a routine that is on on trial, or takes it off (D26). On trial,
-      quiet runs show in the log book, and every outside action asks first.
+      quiet runs show in the log book too.
   ama routine limits NAME soft|hard
       Switches the limits between runs of a routine that is on. Hard, as a
       new routine starts, holds it once it reached its runs per day, its
@@ -283,18 +346,36 @@ export const USAGE = `Usage:
       as a new routine's does.
       The log book names the keeper for its commits, and shows a commit
       with --learned, after a correction, as "Learned".
-  ama routine may NAME [--json]
+  ama routine may NAME [RULE] [--json]
       Prints the commands of may.run in the last commit's ROUTINE.md, one
-      per line, with the day when ama routine allow added each.
+      per line, with the day when Robert allowed each. With RULE, a rule of
+      Claude Code such as "git log *", puts it into may.run with today's
+      date, and commits it. A RULE of "-" reads the rule from stdin, as the
+      dashboard sends it. A run on Claude Code in a mode that asks runs
+      what a rule matches without a question, from the next run on (P27).
+      No other run takes the rules: it asks as its profile's mode says.
   ama routine allow AGENT [RULE] [--request REQUEST] [--json]
       Allows a run's command for its routine: puts RULE, or else the
       command that the run's agent AGENT asks about, into may.run of the
       routine's ROUTINE.md with today's date, commits it, and answers the
       question with Allow. RULE is a rule of Claude Code, such as
-      "git log *". It holds from the next run on (P27), and not on trial.
+      "git log *". It holds from the next run on (P27).
   ama routine disallow NAME RULE [--json]
       Takes RULE out of may.run of NAME's ROUTINE.md, and commits it. A RULE
       of "-" reads the rule from stdin, as the dashboard sends it.
+  ama routine set NAME [--json]
+      Changes the settings that "Change routine" shows, from a JSON object
+      on stdin with those that change: task (the instructions), every and
+      cron (a schedule names both, such as "every": null, "cron": ["0 7 *
+      * 1-5"]), by, profile, model, effort (null takes one out), limits
+      (such as {"runs-per-day": 24}), sandbox (true or false), and domains
+      (the hosts that its sandboxed runs reach). It changes only the lines
+      of these in ROUTINE.md and in the routine's entry of SANDBOX.yaml,
+      commits them, and writes the change into the log book. It refuses a
+      schedule that is due more often than a routine without a watch
+      script may run, a sandboxed routine on another harness than Claude
+      Code, and a file whose settings are not written as a block. The
+      change holds from the next check and run on (P27).
   ama routine rehearse NAME [--format json]
       Runs the gate as the tick would on one check now, the events of the
       last two weeks, and the test events of test-events.jsonl, and prints
@@ -314,9 +395,10 @@ export const USAGE = `Usage:
       is open, while those files have changes that are not committed, and
       as commit does, a ROUTINE.md that the tick would not take. It takes
       back a script change that the approver or Robert applied, too.
-  ama routine tick
-      Does what is due for each routine that is on, and ends. A timer runs
-      it each minute. It reads ROUTINE.md and SANDBOX.yaml of the last
+  ama routine tick [--waits-only]
+      Does what is due for each routine that is on, and for each agent's
+      wait (ama wait --help), and ends. A timer runs it each minute, with
+      --waits-only on a machine whose routines are off. It reads ROUTINE.md and SANDBOX.yaml of the last
       commit, and runs watch and listen from a copy of that commit's
       scripts in ama's state folder, where ./state holds the scripts' own
       notes and $AMA_ROUTINE_FOLDER names the routine's working folder.
@@ -363,7 +445,7 @@ $AMA_ROUTINES_DIR or ~/projects/ai/routines/SESSION. With --machine LABEL,
 the command runs on that machine of this machine's config.yaml over SSH.
 Exit codes: 0 done; 1 refused or failed; 2 bad arguments; 255 SSH failed.`;
 
-type Values = Record<string, string | boolean | undefined>;
+type Values = Record<string, string | boolean | string[] | undefined>;
 type Command = (
   m: Machine,
   values: Values,
@@ -385,6 +467,19 @@ const OPTIONS = {
   learned: { type: "boolean" },
   to: { type: "string" },
   "no-sandbox": { type: "boolean" },
+  task: { type: "string" },
+  every: { type: "string" },
+  cron: { type: "string", multiple: true },
+  tz: { type: "string" },
+  late: { type: "string" },
+  by: { type: "string" },
+  domains: { type: "string" },
+  "no-trial": { type: "boolean" },
+  "runs-per-day": { type: "string" },
+  "dollars-per-week": { type: "string" },
+  "dollars-per-run": { type: "string" },
+  "max-minutes": { type: "string" },
+  stdin: { type: "boolean" },
   profile: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
@@ -395,6 +490,7 @@ const OPTIONS = {
   from: { type: "string" },
   done: { type: "boolean" },
   undo: { type: "boolean" },
+  "waits-only": { type: "boolean" },
 } as const;
 
 /** Runs `ama routine …`. Returns the exit code. */
@@ -460,16 +556,104 @@ const COMMANDS: Record<string, Command> = {
     const json = jsonFormat(values);
     // routineDir refuses a bad name.
     const folder = routineDir(m.repo, name);
-    const sandbox = !values["no-sandbox"];
-    const keeper = await createWithKeeper(
-      routineContext(m, name),
-      sandbox,
-      keeperChoice(values, m.env),
+    const ctx = routineContext(m, name);
+    const given = values.stdin
+      ? { ...values, ...createValues(await Bun.stdin.text()) }
+      : values;
+    const sandbox = !given["no-sandbox"];
+    const text = (v: unknown) => (typeof v === "string" ? v : null);
+    const task = text(given.task)?.trim() || null;
+    const cron = [given.cron ?? []].flat().map(String);
+    const schedule = {
+      every: text(given.every),
+      cron,
+      tz: text(given.tz),
+      late: text(given.late),
+      by: text(given.by),
+    };
+    if (schedule.every === null && cron.length === 0 && schedule.by === null) {
+      for (const flag of [
+        "tz",
+        "late",
+        "domains",
+        "no-trial",
+        ...Object.keys(ROUTINE_LIMITS),
+      ])
+        if (given[flag] !== undefined)
+          throw new UsageError(
+            `--${flag} is for a routine with a schedule: give --every, --cron, or --by`,
+          );
+      const keeper = await createWithKeeper(
+        ctx,
+        sandbox,
+        keeperChoice(given, m.env),
+        task,
+      );
+      if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+      else
+        console.log(
+          `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+        );
+      return 0;
+    }
+    // With a schedule: no keeper. ama writes what a keeper would.
+    if (task === null)
+      throw new UsageError("a schedule needs --task: what a run does");
+    // lessismore: plain host names only, since a "*" is a glob to the shell
+    // of a machine over SSH. Revisit when a routine needs a wildcard, which
+    // SANDBOX.yaml takes by hand.
+    const domains = (text(given.domains) ?? "").split(",").filter(Boolean);
+    const bad = domains.find((d) => !HOST_NAME.test(d));
+    if (bad !== undefined)
+      throw new UsageError(`${bad} is no host name, such as api.example.com`);
+    if (!sandbox && domains.length > 0)
+      throw new UsageError(
+        "--domains is for a routine in the sandbox: outside it, a run reaches every host",
+      );
+    const trial = !given["no-trial"];
+    // The sandbox is Claude Code's own (D13). Without this, the routine
+    // would be made, and its first run would break on its profile.
+    const profile = text(given.profile);
+    if (profile !== null) {
+      const profiles = withRoutineProfile(machineConfig(m.env).profiles);
+      const harness = profiles[profile]?.harness;
+      if (harness === undefined)
+        throw new UsageError(`config.yaml has no profile ${profile}`);
+      if (sandbox && harness !== "claude")
+        throw new UsageError(
+          `a sandboxed routine runs on Claude Code, and the profile ${profile} runs ${harness}: start it outside the sandbox, with --no-sandbox`,
+        );
+    }
+    const fresh = { ...routinesConfig(m.env).fresh };
+    for (const [flag, key] of Object.entries(ROUTINE_LIMITS)) {
+      if (given[flag] === undefined) continue;
+      const amount = Number(text(given[flag]) || Number.NaN);
+      if (!(amount > 0))
+        throw new UsageError(
+          `--${flag} must be a number above 0, not ${given[flag]}`,
+        );
+      fresh[key] = amount;
+    }
+    const file = freshRoutineText(
+      {
+        ...fresh,
+        ...schedule,
+        task,
+        profile,
+        // routines.new's model and effort are for the routines' own lean
+        // profile. Another profile runs its own, unless a flag names one.
+        model: text(given.model) ?? (profile === null ? fresh.model : null),
+        effort: text(given.effort) ?? (profile === null ? fresh.effort : null),
+      },
+      Date.now(),
     );
-    if (json) console.log(JSON.stringify({ name, folder, sandbox, keeper }));
+    await makeRoutine(ctx, sandbox ? { sandbox, domains } : { sandbox }, file);
+    const on = await turnOn(m, name, trial);
+    if (json)
+      console.log(JSON.stringify({ name, folder, sandbox, domains, trial }));
     else
       console.log(
-        `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}; its keeper ${keeper} starts`,
+        `${name}: made in ${folder}${sandbox ? "" : ", outside the sandbox"}, without a keeper. ${on}`,
       );
     return 0;
   },
@@ -490,7 +674,12 @@ const COMMANDS: Record<string, Command> = {
         throw new Error(
           `run ${open} of ${name} is open: talk to the keeper after its end`,
         );
-      return talkToKeeper(ctx, text, keeperChoice(values, m.env));
+      const id = await talkToKeeper(ctx, text, keeperChoice(values, m.env));
+      // A routine that Robert made without a keeper has one from now on.
+      const record = await readRoutineRecord(ctx.state);
+      if (record && record.keeper !== id)
+        await writeRoutineRecord(ctx.state, { ...record, keeper: id });
+      return id;
     });
     console.log(
       json ? JSON.stringify({ name, keeper }) : `${name}: ${keeper} got it`,
@@ -718,6 +907,8 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "silent", (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.silent = { since: now, until };
       record.paused = null;
       const span =
@@ -736,10 +927,16 @@ const COMMANDS: Record<string, Command> = {
     const until =
       values.until === undefined ? null : timeOf(String(values.until));
     return change(m, name, "pause", async (record, now) => {
+      if (record.ended)
+        throw new Error(`${name} ended, and an ended routine runs nothing`);
       record.paused = { since: now, until };
       record.silent = null;
       await stopListener(m.session, name, ctx.state, m.env);
       const stopped = await stopRun(ctx, record, SEAMS, now);
+      // A run that had finished closes in stopRun, and may end a once routine.
+      const ended = (record as RoutineRecord).ended;
+      if (ended)
+        return `Run ${stopped} had finished, and ${name} ended: ${ended.reason}.`;
       const span =
         until === null ? "for good" : `until ${new Date(until).toISOString()}`;
       const note = stopped !== null ? ` (stopped run ${stopped})` : "";
@@ -750,21 +947,48 @@ const COMMANDS: Record<string, Command> = {
   async resume(m, values, positionals) {
     const name = await oneName(m, positionals);
     const ctx = routineContext(m, name);
-    const record = await readRoutineRecord(ctx.state);
-    if (!record) return turnOn(m, name);
-    return change(m, name, "resume", async (r, now) => {
+    if (!(await readRoutineRecord(ctx.state))) {
+      console.log(`${name}: ${await turnOn(m, name, true)}`);
+      return 0;
+    }
+    return change(m, name, "resume", async (r) => {
+      const wasEnded = r.ended != null;
+      // An ended once routine turns on again with its folder as it is, as
+      // a new routine does, and keeps its seen-list (S16). A correction's
+      // run must end first: its edits are its own commit's.
+      if (wasEnded && r.openRun !== null)
+        throw new Error(
+          `${name} does not turn on: run ${r.openRun} is open, a correction`,
+        );
+      if (wasEnded)
+        await commitChecked(m, name, [name], `Turn ${name} on again`).catch(
+          (err) => {
+            throw new Error(`${name} does not turn on: ${errorMessage(err)}`);
+          },
+        );
+      const { settings } = await readRoutineAtHead(m.repo, name, m.env);
+      // The commit may have waited for the repo's lock.
+      const now = Date.now();
       const wasPaused = r.paused !== null;
       const wasSilent = r.silent != null;
-      if (!wasPaused && !wasSilent)
+      if (!wasEnded && !wasPaused && !wasSilent)
         throw new Error(`${name} is not paused or silent`);
+      if (wasEnded) {
+        const refused = deadlineRefusal(name, settings, now);
+        if (refused) throw new Error(refused);
+        r.ended = null;
+        r.nextCheck = firstCheck(settings, now);
+      } else if (wasPaused)
+        r.nextCheck = afterPause(r.nextCheck, settings, now);
       r.paused = null;
       r.silent = null;
-      // Avoid logging false "the machine was off" missed checks after a pause.
-      if (wasPaused && r.nextCheck !== null && r.nextCheck < now)
-        r.nextCheck = now;
-      const from = wasSilent ? "silent mode" : "the pause";
+      const from = wasEnded
+        ? "its end"
+        : wasSilent
+          ? "silent mode"
+          : "the pause";
       if (!values.skip)
-        return `Resumed, and catches up on the events kept during ${from}.`;
+        return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and catches up on the events kept during ${from}.`;
       const dropped = [...r.pending, ...r.waiting].map((e) => ({
         ...e,
         at: now,
@@ -776,15 +1000,20 @@ const COMMANDS: Record<string, Command> = {
       // The inbox's events have not passed the gate, so they leave no event line.
       const inbox = await takeInbox(ctx.state);
       await dropTaken(ctx.state);
-      return `Resumed, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
+      return `${wasEnded ? `Turned ${name} on again` : "Resumed"}, and dropped the ${dropped.length + inbox.length} events kept during ${from}.`;
     });
   },
 
   async run(m, _values, positionals, env) {
     const name = await oneName(m, positionals);
-    if (!(await readRoutineRecord(routineContext(m, name).state)))
+    const record = await readRoutineRecord(routineContext(m, name).state);
+    if (!record)
       throw new Error(
         `${name} is off: turn it on with ama routine resume ${name}`,
+      );
+    if (record.ended)
+      throw new Error(
+        `${name} ended: give it a new by:, and turn it on with ama routine resume ${name}`,
       );
     const at = new Date().toISOString();
     await tickRoutine(m, name, undefined, {
@@ -792,8 +1021,10 @@ const COMMANDS: Record<string, Command> = {
       title: "Robert started this run",
       by: env.AMA_AGENT ?? "robert",
     });
-    const record = await readRoutineRecord(routineContext(m, name).state);
-    console.log(`${name}: run ${record?.openRun ?? "none"} is open`);
+    const after = await readRoutineRecord(routineContext(m, name).state);
+    // The tick may have closed a run that ended the routine.
+    if (after?.ended) throw new Error(`${name} ended: ${after.ended.reason}`);
+    console.log(`${name}: run ${after?.openRun ?? "none"} is open`);
     return 0;
   },
 
@@ -806,7 +1037,7 @@ const COMMANDS: Record<string, Command> = {
       if (mode === "off") record.trial = null;
       else record.trial ??= { since: now };
       return mode === "on"
-        ? "On trial: quiet runs show in the log book, and every outside action asks first."
+        ? "On trial: quiet runs show in the log book too."
         : "Off trial.";
     });
   },
@@ -983,7 +1214,30 @@ const COMMANDS: Record<string, Command> = {
   },
 
   async may(m, values, positionals) {
-    const name = await oneName(m, positionals);
+    const [given, ...words] = positionals;
+    const name = await oneName(m, given === undefined ? [] : [given]);
+    if (words.length > 0) {
+      const rule = await ruleOf(words);
+      const date = new Date().toISOString().slice(0, 10);
+      const result = await changeMay(
+        m,
+        name,
+        (may) => {
+          if (may.some((c) => c.rule === rule))
+            throw new Error(
+              `may.run of ${name} has ${JSON.stringify(rule)} already`,
+            );
+          return [...may, { rule, date }];
+        },
+        `Allow ${JSON.stringify(rule)} for ${name}`,
+      );
+      if (values.json) console.log(JSON.stringify({ ...result, rule }));
+      else
+        console.log(
+          `${name}: allowed ${JSON.stringify(rule)} in ${result.commit}. It holds from the next run on (P27).`,
+        );
+      return 0;
+    }
     const text = await atHead(m.repo, join(name, ROUTINE_FILE), m.env);
     if (text === null) throw new Error(`${name} has no committed ROUTINE.md`);
     const may = mayCommands(text);
@@ -1017,8 +1271,7 @@ const COMMANDS: Record<string, Command> = {
             .join("\n\n")
         : "";
     const rule = words.join(" ").trim() || (command ?? "").trim();
-    if (!rule || rule.includes("\n"))
-      throw new UsageError("give the rule on one line, such as 'git log *'");
+    if (!rule || rule.includes("\n")) throw new UsageError(ONE_LINE_RULE);
     const date = new Date().toISOString().slice(0, 10);
     const result = await changeMay(
       m,
@@ -1032,9 +1285,7 @@ const COMMANDS: Record<string, Command> = {
       request: asked.id,
       answers: [{ picks: [0], text: "" }],
     });
-    const trial = (await readRoutineRecord(routineContext(m, name).state))
-      ?.trial;
-    const holds = `It holds from ${name}'s next run on (P27)${trial ? ", once its trial ends" : ""}.`;
+    const holds = `It holds from ${name}'s next run on (P27).`;
     if (values.json)
       console.log(JSON.stringify({ ...result, rule, holds, answer }));
     else
@@ -1052,10 +1303,7 @@ const COMMANDS: Record<string, Command> = {
   async disallow(m, values, positionals) {
     const [given, ...words] = positionals;
     const name = await oneName(m, given === undefined ? [] : [given]);
-    const rule = (
-      words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
-    ).trim();
-    if (!rule) throw new UsageError("give the rule to take out");
+    const rule = await ruleOf(words);
     const result = await changeMay(
       m,
       name,
@@ -1070,6 +1318,29 @@ const COMMANDS: Record<string, Command> = {
     else
       console.log(
         `${name}: took ${JSON.stringify(rule)} out of may.run in ${result.commit}`,
+      );
+    return 0;
+  },
+
+  async set(m, values, positionals) {
+    const name = await oneName(m, positionals);
+    let data: unknown;
+    try {
+      data = JSON.parse(await Bun.stdin.text());
+    } catch {
+      throw new UsageError(
+        'give the changes as JSON on stdin, such as {"model": "sonnet"}',
+      );
+    }
+    const change = asRoutineChange(data);
+    if (typeof change === "string") throw new UsageError(change);
+    const result = await changeSettings(m, name, change, Date.now());
+    if (values.json) console.log(JSON.stringify({ routine: name, ...result }));
+    else
+      console.log(
+        result.commit
+          ? `${name}: ${result.changes.join(", ")} in ${result.commit}. It holds from the next check and run on (P27).`
+          : `${name}: nothing to change`,
       );
     return 0;
   },
@@ -1169,10 +1440,15 @@ const COMMANDS: Record<string, Command> = {
     return 0;
   },
 
-  async tick(m) {
+  async tick(m, values) {
     // The tick printed each problem that started; one that lasts is no new failure.
-    const started = await tick(m);
-    return started.length > 0 ? 1 : 0;
+    // The agents' waits (src/runner/waits.ts), also on a machine without
+    // routines, and beside the routines, so that neither holds up the other.
+    const started = await Promise.all([
+      tickWaits(m.session, m.env),
+      values["waits-only"] ? [] : tick(m),
+    ]);
+    return started.flat().length > 0 ? 1 : 0;
   },
 };
 
@@ -1478,81 +1754,228 @@ async function change(
   });
 }
 
-/**
- * Changes may.run of the routine's ROUTINE.md and commits only that, also
- * while a run is open: the commit takes the last commit's file with the
- * change, and the folder's file gets the change too and keeps its other
- * changes, such as a run's, for their own commit. A folder's file that
- * cannot take the change refuses it. The log book gets the change.
- */
+const ONE_LINE_RULE = "give the rule on one line, such as 'git log *'";
+
+/** A rule of may.run from a command's words, or from stdin for "-", as the dashboard sends it. */
+async function ruleOf(words: string[]): Promise<string> {
+  const rule = (
+    words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
+  ).trim();
+  if (!rule || rule.includes("\n")) throw new UsageError(ONE_LINE_RULE);
+  return rule;
+}
+
+/** Changes may.run of the routine's ROUTINE.md, and commits and logs it (commitEdit). */
 async function changeMay(
   m: Machine,
   name: string,
   edit: (may: MayCommand[]) => MayCommand[],
   text: string,
 ): Promise<{ routine: string; commit: string | null; may: MayCommand[] }> {
+  const made = await withRepo(m.repo, () =>
+    commitEdit(
+      m,
+      name,
+      (file) => withMayCommands(file, edit(mayCommands(file))),
+      text,
+      text,
+    ),
+  );
+  return { routine: name, commit: made.commit, may: mayCommands(made.text) };
+}
+
+/**
+ * Changes the settings of the routine that the forms hold (RoutineForm):
+ * the lines of ROUTINE.md and of the routine's entry in SANDBOX.yaml that
+ * get another value, in one commit that the log book shows. Each setting
+ * holds from the next check or run on (P27). Refuses a change that the
+ * routine could not run with, and says how it could.
+ */
+async function changeSettings(
+  m: Machine,
+  name: string,
+  change: RoutineChange,
+  now: number,
+): Promise<{ commit: string | null; changes: string[] }> {
+  const file = join(name, ROUTINE_FILE);
+  return withRepo(m.repo, async () => {
+    const head = await atHead(m.repo, file, m.env);
+    if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
+    const sandboxHead = (await atHead(m.repo, SANDBOX_FILE, m.env)) ?? "";
+    const before = routineForm(
+      head,
+      parseSandbox(sandboxHead)[name] ?? DEFAULT_SANDBOX,
+    );
+    const after = withChange(before, change);
+    const changes = formChanges(before, after);
+    if (changes.length === 0) return { commit: null, changes };
+    const moved = (...keys: (keyof RoutineForm)[]) =>
+      keys.some((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+
+    const old = parseRoutine(head).settings;
+    const settings = parseRoutine(withRoutineChange(head, change)).settings;
+    if (moved("by") && settings.by !== null && settings.by <= now)
+      throw new Error(`by has passed: ${after.by}`);
+    // The sandbox is Claude Code's own (D13): the next run would break.
+    if (moved("profile", "sandbox")) {
+      const profile = after.profile ?? ROUTINE_PROFILE;
+      const harness = withRoutineProfile(machineConfig(m.env).profiles)[profile]
+        ?.harness;
+      if (harness === undefined)
+        throw new Error(`config.yaml has no profile ${profile}`);
+      if (after.sandbox && harness !== "claude")
+        throw new Error(
+          `a sandboxed routine runs on Claude Code, and the profile ${profile} runs ${harness}: take the routine out of the sandbox too`,
+        );
+    }
+    // Without a script, each due time wakes a run.
+    const scripts = await Promise.all(
+      [WATCH, LISTEN].map((script) =>
+        atHead(m.repo, join(name, script), m.env),
+      ),
+    );
+    const perDay = overDue(settings, now);
+    if (
+      perDay !== null &&
+      scripts.every((script) => script === null) &&
+      (moved("every", "cron") || "runs-per-day" in (change.limits ?? {}))
+    )
+      throw new Error(
+        `the schedule is due ${perDay} times a day, above the ${settings.budget.runsPerDay} runs a day that the routine gets: allow ${perDay} with "Runs a day", or change the schedule`,
+      );
+    if (old.late !== null && settings.late === null)
+      changes.push("late dropped, which goes with cron lines only");
+
+    const others: Record<string, string> = {};
+    if (moved("sandbox", "domains")) {
+      const path = join(m.repo, SANDBOX_FILE);
+      // The write would go where a link in the file's place points, and the
+      // commit takes the whole file, which holds only what HEAD has.
+      if ((await lstat(path).catch(() => null))?.isFile() === false)
+        throw new Error(`${SANDBOX_FILE} is no file`);
+      const working = await readFile(path, "utf8").catch(() => "");
+      if (working !== sandboxHead)
+        throw new Error(
+          `${SANDBOX_FILE} has changes that are not committed: commit them with ama routine commit ${name} --sandbox first`,
+        );
+      others[SANDBOX_FILE] = withSandboxSettings(
+        sandboxHead,
+        name,
+        after.sandbox,
+        after.domains,
+      );
+    }
+    const text = changes.join(", ");
+    const { commit } = await commitEdit(
+      m,
+      name,
+      (file) => withRoutineChange(file, change),
+      `Change ${name}: ${text}`,
+      text,
+      others,
+    );
+    return { commit, changes };
+  });
+}
+
+/**
+ * Commits the routine's ROUTINE.md with `edit`, and `others`, files of the
+ * repo with their new texts, and only those, also while a run is open: the
+ * commit takes the last commit's ROUTINE.md with the edit, and the folder's
+ * file gets the edit too and keeps its other changes, such as a run's, for
+ * their own commit. A folder's file that cannot take the edit refuses it.
+ * The log book gets the change with `text`. Returns the commit and its
+ * ROUTINE.md. Call it under withRepo.
+ */
+async function commitEdit(
+  m: Machine,
+  name: string,
+  edit: (text: string) => string,
+  message: string,
+  text: string,
+  others: Record<string, string> = {},
+): Promise<{ commit: string | null; text: string }> {
   const file = join(name, ROUTINE_FILE);
   const path = join(m.repo, file);
   // A run outside the sandbox may have put links in place of its folder or
   // file: ama writes through none.
   if (!(await lstat(join(m.repo, name))).isDirectory())
     throw new Error(`${name}'s folder is a link or a file`);
-  const { commit, may } = await withRepo(m.repo, async () => {
-    const head = await atHead(m.repo, file, m.env);
-    if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
-    const may = edit(mayCommands(head));
-    // The working file must take the line too, or the run's end, or the
-    // keeper's next commit, would commit it without.
-    // lessismore: a run's edit between this read and the write is lost.
-    // Revisit when a run's edit of ROUTINE.md goes missing.
-    const working = await readFile(path, {
-      encoding: "utf8",
-      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-    });
-    let kept: string;
-    try {
-      kept = withMayCommands(working, edit(mayCommands(working)));
-    } catch (err) {
-      throw new Error(
-        `${name}'s ROUTINE.md in its folder cannot take the change, so ama commits none: ${errorMessage(err)}. After a run's end its folder holds the committed file again.`,
-      );
-    }
-    // An open run may write its ROUTINE.md: the commit takes none of it.
-    const commit = await commitText(
-      m.repo,
-      file,
-      withMayCommands(head, may),
-      text,
-      m.env,
-    );
-    // Logged before the write, which may fail, so no commit goes unseen.
-    if (commit)
-      await addLog(routineContext(m, name).state, [
-        {
-          at: Date.now(),
-          routine: name,
-          kind: "change",
-          by: "you",
-          run: null,
-          files: [ROUTINE_FILE],
-          commit,
-          text,
-        },
-      ]);
-    await writeFile(path, kept, {
-      flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
-    });
-    return { commit, may };
+  const head = await atHead(m.repo, file, m.env);
+  if (head === null) throw new Error(`${name} has no committed ROUTINE.md`);
+  const edited = edit(head);
+  // The working file must take the edit too, or the run's end, or the
+  // keeper's next commit, would commit it without.
+  // lessismore: a run's edit between this read and the write is lost.
+  // Revisit when a run's edit of ROUTINE.md goes missing.
+  const working = await readFile(path, {
+    encoding: "utf8",
+    flag: constants.O_RDONLY | constants.O_NOFOLLOW,
   });
-  return { routine: name, commit, may };
+  let kept: string;
+  try {
+    kept = edit(working);
+  } catch (err) {
+    throw new Error(
+      `${name}'s ROUTINE.md in its folder cannot take the change, so ama commits none: ${errorMessage(err)}. After a run's end its folder holds the committed file again.`,
+    );
+  }
+  // An open run may write its ROUTINE.md: the commit takes none of it.
+  const commit = await commitTexts(
+    m.repo,
+    { [file]: edited, ...others },
+    message,
+    m.env,
+  );
+  // Logged before the writes, which may fail, so no commit goes unseen.
+  if (commit)
+    await addLog(routineContext(m, name).state, [
+      {
+        at: Date.now(),
+        routine: name,
+        kind: "change",
+        by: "you",
+        run: null,
+        files: [
+          ...(edited === head ? [] : [ROUTINE_FILE]),
+          ...Object.keys(others).map((other) => relative(name, other)),
+        ],
+        commit,
+        text,
+      },
+    ]);
+  await writeFile(path, kept, {
+    flag: constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW,
+  });
+  for (const [other, otherText] of Object.entries(others))
+    await writeFile(join(m.repo, other), otherText);
+  return { commit, text: edited };
 }
 
 /**
- * Turns a routine on, on trial (D26): only when its file parses and names
- * its limits (D27). ama commits its folder as it is, so that a run's
- * changes stand apart.
+ * Why a once routine does not turn on at `now`, or null: its deadline has
+ * passed, and would wake its run at once (S16).
  */
-async function turnOn(m: Machine, name: string): Promise<number> {
+function deadlineRefusal(
+  name: string,
+  settings: RoutineSettings | null,
+  now: number,
+): string | null {
+  return settings?.by != null && settings.by <= now
+    ? `${name} does not turn on: its by: has passed. Give it one in the future, and turn it on again.`
+    : null;
+}
+
+/**
+ * Turns a routine on, on trial (D26) unless Robert made it off trial: only
+ * when its file parses and names its limits (D27). ama commits its folder
+ * as it is, so that a run's changes stand apart. Returns what it did.
+ */
+async function turnOn(
+  m: Machine,
+  name: string,
+  trial: boolean,
+): Promise<string> {
   const ctx = routineContext(m, name);
   await ensureRepo(m.repo, m.env);
   await commitChecked(m, name, [name], `Turn ${name} on`).catch((err) => {
@@ -1562,14 +1985,16 @@ async function turnOn(m: Machine, name: string): Promise<number> {
   return withLock(ctx.state, async () => {
     if (await readRoutineRecord(ctx.state)) throw new Error(`${name} is on`);
     const now = Date.now();
+    const refused = deadlineRefusal(name, read.settings, now);
+    if (refused) throw new Error(refused);
     const runs = await readRuns(ctx.state, 1);
     const record: RoutineRecord = {
       name,
       createdAt: now,
       namedSince: (await nameFreedAt(m.session, name, m.env)) ?? undefined,
-      trial: { since: now },
+      trial: trial ? { since: now } : null,
       paused: null,
-      nextCheck: read.settings?.every === null ? null : now,
+      nextCheck: firstCheck(read.settings, now),
       lastCheck: null,
       failures: 0,
       broken: null,
@@ -1587,12 +2012,11 @@ async function turnOn(m: Machine, name: string): Promise<number> {
       limit: null,
     };
     await writeRoutineRecord(ctx.state, record);
-    const text = `Turned ${name} on, on trial.`;
+    const text = `Turned ${name} on, ${trial ? "on" : "off"} trial.`;
     await addLog(ctx.state, [
       { at: now, routine: name, kind: "you", action: "on", text },
     ]);
-    console.log(`${name}: ${text}`);
-    return 0;
+    return text;
   });
 }
 
@@ -1640,7 +2064,7 @@ export async function routineView(
 ): Promise<RoutineView> {
   const ctx = routineContext(m, name);
   const [
-    read,
+    head,
     sandbox,
     changed,
     record,
@@ -1656,7 +2080,7 @@ export async function routineView(
     files,
     move,
   ] = await Promise.all([
-    readRoutineAtHead(m.repo, name, m.env),
+    atHead(m.repo, join(name, ROUTINE_FILE), m.env),
     readSandbox(m.repo, name, m.env),
     git(
       m.repo,
@@ -1691,6 +2115,12 @@ export async function routineView(
     routineFiles(ctx.folder, join(m.repo, SANDBOX_FILE), ctx.state),
     readMove(ctx.state).catch(() => null),
   ]);
+  const read = routineOf(head);
+  const profiles = withRoutineProfile(machineConfig(m.env).profiles);
+  const profile =
+    read.settings && Object.hasOwn(profiles, read.settings.run.profile)
+      ? profiles[read.settings.run.profile]
+      : undefined;
   const open = runs.find((r) => r.n === record?.openRun);
   // An unknown action waits for Robert's mark as a change does (P8); the
   // open run's may still run.
@@ -1719,6 +2149,14 @@ export async function routineView(
     sandbox: sandbox.sandbox,
     record,
     approver: routineApprover(record?.approver, machineApprover(ctx)),
+    ...((read.settings?.cron || read.settings?.by != null) && {
+      schedule: {
+        zone: read.settings.tz ?? machineZone(),
+        next: read.settings.cron
+          ? nextCronTimes(read.settings.cron, read.settings.tz, now)
+          : [],
+      },
+    }),
     checks: withShownStderr(checks),
     events: recentEvents(events, runs, record),
     runs,
@@ -1728,6 +2166,19 @@ export async function routineView(
     unknown,
     cost: routineCost(usage, snapshot, now),
     files,
+    form:
+      head !== null && read.settings
+        ? routineForm(head, sandbox.sandbox)
+        : null,
+    asks: profile
+      ? {
+          harness: profile.harness,
+          // A sandboxed run starts in the mode that asks (runStart).
+          asks:
+            sandbox.sandbox.sandbox ||
+            asksPermission(profile.harness, profile.permissionMode),
+        }
+      : null,
   };
 }
 
@@ -1742,6 +2193,49 @@ function jsonFormat(values: Values): boolean {
   if (values.format === undefined || values.format === "text") return false;
   if (values.format === "json") return true;
   throw new UsageError("--format is json or text");
+}
+
+/** The flags of `ama routine create` that --stdin may name, with the type of each. */
+const CREATE_FLAGS: Record<string, "string" | "boolean" | "strings"> = {
+  task: "string",
+  every: "string",
+  cron: "strings",
+  tz: "string",
+  late: "string",
+  by: "string",
+  domains: "string",
+  profile: "string",
+  model: "string",
+  effort: "string",
+  "no-sandbox": "boolean",
+  "no-trial": "boolean",
+  "runs-per-day": "string",
+  "dollars-per-week": "string",
+  "dollars-per-run": "string",
+  "max-minutes": "string",
+};
+
+/** The values of create's flags in the JSON object `text`, as --stdin reads them. Throws a UsageError for anything else. */
+function createValues(text: string): Values {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data))
+    throw new UsageError("--stdin reads a JSON object of the flags' values");
+  const values: Values = {};
+  for (const [key, value] of Object.entries(data)) {
+    const type = Object.hasOwn(CREATE_FLAGS, key) ? CREATE_FLAGS[key] : null;
+    const fits =
+      type === "strings"
+        ? Array.isArray(value) && value.every((v) => typeof v === "string")
+        : type !== null && typeof value === type;
+    if (!fits) throw new UsageError(`--stdin: no flag's value: ${key}`);
+    values[key] = value as string | boolean | string[];
+  }
+  return values;
 }
 
 /**
@@ -1767,13 +2261,21 @@ function agentChoice(
  * and the resume of the keeper's agent, which read its profile there.
  */
 export function keeperChoice(values: Values, env: Env): AgentChoice {
+  return agentChoice(values, routinesConfig(env).keeper);
+}
+
+/** The machine's config.yaml, or its defaults without the file. */
+function machineConfig(env: Env): Config {
   const file = configFile(env);
   try {
-    return agentChoice(values, readConfig(file).routines.keeper);
+    return readConfig(file);
   } catch (err) {
     throw new Error(`${file}: ${errorMessage(err)}`);
   }
 }
+
+/** The section routines of the machine's config.yaml. */
+const routinesConfig = (env: Env) => machineConfig(env).routines;
 
 /** A time in ms since 1970 or as a date. */
 function timeOf(value: string): number {

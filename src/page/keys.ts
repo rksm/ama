@@ -255,7 +255,7 @@ export const EVERYWHERE = {
     },
     {
       name: "kill-ring-save",
-      label: "Copy selection to kill ring",
+      label: "Copy selection, or a text field's line, to kill ring",
       keys: ["M-w"],
     },
     {
@@ -685,6 +685,18 @@ export const STEER_QUEUED = {
   name: "steer-queued",
   label: "Steer all queued prompts into running turn",
   keys: ["C-c s"],
+} as const;
+
+/**
+ * Cancels one of the agent's waits (src/view/waits.ts), which it set with
+ * `ama wait`: the only one after a question, or the one picked from a menu.
+ * The conversation page binds it in the list and in the panel, for an open
+ * or a closed agent.
+ */
+export const CANCEL_WAIT = {
+  name: "cancel-wait",
+  label: "Cancel one of the agent's waits",
+  keys: ["C-c w"],
 } as const;
 
 /**
@@ -2321,6 +2333,7 @@ export const CONVERSATION = [
       },
       STOP,
       STEER_QUEUED,
+      CANCEL_WAIT,
       {
         name: "edit-block",
         label: "Edit selected prompt or reply (read-only if uneditable)",
@@ -2433,6 +2446,7 @@ export const CONVERSATION = [
       ...STAGING,
       TAKE_OUT,
       STEER_QUEUED,
+      CANCEL_WAIT,
       ...IMMEDIATE_SEND,
       FORK,
       ...BLOCK_MOVES,
@@ -2868,6 +2882,12 @@ export const ROUTINES = [
         keys: [],
       },
       { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+      {
+        name: "change-routine",
+        label:
+          "Change routine's settings: task, schedule, harness, limits, sandbox",
+        keys: ["e"],
+      },
       { name: "rename-routine", label: "Rename routine", keys: [] },
       {
         name: "move-routine",

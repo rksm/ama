@@ -59,6 +59,7 @@ import {
 } from "../runner/record.ts";
 import type { AppSettings } from "../shared/app.ts";
 import { DEFAULT_TODO, type TodoWords, todoWords } from "../shared/org.ts";
+import { ROUTINE_LIMITS, type RoutineLimit } from "../view/routines.ts";
 import { labelError, shortFolder } from "../view/view.ts";
 import { errorResponse } from "./checks.ts";
 import { openInEditor } from "./edit.ts";
@@ -287,7 +288,11 @@ export interface Config {
    * D37) for each routine without its own (routineApprover), or null,
    * which sends their requests to Robert (P25). keeper is
    * how a new keeper starts where its command names no flag; a null key
-   * keeps the profile claude, or the profile's own model and effort.
+   * keeps the profile claude, or the profile's own model and effort. fresh
+   * (routines.new) is what a routine starts with that ama makes from a
+   * schedule and a task, without a keeper (`ama routine create --every`):
+   * its runs' model and effort, where a null key keeps the profile's own,
+   * and its four limits (D27).
    */
   routines: {
     share: number;
@@ -299,6 +304,14 @@ export interface Config {
       profile: string | null;
       model: string | null;
       effort: string | null;
+    };
+    fresh: {
+      model: string | null;
+      effort: string | null;
+      runsPerDay: number;
+      dollarsPerWeek: number;
+      dollarsPerRun: number;
+      maxMinutes: number;
     };
   };
 }
@@ -395,6 +408,14 @@ export const DEFAULT_CONFIG: Config = {
     dashboard: null,
     approver: null,
     keeper: { profile: null, model: null, effort: null },
+    fresh: {
+      model: "sonnet",
+      effort: "low",
+      runsPerDay: 12,
+      dollarsPerWeek: 5,
+      dollarsPerRun: 0.25,
+      maxMinutes: 10,
+    },
   },
 };
 
@@ -703,6 +724,7 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
     ...defaults,
     telegram: { ...defaults.telegram },
     keeper: { ...defaults.keeper },
+    fresh: { ...defaults.fresh },
   };
   if (value === null) return routines;
   if (typeof value !== "object" || Array.isArray(value)) {
@@ -798,6 +820,32 @@ function parseRoutines(value: unknown, problems: string[]): Config["routines"] {
           problems.push(
             `routines.keeper.${k} must be one word or null, not ${JSON.stringify(w)}`,
           );
+      }
+    } else if (key === "new") {
+      if (v === null) continue;
+      if (typeof v !== "object" || Array.isArray(v)) {
+        problems.push(
+          `routines.new must hold keys, such as model: sonnet and runs-per-day: 12, or be null, not ${JSON.stringify(v)}`,
+        );
+        continue;
+      }
+      const words = { model: /^[\w.:/-]+$/, effort: /^\w+$/ };
+      for (const [k, w] of Object.entries(v)) {
+        if (k === "model" || k === "effort") {
+          if (w === null || (typeof w === "string" && words[k].test(w)))
+            routines.fresh[k] = w;
+          else
+            problems.push(
+              `routines.new.${k} must be one word or null, not ${JSON.stringify(w)}`,
+            );
+        } else if (Object.hasOwn(ROUTINE_LIMITS, k)) {
+          if (typeof w === "number" && w > 0)
+            routines.fresh[ROUTINE_LIMITS[k as RoutineLimit]] = w;
+          else
+            problems.push(
+              `routines.new.${k} must be a number above 0, not ${JSON.stringify(w)}`,
+            );
+        } else problems.push(`unknown key "routines.new.${k}"`);
       }
     } else problems.push(`unknown key "routines.${key}"`);
   }

@@ -13,6 +13,7 @@ import {
   contextLabel,
   contextTitle,
   countLabels,
+  countUnread,
   DEFAULT_FILTERS,
   type Filters,
   filtersQuery,
@@ -495,6 +496,27 @@ test("Herdr's done is unread, and Unread only shows just those agents", () => {
   expect(stateLabel("idle", false)).toBe("idle");
 });
 
+test("countUnread excludes silenced agents unless includeSilenced is true", () => {
+  const s: State = {
+    staleDays: 7,
+    showSubAgents: false,
+    autoSummaries: false,
+    staleDaysOverride: null,
+    clippy: null,
+    targets: [
+      target("local", "storm", [
+        agent("w1:p1", { unread: true }),
+        agent("w1:p2", { unread: true }, { silenced: true }),
+        agent("w1:p3", { unread: false }, { silenced: true }),
+      ]),
+    ],
+  };
+  const { rows } = buildView(s, DEFAULT_FILTERS, NOW);
+  expect(countUnread(rows)).toBe(2);
+  expect(countUnread(rows, { includeSilenced: true })).toBe(2);
+  expect(countUnread(rows, { includeSilenced: false })).toBe(1);
+});
+
 test("names of machines and workspaces must exist", () => {
   const { targets } = state();
   expect(findMachine(targets, "storm")?.id).toBe("local");
@@ -608,6 +630,7 @@ test("the JSON names agents and workspaces by machine label", () => {
     summarizedAt: "2026-11-02T10:00:00.000Z",
     progress: null,
     error: null,
+    waits: [],
   });
 });
 

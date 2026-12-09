@@ -74,6 +74,7 @@ import {
   tasksLine,
   when,
 } from "./view/view.ts";
+import { waitLine } from "./view/waits.ts";
 
 export const DEFAULT_URL = "http://127.0.0.1:4781";
 
@@ -225,6 +226,13 @@ export const USAGE = `Usage:
       it names, such as an image, a script, or a stylesheet, and may load
       https URLs, but no http URL. Only an agent that ama runs can show
       one: ama skill show says more.
+
+  ama wait --by TIME|DURATION [--check CMD] [--every DURATION] PROMPT...
+  ama wait list|cancel ...
+      Sets a wait on the agent that runs it: this machine's routine tick
+      prompts the agent with PROMPT when CMD exits with 0, or at the
+      deadline, also after a resume of a closed agent. It needs no
+      dashboard. ama wait --help says more.
 
   ama quota [--me | --agent ID] [--model MODEL] [--session NAME] [--format md|json]
       Prints the model accounts' quota and forecasts from the latest
@@ -1302,7 +1310,7 @@ export function markdown(view: AgentsJson, base: URL, now: number): string {
         agentCell(agent),
         agent.work ?? "—",
         activityCell(agent, now),
-        nextCell(agent),
+        nextCell(agent, now),
       ];
       lines.push(`| ${row.map(cell).join(" | ")} |`);
     }
@@ -1352,7 +1360,7 @@ function activityCell(agent: AgentJson, now: number): string {
   return `${when(ms)} (${age(ms, now)}${agent.stale ? ", stale" : ""})`;
 }
 
-function nextCell(agent: AgentJson): string {
+function nextCell(agent: AgentJson, now: number): string {
   const parts = [agent.next ?? "not summarized"];
   // A blocked agent's question, each part with its options.
   if (agent.question) parts.unshift(`Asks: ${askText(agent.question)}`);
@@ -1362,6 +1370,7 @@ function nextCell(agent: AgentJson): string {
   for (const file of agent.files) parts.push(`\`${file}\``);
   if (agent.outdated) parts.push("(outdated)");
   if (agent.error) parts.push(`Refresh failed: ${agent.error}`);
+  for (const wait of agent.waits ?? []) parts.push(`(${waitLine(wait, now)})`);
   return parts.join(" ");
 }
 
@@ -1440,6 +1449,7 @@ export function closedMarkdown(
       for (const link of e.links) next.push(`[${link.label}](${link.url})`);
       for (const file of e.files) next.push(`\`${file}\``);
       if (e.outdated) next.push("(outdated)");
+      for (const wait of e.waits ?? []) next.push(`(${waitLine(wait, now)})`);
       const row = [
         `${time}, ${e.reason}`,
         [e.machine, e.workspaceLabel].filter(Boolean).join(" · "),

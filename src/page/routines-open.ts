@@ -1,18 +1,22 @@
 // A routine, opened: the frame's buffer at /routines/<machine>/<name>
 // (ROUTINES.org, "The pages"). RET on a row of the Ledger shows it in the
 // Ledger's window, and the log book, the page's other part
-// (routines-log.ts), shows this routine. It shows the
-// routine's settings as segments, the trial's switch, the approver of its
-// script changes with its pick and clear (P25), the funnel of the
-// last 7 days by stage with the reasons of each drop, the last checks with
-// the reason of each that did not run, the script changes that wait for
-// Robert with the approver's verdict (P21), the outside actions of unknown
-// outcome, which ask whether they happened (P8), its events, its sandbox
-// entry, what it may do by itself, whose rules of may.run Robert can take
-// out (P10), its file, its memory, and its keeper.
+// (routines-log.ts), shows this routine. The page answers three questions
+// in order (D73): what needs Robert now, how the routine is set up, and
+// what it did. So it shows the open run with what it asks and the way to
+// its agent, the script changes that wait for Robert with the approver's
+// verdict (P21), the outside actions of unknown outcome, which ask whether
+// they happened (P8), the setup as rows of values (a box opens "Change
+// routine" at the value's field, a pill flips at once, plain text is a
+// fact), the newest runs, each with the way to its agent, the funnel of the
+// last 7 days by stage with the reasons of each drop, its events, the last
+// checks with the reason of each that did not run, its sandbox entry, what
+// it may do by itself, whose rules of may.run Robert can take out and add
+// (P10), its file, and its memory.
 //
 // The events are those that wait, with what they wait for, and then the
-// newest that the gate decided on, with what it made of each. The view's
+// newest that the gate decided on, with what it made of each: the first
+// of each, and all on a press. The view's
 // rows of those carry no line, which can be several kB: TAB on any event,
 // or a click, fetches its line, one way for all, and shows it under the
 // event, highlighted, and TAB again folds it; S-TAB shows or folds them
@@ -36,6 +40,7 @@ import {
   isPaused,
   isSilent,
   keeperId,
+  maySays,
   missingLimits,
   overNote,
   type RoutineView,
@@ -81,19 +86,29 @@ import {
   toggleLimits,
   toggleTrial,
 } from "./routines-actions.ts";
-import { renameRoutine } from "./routines-forms.ts";
+import {
+  allowCommand,
+  changeRoutine,
+  profileLabel,
+  renameRoutine,
+} from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
 import {
+  byText,
   clock,
   dollars,
   funnel,
+  isReminder,
   next,
+  nextTimes,
+  schedule,
   span,
   sum,
   totalLine,
   waitsFor,
   weekCost,
 } from "./routines-text.ts";
+import { scheduleSays } from "./schedule-rules.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
 
@@ -110,6 +125,7 @@ const MARKUP = `
       <button type="button" class="segment" data-command="pause-routine" id="pause"></button>
       <button type="button" class="segment" data-command="run-routine">run now <kbd data-key="run-routine"></kbd></button>
       <button type="button" class="segment" data-command="talk-to-keeper">keeper <kbd data-key="talk-to-keeper"></kbd></button>
+      <button type="button" class="segment" data-command="change-routine">change <kbd data-key="change-routine"></kbd></button>
       <button type="button" class="segment" data-command="rename-routine">rename <kbd data-key="rename-routine"></kbd></button>
       <button type="button" class="segment" data-command="move-routine">move <kbd data-key="move-routine"></kbd></button>
       <button type="button" class="segment" data-command="remove-routine">remove <kbd data-key="remove-routine"></kbd></button>
@@ -121,6 +137,10 @@ const MARKUP = `
 /** After this long and this many runs on trial, the page suggests turning the trial off (D26). */
 const TRIAL_DAYS = 14;
 const TRIAL_RUNS = 10;
+/** How many runs, events that wait, and decided events show before "show all". */
+const RUNS_SHOWN = 5;
+const WAITING_SHOWN = 3;
+const DECIDED_SHOWN = 8;
 const DAY = 86_400_000;
 
 /** An event's line as the buffer fetched it: the line, the fetch that runs, or why it failed. */
@@ -179,6 +199,9 @@ export function openRoutine(
     const body = find("body");
     /** The events whose line this view shows, by ID. */
     const opened = new Set<string>();
+    /** Whether this view lists every event and every run, or the newest. */
+    let allEvents = false;
+    let allRuns = false;
 
     function render(): void {
       const view = routineOf(key);
@@ -192,11 +215,12 @@ export function openRoutine(
       find("state").innerHTML = `${stateBadge(view)} · ${esc(view.machine)}`;
       const pause = find("pause");
       const now = Date.now();
-      const verb = !view.record
-        ? "turn on"
-        : isPaused(view.record, now) || isSilent(view.record, now)
-          ? "resume"
-          : "pause / silent";
+      const verb =
+        !view.record || view.record.ended
+          ? "turn on"
+          : isPaused(view.record, now) || isSilent(view.record, now)
+            ? "resume"
+            : "pause / silent";
       pause.innerHTML = `${verb} <kbd data-key="pause-routine"></kbd>`;
       body.innerHTML = page(view, now);
       showCommandKeys();
@@ -226,26 +250,27 @@ export function openRoutine(
     }
 
     function page(view: RoutineView, now: number): string {
+      // What needs Robert now, how it is set up, what it did, and its files.
       return [
-        settings(view),
         modeBanner(view, now),
-        trial(view, now),
-        limitsLine(view),
-        approver(view),
-        funnelSection(view, now),
+        openRun(view, now),
         changes(view),
         unknown(view),
+        setup(view, now),
+        runs(view, now),
+        funnelSection(view, now),
         events(view, now),
         checks(view, now),
         sandbox(view),
         files(view),
-        keeper(view),
       ].join("");
     }
 
     function modeBanner(view: RoutineView, now: number): string {
       const r = view.record;
       if (!r) return "";
+      if (r.ended)
+        return `<p class="notice mode-paused"><b>Ended ${esc(clock(r.ended.at, now))}:</b> ${esc(r.ended.reason)}. ${r.openRun !== null ? `Run ${r.openRun}, a correction, is open; once it ends, give` : "Nothing runs. Give"} it a by: in the future, and turn it on again.</p>`;
       if (isPaused(r, now)) {
         const until =
           r.paused?.until != null
@@ -267,85 +292,177 @@ export function openRoutine(
       return "";
     }
 
-    const seg = (text: string, title = "") =>
-      `<span class="seg"${title ? ` title="${esc(title)}"` : ""}>${text}</span>`;
+    /** A value of the setup that opens "Change routine" at its field: a box is a button. */
+    const chip = (field: string, text: string, title = "") =>
+      `<button type="button" class="seg" data-field="${field}"${title ? ` title="${esc(title)}"` : ""}>${text}</button>`;
+    /** A value that the page cannot change: plain text. */
+    const plain = (text: string, title = "") =>
+      `<span class="plain"${title ? ` title="${esc(title)}"` : ""}>${text}</span>`;
+    /** A switch that flips at once: a pill. */
+    const flip = (command: string, on: boolean, text: string) =>
+      `<button type="button" class="switch${on ? " on" : ""}" data-command="${command}" aria-pressed="${on}">${text} <kbd data-key="${command}"></kbd></button>`;
+    /** A row of the setup: its name, its values, and a sentence on them. RET presses its first button. */
+    const row = (name: string, values: string[], say = "") =>
+      `<div class="fact setup line" data-key="setup ${name}"><span class="name">${name}</span><span class="note">${values.join("")}${say ? `<span class="say">${say}</span>` : ""}</span></div>`;
 
-    function settings(view: RoutineView): string {
+    /**
+     * The routine's setup, a row per question: when it checks, what its
+     * runs are on, its limits, the trial, the approver of its script
+     * changes (P25), how it tells Robert, and its keeper. A value in a box
+     * opens "Change routine" at its field, a pill flips at once, and plain
+     * text is a fact that only ROUTINE.md changes.
+     */
+    function setup(view: RoutineView, now: number): string {
       if (!view.settings)
         return `<p class="notice warn">${esc(view.error ?? "ROUTINE.md does not parse")}</p>`;
       const s = view.settings;
       const b = s.budget;
+      const r = view.record;
       // The tick counts them in the machine's day and week each minute.
-      const use = view.record?.use;
-      const segs = [
-        seg(s.every === null ? "pushed events" : `every ${span(s.every)}`),
-        s.gate.batch ? seg(`batch ${span(s.gate.batch)}`) : "",
-        s.gate.triage
-          ? seg(
-              `triage: ${esc(s.gate.triage.wakeOn.join(", "))}`,
-              s.gate.triage.ask,
-            )
-          : "",
-        seg(
-          `run ${esc([s.run.model, s.run.effort].filter(Boolean).join(" · ") || s.run.profile)}`,
-          `profile ${s.run.profile}`,
+      const use = r?.use;
+      const reminder = isReminder(view);
+      const times = nextTimes(view);
+      const when = row(
+        "when",
+        [
+          ...(reminder
+            ? [
+                chip(
+                  "by",
+                  `once, at ${esc(byText(view))}`,
+                  "It runs once, at its deadline",
+                ),
+              ]
+            : (s.cron?.map((line) => chip("schedule", `cron ${esc(line)}`)) ?? [
+                chip("schedule", esc(schedule(s))),
+              ])),
+          s.tz
+            ? plain(esc(s.tz), "The zone of its cron times and its digest")
+            : "",
+          s.late
+            ? plain(
+                `late ${span(s.late)}`,
+                "How late a missed cron time may still run",
+              )
+            : "",
+          s.once && !reminder
+            ? chip(
+                "by",
+                `once, by ${esc(byText(view))}`,
+                "It ends after a run that is not quiet, or after its deadline's run",
+              )
+            : "",
+          s.gate.batch ? plain(`batch ${span(s.gate.batch)}`) : "",
+          s.gate.triage
+            ? plain(
+                `triage: ${esc(s.gate.triage.wakeOn.join(", "))}`,
+                s.gate.triage.ask,
+              )
+            : "",
+        ],
+        [
+          // Cron lines in words; `every` says itself.
+          s.cron ? esc(scheduleSays(s.cron.join("; "))) : "",
+          times
+            ? `Next: ${esc(times)}.`
+            : r
+              ? `Next: ${esc(next(view, now))}.`
+              : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      const on = row("runs on", [
+        chip(
+          "profile",
+          esc(profileLabel(s.run.profile)),
+          "The profile of config.yaml that its runs start with",
         ),
-        s.run.maxMinutes === null ? "" : seg(`≤ ${s.run.maxMinutes} min a run`),
-        seg(
-          s.tell.at === "now" ? "tells at once" : `digest ${esc(s.tell.time)}`,
+        chip("model", esc(s.run.model ?? "its own model")),
+        chip(
+          "effort",
+          esc(s.run.effort ? `${s.run.effort} effort` : "its own effort"),
         ),
-        seg(
-          [
-            b.runsPerDay === null
-              ? ""
-              : `${use?.runs ?? 0} of ${b.runsPerDay} runs today`,
-            b.dollarsPerWeek === null
-              ? ""
-              : `${dollars(use?.dollars ?? 0)} of ${dollars(b.dollarsPerWeek)} this week`,
-            b.dollarsPerRun === null ? "" : `${dollars(b.dollarsPerRun)}/run`,
-          ]
-            .filter(Boolean)
-            .join(" · ") || "no limits",
-          "The routine's limits and what it used of them (P12)",
-        ),
-      ];
+      ]);
       const missing = missingLimits(s);
-      const total = totalLine(view);
-      return `<div class="segments">${segs.join("")}</div>${total ? `<p class="total">${esc(total)}.</p>` : ""}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}`;
+      const over = r?.soft ? overNote(r) : null;
+      const limits = `${row(
+        "limits",
+        [
+          b.runsPerDay === null
+            ? ""
+            : chip(
+                "runs-per-day",
+                `${use?.runs ?? 0} of ${b.runsPerDay} runs today`,
+              ),
+          b.dollarsPerWeek === null
+            ? ""
+            : chip(
+                "dollars-per-week",
+                `${dollars(use?.dollars ?? 0)} of ${dollars(b.dollarsPerWeek)} this week`,
+              ),
+          b.dollarsPerRun === null
+            ? ""
+            : chip("dollars-per-run", `${dollars(b.dollarsPerRun)} a run`),
+          s.run.maxMinutes === null
+            ? ""
+            : chip("max-minutes", `${s.run.maxMinutes} min a run`),
+          r
+            ? flip("toggle-limits", r.soft === true, r.soft ? "soft" : "hard")
+            : "",
+        ],
+        !r
+          ? ""
+          : r.soft
+            ? "Past its runs a day, dollars a week, or the machine's share, its runs go on, and you hear of each."
+            : "Its runs a day, dollars a week, and the machine's share hold it once reached.",
+      )}${missing.length ? `<p class="notice warn">ROUTINE.md names no ${missing.join(", ")}: the routine does not start without its limits (D27).</p>` : ""}${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
+      return [
+        when,
+        on,
+        limits,
+        r ? trial(view, r, now) : "",
+        approver(view),
+        row("tells you", [
+          plain(
+            s.tell.at === "now"
+              ? "at once"
+              : `in the day's digest at ${esc(s.tell.time)}`,
+          ),
+        ]),
+        keeper(view),
+      ].join("");
     }
 
-    function trial(view: RoutineView, now: number): string {
-      const r = view.record;
-      if (!r) return "";
-      const key = `<kbd data-key="toggle-trial"></kbd>`;
+    function trial(
+      view: RoutineView,
+      r: NonNullable<RoutineView["record"]>,
+      now: number,
+    ): string {
       if (!r.trial)
-        return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-trial" aria-pressed="false">trial off ${key}</button> Turn it on, and quiet runs show in the log book, and every outside action asks first.</p>`;
-      const days = Math.floor((now - r.trial.since) / DAY);
-      const runs = view.runs.filter(
-        (x) => x.startedAt >= (r.trial?.since ?? 0),
-      ).length;
+        return row(
+          "trial",
+          [flip("toggle-trial", false, "off")],
+          "Turn it on, and quiet runs show in the log book too.",
+        );
+      const since = r.trial.since;
+      const days = Math.floor((now - since) / DAY);
+      const runs = view.runs.filter((x) => x.startedAt >= since).length;
       const suggest =
         days >= TRIAL_DAYS && runs >= TRIAL_RUNS
           ? ` <b>It ran ${runs} times in ${days} days: turn the trial off?</b>`
           : "";
-      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-trial" aria-pressed="true">trial on ${key}</button> On trial since ${esc(clock(r.trial.since, now))} (${days} d, ${runs} runs): quiet runs show in the log book, and every outside action asks first.${suggest}</p>`;
-    }
-
-    /** The switch of the limits between runs, and what a soft routine passed. */
-    function limitsLine(view: RoutineView): string {
-      const r = view.record;
-      if (!r) return "";
-      const key = `<kbd data-key="toggle-limits"></kbd>`;
-      if (!r.soft)
-        return `<p class="trial-line"><button type="button" class="switch" data-command="toggle-limits" aria-pressed="false">limits hard ${key}</button> Its runs per day, dollars per week, and the machine's share hold it once reached.</p>`;
-      const over = overNote(r);
-      return `<p class="trial-line"><button type="button" class="switch on" data-command="toggle-limits" aria-pressed="true">limits soft ${key}</button> Past its runs per day, dollars per week, or the machine's share, its runs go on, and you hear of each once a day for the runs, once a week for the rest.</p>${over ? `<p class="notice over">${esc(over)}.</p>` : ""}`;
+      return row(
+        "trial",
+        [flip("toggle-trial", true, "on")],
+        `Since ${esc(clock(since, now))} (${days} d, ${runs} runs): quiet runs show in the log book too.${suggest}`,
+      );
     }
 
     /**
      * The approver of its script changes (P25), as the machine names it:
-     * the routine's own, in the switch's amber, with its clear, else the
-     * machine's config.yaml's, else none. A click picks its own.
+     * the routine's own, with its clear, else the machine's config.yaml's,
+     * else none. Its button picks the routine's own.
      */
     function approver(view: RoutineView): string {
       // An older machine does not say, and "none" would be wrong there.
@@ -353,19 +470,111 @@ export function openRoutine(
       const a = view.approver;
       const own = a?.own === true;
       const label = !a
-        ? "approver: none"
+        ? "none"
         : own
-          ? `approver: ${a.model} · ${a.effort}`
-          : `approver: the machine's (${a.model} · ${a.effort})`;
-      const note = own
-        ? "It approves the runs' script changes; a no asks you."
-        : a
-          ? "From the machine's config.yaml. Pick one for this routine alone."
-          : "Script changes ask you. Pick a model to approve them.";
-      const clear = own
-        ? `<button type="button" class="switch" data-command="clear-approver">clear <kbd data-key="clear-approver"></kbd></button>`
-        : "";
-      return `<p class="trial-line approver-line"><button type="button" class="switch${own ? " on" : ""}" data-command="pick-approver" title="Pick the routine's own approver">${esc(label)} <kbd data-key="pick-approver"></kbd></button>${clear} ${note}</p>`;
+          ? `${a.model} · ${a.effort}`
+          : `the machine's (${a.model} · ${a.effort})`;
+      const button = (command: string, text: string, title: string) =>
+        `<button type="button" class="seg" data-command="${command}" title="${title}">${esc(text)} <kbd data-key="${command}"></kbd></button>`;
+      return row(
+        "approver",
+        [
+          button("pick-approver", label, "Pick the routine's own approver"),
+          own
+            ? button(
+                "clear-approver",
+                "clear",
+                "Back to the machine's approver",
+              )
+            : "",
+        ],
+        own
+          ? "It approves the runs' script changes; a no asks you."
+          : a
+            ? "From the machine's config.yaml. Pick one for this routine alone."
+            : "Script changes ask you. Pick a model to approve them.",
+      );
+    }
+
+    function keeper(view: RoutineView): string {
+      const id = keeperId(view.name);
+      // A routine that is on names its keeper, unless it has none: Robert
+      // made it without one, or renamed or moved it since.
+      const open = keeperOpen(view);
+      const none = view.record !== null && view.record.keeper === null;
+      return row(
+        "keeper",
+        [
+          `<button type="button" class="seg" data-command="talk-to-keeper">${open ? "open" : none ? "start" : "resume"} ${esc(id)} <kbd data-key="talk-to-keeper"></kbd></button>`,
+        ],
+        open
+          ? "It is open: it changes the routine with you."
+          : none
+            ? "It has none. A keeper reads the routine first, and changes it with you."
+            : "Not open. It changes the routine with you.",
+      );
+    }
+
+    /**
+     * The open run, first on the page: what it asks, or that it is at
+     * work, and the way to its agent, where Robert answers.
+     */
+    function openRun(view: RoutineView, now: number): string {
+      const n = view.record?.openRun ?? null;
+      const run = view.runs.find((r) => r.n === n);
+      if (n === null || !run) return "";
+      const asks = run.verdict === "needs-you";
+      const max = view.settings?.run.maxMinutes;
+      const minutes = Math.floor((now - run.workSince) / 60_000);
+      const head = asks
+        ? `Run ${n} asks you`
+        : run.verdict === null
+          ? `Run ${n} is at work`
+          : `Run ${n} ends: ${run.verdict}`;
+      const since = asks
+        ? `since ${esc(clock(run.askedAt ?? run.startedAt, now))}`
+        : `since ${esc(clock(run.startedAt, now))}${run.verdict === null && max ? `, ${minutes} of ${max} min` : ""}`;
+      return `<div class="now line${asks ? " needs" : ""}" data-key="now" data-run="${n}">
+        <p class="now-head"><b>${head}</b> <span class="dim">${since}</span></p>
+        ${run.line && run.verdict !== null ? `<p class="now-say">${esc(run.line)}</p>` : ""}
+        <p class="now-acts"><button type="button" class="seg go" data-act="open-run">${asks ? `open run ${n} to answer` : `open run ${n}`}</button></p>
+      </div>`;
+    }
+
+    /** A line that shows the rest of a list, or the newest again. */
+    const rest = (key: string, act: string, text: string) =>
+      `<div class="check rest line" data-key="${key}"><span class="t"></span><span><button type="button" class="seg" data-act="${act}">${text}</button></span></div>`;
+
+    /** The newest runs, each with the way to its agent. */
+    function runs(view: RoutineView, now: number): string {
+      if (!view.record) return "";
+      const newest = [...view.runs].sort((a, b) => b.n - a.n);
+      const shown = allRuns ? newest : newest.slice(0, RUNS_SHOWN);
+      const rows = shown.map((run) => {
+        const tone =
+          run.verdict === "failed" || run.verdict === "unknown"
+            ? " bad"
+            : run.verdict === "needs-you"
+              ? " asks"
+              : "";
+        const cost =
+          run.dollars === null
+            ? ""
+            : ` <span class="dim">· ${dollars(run.dollars)}</span>`;
+        return `<div class="check run line" data-key="run ${run.n}" data-run="${run.n}"><span class="t">${esc(clock(run.startedAt, now))}</span><span class="what${tone}">${run.verdict ?? "at work"}</span><span><b>run ${run.n}</b> ${esc(run.line ?? "")}${cost}</span><button type="button" class="seg" data-act="open-run" title="Its agent's conversation">open</button></div>`;
+      });
+      const total = totalLine(view);
+      const more =
+        newest.length > RUNS_SHOWN
+          ? rest(
+              "runs-rest",
+              "more-runs",
+              allRuns
+                ? `show the newest ${RUNS_SHOWN}`
+                : `show all ${newest.length} runs`,
+            )
+          : "";
+      return `<h2 class="section">Runs${total ? ` <span class="what">${esc(total)}</span>` : ""}</h2>${rows.join("") || `<p class="empty">No run yet.</p>`}${more}`;
     }
 
     function funnelSection(view: RoutineView, now: number): string {
@@ -474,9 +683,32 @@ export function openRoutine(
       ]
         .filter(Boolean)
         .join(" · ");
+      // Those that wait can be many, such as one per "run now".
+      const cut = <T>(list: T[], n: number) =>
+        allEvents ? list : list.slice(0, n);
+      const more = (key: string, hidden: number, what: string) =>
+        hidden > 0
+          ? [rest(`events-rest ${key}`, "more-events", `show all ${what}`)]
+          : [];
       const rows = [
-        ...waiting.map((e) => eventRow(view, e, true, now)),
-        ...decided.map((e) => eventRow(view, e, false, now)),
+        ...cut(waiting, WAITING_SHOWN).map((e) => eventRow(view, e, true, now)),
+        ...more(
+          "waiting",
+          allEvents ? 0 : waiting.length - WAITING_SHOWN,
+          `${waiting.length} that wait`,
+        ),
+        ...cut(decided, DECIDED_SHOWN).map((e) =>
+          eventRow(view, e, false, now),
+        ),
+        ...more(
+          "decided",
+          allEvents ? 0 : decided.length - DECIDED_SHOWN,
+          `${decided.length} decided`,
+        ),
+        ...(allEvents &&
+        (waiting.length > WAITING_SHOWN || decided.length > DECIDED_SHOWN)
+          ? [rest("events-rest", "more-events", "show the newest only")]
+          : []),
       ];
       return `<h2 class="section">Events${what ? ` <span class="what">${what}</span>` : ""}</h2>${note ? `<p class="wait-note">${note.held ? `<span class="asks">${esc(note.text)}.</span>` : `${esc(note.text)}.`}</p>` : ""}${rows.join("") || `<p class="empty">No event yet.</p>`}`;
     }
@@ -579,8 +811,8 @@ export function openRoutine(
         ? `in the sandbox: its commands write only its own files${s.write.length ? ` and ${s.write.map((w) => `<code>${esc(w)}</code>`).join(", ")}` : ""}, and reach ${s.domains.length ? s.domains.map((d) => `<code>${esc(d)}</code>`).join(", ") : "no domain"}`
         : `<span class="bad">outside the sandbox</span>: its runs have all of Robert's rights, on any harness`;
       // The rules of may.run, which "allow for this routine" adds to (P10),
-      // with RET or its button to take one out. The writes come only from
-      // ROUTINE.md, which Robert or the keeper edits.
+      // with RET or its button to take one out, and a line that adds one.
+      // The writes come only from ROUTINE.md, which Robert or the keeper edits.
       const lines = [
         ...(may?.write ?? []).map(
           (w) =>
@@ -591,10 +823,22 @@ export function openRoutine(
             `<div class="fact line" data-key="may ${esc(r)}" data-may="${esc(r)}"><span class="name">run</span><span class="note"><code>${esc(r)}</code> <button type="button" class="seg" data-act="take-out" title="Take the rule out of may.run in ROUTINE.md">take out</button></span></div>`,
         ),
       ];
+      const add = may
+        ? `<div class="fact line" data-key="may-add"><span class="name">run</span><span class="note"><button type="button" class="seg" data-act="allow-command" title="Put a rule into may.run in ROUTINE.md">allow a command</button></span></div>`
+        : "";
+      // Only a run on Claude Code in a mode that asks takes the lines above.
+      const says = maySays(view);
+      const asks =
+        says === "nothing"
+          ? `<span class="bad">nothing</span>: its runs are on the profile <code>${esc(view.settings?.run.profile ?? "")}</code> in the mode that asks nothing, so they run every command and write every file with your rights, whatever the lines above say.`
+          : says === "own"
+            ? `as ${esc(view.asks?.harness ?? "")}'s own mode says: only Claude Code takes the lines above.`
+            : `${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else. "Allow for this routine" on a run's question adds a line here too.`;
       return `<h2 class="section">May do by itself</h2>
-        <div class="fact"><span class="name">sandbox</span><span class="note">${box} <span class="dim">(SANDBOX.yaml)</span></span></div>
+        <div class="fact"><span class="name">sandbox</span><span class="note">${box} <span class="dim">(SANDBOX.yaml)</span> <button type="button" class="seg" data-field="sandbox">change</button></span></div>
         ${lines.join("") || `<div class="fact"><span class="name">by itself</span><span class="note">nothing beyond its folder <span class="dim">(ROUTINE.md, may)</span></span></div>`}
-        <div class="fact"><span class="name">asks first</span><span class="note">${may?.askFirst.length ? `${may.askFirst.map(esc).join(", ")}, and ` : ""}everything else${view.record?.trial ? "; on trial, every outside action asks" : ""}. "Allow for this routine" on a run's question adds a line here.</span></div>`;
+        ${add}
+        <div class="fact"><span class="name">asks first</span><span class="note">${asks}</span></div>`;
     }
 
     /** The script changes that wait for Robert, with the approver's verdict and the diff (D14, P21). */
@@ -661,11 +905,6 @@ export function openRoutine(
         <div class="fact"><span class="name">memory</span><span class="note"><code>memory.md</code>${memory}</span></div>`;
     }
 
-    function keeper(view: RoutineView): string {
-      const id = keeperId(view.name);
-      return `<div class="fact line" data-key="keeper"><span class="name">keeper</span><span class="note"><code>${esc(id)}</code>, ${keeperOpen(view) ? "open" : "not open: talking to it resumes it, or starts it"} <kbd data-key="talk-to-keeper"></kbd></span></div>`;
-    }
-
     /**
      * The run of a check line, opened: its conversation while open, else its
      * closed page, on the machine where it ran (runMachine).
@@ -716,8 +955,7 @@ export function openRoutine(
         const el = root.querySelector<HTMLElement>(
           `.line[data-key="${CSS.escape(line)}"]`,
         );
-        if (line === "keeper") void talkToKeeper(root, view, signal);
-        else if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
+        if (el?.dataset.run) openRunOf(view, Number(el.dataset.run));
         else if (el?.dataset.event !== undefined)
           echo("This event woke no run: TAB shows its line", false, signal);
         else if (el?.dataset.may) void takeOut(view, el.dataset.may);
@@ -747,7 +985,12 @@ export function openRoutine(
             "The script change",
             { signal },
           );
-        } else echo("This line opens nothing", false, signal);
+        } else {
+          // A row with a button, such as the setup's: RET presses its first.
+          const button = el?.querySelector<HTMLElement>("button");
+          if (button) button.click();
+          else echo("This line opens nothing", false, signal);
+        }
       }),
       "toggle-fold": () => {
         const id = root.querySelector<HTMLElement>(
@@ -767,6 +1010,7 @@ export function openRoutine(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
+      "change-routine": withRoutine((view) => changeRoutine(view, signal)),
       "rename-routine": withRoutine((view) =>
         renameRoutine(root, view, signal),
       ),
@@ -817,7 +1061,20 @@ export function openRoutine(
         // had the keys, which this click took (routines-log.ts).
         const line = target.closest<HTMLElement>(".line[data-key]");
         if (line) select(line.dataset.key);
+        const view = routineOf(key);
+        const field =
+          target.closest<HTMLElement>("button[data-field]")?.dataset.field;
+        if (field && view) {
+          changeRoutine(view, signal, field);
+          return;
+        }
         const button = target.closest<HTMLElement>("button[data-act]");
+        if (button?.dataset.act === "more-events") allEvents = !allEvents;
+        if (button?.dataset.act === "more-runs") allRuns = !allRuns;
+        if (button?.dataset.act?.startsWith("more-")) {
+          render();
+          return;
+        }
         // A click on an event shows or folds its line, but not one that
         // selects text in the line.
         const event = target.closest<HTMLElement>(".event[data-event]");
@@ -831,13 +1088,13 @@ export function openRoutine(
           return;
         }
         const el = button?.closest<HTMLElement>(".line");
-        const view = routineOf(key);
         if (!button || !el || !view) return;
         const { act } = button.dataset;
         if (act === "open-run" && el.dataset.run)
           openRunOf(view, Number(el.dataset.run));
         else if (act === "take-out" && el.dataset.may)
           void takeOut(view, el.dataset.may);
+        else if (act === "allow-command") allowCommand(view, signal);
         else if (el.dataset.change && (act === "apply" || act === "reject"))
           answerChange(view, el.dataset.change, act === "apply");
         else if (

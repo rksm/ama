@@ -40,6 +40,7 @@ import {
   RUN_WRITABLE_ENTRIES,
   stagedRoutineError,
 } from "./files.ts";
+import { onceEnd } from "./gate.ts";
 import { commitStaged, git, withRepo } from "./git.ts";
 import { unknownOfRun, writeActionsView } from "./once.ts";
 import { type OutboxRequest, outboxDir, readOutbox } from "./outbox.ts";
@@ -51,6 +52,7 @@ import {
 } from "./sandbox.ts";
 import type { RoutineContext, Seams } from "./seams.ts";
 import {
+  addEvents,
   addLog,
   crashPoint,
   readRun,
@@ -116,6 +118,7 @@ export async function startRun(
     askedSeq: null,
     commit: null,
     forgotten: null,
+    ...(settings.once && { endsOnce: true }),
   };
   await writeRun(ctx.state, run);
   // The one folder outside its own that the run writes (P26), with the
@@ -162,6 +165,8 @@ export async function stopRun(
   }
   const quiet: Seams = { ...seams, tell: async () => {} };
   if (run.verdict === null || run.verdict === "needs-you") {
+    // Robert's pause, not the run, ends it: its once routine waits on.
+    run.endsOnce = undefined;
     await setVerdict(
       ctx,
       run,
@@ -181,9 +186,46 @@ export async function stopRun(
   } else {
     const done = await finishRun(ctx, run, quiet, now);
     await writeRun(ctx.state, run);
-    if (done) record.openRun = null;
+    if (done) Object.assign(record, await afterRun(ctx, record, run, now));
   }
   return n;
+}
+
+/**
+ * The record once its open run `run` closed: no open run, and its once
+ * routine ended when the run ends it (onceEnd), with the log book's entry.
+ * An ended routine has no next check, pause, or silence, and the events
+ * that wait go. A crash before the record's write may add the entry twice.
+ */
+async function afterRun(
+  ctx: RoutineContext,
+  record: RoutineRecord,
+  run: RoutineRun,
+  now: number,
+): Promise<RoutineRecord> {
+  const reason = record.ended ? null : onceEnd(run);
+  if (!reason) return { ...record, openRun: null };
+  await addLog(ctx.state, [
+    { at: now, routine: ctx.name, kind: "ended", reason },
+  ]);
+  await addEvents(
+    ctx.state,
+    [...record.pending, ...record.waiting].map((e) => ({
+      ...e,
+      at: now,
+      fate: { kind: "dropped", reason: "the routine ended" },
+    })),
+  );
+  return {
+    ...record,
+    openRun: null,
+    ended: { at: now, reason },
+    nextCheck: null,
+    paused: null,
+    silent: null,
+    pending: [],
+    waiting: [],
+  };
 }
 
 /**
@@ -215,12 +257,11 @@ export async function lookAtRun(
       agent,
       settings,
       sandbox,
-      record.trial !== null,
       seams,
       now,
       held,
     );
-    return done ? { ...record, openRun: null } : record;
+    return done ? await afterRun(ctx, record, run, now) : record;
   } finally {
     // Also after a problem: the run's file keeps what the outbox gave.
     await writeRun(ctx.state, run);
@@ -320,7 +361,6 @@ async function lookAt(
   agent: AgentRecord | null,
   settings: RoutineSettings | null,
   sandbox: SandboxEntry,
-  trial: boolean,
   seams: Seams,
   now: number,
   held: boolean,
@@ -356,7 +396,7 @@ async function lookAt(
       return finish();
     }
     try {
-      await startAgent(ctx, run, settings, sandbox, trial);
+      await startAgent(ctx, run, settings, sandbox);
     } catch (err) {
       await fail(`its agent did not start: ${errorMessage(err)}`);
       return finish();
@@ -376,17 +416,7 @@ async function lookAt(
       );
       return finish();
     }
-    return lookAt(
-      ctx,
-      run,
-      started,
-      settings,
-      sandbox,
-      trial,
-      seams,
-      now,
-      held,
-    );
+    return lookAt(ctx, run, started, settings, sandbox, seams, now, held);
   }
   if (agent.closed) {
     if (agent.closed.by === "request") {
@@ -542,7 +572,6 @@ async function startAgent(
   run: RoutineRun,
   settings: RoutineSettings,
   sandbox: SandboxEntry,
-  trial: boolean,
 ): Promise<void> {
   const { harness } = await readProfile(settings.run.profile, ctx.env);
   const refusal = harnessRefusal(sandbox, harness);
@@ -558,7 +587,6 @@ async function startAgent(
     },
     sandbox,
     settings,
-    trial,
     harness,
   );
   await ensureWorkspace(ctx);
