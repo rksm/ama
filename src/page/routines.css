@@ -251,17 +251,7 @@
     background: var(--working);
   }
 
-  /* An opened routine (routines-open.ts). Its views are a second mode
-     line of segments; the pressed one is the view that shows. */
-  .mode-line.views .segment[aria-pressed="true"] {
-    color: var(--text);
-    font-weight: 600;
-    background: var(--sel);
-    box-shadow: inset 0 -2px 0 var(--text);
-  }
-  .mode-line.views .segment[aria-pressed="false"] {
-    color: var(--text);
-  }
+  /* An opened routine (routines-open.ts). */
   .mode-line .badges {
     gap: 0.4ch;
   }
@@ -270,7 +260,7 @@
     font-weight: 400;
   }
 
-  /* "Now": a block per thing that needs Robert, first on the Overview.
+  /* "Now": a block per thing that needs Robert, under the tiles.
      Its bar and tint are the state's colour, and what a run asks is the
      page's largest text. */
   .now {
@@ -366,21 +356,6 @@
   .section kbd {
     font-size: 11px;
   }
-  /* A button that reads as a link, such as "all 12 runs". */
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--dim);
-    font: inherit;
-    text-decoration: underline;
-    text-decoration-color: var(--edge);
-    text-underline-offset: 3px;
-    cursor: pointer;
-  }
-  .link:hover {
-    color: var(--text);
-  }
 
   /* The setup, and Access's rows: a name, the value (data in Iosevka,
      prose in Ama Sans) with a short line under it, and what RET does,
@@ -431,45 +406,101 @@
     font-size: 13px;
   }
 
-  /* The meters of its limits: the use, the limit, and a thin bar. */
-  .vitals {
+  /* The tiles that head an opened routine: three cards in a row, two or
+     one a row in a narrow part. Each is a button that a click acts on. */
+  .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(24ch, 1fr));
-    gap: 6px 3ch;
-    padding: 4px 2ch;
+    grid-template-columns: repeat(auto-fit, minmax(22ch, 1fr));
+    gap: 8px;
+    margin: 12px 2ch 4px;
   }
-  .meter p {
-    margin: 0;
-    font: 13px / 20px var(--mono);
-    white-space: nowrap;
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 1.5ch 10px;
+    border: 1px solid var(--hdr-sep);
+    border-radius: 4px;
+    background: var(--hdr);
+    color: var(--text);
+    font: 13px / 19px var(--mono);
+    text-align: left;
+    cursor: pointer;
   }
-  .meter p span {
+  .tile:hover {
+    border-color: var(--edge);
+  }
+  .tile-label {
+    color: var(--dim);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .tile-value {
+    font: 600 17px / 24px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .tile-sub {
     color: var(--dim);
   }
-  .meter p span:first-child {
-    font-family: var(--prose);
+  .tile .over {
+    color: var(--needs);
   }
-  .meter .bar {
-    display: block;
-    height: 4px;
-    margin-top: 3px;
-    border-radius: 2px;
+  /* A tile's bar: the budget's use of its weekly limit, or the funnel's
+     three parts side by side, each as wide as its share of the three
+     counts but at least 4% (routines-open.ts, tiles). */
+  .tile .bar {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    border-radius: 3px;
     background: var(--rule);
     overflow: hidden;
   }
-  .meter .bar i {
-    display: block;
-    height: 100%;
-    background: var(--working);
+  .tile .bar i {
+    flex: 0 0 auto;
+    background: var(--done);
   }
-  .meter.over b {
-    color: var(--needs);
-  }
-  .meter.over .bar i {
+  .tile .bar.over i {
     background: var(--needs);
   }
+  .tile .bar.parts i {
+    flex: 1 1 0;
+    min-width: 4%;
+  }
+  .tile .bar i.new {
+    background: var(--edge);
+  }
+  .tile .bar i.passed {
+    background: var(--working);
+  }
+  .tile .bar i.ran {
+    background: var(--done);
+  }
 
-  /* A file of the Files view, which RET opens. */
+  /* A section's heading, a row that folds the section: larger than the
+     heads of its parts, with the fold's mark. */
+  .section.heading {
+    margin-top: 22px;
+    padding: 2px 0 4px;
+    border-bottom-color: var(--edge);
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .section.heading small {
+    color: var(--dim);
+    font-weight: 400;
+  }
+  .section.heading:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .section.heading[aria-expanded="false"] {
+    color: var(--dim);
+  }
+
+  /* A file of the Files section, which RET opens. */
   .file {
     padding: 3px 2ch;
     font-size: 13px;
@@ -571,12 +602,12 @@
     font: 13px / 19px var(--prose);
   }
   /* An event, which TAB or a click opens, with the fold's mark as the
-     stats page's rows have it, and the line under an open one that names
+     stats page's rows and a section's heading have it, and the line under an open one that names
      the run that it woke. */
   .event {
     cursor: pointer;
   }
-  .event .fold {
+  :is(.event, .heading) .fold {
     display: inline-block;
     width: 2ch;
     color: var(--dim);
@@ -611,7 +642,7 @@
     border-radius: 3px;
     white-space: pre-wrap;
   }
-  /* memory.md in the Files view, under its tidy. */
+  /* memory.md in the Files section, under its tidy. */
   main > .memory {
     margin: 6px 2ch;
   }

@@ -1004,6 +1004,7 @@ keys:
     rename-routine: []
     move-routine: []
     remove-routine: []
+    toggle-event-lines: []
     view-overview: ["1"]
     view-runs: ["2"]
     view-events: ["3"]

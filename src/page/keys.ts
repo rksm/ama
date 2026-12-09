@@ -2986,13 +2986,18 @@ export const ROUTINES = [
       },
       {
         name: "toggle-fold",
-        label: "Show or fold event's line",
+        label: "Fold or unfold routine's section, or show or fold event's line",
         keys: ["TAB"],
       },
       {
         name: "toggle-fold-all",
-        label: "Show all events' lines (or fold all if all shown)",
+        label: "Fold all routine's sections (or unfold all if all folded)",
         keys: ["S-TAB"],
+      },
+      {
+        name: "toggle-event-lines",
+        label: "Show all events' lines (or fold all if all shown)",
+        keys: [],
       },
       {
         name: "pause-routine",
@@ -3053,25 +3058,26 @@ export const ROUTINES = [
     ],
   },
   {
-    // An opened routine's views, which its second mode line names. The
-    // Ledger has none.
-    title: "The routine's views",
+    // An opened routine's sections, which these go to and unfold. The
+    // Ledger has none. The names are those of the views that the sections
+    // replaced, which Robert's config.yaml may bind.
+    title: "The routine's sections",
     context: "list",
     commands: [
-      { name: "view-overview", label: "Show routine's overview", keys: ["1"] },
-      { name: "view-runs", label: "Show routine's runs", keys: ["2"] },
-      { name: "view-events", label: "Show routine's events", keys: ["3"] },
-      { name: "view-checks", label: "Show routine's checks", keys: ["4"] },
+      { name: "view-overview", label: "Go to routine's setup", keys: ["1"] },
+      { name: "view-runs", label: "Go to routine's runs", keys: ["2"] },
+      { name: "view-events", label: "Go to routine's events", keys: ["3"] },
+      { name: "view-checks", label: "Go to routine's checks", keys: ["4"] },
       {
         name: "view-access",
-        label: "Show what routine may do by itself",
+        label: "Go to what routine may do by itself",
         keys: ["5"],
       },
-      { name: "view-files", label: "Show routine's files", keys: ["6"] },
-      { name: "next-view", label: "Show routine's next view", keys: ["]"] },
+      { name: "view-files", label: "Go to routine's files", keys: ["6"] },
+      { name: "next-view", label: "Go to routine's next section", keys: ["]"] },
       {
         name: "previous-view",
-        label: "Show routine's previous view",
+        label: "Go to routine's previous section",
         keys: ["["],
       },
     ],
