@@ -153,12 +153,6 @@
   .silent-note {
     color: var(--working);
   }
-  .notice.mode-silent {
-    color: var(--working);
-  }
-  .notice.mode-paused {
-    color: var(--dim);
-  }
   .trial {
     margin-left: 0.5ch;
     color: var(--progress);
@@ -173,11 +167,12 @@
   .over {
     color: var(--needs);
   }
-  /* The states' counts wrap in a narrow part, as on a phone. */
+  /* The states' counts wrap as text in a narrow part, as on a phone. */
   #states {
-    flex-wrap: wrap;
+    display: block;
     height: auto;
-    min-height: 36px;
+    padding-block: 5px;
+    line-height: 22px;
     white-space: normal;
   }
   #states .st-broken {
@@ -256,55 +251,233 @@
     background: var(--working);
   }
 
-  /* An opened routine. The open run comes first, and is the one block
-     that the page raises: its tint and bar are the state's colour, and
-     what the run asks is the page's largest text. */
+  /* An opened routine (routines-open.ts). Its views are a second mode
+     line of segments; the pressed one is the view that shows. */
+  .mode-line.views .segment[aria-pressed="true"] {
+    color: var(--text);
+    font-weight: 600;
+    background: var(--sel);
+    box-shadow: inset 0 -2px 0 var(--text);
+  }
+  .mode-line.views .segment[aria-pressed="false"] {
+    color: var(--text);
+  }
+  .mode-line .badges {
+    gap: 0.4ch;
+  }
+  .mode-line .badges .dim {
+    color: var(--ml-dim);
+    font-weight: 400;
+  }
+
+  /* "Now": a block per thing that needs Robert, first on the Overview.
+     Its bar and tint are the state's colour, and what a run asks is the
+     page's largest text. */
   .now {
-    margin: 12px 2ch;
-    padding: 10px 1.5ch 11px;
-    border: 1px solid var(--hdr-sep);
-    border-left: 4px solid var(--working);
-    border-radius: 3px;
+    margin: 10px 2ch 0;
+    padding: 8px 1.5ch 10px;
+    border-left: 3px solid var(--working);
+    border-radius: 0 3px 3px 0;
     background: color-mix(in oklab, var(--working) 7%, transparent);
   }
   .now.needs {
     border-left-color: var(--needs);
-    background: color-mix(in oklab, var(--needs) 9%, transparent);
+    background: color-mix(in oklab, var(--needs) 8%, transparent);
+  }
+  .now.blocked {
+    border-left-color: var(--blocked);
+    background: color-mix(in oklab, var(--blocked) 7%, transparent);
+  }
+  .now.quiet {
+    border-left-color: var(--edge);
+    background: var(--code);
+  }
+  .now.mode-silent {
+    border-left-color: var(--working);
+  }
+  .now.selected {
+    background-image: linear-gradient(
+      color-mix(in oklab, var(--sel) 70%, transparent),
+      color-mix(in oklab, var(--sel) 70%, transparent)
+    );
   }
   .now p {
     margin: 0;
   }
-  .now-head {
-    font: 13px / 20px var(--mono);
+  .now-label {
+    font: 600 12px / 18px var(--mono);
+    color: var(--working);
   }
-  .now.needs .now-head b {
+  .now.needs .now-label {
     color: var(--needs);
   }
-  .now-say {
+  .now.blocked .now-label {
+    color: var(--blocked);
+  }
+  .now.quiet .now-label {
+    color: var(--dim);
+  }
+  .now.mode-silent .now-label {
+    color: var(--working);
+  }
+  .now .now-q {
+    max-width: 46em;
+    margin: 4px 0 2px;
+    font: 500 20px / 28px var(--prose);
+  }
+  .now-text {
     max-width: 72ch;
-    padding: 3px 0 1px;
-    font: 16px / 24px var(--prose);
+    padding: 2px 0;
+    font: 14px / 21px var(--prose);
   }
-  .now-acts {
-    padding-top: 8px;
+  .now-sub {
+    padding-top: 4px;
+    color: var(--dim);
+    font: 13px / 19px var(--prose);
   }
-  /* The setup: a row per question. A value in a box opens "Change
-     routine" at its field, a pill flips at once, and plain text is a fact. */
-  .setup .note {
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  /* A section's head: a small label and a rule, its note on the right. */
+  .section {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 5px 6px;
+    gap: 2px 1.5ch;
+    margin: 18px 2ch 2px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--rule);
+    font: 600 12px / 19px var(--prose);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dim);
   }
-  .setup .plain {
-    padding: 1px 0.5ch;
-    font: 13px / 20px var(--mono);
+  .section small {
+    margin-left: auto;
+    font: 12px / 19px var(--mono);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .section kbd {
+    font-size: 11px;
+  }
+  /* A button that reads as a link, such as "all 12 runs". */
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dim);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--edge);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .link:hover {
     color: var(--text);
   }
-  .setup .say {
-    flex: 1 1 30ch;
-    padding-left: 0.5ch;
-    font: 13px / 20px var(--prose);
+
+  /* The setup, and Access's rows: a name, the value (data in Iosevka,
+     prose in Ama Sans) with a short line under it, and what RET does,
+     which shows on the selected row and under the pointer. */
+  .setup {
+    display: grid;
+    grid-template-columns: 11ch minmax(0, 1fr) auto;
+    gap: 0 1.5ch;
+    align-items: baseline;
+    padding: 4px 2ch 5px;
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
+    font: 14px / 21px var(--mono);
+    cursor: pointer;
+  }
+  .setup:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
+  }
+  .setup .k {
+    color: var(--dim);
+  }
+  .setup .v {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .setup .v.prose {
+    font: 14px / 21px var(--prose);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .setup .v small {
+    display: block;
+    color: var(--dim);
+    font: 13px / 19px var(--prose);
+  }
+  .setup .ret {
+    color: var(--dim);
+    font-size: 12px;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .setup.selected .ret,
+  .setup:hover .ret {
+    visibility: visible;
+  }
+  .setup code {
+    font-size: 13px;
+  }
+
+  /* The meters of its limits: the use, the limit, and a thin bar. */
+  .vitals {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(24ch, 1fr));
+    gap: 6px 3ch;
+    padding: 4px 2ch;
+  }
+  .meter p {
+    margin: 0;
+    font: 13px / 20px var(--mono);
+    white-space: nowrap;
+  }
+  .meter p span {
+    color: var(--dim);
+  }
+  .meter p span:first-child {
+    font-family: var(--prose);
+  }
+  .meter .bar {
+    display: block;
+    height: 4px;
+    margin-top: 3px;
+    border-radius: 2px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .meter .bar i {
+    display: block;
+    height: 100%;
+    background: var(--working);
+  }
+  .meter.over b {
+    color: var(--needs);
+  }
+  .meter.over .bar i {
+    background: var(--needs);
+  }
+
+  /* A file of the Files view, which RET opens. */
+  .file {
+    padding: 3px 2ch;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .file:hover:not(.selected) {
+    background: color-mix(in oklab, var(--sel) 45%, transparent);
   }
   .seg {
     display: inline-flex;
@@ -334,51 +507,17 @@
     border: 0;
     padding: 0;
   }
-  .switch {
-    padding: 1px 1ch;
-    font: 600 13px / 20px var(--mono);
-    color: var(--dim);
-    background: var(--bg);
-    border: 1px solid var(--edge);
-    border-radius: 11px;
-    cursor: pointer;
-  }
-  .switch.on {
-    color: var(--bg);
-    background: var(--progress);
-    border-color: var(--progress);
-  }
-  .switch.on kbd {
-    color: inherit;
-    border-color: currentColor;
-  }
-  /* A command without a key, such as the approver's pick or rename until Robert binds one. */
-  :is(.switch, .seg, .mode-line) kbd:empty {
+  /* A command without a key, such as rename until Robert binds one. */
+  :is(.seg, .mode-line, .section) kbd:empty {
     display: none;
   }
-  .section {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 1.5ch;
-    margin: 16px 0 0;
-    padding: 5px 2ch;
-    font: 600 15px / 22px var(--prose);
-    background: var(--hdr);
-    border-block: 1px solid var(--hdr-sep);
-  }
-  .section .what {
-    font: 400 13px / 20px var(--mono);
-    color: var(--dim-raised);
-  }
   .stage,
-  .check,
-  .fact {
+  .check {
     display: grid;
     gap: 0 2ch;
     align-items: baseline;
     padding: 5px 2ch;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
   }
   .stage {
     grid-template-columns: 14ch 7ch minmax(0, 1fr);
@@ -387,8 +526,7 @@
     font-weight: 600;
     text-align: right;
   }
-  .stage .note,
-  .fact .note {
+  .stage .note {
     color: var(--dim);
     font-size: 13px;
   }
@@ -415,6 +553,10 @@
   .check.run .what {
     width: auto;
   }
+  /* What a run did is prose; its time, verdict, and cost are data. */
+  .run .txt {
+    font: 14px / 21px var(--prose);
+  }
   .run .what.bad {
     color: var(--blocked);
   }
@@ -424,9 +566,9 @@
   /* What the events wait for, in the colours of the Ledger's third line:
      plain for the normal course, .asks for what holds them. */
   .wait-note {
-    margin: 8px 2ch;
+    margin: 6px 2ch;
     color: var(--dim);
-    font-size: 13px;
+    font: 13px / 19px var(--prose);
   }
   /* An event, which TAB or a click opens, with the fold's mark as the
      stats page's rows have it, and the line under an open one that names
@@ -451,22 +593,12 @@
   .event-line {
     cursor: auto;
   }
-  .fact {
-    grid-template-columns: 11ch minmax(0, 1fr);
-  }
-  .fact .name {
-    font-family: var(--prose);
-  }
-  :is(.fact, .entry) code {
+  :is(.now, .entry) code {
     font-size: 12px;
   }
   /* The lines of memory.md that a tidy flagged as instructions to a model (D75). */
   .flagged {
     border-left: 3px solid var(--needs);
-  }
-  .fact .detail {
-    display: block;
-    margin-top: 4px;
   }
   .memory,
   .diff,
@@ -478,6 +610,10 @@
     background: var(--code);
     border-radius: 3px;
     white-space: pre-wrap;
+  }
+  /* memory.md in the Files view, under its tidy. */
+  main > .memory {
+    margin: 6px 2ch;
   }
 
   /* The log book: the entries by day, newest first. */
@@ -539,6 +675,22 @@
   .entry .detail {
     display: block;
     margin-top: 4px;
+  }
+}
+
+/* A narrow opened routine: a setup row's name sits over its value, and
+   the hint of RET goes. */
+@scope (.routine-open) {
+  @container (max-width: 440px) {
+    .setup {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .setup .ret {
+      display: none;
+    }
+    .check.run {
+      grid-template-columns: max-content max-content minmax(0, 1fr) auto;
+    }
   }
 }
 

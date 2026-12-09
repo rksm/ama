@@ -2980,7 +2980,8 @@ export const ROUTINES = [
     commands: [
       {
         name: "open-routine",
-        label: "Open routine, or the run or keeper that the line names",
+        label:
+          "Open routine, or what the line names: a run, a setting's change, a file",
         keys: ["RET"],
       },
       {
@@ -3052,9 +3053,34 @@ export const ROUTINES = [
     ],
   },
   {
+    // An opened routine's views, which its second mode line names. The
+    // Ledger has none.
+    title: "The routine's views",
+    context: "list",
+    commands: [
+      { name: "view-overview", label: "Show routine's overview", keys: ["1"] },
+      { name: "view-runs", label: "Show routine's runs", keys: ["2"] },
+      { name: "view-events", label: "Show routine's events", keys: ["3"] },
+      { name: "view-checks", label: "Show routine's checks", keys: ["4"] },
+      {
+        name: "view-access",
+        label: "Show what routine may do by itself",
+        keys: ["5"],
+      },
+      { name: "view-files", label: "Show routine's files", keys: ["6"] },
+      { name: "next-view", label: "Show routine's next view", keys: ["]"] },
+      {
+        name: "previous-view",
+        label: "Show routine's previous view",
+        keys: ["["],
+      },
+    ],
+  },
+  {
     title: "The page",
     context: "list",
     commands: [
+      { name: "start-routine", label: "Start routine", keys: ["c"] },
       { name: "reload", label: "Read routines again", keys: ["g"] },
       TOGGLE_ALL_ROUTINES,
       {

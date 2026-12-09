@@ -194,13 +194,10 @@ test("the Ledger and the log book show the machine's routine, and pause, run, an
 
   // RET opens it, and t t takes it off trial on the machine.
   await press("RET");
-  await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')`,
-  );
+  const trial = `document.querySelector('${OPENED} [data-key="setup trial"] .v')?.firstChild.textContent`;
+  await until(`${trial}?.startsWith("on")`);
   await press("t t");
-  await until(
-    `document.querySelector('${OPENED} [data-command="toggle-trial"]')?.getAttribute("aria-pressed") === "false"`,
-  );
+  await until(`${trial}?.startsWith("off")`);
   expect((await routineView())?.record?.trial).toBeNull();
 
   await load(base);
