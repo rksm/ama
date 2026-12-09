@@ -2489,3 +2489,39 @@ test("in the document, M-RET writes a new heading and opens the edit on its line
     "the new heading's title on disk",
   );
 });
+
+test("in the document, a key while a write is on its way waits for it, and runs on the text that it wrote", async () => {
+  await openOutline();
+  // Each write of the file waits 500 ms before it goes out, and the check
+  // keeps the text that each one started from.
+  await js(`(() => {
+    const send = window.fetch;
+    window.starts = [];
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith("/api/org/file") && options?.method === "POST") {
+        window.starts.push(JSON.parse(options.body).start);
+        await new Promise((done) => setTimeout(done, 500));
+      }
+      return send(url, options);
+    };
+    window.sendBack = send;
+  })()`);
+  try {
+    await putCursor("Glaze", 1);
+    await press("M-<up>");
+    await press("S-<right>");
+    const moved = OUTLINE_FILE.replace(
+      "* TODO Fire the kiln\nLoad the shelves.\n** Check the cones\n* Glaze\nMix the batch.\n",
+      "* Glaze\nMix the batch.\n* TODO Fire the kiln\nLoad the shelves.\n** Check the cones\n",
+    );
+    await untilOutline(
+      moved.replace("* Glaze", "* TODO Glaze"),
+      "the move, and then the TODO word on the moved heading",
+    );
+    expect(await js<string[]>("window.starts")).toEqual([OUTLINE_FILE, moved]);
+  } finally {
+    await js(
+      "window.fetch = window.sendBack; delete window.sendBack; delete window.starts",
+    );
+  }
+});

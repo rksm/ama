@@ -99,12 +99,6 @@ export interface OutlineHere {
   text: string;
   at: number;
   selected: boolean;
-  /**
-   * Whether a change of the target was still on its way: then the text and
-   * the cursor are not yet the key's, and the key runs where that change
-   * leaves them, also off a heading's line.
-   */
-  pending?: boolean;
 }
 
 /** The text that an org key changes, and how a change lands in it. */
@@ -114,8 +108,6 @@ export interface OutlineTarget<H extends OutlineHere = OutlineHere> {
   /**
    * Runs `change` on the text and the cursor, and applies the edit that it
    * answers, if any. `here` is where the key found them, before a prompt.
-   * A target that writes later runs each change only after the one before
-   * it landed, on the text that it wrote.
    */
   run(change: (text: string, at: number) => OutlineEdit | null, here: H): void;
   /** Whether the target still has the keys, after a wait such as the clipboard's. */
@@ -209,7 +201,6 @@ export function runOutline<H extends OutlineHere>(
     // shift-select does.
     if (
       lineKeys.has(command) &&
-      !here?.pending &&
       (!here ||
         (here.selected && HEADING_LINE_KEYS.has(command)) ||
         headingLevel(here.text, lineStart(here.text, here.at)) === 0)
@@ -257,7 +248,7 @@ export function runOutline<H extends OutlineHere>(
     case "copy-subtree": {
       if (aboveHeadings() || !here) return undefined;
       // The kill goes into the ring at once, so that a paste right after
-      // finds it, also while the target writes the cut.
+      // finds it.
       const org = parseOrg(here.text, todo);
       const range = cutSubtreeAt(org, here.at);
       if (!range) return undefined;

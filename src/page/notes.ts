@@ -48,7 +48,6 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   DEFAULT_TODO,
   type HeadingMove,
-  headingLevel,
   type Org,
   parseOrg,
 } from "../shared/org.ts";
@@ -912,9 +911,9 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         edit.focus();
         return;
       }
-      // The edit starts from the text that the writes on their way give.
-      if (writes > 0) {
-        void writing.then(startEdit);
+      // The edit starts from the text that a write on its way gives.
+      if (writing) {
+        whenIdle(startEdit);
         return;
       }
       const file = place && files.get(place.file);
@@ -1176,21 +1175,53 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
     }
 
     /**
-     * The document's writes of the file, its org keys and its ticks, run one
-     * after another, each on the text that the one before it wrote.
+     * The document's write of its file, by an org key or a tick, while one
+     * is on its way. One runs at a time: a key, a tick, or e that comes
+     * meanwhile waits for its end (whenIdle), and so runs on the text that
+     * it wrote, at the cursor that it left.
      */
-    let writing: Promise<unknown> = Promise.resolve();
-    /** How many of them are on their way. */
-    let writes = 0;
-    function queueWrite(step: () => Promise<unknown>): void {
-      writes++;
-      writing = writing
-        .then(step)
-        .catch((err) => say(errorMessage(err)))
-        .finally(() => writes--);
+    let writing: Promise<void> | null = null;
+
+    /** Runs `act` now, or once the write on its way ended, while the view still shows the same file in the active window. */
+    function whenIdle(act: () => void): void {
+      if (!writing) {
+        act();
+        return;
+      }
+      const path = place?.file;
+      void writing.then(() => {
+        if (!viewSignal.aborted && place?.file === path && inActiveWindow(root))
+          whenIdle(act);
+      });
     }
-    /** Where the last org key's write left the cursor, in the text that it wrote. */
-    let left: { path: string; text: string; at: number } | null = null;
+
+    /**
+     * Writes `edited` over `start`, the text of the file `path` that it came
+     * from, as an accept of the edit does: merged by lines with changes on
+     * disk. `landed` gets the file's text after a done write. After one that
+     * failed, the file reads again before the next key runs.
+     */
+    function write(
+      path: string,
+      start: string,
+      edited: string,
+      landed: (text: string) => void = () => {},
+    ): void {
+      writing = (async () => {
+        const answer = await change("file", path, { path, start, edited });
+        const now = files.get(path);
+        if (typeof answer !== "string" && answer.kind === "done") {
+          if (now && !viewSignal.aborted && place?.file === path)
+            landed(now.text);
+          return;
+        }
+        if (typeof answer !== "string")
+          say(`Not written: ${path} changed at the same lines`);
+        await readFile(path);
+      })().finally(() => {
+        writing = null;
+      });
+    }
 
     /** A key's place in the document, with the file that it shows. */
     type DocumentHere = OutlineHere & { path: string };
@@ -1208,66 +1239,45 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         const at = doc.cursorPos();
         if (!file || at === null) return null;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
-        const pending = writes > 0;
-        return { path: file.path, text: file.text, at, selected, pending };
+        return { path: file.path, text: file.text, at, selected };
       },
       run(make, here) {
-        const { path } = here;
-        const mayShow = () =>
-          !viewSignal.aborted &&
-          documentTarget.has() &&
-          place?.file === path &&
-          inActiveWindow(root);
-        queueWrite(async () => {
-          // A key while a write was on its way runs where that write left
-          // the cursor, and else where the key found it, before a prompt.
-          const from = here.pending && left?.path === path ? left : here;
-          left = null;
+        // A paste's read of the clipboard may outlast a key's write.
+        whenIdle(() => {
+          const { path } = here;
           const file = files.get(path);
-          if (!file || !mayShow()) return;
+          if (!file || !documentTarget.has() || place?.file !== path) return;
+          // A prompt's pick may come after a change on disk.
           const done = make(
             file.text,
-            movePlace(from.text, file.text)(from.at),
+            movePlace(here.text, file.text)(here.at),
           );
           if (!done) return;
           const edited =
             file.text.slice(0, done.from) +
             done.text +
             file.text.slice(done.to);
-          if (edited !== file.text) {
-            const answer = await change("file", path, {
-              path,
-              start: file.text,
-              edited,
-            });
-            // The next key runs on the file as it is.
-            if (typeof answer === "string") return readFile(path);
-            if (answer.kind === "overlap") {
-              say(`Not written: ${path} changed at the same lines`);
-              return readFile(path);
-            }
-          }
-          // The merge with changes on disk may have moved the cursor's place.
-          const now = files.get(path);
-          if (!now) return;
-          const at = movePlace(edited, now.text)(done.cursor);
-          left = { path, text: now.text, at };
-          if (!mayShow()) return;
-          doc.putAt(at, null);
-          // The document shows no cursor on the line of a heading without
-          // a title, as a new one: the edit opens there, where its title
-          // gets typed, at about the height of the line that has the cursor.
-          const shown = doc.cursorPos();
-          const near = doc.anchor();
-          if (
-            headingLevel(now.text, lineStart(now.text, at)) > 0 &&
-            (shown === null || lineOf(now.text, shown) !== lineOf(now.text, at))
-          )
-            edit.start(path, {
-              text: now.text,
-              cursor: at,
-              anchor: near && { pos: at, y: near.y },
-            });
+          const landed = (text: string) => {
+            if (!documentTarget.has() || !inActiveWindow(root)) return;
+            // The merge with changes on disk may have moved the place.
+            const at = movePlace(edited, text)(done.cursor);
+            doc.putAt(at, null);
+            // The document shows no cursor in the empty title of a heading,
+            // as a new one's: the edit opens there, where it gets typed, at
+            // about the height of the line that has the cursor.
+            const heading = files
+              .get(path)
+              ?.org.headings.find((h) => h.start === lineStart(text, at));
+            const near = doc.anchor();
+            if (heading?.title === "")
+              edit.start(path, {
+                text,
+                cursor: at,
+                anchor: near && { pos: at, y: near.y },
+              });
+          };
+          if (edited === file.text) landed(edited);
+          else write(path, file.text, edited, landed);
         });
       },
       has: () => pane === "document" && edit.path() === null,
@@ -1289,6 +1299,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      * and else in the document on its file. The tree has none.
      */
     function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
+      if (writing) {
+        whenIdle(() => outline(command, arg));
+        return undefined;
+      }
       if (edit.path() !== null) {
         const box = edit.text()?.box;
         if (box)
@@ -1398,18 +1412,13 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** C-c C-c or a click on a task's box: ticks it or clears it, as an accept of the one character (D33). */
     function tick(at: number): void {
-      const path = place?.file;
-      if (!path) return;
-      // After the writes on their way, which move the box's place.
-      const text = files.get(path)?.text ?? "";
-      queueWrite(async () => {
-        const file = files.get(path);
-        if (!file) return;
-        await change("file", path, {
-          path,
-          start: file.text,
-          edited: ticked(file.text, movePlace(text, file.text)(at)),
-        });
+      const text = place && files.get(place.file)?.text;
+      whenIdle(() => {
+        const file = place && files.get(place.file);
+        if (!file || edit.path() !== null) return;
+        // A write on its way may have moved the box.
+        if (file.text !== text) say("The file changed: tick the box again");
+        else write(file.path, file.text, ticked(file.text, at));
       });
     }
 
