@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Heading, type Org, parseOrg } from "./org.ts";
-import { readDate } from "./org-date.ts";
+import { type OrgDate, readDate } from "./org-date.ts";
 import {
   addHeading,
   changeLevel,
@@ -1090,6 +1090,35 @@ test("the edits at the edges that a review found", () => {
   // A priority outside A to C goes, as in org.
   expect(
     outlined("* [#D] |Task\n", (org, at) => shiftPriority(org, at, -1)),
+  ).toBe("* |Task\n");
+  // A new date keeps the old one's repeater and warning delay, as org's do,
+  // and a planning entry after a tab stays.
+  const tenth = readDate("2026-12-10", TIME);
+  expect(
+    outlined(
+      "* T|\nSCHEDULED: <2026-12-09 Wed 10:00 +1w -2d> DEADLINE:\t<2026-12-20 Sun .+1m>\n",
+      (org, at) => setPlanning(org, at, "SCHEDULED", tenth),
+    ),
+  ).toBe(
+    "* T|\nSCHEDULED: <2026-12-10 Thu +1w -2d> DEADLINE:\t<2026-12-20 Sun .+1m>\n",
+  );
+  expect(
+    outlined("Due <2026-12-09 W|ed +1w> x\n", (org, at) =>
+      insertTimestamp(org, at, tenth as OrgDate, true),
+    ),
+  ).toBe("Due <2026-12-10 Thu +1w>| x\n");
+  // At the end of a planning line without a line break, the cursor goes to its start.
+  expect(
+    outlined("* T\nSCHEDULED: <2026-12-09 Wed>|", (org, at) =>
+      setPlanning(org, at, "SCHEDULED", tenth),
+    ),
+  ).toBe("* T\n|SCHEDULED: <2026-12-10 Thu>\n");
+  // A priority's removal from a heading without a title keeps the cursor on its line.
+  expect(
+    outlined("* TODO [#|A]\nnext\n", (org, at) => setPriority(org, at, null)),
+  ).toBe("* TODO|\nnext\n");
+  expect(
+    outlined("* [#10] |Task\n", (org, at) => shiftPriority(org, at, 1)),
   ).toBe("* |Task\n");
   // The cursor keeps its character when the line loses spaces.
   expect(

@@ -97,12 +97,17 @@ export function runOutline(
   command: OutlineCommand,
   { todo, top = 1, arg, say }: OutlinePlace,
 ): typeof PASS | undefined {
+  /** The cursor: the end of a selection that moves, as keyboard.ts's pointOf. */
+  const point = (): number =>
+    box.selectionDirection === "backward"
+      ? box.selectionStart
+      : box.selectionEnd;
   /** Applies the edit that `make` returns for the text and the cursor as they are now, and says why when there is none. */
   const edit = (make: (org: Org, at: number) => OutlineEdit | null): void => {
     if (!box.isConnected || box.readOnly) return;
     let done: OutlineEdit | null;
     try {
-      done = make(parseOrg(box.value, todo), box.selectionStart);
+      done = make(parseOrg(box.value, todo), point());
     } catch (err) {
       if (!(err instanceof OrgEditError)) throw err;
       say(err.message);
@@ -120,7 +125,7 @@ export function runOutline(
   /** Whether the cursor stands above the first heading, where the keys of a heading's part have none. */
   const aboveHeadings = (): boolean => {
     const first = parseOrg(box.value, todo).headings[0];
-    if (first && box.selectionStart >= first.start) return false;
+    if (first && point() >= first.start) return false;
     say("The cursor is above the first heading");
     return true;
   };
@@ -173,7 +178,7 @@ export function runOutline(
     case "copy-subtree": {
       if (aboveHeadings()) return undefined;
       const org = parseOrg(box.value, todo);
-      const range = cutSubtreeAt(org, box.selectionStart);
+      const range = cutSubtreeAt(org, point());
       if (!range) return undefined;
       saveKill(org.text.slice(range.from, range.to));
       if (command === "cut-subtree") edit(() => range);

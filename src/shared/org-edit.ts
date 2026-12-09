@@ -738,7 +738,10 @@ export function cycleTodo(
 ): OutlineEdit | null {
   const heading = headingOnLine(org, at);
   if (!heading) return null;
-  // Two #+TODO lines may share a word, which counts once.
+  // Two #+TODO lines may share a word, which counts once. lessismore: the
+  // cycle runs through all open words and then all done words, where org
+  // cycles within each #+TODO line's sequence. Revisit when a file of
+  // Robert's has two sequences.
   const cycle = [...new Set([null, ...org.todo.open, ...org.todo.done])];
   if (cycle.length === 1) throw new OrgEditError("the file has no TODO words");
   const i = cycle.indexOf(heading.todo);
@@ -769,12 +772,14 @@ export const PRIORITIES = ["A", "B", "C"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 /** A priority's cookie at a title's start, as [#A]. */
-const COOKIE = /^\[#([A-Z0-9])\][ \t]*/;
+const COOKIE = /^\[#([A-Z0-9]+)\][ \t]*/;
 
 /**
  * S-↑ and S-↓ (org-priority-up and -down): the heading on the cursor's
  * line one priority higher or lower, and none past A or C, or from a
- * priority outside them, as org does. A heading without one gets B. lessismore: org gives C after S-↑ and A after S-↓
+ * priority outside them, as org does for S-↓. lessismore: org's S-↑ takes
+ * D to C. Revisit when a file uses more priorities. A heading without one
+ * gets B. lessismore: org gives C after S-↑ and A after S-↓
  * when the key before took a priority away, which needs the last command.
  * Revisit when Robert misses it. Null off a heading's line.
  */
@@ -833,20 +838,21 @@ function withPriority(
             restAt + at - heading.titleAt - cookie.length,
             start + line.length,
           )
-        : Math.min(at, titleAt);
+        : Math.min(at, titleAt, start + line.length);
   return { from: start, to: end, text: line, cursor };
 }
 
 /** A date of a planning line, or a range of two, with its keyword in group 1. */
 const PLANNED =
-  /(CLOSED|SCHEDULED|DEADLINE): *[[<][^\]>\n]*[\]>](?:--[[<][^\]>\n]*[\]>])?/g;
+  /(CLOSED|SCHEDULED|DEADLINE):[ \t]*[[<][^\]>\n]*[\]>](?:--[[<][^\]>\n]*[\]>])?/g;
 
 /**
  * C-c C-s and C-c C-d (org-schedule and org-deadline): the heading whose
  * part holds the cursor with `date` as its SCHEDULED or DEADLINE, or
  * without it for null. A new date goes first on the planning line, in
- * place of the old one, and the line's other date stays. As in org, a new
- * date takes a CLOSED date away. Null before the first heading.
+ * place of the old one, with the old one's repeater and warning delay,
+ * and the line's other date stays. As in org, a new date takes a CLOSED
+ * date away. Null before the first heading.
  */
 export function setPlanning(
   org: Org,
@@ -864,19 +870,38 @@ export function setPlanning(
   const kept = entries
     .filter((m) => m[1] !== kind && !(date && m[1] === "CLOSED"))
     .map((m) => m[0]);
-  const all = date ? [`${kind}: ${orgStamp(date, true)}`, ...kept] : kept;
+  const replaced = entries.find((m) => m[1] === kind)?.[0];
+  const all = date
+    ? [`${kind}: ${restamp(date, true, replaced)}`, ...kept]
+    : kept;
   // A heading's line at the text's end may lack its line break.
   const open = from > 0 && org.text[from - 1] !== "\n" ? "\n" : "";
   const lines = all.length ? `${open}${indentOf(old)}${all.join(" ")}\n` : "";
   // The cursor stays on the heading's line, and else on its character of
   // the text after the planning line, or at the planning line's start.
+  // A planning line at the text's end may lack its line break too.
+  const onPlanning =
+    at >= from && (at < to || (at === to && to > from && !old.endsWith("\n")));
   const cursor =
     at < from || (open && at === from)
       ? at
-      : at >= to
-        ? at + lines.length - (to - from)
-        : from;
+      : onPlanning
+        ? from
+        : at + lines.length - (to - from);
   return { from, to, text: lines, cursor };
+}
+
+/** The repeater and the warning delay at the end of a timestamp's first date, as " +1w -2d". */
+const REPEATS = /(?:[ \t]+(?:\.\+|\+\+|\+|--|-)\d+[hdwmy])+(?=[\]>])/;
+
+/**
+ * The timestamp of the date, with the repeater and the warning delay of
+ * `old`, the text that it replaces, as org keeps them. The old time goes.
+ */
+function restamp(date: OrgDate, active: boolean, old?: string): string {
+  const stamp = orgStamp(date, active);
+  const repeats = (old && REPEATS.exec(old)?.[0]) || "";
+  return stamp.slice(0, -1) + repeats + stamp.slice(-1);
 }
 
 /** An org timestamp, active or not, with or without its time or a repeater. */
@@ -885,7 +910,8 @@ const STAMP = /<\d{4}-\d{2}-\d{2}[^>\n]*>|\[\d{4}-\d{2}-\d{2}[^\]\n]*\]/g;
 /**
  * C-c . and C-c ! (org-time-stamp and org-time-stamp-inactive): the date
  * as an active or an inactive timestamp at the cursor, or in place of the
- * timestamp that holds the cursor, as org changes one there.
+ * timestamp that holds the cursor, with its repeater, as org changes one
+ * there.
  */
 export function insertTimestamp(
   org: Org,
@@ -898,7 +924,7 @@ export function insertTimestamp(
   const old = [...line.matchAll(STAMP)].find(
     (m) => start + m.index <= at && at <= start + m.index + m[0].length,
   );
-  const stamp = orgStamp(date, active);
+  const stamp = restamp(date, active, old?.[0]);
   const from = old ? start + old.index : at;
   const to = old ? from + old[0].length : at;
   return { from, to, text: stamp, cursor: from + stamp.length };

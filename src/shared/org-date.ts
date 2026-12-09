@@ -83,7 +83,8 @@ export function readDate(input: string, today: Date): OrgDate | null {
     date.setDate(date.getDate() + (((weekday - date.getDay() + 6) % 7) + 1));
   } else if (rest !== "") return null;
   if (hours >= 0) date.setHours(hours, minutes);
-  // A shift past what a Date holds, such as +1000000000d.
-  if (Number.isNaN(date.getTime())) return null;
+  // A shift past the years that org writes, such as +9000y.
+  const year = date.getFullYear();
+  if (Number.isNaN(year) || year < 0 || year > 9999) return null;
   return { date, time: hours >= 0 };
 }

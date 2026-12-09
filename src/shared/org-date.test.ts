@@ -44,6 +44,8 @@ test("what org would not read as one of these forms is no date", () => {
     "we",
     "12:3",
     "+1000000000d",
+    "+9000y",
+    "-2031y",
   ])
     expect(read(input)).toBeNull();
 });
