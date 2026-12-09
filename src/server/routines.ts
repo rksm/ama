@@ -26,6 +26,7 @@ import {
   runAgentId,
   scheduleOf,
   type TidySetting,
+  workspaceProblem,
 } from "../view/routines.ts";
 import type {
   RoutineStatsJson,
@@ -173,6 +174,8 @@ export interface TidyOutcome {
 export interface NewRoutine {
   sandbox: boolean;
   task: string | null;
+  /** The workspace that ROUTINE.md names (D78), or null for none. */
+  workspace: string | null;
   schedule: {
     /** As ROUTINE.md takes each: every, such as 1d, or cron lines, and how late a missed cron time may run. */
     every: string | null;
@@ -588,8 +591,21 @@ const WORD = `one word of letters, digits, and . _ : / @ + -`;
  * says what is wrong with a schedule's value.
  */
 function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
-  const { sandbox, task = null, schedule = null, by = null } = body;
+  const {
+    sandbox,
+    task = null,
+    schedule = null,
+    by = null,
+    workspace = null,
+  } = body;
   if (typeof sandbox !== "boolean") return "sandbox must be true or false";
+  if (workspace !== null) {
+    if (typeof workspace !== "string")
+      return "workspace must be a name or null";
+    const problem = workspaceProblem(workspace);
+    if (problem) return problem;
+  }
+  const named = workspace === null ? null : workspace.trim();
   if (task !== null && !isText(task, 4000))
     return "the task must be a text of at most 4000 characters, or null";
   if (schedule !== null && !isText(schedule, 500))
@@ -597,7 +613,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   if (by !== null && !isText(by, 40))
     return "by must be a date and time such as 2026-12-12 18:00, or null";
   if (schedule === null && by === null)
-    return { sandbox, task, schedule: null };
+    return { sandbox, task, workspace: named, schedule: null };
   if (task === null) return "a routine with a schedule needs its task";
   const {
     late = null,
@@ -628,6 +644,7 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   return {
     sandbox,
     task,
+    workspace: named,
     schedule: {
       ...scheduleOf(schedule ?? ""),
       late: late as string | null,

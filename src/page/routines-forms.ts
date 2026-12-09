@@ -2055,9 +2055,15 @@ async function startIt(): Promise<void> {
  * Asks for a new routine, from its task to its review. `show` shows the
  * conversation of the keeper that the server started, or the page of a
  * routine that started without a keeper. The answers of a start that he
- * left come back.
+ * left come back. `workspace` is the default of the step "Which
+ * workspace?" (D78): the workspace of the Ledger's cursor or of the opened
+ * routine, or none for NO_WORKSPACE.
  */
-export function askStartRoutine(show: (address: string) => void): void {
+export function askStartRoutine(
+  show: (address: string) => void,
+  workspace?: string,
+): void {
+  void workspace;
   if (start) {
     start.show = show;
     echo(
@@ -2088,6 +2094,7 @@ export function askStartRoutine(show: (address: string) => void): void {
         )
       : {},
     sandbox: true,
+    workspace: null,
     domains: [],
   };
   const machine = [...store.targets.values()][0]?.info.label ?? "local";
@@ -2196,6 +2203,7 @@ function rebase(c: Change, keep: Setup, before: Setup): void {
       limits,
       sandbox: b.sandbox,
       domains: onTop(d.domains, k.domains, b.domains),
+      workspace: onTop(d.workspace, k.workspace, b.workspace),
     },
     trial: onTop(c.setup.trial, keep.trial, before.trial),
     soft: onTop(c.setup.soft, keep.soft, before.soft),

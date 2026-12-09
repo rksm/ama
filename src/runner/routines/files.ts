@@ -570,6 +570,8 @@ export function routineForm(
     limits,
     sandbox: entry.sandbox,
     domains: entry.domains,
+    workspace:
+      typeof data.workspace === "string" ? data.workspace.trim() : null,
   };
 }
 

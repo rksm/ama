@@ -319,11 +319,23 @@ function view(
     unknown: [],
     cost: cost(now, s, r, runs),
     form: s && form(name, s, rest.sandbox ?? DEFAULT_SANDBOX),
+    workspace: WORKSPACES[name] ?? null,
     // As on a machine whose profile is Claude Code in a mode that asks.
     asks: { harness: "claude", asks: true },
     ...rest,
   };
 }
+
+/** The made-up routines' workspaces (D78). The others have none. */
+const WORKSPACES: Record<string, string> = {
+  "mail-filer": "mail",
+  "parcel-wait": "mail",
+  "rss-digest": "news",
+  "morning-brief": "news",
+  "feed-watch": "news",
+  "infra-guard": "infra",
+  "backup-check": "infra",
+};
 
 /** The form of a routine with these settings, as its machine reads it from ROUTINE.md. */
 function form(
@@ -353,6 +365,7 @@ function form(
     limits,
     sandbox: sandbox.sandbox,
     domains: sandbox.domains,
+    workspace: WORKSPACES[name] ?? null,
   };
 }
 

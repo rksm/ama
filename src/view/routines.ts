@@ -135,7 +135,35 @@ export interface RoutineForm {
   /** SANDBOX.yaml's entry: whether its runs start in the sandbox, and the hosts that they reach. */
   sandbox: boolean;
   domains: string[];
+  /** The workspace that groups it on the Ledger (D78), or null without the line: then it is in NO_WORKSPACE. */
+  workspace: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Workspaces (ROUTINES.org, "Workspaces", D78): ROUTINE.md's `workspace:`
+// names one, and the Ledger groups the routines by that name, across
+// machines. A workspace has no file of its own.
+
+/** The workspace of the routines without the line. It is no name that the line takes. */
+export const NO_WORKSPACE = "No workspace";
+
+/** Why `name` cannot be a workspace's, or null when it can. */
+export function workspaceProblem(name: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "a workspace's name is not empty";
+  if (trimmed.length > 40)
+    return "a workspace's name has at most 40 characters";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the check is for control characters
+  if (/[\u0000-\u001f\u007f]/.test(trimmed))
+    return "a workspace's name is one line, without control characters";
+  if (trimmed.toLowerCase() === NO_WORKSPACE.toLowerCase())
+    return `"${NO_WORKSPACE}" is where routines without a workspace are`;
+  return null;
+}
+
+/** The workspace that a routine's view names, or NO_WORKSPACE. */
+export const workspaceOf = (view: Pick<RoutineView, "workspace">): string =>
+  view.workspace ?? NO_WORKSPACE;
 
 /**
  * The routines' own lean profiles, each with its harness (D21, D71): every
@@ -225,8 +253,15 @@ export function asRoutineChange(data: unknown): RoutineChange | string {
       )
         return "domains must be host names, such as api.example.com";
       change.domains = v;
+    } else if (key === "workspace") {
+      if (v !== null) {
+        if (typeof v !== "string") return "workspace must be a name or null";
+        const problem = workspaceProblem(v);
+        if (problem) return problem;
+      }
+      change.workspace = v === null ? null : v.trim();
     } else {
-      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, or domains`;
+      return `no setting ${key}: use task, every, cron, by, profile, model, effort, limits, sandbox, domains, or workspace`;
     }
   }
   if ("every" in change !== "cron" in change)
@@ -273,6 +308,7 @@ export function formDelta(
   if (Object.keys(limits).length > 0) change.limits = limits;
   if (before.sandbox !== after.sandbox) change.sandbox = after.sandbox;
   if (!same(before.domains, after.domains)) change.domains = after.domains;
+  if (before.workspace !== after.workspace) change.workspace = after.workspace;
   return change;
 }
 
@@ -299,6 +335,11 @@ export function formChanges(before: RoutineForm, after: RoutineForm): string[] {
     ),
     ["sandbox", before.sandbox ? "on" : "off", after.sandbox ? "on" : "off"],
     ["hosts", none(before.domains.join(", ")), none(after.domains.join(", "))],
+    [
+      "workspace",
+      before.workspace ?? NO_WORKSPACE,
+      after.workspace ?? NO_WORKSPACE,
+    ],
   ];
   return [
     ...pairs
@@ -1070,6 +1111,12 @@ export interface RoutineView {
    * does not parse. Absent from a machine whose ama predates the field.
    */
   form?: RoutineForm | null;
+  /**
+   * The workspace that ROUTINE.md's last commit names (D78), also when
+   * another of its settings does not parse, or null without the line.
+   * Absent from a machine whose ama predates the field.
+   */
+  workspace?: string | null;
   /**
    * How its runs ask Robert, by their profile on the machine: the harness,
    * and whether its mode may stop a run for a permission. Only Claude Code

@@ -377,13 +377,18 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
     marked.routines.find((r) => r.name === "infra-guard")?.unknown,
   ).toEqual([]);
   expect(backend.sent.map((s) => [s.action, s.name, ...s.args])).toEqual([
-    ["start", "tax-papers", { sandbox: false, task: null, schedule: null }],
+    [
+      "start",
+      "tax-papers",
+      { sandbox: false, task: null, workspace: null, schedule: null },
+    ],
     [
       "start",
       "hn-brief",
       {
         sandbox: true,
         task: "Sum up Hacker News.",
+        workspace: null,
         schedule: {
           every: "1d",
           cron: [],
@@ -404,6 +409,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       {
         sandbox: true,
         task: "Sum up the night.",
+        workspace: null,
         schedule: {
           every: null,
           cron: ["0 7 * * 1-5", "0 9 * * 0,6"],
@@ -424,6 +430,7 @@ test("start, keeper, correct, undo, answer, allow, disallow, and mark check thei
       {
         sandbox: true,
         task: "Remind me of the dentist.",
+        workspace: null,
         schedule: {
           every: null,
           cron: [],
@@ -683,6 +690,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     await backend.start(remote, "a", {
       sandbox: false,
       task: "Watch my mail.",
+      workspace: null,
       schedule: null,
     }),
   ).toEqual({ keeper: "a-keeper" });
@@ -690,6 +698,7 @@ test("machineRoutines runs ama routine on the machine, and a machine that fails 
     await backend.start(remote, "c", {
       sandbox: true,
       task: "Sum up Hacker News.",
+      workspace: null,
       schedule: {
         every: null,
         cron: ["0 7 * * 1-5"],

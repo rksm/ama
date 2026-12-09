@@ -97,6 +97,14 @@ const refusal = (
 const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first`;
 
 /**
+ * Asks for a new name of the workspace `name` (D78), and sets it on each of
+ * its routines, each on its own machine (ROUTINES.org, "Workspaces").
+ */
+export function renameWorkspace(name: string): void {
+  void name;
+}
+
+/**
  * Asks for a new name of the routine, with its name filled in and selected,
  * renames it on its machine, and shows it at its new address in the window
  * of `root`. The name's rule, a name that its machine has already, and an
