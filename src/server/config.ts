@@ -364,6 +364,7 @@ export const DEFAULT_CONFIG: Config = {
     quota: {},
     routines: {},
     "routines-log": {},
+    "routines-timeline": {},
     search: {},
     notes: {},
     status: {},

@@ -1413,6 +1413,7 @@ export function openRoutine(
         item("rename…", "rename-routine"),
         item("move…", "move-routine"),
         item("remove…", "remove-routine"),
+        item("timeline", "show-timeline"),
         item("timer log", "show-timer-log"),
       ]);
     }
@@ -1509,6 +1510,7 @@ export function openRoutine(
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-timer-log": () => showTimerLog(root, routineOf(key)),
+      "show-timeline": () => go(root, "/routines/timeline"),
       quit: () => go(root, ledger),
       pins: openAllPins,
       "list-notes": openAllNotes,

@@ -484,6 +484,11 @@ export const WINDOWS = {
       keys: [],
     },
     {
+      name: "routines-timeline",
+      label: "Open routines timeline",
+      keys: [],
+    },
+    {
       name: "routine-start",
       label: "Start routine with its keeper",
       keys: [],
@@ -3114,6 +3119,123 @@ export const ROUTINES = [
         label: "Show the routines' timer log of the row's machine",
         keys: [],
       },
+      {
+        name: "show-timeline",
+        label: "Open routines timeline",
+        keys: ["T"],
+      },
+      QUIT_ROUTINES,
+      HELP,
+    ],
+  },
+  GLOBAL_LISTS,
+  EVERYWHERE,
+  WINDOWS,
+  EDITING,
+] as const satisfies Table;
+
+/**
+ * The bindings of the routines' timeline page (routines-timeline.ts,
+ * /routines/timeline). The selected item is a routine's swimlane, and
+ * left/right step across past activations and upcoming schedules on it.
+ */
+export const ROUTINES_TIMELINE = [
+  {
+    title: "Moving",
+    context: "list",
+    commands: [
+      {
+        name: "next-row",
+        label: "Select next routine lane",
+        keys: ["n", "C-n", "↓"],
+      },
+      {
+        name: "previous-row",
+        label: "Select previous routine lane",
+        keys: ["p", "C-p", "↑"],
+      },
+      { name: "first-row", label: "Jump to first lane", keys: ["M-<", "Home"] },
+      { name: "last-row", label: "Jump to last lane", keys: ["M->", "End"] },
+      {
+        name: "next-item",
+        label: "Select next activation on lane",
+        keys: ["f", "→"],
+      },
+      {
+        name: "previous-item",
+        label: "Select previous activation on lane",
+        keys: ["b", "←"],
+      },
+    ],
+  },
+  {
+    title: "Timeline",
+    context: "list",
+    commands: [
+      { name: "zoom-6h", label: "Zoom to 6 hours", keys: ["1"] },
+      { name: "zoom-24h", label: "Zoom to 24 hours", keys: ["2"] },
+      { name: "zoom-7d", label: "Zoom to 7 days", keys: ["3"] },
+      { name: "zoom-in", label: "Zoom in", keys: ["+"] },
+      { name: "zoom-out", label: "Zoom out", keys: ["-"] },
+      { name: "pan-earlier", label: "Pan timeline earlier", keys: ["["] },
+      { name: "pan-later", label: "Pan timeline later", keys: ["]"] },
+      { name: "jump-now", label: "Center timeline on now", keys: ["."] },
+      {
+        name: "cycle-watch",
+        label: "Cycle watch & gate layer (all, filtered, off)",
+        keys: ["w"],
+      },
+      {
+        name: "toggle-future",
+        label: "Toggle scheduled future activations",
+        keys: ["u"],
+      },
+      { name: "toggle-runs", label: "Toggle agent runs layer", keys: ["R"] },
+      {
+        name: "toggle-active-only",
+        label: "Toggle active lanes only",
+        keys: ["a"],
+      },
+    ],
+  },
+  {
+    title: "Selected item & routine",
+    context: "list",
+    commands: [
+      {
+        name: "open-item",
+        label: "Open run, zoom cluster, or open routine",
+        keys: ["RET"],
+      },
+      {
+        name: "open-routine",
+        label: "Open selected routine's page",
+        keys: ["o"],
+      },
+      {
+        name: "toggle-fold",
+        label: "Show or fold event payload in inspector",
+        keys: ["TAB"],
+      },
+      { name: "run-routine", label: "Run routine now", keys: ["r"] },
+      {
+        name: "pause-routine",
+        label: "Turn on, silence, pause, or resume routine",
+        keys: ["P"],
+      },
+      {
+        name: "change-routine",
+        label: "Change routine's settings",
+        keys: ["e"],
+      },
+      { name: "talk-to-keeper", label: "Talk to routine keeper", keys: ["K"] },
+    ],
+  },
+  {
+    title: "The page",
+    context: "list",
+    commands: [
+      { name: "reload", label: "Read routines again", keys: ["g"] },
       QUIT_ROUTINES,
       HELP,
     ],
@@ -4222,6 +4344,7 @@ export const TABLES = {
   quota: QUOTA,
   routines: ROUTINES,
   "routines-log": ROUTINES_LOG,
+  "routines-timeline": ROUTINES_TIMELINE,
   search: SEARCH,
   notes: NOTES,
   status: STATUS,

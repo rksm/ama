@@ -22,6 +22,7 @@ export type BufferKind =
   | "stats"
   | "quota"
   | "routines"
+  | "routines-timeline"
   | "routine"
   | "search"
   | "notes"
@@ -39,6 +40,7 @@ const KINDS: [RegExp, BufferKind][] = [
   [/^\/routines$/, "routines"],
   // The log book's old address shows the Ledger (routines.ts).
   [/^\/routines\/log$/, "routines"],
+  [/^\/routines\/timeline$/, "routines-timeline"],
   [/^\/routines\/[^/]+\/[^/]+$/, "routine"],
   [/^\/search$/, "search"],
   [/^\/notes$/, "notes"],
@@ -443,6 +445,7 @@ export function rankBuffers({
     "/stats",
     "/quota",
     "/routines",
+    "/routines/timeline",
     "/search",
     "/notes",
     "/status",

@@ -841,6 +841,7 @@ export function serve(options: ServeOptions): Server<undefined> {
       "/quota": framePage,
       "/routines": framePage,
       "/routines/log": framePage,
+      "/routines/timeline": framePage,
       "/routines/:machine/:name": framePage,
       "/search": framePage,
       "/notes": framePage,

@@ -221,6 +221,7 @@ const MARKUP = `
     <span class="zone quiet">
       <button type="button" class="segment" data-command="start-routine" title="Start a routine: a few questions, each with a default">start <span class="roomy">routine</span> <kbd data-key="start-routine"></kbd></button>
       <button type="button" class="segment" data-command="sort-routines" title="Sort the routines, and group them by workspace or not"><span id="sort-name"></span> ▾ <kbd class="roomy" data-key="sort-routines"></kbd></button>
+      <button type="button" class="segment" data-command="show-timeline" title="Open the routines timeline: past activations, watch checks, and upcoming schedules">timeline <kbd data-key="show-timeline"></kbd></button>
       <button type="button" class="segment" data-command="show-timer-log" title="The log of the routines' timer on the selected routine's machine: what each tick did">timer log <kbd data-key="show-timer-log"></kbd></button>
       <button type="button" class="segment" data-command="help" title="All keys of this page">keys <kbd data-key="help"></kbd></button>
     </span>
@@ -669,6 +670,7 @@ export function openRoutines(
       "open-link": withRoutine((view) => openRoutineFiles(view, signal)),
       reload: () => void reloadRoutines(signal),
       "show-timer-log": () => showTimerLog(root, selected()),
+      "show-timeline": () => go(root, "/routines/timeline"),
       quit: () => go(root, "/"),
       pins: openAllPins,
       "list-notes": openAllNotes,
