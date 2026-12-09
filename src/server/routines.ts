@@ -25,6 +25,7 @@ import {
   routineNameError,
   runAgentId,
   scheduleOf,
+  type TidySetting,
 } from "../view/routines.ts";
 import type {
   RoutineStatsJson,
@@ -137,6 +138,29 @@ export interface RoutinesBackend {
   set(target: Target, name: string, change: RoutineChange): Promise<void>;
   /** Robert's word on an outside action that may have run (P8): it happened, or it did not. */
   mark(target: Target, name: string, key: string, done: boolean): Promise<void>;
+  /** "Tidy now" (D75): a tidy of memory.md at once, as Robert's word (`ama routine tidy`). */
+  tidy(target: Target, name: string): Promise<TidyOutcome>;
+  /** The mode or the schedule of the routine's tidy that Robert changes (`ama routine memory`). */
+  memory(
+    target: Target,
+    name: string,
+    change: Partial<TidySetting>,
+  ): Promise<void>;
+}
+
+/** What a tidy at Robert's word came to (D75). */
+export const TIDY_OUTCOMES = [
+  "committed",
+  "asks",
+  "unchanged",
+  "failed",
+  "dropped",
+] as const;
+
+/** What a tidy at Robert's word came to, and one line for him, as `ama routine tidy NAME --json` prints it. */
+export interface TidyOutcome {
+  outcome: (typeof TIDY_OUTCOMES)[number];
+  text: string;
 }
 
 /**
@@ -189,7 +213,7 @@ export interface Correction {
 /**
  * How long a command that starts or resumes an agent may take: the keeper's
  * or a run's program takes up to two minutes to start, after the routine's
- * lock, which a tick may hold meanwhile.
+ * lock, which a tick may hold meanwhile. A tidy's model call takes as long.
  */
 const AGENT_MS = 300_000;
 
@@ -257,8 +281,17 @@ export function machineRoutines(
       for (const line of out.split("\n").filter((l) => l.trim())) {
         const json = JSON.parse(line);
         // A removed routine's line holds only that (listRemoved).
-        if (json.removed) removed.push(json.removed as RemovedRoutine);
-        else routines.push({ ...OLDER, ...json } as RoutineView);
+        if (json.removed) {
+          removed.push(json.removed as RemovedRoutine);
+          continue;
+        }
+        const view = { ...OLDER, ...json } as RoutineView;
+        // A machine whose ama predates the tidy (D75) counts no tidy's dollars.
+        view.cost = {
+          ...view.cost,
+          dollars: { ...OLDER.cost.dollars, ...view.cost.dollars },
+        };
+        routines.push(view);
       }
       return { routines, removed };
     },
@@ -391,6 +424,20 @@ export function machineRoutines(
       ),
     mark: (target, name, key, done) =>
       action(target, ["mark", name, key, done ? "done" : "not-done"]),
+    async tidy(target, name) {
+      const out = await routine(target, ["tidy", name, "--json"], "", AGENT_MS);
+      const answer = JSON.parse(out) as Partial<TidyOutcome>;
+      if (
+        !TIDY_OUTCOMES.some((o) => o === answer.outcome) ||
+        typeof answer.text !== "string"
+      )
+        throw new Error(`the tidy answered no outcome: ${out.slice(0, 200)}`);
+      return { outcome: answer.outcome, text: answer.text } as TidyOutcome;
+    },
+    // A cron line is no word for a machine's shell, so the change goes on stdin.
+    memory: async (target, name, change) => {
+      await routine(target, ["memory", name, "--json"], JSON.stringify(change));
+    },
   };
 }
 
@@ -515,6 +562,8 @@ export const ROUTINE_ACTIONS = [
   "rename",
   "remove",
   "move",
+  "tidy",
+  "memory",
 ] as const;
 
 /** A text from a request's body, of at most `max` characters. */
@@ -590,6 +639,46 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
       limits: limits as Partial<Record<RoutineLimit, number>>,
     },
   };
+}
+
+/** A text of one line from a request's body, of at most `max` characters. */
+const isLine = (v: unknown, max: number): v is string =>
+  isText(v, max) && !/[\n\r]/.test(v);
+
+/**
+ * What changes of a routine's tidy (D75), from a request's body, or what is
+ * wrong with it: the mode, the schedule, or both. The machine checks the
+ * interval and the cron lines, which go to it on stdin.
+ */
+function tidyChangeOf(
+  body: Record<string, unknown>,
+): Partial<TidySetting> | string {
+  const { mode, schedule } = body;
+  const change: Partial<TidySetting> = {};
+  if (mode !== undefined) {
+    if (mode !== "auto" && mode !== "ask") return "mode must be auto or ask";
+    change.mode = mode;
+  }
+  if (schedule !== undefined) {
+    // An object with one key: every or cron.
+    const s = (schedule ?? {}) as Record<string, unknown>;
+    const one = !Array.isArray(schedule) && Object.keys(s).length === 1;
+    if (schedule === "manual") change.schedule = "manual";
+    else if (one && isLine(s.every, 20)) change.schedule = { every: s.every };
+    else if (
+      one &&
+      Array.isArray(s.cron) &&
+      s.cron.length > 0 &&
+      s.cron.length <= 20 &&
+      s.cron.every((line) => isLine(line, 200))
+    )
+      change.schedule = { cron: s.cron as string[] };
+    else
+      return 'schedule must be {"every": TIME}, {"cron": [LINE, …]}, or "manual"';
+  }
+  if (!change.mode && !change.schedule)
+    return "memory needs a mode, a schedule, or both";
+  return change;
 }
 
 /** The correction in a request's body, or what is wrong with it. */
@@ -874,10 +963,11 @@ export class Routines {
       return errorResponse(502, errorMessage(err));
     }
     // A start and a talk to the keeper answer the keeper too, whose
-    // conversation the page shows: null for a routine without one.
+    // conversation the page shows: null for a routine without one. A tidy
+    // answers what it came to, which the page echoes.
     return Response.json({
       ...(await this.load(target)),
-      ...(answer as { keeper: string | null } | undefined),
+      ...(answer as { keeper: string | null } | TidyOutcome | undefined),
     });
   }
 
@@ -992,6 +1082,13 @@ export class Routines {
         if (!to) return "to must be one of the dashboard's machines";
         if (to.id === target.id) return `${name} is on ${target.label} already`;
         return b.move(target, name, to).then(() => this.load(to));
+      }
+      case "tidy":
+        return b.tidy(target, name);
+      case "memory": {
+        const change = tidyChangeOf(body);
+        if (typeof change === "string") return change;
+        return b.memory(target, name, change);
       }
     }
   }

@@ -514,6 +514,116 @@ test("approver takes config.yaml's rule or both null, and the view shows the rou
   ]);
 });
 
+test("tidy answers what it came to, and memory changes the mode and the schedule by a checked body", async () => {
+  const backend = fixtureRoutinesBackend();
+  routines = new Routines(store, targets, backend);
+  await routines.load();
+  const act = async (name: string, action: string, body: object) => {
+    const res = await (routines as Routines).act(
+      post(`storm/${name}/${action}`, body),
+      { machine: "storm", name, action },
+    );
+    return { status: res.status, json: await res.json() };
+  };
+  const mail = () => backend.views.find((v) => v.name === "mail-filer");
+  // The stand-in drops the line that says "(as of" and the repeated one.
+  const tidied = await act("mail-filer", "tidy", {});
+  expect(tidied.json).toMatchObject({
+    outcome: "committed",
+    text: "Tidied mail-filer's memory.md: 10 → 8 lines. Dropped what aged and what repeated.",
+  });
+  expect(mail()?.log.at(-1)).toMatchObject({ kind: "change", by: "tidy" });
+  expect(mail()?.memory).not.toContain("(as of");
+  expect((await act("mail-filer", "tidy", {})).json.outcome).toBe("unchanged");
+  // A run is open, or memory.md is missing: the machine refuses.
+  expect((await act("bike-watch", "tidy", {})).status).toBe(502);
+  expect((await act("backup-check", "tidy", {})).status).toBe(502);
+
+  for (const body of [
+    {},
+    { mode: "sometimes" },
+    { schedule: "weekly" },
+    { schedule: { every: 7 } },
+    { schedule: { every: "7d", cron: ["0 3 * * 0"] } },
+    { schedule: { cron: [] } },
+    { schedule: { cron: ["0 3 * * 0\nrm -rf /"] } },
+    { schedule: ["0 3 * * 0"] },
+  ])
+    expect((await act("mail-filer", "memory", body)).status).toBe(400);
+  await act("mail-filer", "memory", { mode: "ask" });
+  expect(mail()?.record?.tidy).toEqual({
+    mode: "ask",
+    schedule: { every: "7d" },
+  });
+  await act("mail-filer", "memory", { schedule: { cron: ["0 3 * * 0"] } });
+  await act("mail-filer", "memory", { schedule: "manual" });
+  expect(mail()?.record?.tidy).toEqual({ mode: "ask", schedule: "manual" });
+  expect(mail()?.tidyDue).toBeNull();
+  // Only the fields that change reach the machine.
+  expect(
+    backend.sent.filter((s) => s.action === "memory").map((s) => s.args[0]),
+  ).toEqual([
+    { mode: "ask" },
+    { schedule: { cron: ["0 3 * * 0"] } },
+    { schedule: "manual" },
+  ]);
+
+  // On ask, the tidy waits for Robert where script changes wait, and its
+  // Apply lands it.
+  const view = mail();
+  if (!view) throw new Error("no mail-filer");
+  view.memory = `${view.memory}- A fact (as of 2026-12-01).\n`;
+  const asks = await act("mail-filer", "tidy", {});
+  expect(asks.json.outcome).toBe("asks");
+  const waiting = view.changes.find((c) => c.state === "asks");
+  expect(waiting?.tidy).toMatchObject({ why: "Its mode is ask." });
+  expect(view.state).toBe("asks");
+  await act("mail-filer", "answer", { change: waiting?.id, apply: true });
+  expect(view.memory).not.toContain("(as of");
+  expect(view.log.at(-2)).toMatchObject({ kind: "change", by: "tidy" });
+});
+
+test("machineRoutines tidies with the long timeout and sends the tidy's change on stdin; an older machine's cost has no tidy", async () => {
+  const calls: { args: string[]; stdin: string; timeoutMs?: number }[] = [];
+  let answer = JSON.stringify({ outcome: "asks", text: "It waits for you." });
+  const client = {
+    run: async (args: string[], stdin = "", timeoutMs?: number) => {
+      calls.push({ args, stdin, timeoutMs });
+      if (args[1] === "list")
+        return JSON.stringify({
+          name: "a",
+          cost: { since: 1, dollars: { run: 1, triage: 0, approver: 0 } },
+        });
+      return args[1] === "tidy" ? answer : "";
+    },
+  } as unknown as MachineClient;
+  const backend = machineRoutines(new Map([["agent-1", client]]));
+  const [, remote] = targets as [Target, Target];
+  const { routines: listed } = await backend.list(remote);
+  expect(listed[0]?.cost.dollars).toEqual({
+    run: 1,
+    triage: 0,
+    approver: 0,
+    tidy: 0,
+  });
+  expect(await backend.tidy(remote, "a")).toEqual({
+    outcome: "asks",
+    text: "It waits for you.",
+  });
+  answer = JSON.stringify({ outcome: "maybe", text: "?" });
+  await expect(backend.tidy(remote, "a")).rejects.toThrow("no outcome");
+  await backend.memory(remote, "a", { schedule: { cron: ["0 3 * * 0"] } });
+  expect(calls.slice(1)).toEqual([
+    { args: ["routine", "tidy", "a", "--json"], stdin: "", timeoutMs: 300_000 },
+    { args: ["routine", "tidy", "a", "--json"], stdin: "", timeoutMs: 300_000 },
+    {
+      args: ["routine", "memory", "a", "--json"],
+      stdin: JSON.stringify({ schedule: { cron: ["0 3 * * 0"] } }),
+      timeoutMs: undefined,
+    },
+  ]);
+});
+
 test("machineRoutines runs ama routine on the machine, and a machine that fails keeps its last routines", async () => {
   const calls: string[][] = [];
   const stdins: string[] = [];
