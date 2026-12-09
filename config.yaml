@@ -754,6 +754,7 @@ keys:
     goto-window-top-center-up: ["C-M-,"]
     goto-window-top-center-down: [C-M-.]
     open-line: [C-o]
+    open-space: [S-SPC]
     delete-char: [C-d]
     transpose-chars: [C-t]
     kill-line: [C-k]
