@@ -447,14 +447,14 @@ New (D46):
 
 Outside an edit, =C-c C-k= stops an agent's turn, and =M-←= and =M-→= are Back and Forward. In an edit, the edit's keys come first.
 
-Picked by Robert on 2026-12-09, not built yet: more of org's keys, in the rendered document and in the edit alike. In the document, a change of the structure or of a heading's words writes the file at once, as =x= and =C-c C-w= do. In the edit, it changes the text until =C-c C-c=.
+Picked by Robert on 2026-12-09: more of org's keys, in the rendered document and in the edit alike. In the document, a change of the structure or of a heading's words writes the file at once, as =x= and =C-c C-w= do. In the edit, it changes the text until =C-c C-c=. The rows that say "Built" work in the document and in the edit, and the others are not built yet. The tree has none of the moves and not =M-j=: there =n=, =p=, and =←= move its rows.
 
 | Key | Does |
 |-----+------|
-| =C-c C-n=, =C-c C-p= | the next or the previous heading that shows |
-| =C-c C-f=, =C-c C-b= | the next or the previous heading at the same level |
-| =C-c C-u= | up to the parent heading |
-| =M-j= | pick a heading of the file in the palette and go there, as his ~helm-org-in-buffer-headings~ |
+| =C-c C-n=, =C-c C-p= | the next or the previous heading that shows. Built |
+| =C-c C-f=, =C-c C-b= | the next or the previous heading at the same level, up to the parent's end. Built |
+| =C-c C-u= | up to the parent heading. Built |
+| =M-j= | pick a heading of the file in the palette, by its outline path, and go there, as his ~helm-org-in-buffer-headings~. In the document, the folds that hide it open. Built |
 | =M-←=, =M-→= | promote or demote the heading. In the document only on a heading's line: elsewhere they stay Back and Forward |
 | =M-S-←=, =M-S-→= | promote or demote the subtree |
 | =M-↑=, =M-↓= | move the subtree, also in the document |
