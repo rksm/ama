@@ -105,21 +105,21 @@ function draftHtml(draft: ScheduleDraft): string {
 /**
  * A segment builder of a schedule, which starts from `value` and calls
  * `onChange` with each schedule that he builds. While a segment does not
- * read, `onChange` gets no schedule (every null, no cron lines), and the
- * builder marks the segment and says why. It keeps `value`'s deadline as
+ * read, `onChange` gets null, and the builder marks the segment and says
+ * why. It keeps `value`'s deadline as
  * it is: the deadline is a question of its own.
  */
 export function scheduleBuilder(opts: {
   value: ScheduleValue;
-  onChange(value: ScheduleValue): void;
+  onChange(value: ScheduleValue | null): void;
 }): { element: HTMLElement; focus(): void } {
   const by = opts.value.by;
   let draft = draftOf(opts.value);
   /** The draft of each kind that he switched away from, which a switch back restores. */
   const kept: Partial<Record<ScheduleDraft["kind"], ScheduleDraft>> = {};
   const read = () => draftValue(draft, by);
-  const builtValue = (r: ReturnType<typeof read>): ScheduleValue =>
-    "value" in r ? r.value : { every: null, cron: [], by };
+  const builtValue = (r: ReturnType<typeof read>): ScheduleValue | null =>
+    "value" in r ? r.value : null;
   /** The schedule that onChange got last; opening the builder changes nothing. */
   let sent = JSON.stringify(builtValue(read()));
 
