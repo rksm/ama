@@ -21,7 +21,6 @@ import {
   type Commands,
   EMPTY_KEY_STATE,
   type KeyState,
-  keyName,
   lookup,
   matchRuns,
   ROUTINE_ASK,
@@ -111,11 +110,11 @@ export interface Flow {
   leave(): void;
 }
 
-const dialog = document.createElement("dialog");
-dialog.id = "routine-ask";
-dialog.className = "modal palette routine-ask";
-dialog.setAttribute("aria-label", "Routine questions");
-dialog.innerHTML = `
+export const askDialog = document.createElement("dialog");
+askDialog.id = "routine-ask";
+askDialog.className = "modal palette routine-ask";
+askDialog.setAttribute("aria-label", "Routine questions");
+askDialog.innerHTML = `
   <nav class="ask-trail" aria-label="Steps"></nav>
   <div class="ask-main">
     <p class="ask-prompt" id="routine-ask-prompt"></p>
@@ -127,9 +126,9 @@ dialog.innerHTML = `
   </div>
   <div class="ask-foot" hidden></div>
   <p class="ask-keys"></p>`;
-document.body.append(dialog);
+document.body.append(askDialog);
 const part = <T extends HTMLElement>(selector: string) =>
-  dialog.querySelector(selector) as T;
+  askDialog.querySelector(selector) as T;
 const trail = part<HTMLElement>(".ask-trail");
 const prompt = part<HTMLElement>(".ask-prompt");
 const line = part<HTMLInputElement>("input");
@@ -155,7 +154,7 @@ const field = (): HTMLInputElement | HTMLTextAreaElement | null =>
 const typedText = () => field()?.value ?? "";
 
 /** Whether the box shows. */
-export const askOpen = (): boolean => dialog.open;
+export const askOpen = (): boolean => askDialog.open;
 
 /**
  * Shows `next` in the box, and opens it. A question with another id
@@ -163,7 +162,7 @@ export const askOpen = (): boolean => dialog.open;
  * choice.
  */
 export function ask(owner: Flow, next: Question): void {
-  const same = question?.id === next.id && flow === owner && dialog.open;
+  const same = question?.id === next.id && flow === owner && askDialog.open;
   flow = owner;
   question = next;
   pending = EMPTY_KEY_STATE;
@@ -177,19 +176,19 @@ export function ask(owner: Flow, next: Question): void {
     body.replaceChildren(...(next.body ? [next.body.element] : []));
   }
   showChoices(!same);
-  if (!dialog.open) {
+  if (!askDialog.open) {
     returnFocus =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    dialog.showModal();
+    askDialog.showModal();
   }
   if (!same) focusQuestion();
 }
 
 /** Shows the flow's answers anew, as after the machine's models came: the field and the active choice stay. */
 export function askAgain(): void {
-  if (flow && question && dialog.open) showChoices(false);
+  if (flow && question && askDialog.open) showChoices(false);
 }
 
 /** Puts `value` into the field, as TAB on a choice does, and lists the choices for it. */
@@ -214,8 +213,8 @@ export function closeAsk(): void {
   returnFocus = null;
   flow = null;
   question = null;
-  if (!dialog.open) return;
-  dialog.close();
+  if (!askDialog.open) return;
+  askDialog.close();
   for (const input of [line, text]) input.blur();
   // As closePalette does: after a close inside a keydown, Chrome on Linux
   // types into the field that gets the focus back only once it gets it
@@ -384,7 +383,6 @@ function choiceItem(choice: Choice, i: number): HTMLLIElement {
     tab.className = "tab";
     tab.textContent =
       question?.hints.find(([key]) => key === "TAB")?.[1] ?? "edit";
-    tab.addEventListener("mousedown", (e) => e.preventDefault());
     tab.addEventListener("click", (e) => {
       e.stopPropagation();
       activate(i);
@@ -422,9 +420,14 @@ for (const input of [line, text])
     showChoices(true);
   });
 
-// A button of the keys leaves the focus where it was, in the field or the
-// editor, as its key does.
-keys.addEventListener("mousedown", (e) => e.preventDefault());
+// A click on the box's chrome, such as a button of the keys, Allow N in
+// the foot, a step of the trail, or a choice, leaves the focus where it
+// was, in the field or the editor, as a key does. A click in the field or
+// the editor moves it as usual.
+askDialog.addEventListener("mousedown", (e) => {
+  if (!(e.target as Element).closest(".ask-field, .ask-body"))
+    e.preventDefault();
+});
 
 trail.addEventListener("click", (e) => {
   const step = (e.target as Element).closest<HTMLElement>("button[data-step]")
@@ -463,8 +466,12 @@ const RUN: Record<Commands<typeof ROUTINE_ASK>, () => unknown> = {
   },
 };
 
-/** Handles a key in the box, and returns whether it took it. */
-function pressKey(name: string): boolean {
+/**
+ * Handles a key while the box is the top modal, wherever the focus is
+ * (keyboard.ts's modalKey), and returns whether it took it. An editor's
+ * own keys, such as the builder's arrows, never come here.
+ */
+export function askKey(name: string): boolean {
   const found = lookup(ROUTINE_ASK, pending, name, ["everywhere"]);
   pending = found.type === "prefix" ? found.state : EMPTY_KEY_STATE;
   if (found.type === "run") return RUN[found.command]() !== false;
@@ -475,18 +482,12 @@ function pressKey(name: string): boolean {
   return choice !== undefined;
 }
 
-dialog.addEventListener("keydown", (e) => {
-  // An editor's own key, such as the builder's arrows.
-  if (e.defaultPrevented) return;
-  const name = keyName(e);
-  if (name && pressKey(name)) e.preventDefault();
-});
 // ESC that the keys did not take, and a click beside the box (keyboard.ts)
 // close the dialog by themselves: the flow hears it as a leave.
-dialog.addEventListener("cancel", (e) => {
+askDialog.addEventListener("cancel", (e) => {
   e.preventDefault();
   flow?.leave();
 });
-dialog.addEventListener("close", () => {
-  if (!dialog.open && flow) flow.leave();
+askDialog.addEventListener("close", () => {
+  if (!askDialog.open && flow) flow.leave();
 });

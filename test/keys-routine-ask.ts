@@ -614,3 +614,44 @@ test("a mouse starts a routine from the Ledger's button with clicks only: the ke
     ],
   });
 });
+
+test("a click on Allow N, the trail's step, or the prompt keeps the field's focus, and the box's keys work wherever the focus is", async () => {
+  await startRoutine();
+  await type("Check the feed.");
+  await press("RET");
+  await asks("What do we call it?");
+  await fill("focus-check");
+  await press("RET");
+  await asks("How does it wake?");
+  await press("1");
+  await asks("When should it run?");
+  await type("1h");
+  const inField = () =>
+    js<boolean>(
+      `document.activeElement === ${BOX}.querySelector("input.ask-field")`,
+    );
+  // The foot's button replaces itself; the focus stays in the field.
+  await clickOn(
+    `[...${BOX}.querySelectorAll(".ask-foot button")].find((b) => b.textContent === "Allow 24")`,
+  );
+  await until(
+    `!${BOX}.querySelector(".ask-foot").textContent.includes("Allow 24")`,
+  );
+  expect(await inField()).toBe(true);
+  await clickOn(`${BOX}.querySelector('.ask-trail [aria-current="step"]')`);
+  expect(await inField()).toBe(true);
+  await clickOn(`${BOX}.querySelector(".ask-prompt")`);
+  expect(await inField()).toBe(true);
+  await type(" ");
+  expect(await js<string>("document.activeElement.value")).toBe("1h ");
+  // With the focus off the field, the box's keys still work.
+  await js(`document.activeElement.blur()`);
+  expect(await js<string>("document.activeElement.tagName")).toBe("BODY");
+  await press("RET");
+  await asks("What should its runs use?");
+  await js(`document.activeElement.blur()`);
+  await press("M-p");
+  await asks("When should it run?");
+  await press("C-c C-k");
+  await until(`!${BOX}.open`);
+});
