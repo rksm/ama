@@ -110,7 +110,7 @@ import {
   sendChange,
   type Taken,
 } from "./org-change.ts";
-import { type OutlineCommand, runOutline } from "./org-editor.ts";
+import { type OutlineCommand, runOutline } from "./org-keys.ts";
 import { pickOption } from "./palette.ts";
 import { savedKeys } from "./start.ts";
 import { store } from "./store.ts";
@@ -1152,11 +1152,10 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ]);
     }
 
-    /** M-←, M-→, M-↑, M-↓, and M-RET in the edit (D46). */
-    function outline(command: OutlineCommand): void {
+    /** The org keys in the edit (D46, ORG-NOTES.org "Keys"). */
+    function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
       const box = edit.text()?.box;
-      const why = box && runOutline(box, command, todo());
-      if (why) say(why);
+      return box && runOutline(box, command, { todo: todo(), arg, say });
     }
 
     /** C-c C-w: moves the heading to another file, or under another heading (D30). */
@@ -1289,8 +1288,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       indent: () => edit.text()?.shiftLines("in"),
       outdent: () => edit.text()?.shiftLines("out"),
       ...(Object.fromEntries(
-        OUTLINE.map(({ name }) => [name, () => outline(name)]),
-      ) as Record<OutlineCommand, () => unknown>),
+        OUTLINE.map(({ name }) => [
+          name,
+          (arg?: PrefixArg) => outline(name, arg),
+        ]),
+      ) as Record<OutlineCommand, (arg?: PrefixArg) => unknown>),
       "move-note": moveHeading,
       search: () => {
         searchEl.focus();

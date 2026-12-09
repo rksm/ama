@@ -2599,6 +2599,17 @@ export function saveKill(text: string): void {
   keepKill({ text, value: "", start: -1 }, false);
 }
 
+/**
+ * The text that C-y would insert now: what another program put on the
+ * clipboard, or else the ring's kill. Undefined while the ring is empty.
+ */
+export async function currentKill(): Promise<string | undefined> {
+  await copying;
+  await takeClipboard().catch(() => {});
+  const { kills, at } = killRing();
+  return kills[at]?.text;
+}
+
 interface IsearchYank {
   /** The search step right before the yank, so M-y replaces only the yanked text. */
   base: SearchStep;
