@@ -99,22 +99,25 @@ export interface OutlineHere {
   text: string;
   at: number;
   selected: boolean;
+  /**
+   * Whether a change of the target was still on its way: then the text and
+   * the cursor are not yet the key's, and the key runs where that change
+   * leaves them, also off a heading's line.
+   */
+  pending?: boolean;
 }
 
 /** The text that an org key changes, and how a change lands in it. */
-export interface OutlineTarget {
+export interface OutlineTarget<H extends OutlineHere = OutlineHere> {
   /** The text and the cursor as they show now, or null while the cursor is elsewhere. */
-  now(): OutlineHere | null;
+  now(): H | null;
   /**
    * Runs `change` on the text and the cursor, and applies the edit that it
    * answers, if any. `here` is where the key found them, before a prompt.
    * A target that writes later runs each change only after the one before
    * it landed, on the text that it wrote.
    */
-  run(
-    change: (text: string, at: number) => OutlineEdit | null,
-    here: OutlineHere,
-  ): void;
+  run(change: (text: string, at: number) => OutlineEdit | null, here: H): void;
   /** Whether the target still has the keys, after a wait such as the clipboard's. */
   has(): boolean;
 }
@@ -157,8 +160,8 @@ export function fieldTarget(box: HTMLTextAreaElement): OutlineTarget {
  * the subtree's cut, copy, and paste go through the page's kill ring.
  * Returns PASS where a key keeps its meaning, as S-← off a heading's line.
  */
-export function runOutline(
-  target: OutlineTarget,
+export function runOutline<H extends OutlineHere>(
+  target: OutlineTarget<H>,
   command: OutlineCommand,
   {
     todo,
@@ -170,20 +173,14 @@ export function runOutline(
   }: OutlinePlace,
 ): typeof PASS | undefined {
   const here = target.now();
-  /**
-   * Applies the edit that `make` returns for the text and the cursor as
-   * they are when the target runs it. `make` answers a message where it
-   * changes nothing, and null off a heading's line.
-   */
-  const edit = (
-    make: (org: Org, at: number) => OutlineEdit | string | null,
-  ): void => {
+  /** Applies the edit that `make` returns for the text and the cursor as they are when the target runs it, and says why when there is none. */
+  const edit = (make: (org: Org, at: number) => OutlineEdit | null): void => {
     if (!here) {
       say("The cursor is not in the text");
       return;
     }
     target.run((text, at) => {
-      let done: OutlineEdit | string | null;
+      let done: OutlineEdit | null;
       try {
         done = make(parseOrg(text, todo), at);
       } catch (err) {
@@ -192,8 +189,7 @@ export function runOutline(
         return null;
       }
       if (done === null) say("The cursor is on no heading's line");
-      if (typeof done === "string") say(done);
-      return typeof done === "object" ? done : null;
+      return done;
     }, here);
   };
   /** Whether the cursor stands above the first heading, where the keys of a heading's part have none. */
@@ -211,14 +207,14 @@ export function runOutline(
     const make = OUTLINE_EDITS[command as keyof typeof OUTLINE_EDITS];
     // With selected text, the shift keys go on selecting, as org's
     // shift-select does.
-    if (lineKeys.has(command)) {
-      if (
-        !here ||
-        here.selected ||
-        headingLevel(here.text, lineStart(here.text, here.at)) === 0
-      )
-        return PASS;
-    }
+    if (
+      lineKeys.has(command) &&
+      !here?.pending &&
+      (!here ||
+        (here.selected && HEADING_LINE_KEYS.has(command)) ||
+        headingLevel(here.text, lineStart(here.text, here.at)) === 0)
+    )
+      return PASS;
     edit((org, at) => make(org, at, top));
     return undefined;
   }
@@ -258,16 +254,18 @@ export function runOutline(
       return undefined;
     }
     case "cut-subtree":
-    case "copy-subtree":
-      if (aboveHeadings()) return undefined;
-      // The kill is what the subtree holds when the change runs.
-      edit((org, at) => {
-        const range = cutSubtreeAt(org, at);
-        if (!range) return null;
-        saveKill(org.text.slice(range.from, range.to));
-        return command === "cut-subtree" ? range : "Copied the subtree";
-      });
+    case "copy-subtree": {
+      if (aboveHeadings() || !here) return undefined;
+      // The kill goes into the ring at once, so that a paste right after
+      // finds it, also while the target writes the cut.
+      const org = parseOrg(here.text, todo);
+      const range = cutSubtreeAt(org, here.at);
+      if (!range) return undefined;
+      saveKill(org.text.slice(range.from, range.to));
+      if (command === "cut-subtree") edit(cutSubtreeAt);
+      else say("Copied the subtree");
       return undefined;
+    }
     case "paste-subtree":
       void currentKill().then((kill) => {
         // Another place may have taken the keys while the clipboard was read.

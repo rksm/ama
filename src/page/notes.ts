@@ -48,10 +48,11 @@ import { errorMessage } from "../shared/errors.ts";
 import {
   DEFAULT_TODO,
   type HeadingMove,
+  headingLevel,
   type Org,
   parseOrg,
 } from "../shared/org.ts";
-import { ticked } from "../shared/org-edit.ts";
+import { lineStart, ticked } from "../shared/org-edit.ts";
 import { noteOfLink } from "../view/agent-links.ts";
 import {
   type Name,
@@ -124,6 +125,7 @@ import {
   fieldTarget,
   HEADING_LINE_KEYS,
   type OutlineCommand,
+  type OutlineHere,
   type OutlineTarget,
   runOutline,
 } from "./org-keys.ts";
@@ -910,6 +912,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         edit.focus();
         return;
       }
+      // The edit starts from the text that the writes on their way give.
+      if (writes > 0) {
+        void writing.then(startEdit);
+        return;
+      }
       const file = place && files.get(place.file);
       if (!file) {
         say("Pick a file first");
@@ -1168,10 +1175,25 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
       ]);
     }
 
-    /** The document's org keys write one after another, each on the text that the one before it wrote. */
-    let writing: Promise<void> = Promise.resolve();
+    /**
+     * The document's writes of the file, its org keys and its ticks, run one
+     * after another, each on the text that the one before it wrote.
+     */
+    let writing: Promise<unknown> = Promise.resolve();
     /** How many of them are on their way. */
     let writes = 0;
+    function queueWrite(step: () => Promise<unknown>): void {
+      writes++;
+      writing = writing
+        .then(step)
+        .catch((err) => say(errorMessage(err)))
+        .finally(() => writes--);
+    }
+    /** Where the last org key's write left the cursor, in the text that it wrote. */
+    let left: { path: string; text: string; at: number } | null = null;
+
+    /** A key's place in the document, with the file that it shows. */
+    type DocumentHere = OutlineHere & { path: string };
 
     /**
      * The document as the org keys' target (ORG-NOTES.org, "Keys"). A key's
@@ -1180,51 +1202,73 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      * `edited` the new text. The new text shows with the folds and the line
      * at the top kept, and the cursor goes where the edit put it.
      */
-    const documentTarget: OutlineTarget = {
+    const documentTarget: OutlineTarget<DocumentHere> = {
       now() {
         const file = place && files.get(place.file);
         const at = doc.cursorPos();
+        if (!file || at === null) return null;
         const selected = !(document.getSelection()?.isCollapsed ?? true);
-        return file && at !== null ? { text: file.text, at, selected } : null;
+        const pending = writes > 0;
+        return { path: file.path, text: file.text, at, selected, pending };
       },
       run(make, here) {
-        const path = place?.file;
-        if (!path) return;
-        // A prompt takes the document's cursor along, so a change starts
-        // where the key found it, but a write still on its way moves it.
-        const after = writes > 0;
-        writes++;
-        writing = writing
-          .then(async () => {
-            const file = files.get(path);
-            if (viewSignal.aborted || !file || place?.file !== path) return;
-            const at = after
-              ? doc.cursorPos()
-              : movePlace(here.text, file.text)(here.at);
-            if (at === null) return say("The cursor is not in the text");
-            const done = make(file.text, at);
-            if (!done) return;
-            const edited =
-              file.text.slice(0, done.from) +
-              done.text +
-              file.text.slice(done.to);
+        const { path } = here;
+        const mayShow = () =>
+          !viewSignal.aborted &&
+          documentTarget.has() &&
+          place?.file === path &&
+          inActiveWindow(root);
+        queueWrite(async () => {
+          // A key while a write was on its way runs where that write left
+          // the cursor, and else where the key found it, before a prompt.
+          const from = here.pending && left?.path === path ? left : here;
+          left = null;
+          const file = files.get(path);
+          if (!file || !mayShow()) return;
+          const done = make(
+            file.text,
+            movePlace(from.text, file.text)(from.at),
+          );
+          if (!done) return;
+          const edited =
+            file.text.slice(0, done.from) +
+            done.text +
+            file.text.slice(done.to);
+          if (edited !== file.text) {
             const answer = await change("file", path, {
               path,
               start: file.text,
               edited,
             });
-            if (typeof answer === "string") return;
+            // The next key runs on the file as it is.
+            if (typeof answer === "string") return readFile(path);
             if (answer.kind === "overlap") {
-              say(`Not written: ${answer.error}`);
-              return void readFile(path);
+              say(`Not written: ${path} changed at the same lines`);
+              return readFile(path);
             }
-            // The merge with changes on disk may have moved the cursor's place.
-            const now = files.get(path);
-            if (now && place?.file === path)
-              doc.putAt(movePlace(edited, now.text)(done.cursor), null);
-          })
-          .catch((err) => say(errorMessage(err)))
-          .finally(() => writes--);
+          }
+          // The merge with changes on disk may have moved the cursor's place.
+          const now = files.get(path);
+          if (!now) return;
+          const at = movePlace(edited, now.text)(done.cursor);
+          left = { path, text: now.text, at };
+          if (!mayShow()) return;
+          doc.putAt(at, null);
+          // The document shows no cursor on the line of a heading without
+          // a title, as a new one: the edit opens there, where its title
+          // gets typed, at about the height of the line that has the cursor.
+          const shown = doc.cursorPos();
+          const near = doc.anchor();
+          if (
+            headingLevel(now.text, lineStart(now.text, at)) > 0 &&
+            (shown === null || lineOf(now.text, shown) !== lineOf(now.text, at))
+          )
+            edit.start(path, {
+              text: now.text,
+              cursor: at,
+              anchor: near && { pos: at, y: near.y },
+            });
+        });
       },
       has: () => pane === "document" && edit.path() === null,
     };
@@ -1245,17 +1289,23 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
      * and else in the document on its file. The tree has none.
      */
     function outline(command: OutlineCommand, arg?: PrefixArg): unknown {
-      const box = edit.text()?.box;
-      if (box)
-        return runOutline(fieldTarget(box), command, {
-          todo: todo(),
-          arg,
-          say,
-        });
+      if (edit.path() !== null) {
+        const box = edit.text()?.box;
+        if (box)
+          return runOutline(fieldTarget(box), command, {
+            todo: todo(),
+            arg,
+            say,
+          });
+        finishFirst();
+        return undefined;
+      }
       if (pane !== "document") {
         say("The org keys act at the document's cursor: RET goes there");
         return undefined;
       }
+      // M-x's palette took the selection along.
+      if (doc.cursorPos() === null) doc.point.restore();
       const passed = runOutline(documentTarget, command, {
         todo: todo(),
         arg,
@@ -1263,7 +1313,11 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
         lineKeys: DOCUMENT_LINE_KEYS,
         pasteOnLine: true,
       });
-      // In a browser, the key goes on to the browser's own Back.
+      // In the app, Back and Forward; in a browser, the key goes on to the
+      // browser's own Back.
+      // lessismore: M-x of the command, or another key bound to it, off a
+      // heading's line goes Back too. Revisit when a page's command learns
+      // which key ran it.
       const history = HISTORY[command];
       if (passed !== PASS || !history || !appBridge()) return passed;
       keys.runCommand(history);
@@ -1344,12 +1398,18 @@ export function openNotes(_address: URL, signal: AbortSignal): BufferHandle {
 
     /** C-c C-c or a click on a task's box: ticks it or clears it, as an accept of the one character (D33). */
     function tick(at: number): void {
-      const file = place && files.get(place.file);
-      if (!file) return;
-      void change("file", file.path, {
-        path: file.path,
-        start: file.text,
-        edited: ticked(file.text, at),
+      const path = place?.file;
+      if (!path) return;
+      // After the writes on their way, which move the box's place.
+      const text = files.get(path)?.text ?? "";
+      queueWrite(async () => {
+        const file = files.get(path);
+        if (!file) return;
+        await change("file", path, {
+          path,
+          start: file.text,
+          edited: ticked(file.text, movePlace(text, file.text)(at)),
+        });
       });
     }
 

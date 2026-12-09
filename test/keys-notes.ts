@@ -2320,7 +2320,7 @@ async function openOutline() {
     `document.querySelector(".notes-page").classList.contains("in-document")`,
   );
 }
-/** Waits until outline.org on disk is `want`, and the document shows it. */
+/** Waits until outline.org on disk is `want`, with no word of the cursor in the echo area. */
 async function untilOutline(want: string, what: string) {
   await waitFor(async () => (await disk("outline.org")) === want, what).catch(
     async () => {
@@ -2386,7 +2386,7 @@ test("in the app, M-← off a heading's line in the document is Back", async () 
     await press("M-<left>");
     expect(await js<number>("window.backs")).toBe(1);
   } finally {
-    await js("delete window.amaApp; delete history.back");
+    await js("delete window.amaApp; delete history.back; delete window.backs");
   }
   expect(await disk("outline.org")).toBe(OUTLINE_FILE);
 });
@@ -2432,4 +2432,60 @@ test("in the document, C-c C-x C-w cuts a subtree into the kill ring, and C-c C-
     "* Glaze\nMix the batch.\n* TODO Fire the kiln",
   );
   await untilOutline(pasted, "the subtree before the kiln's heading");
+});
+
+test("in the document, M-x runs an org key at the cursor, M-← with selected text on a heading's line promotes it, and the tree has none of the keys", async () => {
+  await openOutline();
+  // Moves by the keys, which the tree's selection follows, as the palette's
+  // end puts the cursor back into the selected heading.
+  await press("C-c C-n");
+  await press("C-c C-n");
+  expect(await cursor()).toBe(OUTLINE_FILE.indexOf("Glaze"));
+  await press("M-x");
+  await until(`document.getElementById("palette").open`);
+  await type("note-move-subtree-down");
+  await press("RET");
+  await until(`!document.getElementById("palette").open`);
+  const moved = OUTLINE_FILE.replace(
+    "* Glaze\nMix the batch.\n* Last\nThe end.\n",
+    "* Last\nThe end.\n* Glaze\nMix the batch.\n",
+  );
+  await untilOutline(moved, "Glaze below Last");
+  await js(`(() => {
+    const piece = [...document.querySelectorAll("#doc [data-s]")].find((p) => p.textContent.includes("Check the cones"));
+    getSelection().setBaseAndExtent(piece.firstChild, 0, piece.firstChild, 5);
+  })()`);
+  await press("M-<left>");
+  await untilOutline(
+    moved.replace("** Check the cones", "* Check the cones"),
+    "the promoted heading",
+  );
+  // In the tree, C-c C-d neither deletes nor sets a date.
+  await press("u");
+  await until(
+    `!document.querySelector(".notes-page").classList.contains("in-document")`,
+  );
+  await press("C-c C-d");
+  expect(await echoText()).toBe("C-c C-d is undefined");
+  expect(
+    await js<boolean>(`!!document.querySelector("dialog.confirm[open]")`),
+  ).toBe(false);
+});
+
+test("in the document, M-RET writes a new heading and opens the edit on its line, where its title gets typed", async () => {
+  await openOutline();
+  await putCursor("Glaze", 5);
+  await press("M-RET");
+  await untilEditing(true);
+  const value = await fieldValue();
+  const at = await fieldCursor();
+  expect(value.slice(value.lastIndexOf("\n", at - 1) + 1, at)).toBe("* ");
+  expect(value).toBe(await disk("outline.org"));
+  await type("Fire again");
+  await press("C-c C-c");
+  await untilEditing(false);
+  await waitFor(
+    async () => (await disk("outline.org")).includes("\n* Fire again\n"),
+    "the new heading's title on disk",
+  );
 });
