@@ -276,6 +276,7 @@ test("C-x b and s-t list the buffers in sections, the ones shown before in Recen
         "Stats",
         "Quota",
         "Routines",
+        "Routines timeline",
         "Search",
         "Notes",
         "Status",
