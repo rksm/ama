@@ -287,11 +287,25 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await until(`document.getElementById("palette").open`);
   await type("routine-start");
   await press("RET");
-  await until(`document.getElementById("routine-start-dialog").open`);
+  // The questions: the task, the name, a keeper (2), what it watches,
+  // the sandbox, and the review's start.
+  const asks = (prompt: string) =>
+    until(
+      `document.getElementById("routine-ask").open && document.querySelector("#routine-ask .ask-prompt").textContent.startsWith(${JSON.stringify(prompt)})`,
+    );
+  await asks("What should it do?");
+  await type("Do the chores.");
+  await press("RET");
+  await asks("What do we call it?");
   await type("chores");
-  await js(
-    `document.querySelector('#routine-start-dialog [name="way"][value="keeper"]').click()`,
-  );
+  await press("RET");
+  await asks("How does it wake?");
+  await press("2");
+  await asks("What does it watch?");
+  await press("RET");
+  await asks("Where should its runs work?");
+  await press("RET");
+  await asks("Start chores with a keeper?");
   await press("RET");
   await slowly(`location.pathname.endsWith("/chores-keeper")`);
   expect((await routineView("chores"))?.folder).toBe(

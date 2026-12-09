@@ -727,12 +727,13 @@ function readRunsOn(text: string, base: RunsOn): RunsOn | null {
   const fresh = store.config?.routines.fresh;
   const next = profile === undefined ? base.profile : profile;
   const moved = harnessOf(next) !== harnessOf(base.profile);
-  const own_ = (lean: string | null | undefined) =>
-    next === null ? (lean ?? null) : null;
+  // The lean Claude Code profile's run takes routines.new's model and effort.
+  const lean = (fresh_: string | null | undefined) =>
+    next === null || next === "routine" ? (fresh_ ?? null) : null;
   return {
     profile: next,
-    model: model ?? (moved ? own_(fresh?.model) : base.model),
-    effort: effort ?? (moved || model ? own_(fresh?.effort) : base.effort),
+    model: model ?? (moved ? lean(fresh?.model) : base.model),
+    effort: effort ?? (moved || model ? lean(fresh?.effort) : base.effort),
   };
 }
 
