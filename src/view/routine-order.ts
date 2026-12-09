@@ -52,7 +52,7 @@ export const URGENCY: readonly RoutineState[] = [
 export type Ordered = Pick<
   RoutineView,
   "name" | "machine" | "state" | "runs" | "events" | "log" | "workspace"
-> & { record: Pick<RoutineRecord, "createdAt"> | null };
+> & { record: Pick<RoutineRecord, "createdAt" | "waiting" | "pending"> | null };
 
 /** A workspace with its routines in the sort's order. */
 export interface Workspace<T extends Ordered = RoutineView> {
@@ -60,12 +60,18 @@ export interface Workspace<T extends Ordered = RoutineView> {
   routines: T[];
 }
 
-/** The newest start or end of its runs, event, or log book entry that its view holds, or 0. */
+/**
+ * The newest start or end of its runs, event, or log book entry that its
+ * view holds, or 0. The view's events leave out those that wait for a run
+ * or the triage, which its record holds.
+ */
 export function lastActivity(view: Ordered): number {
   return Math.max(
     0,
     ...view.runs.flatMap((r) => [r.startedAt, r.endedAt ?? 0]),
     ...view.events.map((e) => e.at),
+    ...(view.record?.waiting ?? []).map((e) => e.at),
+    ...(view.record?.pending ?? []).map((e) => e.at),
     ...view.log.map((e) => e.at),
   );
 }

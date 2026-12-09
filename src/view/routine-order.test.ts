@@ -7,7 +7,11 @@ import {
   type RoutineSort,
   sortRoutines,
 } from "./routine-order.ts";
-import { NO_WORKSPACE, type RoutineState } from "./routines.ts";
+import {
+  NO_WORKSPACE,
+  type RoutineEvent,
+  type RoutineState,
+} from "./routines.ts";
 
 /** A routine with only what the order reads: its newest activity at `at`, created at `created` (or without a record). */
 function routine(
@@ -25,7 +29,10 @@ function routine(
     runs: [],
     events: [],
     log: [{ at, routine: name, kind: "you", text: "" }] as Ordered["log"],
-    record: created === null ? null : { createdAt: created },
+    record:
+      created === null
+        ? null
+        : { createdAt: created, waiting: [], pending: [] },
   };
 }
 
@@ -114,7 +121,7 @@ test("name goes from a to z, the workspaces too", () => {
   ]);
 });
 
-test("last activity is the newest run start or end, event, or log book entry", () => {
+test("last activity is the newest run start or end, event, waiting or pending event, or log book entry", () => {
   const view: Ordered = {
     ...routine("x", "on", null, 5, 1),
     runs: [{ startedAt: 7, endedAt: 12 }] as Ordered["runs"],
@@ -122,6 +129,13 @@ test("last activity is the newest run start or end, event, or log book entry", (
   };
   expect(lastActivity(view)).toBe(12);
   expect(lastActivity({ ...view, runs: [], log: [], events: [] })).toBe(0);
+  // A silent or batched routine's fresh events wait in its record only.
+  const held = (at: number) => [{ at }] as RoutineEvent[];
+  const record = { createdAt: 1, waiting: held(14), pending: held(13) };
+  expect(lastActivity({ ...view, record })).toBe(14);
+  expect(lastActivity({ ...view, record: { ...record, waiting: [] } })).toBe(
+    13,
+  );
 });
 
 test("the fixtures group into their workspaces and No workspace", () => {

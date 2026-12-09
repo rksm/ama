@@ -200,7 +200,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
     );
   };
 
-  const doSilent = (until: number | null, what: string) => () =>
+  const doSilent = (until: number | null, what: string) =>
     void routineAction(
       view,
       "silent",
@@ -248,7 +248,7 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
             label: "Switch to silent (for good)",
             detail:
               "Watch scripts & listeners collect events (AMA_ROUTINE_SILENT=1); no runs or alerts",
-            run: doSilent(null, "for good"),
+            run: () => doSilent(null, "for good"),
           },
     ];
     openPalette(
@@ -269,18 +269,17 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
     running !== null
       ? `Watch scripts & listeners continue; no runs or alerts (warning: run ${running} will finish)`
       : "Watch scripts & listeners keep collecting events; no runs or alerts";
-  const spans = pauseSpans();
   openPalette(
     [
-      ...spans.map((span) => ({
+      ...PAUSE_SPANS.map((span) => ({
         label: `Pause ${span.label}`,
         detail: pauseDetail,
-        run: () => void doPause(span.until, span.what),
+        run: () => void doPause(span.until(), span.what),
       })),
-      ...spans.map((span) => ({
+      ...PAUSE_SPANS.map((span) => ({
         label: `Silence ${span.label}`,
         detail: silentDetail,
-        run: doSilent(span.until, span.what),
+        run: () => doSilent(span.until(), span.what),
       })),
     ],
     running !== null
@@ -291,28 +290,29 @@ export function pauseOrResume(view: RoutineView, signal: AbortSignal): void {
 }
 
 /**
- * How long P pauses or silences, from now: the pick's words, the time it
- * holds until (null for good), and the echo area's words.
+ * How long P pauses or silences: the pick's words, the time it holds until
+ * (null for good) from the moment of the pick, and the echo area's words.
  */
-function pauseSpans(): { label: string; until: number | null; what: string }[] {
-  const tomorrow = new Date();
-  tomorrow.setHours(24 + 8, 0, 0, 0);
-  return [
-    { label: "for an hour", until: Date.now() + HOUR, what: "for an hour" },
-    {
-      label: "until tomorrow 08:00",
-      until: tomorrow.getTime(),
-      what: "until tomorrow",
-    },
-    { label: "for good", until: null, what: "for good" },
-  ];
-}
+const PAUSE_SPANS: {
+  label: string;
+  until: () => number | null;
+  what: string;
+}[] = [
+  { label: "for an hour", until: () => Date.now() + HOUR, what: "for an hour" },
+  {
+    label: "until tomorrow 08:00",
+    until: () => new Date().setHours(24 + 8, 0, 0, 0),
+    what: "until tomorrow",
+  },
+  { label: "for good", until: () => null, what: "for good" },
+];
 
 /**
  * P on a workspace's heading (D78): pauses each of its routines that is on
- * and not paused, with one question for how long, or resumes them all when
- * all are paused. The echo area names what it did, and each routine that
- * its machine refused.
+ * and not paused, with one question for how long and, when that stops open
+ * runs, one confirm that names them all (D51), or resumes them all when all
+ * are paused. The echo area names what it did, and each routine that its
+ * machine refused.
  */
 export function pauseOrResumeAll(
   workspace: string,
@@ -332,7 +332,7 @@ export function pauseOrResumeAll(
   const paused = (v: RoutineView) => !!v.record && isPaused(v.record, now);
   if (on.every(paused)) {
     const resume = (catchUp: boolean) => () =>
-      void actOnAll(on, "resume", { catchUp }, "Resumed", "", signal);
+      void actOnAll(on, "resume", { catchUp }, "Resumed", "");
     openPalette(
       [
         {
@@ -356,21 +356,30 @@ export function pauseOrResumeAll(
     v.record?.openRun != null ? [`run ${v.record.openRun} of ${v.name}`] : [],
   );
   const detail = runs.length
-    ? `Stops ${runs.join(", ")} immediately; stops watch scripts, listeners, runs, and alerts`
+    ? `Stops ${runs.join(", ")} immediately (asks first); stops watch scripts, listeners, runs, and alerts`
     : "Nothing runs: stops watch scripts, listeners, runs, and alerts";
+  const pause = async (span: (typeof PAUSE_SPANS)[number]) => {
+    const until = span.until();
+    if (
+      runs.length &&
+      !(await askConfirm(
+        {
+          question: `Pause ${workspace} and stop ${runs.join(", ")}?`,
+          title: `${pausing.length} ${pausing.length === 1 ? "routine" : "routines"} of ${workspace}`,
+          detail: `Pausing stops ${runs.join(", ")} immediately, stops watch scripts and listeners, and sends no notifications.`,
+          yes: `Pause and stop ${runs.length === 1 ? "1 run" : `${runs.length} runs`}`,
+        },
+        signal,
+      ))
+    )
+      return;
+    await actOnAll(pausing, "pause", { until }, "Paused", ` ${span.what}`);
+  };
   openPalette(
-    pauseSpans().map((span) => ({
+    PAUSE_SPANS.map((span) => ({
       label: `Pause ${span.label}`,
       detail,
-      run: () =>
-        void actOnAll(
-          pausing,
-          "pause",
-          { until: span.until },
-          "Paused",
-          ` ${span.what}`,
-          signal,
-        ),
+      run: () => void pause(span),
     })),
     `Pause ${pausing.map((v) => v.name).join(", ")} of ${workspace}${runs.length ? ` — warning: ${runs.join(", ")} running` : ""}`,
     { signal },
@@ -380,7 +389,9 @@ export function pauseOrResumeAll(
 /**
  * Posts one action to each routine, one after another, each to its own
  * machine, and says in the echo area which it did and which a machine
- * refused, such as "Paused a, b for an hour; agent-1 refused c: …".
+ * refused, such as "Paused a, b for an hour; agent-1 refused c: …". Once
+ * Robert confirmed it, it runs to its end and says so also after he left
+ * the Ledger, so it takes no view's signal.
  */
 async function actOnAll(
   views: RoutineView[],
@@ -388,16 +399,14 @@ async function actOnAll(
   body: object,
   did: string,
   how: string,
-  signal: AbortSignal,
 ): Promise<void> {
   const done: string[] = [];
   const refused: string[] = [];
   for (const view of views) {
     try {
-      await postJson<RoutinesJson>(actionUrl(view, action), body, signal);
+      await postJson<RoutinesJson>(actionUrl(view, action), body);
       done.push(view.name);
     } catch (err) {
-      if (signal.aborted) return;
       refused.push(
         `${view.machine} refused ${view.name}: ${errorMessage(err)}`,
       );
@@ -407,8 +416,6 @@ async function actOnAll(
     [done.length ? `${did} ${done.join(", ")}${how}` : "", ...refused]
       .filter(Boolean)
       .join("; "),
-    false,
-    signal,
   );
 }
 
