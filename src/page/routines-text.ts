@@ -23,7 +23,6 @@ import {
   type TidySetting,
   waitNote,
 } from "../view/routines.ts";
-import { parseDuration } from "../view/waits.ts";
 import { esc } from "./html.ts";
 import { matchesWords } from "./keys.ts";
 import { scheduleSays } from "./schedule-rules.ts";
@@ -406,10 +405,9 @@ export const tidyOf = (view: RoutineView): TidySetting =>
 /** When a tidy is due, in words: "every 7 d", its cron lines in words, or "only on your word". */
 export function tidySchedule(schedule: TidySetting["schedule"]): string {
   if (schedule === "manual") return "only on your word";
-  if ("every" in schedule) {
-    const ms = parseDuration(schedule.every);
-    return `every ${ms ? span(ms) : schedule.every}`;
-  }
+  // The interval as Robert typed it, such as 36h, which span() would round.
+  if ("every" in schedule)
+    return `every${schedule.every.replace(/(\d+)([smhd])/g, (_, n, unit) => ` ${n} ${unit === "m" ? "min" : unit}`)}`;
   return scheduleSays(schedule.cron.join("; ")).replace(/\.$/, "");
 }
 
@@ -429,7 +427,7 @@ export function tidySays(view: RoutineView, now: number): string {
   return [
     tidyOf(view).mode === "ask"
       ? "Each tidy waits for you."
-      : "A tidy lands by itself, with an undo; it asks you when it changes your lines, drops a third, or flags a line.",
+      : "A tidy lands by itself, with an undo; it asks you when it changes your lines, drops over a third and at least 5 lines, or flags a line.",
     !last
       ? "No tidy yet."
       : last.error

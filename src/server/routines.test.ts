@@ -534,6 +534,9 @@ test("tidy answers what it came to, and memory changes the mode and the schedule
   });
   expect(mail()?.log.at(-1)).toMatchObject({ kind: "change", by: "tidy" });
   expect(mail()?.memory).not.toContain("(as of");
+  expect(mail()?.tidyDue).toBe(
+    (mail()?.record?.tidied?.at ?? 0) + 7 * 86_400_000,
+  );
   expect((await act("mail-filer", "tidy", {})).json.outcome).toBe("unchanged");
   // A run is open, or memory.md is missing: the machine refuses.
   expect((await act("bike-watch", "tidy", {})).status).toBe(502);
@@ -544,6 +547,8 @@ test("tidy answers what it came to, and memory changes the mode and the schedule
     { mode: "sometimes" },
     { schedule: "weekly" },
     { schedule: { every: 7 } },
+    { schedule: { every: "7 d" } },
+    { schedule: { every: "weekly" } },
     { schedule: { every: "7d", cron: ["0 3 * * 0"] } },
     { schedule: { cron: [] } },
     { schedule: { cron: ["0 3 * * 0\nrm -rf /"] } },
@@ -555,7 +560,7 @@ test("tidy answers what it came to, and memory changes the mode and the schedule
     mode: "ask",
     schedule: { every: "7d" },
   });
-  await act("mail-filer", "memory", { schedule: { cron: ["0 3 * * 0"] } });
+  await act("mail-filer", "memory", { schedule: { cron: [" 0 3 * * 0 "] } });
   await act("mail-filer", "memory", { schedule: "manual" });
   expect(mail()?.record?.tidy).toEqual({ mode: "ask", schedule: "manual" });
   expect(mail()?.tidyDue).toBeNull();
@@ -581,6 +586,16 @@ test("tidy answers what it came to, and memory changes the mode and the schedule
   await act("mail-filer", "answer", { change: waiting?.id, apply: true });
   expect(view.memory).not.toContain("(as of");
   expect(view.log.at(-2)).toMatchObject({ kind: "change", by: "tidy" });
+
+  // A tidy that lands drops the one that waits, which read an older file.
+  view.memory = `${view.memory}- Another fact (as of 2026-12-02).\n`;
+  await act("mail-filer", "tidy", {});
+  const older = view.changes.find((c) => c.state === "asks");
+  view.memory = `${view.memory}- A third fact (as of 2026-12-03).\n`;
+  await act("mail-filer", "memory", { mode: "auto" });
+  expect((await act("mail-filer", "tidy", {})).json.outcome).toBe("committed");
+  expect(older?.state).toBe("dropped");
+  expect(view.state).not.toBe("asks");
 });
 
 test("machineRoutines tidies with the long timeout and sends the tidy's change on stdin; an older machine's cost has no tidy", async () => {
@@ -612,8 +627,11 @@ test("machineRoutines tidies with the long timeout and sends the tidy's change o
   });
   answer = JSON.stringify({ outcome: "maybe", text: "?" });
   await expect(backend.tidy(remote, "a")).rejects.toThrow("no outcome");
+  answer = "null";
+  await expect(backend.tidy(remote, "a")).rejects.toThrow("no outcome");
   await backend.memory(remote, "a", { schedule: { cron: ["0 3 * * 0"] } });
   expect(calls.slice(1)).toEqual([
+    { args: ["routine", "tidy", "a", "--json"], stdin: "", timeoutMs: 300_000 },
     { args: ["routine", "tidy", "a", "--json"], stdin: "", timeoutMs: 300_000 },
     { args: ["routine", "tidy", "a", "--json"], stdin: "", timeoutMs: 300_000 },
     {

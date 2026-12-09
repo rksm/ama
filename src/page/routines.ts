@@ -163,11 +163,14 @@ function note(view: RoutineView): string {
   if (view.state === "asks") {
     const run = openRun(view);
     const action = view.unknown[0];
+    const asking = view.changes.filter((c) => c.state === "asks");
     const why = run
       ? `run ${run.n} asks`
-      : !view.changes.some((c) => c.state === "asks") && action
+      : !asking.length && action
         ? `${action.key}: did it happen?`
-        : "a script change asks";
+        : asking.some((c) => !c.tidy)
+          ? "a script change asks"
+          : "a memory tidy asks";
     return `<span class="asks">${esc(why)}</span>`;
   }
   if (view.state === "waiting") return esc(waitNote(view) ?? "");

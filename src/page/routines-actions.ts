@@ -451,15 +451,16 @@ export async function tidyNow(
   }
   tidying.add(key);
   echo(`Tidying ${view.name}'s memory.md…`, true, signal);
+  // The tidy runs on when Robert leaves the routine, so the guard and the
+  // echo of its outcome outlive the view.
   try {
     const { text } = await postJson<RoutinesJson & TidyOutcome>(
       `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/tidy`,
       {},
-      signal,
     );
-    echo(text, true, signal);
+    echo(text, true);
   } catch (err) {
-    echo(`${view.name}: ${errorMessage(err)}`, true, signal);
+    echo(`${view.name}: ${errorMessage(err)}`, true);
   } finally {
     tidying.delete(key);
   }
@@ -525,7 +526,8 @@ export function pickTidySchedule(view: RoutineView, signal: AbortSignal): void {
         entries.findIndex((e) => e.checked),
       ),
       forTyped: (typed) => {
-        if (/^[a-z]*$/i.test(typed.trim())) return undefined;
+        // Words filter the list: no cron line is only letters.
+        if (/^[a-z\s;]*$/i.test(typed)) return undefined;
         const { every, cron } = scheduleOf(typed);
         const schedule = every ? { every } : { cron };
         return entry(schedule, every ? `every ${every}` : cron.join("; "));

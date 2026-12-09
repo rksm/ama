@@ -135,13 +135,16 @@ test("the memory row says when a tidy is due, how one lands, the last one or why
     routines.find((r) => r.name === name) as RoutineView;
   const day = 86_400_000;
   expect(tidySchedule({ every: "7d" })).toBe("every 7 d");
+  // As typed, without span()'s rounding.
+  expect(tidySchedule({ every: "36h" })).toBe("every 36 h");
+  expect(tidySchedule({ every: "90m" })).toBe("every 90 min");
   expect(tidySchedule({ cron: ["0 3 * * 0"] })).toBe("Sun at 3am");
   expect(tidySchedule("manual")).toBe("only on your word");
   expect(memoryLines(named("mail-filer").memory)).toBe(10);
   expect(memoryLines("\n")).toBe(0);
   expect(memoryLines(null)).toBe(0);
   expect(tidySays(named("mail-filer"), now)).toBe(
-    `A tidy lands by itself, with an undo; it asks you when it changes your lines, drops a third, or flags a line. Last tidied ${clock(now - 2 * day, now)}. Next ${clock(now + 5 * day, now)}, once memory.md changed.`,
+    `A tidy lands by itself, with an undo; it asks you when it changes your lines, drops over a third and at least 5 lines, or flags a line. Last tidied ${clock(now - 2 * day, now)}. Next ${clock(now + 5 * day, now)}, once memory.md changed.`,
   );
   expect(tidySays(named("infra-guard"), now)).toContain(
     `The last tidy failed ${clock(now - day, now)}: the answer held 9 lines, more than memory.md's 7.`,

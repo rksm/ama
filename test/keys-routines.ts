@@ -482,6 +482,14 @@ test("/ in the log book filters its entries by every word, the head counts them,
     await press("ESC");
     expect(await focused()).not.toBe("filter");
 
+    // A tidy's entry matches its file, which its text does not name.
+    await press("/");
+    await type("Tidied memory.md");
+    await until(`document.querySelectorAll("${entries}").length === 1`);
+    expect(await text(entries)).toContain("Tidied memory: 11 → 7 lines.");
+    await press("ESC");
+    await press("ESC");
+
     // The × clears it by a click.
     await press("/");
     await type("bike quiet");
@@ -1979,6 +1987,31 @@ test("the memory row shows memory.md's lines and its tidy, tidy now echoes what 
   });
   // Only on his word, the row names no next tidy.
   expect(await row()).not.toContain("Next");
+
+  // On ask, a tidy that has work waits, and the Ledger says that a memory
+  // tidy asks, not a script change.
+  const view = backend.views.find((v) => v.name === "mail-filer");
+  if (!view) throw new Error("no mail-filer");
+  view.memory = `${view.memory}- A fact (as of 2026-12-01).\n`;
+  await js(
+    `document.querySelector('${OPENED} [data-command="tidy-memory"]').click()`,
+  );
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("waits for you")`,
+  );
+  await routinesPage();
+  expect(await text(`${LEDGER} #rows [data-key="local/mail-filer"]`)).toContain(
+    "a memory tidy asks",
+  );
+  // Its reject leaves memory.md as it is.
+  await load(new URL("routines/local/mail-filer", base).href);
+  const waiting = `${OPENED} [data-change^="t-"] [data-act="reject"]`;
+  await until(`document.querySelector('${waiting}')`);
+  await js(`document.querySelector('${waiting}').click()`);
+  await until(
+    `document.querySelector("#echo")?.textContent.includes("Rejected the tidy of mail-filer's memory.md")`,
+  );
+  expect(view.memory).toContain("(as of 2026-12-01)");
 });
 
 test("a tidy that waits shows why it asks, the lines that it flagged, and its diff, and apply lands it; the log book names the tidy that a run's change dropped", async () => {

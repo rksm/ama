@@ -608,7 +608,7 @@ function mountLogBook(
     const text =
       line.kind === "quiet"
         ? `quiet ${quietText(line.quiet)}`
-        : `${whoOf(line.entry)} ${plainText(textOf(line.entry, line.view))}`;
+        : `${whoOf(line.entry)} ${plainText(textOf(line.entry, line.view))}${line.entry.kind === "change" ? ` ${line.entry.files.join(" ")}` : ""}`;
     return `${line.view.name} ${text}`;
   }
 

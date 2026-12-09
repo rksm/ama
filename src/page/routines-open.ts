@@ -530,7 +530,11 @@ export function openRoutine(
             `tidies ${tidySchedule(tidy.schedule)}`,
             "Pick when it tidies memory.md",
           ),
-          flip("toggle-tidy-mode", tidy.mode === "ask", tidy.mode),
+          flip(
+            "toggle-tidy-mode",
+            tidy.mode === "ask",
+            tidy.mode === "ask" ? "ask" : "auto",
+          ),
           button(
             "tidy-memory",
             "tidy now",

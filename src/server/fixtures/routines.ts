@@ -415,6 +415,7 @@ export function fixtureRoutinesBackend(
       const keeps = lines.map((_, i) => keepsLine(lines, i));
       const kept = lines.filter((_, i) => keeps[i]);
       record.tidied = { at, blob: `${at.toString(16)}0000` };
+      view.tidyDue = tidyDueOf(record);
       if (kept.length === lines.length)
         return {
           outcome: "unchanged",
@@ -430,7 +431,7 @@ export function fixtureRoutinesBackend(
         "",
       ].join("\n");
       if ((record.tidy ?? TIDY_DEFAULT).mode === "ask") {
-        const id = `t-${at}`;
+        const id = `t-${at}-${view.changes.length}`;
         view.changes.push({
           id,
           run: null,
@@ -466,6 +467,7 @@ export function fixtureRoutinesBackend(
       }
       view.memory = after;
       tidyLanded(view, summary, diff);
+      restate(view);
       return {
         outcome: "committed",
         text: `Tidied ${name}'s memory.md: ${summary}`,
@@ -475,16 +477,8 @@ export function fixtureRoutinesBackend(
       sent.push({ action: "memory", name, args: [change] });
       const view = find(target, name);
       const record = view.record as RoutineRecord;
-      const tidy = { ...(record.tidy ?? TIDY_DEFAULT), ...change };
-      record.tidy = tidy;
-      // A made-up next time for cron lines, whose next time the machine reckons.
-      const from = record.tidied?.at ?? record.createdAt;
-      view.tidyDue =
-        tidy.schedule === "manual"
-          ? null
-          : "every" in tidy.schedule
-            ? from + (parseDuration(tidy.schedule.every) ?? 0)
-            : Date.now() + 86_400_000;
+      record.tidy = { ...(record.tidy ?? TIDY_DEFAULT), ...change };
+      view.tidyDue = tidyDueOf(record);
     },
     mark: async (target, name, key, done) => {
       sent.push({ action: "mark", name, args: [key, done] });
@@ -520,6 +514,9 @@ function afterDiff(diff: string): string {
 /** A tidy that landed: its commit in the log book, with its diff and its summary. */
 function tidyLanded(view: RoutineView, summary: string, diff: string): void {
   const at = Date.now();
+  // memory.md changed, so a tidy that waits read an older file.
+  for (const c of view.changes)
+    if (c.tidy && c.state === "asks") c.state = "dropped";
   view.log = [
     ...view.log,
     {
@@ -534,4 +531,13 @@ function tidyLanded(view: RoutineView, summary: string, diff: string): void {
       diff,
     },
   ];
+}
+
+/** When the next tidy is due after the last one, with a made-up next time for cron lines, which the machine reckons. */
+function tidyDueOf(record: RoutineRecord): number | null {
+  const { schedule } = record.tidy ?? TIDY_DEFAULT;
+  if (schedule === "manual") return null;
+  if ("cron" in schedule) return Date.now() + 86_400_000;
+  const from = record.tidied?.at ?? record.createdAt;
+  return from + (parseDuration(schedule.every) ?? 0);
 }

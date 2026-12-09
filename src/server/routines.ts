@@ -32,6 +32,7 @@ import type {
   RoutinesStatsJson,
 } from "../view/stats-routines.ts";
 import { findMachine } from "../view/view.ts";
+import { parseDuration } from "../view/waits.ts";
 import { errorResponse } from "./checks.ts";
 import { approverChoice } from "./config.ts";
 import {
@@ -426,13 +427,13 @@ export function machineRoutines(
       action(target, ["mark", name, key, done ? "done" : "not-done"]),
     async tidy(target, name) {
       const out = await routine(target, ["tidy", name, "--json"], "", AGENT_MS);
-      const answer = JSON.parse(out) as Partial<TidyOutcome>;
+      const answer = JSON.parse(out) as Partial<TidyOutcome> | null;
       if (
-        !TIDY_OUTCOMES.some((o) => o === answer.outcome) ||
-        typeof answer.text !== "string"
+        !TIDY_OUTCOMES.some((o) => o === answer?.outcome) ||
+        typeof answer?.text !== "string"
       )
         throw new Error(`the tidy answered no outcome: ${out.slice(0, 200)}`);
-      return { outcome: answer.outcome, text: answer.text } as TidyOutcome;
+      return answer as TidyOutcome;
     },
     // A cron line is no word for a machine's shell, so the change goes on stdin.
     memory: async (target, name, change) => {
@@ -641,14 +642,10 @@ function newRoutineOf(body: Record<string, unknown>): NewRoutine | string {
   };
 }
 
-/** A text of one line from a request's body, of at most `max` characters. */
-const isLine = (v: unknown, max: number): v is string =>
-  isText(v, max) && !/[\n\r]/.test(v);
-
 /**
  * What changes of a routine's tidy (D75), from a request's body, or what is
  * wrong with it: the mode, the schedule, or both. The machine checks the
- * interval and the cron lines, which go to it on stdin.
+ * cron lines, which go to it on stdin, each trimmed.
  */
 function tidyChangeOf(
   body: Record<string, unknown>,
@@ -664,15 +661,20 @@ function tidyChangeOf(
     const s = (schedule ?? {}) as Record<string, unknown>;
     const one = !Array.isArray(schedule) && Object.keys(s).length === 1;
     if (schedule === "manual") change.schedule = "manual";
-    else if (one && isLine(s.every, 20)) change.schedule = { every: s.every };
+    else if (
+      one &&
+      typeof s.every === "string" &&
+      parseDuration(s.every) !== null
+    )
+      change.schedule = { every: s.every };
     else if (
       one &&
       Array.isArray(s.cron) &&
       s.cron.length > 0 &&
       s.cron.length <= 20 &&
-      s.cron.every((line) => isLine(line, 200))
+      s.cron.every((line) => isText(line, 200) && !/[\n\r]/.test(line))
     )
-      change.schedule = { cron: s.cron as string[] };
+      change.schedule = { cron: s.cron.map((line: string) => line.trim()) };
     else
       return 'schedule must be {"every": TIME}, {"cron": [LINE, …]}, or "manual"';
   }
