@@ -1,7 +1,7 @@
 // The short questions about a routine, asked in the palette (ROUTINES.org,
 // "The pages"): its new name, the machine it moves to, Robert's yes to its
-// removal, a command that its runs may run, and a correction of a run's
-// result. The typed text is the answer, and the entries are what RET does
+// removal, a command that its runs may run, a correction of a run's
+// result, and a workspace's new name. The typed text is the answer, and the entries are what RET does
 // with it: each says live what it would do, or why it waits, so a refusal
 // shows before he sends. An entry that refuses opens the box again with
 // what he typed, and so does a refusal of the machine (warn and override,
@@ -16,10 +16,12 @@ import type { RoutinesJson } from "../server/routines.ts";
 import { errorMessage } from "../shared/errors.ts";
 import {
   maySays,
+  NO_WORKSPACE,
   type RoutineView,
   routineAddress,
   routineKey,
   routineNameError,
+  workspaceProblem,
 } from "../view/routines.ts";
 import { postJson } from "./agent-panel.ts";
 import { go } from "./frame.ts";
@@ -32,6 +34,7 @@ import {
   resumeOnOpen,
 } from "./palette.ts";
 import { keeperOpen, routineOf } from "./routines-actions.ts";
+import { workspaces, workspaceWords } from "./routines-forms.ts";
 import { apply, store } from "./store.ts";
 
 /** Posts an action of the routine, and puts the routines that the machine answers into the store at once. */
@@ -39,7 +42,7 @@ async function post(
   view: RoutineView,
   action: string,
   body: object,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<void> {
   const json = await postJson<RoutinesJson>(
     `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/${action}`,
@@ -61,7 +64,7 @@ function askTyped(
   section: string,
   typed: string | undefined,
   answer: (typed: string) => PaletteEntry[],
-  options: { resume?: () => void; signal: AbortSignal },
+  options: { resume?: () => void; signal?: AbortSignal },
 ): void {
   if (typed !== undefined) resumeOnOpen({ placeholder: question, typed });
   openPalette([], question, {
@@ -101,7 +104,77 @@ const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first`;
  * its routines, each on its own machine (ROUTINES.org, "Workspaces").
  */
 export function renameWorkspace(name: string): void {
-  void name;
+  askWorkspace(name, name);
+  (paletteDialog.querySelector("input") as HTMLInputElement).select();
+}
+
+function askWorkspace(name: string, typed: string): void {
+  const question = `Rename the workspace ${name} to:`;
+  const again = (to: string) => askWorkspace(name, to);
+  // The workspaces as the store has them when he types, since a rename
+  // may end meanwhile.
+  const entries = (to: string): PaletteEntry[] => {
+    const all = workspaces();
+    const views = all.get(name) ?? [];
+    const these = `${views.length === 1 ? "its routine" : `its ${views.length} routines`} (${workspaceWords(views)})`;
+    if (!views.length)
+      return [refusal(`No routine is in ${name}`, () => again(to))];
+    const takeOut: PaletteEntry = {
+      label: `${NO_WORKSPACE}: take the line out`,
+      detail: `Takes the workspace: line out of ${these}`,
+      run: () => void rename(null),
+    };
+    // Taking the lines out is also a pick below the typed name's entry.
+    const below = name === NO_WORKSPACE ? [] : [takeOut];
+    if (
+      name !== NO_WORKSPACE &&
+      to.toLowerCase() === NO_WORKSPACE.toLowerCase()
+    )
+      return [takeOut];
+    if (!to) return [refusal("Type the new name", () => again(to)), ...below];
+    if (to === name)
+      return [refusal(`${to} is its name already`, () => again(to)), ...below];
+    const bad = workspaceProblem(to);
+    if (bad) return [refusal(bad, () => again(to)), ...below];
+    const joined = all.get(to);
+    return [
+      joined
+        ? {
+            label: `Join ${to}`,
+            detail: `${to} has ${workspaceWords(joined)}; ${these} join them as one workspace`,
+            run: () => void rename(to),
+          }
+        : {
+            label: `Rename to ${to}`,
+            detail: `Sets workspace: ${to} in ${these}, one commit each on its machine`,
+            run: () => void rename(to),
+          },
+      ...below,
+    ];
+  };
+  // One routine after another, each on its own machine: one that refuses
+  // or does not answer keeps the old name, and the same rename again
+  // finishes the others.
+  const rename = async (to: string | null) => {
+    const views = workspaces().get(name) ?? [];
+    const words = to ?? NO_WORKSPACE;
+    echo(`Renaming the workspace ${name} to ${words}…`);
+    const kept: string[] = [];
+    for (const view of views) {
+      try {
+        await post(view, "set", { change: { workspace: to } });
+      } catch (err) {
+        kept.push(`${view.name} on ${view.machine} (${errorMessage(err)})`);
+      }
+    }
+    echo(
+      kept.length
+        ? `Renamed ${views.length - kept.length} of ${views.length} routines of ${name} to ${words}; ${kept.join(", ")} kept ${name}: the same rename again finishes them`
+        : `Renamed the workspace ${name} to ${words}: ${views.length === 1 ? "1 routine" : `${views.length} routines`}`,
+      kept.length > 0,
+    );
+  };
+  askTyped(question, question, typed, entries, {});
 }
 
 /**

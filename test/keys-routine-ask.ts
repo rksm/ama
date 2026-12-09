@@ -1178,3 +1178,99 @@ test("the opened routine's Setup row workspace opens Change at its step, whose l
     args: [{ workspace: null }],
   });
 });
+
+const PALETTE_INPUT = "#palette-input";
+const activeEntry = () =>
+  js<string>(
+    `document.querySelector("#palette-list li[aria-selected=true]")?.textContent ?? ""`,
+  );
+const entries = () =>
+  js<string>(`document.getElementById("palette-list")?.textContent ?? ""`);
+
+/**
+ * Opens the rename of the workspace `name` as the Ledger does: C-x C-j from
+ * one of its routines puts the cursor on it, u goes to its workspace's
+ * heading, and e there renames the workspace (D78).
+ */
+async function openWorkspaceRename(name: string): Promise<void> {
+  const routine = backend.views.find((v) => v.workspace === name)?.name;
+  await load(new URL(`routines/local/${routine}`, base).href);
+  await until(
+    `document.querySelector(".routine-open [data-key='setup workspace']")`,
+  );
+  await press("C-x C-j");
+  await until(
+    `document.querySelector(".window.active .routines #rows .routine.selected")`,
+  );
+  await press("u");
+  await press("e");
+}
+
+// The Ledger's headings, with u and e on them, are ws-ledger's part of step
+// 20: this runs once both are in. It passed with renameWorkspace on the
+// opened routine's routine-rename in place of the Ledger's e.
+test.skip("the rename of a workspace sets the new name on each of its routines, says live what RET does, and a routine whose machine refuses keeps the old name until the same rename again", async () => {
+  await openWorkspaceRename("infra");
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace infra to:"`,
+  );
+  // The name is filled in and selected, so typing replaces it.
+  expect(
+    await js<string>(`document.querySelector("${PALETTE_INPUT}").value`),
+  ).toBe("infra");
+  expect(await activeEntry()).toContain("infra is its name already");
+  expect(await entries()).toContain("No workspace: take the line out");
+  await type("x".repeat(41));
+  expect(await activeEntry()).toContain("at most 40 characters");
+  await js(`document.querySelector("${PALETTE_INPUT}").select()`);
+  // A name that a workspace has joins the two.
+  await type("mail");
+  expect(await activeEntry()).toContain("Join mail");
+  expect(await activeEntry()).toContain("parcel-wait · local");
+  await js(`document.querySelector("${PALETTE_INPUT}").select()`);
+  await type("ops");
+  expect(await activeEntry()).toContain("Rename to ops");
+  expect(await activeEntry()).toContain(
+    "its 2 routines (infra-guard, backup-check · local)",
+  );
+  await shot("ws-rename-1366", 1366);
+  // backup-check's machine does not answer: it keeps infra, and the echo
+  // area says so.
+  const set = backend.set;
+  backend.set = async (target, name, change) => {
+    if (name === "backup-check") throw new Error("ssh: connection refused");
+    return set(target, name, change);
+  };
+  try {
+    await press("RET");
+    await until(
+      `document.getElementById("echo").textContent.startsWith("Renamed 1 of 2")`,
+    );
+  } finally {
+    backend.set = set;
+  }
+  expect(await echoed()).toContain("backup-check on local");
+  expect(await echoed()).toContain("kept infra");
+  expect(await sentNext("set")).toEqual({
+    action: "set",
+    name: "infra-guard",
+    args: [{ workspace: "ops" }],
+  });
+  const workspace = (name: string) =>
+    backend.views.find((v) => v.name === name)?.workspace;
+  expect(workspace("infra-guard")).toBe("ops");
+  expect(workspace("backup-check")).toBe("infra");
+  // The same rename again finishes it: ops is a workspace now, so it joins.
+  await openWorkspaceRename("infra");
+  await until(
+    `document.querySelector("${PALETTE_INPUT}").placeholder === "Rename the workspace infra to:"`,
+  );
+  await type("ops");
+  expect(await activeEntry()).toContain("Join ops");
+  expect(await activeEntry()).toContain("its routine (backup-check · local)");
+  await press("RET");
+  await until(
+    `document.getElementById("echo").textContent === "Renamed the workspace infra to ops: 1 routine"`,
+  );
+  expect(workspace("backup-check")).toBe("ops");
+});
