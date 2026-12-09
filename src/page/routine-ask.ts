@@ -5,8 +5,11 @@
 // the quick path; or an editor in place of the choices, such as the
 // limits' fields or the schedule's segments (schedule-builder.ts). Above
 // the prompt, a trail of the flow's steps: a click on one goes there, and
-// M-p and M-n step through them. A line under the prompt says why an answer
-// waits, and the box stays open with what he typed.
+// M-p and M-n step through them. On the last line, the keys that take,
+// start, or leave are buttons too, and a choice with a TAB has a button
+// for it, so a mouse and a touch walk every flow as the keys do. A line
+// under the prompt says why an answer waits, and the box stays open with
+// what he typed.
 //
 // The flow (routines-forms.ts) owns the answers and the order of the steps;
 // this module owns the box, its keys (the ROUTINE_ASK table of keys.ts),
@@ -279,17 +282,44 @@ function showChoices(fresh: boolean): void {
   list.hidden = choices.length === 0;
   list.replaceChildren(...choices.map((choice, i) => choiceItem(choice, i)));
   body.hidden = !question.body;
+  // A hint of an action that the question has is a button, for a mouse
+  // and a touch. Where two hints name one action, as C-g and ESC can,
+  // only the first is a button.
+  const buttons = new Set<string>();
   keys.replaceChildren(
-    ...question.hints.map(([key, what]) => {
-      const span = document.createElement("span");
+    ...question.hints.flatMap(([key, what]) => {
+      const command = ACTIONS.find((c) => c.keys.some((k) => k === key))?.name;
+      if (command && buttons.has(command)) return [];
       const kbd = document.createElement("kbd");
       kbd.textContent = key;
-      span.append(kbd, ` ${what}`);
-      return span;
+      if (!command || !has(command)) {
+        const span = document.createElement("span");
+        span.append(kbd, ` ${what}`);
+        return [span];
+      }
+      buttons.add(command);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.append(kbd, ` ${what}`);
+      button.addEventListener("click", () => RUN[command]());
+      return [button];
     }),
   );
   activate(Math.min(active, choices.length - 1));
 }
+
+/** The box's commands that a button of the keys' line runs. */
+const ACTIONS = ROUTINE_ASK[0].commands.filter((c) =>
+  ["take-choice", "commit-answers", "drop-answers", "leave-ask"].includes(
+    c.name,
+  ),
+);
+
+/** Whether the question has the handler that `command` calls. */
+const has = (command: string): boolean =>
+  command !== "take-choice" ||
+  (choices.length > 0 && !question?.body) ||
+  question?.enter !== undefined;
 
 /** An element with `words`, whose parts that the typed words match are marked. */
 function marked(words: string): HTMLElement {
@@ -347,6 +377,21 @@ function choiceItem(choice: Choice, i: number): HTMLLIElement {
     aside.textContent = choice.aside;
     li.append(aside);
   }
+  if (choice.tab) {
+    // TAB's way for a mouse and a touch: a click on the row takes it.
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "tab";
+    tab.textContent =
+      question?.hints.find(([key]) => key === "TAB")?.[1] ?? "edit";
+    tab.addEventListener("mousedown", (e) => e.preventDefault());
+    tab.addEventListener("click", (e) => {
+      e.stopPropagation();
+      activate(i);
+      choice.tab?.();
+    });
+    li.append(tab);
+  }
   li.addEventListener("click", () => {
     activate(i);
     choice.take();
@@ -376,6 +421,10 @@ for (const input of [line, text])
     question?.typed?.(input.value);
     showChoices(true);
   });
+
+// A button of the keys leaves the focus where it was, in the field or the
+// editor, as its key does.
+keys.addEventListener("mousedown", (e) => e.preventDefault());
 
 trail.addEventListener("click", (e) => {
   const step = (e.target as Element).closest<HTMLElement>("button[data-step]")

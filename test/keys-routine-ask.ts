@@ -419,3 +419,96 @@ test("e lists a routine's settings, a step's RET comes back to the list, a leave
   });
   expect(await open()).toBe(false);
 });
+
+/** Clicks the middle of the element that `element` finds, as a mouse does. */
+async function clickOn(element: string): Promise<void> {
+  const [x, y] = await js<[number, number]>(`(() => {
+    const e = ${element};
+    e.scrollIntoView({ block: "nearest" });
+    const r = e.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await cdp("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+    });
+}
+/** The button of the keys' line that names `key`. */
+const keyButton = (key: string) =>
+  `[...${BOX}.querySelectorAll(".ask-keys button")].find((b) => b.querySelector("kbd").textContent === ${JSON.stringify(key)})`;
+/** The choice whose text has `words`. */
+const choice = (words: string) =>
+  `[...${BOX}.querySelectorAll(".ask-list li")].find((li) => li.textContent.includes(${JSON.stringify(words)}))`;
+const keyButtons = () =>
+  js<string[]>(
+    `[...${BOX}.querySelectorAll(".ask-keys button")].map((b) => b.textContent)`,
+  );
+
+test("a mouse starts a routine from the Ledger's button with clicks only: the keys' buttons take, the builder opens from When's button and goes back, and the limits take", async () => {
+  await load(new URL("routines", base).href);
+  await until(`document.querySelectorAll(".routines #rows .routine").length`);
+  await clickOn(`document.querySelector('[data-command="start-routine"]')`);
+  await asks("What should it do?");
+  // Only the keys of an action are buttons: S-RET is a key, not a button.
+  expect(await keyButtons()).toEqual([
+    "RET take",
+    "C-c C-c start",
+    "C-g leave (answers stay)",
+  ]);
+  // RET's button refuses an empty task, and the box keeps its field's focus.
+  await clickOn(keyButton("RET"));
+  await until(`${BOX}.querySelector(".ask-say").textContent !== ""`);
+  expect(await js<string>("document.activeElement.tagName")).toBe("TEXTAREA");
+  await fill("Read the Hacker News front page.");
+  await shot("click-task-1400", 1400);
+  await clickOn(keyButton("RET"));
+  await asks("What do we call it?");
+  await clickOn(keyButton("RET"));
+  await asks("How does it wake?");
+  await clickOn(choice("On a schedule"));
+  await asks("When should it run?");
+  await fill("weekdays 7");
+  await shot("click-when-1400", 1400);
+  // A click on a choice's button builds it in segments, not takes it.
+  await clickOn(`${choice("Your reading:")}.querySelector("button.tab")`);
+  await asks("When should it run?");
+  await until(`${BOX}.querySelector(".ask-body .schedule-builder")`);
+  // Its ESC button goes back to the choices, and only one button leaves.
+  expect(await keyButtons()).toEqual([
+    "RET take it",
+    "ESC back to the choices",
+    "C-c C-c start",
+  ]);
+  await clickOn(keyButton("ESC"));
+  await until(`!${BOX}.querySelector(".ask-body .schedule-builder")`);
+  await clickOn(`${choice("Your reading:")}.querySelector("button.tab")`);
+  await until(`${BOX}.querySelector(".ask-body .schedule-builder")`);
+  await clickOn(keyButton("RET"));
+  await asks("What should its runs use?");
+  await clickOn(choice("lean (Claude Code) · sonnet · low"));
+  await asks("What may it spend?");
+  await shot("click-limits-1400", 1400);
+  await clickOn(keyButton("RET"));
+  await asks("What may its runs reach?");
+  await clickOn(keyButton("RET"));
+  await asks("Start hacker-news-front?");
+  await clickOn(choice("Start routine"));
+  await until(`!${BOX}.open`);
+  await until(
+    `location.pathname.endsWith("/routines/local/hacker-news-front")`,
+  );
+  expect(await sentNext("start")).toMatchObject({
+    action: "start",
+    name: "hacker-news-front",
+    args: [
+      {
+        task: "Read the Hacker News front page.",
+        schedule: { cron: ["0 7 * * 1-5"], model: "sonnet", effort: "low" },
+      },
+    ],
+  });
+});
