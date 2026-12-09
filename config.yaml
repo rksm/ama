@@ -511,6 +511,14 @@ routines:
     dollars-per-week: 5
     dollars-per-run: 0.25
     max-minutes: 10
+  # The model and the effort of the tidy of a routine's memory.md: one call
+  # without tools to a Claude model, through claude, or an OpenAI model,
+  # through codex, which rewrites the file shorter. Its cost counts toward
+  # the routine's dollars a week. When a tidy is due, and whether it lands
+  # by itself, is each routine's own setting (ama routine memory).
+  tidy:
+    model: sonnet
+    effort: low
 
 # The model and the effort that each new agent starts with. Each goes by the
 # name that the agent's program takes on its command line: claude's --model

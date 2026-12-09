@@ -1100,6 +1100,7 @@ test("the routines section names the Telegram bot's token file and chat, the mes
     approver: { model: "opus", effort: "high" },
     keeper: { profile: null, model: null, effort: null },
     fresh: DEFAULT_CONFIG.routines.fresh,
+    tidy: DEFAULT_CONFIG.routines.tidy,
   });
   expect(() =>
     parseConfig(
@@ -1126,6 +1127,31 @@ test("routines.new names what a routine without a keeper starts with, each key o
     ),
   ).toThrow(
     /routines\.new\.model must be one word.*routines\.new\.dollars-per-run must be a number above 0.*unknown key "routines\.new\.profile"/,
+  );
+});
+
+test("routines.tidy names the model and the effort of a routine's tidy of memory.md, each key on its own", () => {
+  const tidy = (text: string) =>
+    parseConfig(`routines:\n  tidy:${text}\n`).routines.tidy;
+  expect(DEFAULT_CONFIG.routines.tidy).toEqual({
+    model: "sonnet",
+    effort: "low",
+  });
+  expect(tidy("\n    model: gpt-6\n    effort: medium")).toEqual({
+    model: "gpt-6",
+    effort: "medium",
+  });
+  expect(tidy("\n    model: opus")).toEqual({ model: "opus", effort: "low" });
+  expect(tidy(" null")).toEqual(DEFAULT_CONFIG.routines.tidy);
+  expect(() =>
+    parseConfig(
+      "routines:\n  tidy:\n    model: --two\n    effort: null\n    harness: claude\n",
+    ),
+  ).toThrow(
+    /routines\.tidy\.model must be one word.*routines\.tidy\.effort must be one word.*unknown key "routines\.tidy\.harness"/,
+  );
+  expect(() => parseConfig("routines:\n  tidy: opus\n")).toThrow(
+    /routines\.tidy must hold keys/,
   );
 });
 
