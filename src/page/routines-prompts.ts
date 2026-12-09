@@ -64,7 +64,7 @@ function askTyped(
   section: string,
   typed: string | undefined,
   answer: (typed: string) => PaletteEntry[],
-  options: { resume?: () => void; signal?: AbortSignal },
+  options: { resume?: () => void; signal: AbortSignal },
 ): void {
   if (typed !== undefined) resumeOnOpen({ placeholder: question, typed });
   openPalette([], question, {
@@ -103,14 +103,14 @@ const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first`;
  * Asks for a new name of the workspace `name` (D78), and sets it on each of
  * its routines, each on its own machine (ROUTINES.org, "Workspaces").
  */
-export function renameWorkspace(name: string): void {
-  askWorkspace(name, name);
+export function renameWorkspace(name: string, signal: AbortSignal): void {
+  askWorkspace(name, signal, name);
   (paletteDialog.querySelector("input") as HTMLInputElement).select();
 }
 
-function askWorkspace(name: string, typed: string): void {
+function askWorkspace(name: string, signal: AbortSignal, typed: string): void {
   const question = `Rename the workspace ${name} to:`;
-  const again = (to: string) => askWorkspace(name, to);
+  const again = (to: string) => askWorkspace(name, signal, to);
   // The workspaces as the store has them when he types, since a rename
   // may end meanwhile.
   const entries = (to: string): PaletteEntry[] => {
@@ -154,11 +154,12 @@ function askWorkspace(name: string, typed: string): void {
   };
   // One routine after another, each on its own machine: one that refuses
   // or does not answer keeps the old name, and the same rename again
-  // finishes the others.
+  // finishes the others. The posts take no signal, so a confirmed rename
+  // finishes after he leaves the Ledger; only its echoes go with the view.
   const rename = async (to: string | null) => {
     const views = workspaces().get(name) ?? [];
     const words = to ?? NO_WORKSPACE;
-    echo(`Renaming the workspace ${name} to ${words}…`);
+    echo(`Renaming the workspace ${name} to ${words}…`, false, signal);
     const kept: string[] = [];
     for (const view of views) {
       try {
@@ -172,9 +173,10 @@ function askWorkspace(name: string, typed: string): void {
         ? `Renamed ${views.length - kept.length} of ${views.length} routines of ${name} to ${words}; ${kept.join(", ")} kept ${name}: the same rename again finishes them`
         : `Renamed the workspace ${name} to ${words}: ${views.length === 1 ? "1 routine" : `${views.length} routines`}`,
       kept.length > 0,
+      signal,
     );
   };
-  askTyped(question, question, typed, entries, {});
+  askTyped(question, question, typed, entries, { signal });
 }
 
 /**

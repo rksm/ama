@@ -619,11 +619,13 @@ export function openRoutines(
       "talk-to-keeper": withRoutine(
         (view) => void talkToKeeper(root, view, signal),
       ),
-      "change-routine": onEither(renameWorkspace, (view) =>
-        changeRoutine(view, signal),
+      "change-routine": onEither(
+        (workspace) => renameWorkspace(workspace, signal),
+        (view) => changeRoutine(view, signal),
       ),
-      "rename-routine": onEither(renameWorkspace, (view) =>
-        renameRoutine(root, view, signal),
+      "rename-routine": onEither(
+        (workspace) => renameWorkspace(workspace, signal),
+        (view) => renameRoutine(root, view, signal),
       ),
       "remove-routine": withRoutine((view) => void removeRoutine(view, signal)),
       "move-routine": withRoutine((view) => moveRoutine(view, signal)),
