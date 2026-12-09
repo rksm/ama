@@ -251,11 +251,9 @@ test("a correction from the page reopens the run, u undoes what it learned, and 
   await until(`document.querySelector("${wrong}")`);
   await js(`document.querySelector("${wrong}").closest(".entry").click()`);
   await press("w");
-  await until(`document.getElementById("routine-correct-dialog").open`);
+  await until(`document.getElementById("palette").open`);
   await type("Tidy the desk too");
-  await js(
-    `document.querySelector("#routine-correct-dialog button[value=send]").click()`,
-  );
+  await press("RET");
   // The record opens the run before its agent resumes and gets the line,
   // so the page's word after the machine's answer is the sign.
   await slowly(
@@ -422,7 +420,9 @@ test("a rename from the page moves the routine on the machine, and its runs from
   await until(`document.getElementById("palette").open`);
   await type("routine-rename");
   await press("RET");
-  await until(`document.getElementById("routine-rename-dialog").open`);
+  await until(
+    `document.getElementById("palette-input").placeholder === "Rename errand to:"`,
+  );
   await type("errands");
   await press("RET");
   await slowly(`location.pathname === "/routines/local/errands"`);
@@ -462,23 +462,25 @@ test("move asks for the machine and a yes, shows yonder's refusal, and then move
     await until(
       `document.querySelector("${OPENED} #title")?.textContent === "errands"`,
     );
-    await js(
-      `document.querySelector('${OPENED} [data-command="move-routine"]').click()`,
-    );
+    await press("M-x");
     await until(`document.getElementById("palette").open`);
-    expect(
-      await js<string>(`document.getElementById("palette-input").placeholder`),
-    ).toBe("Move errands from local to");
+    await type("routine-move");
+    await press("RET");
+    await until(
+      `document.getElementById("palette-input").placeholder === "Move errands from local to"`,
+    );
     await type("yonder");
     await press("RET");
-    await until(`document.querySelector("dialog:has(#confirm-question)").open`);
-    expect(await text("#confirm-question")).toBe(
-      "Move the routine errands to yonder?",
+    // Then the yes, with what moves and what stays.
+    await until(
+      `document.getElementById("palette-input").placeholder === "Move errands to yonder?"`,
     );
-    expect(await text("dialog:has(#confirm-question)")).toContain(
-      "The conversations of its past runs stay on local",
+    const yes = await js<string>(
+      `document.querySelector("#palette-list li[aria-selected=true]").textContent`,
     );
-    await press("y");
+    expect(yes).toContain("Move errands to yonder");
+    expect(yes).toContain("The conversations of its past runs stay on local");
+    await press("RET");
   }
 
   // Yonder has no bot yet, so it refuses, and errands stays here.

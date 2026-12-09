@@ -75,13 +75,11 @@ import {
   clearApprover,
   keeperOpen,
   markAction,
-  moveRoutine,
   openRoutineFiles,
   pauseOrResume,
   pickApprover,
   pickTidySchedule,
   reloadRoutines,
-  removeRoutine,
   routineAction,
   routineOf,
   runNow,
@@ -93,13 +91,17 @@ import {
   toggleTrial,
 } from "./routines-actions.ts";
 import {
-  allowCommand,
   type ChangeStep,
   changeRoutine,
   profileLabel,
-  renameRoutine,
 } from "./routines-forms.ts";
 import { routinesPage } from "./routines-log.ts";
+import {
+  allowCommand,
+  moveRoutine,
+  removeRoutine,
+  renameRoutine,
+} from "./routines-prompts.ts";
 import {
   byText,
   clock,

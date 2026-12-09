@@ -1,5 +1,6 @@
-// Starting and changing a routine, and the forms of the Routines pages
-// (ROUTINES.org, "The pages"):
+// Starting and changing a routine (ROUTINES.org, "The pages"); its rename,
+// move, removal, allowed commands, and corrections are palette prompts
+// (routines-prompts.ts):
 //
 // - "Start routine" (the palette's routine-start, c on the Ledger) is a
 //   short run of questions in the question box (routine-ask.ts), each with
@@ -16,14 +17,6 @@
 //   set` for ROUTINE.md and SANDBOX.yaml, and the actions of the switches
 //   that its record holds (trial, soft limits, approver, and the tidy of
 //   memory.md, D75), so a setting that he left alone keeps its line.
-// - "Rename routine": its new name, by the same rule. The machine moves
-//   the routine (`ama routine rename`), and the window shows it at its new
-//   address.
-// - A correction of a run's result, from the log book's "wrong": Robert's
-//   one line, and where it goes (D6, D7): the run that erred, by default,
-//   the keeper, or a new agent with a profile, a model, and an effort that
-//   he picks (D19).
-//
 // Every answer that waits says why in the box, which stays open with what
 // he typed; a constraint, such as a schedule due more often than the runs
 // a day, shows where it holds with the way past it.
@@ -37,7 +30,6 @@ import {
   HOST_NAME,
   LEAN_PROFILES,
   type ModelEffort,
-  maySays,
   ROUTINE_LIMITS,
   type RoutineForm,
   type RoutineLimit,
@@ -52,7 +44,6 @@ import {
 } from "../view/routines.ts";
 import { conversationAddress } from "../view/view.ts";
 import { getJson, postJson } from "./agent-panel.ts";
-import { go } from "./frame.ts";
 import { esc } from "./html.ts";
 import { echo } from "./keyboard.ts";
 import { matchesWords } from "./keys.ts";
@@ -68,7 +59,7 @@ import {
   type Question,
   type TrailStep,
 } from "./routine-ask.ts";
-import { routineAction, tidyNow } from "./routines-actions.ts";
+import { tidyNow } from "./routines-actions.ts";
 import { clock, tidyOf, tidySchedule } from "./routines-text.ts";
 import { scheduleBuilder } from "./schedule-builder.ts";
 import {
@@ -497,9 +488,18 @@ function whenQuestion(k: Asking, prompt: string): Question {
           prompt,
           sub: "in segments: ←/→ between them, ↑/↓ change one, 1–7 the days, + a time",
           body: builder,
-          foot: () => (a.built ? schedulePreview(a, a.built) : null),
+          foot: () =>
+            a.built?.every || a.built?.cron.length
+              ? schedulePreview(a, a.built)
+              : null,
+          // While a segment does not read, the builder gives an empty
+          // schedule, and its own line says why.
           enter: () => {
-            if (a.built) take(a.built);
+            if (a.built?.every || a.built?.cron.length) take(a.built);
+            else
+              askSay(
+                "The schedule does not read yet: the line under the segments says why.",
+              );
           },
           back: () => k.again(),
         },
@@ -2246,282 +2246,3 @@ export function changeRoutine(
   );
   showChange(step ?? "list");
 }
-
-// ---------------------------------------------------------------------------
-// Rename, allow a command, and correct a result: dialogs
-
-function dialog(id: string, html: string): HTMLDialogElement {
-  const node = document.createElement("dialog");
-  node.id = id;
-  node.className = "modal confirm routine-form";
-  node.innerHTML = `<form method="dialog">${html}</form>`;
-  // C-g closes the form as ESC does. The page's key handler on document
-  // leaves a key that a dialog took.
-  node.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "g") {
-      e.preventDefault();
-      node.close();
-      // The dialog gives the focus back, and after a close inside a keydown
-      // Chrome on Linux types nothing into that field until it gets the
-      // focus anew (docs/lessons.md), as closePalette does.
-      const back = document.activeElement;
-      if (back instanceof HTMLElement && back !== document.body) {
-        back.blur();
-        back.focus();
-      }
-    }
-  });
-  document.body.append(node);
-  return node;
-}
-
-const field = <T extends HTMLElement>(node: HTMLElement, name: string) =>
-  node.querySelector(`[name="${name}"]`) as T;
-
-/** The rule of a routine's name, as the rename form shows it. */
-const NAME_RULE = `1 to 24 lowercase letters, digits, and "-", not "-" first.`;
-
-const renameDialog = dialog(
-  "routine-rename-dialog",
-  `<strong>Rename routine</strong>
-  <p class="muted">ama moves its folder, its SANDBOX.yaml entry, and its record to the new name in one commit, and its listener starts again under it. Its past runs and its keeper keep their old names. It refuses while a run or the keeper is open.</p>
-  <label>Name <input type="text" name="name" maxlength="24" spellcheck="false" autocomplete="off" /></label>
-  <p class="muted" data-hint></p>
-  <div class="panel-row">
-    <button type="submit" value="rename">Rename</button>
-    <button type="submit" value="cancel">Cancel</button>
-  </div>`,
-);
-const renameHint = renameDialog.querySelector("[data-hint]") as HTMLElement;
-
-const allowDialog = dialog(
-  "routine-allow-dialog",
-  `<strong data-title></strong>
-  <p class="muted">A run runs a command that the rule matches without asking you, from the next run on. A rule is a command as Claude Code's rules read it, and a * in it stands for any text: <code>git log *</code> is git log with any arguments.</p>
-  <label>Rule <input type="text" name="rule" maxlength="2000" spellcheck="false" autocomplete="off" /></label>
-  <p class="muted" data-hint></p>
-  <div class="panel-row">
-    <button type="submit" value="allow">Allow</button>
-    <button type="submit" value="cancel">Cancel</button>
-  </div>`,
-);
-const allowHint = allowDialog.querySelector("[data-hint]") as HTMLElement;
-
-const correctDialog = dialog(
-  "routine-correct-dialog",
-  `<strong>Correct a result</strong>
-  <p data-run></p>
-  <label>What was wrong <textarea name="line" rows="2" maxlength="2000" placeholder="such as: Kfz letters go to Auto/Versicherung"></textarea></label>
-  <fieldset>
-    <legend>Send it to</legend>
-    <label><input type="radio" name="to" value="run" checked /> The run that erred</label>
-    <small>It still has its context, repairs what it did, and writes the rule into memory.md.</small>
-    <label><input type="radio" name="to" value="keeper" /> The keeper</label>
-    <small data-keeper></small>
-    <label><input type="radio" name="to" value="new" /> A new agent</label>
-    <small>It gets a summary of the issue and a link to the run's conversation.</small>
-    <div class="agent-fields">
-      <label>Profile <select name="profile"></select></label>
-      <label>Model <input type="text" name="model" placeholder="the profile's" spellcheck="false" autocomplete="off" /></label>
-      <label>Effort <input type="text" name="effort" placeholder="the model's" spellcheck="false" autocomplete="off" /></label>
-    </div>
-  </fieldset>
-  <div class="panel-row">
-    <button type="submit" value="send">Send</button>
-    <button type="submit" value="cancel">Cancel</button>
-  </div>`,
-);
-
-/** The rename that the open form asks for: its routine, and the window that shows it after. */
-let renaming: {
-  root: HTMLElement;
-  view: RoutineView;
-  signal: AbortSignal;
-} | null = null;
-
-/**
- * Asks for a new name of the routine, with its name filled in, renames it
- * on its machine, and shows it at its new address in the window of `root`.
- * A refusal of the machine shows as the action's error.
- */
-export function renameRoutine(
-  root: HTMLElement,
-  view: RoutineView,
-  signal: AbortSignal,
-): void {
-  const name = field<HTMLInputElement>(renameDialog, "name");
-  name.value = view.name;
-  renameHint.textContent = NAME_RULE;
-  renaming = { root, view, signal };
-  signal.addEventListener("abort", () => {
-    if (renaming?.signal === signal) renameDialog.close();
-  });
-  renameDialog.showModal();
-  name.select();
-}
-
-renameDialog.querySelector("form")?.addEventListener("submit", (e) => {
-  const ask = renaming;
-  if ((e.submitter as HTMLButtonElement | null)?.value !== "rename" || !ask)
-    return;
-  const to = field<HTMLInputElement>(renameDialog, "name").value.trim();
-  const bad =
-    to === ask.view.name ? `${to} is its name already.` : routineNameError(to);
-  if (bad) {
-    // The dialog stays open with what is wrong.
-    e.preventDefault();
-    renameHint.textContent = bad;
-    return;
-  }
-  void (async () => {
-    const { root, view, signal } = ask;
-    echo(`Renaming ${view.name} to ${to}…`, false, signal);
-    try {
-      const json = await postJson<RoutinesJson>(
-        `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/rename`,
-        { to },
-        signal,
-      );
-      // The new address finds the routine at once, before the stream
-      // brings the routines to every view.
-      apply({ type: "routines", routines: json });
-      echo(`Renamed ${view.name} to ${to}`, false, signal);
-      go(root, routineAddress({ machine: view.machine, name: to }));
-    } catch (err) {
-      echo(`${view.name}: ${errorMessage(err)}`, false, signal);
-    }
-  })();
-});
-
-/** The routine that the open form allows a command for. */
-let allowing: { view: RoutineView; signal: AbortSignal } | null = null;
-
-/**
- * Asks for a rule and puts it into may.run of the routine's ROUTINE.md.
- * Where the routine's runs do not take the rules, the form says so and
- * still takes the rule. It stays open, with the machine's refusal, until
- * the machine took the rule.
- */
-export function allowCommand(view: RoutineView, signal: AbortSignal): void {
-  const rule = field<HTMLInputElement>(allowDialog, "rule");
-  rule.value = "";
-  (allowDialog.querySelector("[data-title]") as HTMLElement).textContent =
-    `Allow a command for ${view.name}`;
-  const says = maySays(view);
-  allowHint.textContent =
-    says === "nothing"
-      ? `${view.name}'s runs ask nothing now, so the rule changes nothing until they run on a profile that asks, such as lean (Claude Code).`
-      : says === "own"
-        ? `${view.name}'s runs are on ${view.asks?.harness}, which takes no rules: the rule changes nothing until they run on Claude Code.`
-        : "";
-  allowing = { view, signal };
-  signal.addEventListener("abort", () => {
-    if (allowing?.signal === signal) allowDialog.close();
-  });
-  allowDialog.showModal();
-  rule.focus();
-}
-
-allowDialog.querySelector("form")?.addEventListener("submit", (e) => {
-  const ask = allowing;
-  if ((e.submitter as HTMLButtonElement | null)?.value !== "allow" || !ask)
-    return;
-  e.preventDefault();
-  const rule = field<HTMLInputElement>(allowDialog, "rule").value.trim();
-  if (!rule) {
-    allowHint.textContent = "Give a command, such as git log *.";
-    return;
-  }
-  void (async () => {
-    const { view, signal } = ask;
-    try {
-      const json = await postJson<RoutinesJson>(
-        `/api/routines/${encodeURIComponent(view.machine)}/${encodeURIComponent(view.name)}/may`,
-        { rule },
-        signal,
-      );
-      apply({ type: "routines", routines: json });
-      allowDialog.close();
-      echo(
-        `Allowed ${rule} for ${view.name}: from its next run on`,
-        false,
-        signal,
-      );
-    } catch (err) {
-      allowHint.textContent = `Could not allow ${rule}: ${errorMessage(err)}`;
-    }
-  })();
-});
-
-/** The correction that the open form sends. */
-let correcting: { view: RoutineView; run: number; signal: AbortSignal } | null =
-  null;
-
-/** Opens the correction of run `run` of `view`, with the run that erred as the target (D6). */
-export function askCorrection(
-  view: RoutineView,
-  run: number,
-  signal: AbortSignal,
-): void {
-  const found = view.runs.find((r) => r.n === run);
-  (correctDialog.querySelector("[data-run]") as HTMLElement).innerHTML =
-    `Run ${run} of <b>${esc(view.name)}</b>${found?.line ? `: ${esc(found.line)}` : ""}`;
-  field<HTMLTextAreaElement>(correctDialog, "line").value = "";
-  const keeper = view.record?.keeper ?? null;
-  const toKeeper = correctDialog.querySelector(
-    'input[value="keeper"]',
-  ) as HTMLInputElement;
-  toKeeper.disabled = keeper === null;
-  (correctDialog.querySelector("[data-keeper]") as HTMLElement).textContent =
-    keeper
-      ? `${keeper} gets a summary of the issue and a link to the run's conversation, and can change the scripts and the settings.`
-      : "The routine has no keeper.";
-  (
-    correctDialog.querySelector('input[value="run"]') as HTMLInputElement
-  ).checked = true;
-  const profiles = Object.keys(store.config?.profiles ?? {});
-  field<HTMLSelectElement>(correctDialog, "profile").innerHTML = profiles
-    .map((p) => `<option>${esc(p)}</option>`)
-    .join("");
-  field<HTMLInputElement>(correctDialog, "model").value = "";
-  field<HTMLInputElement>(correctDialog, "effort").value = "";
-  correcting = { view, run, signal };
-  signal.addEventListener("abort", () => {
-    if (correcting?.signal === signal) correctDialog.close();
-  });
-  correctDialog.showModal();
-  field<HTMLTextAreaElement>(correctDialog, "line").focus();
-}
-
-correctDialog.querySelector("form")?.addEventListener("submit", (e) => {
-  const ask = correcting;
-  if ((e.submitter as HTMLButtonElement | null)?.value !== "send" || !ask)
-    return;
-  const line = field<HTMLTextAreaElement>(correctDialog, "line").value.trim();
-  if (!line) {
-    e.preventDefault();
-    field<HTMLTextAreaElement>(correctDialog, "line").focus();
-    return;
-  }
-  const kind = (
-    correctDialog.querySelector('input[name="to"]:checked') as HTMLInputElement
-  ).value;
-  const text = (name: string) =>
-    field<HTMLInputElement>(correctDialog, name).value.trim() || null;
-  const to =
-    kind === "new"
-      ? {
-          kind,
-          profile: field<HTMLSelectElement>(correctDialog, "profile").value,
-          model: text("model"),
-          effort: text("effort"),
-        }
-      : { kind };
-  void routineAction(
-    ask.view,
-    "correct",
-    { run: ask.run, line, to },
-    `Sent the correction of run ${ask.run}`,
-    ask.signal,
-  );
-});

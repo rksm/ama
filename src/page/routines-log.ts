@@ -82,7 +82,7 @@ import {
   reloadRoutines,
   routineAction,
 } from "./routines-actions.ts";
-import { askCorrection } from "./routines-forms.ts";
+import { askCorrection } from "./routines-prompts.ts";
 import {
   clock,
   counts,

@@ -14,7 +14,6 @@ import {
   clock,
   counts,
   dismissalsHeld,
-  dueEachDay,
   filterLog,
   isReminder,
   localTimes,
@@ -355,12 +354,4 @@ test("a once routine with only by: reads as a one-time reminder", () => {
   parcel.schedule = { zone: "Europe/Berlin", next: [] };
   parcel.settings.by = Date.parse("2026-12-12T17:00:00Z");
   expect(trigger(parcel)).toBe("reminder at Sat 12 Dec 18:00 (Europe/Berlin)");
-});
-
-test("a time between runs counts its runs a day", () => {
-  expect(dueEachDay("1h")).toBe(24);
-  expect(dueEachDay("7h")).toBe(4);
-  expect(dueEachDay("1d")).toBe(1);
-  expect(dueEachDay("0 7 * * 1-5")).toBeNull();
-  expect(dueEachDay("")).toBeNull();
 });
