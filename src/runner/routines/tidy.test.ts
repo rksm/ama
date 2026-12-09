@@ -318,6 +318,38 @@ test("an auto tidy commits memory.md with its log entry, its cost, and record.ti
   expect(await Bun.file(memoryFile()).text()).toBe(MEMORY);
 });
 
+test("an undo of a tidy's commit, its own or an applied one, makes the tidy due only once memory.md changes", async () => {
+  await commitMemory(MEMORY);
+  const due = async () =>
+    dueTidy(ctx(), await record(), null, Date.now() + 8 * DAY);
+  const undo = async (commit: string | null | undefined) => {
+    if (!commit) throw new Error("no commit");
+    const before = Date.now();
+    expect(await routineCommand(["undo", NAME, commit], m.env)).toBe(0);
+    expect(await Bun.file(memoryFile()).text()).toBe(MEMORY);
+    const { tidied } = await record();
+    expect(tidied).toEqual({ at: expect.any(Number), blob: await blob() });
+    expect(tidied?.at).toBeGreaterThanOrEqual(before);
+    expect(await due()).toBe(
+      "its memory.md did not change since the last tidy",
+    );
+  };
+  // A tidy's own commit.
+  await tidyMemory(ctx(), await readNow(), tidier(answer(SHORTER)), tell, 1000);
+  const entry = (await log()).at(-1);
+  if (entry?.kind !== "change") throw new Error("no change entry");
+  await undo(entry.commit);
+  // A tidy that waited, and that Robert applied.
+  await setRecord({ tidy: { mode: "ask", schedule: { every: "7d" } } });
+  await tidyMemory(ctx(), await readNow(), tidier(answer(SHORTER)), tell, 2000);
+  expect(await routineCommand(["apply", NAME, "tidy-2000"], m.env)).toBe(0);
+  const [applied] = await readChanges(ctx().state);
+  await undo(applied?.commit);
+  // Due again once memory.md changes.
+  await commitMemory(`${MEMORY}- New rule.\n`);
+  expect(typeof (await due())).toBe("object");
+});
+
 test("a tidy asks in mode ask and when a guard holds it; Apply puts it in place, or drops it once memory.md changed, and a run's commit drops it too", async () => {
   await commitMemory(MEMORY);
   await setRecord({ tidy: { mode: "ask", schedule: { every: "7d" } } });
